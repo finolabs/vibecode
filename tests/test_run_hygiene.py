@@ -33,7 +33,8 @@ MECHANICAL = {
     ('sandbox_policy.py', 'unlock'): ("['/bin/chmod', '-h', '-N', str(path)]", '{}'),
     ('agent_scan.py', 'inventory'): ("[executable, '--version']", None),
     ('test_summary.py', '_git'): ("['git', '-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=" + '/' + "dev/null', '-c', 'core.untrackedCache=false', '-C', str(checkout), *args]", 'record.child_environment()'),
-    ('worktree_sweep.py', 'git'): ("['git', '-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=" + '/' + "dev/null', '-c', 'core.untrackedCache=false', *settings, '-C', str(checkout), *args]", 'child_environment()'),
+    # Worktree inspection skips optional index writes and lazy fetches, including in dry runs.
+    ('worktree_sweep.py', 'git'): ("['git', '--no-optional-locks', '-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=" + '/' + "dev/null', '-c', 'core.untrackedCache=false', *settings, '-C', str(checkout), *args]", '{**child_environment(), "GIT_NO_LAZY_FETCH": "1", "GIT_ALLOW_PROTOCOL": ""}'),
     # The one lookup that sees HOME: the global ignore file, read with a fixed argv.
     ('worktree_sweep.py', 'excludes_file'): ("['git', 'config', '--global', '--null', '--path', '--get', 'core.excludesFile']", 'env'),
     ('worktree_sweep.py', 'run_gh'): ("['gh', *args]", 'env'),
@@ -123,14 +124,8 @@ def unsafe_launches(source, filename=''):
     return bad
 
 
-# TEMPORARY 11/12/2026: (bytes, lines, longest line) for the documents the 0.4.0 work outgrew, each set just above its
-# measured size (limits 10,000 or 8,000 bytes, 70 or 80 lines and 600): restore by trimming in the 0.4.0 prose review before the tag.
-TEMPORARY_LIMITS = {
-    'setup/references/features/delegation.md': (11550, 80, 1250),  # measured 11,503 bytes, longest line 1,239
-    'verify/SKILL.md': (10000, 70, 850),                       # longest line 835
-    'review-gate/SKILL.md': (11850, 75, 850),                  # TEMPORARY 11/12/2026, measured 11,801 bytes (was 11,750): restore by trimming before the tag
-    'coding-router/SKILL.md': (12100, 80, 960),                # measured 12,073 bytes, 80 lines, longest line 953
-}
+# The review gate keeps its pre-release byte limit. All documents use the general line limits.
+SIZE_LIMITS = {'review-gate/SKILL.md': 11750}
 
 
 class RunHygieneTest(unittest.TestCase):
@@ -257,10 +252,10 @@ class RunHygieneTest(unittest.TestCase):
             path = ROOT / 'skills' / relative
             text = path.read_text()
             skill = path.name == 'SKILL.md'
-            size, lines, longest = TEMPORARY_LIMITS.get(relative, (10000 if skill else 8000, 70 if skill else 80, 600))
+            size = SIZE_LIMITS.get(relative, 10000 if skill else 8000)
             self.assertLessEqual(len(text.encode()), size, relative)
-            self.assertLessEqual(len(text.splitlines()), lines, relative)
-            self.assertTrue(all(len(line) <= longest for line in text.splitlines()), relative)
+            self.assertLessEqual(len(text.splitlines()), 70 if skill else 80, relative)
+            self.assertTrue(all(len(line) <= 600 for line in text.splitlines()), relative)
 
 
 if __name__ == '__main__':

@@ -175,6 +175,10 @@ Added by owner decision 08/12/2026, as an exception to "New work found on the wa
 - [x] F4: The delegate contracts and help distinguish keeping work from dispatching to a different install of the same family, tell the caller to pass `--coordinator <family>` when the session's family differs from the recorded one, and never infer `self` for an install the caller cannot identify.
   - *Checked by:* the review gate on the F4 help pull request, after it lands on `origin/main`, which confirms on both surfaces, `skills/delegate/references/route.md` and `skills/help/references/skills/delegate.md`, that they state the same three points in matching wording. Read on 12/12/2026: both surfaces state the three points.
 
+### G. Coordinating host takeover
+
+The owner approved user-directed takeover and multi-repository handoff on 12/12/2026. See [Coordinating host takeover](host-takeover.md) for milestone saves, the advisory holder record, save-all requests and selective takeover. Live host verification is pending.
+
 ## Completion
 
 There is no scope freeze date (owner decision 08/12/2026, answering O3). 0.4.0 ships when all six pillars and the separately scoped [review and merge throughput design](review-merge-throughput.md) meet their acceptance criteria. No pillar ships in part. The owner added throughput on 09/12/2026, with Lightweight CI and a local merge-tree preflight, no merge queue, and an off-by-default setup writer alongside the read-only doctor. New work found on the way goes to the next release.
@@ -304,6 +308,7 @@ Reviewed the first-parent changes from `1d910126` through `42cfb29a` (pull reque
 | Help for `verify` | Checked checkpoint tests, ready-point batches and receipts. The reserved page still omits the default/no-receipt fallback and the distinction between light parallel and heavy serial batches. |
 | Help for `review-gate` | Checked multi-kind posting, carry, failure summaries and deferred checks. The reserved page states the absent-key case. Where it describes hosted substitution, the condition applies to the deferred-receipt path. |
 | Help for `update` | Checked its upgrade entry point and conversion offer. The 0.4.0 data file supplies the dashboard removal and purge guidance. |
+| Help for `afk` and `handoff` | Updated the shared registry listing and the takeover survey to name the recorded host and install. |
 | Other help pages | Checked start, contents, explain and plain-language/terms for the retired skills and dashboard. Start and contents already lead to the chat report. |
 | `skills/help/references/map.md` | Checked report and usage commands, scan, setup paths and retired names. Fixed the batch work split and negative receipt evidence, and added the completeness triggers. |
 | `skills/help/references/tips.md` | Added the story/spec and release completeness question beside the proportion question. The UI review example describes a product dashboard. |
@@ -332,6 +337,7 @@ Reviewed the first-parent changes from `1d910126` through `42cfb29a` (pull reque
 | [`delegation-sequence-dark.html`](../diagrams/delegation-sequence-dark.html) | Add deferred acceptance and the ready-point batch to steps 7/8. Change “markers name the head” and the footer to “approval at the head or eligible unchanged-base-merge carry”. In steps 12/14 say “post_review.py: post required kind(s)”; replace “both review the new head” with blocker rulings and the qualifying delta round. Closed: Ready-point batch, blocker rulings, delta rounds and review carry are shown. Deferred acceptance is not drawn, because 0.4.0 does not ship it (`docs/specs/review-scope.md` part I). |
 | [`host-vs-vibecode-light.html`](../diagrams/host-vs-vibecode-light.html) | Replace “requires a passing receipt at the head” in `verify` with “checks head-bound evidence; deferred tests run at the ready point”. Closed: Head-bound evidence and deferred ready-point tests. |
 | [`host-vs-vibecode-dark.html`](../diagrams/host-vs-vibecode-dark.html) | Replace the `verify` label “requires a passing receipt at the head” with “checks head-bound evidence; deferred tests run at the ready point”. Closed: Head-bound evidence and deferred ready-point tests. |
+| Shared repository registry | Updated the two specs, coordinator procedures, help map, privacy notice and 0.4.0 changelog for install labels and desktop messaging IDs. The registry is still an unpublished version 1, with no upgrade step. The diagrams do not describe the coordinator fields. |
 | Other diagram sources | Read both `assignment-matrix` variants (still valid as a legacy example) and both `session-health` variants. No change needed for this release delta. |
 
 ### Drift after the final table (12/12/2026)
@@ -362,6 +368,20 @@ Reviewed the first-parent range `42cfb29a..e2ca1d7e` (pull requests 571–579). 
 | Specs index and linked specs | Current. The release-flow spec is indexed and records that real use is still an acceptance criterion. The reviewed matrix twin-order, deferred proof and sandbox admission entries match their implementation diffs. |
 | Diagram sources and published renders | Closed: `request-to-merge` and `task-lifecycle` show deferred proof and the opt-in version branch. `delegation-sequence` and `host-vs-vibecode` cover the approved check receipt path. `skills-architecture` shows build status and recent delegation alongside progress. `settings-scopes` already shows release defaults and the digest-bound build commands. `assignment-matrix` remains a legacy example and `session-health` is unaffected. The coordinator renders the updated sources. |
 | `afk-mechanism` and `away-decision-sequence` (light and dark) | Closed: Updated against the 12 December owner decision on `claude/v040-afk-repos`. Both pairs show the user-scope registry, the initiating session’s intake and interview, selected repository coverage, coordinator handoff and repository stop reports. |
+
+### Coordinating host takeover drift (12/12/2026)
+
+| Surface | Result |
+| --- | --- |
+| `session-health` (light and dark) | Open for the diagram pull request. Add milestone and low-quota saves alongside the compaction loop, and show how a replacement host reads the handover and records the takeover. Update the matching README alt text with the renders. |
+| `skills-architecture` (light and dark) | Open for the diagram pull request. Add coordinator takeover to the handoff node. |
+| `session-health` and `skills-architecture` (light and dark), multi-repository handoff | Open for the diagram pull request. Show user-triggered save requests, the shared registry, and the read-only survey and user selection before takeover. |
+
+### Delegated cleanup drift (12/12/2026)
+
+| Surface | Result |
+| --- | --- |
+| `delegation-sequence` (light and dark) | Open for the diagram pull request. Show the coordinator following `tidy` cleanup after merge. `ledger.py` checks and removes eligible worktrees, and the coordinator archives eligible sessions and reports what stayed. Update the matching README alt text with the renders. |
 
 ## Owner decisions
 

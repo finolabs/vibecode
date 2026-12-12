@@ -88,7 +88,7 @@ class UpgradeStateTest(unittest.TestCase):
         self.assertEqual(self.state('settings-file'), us.DONE)
         self.host.write_bytes(marker)
         (self.host.parent / 'settings.json').unlink()
-        self.assertEqual(self.state('settings-file'), us.DONE)
+        self.assertEqual(self.state('settings-file'), us.OPEN)
 
     def test_settings_file_step_walks_a_030_host_with_the_review_and_light_limits(self):
         from settings_writer import transact

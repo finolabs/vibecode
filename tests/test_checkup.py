@@ -64,6 +64,19 @@ class CheckupTest(unittest.TestCase):
     def setup_item(self, name):
         return next(row for row in self.data()["setup"] if row["check"] == name)
 
+    def test_doctor_reports_repo_registry_count_stale_and_unreadable_state(self):
+        self.assertEqual(self.setup_item("repository registry")["reason"], "0 repositories")
+        key = hashlib.sha256(str(self.repo).encode()).hexdigest()
+        registry = self.write(self.home / ".finolabs/vibecode/repositories.json", json.dumps({
+            "version": 1, "repositories": {key: {"name": self.repo.name, "checkout": str(self.repo),
+                                                  "coordinator": None}}}))
+        registry.chmod(0o600)
+        self.assertEqual(self.setup_item("repository registry")["reason"], "1 repositories")
+        (self.repo / ".git").rename(self.repo / "git-moved")
+        self.assertIn("identity mismatch", self.setup_item("repository registry")["reason"])
+        registry.chmod(0o644)
+        self.assertIn("unreadable", self.setup_item("repository registry")["reason"])
+
     def agy_rules(self, *allow, extra=None):
         settings = {"permissions": {"allow": list(allow), **(extra or {})}}
         return self.write(self.home / ".gemini/antigravity-cli/settings.json", json.dumps(settings))
@@ -1126,6 +1139,28 @@ class CheckupTest(unittest.TestCase):
         self.assertIn("assignments: decision-matrix.json in force; the assignment matrix and its roles are not read",
                       reason)
         self.assertNotIn("roles unset", reason)
+
+    def test_doctor_names_routed_installs_missing_a_config_folder(self):
+        from tests.decision_matrix_fixture import host
+
+        config = self.home / ".finolabs/vibecode/host.md"
+        routed = host(["claude: levels 1-5", "claudealt: levels 1-5",
+                       "codex: levels 1-5", "codexalt: levels 1-5"])
+        self.write(config, routed)
+        quota = self.setup_item("quota")
+        self.assertEqual(quota["status"], "missing")
+        self.assertIn("claudealt", quota["reason"])
+        self.assertIn("codexalt", quota["reason"])
+        self.assertIn("/setup quota", quota["reason"])
+
+        alternate = self.home / "alternate"
+        alternate.mkdir(mode=0o700)
+        self.write(config, routed + "## Quota probe\n- Quota probe: on\n- Date: 2026-11-01\n- Agents: codex\n"
+                   f"- Codex home: default: {self.home / '.codex'}\n"
+                   f"- Codex home: alt: {alternate}\n")
+        quota = self.setup_item("quota")
+        self.assertIn("claudealt", quota["reason"])
+        self.assertNotIn("codexalt", quota["reason"])
 
     def test_template_keeps_prose_sections_and_points_to_the_settings_file(self):
         template = (ROOT / "skills/delegate/references/host-template.md").read_text()

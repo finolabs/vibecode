@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from datetime import timedelta
 from pathlib import Path
 from tests.data_root_fixture import account
 from unittest import mock
@@ -335,25 +336,39 @@ class LedgerTest(unittest.TestCase):
         plain = self.start_kind("review")
         result = self.run_ledger("finish", plain, "--outcome", "accepted", "--head", "b" * 40)
         self.assertIn("ledger: warning: review accepted without --review-url", result.stderr)
+        model_warning = ("ledger: warning: review accepted without --actual-model; merge_check.py will refuse "
+                         "a review marker that names a model")
+        self.assertEqual(result.stderr.splitlines().count(model_warning), 1)
         finish = self.records()[-1]
+        self.assertEqual(finish["evidence_model"], "unknown")
         self.assertEqual((finish["outcome"], finish["reviewed_head"]), ("accepted", "b" * 40))
         self.assertNotIn("review_posted", finish)
         self.assertNotIn("accept_unverified", finish)
         posted = self.start_kind("review")
         result = self.run_ledger("finish", posted, "--outcome", "accepted", "--head", "b" * 40,
                                  "--review-url", self.REVIEW_URL)
-        self.assertNotIn("warning", result.stderr)
+        self.assertEqual(result.stderr.splitlines().count(model_warning), 1)
         finish = self.records()[-1]
         self.assertIs(finish["review_posted"], True)
         self.assertNotIn("issuecomment", self.path.read_text())  # the URL itself is never stored
         # Round-3 review of PR 418: only each comment's number is kept, so each counted marker ties to this dispatch.
         self.assertEqual(finish["review_comments"], [345678])
         both = self.start_kind("review")
-        self.run_ledger("finish", both, "--outcome", "accepted", "--head", "b" * 40, "--review-url", self.REVIEW_URL,
-                        "--review-url", self.REVIEW_URL.replace("345678", "345679"))
+        result = self.run_ledger("finish", both, "--outcome", "accepted", "--head", "b" * 40,
+                                 "--actual-model", "gpt-6.2-sol", "--review-url", self.REVIEW_URL,
+                                 "--review-url", self.REVIEW_URL.replace("345678", "345679"))
+        self.assertNotIn("--actual-model", result.stderr)
         self.assertEqual(self.records()[-1]["review_comments"], [345678, 345679])
         [row] = json.loads(self.run_ledger("summary", "--json").stdout)
         self.assertEqual((row["kind"], row["accepted"], row["accepted_unverified"]), ("review", 1, 0))
+
+    def test_actual_model_warning_only_on_accepted_reviews(self):
+        for kind, outcome in (("review", "rejected"), ("implement", "accepted")):
+            with self.subTest(kind=kind, outcome=outcome):
+                dispatch = self.start_kind(kind)
+                args = ["--accept-unverified"] if outcome == "accepted" else []
+                result = self.run_ledger("finish", dispatch, "--outcome", outcome, "--reason", "Synthetic fixture", *args)
+                self.assertNotIn("--actual-model", result.stderr)
 
     def test_an_unverified_review_accept_still_records_its_posted_review(self):
         # 0.3.6 follow-up folded into 0.3.5: --accept-unverified once dropped --review-url on a review dispatch.
@@ -2220,6 +2235,32 @@ class DashboardMetricsLedgerTest(unittest.TestCase):
         self.assertEqual(len(self.records()), len(fixed) + 1)
 
     # Quota snapshots.
+    def test_start_warns_at_coordinators_lowest_cached_pool_only(self):
+        current = self.qp.now()
+        measured = self.qp.stamp(current - timedelta(minutes=5))
+        reset = self.qp.stamp(current + timedelta(hours=1))
+        warning = "Save the handover now:"
+        self.assertNotIn(warning, self.run_ledger(*START, "--coordinator", "codex").stderr)
+        for fraction in (0.11, 0.10):
+            self.cache({"codex": {"codex": self.entry("codex-rate-limits", [
+                ("codex", "5h", 0.8, reset), ("codex", "weekly", fraction, reset)], measured)}})
+            result = self.run_ledger(*START, "--coordinator", "codex")
+            self.assertEqual(result.stderr.count(warning), int(fraction <= 0.10))
+        self.assertIn("handover_state.py write --repo . --session", result.stderr)
+        self.assertIn("--host codex", result.stderr)
+        self.assertNotIn(warning, self.run_ledger(*START, "--coordinator", "claude").stderr)
+
+    def test_start_warns_for_live_rate_limit_marker_without_quota_reading(self):
+        current = self.qp.now()
+        warning = "Save the handover now:"
+        for age in (90, 5):
+            with self.qp.state_folder(create=True) as folder:
+                self.qp.write_json(folder, "limits.json",
+                                   {"claude": self.qp.stamp(current - timedelta(minutes=age))})
+            result = self.run_ledger(*START, "--coordinator", "claude")
+            self.assertEqual(result.stderr.count(warning), int(age == 5))
+        self.assertNotIn(warning, self.run_ledger(*START, "--coordinator", "codex").stderr)
+
     def test_quota_snapshot_per_family_and_none_where_no_single_reading(self):
         agy = self.entry("agy-usage", [("gemini", "5h", 0.5, "2026-11-10T05:00:00Z"),
                                        ("claude-gpt", "weekly", 0.9, "2026-11-14T00:00:00Z")])

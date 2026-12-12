@@ -71,6 +71,7 @@ def cmd_purge(args):
     except (OSError, ValueError):
         pass
     print("purge: removed %d files" % removed)
+    print("purge: kept repositories.json (the shared repository registry)")
     for line in incomplete:
         print(line)
 

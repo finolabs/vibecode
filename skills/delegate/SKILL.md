@@ -61,7 +61,7 @@ Read [references/where-files-go.md](references/where-files-go.md) for this step.
 
 ## Ledger
 
-Record every dispatch with `scripts/ledger.py` in this skill's base directory, at the moment it happens: a `start` line at dispatch, a `finish` line when the run is accepted, rejected or stopped. Commands, the agent values and what `summary` reports are in [references/ledger.md](references/ledger.md). The ledger holds short task labels only: no task data, secrets or personal data.
+Record every dispatch with `scripts/ledger.py` in this skill's base directory, at the moment it happens: a `start` line at dispatch, a `finish` line when the run is accepted, rejected or stopped. Commands, the agent values and what `summary` reports are in [references/ledger.md](references/ledger.md). The ledger holds short task labels only: no task data, secrets or personal data. For cleanup after acceptance and merge, follow `tidy` "Cleanup". For milestone and quota saves, see `tidy`’s `references/save-handover.md`.
 
 ## Related skills
 

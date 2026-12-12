@@ -13,7 +13,7 @@ import signal
 import sys
 
 INPUT_LIMIT = 1024 * 1024
-LEASE_COMMANDS = {'stop', 'log', 'goal', 'review', 'effective', 'rules', 'check', 'packet-check'}
+LEASE_COMMANDS = {'stop', 'log', 'goal', 'answers', 'repos', 'review', 'effective', 'rules', 'check', 'packet-check'}
 # Lease commands pass without a prompt only in this plain form (own_lease_command); the messages say so.
 PLAIN = ('An afk.py lease command runs without a prompt only alone and plain: python3 -I <this install\'s absolute '
          'afk.py path> <command> [args], with no shell variable, ;, quote or other shell syntax. ')
@@ -106,7 +106,7 @@ def main():
         import away_lease
 
         current = time.time()
-        if away_lease.live_lease(current) is None:
+        if away_lease.covered_lease(cwd, current) is None:
             return 0
         script = here.parent / 'skills/delegate/scripts/afk.py'
         if tool == 'Bash' and set(tool_input) <= {'command', 'description', 'timeout', 'run_in_background'} and own_lease_command(
@@ -114,7 +114,7 @@ def main():
             os.write(1, answer('allow'))
             return 0
         value = request_digest(tool, tool_input, cwd)
-        verdict = away_lease.answer_permit(value, current)
+        verdict = away_lease.answer_permit(value, current, cwd)
         if verdict == 'allow':
             os.write(1, answer('allow'))
         elif verdict == 'deny':

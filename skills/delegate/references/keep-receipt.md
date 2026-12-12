@@ -10,7 +10,7 @@ Only the `delegate` copy of `record.py` routes a keep: it alone holds `route_pic
 
 `--tasks` is how many tasks you kept for this reason, and `--reason` is one of:
 
-- `needs-context`: finishing needs context that lives only in this conversation and cannot be written into a brief: a decision or preference the user stated here and not yet recorded. Code, specs and files a delegate can read itself are never that context, including the code you just read (owner decision, 08/12/2026; enforcer: agent judgment, advisory, backed by the count cap).
+- `needs-context`: finishing needs context that lives only in this conversation and cannot be written into a brief. A decision or preference stated in chat can go into the brief. Code, specs and files a delegate can read also fall outside this reason (owner decision, 13/12/2026; enforcer: agent judgment, advisory, backed by the count cap).
 - `brief-costs-more`: writing and checking the brief would cost more than the work.
 - `hard-grade`: graded hard or above, which load sharing leaves on its route, and the route landed here.
 - `no-delegate`: no delegate is reachable, allowed by the project rules, left with quota, or permitted by project rules or the user to receive these files.

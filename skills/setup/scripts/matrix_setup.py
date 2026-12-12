@@ -817,17 +817,25 @@ def write_matrix(folder, raw, text, current):
 
 
 def lists(cell):
-    """Every candidate list of a cell (plain, typed, the run of a plan cell, committee seats)."""
+    """Every candidate list of a cell."""
+    for _, items in candidate_lists(cell):
+        yield items
+
+
+def candidate_lists(cell, path=()):
+    """Candidate lists of a cell, keyed by their path within it."""
     if isinstance(cell, list):
-        yield cell
+        yield path, cell
     elif isinstance(cell, dict):
         if isinstance(cell.get('types'), dict):
-            yield from (items for items in cell['types'].values() if isinstance(items, list))
+            for work_type, items in cell['types'].items():
+                if isinstance(items, list):
+                    yield (*path, 'types', work_type), items
         if 'run' in cell:
-            yield from lists(cell['run'])
+            yield from candidate_lists(cell['run'], (*path, 'run'))
         for key in ('seats', 'third'):
             if isinstance(cell.get(key), list):
-                yield cell[key]
+                yield (*path, key), cell[key]
 
 
 def spans(row, cells):
@@ -837,25 +845,31 @@ def spans(row, cells):
             yield key, range(max(span[0], 1), span[1] + 1), cell
 
 
-def product_rules(data, row, cells):
+def product_rules(data, row, cells, previous=None):
     """Part F rules `matrix_setup.py` enforces on a row the user wrote; (refusal or None, levels over the ceiling)."""
     if not isinstance(cells, dict):
         return None, []
-    if 'holder' in cells:
+    previous = previous or {}
+    if 'holder' in cells and ('holder' not in previous or cells['holder'] != previous['holder']):
         return 'holder is written only by convert', []
+    previous_lists = {levels: dict(candidate_lists(cell)) for _, levels, cell in spans(row, previous)}
     over = []
     for key, levels, cell in spans(row, cells):
-        for items in lists(cell):
+        for path, items in candidate_lists(cell):
             if len(items) > APPLY_CAP:
                 return 'at most four candidates per list', []
+            old = previous_lists.get(levels, {}).get(path, [])
             for index, item in enumerate(items):
                 if not isinstance(item, dict):
                     continue
-                if 'pin' in item or 'when' in item:
+                if 'when' in item:
+                    if not index or (items[index - 1], item) not in zip(old, old[1:]):
+                        return 'pin and when are written only by convert', []
+                elif 'pin' in item and item not in old:
                     return 'pin and when are written only by convert', []
                 install = item.get('install') or next(iter((data.get('pools') or {}).get(item.get('pool'), [])), None)
                 effort, model = item.get('effort'), item.get('model')
-                if row in dm.VOLUME and effort in ('high', 'xhigh', 'max'):
+                if row in dm.VOLUME and effort in ('high', 'xhigh', 'max') and item not in old:
                     return 'no high or above for volume shapes', []
                 if index == 0 and effort in ('xhigh', 'max'):
                     return 'xhigh and max are never a first pick', []
@@ -926,22 +940,25 @@ def plan_apply(folder, cells, token=None):
     # A changed allowlist can now reject a previously valid candidate. Check the preview first.
     if token is not None and token != token_of(raw, host_raw, text):
         raise Refusal('preview stale: preview again')
+    previous = source.data['rows'] if source.state == 'matrix' else {}
+    over = set()
     for row in changed:
         if row in data['rows']:
-            refused, _ = product_rules(data, row, data['rows'][row])
+            refused, above_ceiling = product_rules(data, row, data['rows'][row], previous.get(row))
             if refused:
                 raise Refusal(f'refused by product rule: {refused} ({row})')
+            over.update(above_ceiling)
     data, thin = checked(raw, text)
-    over = sorted({item for row in changed if row in data['rows']
-                   for item in product_rules(data, row, data['rows'][row])[1]})
-    return host_raw, text, current, source, data, raw, changed, thin, over
+    return host_raw, text, current, source, data, raw, changed, thin, sorted(over)
 
 
-def entries_of(text, data, state, row, level):
+def entries_of(text, data, state, row, level, work_type=None):
     """The configured candidates of a row at a level. The legacy view drops the coordinator's family from advice,
     which every state does at dispatch, so advice rows compare without it."""
+    if state == 'none':
+        data, state = dm.default_data(text), 'matrix'
     ctx = dm.Context(text, data, state)
-    entries, _ = dm.configured_entries(ctx, dm.Source(state, data), row, level)
+    entries, _ = dm.configured_entries(ctx, dm.Source(state, data), row, level, work_type)
     return [f'{e.phase}:{e.install} {e.model} {e.effort}' for e in entries
             if not (row in dm.ADVICE and e.quota == ctx.coordinator)]
 
@@ -950,15 +967,33 @@ def grid(text, data):
     return dm.show_lines(dm.Context(text, data, 'matrix'), dm.Source('matrix', data))
 
 
-def parity_lines(text, source, data, rows):
-    lines = []
+def candidate_changes(text, source, data, rows):
     for row in rows:
         for level in dm.all_levels(row):
-            before = entries_of(text, source.data, source.state, row, level) if source.state in ('matrix', 'none') else []
-            after = entries_of(text, data, 'matrix', row, level)
-            if before != after:
-                lines.append(f'parity {row} {level}: routing changes from today')
-    return lines
+            cells = [dm.row_cell(matrix or {}, row, level)[1] for matrix in (source.data, data)]
+            selectors = set()
+            for cell in cells:
+                if isinstance(cell, dict):
+                    part = cell.get('run', cell)
+                    if isinstance(part, dict):
+                        selectors.update(set(part.get('types', {})) - {'*'})
+            untyped = None
+            for work_type in (None, *sorted(selectors)):
+                before = entries_of(text, source.data, source.state, row, level, work_type)
+                after = entries_of(text, data, 'matrix', row, level, work_type)
+                if work_type is None:
+                    untyped = before, after
+                elif (before, after) == untyped:
+                    continue
+                if before != after:
+                    yield row, level, work_type, before, after
+
+
+def candidate_diff(row, level, work_type, before, after):
+    label = f'{row} {level if dm.ROWS[row] else "all"}'
+    if work_type:
+        label += f' ({work_type})'
+    return f'parity {label}: ' + (' > '.join(before) or 'none') + ' -> ' + (' > '.join(after) or 'none')
 
 
 def preview_cells(path):
@@ -968,8 +1003,8 @@ def preview_cells(path):
     print('\n'.join(grid(text, data)))
     print('\n'.join(f'change {row}: ' + ('back to defaults' if row not in data['rows'] else 'confirmed cells')
                     for row in changed) or 'change none')
-    for line in parity_lines(text, source, data, changed):
-        print(line)
+    for change in candidate_changes(text, source, data, changed):
+        print(candidate_diff(*change))
     for item in thin:
         print(f'thin row {item}: fewer than two candidates; the eligible set offers no more, written only as shown')
     if over:
@@ -1048,20 +1083,17 @@ def convert(value=None):
     print('Target: decision-matrix.json in the data root; host.md and its assignment matrix stay unchanged.')
     print('\n'.join(grid(text, data)))
     changes = {}
-    for row in dm.ROWS:
-        if row in ('judge', 'committee'):  # the committee keeps its seats (Q5); only its candidates are rows
-            continue
-        for level in dm.all_levels(row):
-            before = entries_of(text, None, 'legacy', row, level)
-            after = entries_of(text, data, 'matrix', row, level)
-            if before != after:
-                change = 7 if added_install_only(before, after) else classify(row, level)
-                changes.setdefault(change, []).append(f'{row} {level}')
+    rows = (row for row in dm.ROWS if row not in ('judge', 'committee'))
+    for row, level, work_type, before, after in candidate_changes(text, dm.Source('legacy'), data, rows):
+        change = 7 if added_install_only(before, after) else classify(row, level)
+        changes.setdefault(change, []).append(candidate_diff(row, level, work_type, before, after))
     for number in sorted(n for n in changes if n is not None):
-        print(f'expected change {number} ({CHANGE_CLASSES[number]}): ' + ', '.join(changes[number]))
+        print(f'expected change {number} ({CHANGE_CLASSES[number]}):')
+        print('\n'.join(changes[number]))
     print(f'expected change 5 ({CHANGE_CLASSES[5]}): every row')
     if None in changes:
-        print('change outside the expected classes: ' + ', '.join(changes[None]))
+        print('change outside the expected classes:')
+        print('\n'.join(changes[None]))
     for item in thin:
         row, key = item.split(' ')
         added = fill_hint(text, data, row, key)

@@ -20,8 +20,8 @@ INVENTORY = [
     (1, "Move this plugin’s saved settings and records to another folder?", "core.md"),
     (1, "Copy the saved settings and records to the folder shown?", "core.md"),
     (2, "When should other AI helpers join, and should the coding guide start with each session?", "mode.md"),
-    (3, "Let the lead AI hand independent tasks to other AI helpers without asking each time?", "mode.md"),
-    (3, "Require a handoff decision before the first file edit in a repository?", "mode.md"),
+    (3, "Let the lead AI keep or hand off each task to other AI helpers without asking each time?", "mode.md"),
+    (3, "Require a handoff decision before the first file edit or Bash branch/worktree start in a repository?", "mode.md"),
     (4, "Save this list of AI helpers and models for future tasks?", "scan.md"),
     (5, "Save how this computer starts and shares work with other AI helpers?", "features/delegation.md"),
     (5, "Let Antigravity run this exact test command again in this repository without asking?", "features/delegation.md"),
@@ -50,7 +50,8 @@ INVENTORY = [
 EXTRA_APPROVALS = [
     ('Save the shown away-session settings?', REFS / "features" / "afk.md"),
     ('Save these away settings for this repository?', REFS / "afk-project.md"),
-    ('Let these afk overlay entries replace the named rules while an away lease is live?', REFS / "afk-project.md"),
+    ('Let these afk overlay entries replace the named rules while an away lease covers this repository?', REFS / "afk-project.md"),
+    ('Save this change to the away repository list?', REFS / "features" / "afk.md"),
     ('Let excerpts of your past decisions go to the judge or another AI provider when agents decide for you?',
      REFS / "afk-decisions.md"),
     ("Start with only the essential setup questions?", SKILL / "SKILL.md"),
@@ -85,16 +86,6 @@ def frontmatter():
     return dict(line.split(": ", 1) for line in head.splitlines())
 
 
-# TEMPORARY 11/12/2026: (bytes, longest line) for the feature files the 0.4.0 work outgrew, each set just above its
-# measured size (limits 8,000 and 600): restore by trimming in the 0.4.0 prose review before the tag.
-TEMPORARY_LIMITS = {
-    "delegation.md": (11550, 1250),  # measured 11,503 bytes, longest line 1,239
-    "metrics.md": (8200, 750),       # measured 8,155 bytes, longest line 735
-    "roles.md": (8400, 710),         # measured 8,353 bytes, longest line 698
-    "verify.md": (9500, 600),        # measured 9,473 bytes
-}
-
-
 class SizeLimitTests(unittest.TestCase):
     def test_skill_and_features_stay_inside_the_limits(self):
         skill = (SKILL / "SKILL.md").read_text()
@@ -104,13 +95,12 @@ class SizeLimitTests(unittest.TestCase):
         for path in FEATURES:
             text = path.read_text()
             self.assertLessEqual(len(text.splitlines()), 80, path.name)
-            self.assertLessEqual(len(text.encode()), TEMPORARY_LIMITS.get(path.name, (8000, 600))[0], path.name)
+            self.assertLessEqual(len(text.encode()), 8000, path.name)
 
     def test_no_line_is_over_600_characters(self):
         for path in [SKILL / "SKILL.md", *FEATURES]:
             for number, line in enumerate(path.read_text().splitlines(), 1):
-                limit = TEMPORARY_LIMITS.get(path.name, (8000, 600))[1]
-                self.assertLessEqual(len(line), limit, "%s:%d" % (path.name, number))
+                self.assertLessEqual(len(line), 600, "%s:%d" % (path.name, number))
         self.assertLessEqual(len(frontmatter()["description"]), 600)
 
     def test_delegation_asks_project_limit_and_optional_family_caps_with_validator(self):
@@ -150,16 +140,16 @@ class SizeLimitTests(unittest.TestCase):
             self.assertTrue(path.is_relative_to(SKILL), str(path))
             loaded.add(path)
             text = path.read_text()
+            if path == REFS / "core.md":
+                # Count the offer. Only an accepted conversion, a settings write or rollback loads the procedure.
+                text = re.sub(r"^On acceptance, before preview or apply, read .*machine-settings\.md.*$",
+                              "", text, flags=re.MULTILINE)
             pending += references(text, path.parent)
         for name in ("core.md", "scan.md", "mode.md", "work-tracking.md", "interview.md", "plain-language.md"):
             self.assertIn(REFS / name, loaded)
         total = sum(len(p.read_bytes()) for p in loaded)
-        # 15050: the beginner path and Quick also ask the compaction threshold (owner decision, 17/11/2026).
-        # +50 bytes in 0.3.3 for the UI review option of the Agent skills block.
-        # +200 bytes in 0.3.5: every feature named in argument-hint and the one-line answer to a stray `add`
-        # (owner decision, 28/11/2026).
-        # TEMPORARY 11/12/2026, measured 19,463 (was 15,300): restore by trimming in the 0.4.0 prose review before the tag.
-        self.assertLessEqual(total, 19500, {str(p.relative_to(SKILL)): p.stat().st_size for p in loaded})
+        # 0.4.0: machine settings source check and conversion offer, measured 16172 bytes.
+        self.assertLessEqual(total, 16200, {str(p.relative_to(SKILL)): p.stat().st_size for p in loaded})
 
 
     def test_beginner_threshold_step_budget(self):
@@ -168,8 +158,7 @@ class SizeLimitTests(unittest.TestCase):
         step = ("references/menu.md", "references/features/compaction.md", "references/compaction-details.md")
         self.assertIn("the menu's threshold", (SKILL / "SKILL.md").read_text())
         total = sum(len((SKILL / name).read_bytes()) for name in step)
-        # TEMPORARY 11/12/2026, measured 16,099 (was 16,000): restore by trimming in the 0.4.0 prose review before the tag.
-        self.assertLessEqual(total, 16150, total)
+        self.assertLessEqual(total, 16000, total)
 
 
 class ConsentInventoryTests(unittest.TestCase):

@@ -5,6 +5,7 @@ unless a test puts its own stub first. Most tests set FNL_WORKTREE_CLEAN=manual,
 the assertions; the background start itself is tested with a patched Popen and a synchronous --background run.
 """
 import importlib.util
+import json
 import os
 import shutil
 import subprocess
@@ -42,7 +43,7 @@ class WorktreeCleanTest(unittest.TestCase):
         self.env = {"PATH": path, "HOME": str(self.home), "ORCHESTRATION_LEDGER": str(self.ledger),
                     "FNL_WORKTREE_CLEAN": "manual", "GIT_CONFIG_NOSYSTEM": "1",
                     "GIT_AUTHOR_NAME": "Test", "GIT_COMMITTER_NAME": "Test",
-                    "GIT_AUTHOR_EMAIL": "test" "@example.invalid", "GIT_COMMITTER_EMAIL": "test" "@example.invalid"}
+                    "GIT_AUTHOR_EMAIL": "test@example.com", "GIT_COMMITTER_EMAIL": "test@example.com"}
         origin = self.base / "origin.git"
         self.git(self.base, "init", "-q", "--bare", "-b", "main", str(origin))
         seed = self.base / "seed"
@@ -82,7 +83,10 @@ class WorktreeCleanTest(unittest.TestCase):
         return result
 
     def dispatch(self, checkout, *, finish=True):
-        dispatch_id = self.ledger_run(*START, "--checkout", str(checkout)).stdout.strip()
+        return self.dispatch_kind(START, checkout, finish=finish)
+
+    def dispatch_kind(self, start, checkout, *, finish=True):
+        dispatch_id = self.ledger_run(*start, "--checkout", str(checkout)).stdout.strip()
         if finish:
             self.ledger_run("finish", dispatch_id, "--outcome", "cancelled", "--checkout", str(checkout))
         return dispatch_id
@@ -115,6 +119,16 @@ class WorktreeCleanTest(unittest.TestCase):
         self.assertIn("branch feat-a", out.stderr)
         self.assertIn("ledger: worktree cleanup: 1 removed", out.stderr)
         self.assertEqual(out.stdout, "")
+
+    def test_clean_worktrees_keeps_a_locked_finished_merged_worktree(self):
+        path = self.worktree("feat-locked")
+        self.dispatch(path)
+        self.git(self.main, "worktree", "lock", str(path))
+
+        self.ledger_run("clean-worktrees")
+
+        self.assertTrue(path.exists())
+        self.assertIn("feat-locked", self.branches())
 
     def test_unmerged_dirty_open_and_foreign_worktrees_stay(self):
         unmerged = self.worktree("feat-c", merge=False)
@@ -151,12 +165,149 @@ class WorktreeCleanTest(unittest.TestCase):
         (stub / "gh").chmod(0o755)
         return dict(self.env, PATH=os.pathsep.join([str(stub), self.env["PATH"]]))
 
+    def release_base(self, name, *worktrees):
+        self.git(self.main, "switch", "-qc", name)
+        for worktree in worktrees:
+            self.git(self.main, "merge", "-q", "--no-ff", "-m", "Merge " + worktree.name, worktree.name)
+        self.git(self.main, "push", "-q", "origin", name)
+        self.git(self.main, "switch", "-q", "main")
+
+    def test_the_approved_release_base_proves_a_merge(self):
+        path = self.worktree("release-feature", merge=False)
+        self.dispatch(path)
+        self.release_base("dev/v1.2.3", path)
+        self.assertIn("kept worktree", self.ledger_run("clean-worktrees").stderr)
+        self.load_ledger()
+        import project_store
+        self.assertTrue(project_store.write_setting(self.main, "release-base", "refs/remotes/origin/dev/v1.2.3"))
+        self.assertIn("1 removed", self.ledger_run("clean-worktrees").stderr)
+        self.assertFalse(path.exists())
+
+    def test_the_forge_proves_only_the_exact_head_on_a_remote_base_of_this_repo(self):
+        path = self.worktree("forge-feature", merge=False)
+        head = self.git(path, "rev-parse", "HEAD").stdout.strip()
+        self.release_base("integration", path)
+        self.git(self.main, "remote", "set-url", "origin", "https://github.com/example/demo.git")
+        self.dispatch(path)
+        for oid, base, repo in (
+            ("0" * len(head), "integration", "example/demo"),
+            (head, "main", "example/demo"),
+            (head, "forge-feature", "someone/else"),
+            (head, "unpublished", "example/demo"),
+            (head, "integration", "example/demo"),
+        ):
+            with self.subTest(oid=oid, base=base, repo=repo):
+                pull = json.dumps([oid, base, repo])
+                env = self.gh_stub(
+                    f'test "$*" = \'api --hostname github.com repos/example/demo/commits/{head}/pulls --paginate '
+                    '--jq .[] | select(.merged_at != null) | [.head.sha, .base.ref, .base.repo.full_name] | @json\' '
+                    f'&& printf "%s\\n" \'{pull}\'\n'
+                )
+                out = self.ledger_run("clean-worktrees", env=env)
+                expected = (oid, base, repo) == (head, "integration", "example/demo")
+                self.assertEqual(not path.exists(), expected, out.stderr)
+
+    def test_a_closed_review_can_name_a_detached_worktree(self):
+        path = self.main / ".wt" / "review"
+        self.git(self.main, "worktree", "add", "-q", "--detach", str(path), "origin/main")
+        start = [*START]
+        start[start.index("implement")] = "review"
+        import contextlib
+        import io
+        ledger, _ = self.load_ledger()
+        args = ledger.build_parser().parse_args(
+            [*start, "--review-kind", "code", "--author", "claude", "--checkout", str(path)])
+        out = io.StringIO()
+        # Routing authorization is tested separately. Exercise the real start/finish records here.
+        with mock.patch.object(ledger, "pick_fields", return_value=({}, None)), \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+            args.func(args)
+        self.ledger_run("finish", out.getvalue().strip(), "--outcome", "cancelled", "--checkout", str(path))
+        out = self.ledger_run("clean-worktrees")
+        self.assertIn("1 removed", out.stderr)
+        self.assertFalse(path.exists())
+
+    def test_explicit_worktrees_still_require_local_ownership_and_no_open_dispatch(self):
+        named = self.worktree("named")
+        running = self.worktree("running")
+        self.dispatch(running, finish=False)
+        other = self.base / "other"
+        self.git(self.base, "clone", "-q", str(self.base / "origin.git"), str(other))
+        foreign = self.base / "foreign"
+        self.git(other, "worktree", "add", "-q", "--detach", str(foreign))
+        out = self.ledger_run("clean-worktrees", "--worktree", str(named), "--worktree", str(running),
+                              "--worktree", str(foreign), code=None)
+        self.assertIn("1 removed", out.stderr)
+        self.assertIn("open dispatch", out.stderr)
+        self.assertIn("not a linked worktree of this repository", out.stderr)
+        self.assertIn("--checkout must belong to the current repository",
+                      self.ledger_run("clean-worktrees", "--dry-run", "--checkout", str(other), code=1).stderr)
+        self.assertFalse(named.exists())
+        self.assertTrue(running.exists())
+        self.assertTrue(foreign.exists())
+
+    def ignored_results(self, path):
+        with (self.main / ".git/info/exclude").open("a") as handle:
+            handle.write("\n.finolabs/ignored/\nevals/results/\ncache/\n")
+        for name in (".finolabs/ignored/workspace.txt", "evals/results/transcript.txt", "cache/cache.txt"):
+            result = path / name
+            result.parent.mkdir(parents=True)
+            result.write_text(name)
+        return self.main / ".finolabs/retired" / path.name
+
+    def test_dry_run_reports_candidates_and_reasons_without_writing(self):
+        path = self.worktree("preview")
+        self.dispatch(path)
+        retired = self.ignored_results(path)
+        running = self.worktree("preview-running")
+        self.dispatch(running, finish=False)
+        before = self.git(self.main, "worktree", "list", "--porcelain").stdout
+        state = set(self.ledger.parent.rglob("*"))
+        out = self.ledger_run("clean-worktrees", "--dry-run")
+        self.assertIn(f"would remove worktree {path}", out.stderr)
+        self.assertIn(f"kept worktree {running} (open dispatch", out.stderr)
+        self.assertEqual(self.git(self.main, "worktree", "list", "--porcelain").stdout, before)
+        self.assertEqual(set(self.ledger.parent.rglob("*")), state)
+        self.assertFalse(retired.exists())
+
+    def test_copies_only_ignored_regular_results_with_private_modes(self):
+        path = self.worktree("copy-results")
+        self.dispatch(path)
+        retired = self.ignored_results(path)
+        (path / "evals/results/link").symlink_to(self.main / "README.md")
+        self.ledger_run("clean-worktrees")
+        self.assertFalse(path.exists())
+        for name in (".finolabs/ignored/workspace.txt", "evals/results/transcript.txt"):
+            saved = retired / name
+            self.assertEqual(saved.read_text(), name)
+            self.assertEqual(saved.stat().st_mode & 0o777, 0o600)
+            self.assertEqual(saved.parent.stat().st_mode & 0o777, 0o700)
+        self.assertFalse((retired / "cache").exists())
+        self.assertFalse((retired / "evals/results/link").is_symlink())
+
+    def test_an_archive_collision_keeps_the_worktree_and_the_existing_file(self):
+        path = self.worktree("copy-collision")
+        self.dispatch(path)
+        retired = self.ignored_results(path)
+        existing = retired / "evals/results/transcript.txt"
+        existing.parent.mkdir(parents=True, mode=0o700)
+        for folder in (retired.parent, retired, retired / "evals"):
+            folder.chmod(0o700)
+        existing.write_text("earlier")
+        existing.chmod(0o600)
+        out = self.ledger_run("clean-worktrees", code=1)
+        self.assertIn("could not preserve ignored results", out.stderr)
+        self.assertTrue(path.exists())
+        self.assertEqual(existing.read_text(), "earlier")
+
     def test_an_inherited_gh_repo_never_proves_a_merge(self):
         path = self.worktree("feat-l", merge=False)
         head = self.git(path, "rev-parse", "HEAD").stdout.strip()
-        # The stub answers "merged at this head" only when GH_REPO names another repository.
-        env = self.gh_stub('if [ -n "$GH_REPO" ]; then echo \'[{"number": 1, "headRefOid": "' + head +
-                           '"}]\'; else echo \'[]\'; fi\n')
+        self.release_base("integration", path)
+        self.git(self.main, "remote", "set-url", "origin", "https://github.com/example/demo.git")
+        # The stub answers "merged at this head" only when GH_REPO leaks into the child.
+        pull = json.dumps([head, "integration", "example/demo"])
+        env = self.gh_stub(f'if [ -n "$GH_REPO" ]; then printf "%s\\n" \'{pull}\'; fi\n')
         env["GH_REPO"] = "someone/else"
         self.dispatch(path)
         out = self.ledger_run("clean-worktrees", env=env)
@@ -166,32 +317,16 @@ class WorktreeCleanTest(unittest.TestCase):
     def test_an_inherited_git_dir_never_proves_a_merge(self):
         path = self.worktree("feat-l2", merge=False)
         head = self.git(path, "rev-parse", "HEAD").stdout.strip()
+        self.release_base("integration", path)
+        self.git(self.main, "remote", "set-url", "origin", "https://github.com/example/demo.git")
         # The stub answers "merged at this head" only when a GIT_* override reaches it.
-        env = self.gh_stub('if env | grep -q "^GIT_"; then echo \'[{"number": 1, "headRefOid": "' + head +
-                           '"}]\'; else echo \'[]\'; fi\n')
+        pull = json.dumps([head, "integration", "example/demo"])
+        env = self.gh_stub(f'if env | grep -q "^GIT_"; then printf "%s\\n" \'{pull}\'; fi\n')
         env["GIT_DIR"] = str(self.base / "origin.git")
         self.dispatch(path)
         out = self.ledger_run("clean-worktrees", env=env)
         self.assertTrue(path.exists())
         self.assertIn("merged=no", out.stderr)
-
-    def test_the_forge_proves_a_pruned_squash_merge(self):
-        path = self.worktree("feat-p", merge=False)
-        head = self.git(path, "rev-parse", "HEAD").stdout.strip()
-        self.git(self.main, "push", "-q", "origin", "--delete", "feat-p")
-        self.git(self.main, "fetch", "-q", "--prune", "origin")
-        env = self.gh_stub("echo '[{\"number\": 8, \"headRefOid\": \"" + head + "\"}]'\n")
-        self.dispatch(path)
-        out = self.ledger_run("clean-worktrees", env=env)
-        self.assertFalse(path.exists(), out.stderr)
-
-    def test_the_forge_proves_a_squash_merge(self):
-        path = self.worktree("feat-q", merge=False)
-        head = self.git(path, "rev-parse", "HEAD").stdout.strip()
-        env = self.gh_stub("echo '[{\"number\": 7, \"headRefOid\": \"" + head + "\"}]'\n")
-        self.dispatch(path)
-        out = self.ledger_run("clean-worktrees", env=env)
-        self.assertFalse(path.exists(), out.stderr)
 
     # -- triggers
 
@@ -257,7 +392,7 @@ class WorktreeCleanTest(unittest.TestCase):
         return path, ledger, sweep, info, default
 
     def claim(self, ledger, sweep, info, default):
-        return ledger.claim(sweep, info, default, None, sweep.spellings(str(self.base)), str(self.main))
+        return ledger.claim(sweep, info, sweep.spellings(str(self.base)), str(self.main))
 
     def retiring(self):
         return sorted((self.main / ".wt").glob(".fnl-retiring-*"))

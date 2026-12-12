@@ -67,7 +67,7 @@ class ManifestTest(unittest.TestCase):
             ("Stop", None, "afk_stop_hook.py", (), 5, None),
             ("PermissionRequest", None, "afk_permit_hook.py", (), 5, None),
             ("PreCompact", None, "precompact.py", (), 5, None),
-            ("PreToolUse", "Write|Edit|MultiEdit|NotebookEdit", "auto_gate_hook.py", (), 5, None),
+            ("PreToolUse", "Write|Edit|MultiEdit|NotebookEdit|Bash|Monitor", "auto_gate_hook.py", (), 5, None),
             ("PreToolUse", "AskUserQuestion", "away_gate_hook.py", (), 5, None),
             ("StopFailure", None, "quota_limit_hook.py", (), 5, None),
         ])
@@ -224,7 +224,7 @@ class ManifestTest(unittest.TestCase):
         fields = dict(line.split(": ", 1) for line in frontmatter.strip().splitlines())
         self.assertEqual(fields["name"], path.parent.name)
         self.assertEqual(fields["disable-model-invocation"], "true")
-        self.assertEqual(fields["argument-hint"], '"[start [hours]|stop]"')
+        self.assertEqual(fields["argument-hint"], '"[start [hours]|stop|repos]"')
         self.assertIsNone(alias_target("afk"))
         self.assertIn("scripts/afk.py", body)
         # The old names are dropped, with no alias.

@@ -162,7 +162,7 @@ def set_setting(cwd, key, value, expect=None):
         changed = store.write_setting(ident.checkout, key, value, ident=ident)
         store.ensure_excluded(ident.checkout)
         return changed
-    if (key not in ('ledger', 'tasks', 'parallel', 'parallel-caps', *store.RELEASE_DEFAULTS, *store.RELEASE_FLOW_KEYS)
+    if (key not in ('ledger', 'tasks', 'parallel', 'parallel-caps', store.RELEASE_BASE, *store.RELEASE_DEFAULTS, *store.RELEASE_FLOW_KEYS)
             or value is not None and not valid_setting(key, value)):
         raise ValueError('invalid project setting')
     # Keep the consent schema shared with metrics, without a cross-skill import. The parallel, auto-merge and release
@@ -1067,7 +1067,7 @@ def main(argv=None):
     parser.add_argument('choice', choices=('on', 'off', 'settings'))
     parser.add_argument('--set')
     parser.add_argument('--clear', choices=('ledger', 'tasks', 'parallel', 'parallel-caps', 'autopilot', 'auto-merge',
-                                           'decision-matrix', *store.RELEASE_DEFAULTS, *store.RELEASE_FLOW_KEYS))
+                                           'decision-matrix', store.RELEASE_BASE, *store.RELEASE_DEFAULTS, *store.RELEASE_FLOW_KEYS))
     parser.add_argument('--show', choices=('release',))
     parser.add_argument('--reset', action='store_true')
     parser.add_argument('--yes', action='store_true')

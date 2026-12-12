@@ -14,11 +14,11 @@ Enforcer for every rule in this file: agent judgment (advisory).
 | Surface | Image evidence |
 | --- | --- |
 | Web page or web app | Use the repository's browser policy or its approved end-to-end tooling first. Otherwise use a host browser pane or extension against the project's local server, or attach over CDP to an already-running shared browser. This gate never launches a private browser, including via Playwright or Puppeteer. |
-| Native app | Capture the actual screen from an authorized simulator or emulator, or take an OS screenshot of the running app. Include the device size and relevant state. |
+| Native app | Capture only the app's own window, from an authorized simulator or emulator or with an OS window screenshot. Include the device size and relevant state. |
 | Slides | Use the authoring tool's native export for each affected slide at presentation size. Inspect every slide in scope, not just thumbnails or the cover. |
 | Artifacts | Render each affected page or state with its native renderer at the delivery size. For HTML, use the web capture rule above. |
 | Charts and dashboards | Export or capture the chart with real data at its embedded and delivery sizes. Include its surrounding labels and legend where they affect interpretation. For an interactive chart use the capture rule for its host surface. |
 
 ## Optional references
 
-Pass the spec or moodboard with the source and captures, as an attachment or an accessible reference. Name the relevant section, slide or frame in the review brief. Use the **spec** to check constraints and acceptance criteria. Use the **moodboard** to check direction, such as density, contrast or tone. Do not treat a moodboard as a layout to copy or use it to waive a spec constraint. Without either, judge against the task and the existing design system. Record which reference informed the verdict.
+Pass the spec or moodboard the user supplied with the source and captures. Name the relevant section, slide or frame in the review brief. Use the **spec** to check constraints and acceptance criteria. Use the **moodboard** to check direction, such as density, contrast or tone. Do not treat a moodboard as a layout to copy or use it to waive a spec constraint. Without either, judge against the task and the existing design system. Record which reference informed the verdict.
