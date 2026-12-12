@@ -24,7 +24,7 @@ Rule table (each row names its enforcer; unknown input fails closed):
 | A precedent packet holds at most eight excerpts and 8 KB; a secret or machine path drops an excerpt; excerpts need the separate consent | packet_check |
 | `--approve-request <digest>` on a rule, advisor or host attempt settled on option 1 stores a permission approval for the afk permission hook (away_lease.record_permit: 64-hex digest, live lease, used once within 30 minutes); `check` never reads or consumes it | log, permit_subject |
 | `goal --items-file` appends up to 30 entries from `.finolabs/briefs/` to the covered repository's queue (30 open, 120 total) and increases its revision; `answers --items-file` replaces up to 20 screened question/answer pairs in that queue; queues are cleared with the lease | goal, answers, clear_queues |
-| `repos` reads or writes the separate local registry without granting coverage; edit membership outside a live lease and change a coordinator during one only for a covered checkout | edit_repos, afk_registry |
+| `repos` reads or writes the shared local registry without granting coverage; edit membership outside a live lease and change a coordinator during one only for a covered checkout | edit_repos, repo_registry |
 | `log --item <n>` belongs to action, merge and parked and names an item of this repository's queue; `--done` (action, merge) marks it done, a parked record marks it parked | log |
 | Logs are scoped to the covered repository and lease; an idle record needs an empty open queue and keeps its revision; a stopped or expired lease needs no idle record; session ids on idle or parked records are hashed | log |
 | `stop` without `--all` is refused (an agent whose work is done logs idle); `stop --all` ends the machine lease | main, stop |
@@ -39,11 +39,6 @@ contents. Setup changes need a new lease. There is no long-lived process. `check
 that a later command runs with the same working directory, metadata or environment.
 """
 import argparse
-from contextlib import contextmanager
-try:
-    import fcntl
-except ImportError:
-    raise ImportError("finolabs-vibecode needs POSIX file APIs (pwd, fcntl) and supports macOS and Linux; on Windows run it under WSL.") from None
 import hashlib
 import json
 import math
@@ -66,7 +61,8 @@ import secret_patterns
 from away_lease import (MAX_REPOSITORIES, covered_repository, finite, permits_lock, private_info, read_lease,
                         read_private, repository_identity)
 import afk_overlay  # the owner-approved overlay of repository rules (docs/specs/afk-overlay.md)
-import afk_registry
+import repo_registry
+from repo_registry import locked_state as private_folder
 
 # Defaults of the numeric lines; a missing line takes its default.
 DEFAULTS = {'Hosts': 'Claude Code', 'Lease hours': 8, 'Quota floor percent': 15}
@@ -154,28 +150,6 @@ def digest(value):
 def write_private(folder, name, raw):
     private_info(folder, name)
     dr.atomic_write(folder, name, raw)
-
-
-@contextmanager
-def private_folder():
-    root = dr.consent_root()
-    if root is None:
-        raise ValueError('afk data root is invalid')
-    # The default anchor also must not be inside a repository.
-    with dr.root_folder(create=True):
-        pass
-    with dr.relocated_folder(root):
-        pass
-    with dr.data_folder('state', create=True, private=True) as state:
-        with dr.descend(state, 'autopilot', create=True, private=True) as folder:
-            private_info(folder, 'lock')
-            fd = os.open('lock', os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600, dir_fd=folder)
-            try:
-                private_info(folder, 'lock')
-                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                yield folder
-            finally:
-                os.close(fd)
 
 
 def save_lease(folder, lease):
@@ -357,7 +331,7 @@ def report_return(folder, lease):
         print('afk return report: log unreadable')
         return
     try:
-        names = {key: entry['name'] for key, entry in afk_registry.snapshot().items()}
+        names = {key: entry['name'] for key, entry in repo_registry.snapshot().items()}
     except (OSError, ValueError):
         names = {}
     kinds = ('review-fallback', 'merge', 'decision', 'parked')
@@ -434,7 +408,7 @@ def read_items_file(path, cap):
     finally:
         os.close(fd)
     try:
-        items = json.loads(raw.decode('utf-8'), object_pairs_hook=afk_registry.unique_object)
+        items = json.loads(raw.decode('utf-8'), object_pairs_hook=repo_registry.unique_object)
     except (ValueError, RecursionError):
         raise Refusal('--items-file holds no JSON list') from None
     if not isinstance(items, list):
@@ -473,7 +447,7 @@ def validate_answers(items):
         for field, limit in (('question', 200), ('answer', 300)):
             value = item[field]
             plain = value.replace('\n', '').replace('\r', '').replace('\t', '') if isinstance(value, str) else None
-            if plain is None or (plain and not afk_registry.display_text(plain)) or len(value) > limit or text_floor(value):
+            if plain is None or (plain and not repo_registry.display_text(plain)) or len(value) > limit or text_floor(value):
                 raise Refusal(f'answer {number}: {field} must be plain text within {limit} characters and pass the credential screen')
 
 
@@ -2045,16 +2019,17 @@ def rules():
 
 def list_repos(args):
     try:
-        rows = afk_registry.rows(afk_registry.snapshot(), now())
+        rows = repo_registry.rows(repo_registry.snapshot(), now())
     except (OSError, ValueError):
-        raise Refusal('afk repository registry is unreadable') from None
+        raise Refusal('shared repository registry is unreadable') from None
     if args.json:
         print(json.dumps(rows, ensure_ascii=False, separators=(',', ':')))
         return
     print(f'Afk repositories: {len(rows)}')
     for row in rows:
         coord = row['coordinator']
-        session = f"{coord['host']}, {coord['age_seconds'] // 60} min ago" if coord else 'none'
+        session = 'none' if coord is None else (
+            f"{coord['host']} ({coord['install'] or 'unknown install'}), {coord['age_seconds'] // 60} min ago")
         print(f"{row['name']} | {row['checkout']} | {row['state']} | coordinator: {session}")
 
 
@@ -2067,29 +2042,29 @@ def edit_repos(folder, args):
         raise Refusal('repos add and remove need the lease to end first')
     with dr.data_folder() as root:
         try:
-            entries = afk_registry.read(root)
+            entries = repo_registry.read(root)
         except (OSError, ValueError):
-            raise Refusal('afk repository registry is unreadable') from None
+            raise Refusal('shared repository registry is unreadable') from None
         if command == 'remove' and args.name is not None:
             matches = [key for key, entry in entries.items() if entry['name'] == args.name]
             if len(matches) != 1:
                 raise Refusal('repos remove --name needs exactly one registered repository with that name')
             key = matches[0]
-            if afk_registry.checkout_state(key, entries[key]['checkout']) == 'identity mismatch':
+            if repo_registry.checkout_state(key, entries[key]['checkout']) == 'identity mismatch':
                 raise Refusal('registered checkout identity mismatch')
         else:
             path = os.path.abspath(args.repo) if args.repo is not None else os.getcwd()
             ident, key = repository_identity(path)
             if key is None and command == 'remove':
                 matches = [recorded for recorded, entry in entries.items() if entry['checkout'] == path]
-                if len(matches) == 1 and afk_registry.checkout_state(matches[0], path) == 'missing checkout':
+                if len(matches) == 1 and repo_registry.checkout_state(matches[0], path) == 'missing checkout':
                     key = matches[0]
             if key is None:
                 raise Refusal('repos needs a checkout with a known identity')
             checkout = str(ident.main) if ident is not None else path
             if any(entry['checkout'] == checkout and recorded != key for recorded, entry in entries.items()):
                 raise Refusal('registered checkout identity mismatch')
-            if key in entries and ident is not None and afk_registry.checkout_state(key, entries[key]['checkout']) != 'ready':
+            if key in entries and ident is not None and repo_registry.checkout_state(key, entries[key]['checkout']) != 'ready':
                 raise Refusal('registered checkout identity mismatch')
         if live and key not in lease['repositories']:
             raise Refusal('repos coordinator: not-covered. Run it for a covered repository.')
@@ -2098,8 +2073,8 @@ def edit_repos(folder, args):
                 print('afk repository already registered')
                 return
             entry = dict(name=ident.main.name, checkout=checkout, coordinator=None)
-            if len(entries) >= MAX_REPOSITORIES or not afk_registry.valid_entry(entry):
-                raise Refusal(f'afk registry needs a valid checkout and holds at most {MAX_REPOSITORIES} repositories')
+            if len(entries) >= MAX_REPOSITORIES or not repo_registry.valid_entry(entry):
+                raise Refusal(f'repository registry needs a valid checkout and holds at most {MAX_REPOSITORIES} repositories')
             entries[key] = entry
             message = 'afk repository added'
         elif key not in entries:
@@ -2110,22 +2085,30 @@ def edit_repos(folder, args):
         else:
             previous = entries[key]['coordinator']
             if args.clear:
-                if args.host is not None:
-                    raise Refusal('repos coordinator --clear takes no --host')
+                if args.host is not None or args.install is not None:
+                    raise Refusal('repos coordinator --clear takes no --host or --install')
                 coordinator, message = None, 'afk coordinator cleared'
             else:
-                if not afk_registry.session_valid(args.host, args.session):
+                if not repo_registry.session_valid(args.host, args.session):
                     raise Refusal('repos coordinator needs --host and a valid host session id, or --clear')
-                coordinator = dict(host=args.host, session=args.session, updated=current)
-                replaced = previous and (previous['host'], previous['session']) != (args.host, args.session)
+                if not repo_registry.install_valid(args.host, args.install):
+                    raise Refusal('repos coordinator needs a valid install label for the host')
+                coordinator = repo_registry.coordinator_record(args.host, args.session, current, previous,
+                                                               install=args.install)
+                if coordinator is previous:
+                    print('afk coordinator kept')
+                    return
+                replaced = previous and any(previous[field] != coordinator[field]
+                                            for field in ('host', 'install', 'session'))
                 message = 'afk coordinator replaced' if replaced else 'afk coordinator recorded'
             entries[key]['coordinator'] = coordinator
-        afk_registry.write(root, entries)
+        repo_registry.write(root, entries)
     print(message)
 
 
 def repos_parser(sub):
-    repos = sub.add_parser('repos', allow_abbrev=False)
+    purpose = 'View or edit the shared repository registry for afk and handoff'
+    repos = sub.add_parser('repos', allow_abbrev=False, help=purpose, description=purpose)
     commands = repos.add_subparsers(dest='repos_command', required=True)
     listing = commands.add_parser('list', allow_abbrev=False)
     listing.add_argument('--json', action='store_true')
@@ -2135,7 +2118,8 @@ def repos_parser(sub):
     remove.add_argument('--name')
     coord = commands.add_parser('coordinator', allow_abbrev=False)
     coord.add_argument('--repo')
-    coord.add_argument('--host', choices=sorted(afk_registry.SESSION_IDS))
+    coord.add_argument('--host', choices=sorted(repo_registry.SESSION_IDS))
+    coord.add_argument('--install', help='the coordinator install label for this host')
     mode = coord.add_mutually_exclusive_group(required=True)
     mode.add_argument('--session')
     mode.add_argument('--clear', action='store_true')

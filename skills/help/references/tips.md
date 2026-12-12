@@ -18,6 +18,7 @@ Read the shared rules in [map.md](map.md#rules). Give the tips that fit the ques
 - **Let Claude Code stop unqueued heavy jobs.** `/setup delegation` can turn on the heavy-job gate: a command like `docker compose up` must then run through `heavy_run.py`, one heavy job at a time on the machine.
 - **See the grid before you change routing.** `/setup delegation` shows the decision matrix as a grid and writes nothing until you say yes to that exact preview; `/setup doctor` says which source routes and which rows have fewer than two candidates.
 - **Save before quota runs out.** Save a repository handover after each accepted run, merge or settled decision and at the ledger's low-quota warning.
+- **Save every coordinator.** Type `/handoff all` while recipients still have quota. It costs a turn per recipient. If a host has already run out, use `/handoff takeover all` from a fresh session to choose repositories based on recorded evidence.
 - **Wrap up instead of losing context.** Ask `handoff` to save progress or hand over. It saves the handover through `tidy` so the next session can continue.
 - **One pull request per spec.** The agent opens a draft pull request before the first task and reviews it once, when every task has landed; ask follow-ups to join the open pull request instead of a new one.
 - **Join the unit’s open integration branch.** Check before branching or opening a pull request, so the unit’s tasks land through one draft.

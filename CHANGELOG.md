@@ -101,6 +101,7 @@ In phase 0 the removals below are breaking, so this release bumps MINOR, and the
 ### Added
 
 - Open another host in the repository and use `handoff takeover` to resume from the latest repository handover. The coordinator record is advisory, and dispatch warns when the current host should save before its quota runs out.
+- `/handoff all` asks known coordinators to save before quota runs out. `/handoff takeover all` surveys local work and later activity so you can pick which repositories a replacement takes. It can reconstruct a missing or stale handover. Afk and handoff share the local `repositories.json` registry. Repository saves and takeovers register coordinators when possible. The registry keeps the coordinator’s install label when known and uses Claude Code’s verified desktop messaging ID for discovery. Only a lease grants away coverage.
 - `/status` shows seven days of implementation dispatches from the ledger and kept tasks from existing usage events. The kept count requires usage metrics.
 
 - Opt in to one release branch per version or use local development builds through `/setup release`. Approve your own build and return commands, then see the recorded build in `/status`. Both switches default to off. [Release flow](docs/specs/release-flow.md).

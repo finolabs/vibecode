@@ -22,7 +22,7 @@ Dependency: `delegate`. <script> is <delegate folder>/scripts/afk.py; if it is a
 
 ## Repositories
 
-`/afk repos` shows the local registry (`afk.py repos list`).
+`/afk repos` shows the shared repository registry used by afk and handoff (`afk.py repos list`).
 
 ## Work inside the lease
 

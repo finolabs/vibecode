@@ -64,18 +64,18 @@ class CheckupTest(unittest.TestCase):
     def setup_item(self, name):
         return next(row for row in self.data()["setup"] if row["check"] == name)
 
-    def test_doctor_reports_afk_registry_count_stale_and_unreadable_state(self):
-        self.assertEqual(self.setup_item("afk registry")["reason"], "0 repositories")
+    def test_doctor_reports_repo_registry_count_stale_and_unreadable_state(self):
+        self.assertEqual(self.setup_item("repository registry")["reason"], "0 repositories")
         key = hashlib.sha256(str(self.repo).encode()).hexdigest()
-        registry = self.write(self.home / ".finolabs/vibecode/afk.json", json.dumps({
+        registry = self.write(self.home / ".finolabs/vibecode/repositories.json", json.dumps({
             "version": 1, "repositories": {key: {"name": self.repo.name, "checkout": str(self.repo),
                                                   "coordinator": None}}}))
         registry.chmod(0o600)
-        self.assertEqual(self.setup_item("afk registry")["reason"], "1 repositories")
+        self.assertEqual(self.setup_item("repository registry")["reason"], "1 repositories")
         (self.repo / ".git").rename(self.repo / "git-moved")
-        self.assertIn("identity mismatch", self.setup_item("afk registry")["reason"])
+        self.assertIn("identity mismatch", self.setup_item("repository registry")["reason"])
         registry.chmod(0o644)
-        self.assertIn("unreadable", self.setup_item("afk registry")["reason"])
+        self.assertIn("unreadable", self.setup_item("repository registry")["reason"])
 
     def agy_rules(self, *allow, extra=None):
         settings = {"permissions": {"allow": list(allow), **(extra or {})}}

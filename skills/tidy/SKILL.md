@@ -7,7 +7,7 @@ description: Name and rename sessions, clean up delegated work, save handovers a
 
 **Advisory (agent judgment):** Talk to the user in the language they are using, including questions and option labels; keep command names, flags, file paths, skill names and other technical names unchanged.
 
-The coordinator runs this skill; a delegated run leaves it to the coordinator (enforcer: `context_snapshot.py probe`, `quota_probe.py read` and `delegate`'s `handover_state.py write` refuse in worker mode).
+The coordinator runs this skill (enforcer: `context_snapshot.py probe`, `quota_probe.py read` and `delegate`'s `handover_state.py write`, `take` and `survey` refuse in worker mode).
 
 ## Context pressure
 

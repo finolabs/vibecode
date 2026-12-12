@@ -275,9 +275,11 @@ original without a backup; an idle open descriptor alone is not detected and a c
 provider copies cannot be undone. HOME remains reachable: the protection is environment-only for headless
 command forms, excluding interactive, desktop-app sessions and in-session subagents. Private HOME is deferred.
 
-## afk repository registry
+## Shared repository registry
 
-`<data root>/afk.json` stays on this machine. This owner-only file (0600, version 1, up to 32 entries and 64 KiB) is keyed by repository identity digest. Each entry holds the folder name and absolute main checkout path and, when recorded, the coordinator's host, session id and update time. `/afk repos` lists it. `/setup afk` offers edits after consent. Remove an entry with `afk.py repos remove` or delete `afk.json` by hand when the lease has ended. `/status purge` keeps it. The registry supplies defaults at start.
+`<data root>/repositories.json` stays on this machine. This owner-only file (0600, version 1, up to 32 entries and 64 KiB) is keyed by repository identity digest. Each entry holds the folder name and absolute main checkout path and, when recorded, the coordinator's host, install label (or null), session ID and update time. Install resolution can read the host's config-folder setting through the delegate resolver, and stores only the label. For a Claude Code UUID, the registry writer reads the two host-provided session variables, `CLAUDE_CODE_SESSION_ID` and `CLAUDE_CODE_HOST_SESSION_ID`, to verify a desktop ID for discovery. The validated ID can appear in the private registry and its JSON listing. The holder and the handover keep using hashes of the supplied ID. `/afk repos` lists it. `/setup afk` offers edits after consent. A repository handover save or takeover also records the checkout and coordinator when possible. Remove an entry with `afk.py repos remove` or delete `repositories.json` by hand when the lease has ended. `/status purge` keeps it. Afk and handoff share the registry. At afk start it supplies coverage choices. Only a lease grants coverage.
+
+The handover survey reads local metadata. It prints registered checkout paths, coordinator hosts and install labels, holder hashes, handover times, open dispatch IDs and activity counts. Handover text, ledger task labels and linked worktree paths stay out of the output. On the user's `/handoff all`, the host's session messaging can send the fixed save request with the repository folder name. A coordinator's reply gives the save outcome, open runs and next action. Takeover can use authorized GitHub PR reads from the matching checkout.
 
 ## afk lease and log
 

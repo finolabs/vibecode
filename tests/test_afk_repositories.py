@@ -16,7 +16,7 @@ class AfkRepositoriesTest(AfkBase):
         (self.other / '.git').mkdir(parents=True)
         (self.other / '.git/HEAD').write_text('ref: refs/heads/topic\n')
         (self.other / '.git/config').write_text(ORIGIN_CONFIG.replace('/demo.git', '/other.git'))
-        self.registry = self.root / 'afk.json'
+        self.registry = self.root / 'repositories.json'
 
     def ok(self, *args):
         status, output = self.invoke(*args)
@@ -166,6 +166,44 @@ class AfkRepositoriesTest(AfkBase):
         self.refused('repos', 'coordinator', '--repo', str(self.repo), '--clear')
         self.ok('repos', 'remove', '--name', self.repo.name)
         self.assertEqual(json.loads(self.ok('repos', 'list', '--json')), [])
+
+    def test_desktop_coordinator_and_install(self):
+        first = '11111111-1111-1111-1111-111111111111'
+        second = '22222222-2222-2222-2222-222222222222'
+        desktop = 'local_' + second
+        command = ('repos', 'coordinator', '--host', 'claude-code', '--session', first)
+        self.ok('repos', 'add')
+        env = {'CLAUDE_CODE_SESSION_ID': first, 'CLAUDE_CODE_HOST_SESSION_ID': desktop}
+        with patch.dict(os.environ, env, clear=True):
+            self.ok(*command, '--install', 'claudealt')
+        with patch.dict(os.environ, {}, clear=True):
+            self.ok(*command, '--install', 'claudealt')
+            coord = json.loads(self.ok('repos', 'list', '--json'))[0]['coordinator']
+            self.assertEqual((coord['install'], coord['session']), ('claudealt', desktop))
+            self.assertIn('claudealt', self.ok('repos', 'list'))
+            self.refused(*command, '--install', '/example/config')
+            self.refused(*command, '--install', 'codexalt')
+            self.refused('repos', 'coordinator', '--clear', '--install', 'claudealt')
+            self.assertIn('replaced', self.ok(*command, '--install', 'claudeother'))
+            coord = json.loads(self.ok('repos', 'list', '--json'))[0]['coordinator']
+            self.assertEqual((coord['install'], coord['session']), ('claudeother', first))
+
+    def test_registry_requires_a_valid_install_field(self):
+        self.ok('repos', 'add')
+        self.ok('repos', 'coordinator', '--host', 'codex', '--session',
+                '11111111-1111-1111-1111-111111111111')
+        registry = json.loads(self.registry.read_text())
+        coord = next(iter(registry['repositories'].values()))['coordinator']
+        coord.pop('install', None)
+        self.registry.write_text(json.dumps(registry))
+        self.refused('repos', 'list')
+        for invalid in ('/example/config', 'claudealt', 123):
+            coord['install'] = invalid
+            self.registry.write_text(json.dumps(registry))
+            self.refused('repos', 'list')
+        coord['install'] = None
+        self.registry.write_text(json.dumps(registry))
+        self.assertIsNone(json.loads(self.ok('repos', 'list', '--json'))[0]['coordinator']['install'])
 
     def test_remove_by_checkout_path_when_the_registered_folder_is_missing(self):
         self.ok('repos', 'add')

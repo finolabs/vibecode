@@ -16,7 +16,8 @@ import sys
 import time
 
 sys.dont_write_bytecode = True
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
 import data_root as dr
 
 LIMIT = 8 * 1024
@@ -40,10 +41,31 @@ def filename(session):
     return session_digest(session)[:16] + ".md"
 
 
-def repository_key(repo):
+def repository(repo):
     from project_store import identity, identity_digest
     result, ident = identity(repo)
-    return identity_digest(ident.main) if result == "found" else None
+    return (ident.main, identity_digest(ident.main)) if result == "found" else (None, None)
+
+
+def repository_key(repo):
+    return repository(repo)[1]
+
+
+def use_delegate_scripts():
+    """The plugin's top-level copy uses the helpers shipped with delegate."""
+    scripts = HERE.parent / "skills" / "delegate" / "scripts"
+    if (scripts / "repo_registry.py").is_file() and str(scripts) not in sys.path:
+        sys.path.insert(1, str(scripts))
+
+
+def register(main, key, host, session, *, previous_holder=None):
+    try:
+        use_delegate_scripts()
+        from repo_registry import record_coordinator
+        record_coordinator(main, key, "claude-code" if host == "claude" else host, session, time.time(),
+                           previous_holder=previous_holder)
+    except Exception:
+        pass  # an unavailable, busy or full registry must never invalidate a saved handover or holder
 
 
 def safe_file(info):
@@ -63,8 +85,8 @@ def read_file(folder, name):
         return info.st_mtime, raw.decode("utf-8")
 
 
-def handovers(folder, *, session=None, repo=None):
-    for name in os.listdir(folder):
+def handovers(folder, *, session=None, repo=None, names=None):
+    for name in os.listdir(folder) if names is None else names:
         parts = HANDOVER_NAME.fullmatch(name)
         if not parts or (session is not None and parts[1] != session) or (repo is not None and parts[2] != repo):
             continue
@@ -134,7 +156,7 @@ def holder(repo, session):
 
 
 def take(repo, session, host):
-    key = repository_key(repo)
+    main, key = repository(repo)
     if key is None:
         raise ValueError("invalid repository")
     with dr.data_folder("state/handover", create=True, private=True) as folder:
@@ -142,6 +164,8 @@ def take(repo, session, host):
         previous = read_holder(folder, key)
         record = {"session": session_digest(session), "host": host, "since": int(time.time())}
         dr.atomic_write(folder, holder_file(key), json.dumps(record).encode("utf-8"))
+        prior_session = previous["session"] if previous is not None and previous["host"] == host else None
+        register(main, key, host, session, previous_holder=prior_session)
     return previous
 
 
@@ -190,7 +214,7 @@ def write(session, text, repo=None, host="claude"):
         raise ValueError("invalid handover")
     try:
         name = filename(session)
-        key = repository_key(repo) if repo is not None else None
+        main, key = repository(repo) if repo is not None else (None, None)
         with dr.data_folder("state/handover", create=True, private=True) as folder:
             # Serialize writers across sessions so scan/write/evict keeps the cap.
             # The folder descriptor releases the lock on exit; readers never wait.
@@ -204,6 +228,8 @@ def write(session, text, repo=None, host="claude"):
             dr.atomic_write(folder, name, raw)
             if existing >= MAX_FILES and name in evict(folder):
                 return TOOK_OVER_AT_CAP if other else False
+            if key is not None and not other:
+                register(main, key, host, session)
         return TOOK_OVER if other else True
     except Exception:
         return False
@@ -258,6 +284,8 @@ def main():
         reader = commands.add_parser("read")
         reader.add_argument("--session", required=True)
         commands.add_parser("latest").add_argument("--repo", required=True)
+        commands.add_parser("survey", help="Show local evidence for registered repositories").add_argument(
+            "--json", action="store_true")
         for action in ("take", "holder"):
             command = commands.add_parser(action)
             command.add_argument("--repo", required=True)
@@ -265,7 +293,7 @@ def main():
             if action == "take":
                 command.add_argument("--host", choices=HOSTS, required=True)
         args = parser.parse_args()
-        if args.action in ("write", "take"):
+        if args.action in ("write", "take", "survey"):
             from run_env import refuse_in_worker_mode  # docs/specs/worker-mode.md B1
             refuse_in_worker_mode()
         if args.action == "read":
@@ -281,6 +309,15 @@ def main():
             previous = take(args.repo, args.session, args.host)
             if previous is not None:
                 print_readback(f"Previous holder host={previous['host']} age={age_minutes(previous['since'])}m\n")
+            return 0
+        if args.action == "survey":
+            use_delegate_scripts()
+            from handover_survey import render, survey
+            try:
+                print_readback(render(survey(handovers, read_holder, REPOSITORY_LIFETIME), args.json))
+            except (OSError, ValueError):
+                print("Handover survey refused: repository registry unreadable.", file=sys.stderr)
+                return 2
             return 0
         filename(args.session)
         if args.focus is not None:
