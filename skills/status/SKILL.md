@@ -21,7 +21,8 @@ Run these steps for the current repository. Use the paths in this skill's base d
 
 ## Purge
 
-When the argument is `purge`, skip the report. Confirm that the user wants to delete the recorded usage events, old `data.js`, `dashboard.html`, `dashboard.js`, registered names in `projects.json`, heavy-job tickets, and saved test batches and baselines. Ask through the host's native question tool when the session has one. Offer neutral Yes and No choices with none preselected or marked recommended; a default, a timeout or an auto-selected option never counts as the yes. Ask in text when there is no such tool, the tool is refused or fails, or the answer is free text. A headless run records the open decision and never assumes an answer. This is advisory (agent judgment).
+When the argument is `purge`, skip the report. Confirm that the user wants to delete the recorded usage events, old `data.js`, `dashboard.html`, `dashboard.js`, registered names in `projects.json`, heavy-job tickets, and saved test batches and baselines. Ask through the host's native question tool when the session has one. Offer neutral Yes and No choices with none preselected or marked recommended; a default, a timeout or an auto-selected option never counts as the yes.
+Ask in text when there is no such tool, the tool is refused or fails, or the answer is free text. A headless run records the open decision and never assumes an answer. This is advisory (agent judgment).
 
 After confirmation run `python3 -I <usage.py> purge --yes` using `scripts/usage.py` and report how many files it removed and any store it could not fully reach.
 
