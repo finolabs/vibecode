@@ -11,6 +11,7 @@ import random
 import re
 import unittest
 from datetime import date, datetime, timedelta, timezone
+from itertools import product
 from unittest import mock
 
 from tests.decision_matrix_fixture import (BASELINE_BLOBS, BASELINE_COMMIT, BASELINE_DIR, REPINNED, ROOT, advice_case,
@@ -1875,7 +1876,7 @@ class AdvisorParity(unittest.TestCase):
 CONVERT_ROWS = ("implement.feature", "implement.fix", "implement.migrate", "implement.mechanical", "implement.design",
                 "plan", "review.code", "review.security", "review.docs", "review.ui", "mechanical")
 # Part J2 "What cannot convert" names each class; `mechanical level 5` is answer 34's (owner decision 08/12/2026).
-REFUSALS = {"not converted: pool order", "not converted: pool holder", "not converted: suffix pin",
+REFUSALS = {"not converted: pool order", "not converted: role twin order", "not converted: suffix pin",
             "not converted: mechanical level 5"}
 
 
@@ -2054,7 +2055,8 @@ class ConversionParity(unittest.TestCase):
             data, problems = dm.convert_legacy(text, TODAY)
             if data is None:
                 for problem in problems:
-                    refused[problem] = refused.get(problem, 0) + 1
+                    category = problem.partition(" (")[0]
+                    refused[category] = refused.get(category, 0) + 1
                 continue
             parsed = am.parse(text)
             for row in CONVERT_ROWS:
@@ -2215,6 +2217,72 @@ class ConversionParity(unittest.TestCase):
             phases, drops, _, lines = self.matrix_answer(text, data, "plan", level, None, [], "claude", None, {})
             self.assertEqual(phases["run"], self.survivors(legacy), lines)
             self.assertEqual(drops, legacy["drops"], lines)
+
+    def test_role_twins_switch_with_quota_after_conversion(self):
+        fields = "levels 3-5; model gpt-6.2-sol"
+        text = host([f"codex: {fields}; roles plan, code-review, security-review, docs-review, ui-review",
+                     f"codexalt: {fields}", "claude: levels 1-5"])
+        data, problems = dm.convert_legacy(text, TODAY)
+        self.assertEqual(problems, [])
+        self.assertEqual(data["pools"], {})
+        states = ((80, 80), (80, 12), (3, 80))  # ready, weekly reserve, out
+        cases, queries = [], []
+        for row in ("plan", "review.code", "review.security", "review.docs", "review.ui"):
+            for level in range(3, 6):
+                for holder, twin in product(states, repeat=2):
+                    quota = [reading("codex", "default", *holder, floor=20),
+                             reading("codex", "alt", *twin, floor=20)]
+                    cases.append(pick_case(text, dm.LEGACY_KIND[row], level, None, None, quota, "claude", False, {}))
+                    queries.append((row, level, holder, twin, quota))
+        for (row, level, holder, twin, quota), expected in zip(queries, run_baseline(cases)):
+            with self.subTest(row=row, level=level, holder=holder, twin=twin):
+                phases, drops, _, lines = self.matrix_answer(text, data, row, level, None, quota, "claude", None, {})
+                self.assertEqual(phases.get("run", []), self.survivors(expected), lines)
+                self.assertEqual(drops, expected["drops"], lines)
+
+    def test_plan_twins_follow_the_holder_in_assignment_order(self):
+        fields = "levels 3-5; model gpt-6.2-sol"
+        text = host(["claude: levels 1-5", f"codexthird: {fields}", f"codex: {fields}; roles plan",
+                     f"codexalt: {fields}"])
+        data, problems = dm.convert_legacy(text, TODAY)
+        self.assertEqual(problems, [])
+        _, cell = dm.row_cell(data, "plan", 4)
+        self.assertEqual([item["install"] for item in cell], ["codex", "codexthird", "codexalt", "claude"])
+        quota = [reading("codex", "default", five=3), reading("codex", "third", five=20),
+                 reading("codex", "alt", five=90)]
+        expected = run_baseline([pick_case(text, "plan", 4, None, None, quota, "claude", False, {})])[0]
+        phases, drops, _, lines = self.matrix_answer(text, data, "plan", 4, None, quota, "claude", None, {})
+        self.assertEqual(phases["run"], self.survivors(expected), lines)
+        self.assertEqual(drops, expected["drops"], lines)
+
+    def test_review_twin_cannot_inherit_the_holders_explicit_pin(self):
+        fields = "levels 3-5; model gpt-6.2-sol"
+        text = host([f"codex: {fields}; roles code-review", f"codexalt: {fields}", "claude: levels 1-5"])
+        data, problems = dm.convert_legacy(text, TODAY)
+        self.assertEqual(problems, [])
+        _, cell = dm.row_cell(data, "review.code", 3)
+        self.assertEqual(cell[:2], [C("codex", "gpt-6.2-sol", "medium"),
+                                   C("codexalt", "gpt-6.2-sol", "medium", pin="default")])
+        authors = {"codex": "gpt-6.1-terra"}
+        phases, _, _, lines = self.matrix_answer(text, data, "review.code", 3, None, [], "claude", authors, {})
+        self.assertEqual([run[0] for run in phases["run"]], ["codex", "claude"], lines)
+        quota = [reading("codex", "default", five=3)]
+        phases, drops, _, lines = self.matrix_answer(text, data, "review.code", 3, None, quota, "claude", authors, {})
+        self.assertEqual([run[0] for run in phases["run"]], ["claude"], lines)
+        self.assertIn(["codexalt", "author family"], drops)
+
+    def test_reversed_review_twins_cannot_keep_weekly_reserve_order(self):
+        fields = "levels 3-5; model gpt-6.2-sol"
+        text = host([f"codexalt: {fields}", f"codex: {fields}; roles code-review"])
+        ready = [reading("codex", label, five=80, week=80, floor=20) for label in ("default", "alt")]
+        reserve = [reading("codex", label, five=80, week=12, floor=20) for label in ("default", "alt")]
+        answers = run_baseline([pick_case(text, "code-review", 3, None, None, quota, "claude", False, {})
+                                for quota in (ready, reserve)])
+        self.assertEqual([answer["survivors"][0][0] for answer in answers], ["codex", "codexalt"])
+        data, problems = dm.convert_legacy(text, TODAY)
+        self.assertIsNone(data)
+        self.assertEqual(problems, ["not converted: role twin order (codex, codexalt) for review.code. "
+                                    "Put the holder first and its twins directly after it in the assignment matrix."])
 
     def test_typed_call_with_no_line_of_the_type_is_routes_step_2(self):
         # Finding 2 of the code review, answered with the spec: part E1 makes `route.md` step 2 (run `pick` again
