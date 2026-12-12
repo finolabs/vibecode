@@ -20,6 +20,9 @@ class SameFamilyFallbackTest(unittest.TestCase):
 
     def setUp(self):
         from datetime import datetime, timedelta, timezone
+        home = tempfile.TemporaryDirectory()
+        self.addCleanup(home.cleanup)
+        account(self, Path(home.name))  # never this machine's own decision matrix or settings
         sys.path.insert(0, str(SCRIPT.parent))
         import away_lease
         import quota_probe

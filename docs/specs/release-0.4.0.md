@@ -174,6 +174,10 @@ Added by owner decision 08/12/2026, as an exception to "New work found on the wa
 - [ ] F4: The delegate contracts and help distinguish keeping work from dispatching to a different install of the same family, tell the caller to pass `--coordinator <family>` when the session's family differs from the recorded one, and never infer `self` for an install the caller cannot identify.
   - *Checked by:* the review gate on the F4 help pull request, after it lands on `origin/main`, which confirms on both surfaces, `skills/delegate/references/route.md` and `skills/help/references/skills/delegate.md`, that they state the same three points in matching wording. Until then this criterion stays open: the merged help states the first point only.
 
+### G. Coordinating host takeover
+
+The owner approved user-directed takeover on 12/12/2026. See [Coordinating host takeover](host-takeover.md) for the repository handover, advisory coordinator record and cached quota warning. Live host verification is pending.
+
 ## Completion
 
 There is no scope freeze date (owner decision 08/12/2026, answering O3). 0.4.0 ships when all six pillars and the separately scoped [review and merge throughput design](review-merge-throughput.md) meet their acceptance criteria. No pillar ships in part. The owner added throughput on 09/12/2026, with Lightweight CI and a local merge-tree preflight, no merge queue, and an off-by-default setup writer alongside the read-only doctor. New work found on the way goes to the next release.
@@ -328,6 +332,13 @@ Reviewed the first-parent changes from `1d910126` through `42cfb29a` (pull reque
 | [`host-vs-vibecode-light.html`](../diagrams/host-vs-vibecode-light.html) | Replace “requires a passing receipt at the head” in `verify` with “checks head-bound evidence; deferred tests run at the ready point”. |
 | [`host-vs-vibecode-dark.html`](../diagrams/host-vs-vibecode-dark.html) | Replace the `verify` label “requires a passing receipt at the head” with “checks head-bound evidence; deferred tests run at the ready point”. |
 | Other diagram sources | Read both `assignment-matrix` variants (still valid as a legacy example) and both `session-health` variants. No change needed for this release delta. |
+
+### Coordinating host takeover drift (12/12/2026)
+
+| Surface | Result |
+| --- | --- |
+| `session-health` (light and dark) | Open for the diagram pull request. Add milestone and low-quota saves alongside the compaction loop, and show how a replacement host reads the handover and records the takeover. Update the matching README alt text with the renders. |
+| `skills-architecture` (light and dark) | Open for the diagram pull request. Add coordinator takeover to the handoff node. |
 
 ## Owner decisions
 

@@ -2,7 +2,7 @@
 
 Typed by the user, or loaded by the agent when the task matches.
 
-**What it does.** Keeps sessions healthy: names and renames sessions, watches context pressure, saves handovers before a compaction or a fresh session, and remembers or recalls decisions, lessons and project state in one shared knowledge base. It reports and prepares; it never runs a compaction itself.
+**What it does.** Keeps sessions healthy: names and renames sessions, watches context pressure, saves handovers before a compaction or a fresh session and at coordinator milestones or the low-quota warning, and remembers or recalls decisions, lessons and project state in one shared knowledge base. It reports and prepares; it never runs a compaction itself.
 
 **When to use it.** A session's first task starts, right after a compaction, when the task or phase changes, when you ask to wrap up, save progress, hand over or resume later, or when you ask to remember or recall something.
 
