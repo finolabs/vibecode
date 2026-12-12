@@ -168,11 +168,11 @@ Added by owner decision 08/12/2026, as an exception to "New work found on the wa
   - *Checked by:* the review gate on the F3 pull request, which compares the recorded measurement with the default it sets.
 - [x] F3: with a synthetic free-memory reading between the new two-module minimum and `Memory minimum GB` and pressure otherwise healthy, `heavy_run.py` admits a two-module `unittest` command while a heavy-class command (Docker, database, browser or build) still waits; an unreadable reading still blocks the heavy classes.
   - *Checked by:* `tests/test_heavy_run.py` in CI.
-- [ ] F3: a delegated run wrapped in the shared sandbox on macOS runs `heavy_run.py run -- python3 -m unittest <a> <b>` to completion through the lock.
+- [x] F3: a delegated run wrapped in the shared sandbox on macOS runs `heavy_run.py run -- python3 -m unittest <a> <b>` to completion through the lock.
   - *Checked by:* one recorded run before tagging, with the `srt` version, the exit status, the lock's admission line and the memory reading's class only, no machine paths or labels.
 - [x] F4: With synthetic default and named installs, the picker marks only the exact coordinator install and moves the marker when the flag changes it. Tests verify the rest of the output stays byte-for-byte the same (`tests/test_route_pick.py`).
-- [ ] F4: The delegate contracts and help distinguish keeping work from dispatching to a different install of the same family, tell the caller to pass `--coordinator <family>` when the session's family differs from the recorded one, and never infer `self` for an install the caller cannot identify.
-  - *Checked by:* the review gate on the F4 help pull request, after it lands on `origin/main`, which confirms on both surfaces, `skills/delegate/references/route.md` and `skills/help/references/skills/delegate.md`, that they state the same three points in matching wording. Until then this criterion stays open: the merged help states the first point only.
+- [x] F4: The delegate contracts and help distinguish keeping work from dispatching to a different install of the same family, tell the caller to pass `--coordinator <family>` when the session's family differs from the recorded one, and never infer `self` for an install the caller cannot identify.
+  - *Checked by:* the review gate on the F4 help pull request, after it lands on `origin/main`, which confirms on both surfaces, `skills/delegate/references/route.md` and `skills/help/references/skills/delegate.md`, that they state the same three points in matching wording. Read on 12/12/2026: both surfaces state the three points.
 
 ## Completion
 
@@ -203,6 +203,8 @@ The release gate is split into pre-tag checks on the exact default-branch releas
 The direct one- or two-module unittest form uses a 0.5 GiB free-memory floor by default. Discovery in any letter case uses heavy admission. Runtime enforcement replaces the acknowledged limitation that a repository can change the work behind a module name. The wrapper samples the child process group's total RSS at launch and every 15 seconds. A reading above `Unit test memory ceiling GB` (default 2 GiB), or an unreadable sample for a live group, stops the group with SIGTERM and SIGKILL after 10 seconds if needed. The wrapper exits 125 and names the ceiling. Both unit-tier limits come from the canonical `## Heavy jobs` section.
 
 **Measurement attempt, 2026-12-08.** The prescribed outer wrapper waited 40 minutes to run `python3 -m unittest tests.test_heavy_run tests.test_checkup` on macOS and exited 75 before launch. Its last reading was 2.6 GiB free against its 4.0 GiB minimum. No peak RSS was measured. The 0.5 GiB floor and 2 GiB ceiling remain provisional pending a measured run. Completion of this pair under the generated sandbox remains open.
+
+**Sandboxed run, 2026-12-12.** A delegated Codex run on macOS, wrapped in the shared sandbox with `srt` 0.0.83, ran `heavy_run.py run -- python3 -m unittest tests.test_readme_check tests.test_check_references` through the lock. The wrapper printed `waiting on memory` once, admitted the pair, and 75 tests passed in 190 seconds with exit status 0. Some modules that create Git repositories still fail inside the sandbox because it refuses `git init`; the coordinator runs those outside it.
 
 ### Pre-tag release gate
 
