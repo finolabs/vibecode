@@ -1,12 +1,12 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Host Versus Vibecode</title>
-<link href="https://fonts.googleapis.com/css2?family=Anton&family=Space+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Anton&amp;family=Space+Grotesk:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500;700&amp;display=swap" rel="stylesheet">
 <style>
 *,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
 body{background:#F7F7FB;color:#0B0B17;font-family:'Space Grotesk', system-ui, sans-serif;padding:3rem 2rem}
 .frame{max-width:1280px;margin:0 auto}
-.eyebrow{font-family:'JetBrains Mono', ui-monospace, monospace;font-size:.66rem;font-weight:500;letter-spacing:.18em;text-transform:uppercase;color:#5B5B79;margin-bottom:.5rem}
+.eyebrow{font-family:'JetBrains Mono', ui-monospace, monospace;font-size:.75rem;font-weight:500;letter-spacing:.18em;text-transform:uppercase;color:#5B5B79;margin-bottom:.5rem}
 h1{font-family:'Anton', Impact, sans-serif;font-size:1.75rem;font-weight:400;text-transform:uppercase;letter-spacing:-.01em;margin-bottom:.75rem}
 .sub{color:#5B5B79;font-size:.95rem;margin-bottom:1.5rem;max-width:72ch}
 svg{width:100%;min-width:900px;display:block}
@@ -14,10 +14,10 @@ svg{width:100%;min-width:900px;display:block}
 </style></head><body><div class="frame">
 <p class="eyebrow">Architecture · finolabs-vibecode</p>
 <h1>The host splits the task; finolabs-vibecode governs it</h1>
-<p class="sub">The hosts' subagents, agent teams, /swarm, loops, goals and scheduled runs split and continue the work inside one task. finolabs-vibecode works around the task: it routes it, picks the agent, requires proof, gates the review and requires merge_check.py and your go unless auto-merge is on.</p>
+<p class="sub">The hosts' subagents, agent teams, /swarm, loops, goals and scheduled runs split and continue the work inside one task. finolabs-vibecode works around the task: it routes it, picks the agent, checks evidence for the head, runs deferred tests at the ready point, gates the review and requires merge_check.py and your go unless auto-merge is on.</p>
 <svg viewBox="0 0 1280 600" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="host-vs-vibecode-light-title host-vs-vibecode-light-desc">
 <title id="host-vs-vibecode-light-title">The host splits the task; finolabs-vibecode governs it</title>
-<desc id="host-vs-vibecode-light-desc">Diagram of where finolabs-vibecode and the host&#x27;s own agent features meet: around the task, finolabs-vibecode takes your request, coding-router routes it by depth and gates, and delegate picks the agent across vendors; inside the task, the host agent splits the work among its subagents, agent team or /swarm, and /loop, /goal and scheduled runs keep an agent taking turns within the host&#x27;s permissions; the diff comes back with the receipt the implementer&#x27;s test run wrote, and verify reads it and, when there is no passing receipt for the head, sends the task back to the agent that did the work; a review gate of another model family posts the reviews the changed files need. The merge requires merge_check.py and your go unless auto-merge is on.</desc>
+<desc id="host-vs-vibecode-light-desc">Diagram of where finolabs-vibecode and the host&#x27;s own agent features meet: around the task, finolabs-vibecode takes your request, coding-router routes it by depth and gates, and delegate picks the agent across vendors; inside the task, the host agent splits the work among its subagents, agent team or /swarm, and /loop, /goal and scheduled runs keep an agent taking turns within the host&#x27;s permissions; verify checks head-bound evidence and deferred tests run at the ready point; a review gate of another model family posts the reviews the changed files need. The merge requires merge_check.py and your go unless auto-merge is on.</desc>
 <defs><marker id="host-vs-vibecode-light-default" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#5B5B79"/></marker></defs>
 <rect width="100%" height="100%" fill="#F7F7FB"/>
 <text x="40" y="72" fill="#0B0B17" font-size="12" font-weight="500" font-family="'JetBrains Mono', ui-monospace, monospace" letter-spacing="0.14em">FINOLABS-VIBECODE · AROUND THE TASK</text>
@@ -31,9 +31,9 @@ svg{width:100%;min-width:900px;display:block}
 <path d="M1040,164 H1080" fill="none" stroke="#5B5B79" stroke-width="1.2" marker-end="url(#host-vs-vibecode-light-default)"/>
 <path d="M520,216 V320" fill="none" stroke="#5B5B79" stroke-width="1.2" marker-end="url(#host-vs-vibecode-light-default)"/>
 <path d="M600,372 H680" fill="none" stroke="#5B5B79" stroke-width="1.2" marker-end="url(#host-vs-vibecode-light-default)"/>
-<path d="M760,320 V216" fill="none" stroke="#5B5B79" stroke-width="1.2" marker-end="url(#host-vs-vibecode-light-default)"/>
+<path d="M760,320 V228" fill="none" stroke="#5B5B79" stroke-width="1.2" marker-end="url(#host-vs-vibecode-light-default)"/>
 <rect class="lm" x="532" y="228" width="56" height="16" rx="2" fill="#F7F7FB"/><text x="536" y="240" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="start" letter-spacing="0.06em">BRIEF</text>
-<rect class="lm" x="772" y="228" width="48" height="16" rx="2" fill="#F7F7FB"/><text x="776" y="240" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="start" letter-spacing="0.06em">DIFF</text>
+<rect class="lm" x="772" y="244" width="56" height="16" rx="2" fill="#F7F7FB"/><text x="784" y="256" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="start" letter-spacing="0.06em">DIFF</text>
 <rect class="lm" x="612" y="348" width="56" height="16" rx="2" fill="#F7F7FB"/><text x="640" y="360" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">SPLIT</text>
 <g class="node">
 <rect x="40" y="112" width="160" height="104" rx="8" fill="#F7F7FB"/>
@@ -57,11 +57,13 @@ svg{width:100%;min-width:900px;display:block}
 <text x="520" y="196" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">across vendors</text>
 </g>
 <g class="node">
-<rect x="680" y="112" width="160" height="104" rx="8" fill="#F7F7FB"/>
-<rect x="680" y="112" width="160" height="104" rx="8" fill="#FFFFFF" stroke="rgba(11,11,23,0.70)" stroke-width="1"/>
-<text x="760" y="152" fill="#0B0B17" font-size="16" font-weight="600" font-family="'Space Grotesk', system-ui, sans-serif" text-anchor="middle">verify</text>
-<text x="760" y="176" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">requires a passing</text>
-<text x="760" y="196" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">receipt at the head</text>
+<rect x="680" y="112" width="160" height="116" rx="8" fill="#F7F7FB"/>
+<rect x="680" y="112" width="160" height="116" rx="8" fill="#FFFFFF" stroke="rgba(11,11,23,0.70)" stroke-width="1"/>
+<text x="760" y="144" fill="#0B0B17" font-size="16" font-weight="600" font-family="'Space Grotesk', system-ui, sans-serif" text-anchor="middle">verify</text>
+<text x="760" y="164" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">checks head-bound</text>
+<text x="760" y="180" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">evidence</text>
+<text x="760" y="196" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">deferred tests at</text>
+<text x="760" y="212" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">the ready point</text>
 </g>
 <g class="node">
 <rect x="880" y="112" width="160" height="104" rx="8" fill="#F7F7FB"/>

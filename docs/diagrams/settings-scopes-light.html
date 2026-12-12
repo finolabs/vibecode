@@ -1,12 +1,12 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Settings Scopes</title>
-<link href="https://fonts.googleapis.com/css2?family=Anton&family=Space+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Anton&amp;family=Space+Grotesk:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500;700&amp;display=swap" rel="stylesheet">
 <style>
 *,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
 body{background:#F7F7FB;color:#0B0B17;font-family:'Space Grotesk', system-ui, sans-serif;padding:3rem 2rem}
 .frame{max-width:1280px;margin:0 auto}
-.eyebrow{font-family:'JetBrains Mono', ui-monospace, monospace;font-size:.66rem;font-weight:500;letter-spacing:.18em;text-transform:uppercase;color:#5B5B79;margin-bottom:.5rem}
+.eyebrow{font-family:'JetBrains Mono', ui-monospace, monospace;font-size:.75rem;font-weight:500;letter-spacing:.18em;text-transform:uppercase;color:#5B5B79;margin-bottom:.5rem}
 h1{font-family:'Anton', Impact, sans-serif;font-size:1.75rem;font-weight:400;text-transform:uppercase;letter-spacing:-.01em;margin-bottom:.75rem}
 .sub{color:#5B5B79;font-size:.95rem;margin-bottom:1.5rem;max-width:72ch}
 svg{width:100%;min-width:900px;display:block}
@@ -14,18 +14,18 @@ svg{width:100%;min-width:900px;display:block}
 </style></head><body><div class="frame">
 <p class="eyebrow">Scopes · finolabs-vibecode</p>
 <h1>Where your settings live: user scope and project scope</h1>
-<p class="sub">Your own choices live in your home folder; a repository&#x27;s check list and settings live in that repository, and count only while they match what you approved.</p>
+<p class="sub">User settings supply defaults. The project folder holds repository settings, checks and development build commands. Each project file counts while it matches its approved digest.</p>
 <svg viewBox="0 0 1280 808" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="settings-scopes-light-title settings-scopes-light-desc">
 <title id="settings-scopes-light-title">Where your settings live: user scope and project scope</title>
-<desc id="settings-scopes-light-desc">Two scopes of settings: user scope in ~/.finolabs/vibecode/ holds settings.json (the machine settings: delegation mode, afk choices and lease limits, quota, sandbox and the rest; they stay in host.md until you convert), decision-matrix.json beside it (which install, model and effort take each kind of work), host.md for prose and the approved digests; project scope in the repository&#x27;s .finolabs/vibecode/ holds checks.json and settings.json (ledger, tasks, parallel limit, label, an approved decision-matrix override that may only reorder or remove existing implementation and planning candidates, and optional afk overrides: task choice, push and pull requests, merge, trusted authors, folders, limits, decide list, deploy targets and skill repository). Setup writes settings.json (host.md until you convert) and, after your yes, the digest of each project file; a project file counts only while its bytes match that digest, so a branch or pull request cannot change it or widen what you approved.</desc>
+<desc id="settings-scopes-light-desc">User scope holds settings.json for machine options and defaults, including away guards, apps, lease hours, the release branch and development builds. It also holds decision-matrix.json, host.md and approved digests. Project scope holds checks.json, dev-build.json with approved commands, and settings.json for ledger, tasks, parallel limits and caps, auto-merge, deferred tests, hosted CI, release branch, development builds, an optional decision-matrix override and the two away guards. Project files count while their bytes match the approved digests.</desc>
 <defs><marker id="settings-scopes-light-default" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#5B5B79"/></marker><marker id="settings-scopes-light-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4B1E73"/></marker><marker id="settings-scopes-light-link" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#14627A"/></marker></defs>
 <rect width="100%" height="100%" fill="#F7F7FB"/>
 <rect x="40" y="160" width="520" height="416" rx="12" fill="rgba(11,11,23,0.02)" stroke="rgba(11,11,23,0.14)" stroke-width="1"/>
 <text x="64" y="188" fill="#5B5B79" font-size="12" font-weight="500" font-family="'JetBrains Mono', ui-monospace, monospace" letter-spacing="0.14em" text-anchor="start">USER SCOPE</text>
-<text x="64" y="208" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="start">~/.finolabs/vibecode/</text>
+<text x="64" y="208" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="start">user data folder</text>
 <rect x="720" y="160" width="520" height="416" rx="12" fill="rgba(11,11,23,0.02)" stroke="rgba(11,11,23,0.14)" stroke-width="1"/>
 <text x="744" y="188" fill="#5B5B79" font-size="12" font-weight="500" font-family="'JetBrains Mono', ui-monospace, monospace" letter-spacing="0.14em" text-anchor="start">PROJECT SCOPE</text>
-<text x="744" y="208" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="start">&lt;repo&gt;/.finolabs/vibecode/</text>
+<text x="744" y="208" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="start">project data folder</text>
 <text x="64" y="552" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="start">outside every repository</text>
 <text x="744" y="552" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="start">kept out of git · shared by linked worktrees</text>
 <rect x="40" y="608" width="1200" height="112" rx="12" fill="rgba(11,11,23,0.02)" stroke="rgba(11,11,23,0.14)" stroke-width="1" stroke-dasharray="4,4"/>
@@ -45,12 +45,13 @@ svg{width:100%;min-width:900px;display:block}
 <text x="300" y="92" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">it previews, then waits for your yes</text>
 </g>
 <g class="node">
-<rect x="72" y="232" width="400" height="112" rx="8" fill="#F7F7FB"/>
-<rect x="72" y="232" width="400" height="112" rx="8" fill="#FFFFFF" stroke="rgba(11,11,23,0.70)" stroke-width="1"/>
+<rect x="72" y="232" width="400" height="128" rx="8" fill="#F7F7FB"/>
+<rect x="72" y="232" width="400" height="128" rx="8" fill="#FFFFFF" stroke="rgba(11,11,23,0.70)" stroke-width="1"/>
 <text x="272" y="264" fill="#0B0B17" font-size="16" font-weight="600" font-family="'Space Grotesk', system-ui, sans-serif" text-anchor="middle">settings.json · decision-matrix.json</text>
 <text x="272" y="288" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">machine settings · assignment · host.md prose</text>
-<text x="272" y="308" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">afk choices + lease limits</text>
+<text x="272" y="308" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">away guards · apps · lease hours</text>
 <text x="272" y="328" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">delegation mode · routing</text>
+<text x="272" y="348" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">release branch · dev build defaults</text>
 </g>
 <g class="node">
 <rect x="72" y="400" width="456" height="96" rx="8" fill="#F7F7FB"/>
@@ -62,22 +63,22 @@ svg{width:100%;min-width:900px;display:block}
 <g class="node">
 <rect x="752" y="232" width="456" height="80" rx="8" fill="#F7F7FB"/>
 <rect x="752" y="232" width="456" height="80" rx="8" fill="#DCF3E8" stroke="#156B58" stroke-width="1"/>
-<text x="980" y="268" fill="#0B0B17" font-size="16" font-weight="600" font-family="'Space Grotesk', system-ui, sans-serif" text-anchor="middle">checks.json</text>
-<text x="980" y="292" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">the repository&#x27;s check list</text>
+<text x="980" y="268" fill="#0B0B17" font-size="16" font-weight="600" font-family="'Space Grotesk', system-ui, sans-serif" text-anchor="middle">checks.json · dev-build.json</text>
+<text x="980" y="292" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">repository checks · approved build commands</text>
 </g>
 <g class="node">
 <rect x="752" y="352" width="456" height="164" rx="8" fill="#F7F7FB"/>
 <rect x="752" y="352" width="456" height="164" rx="8" fill="#DCF3E8" stroke="#156B58" stroke-width="1"/>
 <text x="980" y="388" fill="#0B0B17" font-size="16" font-weight="600" font-family="'Space Grotesk', system-ui, sans-serif" text-anchor="middle">settings.json</text>
-<text x="980" y="412" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">ledger · tasks · parallel · label · decision-matrix</text>
-<text x="980" y="432" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">afk overrides, if you set them:</text>
-<text x="980" y="452" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">task choice · push and pull requests</text>
-<text x="980" y="472" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">merge · trusted authors · folders</text>
-<text x="980" y="492" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">limits · decide · deploy targets · skill repository</text>
+<text x="980" y="412" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">ledger · tasks · parallel · decision-matrix</text>
+<text x="980" y="432" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">parallel-caps · auto-merge · deferred-tests · hosted-ci</text>
+<text x="980" y="452" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">release-branch · dev-build</text>
+<text x="980" y="472" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">away guard overrides</text>
+<text x="980" y="492" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">third-party instructions · default-branch guard</text>
 </g>
 <text x="64" y="660" fill="#0B0B17" font-size="16" font-weight="400" font-family="'Space Grotesk', system-ui, sans-serif" text-anchor="start">A project file counts only while its exact bytes match the digest you approved, so a branch or pull request cannot change it.</text>
 <text x="64" y="684" fill="#0B0B17" font-size="16" font-weight="400" font-family="'Space Grotesk', system-ui, sans-serif" text-anchor="start">Unapproved, edited, missing or broken: it stops counting and nothing widens.</text>
-<text x="64" y="708" fill="#0B0B17" font-size="16" font-weight="400" font-family="'Space Grotesk', system-ui, sans-serif" text-anchor="start">Hosts and lease hours stay in user scope; a repository may set its own limits.</text>
+<text x="64" y="708" fill="#0B0B17" font-size="16" font-weight="400" font-family="'Space Grotesk', system-ui, sans-serif" text-anchor="start">Apps and lease hours stay in user scope. A repository may override the two away guards.</text>
 <line x1="40" y1="744" x2="1240" y2="744" stroke="rgba(11,11,23,0.12)" stroke-width="0.8"/>
 <text x="40" y="776" fill="#5B5B79" font-size="12" font-weight="500" font-family="'JetBrains Mono', ui-monospace, monospace" letter-spacing="0.14em" text-anchor="start">LEGEND</text>
 <rect x="160" y="764" width="32" height="16" rx="4" fill="rgba(91,91,121,0.10)" stroke="#8B8BA6" stroke-width="1" stroke-dasharray="4,3"/>
