@@ -2321,6 +2321,30 @@ class BatchKeepTest(HeavyRunBase):
         receipt = self.newest()
         self.assertEqual((receipt['baseline'], receipt['modules'][0]['known_ids']), (base, ['keep_mod.T.test_a']))
 
+    def test_the_baseline_runs_in_the_standard_environment_and_drops_older_cache_entries(self):
+        # Security review of PR 557, round 2: a baseline built with --pass-env names could be reused by a later
+        # standard-environment run and mask a failure. Baseline modules now run with the standard environment only, and
+        # a cache entry written before that (no `env` field) is rebuilt.
+        self.git('switch', '-q', 'main')
+        self.commit(self.BASE.replace('        pass\n', '        import os\n'
+                                      '        self.assertFalse(os.environ.get("SYNTHETIC_FLAG"))\n'), 'env base')
+        base = self.git('rev-parse', 'main')
+        self.git('switch', '-q', 'topic')
+        self.git('reset', '-q', '--hard', 'main')
+        self.commit(self.HEAD, 'head')
+        cache = self.root / 'state' / 'test-baselines'
+        with mock.patch.dict(os.environ, {'SYNTHETIC_FLAG': '1'}):
+            self.batch('--pass-env', 'SYNTHETIC_FLAG', '--baseline', 'main')
+        [entry] = list(cache.glob('*/*'))
+        self.assertEqual(entry.name, base + '.json')
+        self.assertEqual(json.loads(entry.read_text())['modules'], {'keep_mod': ['keep_mod.T.test_a']})
+        entry.write_text(json.dumps({'commit': base, 'modules': {'keep_mod': ['keep_mod.T.test_a', 'keep_mod.T.test_b']},
+                                     'time': int(time.time())}))
+        code, out, _ = self.batch('--baseline', 'main')
+        self.assertEqual(code, 1, out)
+        self.assertIn('=== baseline %s built: 1 known failure' % base[:12], out)
+        self.assertIn('keep_mod.T.test_b KeyError', out)
+
     def test_a_pass_is_evidence_only_when_a_test_passed(self):
         # Code B1, security B1 of PR 557: a zero exit before any summary is no pass in the receipt.
         self.commit(self.FIXED.replace('self.fail("old 3")', 'pass'), 'green')

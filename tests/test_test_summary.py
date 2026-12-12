@@ -333,7 +333,7 @@ class BaselineCacheTest(StoreBase):
         self.assertEqual(ts.load_baseline('abcd1234', self.commit), {'m': ['m.T.test_a'], 'n': []})
         path = self.data / 'state' / 'test-baselines' / 'abcd1234' / (self.commit + '.json')
         self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
-        self.assertEqual(set(json.loads(path.read_text())), {'commit', 'modules', 'time'})
+        self.assertEqual(set(json.loads(path.read_text())), {'commit', 'env', 'modules', 'time'})
 
     def test_a_bad_commit_or_unreadable_cache_reads_as_empty(self):
         with self.assertRaises(ValueError):

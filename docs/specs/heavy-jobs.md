@@ -231,7 +231,9 @@ must hold. How the lock is kept is an implementation choice, settled in the code
   reads `<data root>/state/test-baselines/<repository code>/<commit>.json`, the failing test ids per module of that
   commit. Modules the cache lacks run first under the same admission and lock, as `=== baseline <module> ...` lines,
   in a detached worktree of the commit made with Git hooks off under `<data root>/state/test-baselines/<repository
-  code>/work-<random>`, never inside the repository (code review D6); the worktree and its Git record are removed once
+  code>/work-<random>`, never inside the repository (code review D6), always with the standard environment: baseline
+  modules never get the `--pass-env` names, and a cache entry without the `"env": "standard"` marker (one written
+  before this rule) is ignored and rebuilt (security review of PR 557, round 2); the worktree and its Git record are removed once
   their ids are cached, keeping no other file. A module whose baseline run timed out, stopped or could not be read is
   not cached and counts as having no baseline failures. One line `=== baseline <commit> built|cached: <n> known
   failures` follows the summary line. A failure whose test id is in the baseline is counted and listed by id only. The

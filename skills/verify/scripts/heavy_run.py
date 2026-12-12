@@ -1547,7 +1547,10 @@ def run_batch(args, config, modules, unit_test, extra, wait, held, entry, last_w
             begin, begin_wall = time.monotonic(), time.time()
             limit = begin + each if end is None else min(begin + each, end)
             try:
-                child = subprocess.Popen(batch_launch(module), env=run_env.environment(names=extra),
+                # A baseline is merge evidence only in the standard environment, so its modules never get the
+                # --pass-env names (security review of PR 557, round 2).
+                child = subprocess.Popen(batch_launch(module),
+                                         env=run_env.environment(names=extra if phase == 'head' else []),
                                          close_fds=True, pass_fds=inherited, start_new_session=True,
                                          cwd=str(worktree) if phase == 'baseline' else (root if at_top else None),
                                          stdout=subprocess.PIPE, stderr=subprocess.PIPE)

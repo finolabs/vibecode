@@ -368,13 +368,15 @@ def batch_at(code, head):
 
 
 def load_baseline(code, commit):
-    """{module: [failing test ids]} cached for the commit; {} when none is cached or it cannot be read."""
+    """{module: [failing test ids]} cached for the commit; {} when none is cached, it cannot be read or it was not
+    built in the standard environment (`env` absent in an entry written before baselines dropped the --pass-env names:
+    security review of PR 557, round 2)."""
     try:
         _check(CODE, code, 'repository code')
         _check(COMMIT, commit, 'commit')
         data = json.loads(data_root.read_data('%s/%s/%s.json' % (BASELINES, code, commit), RECEIPT_LIMIT))
         modules = data['modules']
-        if data['commit'] != commit or not isinstance(modules, dict):
+        if data['commit'] != commit or data.get('env') != 'standard' or not isinstance(modules, dict):
             return {}
         return {name: sorted(ids) for name, ids in modules.items() if MODULE.fullmatch(name)
                 and isinstance(ids, list) and all(isinstance(item, str) and MODULE.fullmatch(item) for item in ids)}
@@ -393,7 +395,8 @@ def save_baseline(code, commit, modules, now=None):
         pass
     with data_root.data_folder('%s/%s' % (BASELINES, code), create=True, private=True) as folder:
         data_root.atomic_write(folder, commit + '.json',
-                               json.dumps({'commit': commit, 'modules': merged, 'time': int(now)}).encode())
+                               json.dumps({'commit': commit, 'env': 'standard', 'modules': merged,
+                                           'time': int(now)}).encode())
         cached = []
         for name in os.listdir(folder):
             if name.endswith('.json') and COMMIT.fullmatch(name[:-5]):
