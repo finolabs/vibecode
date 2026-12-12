@@ -1,6 +1,6 @@
 ---
 name: tidy
-description: Name and rename sessions, save handovers and write back decisions. Use at a session's first task, after a compaction, on a task or phase change or stale title, on a request to rename, wrap up, save, hand over or resume later, past 60% context, on a writer change, or to remember or recall decisions, lessons or state.
+description: Name and rename sessions, save handovers at milestones and low quota, and remember or recall decisions, lessons and state. Use at a session's first task, before or after compaction, under context pressure, on a task, phase or writer change, or when a title is stale or the user asks to rename.
 ---
 
 # Tidy: session hygiene
