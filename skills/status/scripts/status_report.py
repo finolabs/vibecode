@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Read a repository's task counts and open dispatches into a bounded report."""
+"""Read a repository's task and delegation records into a bounded report."""
 import argparse
 import html
 import importlib.util
@@ -8,7 +8,7 @@ import os
 import re
 import sys
 import unicodedata
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 sys.dont_write_bytecode = True
@@ -16,10 +16,12 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import project_progress as pp
 import dev_build_state
+import fnl_metrics as metrics
 
 LEDGER = HERE.parent.parent / "delegate/scripts/ledger.py"
 ROW_LIMIT = 40
 DOCUMENT_DIRS = ("docs/specs", "docs/spec", "specs")
+METRICS_FILE_LIMIT = 8 * 1024 * 1024
 
 
 def clean_name(value, limit):
@@ -46,6 +48,48 @@ def read_ledger(cwd):
         return {}, {}, None, "ledger file is missing"
     except (ImportError, OSError, ValueError, TypeError):
         return {}, {}, None, "ledger could not be read"
+
+
+def kept_tasks(cwd, since, until):
+    """Sum existing keep events from the UTC months that overlap the report window."""
+    repo = metrics.repo_code(cwd)
+    folder = metrics._open_store()
+    if folder is None:
+        return 0
+    total = 0
+    try:
+        for month in sorted({f"{since:%Y-%m}", f"{until:%Y-%m}"}):
+            try:
+                raw = metrics.dr.read_file(folder, f"events-{month}.jsonl", METRICS_FILE_LIMIT)
+            except FileNotFoundError:
+                continue
+            for line in raw.splitlines():
+                try:
+                    event = json.loads(line)
+                except (ValueError, RecursionError):
+                    continue
+                if (isinstance(event, dict) and event.get("event") == "kept" and event.get("repo") == repo
+                        and metrics.valid_event(event) and since <= pp.timestamp(event["ts"]) <= until):
+                    total += event["tasks"]
+    finally:
+        os.close(folder)
+    return total
+
+
+def delegation_line(cwd, starts, ledger_readable, now):
+    until = now.astimezone(timezone.utc)
+    since = until - timedelta(days=7)
+    dispatched = sum(since <= at <= until for start in starts.values()
+                     if start["kind"] == "implement" and (at := pp.timestamp(start["ts"])) is not None)
+    counts = f"{dispatched} dispatched" if ledger_readable else "dispatched count unavailable"
+    prefix = "Delegation, last 7 days: "
+    if not metrics.enabled():
+        return f"{prefix}{counts}. Kept count needs usage metrics on."
+    try:
+        kept = kept_tasks(cwd, since, until)
+    except (OSError, ValueError):
+        return f"{prefix}{counts}. Kept count unavailable."
+    return f"{prefix}{kept} kept, {counts}."
 
 
 def spec_names(fd):
@@ -147,7 +191,8 @@ def feature_rows(cwd, progress):
 def report(cwd):
     now = datetime.now().astimezone()
     result = {"date": now.date().isoformat(), "source": "none"}
-    build = dev_build_state.status(pp.find_root(cwd))
+    root = pp.find_root(cwd)
+    build = dev_build_state.status(root)
     if build != 'none':
         result['build'] = build
     missing, totals, dispatches, features = {}, {}, [], []
@@ -197,8 +242,11 @@ def report(cwd):
     if project and "settings need setup" in progress["skipped"]:
         # Settings changed between the ledger and task reads. Drop the earlier association.
         dispatches = []
+        starts = {}
         totals.pop("open", None)
         missing["ledger"] = "repository settings need setup"
+    if root is not None:
+        result["delegation"] = delegation_line(root, starts, "ledger" not in missing, now)
     if dispatches:
         result["dispatches"] = dispatches[:ROW_LIMIT]
     visible = features[:max(0, ROW_LIMIT - len(dispatches))]
@@ -220,6 +268,8 @@ def table(data):
     lines = [f'Status report · {data["date"]} · {data["source"]}']
     if 'build' in data:
         lines.append(f'Development build: {data["build"]}')
+    if "delegation" in data:
+        lines.append(data["delegation"])
     if "reason" in data:
         lines.append(data["reason"])
     if "features" in data:

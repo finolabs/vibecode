@@ -1,4 +1,5 @@
 """Status reports read only synthetic project files and local dispatch records."""
+import hashlib
 import json
 import os
 import shutil
@@ -6,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from tests.data_root_fixture import account
@@ -88,6 +90,30 @@ class StatusReportTest(unittest.TestCase):
         self.repo = linked
         self.assertEqual([run["id"] for run in json.loads(self.run_report())["dispatches"]], ["abc-1"])
 
+    def test_recent_dispatches_and_kept_tasks_use_existing_repository_records(self):
+        now = datetime.now(timezone.utc)
+        recent = now - timedelta(days=1)
+        old = now - timedelta(days=8)
+        self.ledger(self.dispatch(1, ts=recent.isoformat()), self.dispatch(2, ts=recent.isoformat()),
+                    self.dispatch(3, ts=old.isoformat()), self.dispatch(4, ts=recent.isoformat(), project="other"),
+                    self.dispatch(5, ts=recent.isoformat(), kind="review"),
+                    {"event": "finish", "id": "abc-2", "ts": now.isoformat(), "outcome": "accepted", "rework_rounds": 0})
+        state = self.data / "state"
+        state.mkdir(mode=0o700)
+        code = hashlib.sha256(str(self.repo).encode()).hexdigest()[:8]
+        for at, repo, tasks in ((recent, code, 3), (recent, code, 2), (old, code, 10), (recent, "ffffffff", 10)):
+            event = dict(ts=at.isoformat(timespec="milliseconds"), sid="session-1", repo=repo, event="kept",
+                         tasks=tasks, reason="needs-context", route_by="table")
+            with (state / f"events-{at:%Y-%m}.jsonl").open("a") as records:
+                records.write(json.dumps(event) + "\n")
+
+        self.assertIn("Delegation, last 7 days: 2 dispatched. Kept count needs usage metrics on.",
+                      self.run_report("--table").splitlines())
+        consent = state / "consent.json"
+        consent.write_text(json.dumps(dict(date=now.date().isoformat(), retention_days=30)))
+        consent.chmod(0o600)
+        self.assertIn("Delegation, last 7 days: 5 kept, 2 dispatched.", self.run_report("--table").splitlines())
+
     def test_work_record_name_counts_and_table(self):
         self.write("docs/specs/ignored.md", "Status: draft\n")
         (self.repo / "docs/specs/unreadable.md").symlink_to("missing.md")
@@ -117,12 +143,14 @@ class StatusReportTest(unittest.TestCase):
         standalone = self.folder / "installed/status/scripts"
         standalone.mkdir(parents=True)
         for name in ("status_report", "dev_build_state", "project_progress", "data_root", "project_store",
-                     "git_metadata", "settings", "run_env"):
+                     "git_metadata", "settings", "run_env", "fnl_metrics"):
             shutil.copyfile(SCRIPT.with_name(name + ".py"), standalone / (name + ".py"))
         report = json.loads(self.run_report(script=standalone / SCRIPT.name))
         self.assertEqual(report["source"], "none")
         self.assertIn("reason", report)
         self.assertIn("delegate", report["missing"]["ledger"])
+        self.assertEqual(report["delegation"], "Delegation, last 7 days: dispatched count unavailable. "
+                         "Kept count needs usage metrics on.")
         self.assertNotIn("features", report)
         self.write("specs/001-unit/tasks.md", "- [x] T001 Example\n")
         self.host.write_text("## Project progress\n\n- Project progress: off\n")
