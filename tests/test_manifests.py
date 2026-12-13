@@ -63,12 +63,11 @@ class ManifestTest(unittest.TestCase):
             ("UserPromptSubmit", None, "metrics_hook.py", (), 5, True),
             ("UserPromptSubmit", None, "open_dispatch_nudge.py", (), 5, None),
             ("UserPromptSubmit", None, "compact_nudge.py", (), 5, None),
-            ("Stop", None, "metrics_hook.py", (), 10, True),
             ("Stop", None, "proof_nudge.py", (), 5, None),
             ("Stop", None, "afk_stop_hook.py", (), 5, None),
             ("PermissionRequest", None, "afk_permit_hook.py", (), 5, None),
             ("PreCompact", None, "precompact.py", (), 5, None),
-            ("PreToolUse", "Write|Edit|MultiEdit|NotebookEdit", "auto_gate_hook.py", (), 5, None),
+            ("PreToolUse", "Write|Edit|MultiEdit|NotebookEdit|Bash|Monitor", "auto_gate_hook.py", (), 5, None),
             ("PreToolUse", "AskUserQuestion", "away_gate_hook.py", (), 5, None),
             ("StopFailure", None, "quota_limit_hook.py", (), 5, None),
         ])
@@ -106,6 +105,22 @@ class ManifestTest(unittest.TestCase):
             failed = subprocess.run(argv, env={"PATH": str(folder)}, cwd=folder,
                                     input=b"", capture_output=True, timeout=5)
             self.assertEqual((failed.returncode, failed.stdout, failed.stderr), (0, b"", b""))
+
+    def test_plugin_ships_no_symlink(self):
+        # Codex loads no hook, and prints nothing, when the plugin folder holds a symlink.
+        tracked = subprocess.run(["git", "ls-files", "-s"], cwd=ROOT, capture_output=True, text=True, check=True).stdout
+        self.assertTrue(tracked)
+        self.assertEqual([line for line in tracked.splitlines() if line.startswith("120000")], [])
+
+    def test_root_heavy_run_forwards_arguments_and_exit_status(self):
+        root, target = (subprocess.run([sys.executable, "-I", str(ROOT / path), "run", "--no-such-option"],
+                                       capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=30)
+                        for path in ("scripts/heavy_run.py", "skills/delegate/scripts/heavy_run.py"))
+        self.assertNotEqual(target.returncode, 0)
+        self.assertEqual((root.returncode, root.stdout, root.stderr), (target.returncode, target.stdout, target.stderr))
+        imported = subprocess.run([sys.executable, "-c", "import heavy_run; print(heavy_run.__file__, heavy_run.main)"],
+                                  cwd=ROOT / "scripts", capture_output=True, text=True, timeout=30)
+        self.assertIn(str(ROOT / "skills/delegate/scripts/heavy_run.py"), imported.stdout, imported.stderr)
 
     def test_exec_launcher_refuses_symlink_and_script_outside_plugin(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -185,16 +200,23 @@ class ManifestTest(unittest.TestCase):
         self.assertEqual(aliases, [])
         for gone in ("ask", "brb", "gtg", "session-hygiene", "pause", "restore-point"):
             self.assertFalse((ROOT / "skills" / gone).exists(), gone)
+        # `checks` was renamed `verify` in 0.4.0, with no alias either.
+        self.assertFalse((ROOT / "skills/checks").exists())
+        self.assertIn("name: verify\n", (ROOT / "skills/verify/SKILL.md").read_text())
 
     def test_agents_match_the_folders(self):
         agents = {p.stem for p in (ROOT / "agents").glob("*.md")}
-        self.assertEqual(agents, {"reviewer", "security-reviewer", "navigator"})
+        # The navigator agent was retired in 0.4.0 (folded into `/advisor goal`).
+        self.assertEqual(agents, {"reviewer", "security-reviewer"})
         readme = (ROOT / "README.md").read_text()
         ask = (ROOT / "skills/help/references/map.md").read_text()
         display = (ROOT / "agents/openai.yaml").read_text()
         for agent in agents:
             for public_text in (readme, ask, display):
                 self.assertIn(agent, public_text)
+        self.assertNotIn("navigator", display)
+        for manifest in (".claude-plugin/plugin.json", ".codex-plugin/plugin.json", ".antigravity-plugin/plugin.json"):
+            self.assertNotIn("navigator", (ROOT / manifest).read_text())
 
     def test_afk_is_the_user_only_away_skill_and_autopilot_is_gone(self):
         path = ROOT / "skills/afk/SKILL.md"
@@ -202,7 +224,7 @@ class ManifestTest(unittest.TestCase):
         fields = dict(line.split(": ", 1) for line in frontmatter.strip().splitlines())
         self.assertEqual(fields["name"], path.parent.name)
         self.assertEqual(fields["disable-model-invocation"], "true")
-        self.assertEqual(fields["argument-hint"], '"[start [hours]|stop]"')
+        self.assertEqual(fields["argument-hint"], '"[start [hours]|stop|repos]"')
         self.assertIsNone(alias_target("afk"))
         self.assertIn("scripts/afk.py", body)
         # The old names are dropped, with no alias.
@@ -214,12 +236,18 @@ class ManifestTest(unittest.TestCase):
         for spelled in ("`ask`", "/ask", "$ask"):
             self.assertNotIn(spelled, intro)
 
-    def test_verification_alias_is_gone_and_checks_is_model_invoked(self):
+    def test_verification_alias_is_gone_and_verify_is_model_invoked(self):
         self.assertFalse((ROOT / "skills/verification").exists())
         self.assertFalse((ROOT / "skills/fnl-verification").exists())
-        main = (ROOT / "skills/checks/SKILL.md").read_text().split("---", 2)[1]
-        self.assertIn("name: checks", main)
+        main = (ROOT / "skills/verify/SKILL.md").read_text().split("---", 2)[1]
+        self.assertIn("name: verify", main)
         self.assertNotIn("disable-model-invocation", main)
+
+    def test_status_is_model_invoked_for_project_progress(self):
+        self.assertFalse(user_only("status"))
+        frontmatter = (ROOT / "skills/status/SKILL.md").read_text().split("---", 2)[1]
+        self.assertIn("status report", frontmatter)
+        self.assertIn("what is blocking", frontmatter)
 
     def test_afk_and_help_descriptions_are_valid_yaml_scalars(self):
         # A plain YAML scalar cannot contain ": "; the unquoted descriptions that already ship are older.

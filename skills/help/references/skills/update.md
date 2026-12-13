@@ -10,9 +10,11 @@ Typed by the user only.
 
 ## Tips
 
+- In a delegated run, do not run `/update`; the coordinator does.
 - A notice is not permission: nothing is installed before your yes to the exact host command.
 - Claude Code needs a restart after updating; on Codex, open `/hooks` in a new session and trust the plugin's hooks again. Claude Code and Codex install the release their catalog pins, which a catalog pull request moves to the new tag after each release; until then `/update` says the catalog has not moved and leaves the installed plugin as it is. Antigravity installs straight from the release tag.
 - On Claude Code and Codex, `/update` checks that the catalog it is about to install from is the official one, and it stops when it is not. Antigravity installs from the official address directly.
 - `/update` always means the official release, also when you are on a `-dev` build now; it then switches the plugin to the release source and says so first. `/update dev` is the only way to the development build.
 - `/update whats-new` only shows the checklist; it installs and changes nothing.
+- After an upgrade to 0.4.0 the checklist offers to move your machine settings from `host.md` to `settings.json` (`/setup convert`, with a preview and a backup); update the plugin on every host first, because an older plugin then reads every opt-in as off. The checklist keeps the step open if a converted install loses its settings file.
 - `FNL_UPDATE_CHECK=off` stops the daily check, the notices and these helper commands.

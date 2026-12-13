@@ -88,6 +88,23 @@ class OpenDispatchNudgeTest(unittest.TestCase):
             self.assertNotIn(ident(other), out)
         self.assertEqual(self.run_hook({"session_id": OTHER}).count(ident(5)), 1)
 
+    def test_reads_only_whole_lines_in_the_last_four_mib(self):
+        limit = 4 * 1024 * 1024
+        old = json.dumps(start(ident(1), 90)).encode() + b"\n"
+        recent = json.dumps(start(ident(2), 90)).encode() + b"\n"
+        # The offset lands inside a UTF-8 sequence before the first full line.
+        padding = "é".encode() + b' ' * (limit - len(recent) - 2) + b"\n"
+        self.ledger.write_bytes(old + padding + recent)
+        self.ledger.chmod(0o600)
+        output = self.run_hook()
+        self.assertTrue(output.startswith(PREFIX + f"1 ({ident(2)})"))
+        self.assertNotIn(ident(1), output)
+
+        self.mark.unlink()
+        # If the offset already begins a whole line, that line counts.
+        self.ledger.write_bytes(old + recent + b' ' * (limit - len(recent) - 1) + b"\n")
+        self.assertTrue(self.run_hook().startswith(PREFIX + f"1 ({ident(2)})"))
+
     def test_at_most_five_ids_are_shown_beside_the_full_count(self):
         self.write([start(ident(n), 90) for n in range(1, 8)])
         out = self.run_hook()

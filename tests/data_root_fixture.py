@@ -53,9 +53,11 @@ def account(test, home):
     patch.start()
     test.addCleanup(patch.stop)
     original = subprocess.run
-    boot = ("import runpy,sys,unittest; "
+    # Importing `tests` drops an inherited FNL_RUN_ROLE (7350b2ed); a role the test set for this child is kept.
+    boot = ("import os,runpy,sys,unittest; role=os.environ.get('FNL_RUN_ROLE'); "
             f"sys.path.insert(0,{str(Path(__file__).resolve().parents[1])!r}); "
             "from tests.data_root_fixture import account; "
+            "role is None or os.environ.__setitem__('FNL_RUN_ROLE', role); "
             f"account(unittest.TestCase(), {str(home)!r}); "
             "sys.argv=sys.argv[1:]; runpy.run_path(sys.argv[0],run_name='__main__')")
 

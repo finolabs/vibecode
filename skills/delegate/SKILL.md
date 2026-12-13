@@ -5,7 +5,7 @@ description: Route and run work across coding agents (Claude Code, Codex, Antigr
 
 # Delegate
 
-Read [references/entry.md](references/entry.md) before dispatch: canonical host config, dependencies and references; project rules win.
+Read [references/entry.md](references/entry.md) before dispatch: canonical host config, dependencies and references; project rules win. In a delegated run, do not run this skill; the coordinator does (enforcer: `ledger.py` start, finish and bind-head, `route_pick.py`, `delegate_env.py` and `afk.py` refuse in worker mode). A coordinator session is never launched through `delegate_env.py` (advisory, agent judgment).
 
 ## Delegation mode
 
@@ -15,9 +15,7 @@ Offer neutral Yes and No choices with none preselected or marked recommended; a 
 
 ## The loop
 
-Read [references/loop.md](references/loop.md): grade, route, brief, dispatch, watch, accept, record; name runs as `tidy` "Titles" says.
-Accept starts with `log_scan.py scan <log>` and `log_scan.py show <log>`; finish uses `ledger.py finish --log-path <log>`.
-Report a leak by name, never chase it; the reference owns redaction and the environment-only residual-risk report.
+Read [references/loop.md](references/loop.md): grade, route, brief, dispatch, watch, accept, record; name runs as `tidy` "Titles" says. Accept starts with `log_scan.py scan <log>` and `log_scan.py show <log>`; finish uses `ledger.py finish --log-path <log>`. Report a leak by name, never chase it; the reference owns redaction and the environment-only residual-risk report.
 
 ## Grade
 Read [references/grade.md](references/grade.md) for this step.
@@ -30,6 +28,8 @@ For reviews, route reviews with `review_route.py`; the reference retains reachab
 ### Keep or hand off
 
 Follow the accounting rule in [references/route.md](references/route.md).
+
+What the coordinator itself does, proposes and then waits on, hands off or does not do follows the coordinator action matrix that `coding-router` "Proportion" points to (advisory, agent judgment).
 
 ## Capabilities and budget
 
@@ -49,7 +49,7 @@ Read [references/heavy-jobs.md](references/heavy-jobs.md) for this step.
 
 ## Accept
 
-Use `checks` "Accepting someone else's work"; read [references/accept.md](references/accept.md) for the receipt gate, which of `checks.py run --dispatch <id>` (an approved check list) or `verify_claim.py` (the brief's tests) writes the receipt, and the explicit exception for work with nothing to check. The coordinator retains the verdict.
+Use `verify` "Accepting someone else's work"; read [references/accept.md](references/accept.md) for the receipt gate, which of `checks.py run --dispatch <id>` (an approved check list) or `verify_claim.py` (the brief's tests) writes the receipt, and the explicit exception for work with nothing to check. The coordinator retains the verdict.
 
 ## Handover after an interrupted run
 
@@ -61,10 +61,10 @@ Read [references/where-files-go.md](references/where-files-go.md) for this step.
 
 ## Ledger
 
-Record every dispatch with `scripts/ledger.py` in this skill's base directory, at the moment it happens: a `start` line at dispatch, a `finish` line when the run is accepted, rejected or stopped. Commands, the agent values and what `summary` reports are in [references/ledger.md](references/ledger.md). The ledger holds short task labels only: no task data, secrets or personal data.
+Record every dispatch with `scripts/ledger.py` in this skill's base directory, at the moment it happens: a `start` line at dispatch, a `finish` line when the run is accepted, rejected or stopped. Commands, the agent values and what `summary` reports are in [references/ledger.md](references/ledger.md). The ledger holds short task labels only: no task data, secrets or personal data. For cleanup after acceptance and merge, follow `tidy` "Cleanup". For milestone and quota saves, see `tidy`’s `references/save-handover.md`.
 
 ## Related skills
 
 - `handoff`: write the brief and dispatch one task.
 - `advisor`: one second opinion or two contrasting families for root cause or planning when stuck, all read-only.
-- `status`: the usage dashboard (router coverage, skill use, load cost, delegation, review gate) and the runs still open.
+- `status`: repository progress in chat, with per-feature task counts, what unfinished work waits on, open pull requests and open delegated runs.

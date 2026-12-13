@@ -33,7 +33,7 @@ def module(name, path):
     return result
 
 
-import review_config  # noqa: E402  (the copy merge_check.py and auto_merge.py import)
+import review_config  # noqa: E402  (the copy merge_check.py imports)
 
 
 class UserLineTest(unittest.TestCase):
@@ -80,13 +80,24 @@ class EffectiveTest(unittest.TestCase):
                                                % (url, '\tpushurl = %s\n' % push if push else ''))
 
     def effective(self, repo="acme/demo", cwd=None):
-        with mock.patch.object(self.am.review_config, "host_text", return_value=self.user):
-            return self.am.effective(repo, cwd=cwd or self.repo)
+        (self.data / "host.md").write_text(self.user)
+        return self.am.effective(repo, cwd=cwd or self.repo)
 
     def test_off_by_default_and_user_line_turns_it_on(self):
         self.assertEqual(self.effective(), ("off", "user"))
         self.user = "## Reviews\n- Auto-merge: on (2026-11-30)\n"
         self.assertEqual(self.effective(), ("on", "user"))
+
+    def test_settings_user_scope_and_project_override(self):
+        path = self.data / "settings.json"
+        path.write_text(json.dumps({"schema": 1, "converted": "2026-12-01",
+                                    "reviews": {"auto_merge": {"value": "on", "date": "2026-11-30"}}}))
+        path.chmod(0o600)
+        self.user = "## Reviews\n- Auto-merge: off (2026-11-30)\n"
+        with mock.patch.object(self.am.settings, "_TEST_JSON_PATH", True):
+            self.assertEqual(self.effective(), ("on", "user"))
+            self.assertTrue(self.pp.set_setting(self.repo, "auto-merge", "off"))
+            self.assertEqual(self.effective(), ("off", "project"))
 
     def test_project_overrides_user_both_ways(self):
         self.user = "## Reviews\n- Auto-merge: on (2026-11-30)\n"
@@ -190,8 +201,8 @@ class EffectiveTest(unittest.TestCase):
     def test_state_command_prints_the_value_and_source(self):
         self.user = "## Reviews\n- Auto-merge: on (2026-11-30)\n"
         out = io.StringIO()
-        with mock.patch.object(self.am.review_config, "host_text", return_value=self.user), \
-                mock.patch("os.getcwd", return_value=str(self.repo)), mock.patch("sys.stdout", out):
+        (self.data / "host.md").write_text(self.user)
+        with mock.patch("os.getcwd", return_value=str(self.repo)), mock.patch("sys.stdout", out):
             self.assertEqual(self.am.main(["state", "--repo", "acme/demo"]), 0)
         self.assertEqual(out.getvalue(), "auto-merge: on (user)\n")
 

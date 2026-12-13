@@ -6,8 +6,8 @@ The plugin is in phase 0 (`0.y.z`). Security maintenance covers the following re
 
 | Version | Security support |
 | --- | --- |
-| 0.3.x | Supported; fixes ship in the latest 0.3.x release. |
-| 0.2.x and earlier | Not supported; upgrade to 0.3.x. |
+| 0.4.x | Supported; fixes ship in the latest 0.4.x release. |
+| 0.3.x and earlier | Not supported; upgrade to 0.4.x. |
 
 Development builds are not supported releases; reproduce against a supported release when possible.
 
@@ -19,4 +19,4 @@ Include the affected skill or script, the version, the steps or prompt that repr
 
 ## Scope
 
-In scope: instructions in a skill that could lead an agent to leak secrets or private data, bypass a permission or approval step, or run untrusted code, and defects in the bundled scripts (for example `skills/delegate/scripts/ledger.py`), including the usage-metrics hooks (`scripts/metrics_hook.py`), the dashboard page and the command that adds a hook to a user's Antigravity configuration (`skills/status/scripts/refresh.py`).
+In scope: instructions in a skill that could lead an agent to leak secrets or private data, bypass a permission or approval step, or run untrusted code, and defects in the bundled scripts (for example `skills/delegate/scripts/ledger.py`), including the usage-metrics hooks (`scripts/metrics_hook.py`) and the command that adds a hook to a user's Antigravity configuration (`skills/status/scripts/usage.py`).

@@ -156,6 +156,21 @@ class CompactStopSetupTest(unittest.TestCase):
     def snapshot(self):
         return {str(p.relative_to(self.home)): p.read_bytes() for p in self.home.rglob('*') if p.is_file()}
 
+    def test_converted_preview_binds_rebuilt_hook_bytes_and_limits_disclosed_values(self):
+        machine = self.root / 'settings.json'
+        machine.write_text('{"schema":1,"converted":"2026-11-01","reach":{"codex":{"claude":"private-content"}}}')
+        machine.chmod(0o600)
+        code, out, err = self.run_cli('preview', '--limit', '50000')
+        self.assertEqual(code, 0, err)
+        self.assertNotIn('private-content', out)
+        self.assertNotIn('Other groups (unchanged)', out)
+        token = out.split('Digest: ')[1].splitlines()[0]
+        before = self.snapshot()
+        transform = cs.hooks_change
+        with mock.patch.object(cs, 'hooks_change', side_effect=lambda *args: transform(*args) + b' '):
+            self.assertIn('preview stale', self.refuse('apply', '--digest', token, '--yes'))
+        self.assertEqual(self.snapshot(), before)
+
     def test_acceptance_2_preview_writes_only_private_plan(self):
         before = self.snapshot()
         self.preview()
@@ -357,9 +372,9 @@ class CompactStopSetupTest(unittest.TestCase):
                          str(self.plugin / 'scripts/compact_stop_hook.py'))
 
     def test_acceptance_3_installers_coexist_in_both_orders(self):
-        refresh = ROOT / 'skills/status/scripts/refresh.py'
+        usage = ROOT / 'skills/status/scripts/usage.py'
         def metrics(remove=False):
-            result = subprocess.run([sys.executable, '-I', str(refresh), 'antigravity-hook', '--config', str(self.config), '--yes', *(['--remove'] if remove else [])], capture_output=True, text=True)
+            result = subprocess.run([sys.executable, '-I', str(usage), 'antigravity-hook', '--config', str(self.config), '--yes', *(['--remove'] if remove else [])], capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stderr)
         for metrics_first in (True, False):
             with self.subTest(metrics_first=metrics_first):

@@ -117,6 +117,15 @@ class CompactStopHookTest(unittest.TestCase):
         self.assertEqual(self.run_hook(), {})
         self.assertFalse(self.mark.exists())
 
+    def test_stop_limit_from_settings(self):
+        from tests.settings_e2a_fixture import stored_settings
+        with stored_settings(self.root, compaction_stop={"enabled": True, "limit_bytes": 70000}):
+            self.assertEqual(self.run_hook(), {})
+            self.assertFalse(self.mark.exists())
+            self.resize(71000)
+            self.assertEqual(self.run_hook(), STOP)
+            self.assertEqual(self.mark.read_text(), "71000")
+
     def test_limit_boundary_and_second_turn_same_size_allow(self):
         self.resize(50000)
         self.assertEqual(self.run_hook(), {})

@@ -21,7 +21,8 @@ MIN_QUOTE = 8
 # Closed input fields for each judgment site; caps are UTF-8 bytes.
 SITE_SCHEMAS = {
     "verification": {"question": 4096, "evidence": 49152},
-    "navigator": {"question": 2048, "evidence": 16384},
+    # The course check of `/advisor goal` (renamed from navigator in 0.4.0, same limits).
+    "goal": {"question": 2048, "evidence": 16384},
     "compaction": {"question": 1024, "evidence": 4096},
     "delegation": {"question": 2048, "evidence": 8192},
 }

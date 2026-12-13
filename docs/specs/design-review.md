@@ -17,7 +17,7 @@ A docs review checks how a spec is written. A design review checks whether its p
 
 After the plan and before tasks, the coordinator dispatches one whole cross-family review. On the DEEP direct path, run it before implementation. The reviewer reads the spec, plan and existing companion artifacts, the constitution, acceptance criteria and known consumers. This review uses the code-review row's model and effort, with a known maker outside the authors' families.
 
-Use the existing review dispatch: `ledger.py start --kind review --pick-kind code-review` with the actual install, model and effort, and `ledger.py finish --outcome accepted --head <reviewed-commit>` for an accepted dispatch. The run reviews that exact commit. The ledger records the dispatch, not an approval that releases work. The coordinator uses the findings to revise the spec and plan through their owning phases and takes owner-only decisions to the owner or afk "Decide". Nothing automatically releases tasks or implementation. A local report can give a PR reviewer context, but cannot count as a PR verdict or baseline.
+Use the existing review dispatch: `ledger.py start --kind review --review-kind code --pick-kind code-review` with the actual install, model and effort, and `ledger.py finish --outcome accepted --head <reviewed-commit>` for an accepted dispatch. The run reviews that exact commit. The ledger records the dispatch, not an approval that releases work. The coordinator uses the findings to revise the spec and plan through their owning phases and takes owner-only decisions to the owner or afk "Decide". Nothing automatically releases tasks or implementation. A local report can give a PR reviewer context, but cannot count as a PR verdict or baseline.
 
 ### Review checklist
 

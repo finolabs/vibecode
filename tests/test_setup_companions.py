@@ -60,7 +60,7 @@ class CompanionQuestionsTest(unittest.TestCase):
         for choice in CHOICES:
             self.assertIn(choice, quick)
         for rule in ('at most four', 'five companion questions', 'none preselected',
-                     'setup_features.py decline companions --yes', 'records nothing',
+                     'setup_features.py decline companions --dry-run', '`--yes --token <full token>`', 'records nothing',
                      '`/setup companions` always asks again', 'never combine'):
             self.assertIn(rule, procedure)
         skill = (REFS / 'menu.md').read_text()

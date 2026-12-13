@@ -1,0 +1,12 @@
+## Quota probe
+- Quota probe: on
+- Date: 2026-12-01
+- Agents: codex, claude, agy
+- Executable codex: /synthetic/bin/codex
+- Resolved codex: /synthetic/bin/codex
+- Resolved digest codex: 0d05434937ff3fe055a58b742b4fa986842ee7f47be6c465e039b356f159a9ea
+- Claude config: claudealt: /synthetic/claude
+- Executable agy: agy
+- Resolved agy: /synthetic/bin/agy
+- Resolved digest agy: unconfirmed
+- Weekly floor: claude/claudealt=15

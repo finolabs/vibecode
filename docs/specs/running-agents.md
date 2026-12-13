@@ -1,6 +1,6 @@
 # Running agents on the dashboard
 
-Status: implemented; phase 1: ledger and opt-in process snapshot in Running now; liveness remains advisory, CLI name observations and real-host UI verification remain open.
+Status: implemented; phase 1: ledger and opt-in process snapshot in Running now; liveness remains advisory, CLI name observations and real-host UI verification remain open. The dashboard page was removed in 0.4.0. See [status-report.md](status-report.md).
 
 Idea: owner, 2026-11-06. Agents now start sub-agents of their own family and the coordinator delegates
 to other families, so a user often cannot tell how many agents and background processes are alive.

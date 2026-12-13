@@ -20,7 +20,7 @@ FULL = (HEAD
         + '- claude: levels 1-5; works on frontend, design, video, three-d; model claude-opus-5-5; roles none\n'
         + '- claudealt: levels 3-5; works on frontend; model claude-opus-5-5\n'
         + '- codex: levels 1-4; works on image-generation, transcription; roles security-review\n'
-        + '- antigravity: levels 1-3; roles code-review, navigator\n')
+        + '- antigravity: levels 1-3; roles code-review, advisor\n')
 
 
 class ConstantsTest(unittest.TestCase):
@@ -29,8 +29,9 @@ class ConstantsTest(unittest.TestCase):
         self.assertEqual(A.TYPES, ('frontend', 'design', 'video', 'three-d', 'image-generation', 'transcription'))
         # ui-review joins the roles for ui-review-gate (owner decision, 28/11/2026).
         # plan owns the Spec Kit planning phases (owner decision, 30/11/2026; docs/specs/plan-kind.md).
-        self.assertEqual(A.ROLES, ('code-review', 'security-review', 'navigator', 'advisor', 'ui-review', 'docs-review',
-                                   'plan'))
+        # The navigator role was retired in 0.4.0 (docs/specs/advisor-goal-and-verify.md D).
+        self.assertEqual(A.ROLES, ('code-review', 'security-review', 'advisor', 'ui-review', 'docs-review', 'plan'))
+        self.assertEqual(A.RETIRED_ROLES, {'navigator': 'advisor'})
         # docs-review owns docs reviews (docs/specs/review-kinds.md 5).
         self.assertEqual(A.parse(HEAD + '- claude: levels 1-5\n- codex: levels 1-5; roles docs-review\n').roles,
                          {'docs-review': 'codex'})
@@ -96,8 +97,9 @@ class ParseValidTest(unittest.TestCase):
         self.assertEqual(m.agents['claude'], {'levels': (1, 5), 'works': ['frontend', 'design', 'video', 'three-d'],
                                               'model': 'claude-opus-5-5', 'models': [], 'roles': []})
         self.assertEqual(m.agents['antigravity'], {'levels': (1, 3), 'works': [], 'model': None, 'models': [],
-                                                   'roles': ['code-review', 'navigator']})
-        self.assertEqual(m.roles, {'security-review': 'codex', 'code-review': 'antigravity', 'navigator': 'antigravity'})
+                                                   'roles': ['code-review', 'advisor']})
+        self.assertEqual(m.roles, {'security-review': 'codex', 'code-review': 'antigravity', 'advisor': 'antigravity'})
+        self.assertEqual(m.retired, [])
 
     def test_consent_no_and_host_judge_without_agents(self):
         m = A.parse('## Assignment matrix\n- Consent: no\n- Judge: host\n')
@@ -196,6 +198,25 @@ class ParseInvalidTest(unittest.TestCase):
         self.assertIn('duplicate role', self.reasons('- claude: levels 1-5; roles navigator, navigator\n'))
         self.assertIn('duplicate role', self.reasons('- claude: levels 1-5; roles navigator\n- codex: levels 1-5; roles navigator\n'))
 
+    def test_retired_navigator_role_reads_as_advisor_and_stays_valid(self):
+        # Retired in 0.4.0: a line naming navigator is read as advisor and named once in `retired`.
+        m = A.parse(HEAD + '- codex: levels 1-5; roles code-review, navigator\n')
+        self.assertEqual((m.state, m.problems, m.retired), ('valid', [], ['navigator']))
+        self.assertEqual(m.agents['codex']['roles'], ['code-review', 'advisor'])
+        self.assertEqual(m.roles, {'code-review': 'codex', 'advisor': 'codex'})
+        self.assertNotIn('navigator', A.render(m.to_values()))
+        # A line that names advisor itself keeps it; the retired name adds nothing and no duplicate.
+        m = A.parse(HEAD + '- codex: levels 1-5; roles navigator\n- claude: levels 1-5; roles advisor\n')
+        self.assertEqual((m.state, m.retired), ('valid', ['navigator']))
+        self.assertEqual((m.roles, m.agents['codex']['roles']), ({'advisor': 'claude'}, []))
+        m = A.parse(HEAD + '- codex: levels 1-5; roles navigator, advisor\n')
+        self.assertEqual((m.state, m.roles, m.agents['codex']['roles']), ('valid', {'advisor': 'codex'}, ['advisor']))
+        # A models rule naming navigator selects advisor work; the notice is still one entry.
+        m = A.parse(HEAD + '- codex: levels 1-5; models gpt-a for navigator; roles navigator\n')
+        self.assertEqual((m.state, m.retired), ('valid', ['navigator']))
+        self.assertEqual(A.choose_model(m.agents['codex'], 'advisor', None, 3)[0], 'gpt-a')
+        self.assertNotIn('navigator', A.KINDS)
+
     def test_duplicate_agent_line_and_limit(self):
         self.assertIn('duplicate agent', self.reasons('- claude: levels 1-5\n- claude: levels 1-2\n'))
         lines = ''.join(f'- claudex{i}: levels 1-5\n' for i in range(9))
@@ -288,7 +309,8 @@ class ValidateRenderTest(unittest.TestCase):
             'type many': lambda v: v['agents']['claude'].update(works=list(A.TYPES[:5])),
             'model': lambda v: v['agents']['claude'].update(model='a b'),
             'role': lambda v: v['agents']['claude'].update(roles=['judge']),
-            'role dup line': lambda v: v['agents']['claude'].update(roles=['navigator', 'navigator']),
+            'role dup line': lambda v: v['agents']['claude'].update(roles=['advisor', 'advisor']),
+            'role retired': lambda v: v['agents']['claude'].update(roles=['navigator']),
             'role dup agents': lambda v: v['agents']['claude'].update(roles=['security-review']),
             'too many': lambda v: v['agents'].update({f'claudex{i}': dict(v['agents']['claude'], roles=[]) for i in range(8)}),
             'not dict': lambda v: v.update(agents=[]),
@@ -329,7 +351,7 @@ OWNER_LINE = ('- antigravity: levels 1-5; works on design, video, image-generati
               'gemini-4-argon-high then gemini-3.8-flash-high for security-review | gemini-4-hydrogen-high for design, '
               'video, three-d, image-generation, levels 4-5 | gemini-4-argon-high for implement, levels 4-5 | '
               'gemini-3.8-flash-high for code-review | gemini-3.8-flash-high for levels 3-4; roles security-review, '
-              'navigator')
+              'advisor')
 OWNER = '## Assignment matrix\n\n- Consent: yes (2026-11-14)\n- Judge: host\n' + OWNER_LINE + '\n\n'
 
 

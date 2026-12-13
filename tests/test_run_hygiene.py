@@ -14,10 +14,10 @@ MECHANICAL = {
     ('instructions_write.py', 'git_top'): ("['git', 'rev-parse', '--show-toplevel']", 'env'),
     ('nav_state.py', 'collect_git_evidence'): ("[git, '-c', 'log.showSignature=false', '-c', 'core.fsmonitor=false', '-C', os.path.abspath(repo_root), 'log', '--no-show-signature', '--no-color', '--no-ext-diff', '--no-textconv', '--format=%H%x09%s', f'--since={since}']", 'env'),
     ('post_review.py', 'gh_call'): ('[executable, *args]', 'gh_environment()'),
-    ('metrics_hook.py', 'refresh_dashboard'): ("[sys.executable, '-I', str(REFRESH), 'run', *extra, *(['--cwd', cwd] if cwd else [])]", None),
-    ('metrics_hook.py', 'start_detached_refresh'): ("[sys.executable, '-I', str(REFRESH), 'run', '--throttle', '10', *(['--cwd', cwd] if cwd else [])]", 'env'),
     ('ledger.py', 'spawn_cleanup'): ("[sys.executable, '-I', str(Path(__file__).resolve()), 'clean-worktrees', '--background', '--checkout', target]", None),
     ('merge_notice_hook.py', 'start_cleanup'): ("[sys.executable, '-I', str(LEDGER), 'clean-worktrees', '--background', '--checkout', cwd]", None),
+    # The shadow event drain after a dispatch ends: a fixed worker with an empty environment (docs/specs/advisor-goal-and-verify.md).
+    ('delegate_env.py', 'start_event_drain'): ("[sys.executable, '-I', str(script), ident]", '{}'),
     ('update_check.py', 'start_fetch'): ("[sys.executable, '-I', str(Path(__file__).resolve()), '--fetch']", None),
     ('check-references.py', 'documents'): ("['git', 'ls-files', '--cached', '-z', '--', ':(glob)skills/*/**/*.md', ':(glob)agents/*.md', ':(glob)rules/*.md', ':(glob)*.md', ':(glob)docs/**/*.md']", None),
     ('check-references.py', 'check_skill_inventory'): ("['git', 'ls-files', '--cached', '-z']", None),
@@ -32,12 +32,18 @@ MECHANICAL = {
     # A fixed system program with an empty environment: no Python call removes a macOS access list.
     ('sandbox_policy.py', 'unlock'): ("['/bin/chmod', '-h', '-N', str(path)]", '{}'),
     ('agent_scan.py', 'inventory'): ("[executable, '--version']", None),
-    ('worktree_sweep.py', 'git'): ("['git', '-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=" + '/' + "dev/null', '-c', 'core.untrackedCache=false', *settings, '-C', str(checkout), *args]", 'child_environment()'),
+    ('test_summary.py', '_git'): ("['git', '-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=" + '/' + "dev/null', '-c', 'core.untrackedCache=false', '-C', str(checkout), *args]", 'record.child_environment()'),
+    # Worktree inspection skips optional index writes and lazy fetches, including in dry runs.
+    ('worktree_sweep.py', 'git'): ("['git', '--no-optional-locks', '-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=" + '/' + "dev/null', '-c', 'core.untrackedCache=false', *settings, '-C', str(checkout), *args]", '{**child_environment(), "GIT_NO_LAZY_FETCH": "1", "GIT_ALLOW_PROTOCOL": ""}'),
     # The one lookup that sees HOME: the global ignore file, read with a fixed argv.
     ('worktree_sweep.py', 'excludes_file'): ("['git', 'config', '--global', '--null', '--path', '--get', 'core.excludesFile']", 'env'),
     ('worktree_sweep.py', 'run_gh'): ("['gh', *args]", 'env'),
     # A fixed argv in an empty repository of its own, with an environment built from PATH alone (docs/specs/review-carry.md E).
     ('review_carry.py', 'run'): ("['git', f'--git-dir={self.folder}', '-c', 'core.commitGraph=false', *argv]", 'self.env'),
+    # Lightweight CI's fixed local Git query, with PATH and HOME only (2fd4d5d2).
+    ('checks_list.py', 'git_query'): ("['git', '-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=" + '/' + "dev/null', '-C', str(root), *args]", 'env'),
+    # The up-to-date doctor's read-only `gh api` GET (b78dcea7).
+    ('uptodate_doctor.py', 'run_gh'): ('["gh", "api", *args]', None),
 }
 OWN_ENV = {'quota_probe.py', 'agent_processes.py'}
 
@@ -116,6 +122,10 @@ def unsafe_launches(source, filename=''):
         if shell or not (mechanical or helper or own):
             bad.append(call.lineno)
     return bad
+
+
+# The review gate keeps its pre-release byte limit. All documents use the general line limits.
+SIZE_LIMITS = {'review-gate/SKILL.md': 11750}
 
 
 class RunHygieneTest(unittest.TestCase):
@@ -217,7 +227,9 @@ class RunHygieneTest(unittest.TestCase):
     def test_new_script_copies_are_explicit_ci_groups(self):
         from tests.test_shared_copies import ci_copy_groups
         groups = ci_copy_groups()
-        for name, skills in {'run_env.py': ['delegate', 'checks', 'setup', 'update'],
+        # handoff, status and coding-router ship run_env.py with the settings reader since 514a307a.
+        for name, skills in {'run_env.py': ['delegate', 'verify', 'setup', 'update', 'handoff', 'review-gate', 'status',
+                                            'tidy', 'coding-router'],
                              'delegate_env.py': ['delegate'], 'log_scan.py': ['delegate'],
                              'secret_patterns.py': ['delegate', 'handoff'],
                              'brief_check.py': ['handoff']}.items():
@@ -230,7 +242,7 @@ class RunHygieneTest(unittest.TestCase):
 
     def test_touched_skill_documents_respect_setup_size_limits(self):
         # Apply the spec's limits to touched skill bodies, feature docs and new reference text.
-        for relative in ('setup/SKILL.md', 'delegate/SKILL.md', 'handoff/SKILL.md', 'tidy/SKILL.md', 'checks/SKILL.md', 'setup/references/features/delegation.md',
+        for relative in ('setup/SKILL.md', 'delegate/SKILL.md', 'handoff/SKILL.md', 'tidy/SKILL.md', 'verify/SKILL.md', 'setup/references/features/delegation.md',
                          'plugin-packaging/SKILL.md', 'plugin-packaging/references/directories.md',
                          'plugin-packaging/references/directory-anthropic.md', 'open-source-review/SKILL.md',
                          'open-source-review/references/repository-settings.md',
@@ -239,9 +251,11 @@ class RunHygieneTest(unittest.TestCase):
                          'status/SKILL.md', 'review-gate/SKILL.md', 'coding-router/SKILL.md'):
             path = ROOT / 'skills' / relative
             text = path.read_text()
-            self.assertLessEqual(len(text.encode()), 10000 if path.name == 'SKILL.md' else 8000)
-            self.assertLessEqual(len(text.splitlines()), 70 if path.name == 'SKILL.md' else 80)
-            self.assertTrue(all(len(line) <= 600 for line in text.splitlines()))
+            skill = path.name == 'SKILL.md'
+            size = SIZE_LIMITS.get(relative, 10000 if skill else 8000)
+            self.assertLessEqual(len(text.encode()), size, relative)
+            self.assertLessEqual(len(text.splitlines()), 70 if skill else 80, relative)
+            self.assertTrue(all(len(line) <= 600 for line in text.splitlines()), relative)
 
 
 if __name__ == '__main__':

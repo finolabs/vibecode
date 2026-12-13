@@ -6,8 +6,8 @@ or remove the optional git pre-push hook, and write one cheaper CI workflow file
 call.
 
 A check is a short name and a JSON argument array, never a shell string. A check that names test modules
-(`<python> -m unittest <module>...`) is saved light by default (`"heavy": false`: `checks.py` runs it outside the
-machine-wide heavy-job lock); every other check is heavy and queues for the lock. `--light NAME` and `--heavy NAME`
+(`<python> -m unittest <module>...`) is saved light by default (`"heavy": false`). `checks.py` sends every check
+through `heavy_run.py`, which enforces the machine-wide heavy-job lock. `--light NAME` and `--heavy NAME`
 override the default per check, and the preview shows the result before the approval. Only this script writes the
 check file and its approval. Detection, the list and the mode run no command; the hook commands run only fixed git queries, with no
 shell, to find where git reads hooks.
@@ -41,12 +41,12 @@ NAME, CODE = cl.NAME, cl.CODE
 MAX_CHECKS, MAX_ARGV = cl.MAX_CHECKS, cl.MAX_ARGV
 PLAN_KEYS = {'action', 'code', 'repo', 'main', 'common', 'content', 'previous', 'backup', 'exclude', 'add_exclude',
              'root', 'created'}
-ACTIONS = ('save', 'mode', 'remove')
+ACTIONS = ('save', 'mode', 'merge_tree', 'remove')
 EXCLUDE_LINE = b'.finolabs/\n'
 EXCLUDE_FORMS = {'.finolabs/', '.finolabs', '/.finolabs/', '/.finolabs', '.finolabs/*', '/.finolabs/*'}
 APPROVAL_NOTICE = ("Apply records the SHA-256 of these exact bytes as approved in your private state folder. A file "
                    "that differs from it (edited by hand, committed or checked out on a branch) or has no approval "
-                   "reads as unset: nothing runs and the local receipt is off until you run /setup checks "
+                   "reads as unset: nothing runs and the local receipt is off until you run /setup verify "
                    "again.")
 HOOK_KEYS = {'action', 'repo', 'hooks', 'content', 'existing', 'ours', 'backup', 'root', 'created'}
 HOOK_MARK = '# fnl-checks pre-push hook'  # kept: hooks installed before 0.2.5 carry it
@@ -59,6 +59,14 @@ RECEIPT_NOTICE = ("A passing checks.py run of the whole list (never from a --cha
                   "What could go wrong: the receipt is self-reported. It proves only that this machine ran the list at that "
                   "head, on this operating system, and it gives a reviewer nothing they can check. It is meant for a "
                   "repository one person works on.")
+MERGE_TREE_NOTICE = ("Each marked check runs once more, from scratch, on the clean merge of the current base and a pull "
+                     "request head: about as long as one local run of it, again for every head and whenever the base "
+                     "moves; a heavy check also queues for the heavy-job lock.\n"
+                     "Missing proof blocks the merge: merge_check.py prints BLOCK until `checks.py merge-tree --base "
+                     "<sha> --head <sha>` passes for that base and head; a hosted check or the local receipt never "
+                     "stands in for it.\n"
+                     "It needs git 2.38 or later (`git merge-tree --write-tree`); with older git it can never pass. "
+                     "The commands come from this approved list, never from the pull request.")
 SOURCE_LIMIT = 256 * 1024
 MAX_WORKFLOWS = 50
 MAX_TEST_FILES = 20
@@ -68,6 +76,11 @@ CI_HEADING = 'found in CI, add with --check if you want it'
 PREVIEW_NOTICE = ("Review every array before you approve. These commands run the repository's own code, as cloud CI does; nothing runs now.\nThe refusal of shells, launchers and inline code is a best-effort guard, not a sandbox: an allowed program can still start a shell.\nWhat holds: the plugin never runs an array through a shell itself, and a repository cannot change the stored list: only the bytes you approve here count.")
 PACKAGE_SCRIPTS = ('lint', 'test', 'typecheck', 'build')
 MAKE_TARGETS = ('test', 'lint', 'check')
+# A manifest whose ecosystem has one standard test command. Any other language is declared with --check.
+TEST_COMMANDS = (
+    ('go.mod', 'go-test', ['go', 'test', './...']), ('Cargo.toml', 'cargo-test', ['cargo', 'test']),
+    ('Package.swift', 'swift-test', ['swift', 'test']), ('mix.exs', 'mix-test', ['mix', 'test']),
+    ('pubspec.yaml', 'dart-test', ['dart', 'test']), ('pom.xml', 'maven-test', ['mvn', 'test']))
 LOCKFILES = (('pnpm-lock.yaml', 'pnpm'), ('yarn.lock', 'yarn'), ('bun.lockb', 'bun'), ('bun.lock', 'bun'))
 
 
@@ -104,15 +117,15 @@ def repository(root):
     return found
 
 
-def current_project(main):
+def current_project(main, filename=cl.PROJECT_FILE):
     """The project file's bytes, None when absent; a link or an unsafe file is refused."""
     try:
-        return cl.read_project_bytes(main)
+        return cl.read_project_bytes(main, filename)
     except FileNotFoundError:
         return None
     except (OSError, ValueError):
-        raise Said('the project check file or its folder is a link, unsafe or too large; move it yourself first') \
-            from None
+        label = 'check file' if filename == cl.PROJECT_FILE else filename
+        raise Said(f'the project {label} or its folder is a link, unsafe or too large; move it yourself first') from None
 
 
 def exclude_state(common):
@@ -157,6 +170,11 @@ def write_private(folder, name, raw, mode=0o600):
         os.fsync(stream.fileno())
 
 
+def marked_names(raw):
+    """The names a stored project file marks `"merge_tree": true`, none when it marks none."""
+    return frozenset(item['name'] for item in json.loads(raw)['checks'] if item.get(cl.MERGE_TREE) is True)
+
+
 def default_light(checks, light_names=(), heavy_names=()):
     """The light names for a list being saved: named unittest modules by default, then the user's overrides. A name
     given both ways, or one that is not in the list, is refused."""
@@ -168,14 +186,15 @@ def default_light(checks, light_names=(), heavy_names=()):
     return frozenset((light | light_names) - heavy_names)
 
 
-LIGHT_NOTICE = ("Light checks run outside the machine-wide heavy-job lock and its load gate; they still refuse during "
-                "a pause and wait while memory pressure is critical. Keep heavy (the default for anything that is not "
-                "named test modules) every check that starts containers or a database, drives a browser, runs a whole "
-                "integration or contract suite, or is a large build.")
+LIGHT_NOTICE = ("Light is a mark only: a light check waits for the machine-wide heavy-job lock, the load and the free "
+                "memory like every other check. Keep heavy (the default for anything that is not named test modules) "
+                "every check that starts containers or a database, drives a browser, runs a whole integration or "
+                "contract suite, or is a large build.")
 
 
-def plan_for(found, action, checks=None, receipt=None, light=frozenset()):
-    """Build and save the plan for one repository: action save (checks), mode (receipt True or False) or remove;
+def plan_for(found, action, checks=None, receipt=None, light=frozenset(), merge_tree=frozenset()):
+    """Build and save the plan for one repository: action save (checks), mode (receipt True or False), merge_tree
+    (the names to mark) or remove;
     returns (plan, digest, mode) without changing anything outside the private state folder."""
     root = dr.consent_root()
     if root is None:
@@ -185,44 +204,60 @@ def plan_for(found, action, checks=None, receipt=None, light=frozenset()):
     if cl.code_of(main) != code:
         raise ValueError('repository identity')
     previous = current_project(main)
-    if action == 'mode':
+    marks = frozenset()
+    if action in ('mode', 'merge_tree'):
         if previous is None:
             raise Said('this repository has no stored checks; save a list first')
-        found_checks, _, light, reason = cl.read_project_full(code, found)
+        found_checks, kept, light, reason = cl.read_project_full(code, found)
         if reason:
             raise Said(f'the project check file is unset ({reason}); save a list first')
         checks = [list(item) for item in found_checks]
-        mode = receipt
+        marks = frozenset(name for name, _ in cl.merge_tree_for(code, found)[0])
+        if action == 'mode':
+            mode = receipt
+        else:
+            mode, marks = kept, frozenset(merge_tree)
+            if not marks <= {name for name, _ in checks}:
+                raise Said('each --check name must be one check of the stored list')
     elif action == 'save':
         check_list(checks)
         mode = False
         if previous is not None:
             _, kept, reason = cl.read_project(code, found)
             mode = kept if reason is None else False
+            if reason is None:
+                marks = frozenset(name for name, _ in cl.merge_tree_for(code, found)[0]) & {name for name, _ in checks}
     else:
         checks = mode = None
-    content = None if action == 'remove' else cl.render_project(checks, mode, light).decode()
+    content = None if action == 'remove' else cl.render_project(checks, mode, light, marks).decode()
+    plan, value = preview_file(found, action, content, previous, code, main, common, root)
+    return plan, value, mode
+
+
+def preview_file(found, action, content, previous, code, main, common, root, *,
+                 filename=cl.PROJECT_FILE, state_dir=STATE):
+    """Save a command file preview bound to its repository, prior file and exclude list."""
     exclude, listed = (None, True) if content is None else exclude_state(common)
     backup = None
     if previous is not None:
         with cl.project_folder(main) as fd:
-            backup = cs.backup_name(fd, cl.PROJECT_FILE)
+            backup = cs.backup_name(fd, filename)
     plan = {'action': action, 'code': code, 'repo': str(found), 'main': str(main), 'common': str(common),
             'content': content, 'previous': cs.content_hash(previous), 'backup': backup,
             'exclude': None if listed else cs.content_hash(exclude), 'add_exclude': not listed,
             'root': str(root), 'created': time.time()}
     value = cs.digest(plan)
-    with dr.data_folder(STATE, create=True, private=True) as state:
+    with dr.data_folder(state_dir, create=True, private=True) as state:
         try:
             cs.read_plan(state)
         except FileNotFoundError:
             pass
         dr.atomic_write(state, 'preview.json', json.dumps({'plan': plan, 'digest': value}).encode())
-    return plan, value, mode
+    return plan, value
 
 
-def preview(found, action, checks=None, receipt=None, light=frozenset()):
-    plan, value, mode = plan_for(found, action, checks, receipt, light)
+def preview(found, action, checks=None, receipt=None, light=frozenset(), merge_tree=frozenset()):
+    plan, value, mode = plan_for(found, action, checks, receipt, light, merge_tree)
     main, code = Path(plan['main']), plan['code']
     target = main.joinpath(*cl.PROJECT_FOLDERS, cl.PROJECT_FILE)
     print('Target: ' + str(target))
@@ -231,6 +266,15 @@ def preview(found, action, checks=None, receipt=None, light=frozenset()):
               'stays as stored.')
         if receipt:
             print(RECEIPT_NOTICE)
+    elif action == 'merge_tree':
+        marked = [(n, a) for n, a in cl.parse_project_full(plan['content'].encode())[0] if n in merge_tree]
+        if not marked:
+            print(f'Stop running any check on the merge-tree for repository {code}; the list stays as stored.')
+        else:
+            print(f'Run these checks on the merge-tree of the base and each pull request head for repository {code}:')
+            for name, argv in marked:
+                print(f'  {name}: {json.dumps(argv)}')
+            print(MERGE_TREE_NOTICE)
     elif action == 'remove':
         print(f'Remove the check file and the approved digest of repository {code}; backups beside it stay.')
     else:
@@ -238,7 +282,7 @@ def preview(found, action, checks=None, receipt=None, light=frozenset()):
         print(plan['content'], end='')
         print(PREVIEW_NOTICE)
         names = [name for name, _ in checks]
-        print('Light (outside the heavy-job lock): ' + (', '.join(n for n in names if n in light) or 'none'))
+        print('Light (every check still takes the heavy-job lock): ' + (', '.join(n for n in names if n in light) or 'none'))
         print('Heavy (queue for the heavy-job lock): ' + (', '.join(n for n in names if n not in light) or 'none'))
         print(LIGHT_NOTICE)
     if plan['content'] is not None:
@@ -253,8 +297,14 @@ def preview(found, action, checks=None, receipt=None, light=frozenset()):
     print('Preview expires in 60 minutes; nothing changed.')
 
 
-def checked_plan(plan):
-    if not isinstance(plan, dict) or set(plan) != PLAN_KEYS or plan['action'] not in ACTIONS \
+def validate_checks(raw):
+    checks, mode, light = cl.parse_project_full(raw)
+    if cl.render_project(checks, mode, light, marked_names(raw)) != raw:
+        raise ValueError('invalid plan')
+
+
+def checked_plan(plan, *, filename=cl.PROJECT_FILE, actions=ACTIONS, validate=validate_checks):
+    if not isinstance(plan, dict) or set(plan) != PLAN_KEYS or plan['action'] not in actions \
             or not isinstance(plan['code'], str) or not CODE.fullmatch(plan['code']):
         raise ValueError('invalid plan')
     content = plan['content']
@@ -263,15 +313,13 @@ def checked_plan(plan):
     if content is not None:
         if not isinstance(content, str):
             raise ValueError('invalid plan')
-        checks, mode, light = cl.parse_project_full(content.encode())
-        if cl.render_project(checks, mode, light) != content.encode():
-            raise ValueError('invalid plan')
+        validate(content.encode())
     if plan['root'] != str(dr.consent_root()):
         raise ValueError('data root changed; preview again')
     if type(plan['created']) not in (int, float) or not 0 <= time.time() - plan['created'] <= 3600:
         raise ValueError('preview expired; preview again')
     if plan['backup'] is not None and (not isinstance(plan['backup'], str) or not re.fullmatch(
-            r'checks\.json\.bak-\d{8}(?:-[1-9][0-9]*)?', plan['backup'])):
+            re.escape(filename) + r'\.bak-\d{8}(?:-[1-9][0-9]*)?', plan['backup'])):
         raise ValueError('invalid backup')
     found = pp.find_root(plan['repo'])
     if found is None or str(found) != plan['repo'] or pp.repository_code(found) != plan['code']:
@@ -282,33 +330,35 @@ def checked_plan(plan):
     return main, common
 
 
-def write_project(plan, main, code):
+def write_project(plan, main, code, *, filename=cl.PROJECT_FILE, approvals=cl.APPROVED):
     """Back up the previous file, then write the new one and its approval, or remove both; bound to the preview."""
     with cl.project_folder(main, create=plan['content'] is not None) as fd:
         try:
-            previous = cl.read_project_file(fd)
+            previous = cl.read_project_file(fd, filename)
         except FileNotFoundError:
             previous = None
         if cs.content_hash(previous) != plan['previous']:
-            raise Said('the project check file changed since the preview; preview again')
+            raise Said('the project check file changed since the preview; preview again' if filename == cl.PROJECT_FILE
+                       else f'{filename} changed since the preview; preview again')
         if previous is not None:
             if plan['backup'] is None:
                 raise ValueError('invalid backup')
             write_private(fd, plan['backup'], previous)
         if plan['content'] is None:
             if previous is not None:
-                os.unlink(cl.PROJECT_FILE, dir_fd=fd)
+                os.unlink(filename, dir_fd=fd)
                 os.fsync(fd)
         else:
             raw = plan['content'].encode()
-            dr.atomic_write(fd, cl.PROJECT_FILE, raw)
-            cl.write_approved(code, cs.content_hash(raw), cl.store.identity_digest(main))
+            dr.atomic_write(fd, filename, raw)
+            cl.write_approved(code, cs.content_hash(raw), cl.store.identity_digest(main), approvals=approvals)
 
 
-def apply(value, yes):
+def apply_file(value, yes, *, filename=cl.PROJECT_FILE, state_dir=STATE, approvals=cl.APPROVED,
+               actions=ACTIONS, validate=validate_checks):
     if not yes or not isinstance(value, str) or not re.fullmatch(r'[0-9a-f]{12,64}', value):
         raise ValueError('clear yes and at least 12 hex digits of the preview digest required')
-    with dr.data_folder(STATE, private=True) as state:
+    with dr.data_folder(state_dir, private=True) as state:
         fcntl.flock(state, fcntl.LOCK_EX | fcntl.LOCK_NB)
         saved = json.loads(cs.read_plan(state))
         if not isinstance(saved, dict) or set(saved) != {'plan', 'digest'}:
@@ -317,28 +367,35 @@ def apply(value, yes):
         digest = cs.digest(plan)
         if saved['digest'] != digest or not digest.startswith(value):
             raise ValueError('digest mismatch; preview again')
-        main, common = checked_plan(plan)
+        main, common = checked_plan(plan, filename=filename, actions=actions, validate=validate)
         code = plan['code']
         if plan['add_exclude'] and cs.content_hash(exclude_state(common)[0]) != plan['exclude']:
             raise Said('.git/info/exclude changed since the preview; preview again')
         removing = plan['content'] is None
         # Each path refuses a stale preview before it changes anything.
         if removing and plan['previous'] is None:
-            if current_project(main) is not None:
-                raise Said('the project check file changed since the preview; preview again')
+            if current_project(main, filename) is not None:
+                raise Said('the project check file changed since the preview; preview again' if filename == cl.PROJECT_FILE
+                           else f'{filename} changed since the preview; preview again')
         else:
-            write_project(plan, main, code)
+            write_project(plan, main, code, filename=filename, approvals=approvals)
         if removing:
-            cl.remove_approved(code)
+            cl.remove_approved(code, approvals=approvals)
         os.unlink('preview.json', dir_fd=state)
         os.fsync(state)
         if plan['add_exclude']:
             try:
                 add_exclude(common, plan['exclude'])
             except (OSError, ValueError, UnicodeError):
-                raise Said('the check file was saved, but .git/info/exclude could not be changed; add the line '
+                label = 'the check file' if filename == cl.PROJECT_FILE else filename
+                raise Said(f'{label} was saved, but .git/info/exclude could not be changed; add the line '
                            '.finolabs/ to it yourself') from None
-    print('Check file removed; no command was run.' if plan['content'] is None
+    return removing
+
+
+def apply(value, yes):
+    removing = apply_file(value, yes)
+    print('Check file removed; no command was run.' if removing
           else 'Check file saved and approved; no command was run.')
 
 
@@ -534,7 +591,7 @@ def hook_apply(value, yes, replace):
 
             def still_previewed():
                 # Re-read right before the replace or removal; a writer that ignores this between the re-read and
-                # the change remains a residual race (references/features/checks.md). Any failure of the re-read
+                # the change remains a residual race (references/features/verify.md). Any failure of the re-read
                 # refuses: no content stands in for an error.
                 try:
                     current = read_hook(fd)
@@ -1117,6 +1174,16 @@ def detect_makefile(root_fd, sources, checks, skipped):
             checks.append((f'make-{name}', ['make', name]))
 
 
+def detect_language(root_fd, sources, checks, skipped):
+    """The standard test command of a manifest at the root, unless the project already names its own test check."""
+    if any(name.endswith('-test') or name in ('pytest', 'unittest') for name, _ in checks):
+        return
+    for manifest, name, argv in TEST_COMMANDS:
+        if exists(root_fd, manifest):
+            sources.append(manifest)
+            checks.append((name, list(argv)))
+
+
 def detect(root):
     found = pp.find_root(root or os.getcwd())
     if found is None:
@@ -1124,7 +1191,7 @@ def detect(root):
     sources, found_checks, skipped, ci = [], [], [], []
     with pp.open_dir(found) as root_fd:
         detect_workflows(root_fd, sources, ci, skipped)
-        for reader in (detect_package, detect_python, detect_makefile):
+        for reader in (detect_package, detect_python, detect_makefile, detect_language):
             reader(root_fd, sources, found_checks, skipped)
     checks, names, seen = [], set(), []
     for name, argv in found_checks:
@@ -1151,7 +1218,8 @@ def print_detected(result):
     for source in result['sources']:
         print('Source: ' + source)
     if not result['checks']:
-        print('No checks found in the files read.')
+        print('No checks found in the files read. Any test command works in any language: '
+              'add it with preview --check \'<name>=<JSON argument array>\'.')
     for item in result['checks']:
         print(f"Check: {item['name']} = {check_argv(item['argv'])}")
     for item in result['skipped']:
@@ -1184,6 +1252,10 @@ def main(argv=None):
         mode = commands.add_parser('receipt')
         mode.add_argument('state', choices=('on', 'off'))
         mode.add_argument('--root')
+        tree = commands.add_parser('merge-tree')
+        tree.add_argument('state', choices=('on', 'off'))
+        tree.add_argument('--root')
+        tree.add_argument('--check', action='append', default=[], metavar='NAME')
         hook = commands.add_parser('hook').add_subparsers(dest='hook', required=True)
         install = hook.add_parser('install')
         install.add_argument('--root')
@@ -1220,6 +1292,11 @@ def main(argv=None):
             return 0
         if args.action == 'receipt':
             preview(repository(args.root), 'mode', receipt=args.state == 'on')
+            return 0
+        if args.action == 'merge-tree':
+            if bool(args.check) != (args.state == 'on'):
+                raise Said('merge-tree on needs at least one --check NAME; off takes none')
+            preview(repository(args.root), 'merge_tree', merge_tree=frozenset(args.check))
             return 0
         if args.action == 'detect':
             result = detect(args.root)

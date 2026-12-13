@@ -1,6 +1,10 @@
 """Data-root trust and relocation regressions using synthetic account homes."""
 
+import contextlib
+import datetime
+import hashlib
 import importlib.util
+import io
 import json
 import os
 import pwd
@@ -21,9 +25,12 @@ import fnl_metrics as fm
 
 class DataRootTest(unittest.TestCase):
     def setUp(self):
-        base = Path(pwd.getpwuid(os.getuid()).pw_dir) / "Library/Caches"
-        if not base.is_dir():
-            base = ROOT.parent
+        base = Path(tempfile.gettempdir()).resolve()
+        # Relocation itself must still enforce real ancestors, including on hosts whose temp dir is shared.
+        if any(p.stat().st_mode & 0o022 or (p / ".git").exists() for p in (base, *base.parents)):
+            base = Path(pwd.getpwuid(os.getuid()).pw_dir) / "Library/Caches"
+            if not base.is_dir():
+                base = ROOT.parent
         self.tmp = tempfile.TemporaryDirectory(dir=base)
         self.addCleanup(self.tmp.cleanup)
         self.home = Path(self.tmp.name).resolve()
@@ -34,7 +41,7 @@ class DataRootTest(unittest.TestCase):
         self.target = self.home / "moved"
         self.pointer = self.default / "root.json"
         env = mock.patch.dict(os.environ, {"HOME": str(self.home), "FNL_STATE_DIR": "",
-            "XDG_STATE_HOME": "", "XDG_CONFIG_HOME": "", "ORCHESTRATION_HOST_CONFIG": ""})
+            "XDG_STATE_HOME": "", "XDG_CONFIG_HOME": "", "ORCHESTRATION_HOST_CONFIG": ""}, clear=True)
         env.start()
         self.addCleanup(env.stop)
 
@@ -248,6 +255,42 @@ class DataRootTest(unittest.TestCase):
             self.location().preview(self.target)
         self.assertFalse(self.pointer.exists())
 
+    def test_move_leaves_coinciding_project_settings_at_the_checkout(self):
+        move = self.location()
+        checkout = self.home / "dotfiles"
+        checkout.mkdir()
+        (checkout / ".git").mkdir()
+        with mock.patch.object(pwd, "getpwuid", return_value=SimpleNamespace(pw_dir=str(checkout))):
+            source = dr.default_root()
+            source.mkdir(parents=True)
+            (source / "host.md").write_text("## Reviews\n- Rework limit: 3\n")
+            project = source / "settings.json"
+            project.write_bytes(b'{"project":"synthetic"}')
+            self.assertEqual(move.settings.collision(source), move.settings.CONFIRMED)
+            with mock.patch.object(move, "settings_bytes", side_effect=AssertionError("read project file")):
+                _, files, token = move.preview(self.target)
+                self.assertNotIn("settings.json", files)
+                move.apply(self.target, token, True)
+            self.assertEqual(dr.data_root(), (self.target, "relocated"))
+            self.assertFalse((self.target / "settings.json").exists())
+            self.assertEqual(project.read_bytes(), b'{"project":"synthetic"}')
+            self.assertEqual(move.settings.rework_limit(), 3)
+
+    def test_move_refuses_an_indeterminate_repository_identity(self):
+        move = self.location()
+        checkout = self.home / "dotfiles"
+        checkout.mkdir()
+        (checkout / ".git").write_text("not a gitdir\n")
+        with mock.patch.object(pwd, "getpwuid", return_value=SimpleNamespace(pw_dir=str(checkout))):
+            source = dr.default_root()
+            source.mkdir(parents=True)
+            (source / "host.md").write_text("## Reviews\n- Rework limit: 3\n")
+            (source / "settings.json").write_bytes(b'{"project":"synthetic"}')
+            self.assertEqual(move.settings.collision(source), move.settings.INDETERMINATE)
+            with self.assertRaisesRegex(ValueError, "^data root identity unknown$"):
+                move.preview(self.target)
+            self.assertEqual(dr.data_root()[0], source)
+
     def test_copy_change_never_publishes_pointer(self):
         self.seed_move()
         move = self.location()
@@ -260,6 +303,253 @@ class DataRootTest(unittest.TestCase):
         with mock.patch.object(move, "file_hash", side_effect=change), self.assertRaises(ValueError):
             move.apply(self.target, digest, True)
         self.assertFalse(self.pointer.exists())
+
+    def test_settings_relocation_refuses_changed_file_before_creating_target(self):
+        self.seed_move()
+        path = self.default / "settings.json"
+        raw = b'{"schema":1,"converted":"2026-11-01","reviews":{"auto_merge":{"value":"on","date":"2026-11-01"}}}'
+        move = self.location()
+        foreign = self.home / "separate-settings"
+        foreign.write_bytes(raw)
+        foreign.chmod(0o600)
+        for fault, word in (("0644", "file"), ("0640", "file"), ("symlink", "file"), ("directory", "file"),
+                            ("fifo", "file"),
+                            ("unknown-key", "unknown-key"), ("unsupported", "unsupported")):
+            with self.subTest(fault=fault):
+                path.write_bytes(raw)
+                path.chmod(0o600)
+                _, _, token = move.preview(self.target)
+                if fault in ("0644", "0640"):
+                    path.chmod(int(fault, 8))
+                elif fault == "symlink":
+                    path.unlink()
+                    path.symlink_to(foreign)
+                elif fault == "directory":
+                    path.unlink()
+                    path.mkdir()
+                elif fault == "fifo":
+                    path.unlink()
+                    os.mkfifo(path)
+                else:
+                    data = json.loads(raw)
+                    data["foreign" if fault == "unknown-key" else "schema"] = 2
+                    path.write_text(json.dumps(data))
+                for action in (lambda: move.preview(self.target), lambda: move.apply(self.target, token, True)):
+                    snap = move.settings.load(canonical_only=True)
+                    self.assertFalse(move.settings.auto_merge(snap))
+                    with self.assertRaisesRegex(ValueError, "settings file refused: " + word):
+                        action()
+                    self.assertFalse(move.settings.auto_merge(move.settings.load(canonical_only=True)))
+                self.assertFalse(self.pointer.exists())
+                self.assertFalse(self.target.exists())
+                path.rmdir() if path.is_dir() else path.unlink()
+
+    def test_late_settings_refusal_leaves_new_and_existing_targets_unchanged(self):
+        self.seed_move()
+        move = self.location()
+        path = self.default / "settings.json"
+        path.write_bytes(b'{"schema":1,"converted":"2026-11-01"}')
+        copy_files = move.copy_files
+        def change_after_copy(*args):
+            copy_files(*args)
+            path.chmod(0o640)
+
+        for exists in (False, True):
+            with self.subTest(existing=exists):
+                path.chmod(0o600)
+                if exists:
+                    self.target.mkdir()
+                    self.target.chmod(0o755)
+                _, _, token = move.preview(self.target)
+                with mock.patch.object(move, "copy_files", side_effect=change_after_copy):
+                    with self.assertRaisesRegex(ValueError, "settings file refused: file"):
+                        move.apply(self.target, token, True)
+                self.assertEqual(dr.data_root(), (self.default, "default"))
+                self.assertEqual(self.target.exists(), exists)
+                self.assertEqual(list(self.home.glob(".move-*")), [])
+                if exists:
+                    self.assertEqual(list(self.target.iterdir()), [])
+                    self.assertEqual(self.target.stat().st_mode & 0o777, 0o755)
+
+    def test_move_refuses_foreign_owner_on_the_open_settings_descriptor(self):
+        self.seed_move()
+        move = self.location()
+        path = self.default / "settings.json"
+        path.write_bytes(b'{"schema":1,"converted":"2026-11-01",'
+                         b'"reviews":{"auto_merge":{"value":"on","date":"2026-11-01"}}}')
+        path.chmod(0o600)
+        _, _, token = move.preview(self.target)
+        settings_stat = path.stat()
+        original_fstat = os.fstat
+        def foreign_owner(fd):
+            info = original_fstat(fd)
+            if os.path.samestat(info, settings_stat):
+                fields = list(info)
+                fields[4] = os.getuid() + 1
+                return os.stat_result(fields)
+            return info
+        with mock.patch.object(os, "fstat", side_effect=foreign_owner):
+            with self.assertRaisesRegex(ValueError, "settings file refused: file"):
+                move.apply(self.target, token, True)
+            self.assertFalse(move.settings.auto_merge())
+        self.assertFalse(self.target.exists())
+        self.assertFalse(self.pointer.exists())
+
+    def test_relocation_serializes_settings_writes_through_pointer_publication(self):
+        move = self.location()
+        import settings_writer as writer
+
+        self.default.mkdir(parents=True)
+        (self.default / "host.md").write_text("## Reviews\n- Rework limit: 2\n")
+        writer.transact("convert", token=writer.transact("convert").token)
+        change = dict(area="reviews", value={"rework_limit": 4})
+        write_token = writer.transact("set", **change).token
+        _, _, move_token = move.preview(self.target)
+        publish_settings = writer.publish
+        def while_writing(*args):
+            with self.assertRaises(BlockingIOError):
+                move.apply(self.target, move_token, True)
+            self.assertFalse(self.target.exists())
+            publish_settings(*args)
+
+        with mock.patch.object(writer, "publish", side_effect=while_writing):
+            writer.transact("set", token=write_token, **change)
+        with self.assertRaisesRegex(ValueError, "digest mismatch"):
+            move.apply(self.target, move_token, True)
+        _, _, move_token = move.preview(self.target)
+        change["value"] = {"rework_limit": 3}
+        write_token = writer.transact("set", **change).token
+        publish_pointer = dr.write_pointer
+        def while_moving(*args):
+            with self.assertRaises(BlockingIOError):
+                writer.transact("set", token=write_token, **change)
+            for folder in (self.default, self.target):
+                self.assertEqual(json.loads((folder / "settings.json").read_bytes())["reviews"]["rework_limit"], 4)
+            publish_pointer(*args)
+
+        # Pause a second writer after opening the old root and before it takes the lock.
+        open_root = dr.root_folder
+        @contextlib.contextmanager
+        def moved_after_open(**kwargs):
+            with open_root(**kwargs) as folder:
+                with mock.patch.object(dr, "root_folder", open_root), \
+                        mock.patch.object(dr, "write_pointer", side_effect=while_moving):
+                    move.apply(self.target, move_token, True)
+                    yield folder
+        with mock.patch.object(dr, "root_folder", moved_after_open):
+            with self.assertRaisesRegex(ValueError, "data root moved"):
+                writer.transact("set", token=write_token, **change)
+        self.assertEqual(dr.data_root(), (self.target, "relocated"))
+        self.assertEqual(move.settings.rework_limit(), 4)
+
+    def test_move_preserves_getters_and_both_rollback_targets(self):
+        move = self.location()
+        import settings_writer as writer
+        from tests import test_settings_parity as parity
+        from tests.test_settings_states import HOST_ON
+
+        self.default.mkdir(parents=True)
+        host = self.default / "host.md"
+        host.write_text((parity.FIXTURES / "legacy/template.md").read_text() + "\n" + HOST_ON)
+        matrix = b'{"synthetic":"matrix bytes"}\n'
+        (self.default / "decision-matrix.json").write_bytes(matrix)
+        def getters():
+            day = datetime.date.today()
+            answers = {name: parity.outcome(read) for name, _, read in parity.LegacyParity.views(self, day)}
+            snap = move.settings.load(canonical_only=True)
+            for name in ("model_cells", "matrix_allowed_models", "matrix_posting_summary", "matrix_inventory",
+                         "quota_doctor", "quota_revision", "afk_preview", "afk_upgrade"):
+                answers[name] = getattr(move.settings, name)(snap)
+            return answers
+
+        original = getters()
+        writer.transact("convert", token=writer.transact("convert").token)
+        converted = getters()
+        change = dict(area="reviews", value={"auto_merge": {"value": "off", "date": "2026-12-01"},
+                                              "rework_limit": 4})
+        writer.transact("set", token=writer.transact("set", **change).token, **change)
+        updated = getters()
+        self.assertNotEqual(converted, updated)
+        before = (self.default / "settings.json").read_bytes()
+        _, files, token = move.preview(self.target)
+        self.assertIn("decision-matrix.json", files)
+        move.apply(self.target, token, True)
+        self.assertEqual((self.target / "settings.json").read_bytes(), before)
+        self.assertEqual((self.target / "decision-matrix.json").read_bytes(), matrix)
+        self.assertEqual(getters(), updated)
+        backups = self.target / writer.BACKUPS
+        latest = sorted(backups.glob("*-settings.json"))[-1]
+        conversion = next(backups.glob("*-host.md"))
+        for target, expected in ((latest.name, converted), (conversion.name, original)):
+            with self.subTest(backup=target):
+                plan = writer.transact("rollback", target=target)
+                self.assertEqual(plan.target, target)
+                self.assertEqual(plan.after["reviews"]["rework_limit"], 3)
+                self.assertEqual(plan.after["reviews"]["auto_merge"]["value"], "on")
+                if target == latest.name:
+                    self.assertIn("reviews.auto_merge", plan.consent)
+                shown = io.StringIO()
+                with contextlib.redirect_stdout(shown):
+                    writer.display(plan, plan.consent)
+                area_lines = shown.getvalue().split("Effective machine settings by area:\n", 1)[1]
+                declared = {line.split(": ", 1)[0]: json.loads(line.split(" -> ", 1)[1])
+                            for line in area_lines.split("Proposed settings:", 1)[0].splitlines()}
+                writer.transact("rollback", token=plan.token, approvals=plan.consent, target=target)
+                live = move.settings.load(canonical_only=True)
+                document = live.data if live.converted else json.loads(
+                    move.settings.build_conversion(live.host().encode(), datetime.date.today())[0])
+                self.assertEqual(declared, json.loads(json.dumps(writer.rollback_answers(document))))
+                actual = getters()
+                for name, answer in expected.items():
+                    with self.subTest(getter=name):
+                        # Legacy provenance names physical line numbers; rollback may rearrange sections.
+                        if target == conversion.name and name in ("review settings", "routing review settings",
+                                                                 "heavy limits", "load guard reading"):
+                            self.assertEqual(actual[name][1][0], answer[1][0])
+                        else:
+                            self.assertEqual(actual[name], answer)
+        self.assertFalse((self.target / "settings.json").exists())
+        self.assertEqual((self.default / "settings.json").read_bytes(), before)
+
+    def test_qualifying_quota_reading_survives_actual_move(self):
+        move = self.location()
+        import quota_probe as quota
+        import settings_writer as writer
+        from tests.test_settings_states import DIGEST, HOST_ON, PROGRAM
+
+        self.default.mkdir(parents=True)
+        host = self.default / "host.md"
+        program = self.home / "claude"
+        program.write_text("#!/bin/sh\nexit 1\n")
+        program.chmod(0o700)
+        config = self.home / "claudealt"
+        config.mkdir()
+        digest = hashlib.sha256(str(program).encode()).hexdigest()
+        host.write_text(HOST_ON.replace(PROGRAM, str(program)).replace(DIGEST, digest)
+                        .replace("/opt/synthetic/old", str(config)))
+        applied = quota.timestamp("2026-12-08T11:00:00.800000Z")
+        with mock.patch.object(writer, "now", return_value=applied):
+            writer.transact("convert", token=writer.transact("convert").token)
+        measured = applied + quota.timedelta(seconds=1)
+        entry = {"measured": quota.stamp(measured), "source": "claude-usage",
+                 "groups": [quota.group("week-all", "weekly", .01, quota.stamp(measured + quota.timedelta(days=1)))]}
+        backoff = {"error": "", "retry_after": quota.stamp(measured + quota.timedelta(minutes=15))}
+        with quota.state_folder(create=True, writer=True) as folder:
+            quota.write_json(folder, "quota.json", {"claude": {"claudealt": entry}})
+            quota.write_json(folder, "backoff.json", {"claude": {"claudealt": backoff}})
+        def evidence():
+            result = quota.live_evidence(measured)
+            self.assertTrue(quota.live_out(result, "claude"))
+            self.assertEqual(result["config_changed"], applied)
+            return result
+
+        before = evidence()
+        host.write_text(host.read_text() + "\n## Quota probe\n- Quota probe: off\n")
+        self.assertEqual(evidence(), before)
+        _, _, token = move.preview(self.target)
+        move.apply(self.target, token, True)
+        self.assertEqual(dr.data_root(), (self.target, "relocated"))
+        self.assertEqual(evidence(), before)
 
     def test_instruction_payload_uses_relocated_consent(self):
         self.pointer_to()
@@ -312,35 +602,35 @@ class DataRootTest(unittest.TestCase):
         decoy = self.home / "events"
         decoy.mkdir()
         (decoy / "consent.json").write_text("keep decoy unchanged")
-        spec = importlib.util.spec_from_file_location("root_refresh", ROOT / "skills/status/scripts/refresh.py")
-        refresh = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(refresh)
+        spec = importlib.util.spec_from_file_location("root_usage", ROOT / "skills/status/scripts/usage.py")
+        usage = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(usage)
         with mock.patch.dict(os.environ, {"FNL_STATE_DIR": str(decoy)}), mock.patch("builtins.print"):
-            refresh.cmd_consent(SimpleNamespace(revoke=True, yes=True))
+            usage.cmd_consent(SimpleNamespace(revoke=True, yes=True))
         self.assertIsNone(fm.read_consent())
         self.assertEqual((decoy / "consent.json").read_text(), "keep decoy unchanged")
 
     def test_invalid_root_consent_commands_exit_with_one_error_and_no_writes(self):
         self.pointer_to(identity="mismatch")
-        spec = importlib.util.spec_from_file_location("root_refresh_invalid", ROOT / "skills/status/scripts/refresh.py")
-        refresh = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(refresh)
+        spec = importlib.util.spec_from_file_location("root_usage_invalid", ROOT / "skills/status/scripts/usage.py")
+        usage = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(usage)
         before = {p.relative_to(self.home): p.read_bytes() for p in self.home.rglob("*") if p.is_file()}
         for revoke in (True, False):
             with self.subTest(revoke=revoke), mock.patch("builtins.print") as output:
                 with self.assertRaises(SystemExit) as error:
-                    refresh.cmd_consent(SimpleNamespace(revoke=revoke, retention=30, yes=True))
+                    usage.cmd_consent(SimpleNamespace(revoke=revoke, retention=30, yes=True))
                 self.assertEqual(str(error.exception), "consent: invalid data root; nothing recorded")
                 output.assert_not_called()
             self.assertEqual(before, {p.relative_to(self.home): p.read_bytes() for p in self.home.rglob("*") if p.is_file()})
 
     def test_revoke_without_state_is_idempotent(self):
-        spec = importlib.util.spec_from_file_location("root_refresh_empty", ROOT / "skills/status/scripts/refresh.py")
-        refresh = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(refresh)
+        spec = importlib.util.spec_from_file_location("root_usage_empty", ROOT / "skills/status/scripts/usage.py")
+        usage = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(usage)
         with mock.patch("builtins.print"):
-            refresh.cmd_consent(SimpleNamespace(revoke=True, yes=True))
-            refresh.cmd_consent(SimpleNamespace(revoke=True, yes=True))
+            usage.cmd_consent(SimpleNamespace(revoke=True, yes=True))
+            usage.cmd_consent(SimpleNamespace(revoke=True, yes=True))
         self.assertFalse(self.default.exists())
 
     def test_move_makes_existing_empty_target_private(self):
@@ -390,8 +680,9 @@ COPIES = ["scripts/data_root.py",
           "skills/setup/scripts/data_root.py",
           "skills/status/scripts/data_root.py",
           "skills/tidy/scripts/data_root.py",
-          "skills/checks/scripts/data_root.py",
-          "skills/update/scripts/data_root.py"]
+          "skills/verify/scripts/data_root.py",
+          "skills/update/scripts/data_root.py",
+          "skills/advisor/scripts/data_root.py"]
 
 
 class DataRootCopiesTest(unittest.TestCase):
@@ -430,13 +721,37 @@ class DataRootCopiesTest(unittest.TestCase):
                 for node in ast.parse(source).body:
                     if isinstance(node, ast.FunctionDef) and node.name == "parse_section":
                         allowed.update(range(node.lineno, node.end_lineno + 1))
+            if path.name == "settings.py":
+                # The dark reader moved the same skip. Permit only its legacy compatibility check.
+                lines = source.splitlines()
+                for node in ast.parse(source).body:
+                    if isinstance(node, ast.FunctionDef) and node.name == "_legacy_delegate_environment":
+                        allowed.update(n for n in range(node.lineno, node.end_lineno + 1)
+                                       if lines[n - 1].strip() == "if name == 'FNL_STATE_DIR':")
             if path.name == "review_carry.py":
                 # An empty git repository that lasts one check and holds no plugin data (review-carry.md E).
                 for node in ast.parse(source).body:
                     if (isinstance(node, ast.FunctionDef) and node.name == "carried_heads"
                             or isinstance(node, ast.Import) and any(a.name == "tempfile" for a in node.names)):
                         allowed.update(range(node.lineno, node.end_lineno + 1))
+            scratch = set()
+            if path.relative_to(ROOT).as_posix() == "skills/verify/scripts/checks.py":
+                # The merged tree is materialized in isolated scratch that holds no plugin data
+                # (review-merge-throughput.md D and Q3). Only the import and that one TemporaryDirectory call may name
+                # tempfile; both data-path rules stay in force everywhere in the file.
+                for node in ast.parse(source).body:
+                    if isinstance(node, ast.Import) and any(a.name == "tempfile" for a in node.names):
+                        scratch.update(range(node.lineno, node.end_lineno + 1))
+                    if isinstance(node, ast.FunctionDef) and node.name == "merge_tree_run":
+                        for inner in ast.walk(node):
+                            if (isinstance(inner, ast.Call) and isinstance(inner.func, ast.Attribute)
+                                    and inner.func.attr == "TemporaryDirectory"
+                                    and isinstance(inner.func.value, ast.Name) and inner.func.value.id == "tempfile"):
+                                scratch.update(range(inner.lineno, inner.end_lineno + 1))
             for line, text in enumerate(source.splitlines(), 1):
-                if re.search(r"\.finolabs/vibecode|FNL_STATE_DIR|\btempfile\b", text) and line not in allowed:
+                if line in allowed:
+                    continue
+                if (re.search(r"\.finolabs/vibecode|FNL_STATE_DIR", text)
+                        or re.search(r"\btempfile\b", text) and line not in scratch):
                     bad.append((str(path.relative_to(ROOT)), line))
         self.assertEqual(bad, [])

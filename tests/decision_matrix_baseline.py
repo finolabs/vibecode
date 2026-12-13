@@ -1,14 +1,15 @@
 """The pinned parity baseline of docs/specs/decision-matrix.md part J3, answered in an interpreter of its own.
 
 Run as `python3 -I tests/decision_matrix_baseline.py <folder>`, where the folder holds the `*.py.baseline` byte copies
-of the scripts at the commit pull request 1 starts from (`tests/test_decision_matrix.py` checks their git blob ids).
+of the scripts at the commit spec pull request 2 starts from (re-pinned 09/12/2026; `tests/test_decision_matrix.py`
+checks their git blob ids).
 It loads only those copies, never the checkout's modules, so a later pull request that changes `route_pick.py` or
 `run_choice.py` cannot move the baseline. It reads JSON cases on stdin, one per line, and writes one JSON answer per
 line with the complete observable answer:
 
-- `pick`: `route_pick.pick` and the lines `route_pick.lines` prints (with its line bound). A second author family
-  (the resolver's `--authors`) is applied by `route_pick.pick`'s own author rule; with at most one author family the
-  composed answer is checked against `route_pick.pick` itself.
+- `pick`: `route_pick.pick` and the lines `route_pick.lines` prints (with its line bound and `self` marker). Each
+  author family (the resolver's `--authors`) is applied with its own author model by `route_pick.pick`'s own author
+  rule; with at most one author family the composed answer is checked against `route_pick.pick` itself.
 - `advice`: the procedure the `advisor` references describe at that commit, composed from `route_pick.pick`,
   `run_choice` and the matrix role read: `SKILL.md` "Picking the advisor" (`advisor`), `references/choose.md`
   "Picking the advisor" with part J2's choose tuple and eligibility rule (`advisor.choose`), and
@@ -28,12 +29,16 @@ NAMES = ("route_pick", "run_choice", "assignments", "review_config", "quota_prob
 # `delegate` references/models.md at the baseline: "Tiers" (strong and frontier per family) and the order the
 # families are listed in, which the contrast rule follows.
 STRONG = {"claude": ("claude-sonnet-5-5",), "codex": ("gpt-6.2-sol", "gpt-6.1-sol"), "antigravity": ("gemini-4-hydrogen",)}
-FRONTIER = {"claude": ("claude-opus-5-5", "claude-fable-5-2", "claude-mythos-5-2"), "codex": ("gpt-6.2-astra",),
+FRONTIER = {"claude": ("claude-opus-5-5", "claude-fable-5-2", "claude-mythos-5-2"), "codex": ("gpt-6.3-astra", "gpt-6.2-astra"),
             "antigravity": ("gemini-4-neon", "gemini-4-carbon")}
 FAST = {"claude": ("claude-haiku-5-5",), "codex": ("gpt-6.1-terra", "gpt-6-luna"), "antigravity": ()}
 TIER = {model: tier for tier, table in (("strong", STRONG), ("frontier", FRONTIER), ("fast", FAST))
         for models in table.values() for model in models}
 LISTED = ("claude", "codex", "antigravity", "zcode")
+# Re-pinned 09/12/2026 for the owner decision of that date (decision-matrix spec decision 41): Astra and Fable run at
+# `medium` wherever the defaults pick them, so the level-5 choose tuple and the committee's frontier seat take it.
+# Re-pinned 12/12/2026 (decision 43): GPT-6.3 Astra comes first in the Codex frontier tier.
+DEFAULT_EFFORT = {"gpt-6.3-astra": "medium", "gpt-6.2-astra": "medium", "claude-fable-5-2": "medium"}
 DISPLAY = {"Claude Code": "claude", "Codex": "codex", "Antigravity": "antigravity", "ZCode": "zcode"}
 
 
@@ -50,45 +55,49 @@ def pick(rp, rc, case):
     """`route_pick.pick` with the author rule applied to every author family, as `route_pick.pick` applies it to one."""
     text, kind, level, work_type = case["text"], case["kind"], case["level"], case["type"]
     authors = case["authors"] or {}
-    counts = dict(case["counts"])
     matrix = rp.am.parse(text)
     state = "absent" if matrix.state == "absent" else "valid" if rp.config.usable(matrix) else "invalid"
     result = rp.Pick(state, work_type, level, kind)
     result.retry = case["retry"]
+    author = next(iter(authors), None) if kind == "base-merge" else None
     if state == "valid":
-        handed = False
-        for run in rc.runs(text, case["quota"], kind, level, work_type, case["coordinator"], case["retry"],
-                           open_runs=lambda: dict(counts)):
-            result.listed.append(run.agent)
-            if run.drop is None and run.family in authors and not rp.reviews_own_family(
-                    run.agent, kind, run.model, authors[run.family]):
+        review = kind.endswith("-review")
+        families = set()
+        runs = rc.runs(text, case["quota"], kind, level, work_type, case["coordinator"], case["retry"], author=author)
+        if review:
+            runs.sort(key=lambda run: run.state == "reserve")
+        for run in runs:
+            reserve = review and run.state == "reserve"
+            if reserve:
+                run.drop = None
+            if kind != "base-merge" and run.drop is None and run.family in authors and (
+                    reserve or not rp.reviews_own_family(run.agent, kind, run.model, authors[run.family])):
                 run.drop = "author family"
+            if run.drop is None and run.family in families:
+                run.drop = "earlier eligible install of the same family"
             if run.drop is not None:
                 result.drops.append((run.agent, run.drop))
                 continue
-            handed = handed or (run.handed and not result.survivors)
+            families.add(run.family)
             result.survivors.append((run.agent, run.listed))
             result.emitted[run.agent] = (run.model, run.effort, run.why, run.reason_required)
             if run.fell_back:
                 result.fallbacks.add(run.agent)
         order = list(matrix.agents)
-        agents = sorted((agent for agent, _ in result.survivors), key=order.index)
-        if (kind.endswith("-review") or handed) and agents and agents.index(result.survivors[0][0]) >= rp.MAX_LINES:
-            result.limit += 1
         result.drops.sort(key=lambda drop: order.index(drop[0]))
     if len(authors) <= 1:
         first = next(iter(authors), None)
         plain = rp.pick(text, work_type, level, author=first, quota_lines=case["quota"], dispatcher=case["coordinator"],
-                        kind=kind, retry=case["retry"], author_model=authors.get(first),
-                        open_runs=lambda: dict(counts))
-        if (plain.survivors, plain.drops, plain.emitted, plain.fallbacks, plain.limit, plain.state) != (
-                result.survivors, result.drops, result.emitted, result.fallbacks, result.limit, result.state):
+                        kind=kind, retry=case["retry"], author_model=authors.get(first))
+        if (plain.survivors, plain.drops, plain.emitted, plain.fallbacks, plain.state) != (
+                result.survivors, result.drops, result.emitted, result.fallbacks, result.state):
             raise AssertionError("composed pick differs from route_pick.pick")
     survivors = [[agent] + list(result.emitted[agent][:3]) + [bool(result.emitted[agent][3]),
                                                              agent in result.fallbacks]
                  for agent, _ in result.survivors]
+    # `route_pick.py pick` marks the coordinator family's default install `self` when no label is given.
     return {"state": result.state, "survivors": survivors, "drops": [list(d) for d in result.drops],
-            "lines": rp.lines(result)}
+            "lines": rp.lines(result, case.get("coordinator_install") or case["coordinator"])}
 
 
 def allowed(text, config):
@@ -149,7 +158,7 @@ def advice(rp, rc, case):
         cell = rc.cell(family, "advisor", None, level)
         if cell is None:
             return "below strong"
-        model, effort = cell[0], ("high" if level == 5 else "medium")
+        model, effort = cell[0], (DEFAULT_EFFORT.get(cell[0], "high") if level == 5 else "medium")
         listed = pin(install) if install == holder else None
         if listed:
             model = rc.SUFFIX.sub("", listed) if family == "antigravity" else listed
@@ -221,7 +230,8 @@ def advice(rp, rc, case):
         return {"entries": entries, "drops": drops}
     seats = []
     if own in FRONTIER and own in STRONG:
-        model, effort = (FRONTIER[own][0], "high") if level >= 4 else (STRONG[own][0], "medium")
+        model, effort = ((FRONTIER[own][0], DEFAULT_EFFORT.get(FRONTIER[own][0], "high")) if level >= 4
+                         else (STRONG[own][0], "medium"))
         shown = f"{model}-{effort}" if own == "antigravity" else model
         seats.append([own, shown, effort, effort == "high" or bool(rc.FRONTIER.search(shown.lower())), "coordinator"])
     other = next((entry for entry in entries if config.family_of(entry[0]) != own), None)

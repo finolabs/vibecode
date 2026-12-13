@@ -33,7 +33,7 @@ class DelegationModeTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stderr, "")
         if script == HOOK:
-            self.assertIn("Roles: code review unassigned; security review unassigned; navigator unassigned; "
+            self.assertIn("Roles: code review unassigned; security review unassigned; "
                           "judge host; posting claude unverified, codex unverified, antigravity unverified, zcode unverified\n",
                           result.stdout)
         return result.stdout
@@ -46,6 +46,22 @@ class DelegationModeTest(unittest.TestCase):
                                 capture_output=True, text=True, timeout=5)
         self.assertEqual(result.returncode, 0, result.stderr)
         return result.stdout
+
+    def confirm(self, *args):
+        preview = self.mode_action("set", *args)
+        token = preview.split("Token: ")[1].splitlines()[0]
+        return self.mode_action("set", *args, "--yes", "--token", token)
+
+    def test_effective_reads_values_from_settings(self):
+        from tests.settings_e2a_fixture import stored_settings
+        spec = importlib.util.spec_from_file_location("mode_settings_test", READER)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        self.config.write_text("## Delegation mode\nmanual\n## Routing\non\n## Auto gate\noff\n")
+        with mock.patch.dict(os.environ, self.env, clear=True), stored_settings(
+                self.config.parent, delegation={"mode": "auto", "routing": "off", "auto_gate": "on"}):
+            self.assertEqual(module.effective(), {"delegation_mode": "auto", "routing": "off", "auto_gate": "on"})
+            self.assertEqual(module.effective(details=True)["routing"]["value"], "off")
 
     def test_show_sources_and_env_override(self):
         self.assertIn("source: default", self.mode_action("show"))
@@ -68,16 +84,16 @@ class DelegationModeTest(unittest.TestCase):
         args = ("set", "--delegation-mode", "auto", "--routing", "off")
         self.assertIn("manual -> auto", self.mode_action(*args))
         self.assertEqual(before, self.config.read_bytes())
-        self.assertIn("Updated host settings", self.mode_action(*args, "--yes"))
+        self.assertIn("Updated host settings", self.confirm(*args[1:]))
         after = self.config.read_bytes()
         self.assertTrue(after.startswith(prefix))
         self.assertTrue(after.endswith(suffix))
         self.assertIn(middle, after)
         self.assertEqual(self.values(), {"delegation_mode": "auto", "routing": "off", "auto_gate": "off"})
-        self.assertIn("No difference", self.mode_action(*args, "--yes"))
+        self.assertIn("No difference", self.confirm(*args[1:]))
 
     def test_set_new_file_and_refuse_symlinks(self):
-        self.assertIn("Updated", self.mode_action("set", "--routing", "off", "--yes"))
+        self.assertIn("Updated", self.confirm("--routing", "off"))
         self.assertTrue(self.config.exists())
         target = self.home / "target.md"
         target.write_text("# preserve\n")
@@ -88,16 +104,17 @@ class DelegationModeTest(unittest.TestCase):
         self.config.unlink()
         self.config.parent.rmdir()
         self.config.parent.symlink_to(self.home, target_is_directory=True)
-        self.assertIn("unsafe path", self.mode_action("set", "--routing", "off", "--yes"))
+        # A symlinked data root is refused with the writer's bounded diagnostic (settings_writer.diagnostic).
+        self.assertIn("invalid data root", self.mode_action("set", "--routing", "off", "--yes"))
         self.assertFalse((self.home / "host.md").exists())
 
 
     def test_auto_gate_requires_config_opt_in_and_shows_source(self):
         self.env["FNL_AUTO_GATE"] = "on"
         self.assertIn("Auto gate: off (source: default)", self.mode_action("show"))
-        self.assertIn("Preview only", self.mode_action("set", "--auto-gate", "on"))
+        self.assertIn("Token: ", self.mode_action("set", "--auto-gate", "on"))
         self.assertFalse(self.config.exists())
-        self.assertIn("Updated", self.mode_action("set", "--auto-gate", "on", "--yes"))
+        self.assertIn("Updated", self.confirm("--auto-gate", "on"))
         self.assertIn("Auto gate: on (source: host config)", self.mode_action("show"))
         for value in ("off", "0", "false", "no", "OFF", "False"):
             self.env["FNL_AUTO_GATE"] = value
@@ -145,7 +162,7 @@ class DelegationModeTest(unittest.TestCase):
         self.assertEqual(custom.read_text(), "## Delegation mode\nsuggest\n")
         self.assertFalse(self.config.exists())
         self.mode_action("set", "--delegation-mode", "auto", "--yes")
-        self.mode_action("set", "--routing", "off", "--yes")
+        self.confirm("--routing", "off")
         self.assertEqual(self.values(), {"delegation_mode": "auto", "routing": "off", "auto_gate": "off"})
 
     def test_invalid_values_default_without_falling_through(self):
@@ -233,7 +250,7 @@ class DelegationModeTest(unittest.TestCase):
         copy.write_bytes(HOOK.read_bytes())
         output = self.run_script(copy)
         self.assertIn("coding-router", output)
-        self.assertIn("Roles: code review unknown; security review unknown; navigator unknown; judge unknown; "
+        self.assertIn("Roles: code review unknown; security review unknown; judge unknown; "
                       "posting claude unknown, codex unknown, antigravity unknown, zcode unknown\n", output)
 
 

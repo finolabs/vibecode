@@ -428,10 +428,13 @@ class RepositoryModeTest(AfkBase):
         self.check(['printenv'], tier=3, code='floor')
 
     def test_a_repository_guard_key_wins_there_only(self):
-        self.start(OPEN)
+        other = self.other_repo('second')
+        self.setup_config(OPEN)
+        status, output = self.invoke('start', '--repo', str(self.repo), '--repo', str(other))
+        self.assertEqual(status, 0, output)
         self.project({'default-branch': 'open'})
         self.check(['git', 'push', 'origin', 'main'])
-        self.cwd = self.other_repo('second')
+        self.cwd = other
         self.check(['git', 'push', 'origin', 'main'], tier=3, code='guarded')
 
     def test_invalid_repository_values_are_refused(self):

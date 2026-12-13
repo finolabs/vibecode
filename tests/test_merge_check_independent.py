@@ -6,7 +6,7 @@ import unittest
 from unittest.mock import patch
 
 from tests.merge_check_fixture import (
-    BASE, HEAD, OLD, SCRIPT, WRITERS, comment, fam, marker, mc, pr, reviewed, run)
+    BASE, HEAD, OLD, SCRIPT, WRITERS, comment, fam, marker, mc, pr, report, reviewed, ruling, run)
 
 
 class IndependentMergeTest(unittest.TestCase):
@@ -22,6 +22,46 @@ class IndependentMergeTest(unittest.TestCase):
                 ok, lines = self.evaluate(fam(author, posted={reviewer}), pr(comments=reviewed(reviewer)))
                 self.assertTrue(ok, lines)
                 self.assertIn(f"ok    independent code review: different family ({reviewer})", lines)
+
+    def test_a_marker_counts_only_for_a_kind_its_dispatch_was_routed_for(self):
+        # docs/specs/review-scope.md I6: one dispatch may post several kinds, each marker only for its own kind.
+        data = pr(comments=reviewed("codex"))
+        for routed, ok in ((frozenset({"code", "security"}), True), (None, True), (frozenset({"code"}), False),
+                           (frozenset(), False)):
+            with self.subTest(routed=routed):
+                families = {**fam("claude", posted={"codex"}), "kinds_of": lambda dispatch: routed}
+                passed, lines = self.evaluate(families, data)
+                self.assertEqual(passed, ok, lines)
+                if not ok:
+                    self.assertIn("BLOCK independent security review: the codex dispatch that recorded it was not "
+                                  "routed for security", lines)
+        # The literal marker kind decides (code review B1 of PR 552): a docs-only dispatch never backs a code marker.
+        self.assertEqual(mc.tied({**fam(posted={"codex"}), "kinds_of": lambda d: frozenset({"code"})}, 5, "codex",
+                                 "Reviewer: codex", kind="docs")[1],
+                         "the codex dispatch that recorded it was not routed for docs")
+        self.assertEqual(mc.tied({**fam(posted={"codex"}), "kinds_of": lambda d: frozenset({"docs"})}, 5, "codex",
+                                 "Reviewer: codex", kind="code")[1],
+                         "the codex dispatch that recorded it was not routed for code")
+
+    def test_a_code_marker_serves_docs_only_from_a_dispatch_routed_for_code(self):
+        # Code review B1 of PR 552: on a docs-only pull request the code marker that serves docs is checked as code.
+        code = comment(marker("code", "APPROVE") + "\nReviewer: codex\nreport", cid=5, at="2026-11-02T02:00:00Z")
+        docs = comment(marker("docs", "APPROVE") + "\nReviewer: codex\nreport", cid=6, at="2026-11-02T01:00:00Z")
+
+        def run(comments, routed):
+            families = {**fam("claude", posted={"codex"}), "kinds_of": lambda dispatch: routed[dispatch]}
+            return mc.evaluate(pr(comments=comments), lambda who: who in WRITERS, adopted=False, independent=True,
+                               families=families, required={"docs"})
+        ok, lines = run([code], {"d-codex-5": frozenset({"docs"})})
+        self.assertFalse(ok, lines)
+        # Nothing survives the filter, so the refused marker is reported (owner decisions, 11/12/2026).
+        self.assertIn("BLOCK independent docs review: the codex dispatch that recorded it was not routed for code", lines)
+        self.assertTrue(run([code], {"d-codex-5": frozenset({"code"})})[0])
+        # A newer code marker from a docs-only dispatch does not shadow the docs marker its own dispatch was routed for.
+        ok, lines = run([docs, code], {"d-codex-5": frozenset({"docs"}), "d-codex-6": frozenset({"docs"})})
+        self.assertTrue(ok, lines)
+        # A docs marker from a dispatch routed for code only does not count.
+        self.assertFalse(run([docs], {"d-codex-6": frozenset({"code"})})[0])
 
     def test_either_same_family_marker_refuses(self):
         for code, security in (("codex", "codex"), ("codex", "claude"), ("claude", "codex")):
@@ -60,7 +100,9 @@ class IndependentMergeTest(unittest.TestCase):
                    run(None, opus, recorded="claude-fable-5-2"), run("gpt-6.2-astra", authors=("codex",), family="codex")]
         for ok, lines in refused:
             self.assertFalse(ok)
-            self.assertTrue(any(line.endswith("same family as the pull request author") for line in lines), lines)
+            # A dispatch that observed no model backs no model= field (decision-matrix.md part E8).
+            self.assertTrue(any(line.endswith(("same family as the pull request author", "reported no model"))
+                                for line in lines), lines)
         self.assertFalse(run("claude-fable-5-2", opus, recorded="claude-opus-5-5")[0])
 
     def test_a_higher_model_counts_for_docs_and_ui_reviews(self):
@@ -104,7 +146,7 @@ class IndependentMergeTest(unittest.TestCase):
         # Round-3 review of PR 418: a dispatch that recorded the code comment does not back the security comment.
         data = pr(comments=reviewed("codex"))
         code, security = (mc.comment_id(c) for c in data["comments"])
-        families = {"authors": ("claude",), "posted": {"codex"}, "reviews": {(code, "codex"): (None, "r1")}}
+        families = {"authors": ("claude",), "posted": {"codex"}, "reviews": {(code, "codex"): ("synthetic", "r1")}}
         ok, lines = self.evaluate(families, data)
         self.assertFalse(ok)
         self.assertIn("ok    independent code review: different family (codex)", lines)
@@ -113,7 +155,7 @@ class IndependentMergeTest(unittest.TestCase):
         families["reviews"][(security, "codex")] = ("synthetic", "r1")  # the model the marker names
         self.assertTrue(self.evaluate(families, data)[0])
         other = pr(comments=[data["comments"][0], comment(marker("security", "APPROVE") + "\nReviewer: codex model=gpt-z")])
-        families["reviews"] = {(code, "codex"): (None, "r1"), (mc.comment_id(other["comments"][1]), "codex"): ("gpt-y", "r2")}
+        families["reviews"] = {(code, "codex"): ("synthetic", "r1"), (mc.comment_id(other["comments"][1]), "codex"): ("gpt-y", "r2")}
         ok, lines = self.evaluate(families, other)
         self.assertFalse(ok)
         self.assertIn("BLOCK independent security review: the codex dispatch that recorded it ran another model", lines)
@@ -143,7 +185,7 @@ class IndependentMergeTest(unittest.TestCase):
             return mc.evaluate(pr(comments=reviewed("codex") + [ui(second)]), lambda who: who in WRITERS,
                                adopted=False, independent=True, families=families,
                                required={"code", "security", "ui"})
-        ok, lines = run_ui("Reviewer: antigravity model=x", fam("claude", posted={"codex", "antigravity"}))
+        ok, lines = run_ui("Reviewer: antigravity model=synthetic", fam("claude", posted={"codex", "antigravity"}))
         self.assertTrue(ok, lines)
         self.assertIn("ok    independent ui review: different family (antigravity)", lines)
         for second, families in (("report", fam("claude", posted={"codex"})),
@@ -257,12 +299,17 @@ class IndependentMergeTest(unittest.TestCase):
         snapshot = patch.object(review_route, "read_ledger", return_value="SNAPSHOT")
         snapshot.start()
         self.addCleanup(snapshot.stop)
-        with patch.object(review_route, "author_evidence", return_value=(("codex",), {"codex": (3, True)})) as authors, \
+        # `posted_reviews` keys each review by its dispatch's evidence family itself (decision-matrix.md E8), from
+        # the same snapshot, so the gate reads no ledger record of its own.
+        with patch.object(review_route, "ledger_records", side_effect=AssertionError("re-read the ledger")), \
+             patch.object(review_route, "author_evidence", return_value=(("codex",), {"codex": (3, True)})) as authors, \
              patch.object(review_route, "posted_reviews", return_value={(5, "claude"): (None, "r1")}) as posted, \
              patch.object(review_route, "route", side_effect=AssertionError("routing is not evidence")), \
              patch.object(review_route, "review_states", side_effect=AssertionError("quota is not evidence")):
             answer = mc.independent_families(data)
             reviews_at = answer.pop("reviews_at")
+            self.assertTrue(callable(answer.pop("kinds_of")))  # routed kinds, read from the same snapshot
+            exception_of = answer.pop("exception_of")  # owner exceptions (review-scope.md D) read the same snapshot
             self.assertEqual(answer, {"authors": ("codex",), "ranks": {"codex": (3, True)}, "posted": {"claude"},
                                       "reviews": {(5, "claude"): (None, "r1")}})
             self.assertEqual(authors.call_args.kwargs, dict(base=BASE, head=HEAD, carried=()))
@@ -270,6 +317,9 @@ class IndependentMergeTest(unittest.TestCase):
             posted.assert_called_once_with(HEAD, "SNAPSHOT")
             reviews_at(OLD)  # a carried marker reads the same snapshot at the head it names
             posted.assert_called_with(OLD, "SNAPSHOT")
+            with patch.object(review_route, "dispatch_exception", return_value=None) as excepted:
+                self.assertIsNone(exception_of("d1"))
+            excepted.assert_called_once_with("d1", "SNAPSHOT")
         with patch.object(review_route, "author_evidence", side_effect=ValueError("unverified ledger author")):
             self.assertIsNone(mc.independent_families(data))
         for answer in ((), ("gemini",)):
@@ -279,6 +329,109 @@ class IndependentMergeTest(unittest.TestCase):
         with patch.object(review_route, "author_evidence", return_value=(("codex",), {})), \
                 patch.object(review_route, "posted_reviews", side_effect=OSError("ledger")):
             self.assertIsNone(mc.independent_families(data))
+
+
+class EligibilityFirstTest(unittest.TestCase):
+    """Owner decisions, 11/12/2026: one selection filters every candidate marker by every eligibility rule, then picks
+    the latest eligible one; an ineligible marker never displaces, retires or stops the carry of an eligible one."""
+
+    def gate(self, comments, posted, routed=None, required=("docs",), carried=False):
+        """`posted`: {comment id: family} recorded by its own dispatch; `routed`: {comment id: kinds} (else legacy)."""
+        reviews = {(cid, family): ("synthetic", f"d{cid}") for cid, family in posted.items()}
+        kinds = {f"d{cid}": frozenset(value) for cid, value in (routed or {}).items()}
+        families = {"authors": ("claude",), "posted": set(posted.values()), "reviews": reviews,
+                    "reviews_at": lambda head: reviews, "kinds_of": lambda dispatch: kinds.get(dispatch)}
+        return mc.evaluate(pr(comments=comments), lambda who: who in WRITERS, adopted=False, independent=True,
+                           families=families, required=set(required),
+                           carry=(lambda: ([HEAD, OLD], None)) if carried else None)
+
+    @staticmethod
+    def post(cid, kind, verdict, head=HEAD, at="01", rulings=(), reviewer="codex"):
+        return comment(report(kind, verdict, head, rulings=rulings, reviewer=reviewer), cid=cid,
+                       at=f"2026-11-02T{at}:00:00Z")
+
+    def test_a_pending_approve_never_hides_an_eligible_rework(self):
+        # 1 and 2: an eligible code REWORK, then a code APPROVE no dispatch recorded, on a docs floor, blocks; a carried
+        # older docs APPROVE changes nothing.
+        rework = self.post(11, "code", "REWORK", at="02")
+        approve = self.post(12, "code", "APPROVE", at="03", rulings=(ruling(11),))
+        old_docs = self.post(10, "docs", "APPROVE", head=OLD, at="01")
+        for comments, carried in (([rework, approve], False), ([old_docs, rework, approve], True)):
+            with self.subTest(carried=carried):
+                ok, lines = self.gate(comments, {10: "codex", 11: "codex"}, carried=carried)
+                self.assertFalse(ok, lines)
+                self.assertTrue(any(line.startswith("BLOCK docs review: latest verdict is REWORK") for line in lines),
+                                lines)
+
+    def test_an_out_of_route_code_approve_leaves_the_carried_docs_approve(self):
+        # 3: the current code APPROVE's dispatch was routed for docs only, so it is no candidate and the docs APPROVE
+        # at the older head carries.
+        comments = [self.post(10, "docs", "APPROVE", head=OLD, at="01"), self.post(12, "code", "APPROVE", at="02")]
+        ok, lines = self.gate(comments, {10: "codex", 12: "codex"}, routed={12: {"docs"}}, carried=True)
+        self.assertTrue(ok, lines)
+        self.assertIn("ok    docs review: APPROVE (2026-11-02T01:00:00Z) at bbbbbbbbbbbb, carried over 1 base merge",
+                      lines)
+
+    def test_an_unresolved_current_rework_blocks_an_older_docs_approve(self):
+        # 4: a code REWORK no dispatch recorded yet still decides against a docs APPROVE, current or carried.
+        rework = self.post(11, "code", "REWORK", at="02")
+        for head, carried in ((HEAD, False), (OLD, True)):
+            with self.subTest(carried=carried):
+                ok, lines = self.gate([self.post(10, "docs", "APPROVE", head=head, at="01"), rework], {10: "codex"},
+                                      carried=carried)
+                self.assertFalse(ok, lines)
+                self.assertTrue(any(line.startswith("BLOCK docs review: latest verdict is REWORK") for line in lines),
+                                lines)
+
+    def test_a_newer_ineligible_approve_leaves_the_older_eligible_one(self):
+        # 5: on a code floor an author-family APPROVE posted later does not displace the eligible one.
+        comments = [self.post(10, "code", "APPROVE", at="01"), self.post(11, "code", "APPROVE", at="02", reviewer="claude")]
+        ok, lines = self.gate(comments, {10: "codex", 11: "claude"}, required=("code",))
+        self.assertTrue(ok, lines)
+        self.assertIn("ok    independent code review: different family (codex)", lines)
+
+    def test_an_ineligible_approve_at_a_newer_head_does_not_stop_carry(self):
+        # 6: the walk passes a head whose only marker is ineligible.
+        comments = [self.post(10, "code", "APPROVE", head=OLD, at="01"),
+                    self.post(11, "code", "APPROVE", at="02", reviewer="claude")]
+        ok, lines = self.gate(comments, {10: "codex", 11: "claude"}, required=("code",), carried=True)
+        self.assertTrue(ok, lines)
+        self.assertIn("ok    code review: APPROVE (2026-11-02T01:00:00Z) at bbbbbbbbbbbb, carried over 1 base merge",
+                      lines)
+
+    def test_a_same_family_rework_no_longer_displaces_an_eligible_approve(self):
+        # Behavior change (owner decision, 11/12/2026): a REWORK known to be ineligible, here by an author family, is
+        # dropped; a REWORK no dispatch recorded yet still blocks.
+        approve = self.post(10, "code", "APPROVE", at="01")
+        ok, lines = self.gate([approve, self.post(11, "code", "REWORK", at="02", reviewer="claude")],
+                              {10: "codex", 11: "claude"}, required=("code",))
+        self.assertTrue(ok, lines)
+        ok, lines = self.gate([approve, self.post(11, "code", "REWORK", at="02")], {10: "codex"}, required=("code",))
+        self.assertFalse(ok, lines)
+        self.assertTrue(any(line.startswith("BLOCK code review: latest verdict is REWORK") for line in lines), lines)
+
+    def test_an_unrecorded_docs_approve_retires_nothing_before_code_may_serve_docs(self):
+        # Code review B1 of PR 552, round 5: eligibility applies inside the history walk, so a docs APPROVE no dispatch
+        # recorded leaves the eligible docs REWORK open, code markers do not join docs, and the REWORK decides.
+        comments = [self.post(10, "docs", "REWORK", at="01"), self.post(11, "code", "APPROVE", at="02"),
+                    self.post(12, "docs", "APPROVE", at="03", rulings=(ruling(10),))]
+        ok, lines = self.gate(comments, {10: "codex", 11: "codex"})
+        self.assertFalse(ok, lines)
+        self.assertTrue(any(line.startswith("BLOCK docs review: latest verdict is REWORK") for line in lines), lines)
+        # Once its own dispatch records the docs APPROVE, it retires the finding and passes.
+        self.assertTrue(self.gate(comments, {10: "codex", 11: "codex", 12: "codex"})[0])
+
+    def test_an_author_family_docs_rework_opens_nothing_that_excludes_an_eligible_code_rework(self):
+        # Security review B1 of PR 552, round 5: an author-family docs REWORK opens no docs finding, so the eligible code
+        # REWORK still serves docs and blocks the older docs APPROVE.
+        comments = [self.post(10, "docs", "APPROVE", at="01"), self.post(11, "code", "REWORK", at="02"),
+                    self.post(12, "docs", "REWORK", at="03", reviewer="claude")]
+        ok, lines = self.gate(comments, {10: "codex", 11: "codex", 12: "claude"})
+        self.assertFalse(ok, lines)
+        self.assertTrue(any(line.startswith("BLOCK docs review: latest verdict is REWORK") for line in lines), lines)
+        self.assertEqual([r["cid"] for r in sys.modules[mc.candidates.__module__].kind_history(
+            comments, lambda who: who in WRITERS, "docs", eligible=lambda r, kind, head: r["cid"] != 12)[0]
+            if r.get("refused")], [12])
 
 
 if __name__ == "__main__":
