@@ -20,7 +20,7 @@ In phase 0 the removals below are breaking, so this release bumps MINOR, and the
 ### Removed
 
 - **Breaking.** The local usage dashboard, its refresh command and hook rebuilds are removed. The dashboard process snapshot and repository naming are retired. `/status purge` can remove files left by the old page.
-- **Breaking.** The aliases `ask`, `brb`, `gtg` and `session-hygiene` are gone, with no alias: type `help`, `afk` and `tidy`. `/setup doctor` lists instruction files that still name them, and `check-references.py` refuses them on current surfaces.
+- **Breaking.** The aliases `ask`, `brb` and `session-hygiene` are gone, with no alias: type `help`, `afk` and `tidy`. `gtg`, the short name of `pause`, is gone with it. `/setup doctor` lists instruction files that still name them, and `check-references.py` refuses them on current surfaces.
 - **Breaking.** The `pause` and `restore-point` skills are gone. `heavy_run.py` still honours a pause marker, which `pause.py start` and `pause.py resume` in the `delegate` scripts write. The plugin no longer writes `refs/finolabs/restore/`; snapshots saved earlier stay in each repository, and deleting their refs does not erase the objects or copies already made; `PRIVACY.md` ("Restore points") gives a cleanup that skips Git hooks.
 - Usage metrics no longer list the removed skills; events recorded before keep their names.
 - **Breaking.** The navigator agent and role are gone: its course check is `/advisor goal` (`skills/advisor/references/goal.md`), with the same `nav_state.py collect`, screened judge payload, `check-report` and report schema; a plain question such as "are we still on track for the goal?" selects it too. The manifests and `agents/openai.yaml` list two agents. An assignment matrix line that still names `navigator` is read as `advisor` and reported once as retired, so the matrix stays valid; `/setup doctor` lists instruction files that name it. Recorded metrics events keep the agent name.
@@ -145,6 +145,7 @@ In phase 0 the removals below are breaking, so this release bumps MINOR, and the
 ### Fixed
 
 - `/setup doctor` names routed Claude and Codex installs missing a config folder and points to `/setup quota`.
+- The quota probe reads a Claude usage reply that has no `Current session` line and stores its weekly groups, instead of refusing it and keeping an older reading.
 - The open-dispatch reminder reads whole lines in the last 4 MiB of the ledger.
 - The upgrade checklist keeps the settings step open when a converted install loses `settings.json`.
 - UI review uses user-supplied references and captures only the app window. Captures are model context for the reviewing provider.

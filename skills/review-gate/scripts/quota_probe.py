@@ -201,7 +201,7 @@ def parse_claude(data, measured=None):
     if not result and not unused:
         raise NoLimitsError("no-limits")
     names = [item["name"] for item in result]
-    if names.count("session") + unused != 1 or names.count("week-all") != 1 or names.count("week-model") < 1:
+    if names.count("session") + unused > 1 or names.count("week-all") != 1 or names.count("week-model") < 1:
         raise ShapeError("missing line")
     return bounded_resets(result, measured)
 
