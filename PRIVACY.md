@@ -22,7 +22,7 @@ The optional Antigravity stop records `compaction_stop.enabled` as true and stor
 
 `parallel_slots.py` reads the repository's approved total (1–32, default 3 when never configured, unknown when an approved settings file broke), optional per-family caps and open ledger starts. It writes nothing. Checks are advisory snapshots, not reservations; ledger starts do not enforce caps. See the [parallel-slots contract](docs/specs/parallel-instances.md).
 
-The `tidy` cleanup uses `delegate`'s `ledger.py clean-worktrees`. The cleaner stores a lock and, for each claimed worktree, a record named by the SHA-256 of its retiring path, containing the worktree instance digest and original folder name. A completed removal or restoration removes the claim. Before removal, the cleaner copies Git-ignored regular files from the worktree's `.finolabs/` and `evals/results/` to the main checkout's `.finolabs/retired/<worktree name>/` under owner-only permissions. The copies stay local and are kept until the user removes them. When local merge bases are insufficient, the installed `gh` CLI can query GitHub for merged pull requests associated with the head. The query uses the repository and commit SHA. The cleaner sends no saved result files.
+The `tidy` cleanup uses `delegate`'s `ledger.py clean-worktrees`. The cleaner stores a lock and, for each claimed worktree, a record named by the SHA-256 of its retiring path, containing the worktree instance digest and original folder name. A completed removal or restoration removes the claim. Before removal, the cleaner copies Git-ignored regular files from the worktree's `.finolabs/` and `evals/results/` to the main checkout's `.finolabs/retired/<worktree name>/` under owner-only permissions. The copies stay local and are kept until the user removes them. Removing a worktree deletes ignored files outside those two folders. When local merge bases are insufficient, the installed `gh` CLI can query GitHub for merged pull requests associated with the head. The query uses the repository and commit SHA. The cleaner sends no saved result files.
 
 ## Project settings
 
@@ -213,7 +213,7 @@ Previews are saved before you approve them, in `<data root>/state/checks-setup/p
 
 The data root's `settings.json` holds the user defaults on converted installs. The repository's approved `.finolabs/vibecode/settings.json` holds its overrides. Both settings default to off.
 
-`dev-build.json` beside the main checkout's `checks.json` holds your own argument arrays for `apply`, `return`, and optional `current` and `backup`. The plugin binds this file to an approved digest in private state. `dev_build.py` runs only the approved commands on your machine. The plugin sends nothing for this feature. Your commands have their own effects.
+`dev-build.json` beside the main checkout's `checks.json` holds your own argument arrays for `apply`, `return`, and optional `current` and `backup`. The plugin binds this file to an approved digest in private state. `dev_build.py` runs only the approved commands on your machine. Turning `dev-build` off blocks `apply`. The approved `return` remains available. The plugin sends nothing for this feature. Your commands have their own effects.
 
 The private record in `state/dev-build/<repository code>.json` holds the commit, branch, time, outcome word and previous good commit. The record is written atomically and omits command text, output and paths.
 

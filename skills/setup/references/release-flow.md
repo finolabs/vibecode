@@ -19,7 +19,7 @@ Choices: "Yes, save the setting" / "No, keep it as is".
 2. Preview `dev_build` (user) or `dev-build` (project). Ask: "Run the development build on this machine while a version is being built?"
 Yes: Save the shown setting locally. With approved commands, the agent can apply the build after a landing with green checks. Nothing runs from setup.
 No: Keep the current setting and decide later.
-Undo: Restore the prior setting through setup. Use `dev_build.py return` to restore the stable build.
+Undo: Restore the prior setting through setup. Turning `dev-build` off blocks `dev_build.py apply`. You can still run `dev_build.py return` with approved commands to restore the stable build.
 Choices: "Yes, save the setting" / "No, keep it as is".
 
 3. Show the proposed `apply`, `return` and optional `current` as argument arrays. Ask: "Which commands apply the development build, restore the stable build and optionally report the running version?"
