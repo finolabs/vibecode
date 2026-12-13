@@ -384,7 +384,19 @@ Reviewed the first-parent range `42cfb29a..e2ca1d7e` (pull requests 571–579). 
 | `delegation-sequence` (both themes) | Closed by the diagram pull request. It shows one draft pull request that the unit's tasks share, marked ready before review. Local integration of task branches is left out. |
 | `skills-architecture` (both themes) | Closed by the diagram pull request. The handoff nodes name all repositories. The registry is on `afk-mechanism` and `away-decision-sequence`, and the survey and selection are on `session-health`. |
 | `host-vs-vibecode` (both themes) | Read again, no change. It does not describe the auto gate, and nothing it states is out of date. `task-lifecycle` shows the gate. |
-| README renders and alt text | Closed by the diagram pull request. The renders and alt text of the seven changed diagrams are replaced: `session-health`, `skills-architecture`, `delegation-sequence`, `task-lifecycle`, `request-to-merge`, `afk-mechanism` and `away-decision-sequence`. |
+| README renders and alt text | Closed by the diagram pull request. The renders and alt text of the nine changed diagrams are replaced: `session-health`, `skills-architecture`, `delegation-sequence`, `task-lifecycle`, `request-to-merge`, `afk-mechanism`, `away-decision-sequence`, `host-vs-vibecode` and `settings-scopes`. |
+
+### Diagram review round 1 drift (13/12/2026)
+
+The round 1 docs and UI reviews of the diagram pull request found four of the rows above closed on wording the diagrams did not support. Each row below applies to both themes, their SVG title and description and the README alt text.
+
+| Surface | Result |
+| --- | --- |
+| `request-to-merge`, `task-lifecycle`, `delegation-sequence` and `host-vs-vibecode` | Closed by the diagram pull request. Two test points are shown apart: a delegated worker's own tests and receipt at its head, which acceptance always needs, and at the pull request hosted checks by default, or with deferred tests turned on a batch receipt at the head. `task-lifecycle`'s Proof box names the ready point and the release branch as the places the batch can run. The README prose above `request-to-merge` says the same. This replaces the `host-vs-vibecode` "no change" row above. |
+| `task-lifecycle` auto gate | Closed by the diagram pull request. The opt-in Claude Code auto gate can deny the first file edit or Bash branch or worktree start in Delegation mode auto when no recent decision exists; the label no longer calls it a nudge. The review-stop label reads "3rd try on a head: REWORK", and the Checkpoint return arrow meets the Red node. |
+| `away-decision-sequence` | Closed by the diagram pull request. After the queue and answers, the start box shows setting the host goal from the queue and, when waiting, `/loop` on Claude Code, as the earlier rows required. The one-use permission label names Claude Code. `afk-mechanism` keeps its "the hook allows it once" label (left open). |
+| `settings-scopes` | Closed by the diagram pull request. The user settings box says machine settings are in `settings.json` on a converted install and in `host.md` before conversion, that `host.md` keeps its prose and the legacy assignment, and that release and development build defaults need conversion. |
+| `session-health` | Closed by the diagram pull request. The SVG description and README alt carry the visible caveat: re-injection is declared on Claude Code and Codex, live delivery is unverified, and Antigravity keeps the manual handover. |
 
 ## Owner decisions
 
