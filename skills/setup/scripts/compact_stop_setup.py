@@ -19,6 +19,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import compact_setup as cs
 import data_root as dr
+import settings_writer as writer
 
 GROUP = 'finolabs-vibecode-compact-stop'
 STATE = 'state/compact-stop-setup'
@@ -169,6 +170,17 @@ def read_host():
         return None, 0o600
 
 
+def area_edit(limit):
+    def update(area):
+        area["enabled"] = limit is not None
+        if limit is None:
+            area.pop("limit_bytes", None)
+        else:
+            area["limit_bytes"] = limit
+        return area
+    return update
+
+
 def preview(host, limit):
     validate_choice(host, limit)
     root = checked_root()
@@ -178,11 +190,16 @@ def preview(host, limit):
         raw, mode = cs.read_target(folder, path.name)
         backup = backup_name(folder, path.name)
     old_host, host_mode = read_host()
-    new_host = host_change(old_host, limit)
+    update = writer.feature_preview(root, "compaction_stop", area_edit(limit))
+    new_host = writer.encode(update.after["compaction_stop"]) if update else host_change(old_host, limit)
     new_hooks = hooks_change(raw, command, limit is None)
     plan = {'host': host, 'limit': limit, 'created': time.time(), 'root': str(root),
             'path': str(path), 'sha256': cs.content_hash(raw), 'mode': mode, 'backup': backup,
             'host_sha256': cs.content_hash(old_host), 'host_mode': host_mode, 'command': command}
+    plan['settings_token'] = update.token if update else None
+    if update:
+        plan["hooks_output"] = cs.content_hash(new_hooks)
+        old_host = writer.encode(update.before.get("compaction_stop"))
     value = cs.digest(plan)
     with dr.data_folder(STATE, create=True, private=True) as state:
         try:
@@ -196,9 +213,10 @@ def preview(host, limit):
         data = json.loads(content) if content is not None else {}
         print(label + ' group: ' + GROUP)
         print(json.dumps(data.get(GROUP), indent=2, ensure_ascii=True))
-    print('Other groups (unchanged): ' + json.dumps(
-        [name for name in data if name != GROUP], ensure_ascii=True))
-    for label, before, after in ((str(root / 'host.md'), old_host, new_host),):
+    if not update:
+        print('Other groups (unchanged): ' + json.dumps(
+            [name for name in data if name != GROUP], ensure_ascii=True))
+    for label, before, after in ((str(root / ('settings.json' if update else 'host.md')), old_host, new_host),):
         print('Target: ' + label)
         if before == after:
             print('No difference.')
@@ -225,7 +243,7 @@ def apply(value, yes):
                 or saved['digest'] != value or cs.digest(saved['plan']) != value):
             raise cs.Refusal('digest mismatch; preview again')
         plan = saved['plan']
-        if not isinstance(plan, dict) or set(plan) != {'host', 'limit', 'created', 'root', 'path', 'sha256', 'mode', 'backup', 'host_sha256', 'host_mode', 'command'}:
+        if not isinstance(plan, dict) or set(plan) - {'settings_token', 'hooks_output'} != {'host', 'limit', 'created', 'root', 'path', 'sha256', 'mode', 'backup', 'host_sha256', 'host_mode', 'command'}:
             raise cs.Refusal('invalid plan')
         validate_choice(plan['host'], plan['limit'])
         if plan['root'] != str(checked_root()) or plan['command'] != (hook_command() if plan['limit'] is not None else None):
@@ -245,8 +263,12 @@ def apply(value, yes):
             raise cs.Refusal('target changed; preview again')
         if not re.fullmatch(re.escape(path.name) + r'\.bak-[0-9]{8}-[0-9]{6}-[1-9][0-9]*', plan['backup']):
             raise cs.Refusal('invalid backup name')
-        new_host = host_change(old_host, plan['limit'])
+        update = writer.feature_apply(host_folder, Path(plan['root']), "compaction_stop", area_edit(plan['limit']),
+                                      plan.get("settings_token"), ["compaction_stop.enabled"])
+        new_host = None if update else host_change(old_host, plan['limit'])
         new_hooks = hooks_change(raw, plan['command'], plan['limit'] is None)
+        if update and ("hooks_output" not in plan or cs.content_hash(new_hooks) != plan["hooks_output"]):
+            raise writer.SettingsWriteError("stale")
         if raw is not None and new_hooks != raw:
             # Exclusive creation refuses an existing backup before changing host.md.
             fd = os.open(plan['backup'], os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=folder)
@@ -255,7 +277,10 @@ def apply(value, yes):
                 stream.write(raw)
                 stream.flush()
                 os.fsync(stream.fileno())
-        cs.write_target(host_folder, 'host.md', new_host, host_mode)
+        if update:
+            writer.publish(host_folder, update)
+        else:
+            cs.write_target(host_folder, 'host.md', new_host, host_mode)
         if new_hooks != raw:
             cs.write_target(folder, path.name, new_hooks, mode)
         os.unlink('preview.json', dir_fd=state)
@@ -283,8 +308,8 @@ def main():
         return 0
     except cs.Refusal as error:
         print('Compaction stop setup refused: ' + str(error), file=sys.stderr)
-    except (OSError, ValueError, TypeError, KeyError, UnicodeError, OverflowError, RecursionError):
-        print('Compaction stop setup refused: unsafe, unreadable or invalid file or plan', file=sys.stderr)
+    except (OSError, ValueError, TypeError, KeyError, UnicodeError, OverflowError, RecursionError) as error:
+        print(writer.diagnostic(error) or 'Compaction stop setup refused: unsafe, unreadable or invalid file or plan', file=sys.stderr)
     return 1
 
 

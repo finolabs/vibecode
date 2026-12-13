@@ -102,8 +102,8 @@
         {
           "id": "0.2.4/checks-setup",
           "kind": "setup",
-          "text": "Run /setup checks to save a check list per repository, with the optional local receipt and pre-push hook.",
-          "setup": "/setup checks",
+          "text": "Run /setup verify to save a check list per repository, with the optional local receipt and pre-push hook.",
+          "setup": "/setup verify",
           "check": ["skills/setup/scripts/upgrade_state.py", "repo-checks"],
           "where": "repository"
         },
@@ -111,7 +111,7 @@
           "id": "0.2.4/ci-workflow",
           "kind": "setup",
           "text": "The same setup step can write, after a previewed yes, a cheaper CI workflow that runs on pull requests and skips document-only changes.",
-          "setup": "/setup checks"
+          "setup": "/setup verify"
         },
         {
           "id": "0.2.4/codex-hook-trust",
@@ -126,8 +126,8 @@
         {
           "id": "0.2.5/checks-store",
           "kind": "setup",
-          "text": "A check list saved with 0.2.4 is no longer read: run /setup checks again in each repository, then delete the old ## Checks section from host.md by hand.",
-          "setup": "/setup checks",
+          "text": "A check list saved with 0.2.4 is no longer read: run /setup verify again in each repository, then delete the old ## Checks section from host.md by hand.",
+          "setup": "/setup verify",
           "check": ["skills/setup/scripts/upgrade_state.py", "no-checks-section"]
         },
         {
@@ -394,7 +394,7 @@
         {
           "id": "0.3.1/checks-identity",
           "kind": "info",
-          "text": "An approved check list is now bound to its checkout's full identity; one saved before 0.3.1 still counts until /setup checks writes it again."
+          "text": "An approved check list is now bound to its checkout's full identity; one saved before 0.3.1 still counts until /setup verify writes it again."
         },
         {
           "id": "0.3.1/agent-levels-retired",
@@ -551,7 +551,7 @@
           "id": "0.3.3/light-checks",
           "kind": "setup",
           "text": "Stored checks that name test modules can run outside the heavy-job lock; a list saved before 0.3.3 stays all heavy until you save it again.",
-          "setup": "/setup checks"
+          "setup": "/setup verify"
         },
         {
           "id": "0.3.3/heavy-job-gate",
@@ -791,41 +791,65 @@
       "version": "0.4.0",
       "items": [
         {
-          "id": "0.4.0/keep-level",
+          "id": "0.4.0/afk-repositories",
           "kind": "info",
-          "text": "record.py keep now needs --level <1-5>, as for route_pick.py, and checks the route first. Update scripts or instructions that call it without --level; it exits 2 otherwise."
+          "text": "Pre-0.4.0 away leases read as no lease. Run /afk start again and tick the repositories to cover. /afk repos lists the registry."
         },
         {
-          "id": "0.4.0/auto-gate-files-only",
+          "id": "0.4.0/keep-level",
           "kind": "info",
-          "text": "The opt-in auto gate denies only the first file write in a repository for now; its Bash matcher for branch and worktree starts ships later. It reads Delegation mode from the canonical host.md."
+          "text": "record.py keep checks the route and needs --level <1-5>, like route_pick.py. Update callers to avoid exit 2."
+        },
+        {
+          "id": "0.4.0/auto-gate-bash",
+          "kind": "info",
+          "text": "On Claude Code, the opt-in auto gate can now nudge on the first file edit or Bash branch/worktree start per repository in eight hours."
         },
         {
           "id": "0.4.0/claude-dispatch-rules",
           "kind": "setup",
-          "text": "If the shared sandbox is on, you may run /setup delegation to preview Claude Code allow-rules for wrapped Codex or headless Antigravity dispatches.",
+          "text": "With the shared sandbox on, /setup delegation previews Claude Code allow-rules for wrapped Codex and headless Antigravity.",
           "setup": "/setup delegation"
         },
         {
           "id": "0.4.0/compaction-nudge-bands",
           "kind": "info",
-          "text": "Compaction reminders now default to 85% and 95% (previously 80% and 90%). Choose both percentages in /setup compaction. The first also tells tidy when to prepare a handover."
+          "text": "Compaction defaults to 85% and 95% (was 80% and 90%). Set both in /setup compaction. The first prompts a tidy handover."
         },
         {
           "id": "0.4.0/heavy-gate-launch",
           "kind": "setup",
-          "text": "If you already enabled the heavy-job gate on Claude Code, rerun its preview and apply step to replace the old shell hook with the exec-form hook from the current plugin copy.",
+          "text": "Rerun Claude Code heavy-job gate preview and apply to replace its old shell hook with the current exec-form hook.",
           "setup": "/setup delegation"
         },
         {
           "id": "0.4.0/brief-test-level",
           "kind": "info",
-          "text": "Add 'Level: <0 to 4>' under '## Tests to run' in briefs you keep, and 'Question:', 'Cost:' and 'Stop:' at 3 and 4; brief_check.py warns without them. See checks, 'Test levels'."
+          "text": "Briefs need 'Level: <0 to 4>' under '## Tests to run' and 'Question:', 'Cost:' and 'Stop:' at 3 and 4. brief_check.py warns. See verify 'Test levels'."
         },
         {
           "id": "0.4.0/removed-aliases",
           "kind": "rename",
-          "text": "The older names were removed with no alias: type help instead of ask, afk instead of brb, and tidy instead of session-hygiene. /setup doctor lists instruction files that still name them."
+          "text": "Use help, afk and tidy for ask, brb and session-hygiene (no aliases). /setup doctor finds old names. Refresh the Agent skills block with project /setup."
+        },
+        {
+          "id": "0.4.0/settings-file",
+          "kind": "setup",
+          "text": "Update all hosts. /setup convert previews moving host.md settings to settings.json and backs them up on yes. /setup rollback undoes it. Old versions then turn opt-ins off.",
+          "setup": "/setup convert",
+          "check": ["skills/setup/scripts/upgrade_state.py", "settings-file"]
+        },
+        {
+          "id": "0.4.0/decision-matrix",
+          "kind": "setup",
+          "text": "/setup delegation converts the assignment matrix to decision-matrix.json. Routing reads the current matrix until conversion.",
+          "setup": "/setup delegation",
+          "check": ["skills/setup/scripts/upgrade_state.py", "decision-matrix"]
+        },
+        {
+          "id": "0.4.0/renamed-checks",
+          "kind": "rename",
+          "text": "checks was renamed verify, with no alias; /setup checks is now /setup verify. A path saved outside the repository naming skills/checks/scripts/ breaks: update it. /setup doctor lists them."
         },
         {
           "id": "0.4.0/removed-pause",
@@ -838,9 +862,19 @@
           "text": "restore-point was removed. Earlier points stay under refs/finolabs/restore/ (git for-each-ref lists them); clones, mirrors and bundles can carry them. Never push refs/finolabs/*."
         },
         {
+          "id": "0.4.0/removed-navigator",
+          "kind": "removed",
+          "text": "The navigator agent and role were removed: use /advisor goal. A matrix line naming navigator reads as advisor until you save /setup roles again; /setup doctor lists files that name it."
+        },
+        {
           "id": "0.4.0/restore-point-cleanup",
           "kind": "info",
-          "text": "Plain git update-ref -d runs configured hooks; where policy allows, git -c core.hooksPath=/dev/null update-ref -d <ref> skips them. It deletes the ref only: objects and copies already made stay."
+          "text": "Plain git update-ref -d runs configured hooks; where policy allows, git -c core.hooksPath=/dev/null update-ref -d <ref> skips them. It deletes the ref only; objects and copies stay."
+        },
+        {
+          "id": "0.4.0/review-kind-required",
+          "kind": "info",
+          "text": "ledger.py start --kind review now needs --review-kind (code, security, docs, ui or both); it defaulted to code. Update your scripts or briefs that start a review without it; they exit non-zero."
         },
         {
           "id": "0.4.0/review-reconcile",
@@ -851,6 +885,40 @@
           "id": "0.4.0/rework-limit-default",
           "kind": "info",
           "text": "Rework limit now defaults to 4 (was 2); a recorded value is unchanged. A stalled review now stops with a checkpoint: continue with --owner-scope and --checkpoint <kind>:<id>."
+        },
+        {
+          "id": "0.4.0/local-receipt-required",
+          "kind": "setup",
+          "text": "With local receipts on, green hosted checks no longer replace a required local receipt: run checks.py run on the head first. The merge-tree check (off by default) needs git 2.38+.",
+          "setup": "/setup verify"
+        },
+        {
+          "id": "0.4.0/deferred-tests",
+          "kind": "setup",
+          "text": "Deferred testing will run tests at a unit's ready point and a release branch's full suite. To keep per-task tests or use hosted CI in a repository, record it with /setup release.",
+          "setup": "/setup release"
+        },
+        {
+          "id": "0.4.0/deferred-checks-line",
+          "kind": "setup",
+          "text": "Unset: a head batch if present, else usual checks. Explicit on: a batch, an approved checks.py run (local receipts on), or hosted CI when on. Failing or running hosted checks block.",
+          "setup": "/setup release"
+        },
+        {
+          "id": "0.4.0/release-flow",
+          "kind": "setup",
+          "text": "Optional, off by default: one branch per version and development builds on your machine.",
+          "setup": "/setup release"
+        },
+        {
+          "id": "0.4.0/status-report",
+          "kind": "info",
+          "text": "/status reports progress in chat; /status purge removes old dashboard files and usage data."
+        },
+        {
+          "id": "0.4.0/stricter-dispatch",
+          "kind": "info",
+          "text": "Update scripts and kept briefs: ledger.py start needs --level and the routed install; finish reviews with --actual-model <id>; briefs need the worker and foreground rules."
         }
       ]
     }

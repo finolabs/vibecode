@@ -555,7 +555,9 @@ class AuthorTest(Repository):
         data["comments"] = [comment(marker(kind, "APPROVE", self.reviewed) + "\nReviewer: claude model=synthetic\nreport",
                                     cid=number) for number, kind in ((1, "code"), (2, "security"))]
         records = {(1, "claude"): ("synthetic", "r1"), (2, "claude"): ("synthetic", "r1")}
-        families = dict(self.families(), reviews_at=lambda head: records if head == self.reviewed else {})
+        # One dispatch, r1, was routed for both kinds and posted both markers (docs/specs/review-scope.md I6).
+        families = dict(self.families(), reviews_at=lambda head: records if head == self.reviewed else {},
+                        kinds_of=lambda dispatch: frozenset({"code", "security"}) if dispatch == "r1" else frozenset())
         with patch.object(Path, "cwd", return_value=self.repo):
             ok, lines = mc.evaluate(data, lambda who: who in WRITERS, adopted=False, independent=True,
                                     families=families, carry=lambda: mc.carry_heads(data))
@@ -733,6 +735,41 @@ class VerdictTest(unittest.TestCase):
         self.assertFalse(self.evaluate(comments, independent=True, families=without)[0])
         self.assertFalse(self.evaluate(comments, independent=True, families={**families(self.OLD), "authors": ("codex",)})[0])
         self.assertFalse(self.evaluate(comments, independent=True, families=None)[0])  # an unbound head
+
+    def test_an_out_of_route_code_marker_at_the_head_does_not_stop_a_docs_carry(self):
+        # Code review B4 of PR 552 round 2: the carry decision applies the literal-kind check first.
+        docs, code = self.at("docs", "APPROVE", self.OLD, cid=11), self.at("code", "APPROVE", self.H, cid=12)
+        records = {(11, "codex"): ("synthetic", "r1"), (12, "codex"): ("synthetic", "r2")}
+        routed = {"r1": frozenset({"docs"}), "r2": frozenset({"docs"})}
+        families = {"authors": ("claude",), "posted": set(), "reviews": records,
+                    "reviews_at": lambda head: records, "kinds_of": lambda dispatch: routed[dispatch]}
+        # Tied at the head to a docs-only dispatch, or tied to none, the code marker leaves the docs approval to carry.
+        for current in (records, {}):
+            with self.subTest(tied=bool(current)):
+                ok, lines = self.evaluate([docs, code], independent=True, families={**families, "reviews": current},
+                                          required=frozenset(("docs",)))
+                self.assertTrue(ok, lines)
+                self.assertEqual(self.asked, 1)
+                self.assertTrue(any(line.startswith("ok    docs review") and "carried" in line for line in lines),
+                                lines)
+        # A code marker tied to a code-routed dispatch still decides docs at the head, with no carry.
+        routed["r2"] = frozenset({"code"})
+        ok, lines = self.evaluate([docs, code], independent=True, families=families, required=frozenset(("docs",)))
+        self.assertTrue(ok, lines)
+        self.assertEqual(self.asked, 0)
+        routed["r2"] = frozenset({"docs"})
+        # A newer code REWORK whose dispatch finish is not recorded yet stays in the docs decision (code review B1 of
+        # PR 552 round 3): unresolved routing evidence never drops a blocker, it only drops an ineligible approval.
+        rework_code = self.at("code", "REWORK", self.H, cid=14)
+        for current in (records, {}):
+            with self.subTest(code_rework_tied=bool(current)):
+                ok, lines = self.evaluate([docs, rework_code], independent=True,
+                                          families={**families, "reviews": current}, required=frozenset(("docs",)))
+                self.assertFalse(ok, lines)
+        # A newer REWORK still stops the carry.
+        rework = self.at("docs", "REWORK", self.H, cid=13)
+        self.assertFalse(self.evaluate([docs, code, rework], independent=True, families=families,
+                                       required=frozenset(("docs",)))[0])
 
 
 class WiringTest(Repository):

@@ -34,13 +34,19 @@ DENIED = ['docker compose up', 'docker run --rm image', 'docker build .', 'docke
           'go test -run Integration ./integration/...', 'python3 -m unittest', 'python -m unittest discover -s tests',
           'python3 -m unittest tests.a tests.b tests.c', 'cd app && docker compose up', 'FOO=1 docker compose up',
           'echo start; docker compose up', 'docker compose up 2>&1 | tee log',
-          WRAPPED + ' && docker compose down']
+          WRAPPED + ' && docker compose down',
+          # Three modules unwrapped stay heavy; the batch option elsewhere does not count as the wrapper.
+          'python3 -m unittest tests.test_a tests.test_b tests.test_c',
+          'python3 /abs/heavy_run.py status --batch && python3 -m unittest tests.test_a tests.test_b tests.test_c']
 ALLOWED = [WRAPPED,
            'python3 -I /abs/scripts/run_env.py -- ' + WRAPPED,
            'FNL_DISPATCH_ID=d1 python3 -I /abs/scripts/run_env.py -- FNL_DISPATCH_ID=d1 ' + WRAPPED,
            '/abs/skills/delegate/scripts/heavy_run.py run -- docker compose up',
            './heavy_run.py run --label t --pass-env NAME --max-minutes 30 -- docker compose up',
            'cd app && python3 -I ../heavy_run.py run -- docker build .',
+           # The batch form is an option of `run`, so the launch form is unchanged.
+           'python3 -I /abs/heavy_run.py run --label t --batch --max-minutes-each 5 -- '
+           'python3 -m unittest tests.test_a tests.test_b tests.test_c',
            'ls -la', 'docker ps', 'go test ./...', 'python3 -m unittest tests.test_a tests.test_b',
            'npx eslint .', 'git commit -m "docker compose up"', 'echo docker compose up',
            # Not classified with certainty: allowed.
@@ -124,6 +130,14 @@ class GateTest(unittest.TestCase):
                 'python3 heavy_run.py run -- node -e "while (true) {}"'):
             with self.subTest(command=command):
                 self.assertEqual(self.bash(command), b'')
+
+    def test_gate_patterns_from_settings(self):
+        from tests.settings_e2a_fixture import stored_settings
+        self.host("## Heavy jobs\n- Heavy-job gate: off\n")
+        gate = {"enabled": True, "commands": [["synthetic", "work"]]}
+        with stored_settings(self.root, heavy_jobs={"gate": gate}):
+            self.assertEqual(self.bash("synthetic work"), hook.MESSAGE)
+            self.assertEqual(self.bash("docker compose up"), b"")
 
     def test_configured_patterns_replace_the_default_list(self):
         self.host('## Heavy jobs\n- Heavy-job gate: on\n- Heavy command: pnpm test:e2e\n')
@@ -304,7 +318,7 @@ class SetupTest(unittest.TestCase):
         script = self.plugin / 'scripts' / setup.HOOK
         script.write_bytes((ROOT / 'scripts' / setup.HOOK).read_bytes())
         script.chmod(0o644)
-        for name in ('launch_hook.sh', 'data_root.py', 'artificial_load.py'):
+        for name in ('launch_hook.sh', 'data_root.py', 'artificial_load.py', 'settings.py', 'run_env.py', 'git_metadata.py'):
             (self.plugin / 'scripts' / name).write_bytes((ROOT / 'scripts' / name).read_bytes())
         (self.plugin / 'scripts/launch_hook.sh').chmod(0o755)
         patch = mock.patch.object(setup, '__file__', str(self.plugin / 'skills/setup/scripts/heavy_gate_setup.py'))
@@ -350,6 +364,21 @@ class SetupTest(unittest.TestCase):
         self.assertEqual(self.apply(digest)[0], 0)
         self.assertEqual(self.groups()[:-1], [self.other, other])
         self.assertIn('args', self.groups()[-1]['hooks'][0])
+
+    def test_converted_preview_rejects_rebuilt_native_group_drift_and_hides_other_areas(self):
+        machine = self.root / 'settings.json'
+        machine.write_text('{"schema":1,"converted":"2026-11-01","reach":{"codex":{"claude":"private-content"}}}')
+        machine.chmod(0o600)
+        shown, token = self.preview('--on')
+        self.assertNotIn('private-content', shown)
+        before = self.settings.read_bytes(), self.host.read_bytes(), machine.read_bytes()
+        transform = setup.settings_change
+        with mock.patch.object(setup, 'settings_change', side_effect=lambda *args: transform(*args) + b' '):
+            code, error = self.apply(token)
+        self.assertEqual(code, 1)
+        self.assertIn('preview stale', error)
+        self.assertEqual((self.settings.read_bytes(), self.host.read_bytes(), machine.read_bytes()), before)
+        self.assertFalse(list(self.claude.glob('settings.json.bak-*')))
 
     def test_preview_is_a_dry_run(self):
         before = (self.settings.read_bytes(), self.host.read_bytes())
@@ -398,10 +427,14 @@ class SetupTest(unittest.TestCase):
         self.assertEqual(self.apply(digest)[0], 0)
         handler = self.groups()[1]['hooks'][0]
         # The absolute Python used by the launcher must see only this synthetic account.
+        # The machine-settings reader (settings.load) also asks for consent and the data root folder.
         (self.plugin / 'scripts/data_root.py').write_text(
-            'from pathlib import Path\ndef read_data(name):\n'
+            f'from pathlib import Path\nHOST = Path({str(self.host)!r})\n'
+            'def consent_root():\n    return None\n'
+            'def data_root():\n    return HOST.parent, "default"\n'
+            'def read_data(name, limit=None):\n'
             '    assert name == "host.md"\n'
-            f'    return Path({str(self.host)!r}).read_bytes()\n')
+            '    return HOST.read_bytes()\n')
         for tool, command, expected in [('Bash', 'docker compose up', setup_hook_message()),
                                         ('Monitor', 'docker compose up', b''), ('Bash', 'ls', b'')]:
             with self.subTest(tool=tool, command=command):
@@ -475,6 +508,8 @@ class SetupTest(unittest.TestCase):
                 contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
             self.assertEqual(setup.main(), 1)
         self.assertIn('installed copy', err.getvalue())
+        self.assertIn("plugins/cache", err.getvalue())
+        self.assertIn("/setup delegation", err.getvalue())
         # Removal needs no script copy.
         self.preview('--remove')
 

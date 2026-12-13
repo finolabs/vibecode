@@ -17,7 +17,6 @@ import os
 import re
 import shlex
 import stat
-import subprocess
 import sys
 from pathlib import Path
 
@@ -41,10 +40,6 @@ TASKS = re.compile(r"--tasks[\s=]+(\d{1,3})(?!\S)")
 REASON = re.compile(r"--reason[\s=]+([a-z-]+)(?!\S)")
 ROUTED = re.compile(r"--route-by[\s=]+(\S+)")
 VALUE_FLAGS = {"--repo", "-R", "--body", "-b", "--body-file", "-F"}
-REFRESH = Path(__file__).resolve().parent.parent / "skills/status/scripts/refresh.py"
-REFRESH_EVERY = 10  # seconds between rebuilds while tools run, so an open dashboard stays current
-REFRESH_SECONDS = 8
-REFRESH_AFTER_TOOL_SECONDS = 4  # under the PostToolUse hook's own timeout
 EDIT_TOOLS = {"Edit", "Write", "NotebookEdit", "apply_patch"}  # apply_patch is Codex's edit tool
 AGY_SHELL = {"run_command"}
 AGY_EDIT = {"write_file", "write_to_file", "replace_file_content", "multi_replace_file_content"}
@@ -218,64 +213,6 @@ def claim_relays(sid, cwd, command):
             fm.record("relay", sid, cwd, **fields)
 
 
-def refresh_dashboard(seconds=REFRESH_SECONDS, extra=(), cwd=None):
-    """Rebuild the dashboard data. A slow or missing refresh is not an error."""
-    if not REFRESH.is_file():
-        return
-    try:
-        subprocess.run([sys.executable, "-I", str(REFRESH), "run", *extra, *(["--cwd", cwd] if cwd else [])],
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=seconds)
-    except subprocess.TimeoutExpired:
-        pass
-
-
-def start_detached_refresh(cwd=None):
-    """Antigravity cannot wait for a rebuild. Probe the OS lock before starting one."""
-    if not fm.enabled() or not REFRESH.is_file():
-        return
-    fd = None
-    try:
-        # The isolated child drops state overrides. Consent guarantees this
-        # canonical state folder exists; probe the same lock the child will use.
-        root = fm.dr.consent_root()
-        if root is None:
-            return
-        folder = root / "state"
-        fd = os.open(folder / "refresh.lock", os.O_RDWR | os.O_CREAT | fm.NOFOLLOW | getattr(os, "O_NONBLOCK", 0), 0o600)
-        if not stat.S_ISREG(os.fstat(fd).st_mode):
-            return
-        try:
-            import fcntl
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except ImportError:
-            import msvcrt
-            msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
-        # No host, project, Python injection or quota variables are inherited.
-        env = {k: os.environ[k] for k in ("SYSTEMROOT",) if k in os.environ}
-        for switch in ("FNL_AGENT_SNAPSHOT", "FNL_PROGRESS"):
-            if os.environ.get(switch, "").lower() == "off":
-                env[switch] = "off"
-        subprocess.Popen([sys.executable, "-I", str(REFRESH), "run", "--throttle", "10", *(["--cwd", cwd] if cwd else [])],
-                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                         env=env, cwd=str(REFRESH.parent), close_fds=True, start_new_session=True)
-    except (OSError, ValueError):
-        pass
-    finally:
-        if fd is not None:
-            os.close(fd)
-
-
-def refresh_if_stale(cwd=None):
-    """Rebuild at most once per REFRESH_EVERY seconds. The stat here spares most tool calls a process; the script
-    checks again under its lock, so two hooks that both pass the stat still rebuild once."""
-    try:
-        if fm.now().timestamp() - (fm.state_dir() / "data.js").stat().st_mtime < REFRESH_EVERY:
-            return
-    except OSError:
-        pass  # no data.js yet
-    refresh_dashboard(REFRESH_AFTER_TOOL_SECONDS, ("--throttle", str(REFRESH_EVERY)), cwd=cwd)
-
-
 def options(argv):
     """(host, event) from the command line. An unknown host is recorded as "other"."""
     host, event, words = "claude", None, iter(argv)
@@ -310,13 +247,6 @@ def session_start(sid, cwd, source, host):
     consent = fm.read_consent()
     if consent:
         fm.prune(consent["retention_days"])
-        import project_progress as pp
-        if pp.enabled() and pp.notice('session', pp.installed_version()):
-            print(pp.NOTICE, file=sys.stderr if host == 'antigravity' else sys.stdout)
-        if host != "antigravity":
-            refresh_dashboard(cwd=cwd)
-        else:
-            start_detached_refresh(cwd=cwd)
 
 
 def failed(response):
@@ -452,16 +382,10 @@ def main():
             session_start(sid, cwd, source, host)
         elif event == "PostToolUse":
             post_tool_use(sid, cwd, tool, data, host, None if host == "antigravity" else payload.get("tool_response"))
-            if host != "antigravity":
-                refresh_if_stale(cwd=cwd)
-            else:
-                start_detached_refresh(cwd=cwd)
         elif event == "UserPromptSubmit" and host == "claude":
             name = typed_skill(payload.get("prompt"))
             if name:
                 record_skill(sid, cwd, name)
-        elif event == "Stop" and host != "antigravity":
-            refresh_dashboard(cwd=cwd)
     except Exception as error:
         fm.bump_errors(error)
     finally:

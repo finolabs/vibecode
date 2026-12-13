@@ -41,11 +41,11 @@ class WorkTrackingSkillsTests(unittest.TestCase):
         user = check.split('### User scope\n', 1)[1].split('### Project scope\n', 1)[0]
         project = check.split('### Project scope\n', 1)[1].split('## Settings', 1)[0]
         for phrase in ('Data location', 'host config', 'quota', 'user-level instruction files', 'review tools',
-                       'companion', 'snapshot', 'compaction', 'retention', 'configured', 'missing', 'unverified',
+                       'companion', 'project progress', 'compaction', 'retention', 'configured', 'missing', 'unverified',
                        'review posting', 'judge'):
             self.assertIn(phrase, user)
-        for phrase in ('exclude', 'Agent skills block', 'workflow', 'label', 'ledger', 'task file',
-                       "each side's age", 'unmapped', 'host config wins'):
+        for phrase in ('exclude', 'Agent skills block', 'workflow', 'ledger', 'task file',
+                       "each side's age", 'unmapped', 'approved project settings'):
             self.assertIn(phrase, project)
 
     def test_settings_are_separate_neutral_approvals_and_script_writes(self):

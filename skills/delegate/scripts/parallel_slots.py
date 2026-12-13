@@ -26,6 +26,9 @@ DEFAULT_LIMIT = 3
 # (docs/specs/antigravity-desktop.md, owner decision 4, 28/11/2026). Raise it in a release that follows
 # finolabs/agybird#59 and names the agybird version it follows.
 ANTIGRAVITY_MACHINE_SLOTS = 1
+# A ready review takes the next free slot before a new implementation; an implementation that waited this many
+# minutes stops yielding to reviews that started waiting after it (docs/specs/review-merge-throughput.md part E).
+AGING_MINUTES = 30
 
 
 INSTRUCTION_FILES = ('CLAUDE.MD', 'CLAUDE.LOCAL.MD', 'AGENTS.MD', 'AGENTS.OVERRIDE.MD', 'GEMINI.MD',
@@ -267,6 +270,17 @@ def fits(state, family, count=1):
             and (machine is None or count <= machine['free']))
 
 
+def _rank(kind, waited):
+    """Admission order: reviews and implementations past the aging bound first, then the longest wait (FIFO)."""
+    return (kind == 'implementation' and waited < AGING_MINUTES, -waited, kind != 'review')
+
+
+def ahead(kind, waited, waiting):
+    """The first of the other ready items (kind, minutes waited) that goes before this one, or None."""
+    earlier = [item for item in waiting if _rank(*item) < _rank(kind, waited)]
+    return min(earlier, key=lambda item: _rank(*item)) if earlier else None
+
+
 def summary(repo=None, families=FAMILIES):
     """Fixed words and integers only, including the default source in hook output.
 
@@ -297,6 +311,19 @@ def positive_count(value):
     return int(value)
 
 
+def minutes(value):
+    if len(value) > 64 or not re.fullmatch(r'[0-9]+', value):
+        raise argparse.ArgumentTypeError('minutes must be a whole number of at most 64 digits')
+    return int(value)
+
+
+def waiting_item(value):
+    kind, _, waited = value.partition(':')
+    if kind not in ('review', 'implementation'):
+        raise argparse.ArgumentTypeError('waiting item must be review:<minutes> or implementation:<minutes>')
+    return kind, minutes(waited)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest='command', required=True)
@@ -307,7 +334,12 @@ def main(argv=None):
             check = command
     check.add_argument('--family', choices=FAMILIES, required=True)
     check.add_argument('--count', type=positive_count, default=1)
+    check.add_argument('--kind', choices=('review', 'implementation'))
+    check.add_argument('--waited', type=minutes, default=0)
+    check.add_argument('--waiting', type=waiting_item, action='append', default=[])
     args = parser.parse_args(argv)
+    if args.command == 'check' and args.kind is None and (args.waiting or args.waited):
+        parser.error('--waited and --waiting need --kind')
     try:
         if args.command == 'check-config':
             settings = config(args.repo)
@@ -318,6 +350,10 @@ def main(argv=None):
             print(json.dumps(state))
             return 0
         available = fits(state, args.family, args.count)
+        first = ahead(args.kind, args.waited, args.waiting) if available and args.kind else None
+        if first:
+            print(f'Parallel slots: wait (a ready {first[0]} that waited {first[1]} min goes first)')
+            return 3
         print('Parallel slots: available' if available else 'Parallel slots: full')
         return 0 if available else 3
     except (OSError, ValueError, TypeError, KeyError, RecursionError):

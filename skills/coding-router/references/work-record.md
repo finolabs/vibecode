@@ -48,7 +48,7 @@ The project progress reader enforces recognition and metadata extraction:
   implemented and released are `done`, deferred is `deferred`. All Tasks checked with Status still
   in progress adds an amber “status not updated” mark; it does not change the item state.
 - A record's Tasks section takes precedence over a separate configured checkbox file for that record.
-  Titles, heading text, Evidence content and file names never enter dashboard data. Only counts,
+  Task descriptions and Evidence content stay in the work record. Only counts,
   numeric tags, task ids and closed state/mark tokens leave the reader.
 
 Keep criteria checkable, update Status from observed evidence and tick Tasks only when their checks

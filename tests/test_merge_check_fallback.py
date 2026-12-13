@@ -1,9 +1,12 @@
 """Tests for skills/review-gate/scripts/merge_check.py: the same-family fallback."""
 
 import sys
+import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
+from tests.data_root_fixture import account
 from tests.merge_check_fixture import (
     RECORDED_FALLBACK, ROUTED, SCRIPT, WRITERS, comment, ev, fam, marker, mc, out_from, pr, recorded)
 
@@ -17,6 +20,9 @@ class SameFamilyFallbackTest(unittest.TestCase):
 
     def setUp(self):
         from datetime import datetime, timedelta, timezone
+        home = tempfile.TemporaryDirectory()
+        self.addCleanup(home.cleanup)
+        account(self, Path(home.name))  # never this machine's own decision matrix or settings
         sys.path.insert(0, str(SCRIPT.parent))
         import away_lease
         import quota_probe
@@ -27,7 +33,7 @@ class SameFamilyFallbackTest(unittest.TestCase):
                     f"Quota agy: rate-limit marker {iso(timedelta(minutes=-5))}; out of quota until {iso(timedelta(hours=1))} (advisory)"]
         self.iso = iso
         self.quota = list(self.out)
-        self.lease = patch.object(away_lease, "live_lease", return_value=None)
+        self.lease = patch.object(away_lease, "covered_lease", return_value=None)
         self.present = patch.object(review_config, "present_families", return_value={"claude", "codex", "antigravity"})
         self.host = patch.object(review_config, "host_text", return_value=RECORDED_FALLBACK)
         self.real_status_lines = quota_probe.status_lines
@@ -70,7 +76,7 @@ class SameFamilyFallbackTest(unittest.TestCase):
         import review_config
         with patch.object(review_config, "host_text", return_value="synthetic"):
             self.assertFalse(self.evaluate()[0])  # no recorded fallback
-        with patch.object(away_lease, "live_lease", side_effect=OSError):
+        with patch.object(away_lease, "covered_lease", side_effect=OSError):
             self.assertFalse(self.evaluate()[0])
         self.assertFalse(self.evaluate(family="codex")[0])  # not the author's family
         for name in ("skills/delegate/scripts/afk.py", "skills/x/SKILL.md", "CLAUDE.md", "sub/AGENTS.md",
@@ -125,9 +131,14 @@ class SameFamilyFallbackTest(unittest.TestCase):
         self.assertTrue(ok, lines)
         shared = {key: (model, "r1") for key, (model, _) in own.items()}
         cases = {"one dispatch for both models": (shared, "share one dispatch"),
-                 "another model's dispatch": ({**own, (ids[2], "claude"): ("opus-5", "r2")}, "another model"),
-                 "an unrecorded marker": ({k: v for k, v in own.items() if k[0] != ids[3]}, "no accepted claude"),
-                 "a dispatch with no model": ({**own, (ids[2], "claude"): (None, "r2")}, "names no model")}
+                 # A marker its own dispatch does not back is refused before the two-model check (one eligibility
+                 # filter, docs/specs/review-rounds.md), so only one model remains.
+                 "another model's dispatch": ({**own, (ids[2], "claude"): ("opus-5", "r2")},
+                                              "needs approvals from two models"),
+                 "an unrecorded marker": ({k: v for k, v in own.items() if k[0] != ids[3]},
+                                          "needs approvals from two models"),
+                 "a dispatch with no model": ({**own, (ids[2], "claude"): (None, "r2")},
+                                              "needs approvals from two models")}
         for case, (reviews, text) in cases.items():
             with self.subTest(case=case):
                 ok, lines = run(reviews)
@@ -399,6 +410,25 @@ class SameFamilyFallbackTest(unittest.TestCase):
                 self.assertFalse(ok)
                 self.assertTrue(any("no accepted claude review dispatch at this head" in line for line in lines), lines)
 
+    def test_a_recorded_fallback_rework_is_retired_by_an_approve_that_rules_on_it(self):
+        # Code review B1 of PR 552 round 6: the history walk is the mode-independent filter `post_review.py` applies,
+        # so the fixing APPROVE that rules on the fallback REWORK's id counts and one that omits it does not.
+        rework = comment(marker("code", "REWORK") + "\n" + self.LINE + "\n<!-- fnl-review-blocking 1 -->\n\n"
+                         "### Blocking findings\n- B1: synthetic finding\n", at="2026-11-02T01:00:00Z")
+        cid = mc.comment_id(rework)
+
+        def data(rulings):
+            approve = marker("code", "APPROVE") + "\n" + self.LINE + "\n"
+            if rulings:
+                approve += "\n### Earlier findings\n" + "".join(rulings) + "\n"
+            return pr(comments=[rework, comment(approve, at="2026-11-02T02:00:00Z"),
+                                comment(marker("security", "APPROVE") + "\n" + self.LINE)],
+                      body="Summary\n<!-- fnl-router depth=NORMAL trigger=none -->\n")
+        ok, lines = self.evaluate(data([f"- {cid}#B1: fixed; High; blocking; checked at the head"]))
+        self.assertTrue(ok, lines)
+        ok, lines = self.evaluate(data([]))
+        self.assertFalse(ok, lines)
+
     def test_docs_and_ui_evidence_follows_the_effective_route(self):
         # Round-2 review of PR 418: a docs or ui review whose role owner cannot take it routes as a code review, so
         # the code review's pools decide whether that family is out; a usable owner keeps its own pool.
@@ -450,6 +480,9 @@ class SameFamilyFallbackTest(unittest.TestCase):
         self.assertEqual(out_from([line], current, {}), set())
         self.assertEqual(out_from([line], current, {"codex": {"default"}}), {"codex"})
         import quota_probe
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        account(self, Path(tmp.name))  # never this machine's own converted settings
         self.installs = {}
         with patch.object(quota_probe.dr, "read_data", return_value=b"## Quota probe\n\n- Quota probe: on\n"), \
                 patch.object(quota_probe, "canonical_config", self.real_config):
@@ -553,6 +586,39 @@ class SameFamilyFallbackTest(unittest.TestCase):
             ok, lines = self.evaluate()  # both installs depleted
             self.assertTrue(ok, lines)
 
+    def test_the_family_set_and_the_quota_proof_read_one_source(self):
+        """Security B2: a family the confirmed file routes reviews to must be shown out too, even when the retained
+        legacy section the file was converted from does not list it; a file that gives no route grants nothing."""
+        if type(self) is not SameFamilyFallbackTest:
+            self.skipTest("outside a lease only")
+        import json
+        import decision_matrix as dm
+        import review_config
+        section = ("## Assignment matrix\n\n- Consent: yes (2026-11-14)\n- Judge: host\n"
+                   "- claude: levels 1-5\n- codex: levels 1-5; roles code-review, security-review\n")
+        text = RECORDED_FALLBACK + section
+        cands = [{"install": "codex", "model": "gpt-6.2-sol", "effort": "medium"},
+                 {"install": "antigravity", "model": "gemini-4-carbon", "effort": "medium"}]
+        data = {"schema": 1, "consent": "2026-12-07",
+                "source": {"legacy_digest": dm.legacy_digest(text), "converted": "2026-12-08"},
+                "installs": {name: {"levels": [1, 5]} for name in ("claude", "codex", "antigravity")},
+                "rows": {"review.code": {"1-5": cands}, "review.security": {"1-5": cands}}}
+        found = dm.source_state(text, json.dumps(data).encode())
+        self.assertEqual(found.state, "matrix")
+        self.out = self.out[:1]  # codex is shown out; antigravity has no reading
+        with patch.object(review_config, "host_text", return_value=text):
+            self.assertTrue(self.evaluate()[0])  # the legacy reader alone: antigravity never reviews
+            with patch.object(dm, "load_source", return_value=found):
+                ok, lines = self.evaluate()
+                self.assertFalse(ok)
+                self.assertIn("BLOCK same-family review: no evidence that antigravity is out", lines)
+        rejected = dm.source_state(RECORDED_FALLBACK, b'{"schema": 1, "x": 1}')
+        with patch.object(review_config, "host_text", return_value=RECORDED_FALLBACK), \
+                patch.object(dm, "load_source", return_value=rejected):
+            ok, lines = self.evaluate()
+            self.assertFalse(ok)
+            self.assertIn("BLOCK same-family review: the decision matrix gives no route", lines)
+
     def test_partial_or_unknown_evidence_refuses(self):
         from datetime import timedelta
         iso = self.iso
@@ -588,6 +654,12 @@ class SameFamilyFallbackTest(unittest.TestCase):
         self.assertLessEqual({"afk.py", "away_lease.py", "afk_stop_hook.py", "afk_permit_hook.py", "merge_check.py",
                               "afk_overlay.py", "project_store.py", "review_carry.py"}, mc.ENFORCERS)
 
+    def test_the_resolver_and_its_defaults_are_enforcers(self):
+        # Every copy of the resolver and of its trusted defaults counts, whatever skill folder holds it.
+        for name in ("scripts/decision_matrix.py", "skills/review-gate/scripts/decision_matrix.py",
+                     "skills/setup/scripts/matrix_defaults.json", "scripts/matrix_defaults.json"):
+            self.assertIn(name.rsplit("/", 1)[-1].casefold(), mc.ENFORCERS)
+
     def test_cli_needs_independent(self):
         import contextlib
         import io
@@ -609,7 +681,7 @@ class RecordedSecurityFallbackTest(unittest.TestCase):
     def outside(self, text=None):
         import away_lease
         import review_config
-        for p in (patch.object(away_lease, "live_lease", return_value=None),
+        for p in (patch.object(away_lease, "covered_lease", return_value=None),
                   patch.object(review_config, "host_text", return_value=self.RECORDED if text is None else text)):
             p.start()
             self.addCleanup(p.stop)
@@ -628,7 +700,7 @@ class RecordedSecurityFallbackTest(unittest.TestCase):
     def test_a_live_lease_takes_the_lease_fallback_whatever_the_trigger(self):
         import away_lease
         import review_config
-        with patch.object(away_lease, "live_lease", return_value={"start": 1}), \
+        with patch.object(away_lease, "covered_lease", return_value={"start": 1}), \
                 patch.object(review_config, "read_roles", return_value={"judge": "host"}):
             for trigger in ("security", "permission", "privacy"):
                 with self.subTest(trigger=trigger):
@@ -648,7 +720,7 @@ class RecordedSecurityFallbackTest(unittest.TestCase):
                      "## Afk\n- Same-family security fallback: yes (2026-11-17)\n",
                      self.RECORDED + "## Reviews\n"):
             with self.subTest(text=text):
-                with patch.object(away_lease, "live_lease", return_value=None), \
+                with patch.object(away_lease, "covered_lease", return_value=None), \
                         patch.object(review_config, "host_text", return_value=text):
                     ok, lines = self.evaluate()
                 self.assertFalse(ok)
@@ -707,7 +779,7 @@ class OpenLeaseFallbackTest(SameFamilyFallbackTest):
         super().setUp()
         import away_lease
         import review_config
-        for patcher in (patch.object(away_lease, "live_lease", return_value={"start": 1}),
+        for patcher in (patch.object(away_lease, "covered_lease", return_value={"start": 1}),
                         patch.object(review_config, "host_text", return_value="synthetic")):
             patcher.start()
             self.addCleanup(patcher.stop)
@@ -753,11 +825,11 @@ class OpenLeaseFallbackTest(SameFamilyFallbackTest):
 
     def test_each_failed_condition_blocks(self):
         import away_lease
-        with patch.object(away_lease, "live_lease", return_value=None):
+        with patch.object(away_lease, "covered_lease", return_value=None):
             ok, lines = self.evaluate()
             self.assertFalse(ok)
             self.assertIn("BLOCK same-family review: no live away lease", lines)
-        with patch.object(away_lease, "live_lease", side_effect=OSError):
+        with patch.object(away_lease, "covered_lease", side_effect=OSError):
             self.assertFalse(self.evaluate()[0])
         self.assertFalse(self.evaluate(family="codex")[0])  # not the author's family
         for second in ("", "report", "Reviewer: claude", self.LINE + "x", "x " + self.LINE,
@@ -834,6 +906,39 @@ class OpenLeaseFallbackTest(SameFamilyFallbackTest):
 
     def test_docs_and_ui_evidence_follows_the_effective_route(self):
         pass
+
+    def test_the_family_set_and_the_quota_proof_read_one_source(self):
+        """Security B2: a family the confirmed file routes reviews to must be shown out too, even when the retained
+        legacy section the file was converted from does not list it; a file that gives no route grants nothing."""
+        if type(self) is not SameFamilyFallbackTest:
+            self.skipTest("outside a lease only")
+        import json
+        import decision_matrix as dm
+        import review_config
+        section = ("## Assignment matrix\n\n- Consent: yes (2026-11-14)\n- Judge: host\n"
+                   "- claude: levels 1-5\n- codex: levels 1-5; roles code-review, security-review\n")
+        text = RECORDED_FALLBACK + section
+        cands = [{"install": "codex", "model": "gpt-6.2-sol", "effort": "medium"},
+                 {"install": "antigravity", "model": "gemini-4-carbon", "effort": "medium"}]
+        data = {"schema": 1, "consent": "2026-12-07",
+                "source": {"legacy_digest": dm.legacy_digest(text), "converted": "2026-12-08"},
+                "installs": {name: {"levels": [1, 5]} for name in ("claude", "codex", "antigravity")},
+                "rows": {"review.code": {"1-5": cands}, "review.security": {"1-5": cands}}}
+        found = dm.source_state(text, json.dumps(data).encode())
+        self.assertEqual(found.state, "matrix")
+        self.out = self.out[:1]  # codex is shown out; antigravity has no reading
+        with patch.object(review_config, "host_text", return_value=text):
+            self.assertTrue(self.evaluate()[0])  # the legacy reader alone: antigravity never reviews
+            with patch.object(dm, "load_source", return_value=found):
+                ok, lines = self.evaluate()
+                self.assertFalse(ok)
+                self.assertIn("BLOCK same-family review: no evidence that antigravity is out", lines)
+        rejected = dm.source_state(RECORDED_FALLBACK, b'{"schema": 1, "x": 1}')
+        with patch.object(review_config, "host_text", return_value=RECORDED_FALLBACK), \
+                patch.object(dm, "load_source", return_value=rejected):
+            ok, lines = self.evaluate()
+            self.assertFalse(ok)
+            self.assertIn("BLOCK same-family review: the decision matrix gives no route", lines)
 
     def test_partial_or_unknown_evidence_refuses(self):
         pass

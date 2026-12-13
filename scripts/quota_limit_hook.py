@@ -16,6 +16,7 @@ def main():
         signal.alarm(2)
         import json
         import quota_probe as qp
+        import settings as machine_settings
 
         raw = sys.stdin.buffer.read(qp.LIMIT + 1)
         if len(raw) > qp.LIMIT:
@@ -23,8 +24,8 @@ def main():
         event = json.loads(raw)
         if not isinstance(event, dict) or event.get("error") != "rate_limit":
             return 0
-        # config() uses only the account-anchored, owner-checked no-follow host.
-        if not qp.config():
+        # Until activation this getter only reads the account-anchored legacy host.
+        if not machine_settings.quota_config():
             return 0
         # Missing or unsafe state stays missing/untouched; no repair from a hook.
         with qp.state_folder() as folder:

@@ -4,21 +4,26 @@ Use this mode only for rung 3 of `afk` "Decide", while an away lease is live. He
 
 ## Picking the advisor
 
-1. An agent the user named for this decision or lease wins.
-2. Otherwise the agent named in the matrix role `advisor` (`## Assignment matrix` in the canonical host config; one agent at most).
+Run `python3 -I <delegate scripts>/decision_matrix.py resolve --row advisor.choose --level <n> --coordinator <your family> --lease-hosts <the lease's recorded Hosts, comma-separated>`, with `<n>` the decision's difficulty, and take the first runnable line: its install, model and effort, as printed. The resolver keeps this mode's own order:
+
+1. An agent the user named for this decision or lease wins: add `--named <install>`.
+2. Otherwise the agent in the matrix role `advisor`.
 3. Otherwise contrast: a model family other than the one you run on, as in "Picking the advisor" of `SKILL.md`.
 
-Every pick must also fit these limits; a pick that does not is skipped, and the next step is tried (advisory, agent judgment; under a valid lease `afk.py check` judges a request by the credential floor and the guards, never by the family or the model):
+It drops, with a `drop` line, every pick that breaks these limits:
 
 - Its family is among the lease's recorded Hosts and is not yours. It runs through that family's own command-line program. Never a subagent of your own host; a Claude model served through another host counts as Claude.
-- Its model is the family's frontier or strong tier in `delegate` `references/models.md`, the one the decision's difficulty needs, at `medium` effort; `high` only when the decision is very complex, and a frontier model with the reason in the dispatch line (owner decision, 30/11/2026). Nothing below strong: on Antigravity that is Hydrogen at `medium` or above, or a Claude model when you are not Claude; `gemini-4-hydrogen-low` is the fast tier. Choosing the model and passing the effort are advisory (agent judgment).
+- Its model is the family's frontier or strong tier, the one the decision's difficulty needs. Nothing below strong. A `reason-required` line needs its reason in the dispatch line (owner decision, 30/11/2026).
+
+Under a valid lease `afk.py check` judges a request by the credential floor and the guards, never by the family or the model; passing the printed model and effort is advisory (agent judgment).
+
 - Its program is still the one setup recorded for the quota probe. After a Claude Code or Codex update moves the program, the probe cannot read that family's quota until the user runs `/setup quota` again (`/setup doctor` shows `target changed`); treat the family as unavailable and say so in your report (script for the probe; the rest is advisory, agent judgment).
 
 With no eligible advisor, start no run: record `advisor unavailable` with no `--by`, and the host chooses, as `afk` `references/decide.md` says. An advisor out of quota, unreachable or failing is `advisor unavailable` with its `--by`; do not try a same-family substitute.
 
 ## Dispatch
 
-One read-only run through this install's `delegate_env.py` wrapper with that family's read-only arguments from the host config, checked first with `afk.py check --argv-json '<the real argv>'`; act only on Tier 1. The check also reads the brief's text as commands, so prose such as "...; security approved" answers `floor` (`security` is macOS's keychain program): reword the sentence. Record it before launch with `--kind advise`, `--level <1-5>` and the routed model, and pass `--family <family> --dispatch-id <id> --hard-cap-minutes <minutes>`. Enforcers: `ledger.py start` and `delegate_env.py`. Pass a brief that starts with a non-option word as one quoted positional argument (Codex) or as the value of `-p` (Claude and Antigravity) (advisory, agent judgment).
+One read-only run through this install's `delegate_env.py` wrapper with that family's read-only arguments from the host config, checked first with `afk.py check --argv-json '<the real argv>'`; act only on Tier 1. The check also reads the brief's text as commands, so prose such as "...; security approved" answers `floor` (`security` is macOS's keychain program): reword the sentence. Record it before launch with `--kind advise --pick-kind advisor.choose`, `--level <1-5>`, the routed model, the printed `--effort` and the same `--lease-hosts` (and `--named`) as the resolve call, so the start is checked against the `advisor.choose` row, and pass `--family <family> --dispatch-id <id> --hard-cap-minutes <minutes>`. Enforcers: `ledger.py start` and `delegate_env.py`. Pass a brief that starts with a non-option word as one quoted positional argument (Codex) or as the value of `-p` (Claude and Antigravity) (advisory, agent judgment).
 
 ## The briefing
 

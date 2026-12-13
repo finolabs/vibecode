@@ -41,7 +41,7 @@ Enforcer: `delegate_env.py` and `ledger.py`.
 
 ### A. A per-session reminder on Claude Code
 
-A new `UserPromptSubmit` hook in its own group of `.claude-plugin/hooks.json`, never in the metrics group: `python3 -I scripts/open_dispatch_nudge.py; exit 0`. It reads the hook input's `session_id` (validated as `ledger.py start` validates `CLAUDE_CODE_SESSION_ID`), hashes it as `start` computes `coord_session`, and reads the ledger through `data_root.read_data` with a 4 MiB bound. It selects this session's records with no `finish` line and either an `ended` line or an age past `budget_min` (60 minutes when absent), and prints one fixed line:
+A new `UserPromptSubmit` hook in its own group of `.claude-plugin/hooks.json`, never in the metrics group: `python3 -I scripts/open_dispatch_nudge.py; exit 0`. It reads the hook input's `session_id` (validated as `ledger.py start` validates `CLAUDE_CODE_SESSION_ID`), hashes it as `start` computes `coord_session`, and reads the last 4 MiB of the ledger from the first whole line. It selects this session's records with no `finish` line and either an `ended` line or an age past `budget_min` (60 minutes when absent), and prints one fixed line:
 
 `Delegated runs this session started have no ledger outcome: <n> (<up to five ids>). Record each with ledger.py finish (delegate "Record"); a run still working stays open.`
 

@@ -61,10 +61,10 @@ def child_environment():
 
 def git(checkout, *args, config=()):
     settings = [word for item in config for word in ("-c", item)]
-    return subprocess.run(["git", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null",
+    return subprocess.run(["git", "--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null",
                            "-c", "core.untrackedCache=false", *settings, "-C", str(checkout), *args],
                           capture_output=True, text=True, encoding="utf-8", timeout=60,
-                          env=child_environment())
+                          env={**child_environment(), "GIT_NO_LAZY_FETCH": "1", "GIT_ALLOW_PROTOCOL": ""})
 
 
 def git_out(checkout, *args, config=()):

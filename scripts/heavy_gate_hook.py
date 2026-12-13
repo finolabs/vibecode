@@ -29,34 +29,12 @@ class Uncertain(Exception):
 
 
 def gate_on():
-    """True only when the canonical host config records the gate on; any error means off."""
+    """True only when the canonical host config records the gate on; the hook allows on error."""
     sys.dont_write_bytecode = True
     from pathlib import Path
     sys.path.insert(0, str(Path(__file__).resolve().parent))
-    import data_root
-    text = data_root.read_data('host.md').decode('utf-8')
-    on, patterns, in_section = False, [], False
-    for line in text.splitlines():
-        if line.startswith('## '):
-            in_section = line.strip() == '## Heavy jobs'
-            continue
-        if not in_section:
-            continue
-        entry = line.strip()
-        entry = entry[2:] if entry.startswith('- ') else entry
-        if entry.startswith('Heavy-job gate:'):
-            on = entry[len('Heavy-job gate:'):].strip() == 'on'
-        elif entry.startswith('Heavy command:'):
-            import shlex
-            try:
-                words = shlex.split(entry[len('Heavy command:'):])
-            except ValueError:
-                words = []
-            if not words:
-                # A pattern the user wrote but the gate cannot read: the list is uncertain, so the gate allows.
-                return False, []
-            patterns.append(words)
-    return on, patterns
+    from settings import heavy_gate
+    return heavy_gate()
 
 
 def segments(command, literal_seq=False):

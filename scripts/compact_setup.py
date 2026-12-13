@@ -22,6 +22,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import compaction_bands
 import data_root as dr
+import settings_writer as writer
 from load_guard_config import LIMIT as HOST_LIMIT, heavy_jobs
 
 try:
@@ -500,7 +501,7 @@ def preview(host, folders, tokens, project=None, clear_models=False, model=None,
     root = dr.consent_root()
     if root is None:
         raise Refusal("invalid data root")
-    targets, identities, displays, raws = [], set(), [], []
+    targets, identities, displays, raws, outputs = [], set(), [], [], []
     for folder_path in folders:
         path = checked_path(Path(folder_path) / ("settings.json" if host == "claude" else "config.toml"), host)
         with dr.relocated_folder(path.parent) as folder:
@@ -516,8 +517,9 @@ def preview(host, folders, tokens, project=None, clear_models=False, model=None,
                 raws.append(("user", raw))
             backup = backup_name(folder, path.name)
             targets.append({"path": str(path), "sha256": content_hash(raw), "mode": mode, "backup": backup})
+            outputs.append(content_hash(result))
             displays.append((path, raw is not None, change, backup, result != raw))
-    value = store_plan(host, tokens, root, targets, "user", clear_models, model, bands)
+    value = store_plan(host, tokens, root, targets, "user", clear_models, model, bands, outputs)
     for path, exists, change, backup, changed in displays:
         print(f"Target: {path}\nExists: {'yes' if exists else 'no'}\n{change}")
         print(f"Backup: {path.parent / backup}" + (" (not needed)" if not exists or not changed else ""))
@@ -527,7 +529,7 @@ def preview(host, folders, tokens, project=None, clear_models=False, model=None,
     print("Digest: " + value)
 
 
-def store_plan(host, tokens, root, targets, scope, clear_models=False, model=None, bands=None):
+def store_plan(host, tokens, root, targets, scope, clear_models, model, bands, outputs):
     plan = {"host": host, "tokens": tokens, "created": time.time(), "root": str(root), "targets": targets,
             "scope": scope, "clear_models": clear_models, "model": model}
     if bands is not None:
@@ -537,10 +539,15 @@ def store_plan(host, tokens, root, targets, scope, clear_models=False, model=Non
                 raw, mode = read_target(folder, "host.md")
         except FileNotFoundError:
             raw, mode = None, 0o600
-        compaction_fields(raw, (compaction_bands.KEY,), [field])
+        update = writer.feature_preview(root, "compaction_stop", lambda area: {**area, "nudge_bands": bands})
+        if update is None:
+            compaction_fields(raw, (compaction_bands.KEY,), [field])
+        else:
+            plan["settings_token"] = update.token
+            plan["output_hashes"] = outputs
         plan["bands"] = bands
         plan["host_sha256"], plan["host_mode"] = content_hash(raw), mode
-        print(f"Target: {root / 'host.md'}\nScope: both hosts, all repositories\n{field}")
+        print(f"Target: {root / ('settings.json' if update else 'host.md')}\nScope: both hosts, all repositories\n{field}")
     value = digest(plan)
     with dr.data_folder("state/compact", create=True, private=True) as state:
         # An existing unsafe preview is never silently replaced.
@@ -564,7 +571,7 @@ def preview_project(project, tokens, clear_models=False, model=None, bands=None)
         target_notice("claude", raw, clear_models, model)
         backup = backup_name(folder, path.name) if folder is not None else path.name + ".bak-" + datetime.now().strftime("%Y%m%d")
     targets = [{"path": str(path), "sha256": content_hash(raw), "mode": mode, "backup": backup}]
-    value = store_plan("claude", tokens, root, targets, "project", clear_models, model, bands)
+    value = store_plan("claude", tokens, root, targets, "project", clear_models, model, bands, [content_hash(result)])
     print(f"Target: {path}\nScope: this repository on this machine (untracked local settings)")
     print(f"Exists: {'yes' if raw is not None else 'no'}" + ("" if folder is not None else " (.claude folder will be created)"))
     print(change)
@@ -606,7 +613,8 @@ def apply(value, yes):
             raise Refusal("digest mismatch; preview again")
         plan = saved["plan"]
         keys = {"host", "tokens", "created", "root", "targets", "scope", "clear_models", "model"}
-        if not isinstance(plan, dict) or set(plan) not in (keys, keys | {"bands", "host_sha256", "host_mode"}):
+        if not isinstance(plan, dict) or set(plan) - {"output_hashes"} not in (keys, keys | {"bands", "host_sha256", "host_mode"},
+                                                         keys | {"bands", "host_sha256", "host_mode", "settings_token"}):
             raise Refusal("invalid plan")
         validate_choice(plan["host"], plan["tokens"], plan["clear_models"], plan["model"])
         scope = plan["scope"]
@@ -623,12 +631,19 @@ def apply(value, yes):
             host_raw, host_mode = read_target(host_folder, "host.md")
             if content_hash(host_raw) != plan["host_sha256"] or host_mode != plan["host_mode"]:
                 raise Refusal("host config changed; preview again")
-            host_result = compaction_fields(host_raw, (compaction_bands.KEY,), [field])
+            update = writer.feature_apply(host_folder, Path(plan["root"]), "compaction_stop",
+                                          lambda area: {**area, "nudge_bands": plan["bands"]},
+                                          plan.get("settings_token"))
+            host_result = None if update else compaction_fields(host_raw, (compaction_bands.KEY,), [field])
         targets = plan["targets"]
         if not isinstance(targets, list) or not 1 <= len(targets) <= (4 if plan["host"] == "claude" and scope == "user" else 1):
             raise Refusal("invalid targets")
+        outputs = plan.get("output_hashes")
+        converted = plan.get("settings_token") is not None
+        if converted and (not isinstance(outputs, list) or len(outputs) != len(targets)):
+            raise writer.SettingsWriteError("stale")
         ready, identities = [], set()
-        for target in targets:
+        for index, target in enumerate(targets):
             if not isinstance(target, dict) or set(target) != {"path", "sha256", "mode", "backup"}:
                 raise Refusal("invalid target")
             path = checked_path(target["path"], plan["host"], scope)
@@ -638,23 +653,27 @@ def apply(value, yes):
                 if folder is None:
                     if target["sha256"] is not None:
                         raise Refusal("target changed; preview again")
-                    if plan["tokens"] is None:
+                    if not converted and plan["tokens"] is None:
                         print("No difference.")
                         continue
-                    folder = stack.enter_context(project_folder(path.parent.parent, create=True))
             else:
                 folder = stack.enter_context(dr.relocated_folder(path.parent))
-            info = os.fstat(folder)
-            identity = (info.st_dev, info.st_ino)
-            if identity in identities:
-                raise Refusal("duplicate config folder")
-            identities.add(identity)
-            raw, mode = read_target(folder, path.name)
+            if folder is None:
+                raw, mode = None, 0o600
+            else:
+                info = os.fstat(folder)
+                identity = (info.st_dev, info.st_ino)
+                if identity in identities:
+                    raise Refusal("duplicate config folder")
+                identities.add(identity)
+                raw, mode = read_target(folder, path.name)
             if content_hash(raw) != target["sha256"] or mode != target["mode"]:
                 raise Refusal("target changed; preview again")
             if not re.fullmatch(re.escape(path.name) + r"\.bak-\d{8}(?:-[1-9][0-9]*)?", target["backup"]):
                 raise Refusal("invalid backup name")
             result, _ = transform(plan["host"], raw, plan["tokens"], plan["clear_models"], plan["model"])
+            if converted and content_hash(result) != outputs[index]:
+                raise writer.SettingsWriteError("stale")
             if result != raw and raw is not None:
                 try:
                     os.stat(target["backup"], dir_fd=folder, follow_symlinks=False)
@@ -668,6 +687,8 @@ def apply(value, yes):
             if result == raw:
                 print("No difference.")
                 continue
+            if folder is None:
+                folder = stack.enter_context(project_folder(path.parent.parent, create=True))
             current, current_mode = read_target(folder, path.name)
             if current != raw or current_mode != mode:
                 raise Refusal("target changed; preview again")
@@ -680,7 +701,9 @@ def apply(value, yes):
                     os.fsync(stream.fileno())
             write_target(folder, path.name, result, mode)
             print(f"Updated: {path}")
-        if "bands" in plan and host_result != host_raw:
+        if "bands" in plan and update:
+            writer.publish(host_folder, update)
+        elif "bands" in plan and host_result != host_raw:
             write_target(host_folder, "host.md", host_result, host_mode)
             print("Updated: " + str(Path(plan["root"]) / "host.md"))
         os.unlink("preview.json", dir_fd=state)
@@ -721,8 +744,8 @@ def main():
         return 0
     except Refusal as error:
         print("Compaction setup refused: " + str(error), file=sys.stderr)
-    except (OSError, ValueError, TypeError, KeyError, UnicodeError, OverflowError, RecursionError):
-        print("Compaction setup refused: unsafe, unreadable or invalid file or plan", file=sys.stderr)
+    except (OSError, ValueError, TypeError, KeyError, UnicodeError, OverflowError, RecursionError) as error:
+        print(writer.diagnostic(error) or "Compaction setup refused: unsafe, unreadable or invalid file or plan", file=sys.stderr)
     return 1
 
 

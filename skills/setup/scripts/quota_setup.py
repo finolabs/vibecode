@@ -39,6 +39,17 @@ def excluded(path):
         raise ValueError("repository path")
 
 
+def package_opt(path):
+    """The package manager's stable spelling for a file inside a versioned Cellar folder."""
+    path = Path(path)
+    if not path.is_absolute():
+        return None
+    for index, part in enumerate(path.parts[:-3]):
+        if part == "Cellar" and re.fullmatch(qp.VERSION_FOLDER.pattern + r"(?:_[0-9]+)?", path.parts[index + 2]):
+            return Path(*path.parts[:index], "opt", path.parts[index + 1], *path.parts[index + 3:])
+    return None
+
+
 def resolve_executable(agent):
     if agent not in qp.SOURCES:
         raise ValueError("agent")
@@ -72,6 +83,16 @@ def resolve_executable(agent):
         qp.checked_path(interpreter)
     entry = {"executable": str(Path(found).absolute()), "resolved": str(path), "interpreter": interpreter}
     qp.checked_executable(agent, entry)
+    stable = package_opt(entry["executable"])
+    if stable is not None:
+        try:
+            excluded(stable)
+            if stable.resolve(strict=True) == path:
+                candidate = dict(entry, executable=str(stable))
+                qp.checked_executable(agent, candidate)
+                return candidate
+        except (OSError, RuntimeError, ValueError):
+            pass
     return entry
 
 
@@ -198,6 +219,12 @@ def codex_homes(homes, default):
     return result
 
 
+def settings_value(plan):
+    raw = render(plan, confirmed=True).encode()
+    data, _ = qp.machine_settings.build_conversion(raw, qp.now().date())
+    return json.loads(data)["quota_probe"]
+
+
 def preview(agents, configs=None, off=False, floors=None, homes=None):
     root = dr.consent_root()
     if root is None:
@@ -217,8 +244,11 @@ def preview(agents, configs=None, off=False, floors=None, homes=None):
         raise ValueError("Codex not selected")
     if codex:
         codex = listed(codex, str(dr.account_home() / ".codex"), "Codex")
-    text = read_host()
-    old = qp.section(text).splitlines()
+    snap = qp.machine_settings.load(canonical_only=True)
+    if snap.error is not None and not isinstance(snap.error, FileNotFoundError):
+        raise snap.error
+    text = snap.host()
+    old = qp.section(text).splitlines() if not snap.converted else []
     for agent in agents:
         if any(line.startswith(f"- Executable {agent}: ") for line in old):
             if not any(line.startswith(f"- Resolved {agent}: ") for line in old):
@@ -230,7 +260,12 @@ def preview(agents, configs=None, off=False, floors=None, homes=None):
             "agents": {a: resolve_executable(a) for a in agents} if not off else {}, "configs": folders,
             "homes": codex, "floors": {} if off else dict(floors or {})}
     validate_plan(plan)
-    replace_section(text, render(plan))
+    if snap.converted:
+        import settings_writer
+        update = settings_writer.transact("set", area="quota_probe", value=settings_value(plan), root=root)
+        plan["settings_token"] = update.token
+    else:
+        replace_section(text, render(plan))
     value = digest(plan)
     with qp.state_folder(create=True) as folder:
         qp.write_json(folder, "preview.json", {"plan": plan, "digest": value})
@@ -238,7 +273,7 @@ def preview(agents, configs=None, off=False, floors=None, homes=None):
 
 
 def validate_plan(plan):
-    if not isinstance(plan, dict) or set(plan) != {"choice", "date", "created", "root", "host_digest", "agents", "configs", "homes", "floors"}:
+    if not isinstance(plan, dict) or set(plan) - {"settings_token"} != {"choice", "date", "created", "root", "host_digest", "agents", "configs", "homes", "floors"}:
         raise ValueError("plan")
     if plan["choice"] not in {"on", "off"} or plan["root"] != str(dr.consent_root()):
         raise ValueError("choice or root changed")
@@ -310,22 +345,32 @@ def apply(plan, supplied_digest, yes=False):
             raise ValueError("digest mismatch; preview again")
         plan = saved["plan"]
         validate_plan(plan)
-        with dr.root_folder(create=True) as folder:
-            fcntl.flock(folder, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            try:
-                text = dr.read_file(folder, "host.md", 262144).decode()
-            except FileNotFoundError:
-                text = ""
-            if hashlib.sha256(text.encode()).hexdigest() != plan["host_digest"]:
-                raise ValueError("host changed; preview again")
-            result = replace_section(text, render(plan, confirmed=True)).encode()
-            if len(result) > 262144:
-                raise ValueError("host too large")
-            # Drop the readings of removed or rebound labels before the new section is visible, under the state lock
-            # that every cache writer takes: a reader sees the old section, or the new one with no stale reading. A
-            # failed invalidation raises here and leaves the host config unchanged.
-            invalidate(state, qp.section(text), plan)
-            dr.atomic_write(folder, "host.md", result)
+        import settings_writer
+        with settings_writer.locked_root(Path(plan["root"])) as folder:
+            if "settings_token" in plan:
+                update = settings_writer.prepare(folder, Path(plan["root"]), "set", area="quota_probe",
+                                                value=settings_value(plan))
+                settings_writer.authorize(update, plan["settings_token"], ["quota_probe.enabled"])
+                if update.old_bindings != update.new_bindings:
+                    settings_writer.invalidate(state, update.old_bindings, update.new_bindings)
+                settings_writer.publish(folder, update)
+            else:
+                if qp.machine_settings.load(canonical_only=True).source is not None:
+                    raise ValueError("preview stale")
+                try:
+                    text = dr.read_file(folder, "host.md", 262144).decode()
+                except FileNotFoundError:
+                    text = ""
+                if hashlib.sha256(text.encode()).hexdigest() != plan["host_digest"]:
+                    raise ValueError("host changed; preview again")
+                result = replace_section(text, render(plan, confirmed=True)).encode()
+                if len(result) > 262144:
+                    raise ValueError("host too large")
+                # Drop the readings of removed or rebound labels before the new section is visible, under the state lock
+                # that every cache writer takes: a reader sees the old section, or the new one with no stale reading. A
+                # failed invalidation raises here and leaves the host config unchanged.
+                invalidate(state, qp.section(text), plan)
+                dr.atomic_write(folder, "host.md", result)
         os.unlink("preview.json", dir_fd=state)
 
 
@@ -409,7 +454,8 @@ def main():
             apply(json.loads(args.plan or "null"), args.digest, args.yes)
             print("Quota probe section saved; no usage command was run.")
     except (OSError, ValueError, TypeError, KeyError) as error:
-        print("Quota setup refused: " + str(error), file=sys.stderr)
+        from settings_writer import diagnostic
+        print("Quota setup refused: " + (diagnostic(error) or str(error)), file=sys.stderr)
         return 1
     return 0
 

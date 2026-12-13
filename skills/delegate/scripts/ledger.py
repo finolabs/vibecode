@@ -17,6 +17,8 @@ import math
 import os
 import re
 import secrets
+import shutil
+import stat
 import statistics
 import subprocess
 import sys
@@ -56,8 +58,8 @@ ENDED = {"id", "ts", "exit"}
 # It is no dispatch: load() skips it, and review_route.author_families reads it.
 BIND = {"ts", "head", "agent"}
 # The routing kinds `--pick-kind` names (route_pick.py `--kind`), and the defaults per ledger kind.
-PICK_KINDS = ["implement", "code-review", "security-review", "docs-review", "ui-review", "advisor", "navigator", "plan",
-              "mechanical", "base-merge"]
+PICK_KINDS = ["implement", "code-review", "security-review", "docs-review", "ui-review", "advisor", "plan",
+              "mechanical", "base-merge", "advisor.choose"]
 PICK_DEFAULT = {"implement": "implement", "advise": "advisor", "committee": "advisor", "review": "code-review"}
 FAMILIES = ["claude", "codex", "antigravity", "zcode"]
 # A posted review comment, checked by pattern only and never fetched.
@@ -72,6 +74,20 @@ AWAY_EVENTS = {
 # The effort a dispatch ran at: the third word of the route_pick.py pick line (docs/specs/dashboard-metrics.md).
 EFFORTS = ("low", "medium", "high", "xhigh", "max", "planner", "app", "none")
 EFFORT_RANK = {"low": 1, "medium": 2, "high": 3, "xhigh": 4, "max": 5}
+# docs/specs/decision-matrix.md part E1: the implementation shapes, and the row key each other pick kind maps to.
+SHAPES = ("mechanical", "feature", "fix", "migrate", "design")
+PICK_ROWS = {"code-review": "review.code", "security-review": "review.security", "docs-review": "review.docs",
+             "ui-review": "review.ui", "advisor": "advisor", "plan": "plan",
+             "mechanical": "mechanical", "advisor.choose": "advisor.choose"}
+# A resolver step id as `resolve` prints it (`step=<phase>.c<i>.m<j>.e<k>`, part D5), and the committee seats.
+STEP = re.compile(r"(?:plan|run|check)\.c[0-9]{1,3}\.m[0-9]{1,3}\.e[0-9]{1,3}")
+SEATS = ("coordinator", "other", "third")
+# Part E9: the bounded id type of every evidence surface, and the wider gateway id that travels only as an argument.
+EVIDENCE_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,79}")
+GATEWAY_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,95}")
+# The install a ledger agent word spends when no --install is named.
+AGENT_INSTALL = {"claude": "claude", "claude-session": "claude", "subagent": "claude", "codex": "codex",
+                 "antigravity": "antigravity", "zcode": "zcode"}
 
 
 def ledger_path():
@@ -191,47 +207,196 @@ def install_name(value):
 
 
 def model_id(value):
-    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,79}", value):
+    if not EVIDENCE_ID.fullmatch(value):
         raise argparse.ArgumentTypeError("invalid model id")
     return value
 
 
-def review_pick(args, family, runner):
-    """Resolve the requested review first, then rank the install for its effective kind."""
-    import quota_probe
+def step_id(value):
+    if not STEP.fullmatch(value):
+        raise argparse.ArgumentTypeError("invalid step id")
+    return value
+
+
+def wide_model_id(value):
+    """A model id as the coordinator passes it: a gateway id may be wider (part E9); it is never stored as given."""
+    if not GATEWAY_ID.fullmatch(value):
+        raise argparse.ArgumentTypeError("invalid model id")
+    return value
+
+
+def opaque_model(install, model):
+    """Part E9: the stable key that stands for a gateway id on every evidence surface; it ranks as unknown."""
+    return f"gw-{install}-{hashlib.sha256(model.encode()).hexdigest()[:12]}"
+
+
+def row_key(pick_kind, ledger_kind, shape):
+    """The decision-matrix row a dispatch ran for, or None for a pick kind without one (base-merge)."""
+    if pick_kind == "implement":
+        return f"implement.{shape or 'feature'}"
+    if ledger_kind == "committee" and pick_kind == "advisor":
+        return "committee"
+    return PICK_ROWS.get(pick_kind)
+
+
+def resolver_fields(args, pick_kind, runner, text, source, repo=None, selected=None):
+    """(fields, stored model) from the resolver (docs/specs/decision-matrix.md part G2): the row key, the shape, the
+    rank of (install, model, effort) in the row's configured list (`decision_matrix.py rank`), the quota family and
+    the family of the requested model (part E8); a gateway install's id is stored as its opaque key (part E9). The
+    requested model is never evidence of what ran: `finish` fixes that. `text` and `source` are the snapshot the
+    routing answer came from, so the rank is taken on the same rows (and the same project override)."""
+    import decision_matrix as dm
+    gateway = source.state == "matrix" and dm.gateway(source.data, runner)
+    model = args.model
+    if not gateway and not EVIDENCE_ID.fullmatch(model):
+        sys.exit("ledger: refused: invalid model id")
+    quota = dm.family_of(runner)
+    fields = {"quota": quota, "family": dm.model_family(quota, model, gateway)}
+    if gateway:
+        fields["gateway"] = True
+    if args.shape is not None and pick_kind != "implement":
+        sys.exit("ledger: refused: --shape applies to implementation picks only")
+    if pick_kind == "implement":
+        fields["shape"] = args.shape or "feature"
+    row = row_key(pick_kind, args.kind, args.shape)
+    if row is not None:
+        ctx = dm.Context(text, source.data, source.state, args.coordinator)
+        if repo is not None and source.state == "matrix":
+            ctx.override, _ = dm.read_override(repo, source.data, text)
+        # A review borrowed from the nearest approved level ranks at the level it selected.
+        position, _ = dm.rank_of(ctx, source, row, selected or args.level, runner, model, args.effort or "")
+        fields.update(row=row, row_rank=position)
+    return fields, opaque_model(runner, model) if gateway else model
+
+
+def comment_number(value):
+    if not re.fullmatch(r"[1-9][0-9]{0,19}", value):
+        raise argparse.ArgumentTypeError("a positive number")
+    return int(value)
+
+
+def repository_name(value):
+    if not re.fullmatch(r"[\w.-]+/[\w.-]+", value):
+        raise argparse.ArgumentTypeError("owner/name")
+    return value
+
+
+def review_kind_arg(value):
+    """`--review-kind`: one kind, `both` or a comma list (`review_pr.review_kinds`), kept as given."""
+    import review_pr
+    try:
+        review_pr.review_kinds(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError("one of code, security, docs or ui, both, or a comma list of code, "
+                                         "security and docs") from None
+    return value
+
+
+def review_pick(args, family, runner, text, source, repo=None):
+    """Resolve the requested review first, then rank the install for its effective kind, every step on the one
+    resolver source the standalone router reads (`text`, `source`)."""
+    from functools import cache
+    import decision_matrix as dm
     import review_route
     import route_pick
-    requested = args.review_kind or "code"
-    kinds = ("code", "security") if requested == "both" else (requested,)
-    text = route_pick.host_text()
-    lines = route_pick.quota_lines()
-    configured = quota_probe.configured_labels()
+    import review_pr
+    requested = args.review_kind
+    kinds = review_pr.review_kinds(requested)
+    lines, configured = route_pick.routing_evidence(text)
     authors = args.author
     # --author-model ranks the author family whose model id it is; another author family's rank stays unknown.
     ranks = {author: (rank, True) for author in authors
              if (rank := review_route.model_rank(author, args.author_model))}
-    rows = review_route.route(authors, text, lines, kinds=kinds, level=args.level, ranks=ranks,
-                              dispatcher=args.coordinator, configured=configured)
-    row = rows[-1]
-    if requested == "both" and not all(r[2].endswith("-one-run-two-comments") for r in rows):
-        sys.exit("ledger: refused: code and security need separate review dispatches")
-    if row[0] != family:
-        sys.exit(f"ledger: refused: review_route.py assigned this review to {row[0]}")
-    if len(row) > 3 and (runner, args.model) != row[3:5]:
-        sys.exit("ledger: refused: install or model differs from the assigned higher-model review")
-    effective = kinds[-1]
-    if len(row) == 3:
-        effective = review_route.effective_kind(text, lines, effective, set(authors), args.level,
-                                                configured=configured)
-    kind = effective + "-review"
+    open_runs = cache(dm.ledger_counts)  # One pool-load snapshot for the route and the pick.
+    if args.exception is not None:
+        # An owner exception replaces the route for its kind, head and family only (docs/specs/review-scope.md D1).
+        exception_check(args, family, requested)
+        excluded = [author for author in authors if author != family]
+        if len(authors) == 1:
+            excluded = excluded[0] if excluded else None
+        return route_pick.pick(text, None, args.level, author=excluded, quota_lines=lines, dispatcher=args.coordinator,
+                               kind=requested + "-review", retry=args.retry, author_model=args.author_model,
+                               configured=configured, source=source, open_runs=open_runs, repo=repo), None
+    if source.state == "matrix" and args.retry:
+        sys.exit("ledger: refused: " + route_pick.RETRY_FROM)
+    # The router's one answer for this dispatcher: the family, the kind whose route it took and the level it selected
+    # (code review B1 of PR 529; review-merge-throughput.md B); nothing below derives them again, and the pick below
+    # resolves that kind at that level for the same dispatcher.
+    answer = {}
+    rows = review_route.resolve_reviews(authors, text, lines, kinds=kinds, level=args.level, ranks=ranks,
+                                        dispatcher=args.coordinator, configured=configured, source=source,
+                                        open_runs=open_runs, answer=answer, retry=args.retry)
+    # One dispatch carries several kinds only where the route shares it (docs/specs/review-scope.md I6); it runs and is
+    # recorded against the lead kind's route.
+    lead = review_route.lead_kind(kinds)
+    assignment = rows[kinds.index(lead)]
+    if len(kinds) > 1 and not all(row.group == kinds for row in rows):
+        sys.exit("ledger: refused: " + " and ".join(kinds) + " need separate review dispatches")
+    if assignment.family != family:
+        sys.exit(f"ledger: refused: review_route.py assigned this review to {assignment.family}")
+    kind = answer["effective"][lead] + "-review"
     if args.pick_kind and args.pick_kind != kind:
         sys.exit(f"ledger: refused: the routed pick kind is {kind}")
-    # The review router alone can authorize an author's own family.
-    excluded = [author for author in authors if author != family]
+    if (args.selected_level or args.level) != assignment.selected:
+        sys.exit("ledger: refused: use the current --selected-level from review_route.py")
+    if assignment.run:
+        if (runner, args.model) != (assignment.run.agent, assignment.run.model):
+            which = "higher-model " if assignment.reason == "assigned-higher-model" else ""
+            sys.exit(f"ledger: refused: install or model differs from the assigned {which}review")
+        if args.effort is not None and args.effort != assignment.run.effort:
+            sys.exit(f"ledger: refused: effort not listed for {runner}")
+        args.effort = assignment.run.effort
+    # Only the review router can authorize an author's own family. An independent cell keeps every author excluded;
+    # the resolver has already checked the exact selected entry.
+    excluded = list(authors) if assignment.cell else [author for author in authors if author != family]
     if len(authors) == 1:
         excluded = excluded[0] if excluded else None
-    return route_pick.pick(text, None, args.level, author=excluded, quota_lines=lines, dispatcher=args.coordinator,
-                           kind=kind, retry=args.retry, author_model=args.author_model, configured=configured)
+    result = route_pick.pick(text, None, assignment.selected, author=excluded, quota_lines=lines,
+                             dispatcher=args.coordinator, kind=kind, retry=args.retry, author_model=args.author_model,
+                             configured=configured, source=source, open_runs=open_runs, repo=repo,
+                             retry_from=args.retry_from, independent=assignment.borrowed)
+    if assignment.cell:
+        result = route_pick.review_result(assignment, result)
+    return result, assignment
+
+def answer_entry(args, result, runner):
+    """(the entry of the resolver's one answer this start dispatches, None) or (None, refusal), in a confirmed matrix
+    (code review B2 and B8 of PR 529): the tuple must equal one entry of `result.entries` (`decision_matrix.answer`:
+    the first answer, or with `--retry-from` its next step), with the effort it printed, and the `--step` and `--seat`
+    given. A tuple that several entries of different steps or seats hold (a level-5 plan and run on one tuple, two
+    committee seats) needs `--step` or `--seat` to say which."""
+    same = [e for e in result.entries if (e.install, e.model) == (runner, args.model)]
+    if args.effort is None:
+        return None, "a confirmed matrix needs the printed --effort"
+    found = [e for e in same if e.effort == args.effort]
+    if not found:
+        return None, f"effort not listed for {runner}"
+    found = [e for e in found if (args.step is None or e.step == args.step)
+             and (args.seat is None or e.seat == args.seat)]
+    if not found:
+        return None, "step or seat not in the routing answer"
+    if len({(e.step, e.seat) for e in found}) > 1:
+        return None, "the tuple is several entries of the routing answer; give --step or --seat"
+    return found[0], None
+
+
+def exception_check(args, family, requested):
+    """Refuse unless comment `args.exception` is a counted owner exception on the pull request (written by the login the
+    user's own host CLI reports) for this review kind, the pull request's current head and this family,
+    an author family included (Q7, owner decision 10/12/2026; docs/specs/review-scope.md D1 rules 2 and 3)."""
+    import review_pr
+    try:
+        pr = review_pr.read_pull_request(str(args.pr), args.repo, "comments,headRefOid", review_pr.gh)
+        review_pr.check_review_pages(pr.get("comments"))
+        granted = review_pr.counted_exceptions(pr.get("comments")).get(args.exception)
+        head = pr.get("headRefOid")
+    except (review_pr.Unknown, ValueError, TypeError, AttributeError):
+        sys.exit("ledger: refused: the pull request or the host CLI's login could not be read")
+    if granted is None:
+        sys.exit(f"ledger: refused: comment {args.exception} is no owner exception by the host CLI's login")
+    kind, at, named = granted
+    if kind != requested or at != head or named != family:
+        sys.exit(f"ledger: refused: exception {args.exception} names kind {kind}, head {at[:12]} and family {named}")
 
 
 def pick_fields(args):
@@ -248,11 +413,25 @@ def pick_fields(args):
             sys.exit("ledger: refused: base-merge requires --author")
         if len(args.author) != 1:
             sys.exit("ledger: refused: base-merge requires a single author family")
+    if args.exception is not None and (args.kind != "review" or args.review_kind is None or "," in args.review_kind
+                                       or args.review_kind == "both"
+                                       or args.pr is None or args.repo is None):
+        sys.exit("ledger: refused: --exception needs --kind review, one --review-kind, --pr and --repo")
+    if (args.pr is not None or args.repo is not None) and args.exception is None:
+        sys.exit("ledger: refused: --pr and --repo go with --exception")
     if args.kind == "review":
         if not args.author:
             sys.exit("ledger: refused: a review requires --author")
         if args.work_type:
             sys.exit("ledger: refused: --work-type does not apply to reviews")
+        if not args.review_kind:
+            sys.exit("ledger: refused: a review requires --review-kind (code, security, docs, ui, both or a list)")
+        # The kinds this dispatch was routed for: post_review.py and merge_check.py count its markers for these only
+        # (docs/specs/review-scope.md I6).
+        import review_pr
+        fields["review_kinds"] = list(review_pr.review_kinds(args.review_kind))
+    elif args.selected_level is not None:
+        sys.exit("ledger: refused: --selected-level requires --kind review")
     elif args.review_kind:
         sys.exit("ledger: refused: --review-kind requires --kind review")
     family = "claude" if args.agent in ("claude-session", "subagent") else args.agent
@@ -260,26 +439,54 @@ def pick_fields(args):
     author = args.author[0] if args.author else None
     query = {"kind": kind, "work_type": args.work_type, "level": args.level, "author": author,
              **({"authors": args.author} if len(args.author) > 1 else {}),
-             "coordinator": args.coordinator, "retry": bool(args.retry),
+             "coordinator": args.coordinator, "retry": bool(args.retry or args.retry_from),
              **({"author_model": args.author_model} if args.author_model else {})}
-    first = None
+    # The resolver row this start is checked against: a committee seat is the `committee` row's, and advice in choose
+    # mode the `advisor.choose` row's (code review B8 of PR 529); the legacy reader answers both as `advisor`.
+    routed = "committee" if args.kind == "committee" and kind == "advisor" else kind
+    if args.seat is not None and routed != "committee":
+        sys.exit("ledger: refused: --seat applies to committee starts only")
+    first = selected = None
     try:
+        import decision_matrix as dm
         import route_pick
+        # One resolver snapshot for the routing answer, the review route and the recorded rank (part G2).
+        text = route_pick.host_text()
+        source = dm.load_source(text)
+        repo = route_pick.repository(args.checkout)
         if args.kind == "review":
-            result = review_pick(args, family, runner)
-            query.update(kind=result.kind, review_kind=args.review_kind or "code")
+            result, assignment = review_pick(args, family, runner, text, source, repo)
+            query.update(kind=result.kind, review_kind=args.review_kind)
+            if assignment is not None:
+                selected = assignment.selected
+                query.update(requested_level=args.level, selected_level=selected, nearest_level=assignment.borrowed,
+                             route_reason=assignment.reason)
+                if assignment.run:
+                    query["selected_effort"] = assignment.run.effort
         else:
             authors = author if len(args.author) == 1 else args.author or None
-            result = route_pick.answer(args.work_type, args.level, author=authors, dispatcher=args.coordinator,
-                                       kind=kind, retry=bool(args.retry), author_model=args.author_model)
+            lines, configured = route_pick.routing_evidence(text)
+            result = route_pick.pick(text, args.work_type, args.level, author=authors,
+                                     quota_lines=lines, configured=configured, dispatcher=args.coordinator, kind=routed,
+                                     retry=bool(args.retry), author_model=args.author_model,
+                                     shape=args.shape if kind == "implement" else None, source=source,
+                                     open_runs=dm.ledger_counts, repo=repo, retry_from=args.retry_from,
+                                     lease_hosts=None if args.lease_hosts is None else
+                                     {h for h in args.lease_hosts.split(",") if h}, named=args.named, third=args.third)
         if result.state == "invalid":
             sys.exit("ledger: refused: invalid assignment matrix; repair it through setup")
+        # Part E7: with neither file nor section, the start keeps today's behavior (decision B11): the defaults
+        # answer the router, and nothing is enforced here. Base merges keep the legacy reader in every state.
+        unenforced = source.state == "none" and kind != "base-merge"
+        if result.state == "noroute" and not unenforced:
+            sys.exit(f"ledger: refused: no route; {result.note}")
         if kind == "base-merge" and result.state == "absent":
             sys.exit("ledger: refused: base-merge requires an assignment matrix")
         first = route_pick.lines(result)[0]
         if result.survivors:
             first = " ".join(first.split()[:2])
-        ranked = route_pick.rank(result, runner, args.model)
+        # Under an owner exception the named family reviews whatever its quota reading says.
+        ranked = None if unenforced or args.exception is not None else route_pick.rank(result, runner, args.model)
         fields["pick_result"] = [agent for agent, _ in result.survivors][:route_pick.MAX_LINES]
         same_family = route_pick.family(runner) == family
     except Exception:
@@ -289,13 +496,32 @@ def pick_fields(args):
     if not same_family:
         sys.exit(f"ledger: refused: install belongs to a different agent family; route: {first}")
     fields["pick_query"] = query
+    try:
+        found, stored = resolver_fields(args, query["kind"], runner, text, source, repo, selected=selected)
+    except Exception:
+        sys.exit(f"ledger: refused: decision matrix query failed; route: {first}")
+    fields.update(found)
+    if args.exception is not None:
+        fields["exception"] = args.exception
     if ranked is None:
+        args.model = stored
         return fields, None
     rank, reason = ranked
     if rank == 0:
         sys.exit(f"ledger: refused: {reason}; route: {first}")
+    # The effort is checked against the routed tuple where the resolver states it: base merges, and a confirmed
+    # matrix's line (its effort is part of the cell); the legacy reader keeps today's answers (decision B11). In a
+    # confirmed matrix the whole tuple must be one entry of the resolver's answer, whose phase, step and seat the
+    # start records (code review B2 and B8 of PR 529).
     if kind == "base-merge" and args.effort is not None and args.effort != result.emitted[runner][1]:
         sys.exit(f"ledger: refused: effort not listed for {runner}; route: {first}")
+    if source.state == "matrix" and kind != "base-merge":
+        entry, refusal = answer_entry(args, result, runner)
+        if refusal:
+            sys.exit(f"ledger: refused: {refusal}; route: {first}")
+        fields.update({"phase": entry.phase, "step": entry.step, **({"seat": entry.seat} if entry.seat else {})})
+    # The routing answer uses the raw gateway id. Store the opaque key only after matching the tuple.
+    args.model = stored
     fields["pick_rank"] = rank
     return fields, f"off the preferred order: rank {rank}" if rank > 1 else None
 
@@ -389,6 +615,12 @@ def cmd_start(args):
     print("label: " + run_label(args.agent, args.model, args.project, args.task), file=sys.stderr)
     for warning in warnings:
         print(warning, file=sys.stderr)
+    coordinator = args.coordinator or "claude"
+    if low_coordinator_quota(coordinator):
+        from shlex import quote
+        script = quote(str(Path(__file__).resolve().with_name("handover_state.py")))
+        print(f"Coordinator quota is low. Save the handover now: python3 -I {script} "
+              f"write --repo . --session '<session-id>' --host {coordinator} < '<handover-file>'", file=sys.stderr)
     spawn_cleanup(args.checkout)
 
 
@@ -429,7 +661,7 @@ def rework_limit():
     """Effective Rework limit under Reviews in the canonical host config."""
     try:
         import review_limits
-        return review_limits.rework_limit(review_limits.host_text())
+        return review_limits.rework_limit()
     except Exception:
         return 2
 
@@ -489,6 +721,27 @@ def cmd_finish(args):
     spawn_cleanup(args.checkout)
 
 
+def verified_head(dispatch, checkout, start, head=None):
+    """The head a matching verification receipt proves, else ValueError (review-merge-throughput part C3).
+
+    Seam with release-0.4.0 Pillar F2: the receipt is the one the delegate's single run writes through `record.py`
+    (`checks.py run --dispatch` over the approved list, or `verify_claim.py` over the brief's tests), read with
+    `record.read_verification`. Only evidence for this dispatch, this clean checkout and its current committed head,
+    with passing tests and mechanical checks, counts; missing, stale, mismatched, dirty or failing evidence refuses."""
+    from record import checkout_identity, current_head, git, read_verification
+    receipt = read_verification(dispatch)
+    identity = checkout_identity(checkout)
+    # The tracked tree must still be what passed: an edit after the run changes nothing in HEAD.
+    if git(checkout, "status", "--porcelain", "--untracked-files=no"):
+        raise ValueError("checkout changed since the receipt")
+    if (start.get("checkout_id") != identity or receipt["checkout_id"] != identity
+            or receipt["head"] != current_head(checkout)
+            or (head is not None and receipt["head"] != head)
+            or receipt["mechanical"] != "passed" or receipt["tests"] != "passed"):
+        raise ValueError("verification mismatch")
+    return receipt["head"]
+
+
 def finish_locked(args, status, thread=None):
     starts, finishes = load()
     if args.id not in starts:
@@ -532,18 +785,8 @@ def finish_locked(args, status, thread=None):
                       file=sys.stderr)
         else:
             try:
-                from record import checkout_identity, current_head, git, read_verification
-                receipt = read_verification(args.id)
-                identity = checkout_identity(args.checkout)
-                # The tracked tree must still be what passed: an edit after the run changes nothing in HEAD.
-                if git(args.checkout, "status", "--porcelain", "--untracked-files=no"):
-                    raise ValueError("checkout changed since the receipt")
-                if (starts[args.id].get("checkout_id") != identity or receipt["checkout_id"] != identity
-                        or receipt["head"] != current_head(args.checkout)
-                        or (args.head is not None and receipt["head"] != args.head)
-                        or receipt["mechanical"] != "passed" or receipt["tests"] != "passed"):
-                    raise ValueError("verification mismatch")
-                extra = {"verified_head": receipt["head"], "accept_unverified": False}
+                extra = {"verified_head": verified_head(args.id, args.checkout, starts[args.id], args.head),
+                         "accept_unverified": False}
             except (ImportError, OSError, ValueError, TypeError, subprocess.SubprocessError):
                 sys.exit("ledger: acceptance refused: current checkout head needs a passing verify receipt; "
                          "or use --accept-unverified --reason")
@@ -561,6 +804,7 @@ def finish_locked(args, status, thread=None):
         bound = {"reviewed_head": args.head}
     # A --retro finish is written after the fact, so the cache says nothing about the run's end.
     start = starts[args.id]
+    evidence = finish_evidence(start, args.actual_model)
     snapshot = None if args.retro else quota_snapshot(start.get("agent"), start.get("install"), start.get("model"))
     append({
         **extra,
@@ -570,7 +814,59 @@ def finish_locked(args, status, thread=None):
         "log_scan": status, **({"retro": True} if args.retro else {}),
         **({"codex_thread": thread} if thread and starts[args.id].get("agent") == "codex" else {}),
         **({"quota_finish": snapshot} if snapshot is not None else {}),
+        **evidence,
     })
+    if args.actual_model is None and (args.review_url is not None or (kind == "review" and args.outcome == "accepted")):
+        print("ledger: warning: review accepted without --actual-model; merge_check.py will refuse "
+              "a review marker that names a model", file=sys.stderr)
+
+
+def finish_evidence(start, actual):
+    """The dispatch's evidence model and family (docs/specs/decision-matrix.md part E8), fixed at finish by
+    `review_route.derive_evidence`, the function every reader derives them with again: an observed model
+    (`--actual-model`, the model the host reported) is the evidence whatever was requested, with the family its
+    catalog lists; without one the evidence model is `unknown`."""
+    import review_route as rr
+    install = rr.start_install(start)[0]
+    if not isinstance(install, str):
+        sys.exit("ledger: refused: the start record names no known agent")
+    gateway = start.get("gateway") is True
+    model = None
+    if actual is not None:
+        if not gateway and not EVIDENCE_ID.fullmatch(actual):
+            sys.exit("ledger: invalid --actual-model")
+        model = opaque_model(install, actual) if gateway else actual
+    derived = rr.derive_evidence(start, model)
+    if derived is None:
+        sys.exit("ledger: invalid --actual-model")
+    family, evidence = derived
+    return {**({"actual_model": model} if model is not None else {}), "evidence_model": evidence,
+            "evidence_family": family}
+
+
+def cmd_authors(args):
+    """Print the `--authors` value of a commit range (part G2) from `review_route.author_evidence`, the one author
+    evidence the merge gate and review routing read: one `<family>=<model or unknown>` per author family, the catalog
+    ladder's model of the highest rank found when every binding of that family names a ranked model, else `unknown`
+    (an implementation dispatch with unknown evidence keeps it `unknown`, security review B1 of PR 529)."""
+    import review_route as rr
+    import decision_matrix as dm
+    base, sep, head = args.range.partition("..")
+    if not sep or not base or not head:
+        sys.exit("ledger: authors refused: give a range as <base>..<head>")
+    try:
+        families, ranks = rr.author_evidence(args.checkout, rr.read_ledger(), base=base, head=head)
+    except ValueError as error:
+        # `author_evidence` raises fixed refusal texts only (an unbound or malformed binding, a trailer, the range).
+        sys.exit(f"ledger: authors refused: {error}")
+    except Exception:
+        sys.exit("ledger: authors refused: the range or the ledger cannot be read")
+    parts = []
+    for family in families:
+        top, complete = ranks.get(family, (0, False))
+        model = next((m for m in dm.FAM.get(family, {}).get("ladder", ()) if dm.model_rank(family, m) == top), None)
+        parts.append(f"{family}={model if complete and top else 'unknown'}")
+    print(",".join(parts))
 
 
 def minutes(start, finish):
@@ -679,8 +975,8 @@ MAX_PROJECT = 200  # characters of a project name a stale preview binds
 def this_project(cwd=None):
     """This repository's ledger project as `status` resolves it, or None.
 
-    The approved `ledger` entry of the repository's project settings, else the checkout folder name; None outside a
-    repository or when approved settings broke (status then reports the join as unknown)."""
+    The approved `ledger` entry of the repository's project settings, else the main checkout's folder name, so every
+    worktree of a repository shares one project; None outside a repository or when approved settings broke (status then reports the join as unknown)."""
     try:
         import project_store as store
         found, ident = store.identity(os.getcwd() if cwd is None else cwd)
@@ -691,7 +987,7 @@ def this_project(cwd=None):
         return None
     if state == "broken":
         return None
-    name = values.get("ledger", ident.checkout.name)
+    name = values.get("ledger", ident.main.name)
     return name if isinstance(name, str) and 0 < len(name) <= MAX_PROJECT else None
 
 
@@ -1134,18 +1430,16 @@ ESCALATION_WINDOW = timedelta(days=7)
 
 
 def display_model(model):
-    """The routing table's model id a stored model names (one routed effort suffix removed), `app`, `default` or
-    `other`; a model named only in the user's assignment matrix is `other`, and that file is never read."""
+    """The catalog's model id a stored model names (one routed effort suffix removed), `app`, `default` or `other`;
+    a model named only in the user's matrix (a gateway key included) is `other`, and that file is never read."""
     try:
         if not isinstance(model, str) or not DISPLAY_MODEL.fullmatch(model):
             return "other"
         if model in ("app", "default"):
             return model
-        import route_pick
-        known = {m for families in route_pick.MATRIX.values() for levels in families.values()
-                 for m, _ in levels.values()}
-        known |= {route_pick.ORCHESTRATOR_NEON, route_pick.ORCHESTRATOR_CARBON}
-        canonical = route_pick.SUFFIX.sub("", model, count=1)
+        import decision_matrix as dm
+        known = {m for family in dm.FAM.values() for m in family["models"]}  # the catalog's model list (part G2)
+        canonical = dm.SUFFIX.sub("", model, count=1)
         return canonical if canonical in known else "other"
     except Exception:
         return "other"
@@ -1275,8 +1569,9 @@ def escalated(start, begun, candidates):
     return False
 
 
-def scorecard_rows(since=None, project=None, model_key=None, runner_key=None):
-    """One row per kind, level, runner, model and effort of finished dispatches (metric 1)."""
+def scorecard_rows(since=None, project=None, model_key=None, runner_key=None, by_row=False):
+    """One row per kind, level, runner, model and effort of finished dispatches (metric 1). With `by_row`, also per
+    decision-matrix row key and requested model family that `start` recorded (`-` on older records)."""
     starts, finishes, _ = reader_load()
     candidates = defaultdict(list)
     for s in starts.values():
@@ -1287,9 +1582,10 @@ def scorecard_rows(since=None, project=None, model_key=None, runner_key=None):
     for _, s, f, (begun, _) in kept_pairs(starts, finishes, since, project):
         runner = runner_key(s) if runner_key else (s.get("install") or s["agent"])
         model = model_key(s["model"]) if model_key else s["model"]
-        groups[(s["kind"], start_level(s), runner, model, effort_of(s))].append((s, f, begun))
+        extra = (recorded_word(s, "row"), recorded_word(s, "family")) if by_row else ()
+        groups[(s["kind"], start_level(s), runner, model, effort_of(s), *extra)].append((s, f, begun))
     rows = []
-    for (kind, level, runner, model, effort), pairs in groups.items():
+    for (kind, level, runner, model, effort, *extra), pairs in groups.items():
         runs = len(pairs)
         rows.append({
             "kind": kind, "level": level, "runner": runner, "model": model, "effort": effort, "runs": runs,
@@ -1298,10 +1594,17 @@ def scorecard_rows(since=None, project=None, model_key=None, runner_key=None):
             "rework": round(statistics.mean(f["rework_rounds"] for _, f, _ in pairs), 1),
             "escalations": sum(escalated(s, begun, candidates) for s, _, begun in pairs),
             "small": runs < 5,
+            **(dict(zip(("row", "family"), extra)) if by_row else {}),
         })
     rows.sort(key=lambda r: (KINDS.index(r["kind"]), r["level"], -r["runs"], str(r["runner"]), str(r["model"]),
-                             r["effort"]))
+                             r["effort"], r.get("row", ""), r.get("family", "")))
     return rows
+
+
+def recorded_word(start, key):
+    """A row key or family word `start` recorded, else `-` (older records, or a value that is not a short word)."""
+    value = start.get(key)
+    return value if isinstance(value, str) and re.fullmatch(r"[a-z][a-z.]{0,31}", value) else "-"
 
 
 def quota_account(family, install):
@@ -1359,6 +1662,31 @@ def claude_label_owned(account, labels, entries, qp):
         if any(other in known for other in quota_labels("claude", quota_account("claude", owner)) if other != label):
             return False
     return True
+
+
+def low_coordinator_quota(coordinator):
+    """Use the coordinator family's cached pools and rate-limit marker without probing."""
+    agent = QUOTA_FAMILY.get(coordinator)
+    if agent is None:
+        return False
+    try:
+        import quota_probe as qp
+        current = qp.now()
+        with qp.state_folder(read_only=True) as folder:
+            cache = qp.read_cache(folder)
+            if any(qp.fresh(entry, current) and any(pool["remaining_fraction"] <= 0.10 for pool in entry["groups"])
+                   for entry in cache.get(agent, {}).values()):
+                return True
+            marked = qp.limit_markers(folder).get(agent)
+            if marked:
+                try:
+                    backoffs = qp.read_json(folder, "backoff.json")
+                except FileNotFoundError:
+                    backoffs = {}
+                return qp.limited_until(agent, marked, cache, current, backoffs) is not None
+    except Exception:
+        pass
+    return False
 
 
 def quota_snapshot(agent, install, model):
@@ -1440,8 +1768,8 @@ def primary_pool(family, model, pools):
         return "session/5h"
     if family == "codex":
         return "codex/5h"
-    import assignments
-    name = assignments.pool(model)
+    import decision_matrix as dm
+    name = dm.quota_pool("antigravity", model) or "other"  # the catalog's pool rule, through the resolver
     return f"{name}/5h" if f"{name}/5h" in pools else f"{name}/weekly"
 
 
@@ -1547,12 +1875,13 @@ def print_scorecard_rows(rows):
     if not rows:
         print("ledger: no finished dispatches match")
         return
-    print(f"{'kind':<10}{'level':>6}  {'runner':<16}{'model':<28}{'effort':<9}{'runs':>5}{'1st-pass':>10}"
-          f"{'rework':>8}{'escalated':>11}")
+    print(f"{'kind':<10}{'level':>6}  {'row':<22}{'runner':<16}{'model':<28}{'family':<12}{'effort':<9}{'runs':>5}"
+          f"{'1st-pass':>10}{'rework':>8}{'escalated':>11}")
     for r in rows:
         rate = "n<5" if r["small"] else f"{r['first_pass']:.0%}"
-        print(f"{r['kind']:<10}{r['level']:>6}  {r['runner']:<16}{r['model']:<28}{r['effort']:<9}{r['runs']:>5}"
-              f"{rate:>10}{r['rework']:>8.1f}{r['escalations']:>11}")
+        print(f"{r['kind']:<10}{r['level']:>6}  {r.get('row', '-'):<22}{r['runner']:<16}{r['model']:<28}"
+              f"{r.get('family', '-'):<12}{r['effort']:<9}{r['runs']:>5}{rate:>10}{r['rework']:>8.1f}"
+              f"{r['escalations']:>11}")
     print("escalated: a later run of the same project, task and kind within 7 days at more effort or another model")
 
 
@@ -1573,7 +1902,7 @@ def print_quota_rows(result):
 def cmd_summary(args):
     if args.scorecard or args.quota:
         reader, printer = (scorecard_rows, print_scorecard_rows) if args.scorecard else (quota_rows, print_quota_rows)
-        result = reader(since=args.since, project=args.project)
+        result = reader(since=args.since, project=args.project, **({"by_row": True} if args.scorecard else {}))
         if args.json:
             print(json.dumps(result))
         else:
@@ -1687,11 +2016,14 @@ def claim_name(moved):
     return CLAIM + hashlib.sha256(os.fsencode(moved)).hexdigest()
 
 
-def write_claim(moved, instance):
+def write_claim(moved, instance, archive_name=None):
     with dr.data_folder("state", create=True, private=True) as state:
         fd = os.open(claim_name(moved), os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600, dir_fd=state)
         try:
-            os.write(fd, instance.encode("ascii"))
+            payload = instance.encode("ascii")
+            if archive_name is not None:
+                payload += b"\n" + os.fsencode(archive_name)
+            os.write(fd, payload)
         finally:
             os.close(fd)
 
@@ -1704,21 +2036,25 @@ def drop_claim(moved):
         pass
 
 
-def has_claim(moved):
-    """The instance this cleanup's claim record names when it is the worktree now at `moved` (same new path and
-    same instance), else None. Callers keep this value: a later read could see a worktree swapped in meanwhile."""
-    instance = checkout_instance(moved)
-    if instance is None:
-        return None
+def read_claim(moved):
+    """The claimed instance and original folder name. Older claims only record the instance."""
     with dr.data_folder("state", create=True, private=True) as state:
         try:
             fd = os.open(claim_name(moved), os.O_RDONLY | os.O_NOFOLLOW, dir_fd=state)
         except FileNotFoundError:
-            return None
+            return None, None
         try:
-            return instance if os.read(fd, 128).decode("ascii", "replace") == instance else None
+            raw, _, name = os.read(fd, 512).partition(b"\n")
+            return raw.decode("ascii", "replace"), os.fsdecode(name) or None
         finally:
             os.close(fd)
+
+
+def has_claim(moved):
+    """The claimed instance when it still occupies this path."""
+    instance = checkout_instance(moved)
+    claimed, _ = read_claim(moved) if instance else (None, None)
+    return instance if instance == claimed else None
 
 
 @contextmanager
@@ -1743,13 +2079,50 @@ def cleaner_lock(wait):
             os.close(fd)
 
 
+def on_remote_base(sweep, path, head, ref):
+    """Require an exact remote-tracking ref and check ancestry using the repository's commits."""
+    base = sweep.git_out(path, "show-ref", "--verify", "--hash", ref) if ref else None
+    return bool(base and sweep.git(path, "--no-replace-objects", "merge-base", "--is-ancestor",
+                                   head, base).returncode == 0)
+
+
+def merge_status(sweep, path, head, bases, forge):
+    for ref in bases:
+        if on_remote_base(sweep, path, head, ref):
+            return "yes", ref
+    if not forge:
+        return "unknown", None
+    import project_store
+    _, ident = project_store.identity(path)
+    target = project_store.origin_target(ident)
+    if not target:
+        return "unknown", None
+    repo = target.removeprefix("github.com/")
+    try:
+        result = sweep.run_gh(
+            ["api", "--hostname", "github.com", f"repos/{repo}/commits/{head}/pulls", "--paginate", "--jq",
+             ".[] | select(.merged_at != null) | [.head.sha, .base.ref, .base.repo.full_name] | @json"], path)
+        if result.returncode:
+            return "unknown", None
+        for line in result.stdout.splitlines():
+            oid, branch, owner_repo = json.loads(line)
+            if (oid == head and isinstance(owner_repo, str) and owner_repo.casefold() == repo
+                    and isinstance(branch, str) and branch):
+                ref = f"refs/remotes/origin/{branch}"
+                if on_remote_base(sweep, path, head, ref):
+                    return "yes", ref
+    except (OSError, subprocess.SubprocessError, ValueError, TypeError):
+        return "unknown", None
+    return "no", None
+
+
 def inspect(sweep, entry, default, forge):
     """The sweep's facts for one worktree, read from the worktree now; the disk size is left for later."""
     path = entry["path"]
     head = sweep.git_out(path, "rev-parse", "--verify", "HEAD^{commit}")
     ref = sweep.git_out(path, "symbolic-ref", "--quiet", "HEAD") or ""
     info = {"path": path, "branch": ref[len("refs/heads/"):] if ref.startswith("refs/heads/") else "",
-            "head": head, "locked": "locked" in entry, "forge_head": False, "size": (0, True),
+            "head": head, "locked": "locked" in entry, "size": (0, True),
             "missing": "prunable" in entry or not os.path.isdir(path), "state": "unknown",
             "unpushed": (None, False), "merged": "unknown"}
     if info["missing"] or not head:
@@ -1758,11 +2131,16 @@ def inspect(sweep, entry, default, forge):
     if info["state"] != "clean":
         return info
     info["unpushed"] = sweep.unpushed(path)
-    info["merged"], proof = sweep.merged(path, head, info["branch"], default, forge)
-    count, upstream = info["unpushed"]
-    if proof == "forge" and not upstream and count:
-        info["unpushed"], info["forge_head"] = (0, False), True  # as the sweep's describe()
+    bases = default if isinstance(default, tuple) else (default,)
+    info["merged"], info["merge_ref"] = merge_status(sweep, path, head, bases, forge)
     return info
+
+
+def keep_reason(sweep, info, place, cwd):
+    # The read-only sweep's manual commands require a branch to delete. Here a
+    # detached review checkout goes through the same checks, with no branch deletion.
+    return sweep.reason_not_candidate(
+        info if info["branch"] else {**info, "branch": "(detached)"}, place, cwd)
 
 
 @contextmanager
@@ -1779,22 +2157,20 @@ def place_now(sweep, path, main_checkout):
     return sweep.nesting(path, main_checkout, [entry["path"] for entry in entries[1:]])
 
 
-def unchanged(sweep, info, path, default, main_checkout, cwd):
+def unchanged(sweep, info, path, main_checkout, cwd):
     """None when the worktree at `path` still has the head, branch and state that proved it a candidate, and no
     worktree registered since lies inside it or around it."""
     place = place_now(sweep, path, main_checkout)
     if place:
         return place
-    fresh = inspect(sweep, {"path": path, **({"locked": ""} if info["locked"] else {})}, default, forge=False)
+    fresh = inspect(sweep, {"path": path, **({"locked": ""} if info["locked"] else {})},
+                    info.get("merge_ref"), forge=False)
     if fresh["head"] != info["head"] or fresh["branch"] != info["branch"]:
         return "its HEAD moved"
-    fresh["merged"], fresh["forge_head"] = info["merged"], info["forge_head"]
-    if info["forge_head"]:
-        fresh["unpushed"] = (0, False)  # the forge proved this very head merged
-    return sweep.reason_not_candidate(fresh, place, cwd)
+    return keep_reason(sweep, fresh, place, cwd)
 
 
-def claim(sweep, info, default, place, cwd, main_checkout):
+def claim(sweep, info, cwd, main_checkout):
     """(None, moved path) when the worktree was claimed, else (the reason it stays, None).
 
     Under the ledger finish lock and afk's state lock: the lease and the open dispatches are read again, the
@@ -1804,7 +2180,7 @@ def claim(sweep, info, default, place, cwd, main_checkout):
     from record import checkout_identity
     path = info["path"]
     resumed = retiring_name(path)
-    reason = unchanged(sweep, info, path, default, main_checkout, cwd)  # the slow reads, before any lock
+    reason = unchanged(sweep, info, path, main_checkout, cwd)  # the slow reads, before any lock
     if reason:
         return reason, None
     with finish_lock():
@@ -1819,14 +2195,19 @@ def claim(sweep, info, default, place, cwd, main_checkout):
                 if claimed is None:
                     return "no claim of this cleanup names it", None
                 info["instance"] = claimed  # the instance the claim names, never a fresh read
+                recorded, name = read_claim(path)
+                info["archive_name"] = name if recorded == claimed else None
                 return None, path  # renamed by an earlier run that stopped before removing it
             if sweep.git_out(path, "rev-parse", "--verify", "HEAD^{commit}") != info["head"]:
                 return "its HEAD moved", None
             instance = checkout_instance(path)  # ownership read again under the lock
-            if instance is None or instance not in finished_instances().get(checkout_identity(path), ()):
+            if instance is None or instance != info.get("instance", instance):
+                return "it is not the worktree inspected for removal", None
+            if not info.get("named") and instance not in finished_instances().get(checkout_identity(path), ()):
                 return "it is not the worktree a finished dispatch named", None
             target = os.path.join(os.path.dirname(path), RETIRING + secrets.token_hex(6))
-            write_claim(target, instance)
+            info["archive_name"] = os.path.basename(path)
+            write_claim(target, instance, info["archive_name"])
             try:
                 moved = sweep.git(main_checkout, "worktree", "move", "--", path, target).returncode == 0
             except Exception:
@@ -1876,59 +2257,187 @@ def undo_move(sweep, main_checkout, original, target, instance):
         return False
 
 
-def clean_worktrees(checkout=".", forge=True, deadline=CLEAN_DEADLINE):
-    """Remove the linked worktrees of finished dispatches whose branch merged; return (lines, failed).
+@contextmanager
+def result_folder(parent, parts, *, create=False, private=None):
+    fd = os.dup(parent)
+    try:
+        for part in parts:
+            if part in {"", ".", ".."} or "/" in part:
+                raise ValueError("unsafe result folder")
+            if create:
+                try:
+                    os.mkdir(part, 0o700, dir_fd=fd)
+                    os.fsync(fd)
+                except FileExistsError:
+                    pass
+            child = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
+            os.close(fd)
+            fd = child
+            if private is not None:
+                info = os.fstat(fd)
+                forbidden = 0o077 if private else 0o022
+                if info.st_uid != os.getuid() or info.st_mode & forbidden:
+                    raise ValueError("unsafe retirement folder")
+        yield fd
+    finally:
+        os.close(fd)
 
-    A worktree is examined only when its identity (`record.checkout_identity`, the digest `start` stored) is the
-    checkout_id of no open dispatch and of a finished one that started after git registered this worktree (so a
-    worktree cut later at the same path is not taken for it), or when this cleanup's own claim record names it
-    after an earlier run renamed it and stopped. Cheap facts come first: worktrees whose merge local ancestry proves are taken before those that
-    need the forge, and those are shuffled, so repeated runs get past a slow one. A candidate is claimed and
-    renamed (`claim`), checked again in its new place, then removed with `git worktree remove` (never forced)
-    and `git branch -d`. Nothing is claimed under a live away lease. Stores only one claim record per renamed worktree, a digest
-    of its new path in the private state folder, deleted when that worktree is removed or put back."""
+
+def result_version(info):
+    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+
+
+def copy_result(source, dest, name, dry_run):
+    """Publish a complete private copy exclusively. A retry can reuse an identical copy."""
+    flags = os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW
+    with os.fdopen(os.open(name, flags, dir_fd=source), "rb") as data:
+        before = os.fstat(data.fileno())
+        if not stat.S_ISREG(before.st_mode):
+            raise ValueError("result changed during retirement")
+        try:
+            existing = os.open(name, flags, dir_fd=dest)
+        except FileNotFoundError:
+            existing = None
+        if existing is not None:
+            with os.fdopen(existing, "rb") as saved:
+                info = os.fstat(saved.fileno())
+                if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_nlink != 1
+                        or stat.S_IMODE(info.st_mode) != 0o600 or info.st_size != before.st_size):
+                    raise ValueError("result already exists")
+                for chunk in iter(lambda: data.read(65536), b""):
+                    if chunk != saved.read(len(chunk)):
+                        raise ValueError("result already exists")
+        elif not dry_run:
+            temp = ".fnl-copy-" + secrets.token_hex(12)
+            fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=dest)
+            try:
+                with os.fdopen(fd, "wb") as saved:
+                    shutil.copyfileobj(data, saved)
+                    saved.flush()
+                    os.fsync(saved.fileno())
+                if result_version(os.fstat(data.fileno())) != result_version(before):
+                    raise ValueError("result changed during retirement")
+                os.link(temp, name, src_dir_fd=dest, dst_dir_fd=dest, follow_symlinks=False)
+            finally:
+                os.unlink(temp, dir_fd=dest)
+            os.fsync(dest)
+        if result_version(os.fstat(data.fileno())) != result_version(before):
+            raise ValueError("result changed during retirement")
+
+
+def preserve_results(sweep, path, main_checkout, archive_name, *, dry_run=False):
+    """Save only Git-ignored regular files in the two result folders, without following links."""
+    from git_metadata import opened
+    excludes = sweep.excludes_file()
+    settings = (f"core.excludesFile={excludes}",) if excludes else ()
+    result = sweep.git(path, "ls-files", "--others", "--ignored", "--exclude-standard", "-z", "--",
+                       ".finolabs/", "evals/results/", config=settings)
+    if result.returncode != 0:
+        raise ValueError("ignored results are unreadable")
+    files = result.stdout.split("\0")[:-1]
+    if not files:
+        return False
+    with opened(path, directory=True) as src, opened(main_checkout, directory=True) as main:
+        for file in files:
+            *parts, name = file.split("/")
+            with result_folder(src, parts) as source:
+                if not stat.S_ISREG(os.stat(name, dir_fd=source, follow_symlinks=False).st_mode):
+                    continue
+                # A pre-upgrade claim cannot tell us where to archive these results.
+                if not archive_name:
+                    raise ValueError("original worktree name is unavailable")
+                try:
+                    with result_folder(main, [".finolabs"], create=not dry_run, private=False) as storage, \
+                            result_folder(storage, ["retired", archive_name, *parts],
+                                          create=not dry_run, private=True) as dest:
+                        copy_result(source, dest, name, dry_run)
+                except FileNotFoundError:
+                    if not dry_run:
+                        raise
+    return True
+
+
+def clean_worktrees(checkout=".", forge=True, deadline=CLEAN_DEADLINE, *, worktrees=(), dry_run=False):
+    """Retire merged linked worktrees named by finished dispatches or explicitly selected.
+
+    Local ancestry is checked first. The forge lookup can prove a merge into another remote base.
+    The removal path claims the instance, preserves ignored results, then rechecks it before asking
+    Git to remove it. A dry run follows the read path without taking a claim or writing results."""
     if cleanup_mode() == "off":
         return [], False
-    if lease_live():
+    away = lease_live()
+    if away and not dry_run:
         return ["ledger: worktree cleanup skipped under an away lease; the afk merge gate removes them"], False
     lines, failed, removed = [], False, 0
     try:
         import random
         import worktree_sweep as sweep
         from record import checkout_identity
-        _, running = open_checkouts()
-        finished = finished_instances()
+        from project_store import read_settings, RELEASE_BASE
         entries = sweep.worktrees(checkout)
         main_checkout = entries[0]["path"]
-        default = sweep.default_ref(main_checkout)
+        if away:
+            return ([f"ledger: kept worktree {ascii(entry['path'])[1:-1]} (away lease is live)"
+                     for entry in entries[1:]] +
+                    [f"ledger: worktree cleanup: 0 would remove, {len(entries) - 1} kept"], False)
+        _, running = open_checkouts()
+        finished = finished_instances()
+        default = sweep.default_ref(main_checkout), read_settings(main_checkout).get(RELEASE_BASE)
         linked = [entry["path"] for entry in entries[1:]]
         cwd = sweep.spellings(os.getcwd())
     except Exception as error:
         return ["ledger: worktree cleanup failed: " + type(error).__name__], True
     end = time.monotonic() + deadline
+    named = set()
+    registered = {os.path.realpath(path): path for path in linked}
+    for path in worktrees:
+        match = registered.get(os.path.realpath(path))
+        if match is None:
+            shown = path.encode("unicode_escape").decode("ascii")
+            lines.append(f"ledger: kept worktree {shown} (not a linked worktree of this repository)")
+            failed = True
+        else:
+            named.add(match)
+
     local, forge_needed = [], []
     for entry in entries[1:]:
-        shown = entry["path"].encode("unicode_escape").decode("ascii")
+        path = entry["path"]
+        shown = path.encode("unicode_escape").decode("ascii")
         try:
-            if not os.path.isdir(entry["path"]):
-                continue
-            if retiring_name(entry["path"]):
-                if not has_claim(entry["path"]):
-                    continue  # a folder name alone authorizes nothing
+            reason = None
+            instance = None
+            if not os.path.isdir(path):
+                reason = "its folder is missing"
             else:
-                identity = checkout_identity(entry["path"])
-                if identity in running or checkout_instance(entry["path"]) not in finished.get(identity, ()):
-                    continue  # a worktree cut later at a finished dispatch's path has another instance
+                identity = checkout_identity(path)
+                if identity in running:
+                    reason = "open dispatch"
+                elif retiring_name(path):
+                    instance = has_claim(path)
+                    if not instance:
+                        reason = "no claim of this cleanup names it"
+                else:
+                    instance = checkout_instance(path)
+                    if path not in named and instance not in finished.get(identity, ()):
+                        reason = "no finished dispatch names this worktree instance"
+                if reason is None:
+                    common = sweep.git_out(path, "rev-parse", "--path-format=absolute", "--git-common-dir")
+                    if not common or os.path.realpath(common) != os.path.realpath(os.path.join(main_checkout, ".git")):
+                        reason = "not a linked worktree of this repository"
+            if reason:
+                if dry_run or path in named or reason == "open dispatch":
+                    lines.append(f"ledger: kept worktree {shown} ({reason})")
+                continue
             info = inspect(sweep, entry, default, forge=False)
+            info.update(instance=instance, named=path in named)
             place = sweep.nesting(info["path"], main_checkout, linked)
-            reason = sweep.reason_not_candidate(info, place, cwd)
-            pruned = reason and reason.startswith("unpushed=") and not info["unpushed"][1]
-            if forge and (reason == "merged=unknown" or pruned):  # a pruned squash merge: only the forge knows
-                forge_needed.append((entry, shown, place))
+            reason = keep_reason(sweep, info, place, cwd)
+            if forge and reason == "merged=unknown":
+                forge_needed.append((info, shown, place))
             elif reason:
                 lines.append(f"ledger: kept worktree {shown} ({reason})")
             else:
-                local.append((info, shown, place))
+                local.append((info, shown))
         except Exception as error:
             failed = True
             lines.append(f"ledger: worktree cleanup failed at {shown}: {type(error).__name__}")
@@ -1936,21 +2445,39 @@ def clean_worktrees(checkout=".", forge=True, deadline=CLEAN_DEADLINE):
 
     def candidates():
         yield from local
-        for entry, shown, place in forge_needed:
-            info = inspect(sweep, entry, default, forge=True)
-            reason = sweep.reason_not_candidate(info, place, cwd)
+        for info, shown, place in forge_needed:
+            if time.monotonic() > end:
+                lines.append(f"ledger: kept worktree {shown} (cleanup reached its time limit)")
+                continue
+            info["merged"], info["merge_ref"] = merge_status(sweep, info["path"], info["head"], (), forge=True)
+            reason = keep_reason(sweep, info, place, cwd)
             if reason:
                 lines.append(f"ledger: kept worktree {shown} ({reason})")
                 continue
-            yield info, shown, place
+            yield info, shown
 
     try:
-        for info, shown, place in candidates():
+        for info, shown in candidates():
             if time.monotonic() > end:
-                lines.append("ledger: worktree cleanup reached its time limit; run ledger.py clean-worktrees")
-                break
+                lines.append(f"ledger: kept worktree {shown} (cleanup reached its time limit)")
+                continue
+            if dry_run:
+                path = info["path"]
+                reason = holds_checkout(path)
+                if reason is None:
+                    name = read_claim(path)[1] if retiring_name(path) else os.path.basename(path)
+                    try:
+                        preserve_results(sweep, path, main_checkout, name, dry_run=True)
+                    except (OSError, ValueError, subprocess.SubprocessError, UnicodeError):
+                        reason = "could not preserve ignored results"
+                if reason is None:
+                    lines.append(f"ledger: would remove worktree {shown}")
+                    removed += 1
+                else:
+                    lines.append(f"ledger: kept worktree {shown} ({reason})")
+                continue
             try:
-                reason, moved = claim(sweep, info, default, place, cwd, main_checkout)
+                reason, moved = claim(sweep, info, cwd, main_checkout)
             except SystemExit:
                 failed = True
                 lines.append(f"ledger: kept worktree {shown} (the ledger stayed busy)")
@@ -1969,8 +2496,17 @@ def clean_worktrees(checkout=".", forge=True, deadline=CLEAN_DEADLINE):
                 inner = holds_checkout(moved)
                 # The last checks before the removal: the claimed instance is still the one at this path, and its
                 # HEAD, branch, state and the worktrees around it are what made it a candidate.
-                reason = replaced if checkout_instance(moved) != info.get("instance") else inner or \
-                    unchanged(sweep, info, moved, default, main_checkout, cwd)
+                reason = replaced if checkout_instance(moved) != info.get("instance") else inner
+                if reason is None:
+                    try:
+                        if preserve_results(sweep, moved, main_checkout, info["archive_name"]):
+                            reason = holds_checkout(moved)  # the copy may have taken time
+                    except (OSError, ValueError, subprocess.SubprocessError, UnicodeError):
+                        reason = "could not preserve ignored results"
+                if reason is None:
+                    reason = unchanged(sweep, info, moved, main_checkout, cwd)
+                if reason is None and checkout_instance(moved) != info["instance"]:
+                    reason = replaced
                 if reason is None:
                     done = sweep.git(main_checkout, "worktree", "remove", "--", moved)
                     reason = None if done.returncode == 0 else "git refused the removal"
@@ -1998,17 +2534,21 @@ def clean_worktrees(checkout=".", forge=True, deadline=CLEAN_DEADLINE):
             drop_claim(moved)
             removed += 1
             branch = info["branch"].encode("unicode_escape").decode("ascii")
-            lines.append(f"ledger: removed worktree {shown} ({size}), branch {branch}")
-            try:
-                if sweep.git(main_checkout, "branch", "-d", "--", info["branch"]).returncode != 0:
-                    lines.append(f"ledger: git kept branch {branch}")
-            except Exception as error:
-                failed = True
-                lines.append(f"ledger: branch deletion failed for {branch}: {type(error).__name__}")
+            suffix = f", branch {branch}" if branch else ", detached HEAD"
+            lines.append(f"ledger: removed worktree {shown} ({size}){suffix}")
+            if branch:
+                try:
+                    if sweep.git(main_checkout, "branch", "-d", "--", info["branch"]).returncode != 0:
+                        lines.append(f"ledger: git kept branch {branch}")
+                except Exception as error:
+                    failed = True
+                    lines.append(f"ledger: branch deletion failed for {branch}: {type(error).__name__}")
     except Exception as error:
         failed = True
         lines.append("ledger: worktree cleanup failed: " + type(error).__name__)
-    lines.append(f"ledger: worktree cleanup: {removed} removed")
+    kept = sum(line.startswith("ledger: kept worktree ") for line in lines)
+    summary = f"{removed} would remove" if dry_run else f"{removed} removed"
+    lines.append(f"ledger: worktree cleanup: {summary}, {kept} kept")
     return lines, failed
 
 
@@ -2099,7 +2639,19 @@ def spawn_cleanup(checkout="."):
 
 
 def cmd_clean_worktrees(args):
+    if cleanup_mode() == "off":
+        return
+    if args.checkout != ".":
+        import worktree_sweep as sweep
+        here = sweep.git_out(".", "rev-parse", "--path-format=absolute", "--git-common-dir")
+        there = sweep.git_out(args.checkout, "rev-parse", "--path-format=absolute", "--git-common-dir")
+        if not here or not there or os.path.realpath(here) != os.path.realpath(there):
+            if not args.background:
+                sys.exit("ledger: --checkout must belong to the current repository")
+            return
     if args.background:
+        if args.dry_run or args.worktree:
+            sys.exit("ledger: --background cannot be used with --dry-run or --worktree")
         try:
             with open(os.devnull, "w") as quiet:
                 sys.stderr = quiet  # silent even when the ledger has malformed lines
@@ -2111,11 +2663,14 @@ def cmd_clean_worktrees(args):
         finally:
             sys.stderr = sys.__stderr__
         return
-    with cleaner_lock(CLEAN_LOCK_WAIT) as held:
-        if not held:
-            print("ledger: another worktree cleanup is running; try again shortly", file=sys.stderr)
-            sys.exit(1)
-        lines, failed = clean_worktrees(args.checkout)
+    if args.dry_run:
+        lines, failed = clean_worktrees(args.checkout, worktrees=args.worktree, dry_run=True)
+    else:
+        with cleaner_lock(CLEAN_LOCK_WAIT) as held:
+            if not held:
+                print("ledger: another worktree cleanup is running; try again shortly", file=sys.stderr)
+                sys.exit(1)
+            lines, failed = clean_worktrees(args.checkout, worktrees=args.worktree)
     for line in lines:
         print(line, file=sys.stderr)
     if failed:
@@ -2135,7 +2690,10 @@ def build_parser():
                    help="the dispatching agent, as passed to route_pick.py; recorded as claude when omitted, while the "
                         "rank query then uses route_pick.py's own default (the one recorded on this machine)")
     s.add_argument("--agent", required=True, choices=AGENTS)
-    s.add_argument("--model", default="default")
+    s.add_argument("--model", default="default", type=wide_model_id,
+                   help="the model the pick line names; a gateway install's id is stored as its opaque key")
+    s.add_argument("--shape", choices=SHAPES,
+                   help="the implementation shape (decision-matrix row implement.<shape>); default feature")
     s.add_argument("--reason", default="routing", choices=REASONS)
     s.add_argument("--route-by", default="table", choices=ROUTE_BY)
     s.add_argument("--budget", type=int, required=True, help="time budget in minutes")
@@ -2143,11 +2701,15 @@ def build_parser():
     s.add_argument("--install", type=install_name, help="install compared with the matrix in place of --agent")
     s.add_argument("--work-type", choices=WORK_TYPES)
     s.add_argument("--level", required=True, type=int, choices=range(1, 6), help="numeric level of the grade, 1 to 5")
+    s.add_argument("--selected-level", type=int, choices=range(1, 6),
+                   help="check the review router's selected level against the current assignment")
     s.add_argument("--pick-kind", choices=PICK_KINDS,
                    help="the route_pick.py --kind this dispatch was routed with; default implement for --kind implement, "
                         "advisor for advise and committee, code-review for review")
-    s.add_argument("--review-kind", choices=("code", "security", "docs", "ui", "both"),
-                   help="the review requested, before routing fallbacks; defaults to code for a review")
+    s.add_argument("--review-kind", type=review_kind_arg,
+                   help="the review requested, before routing fallbacks: code, security, docs or ui, both (code and "
+                        "security), or a comma list of code, security and docs that one dispatch carries "
+                        "(review_route.py's `dispatch` line); required for a review")
     s.add_argument("--author", choices=FAMILIES, action="append",
                    help="an author family used for routing, repeated once per family that wrote the change; "
                         "required on review and base-merge starts")
@@ -2155,12 +2717,26 @@ def build_parser():
                    help="the route_pick.py --author-model this dispatch was routed with; with several --author "
                         "families it ranks the one whose model id it is")
     s.add_argument("--retry", action="store_true", help="the dispatch was routed with route_pick.py --retry")
+    s.add_argument("--retry-from", nargs=5, metavar=("ORIGIN", "STEP", "INSTALL", "MODEL", "EFFORT"),
+                   help="a confirmed matrix's retry: the decision_matrix.py resolve --retry-from values this dispatch "
+                        "was routed with; the start must be the step it printed")
     s.add_argument("--effort", choices=EFFORTS, help="the effort word of the route_pick.py pick line (effort=<value>)")
+    s.add_argument("--step", type=step_id,
+                   help="the step=<id> of the resolver line this dispatch runs (a confirmed matrix's plan or run)")
+    s.add_argument("--seat", choices=SEATS, help="the seat=<seat> of the committee line this member runs")
+    s.add_argument("--lease-hosts", help="the resolve --lease-hosts value advice in choose mode was routed with")
+    s.add_argument("--named", type=install_name, help="the resolve --named install advice was routed with")
+    s.add_argument("--third", action="store_true", help="the committee was resolved with --third")
+    s.add_argument("--exception", type=comment_number,
+                   help="the comment id of the owner exception this review runs under (docs/specs/review-scope.md D); "
+                        "only the number is stored")
+    s.add_argument("--pr", type=comment_number, help="with --exception: the pull request number")
+    s.add_argument("--repo", type=repository_name, help="with --exception: owner/name of the pull request's repository")
     s.set_defaults(func=cmd_start)
 
     b = sub.add_parser("bind-head", help="bind the checkout's current head to the agent that committed it")
     b.add_argument("--agent", required=True, choices=AGENTS)
-    b.add_argument("--model", help="the full id of the highest model that wrote the change, such as claude-opus-5-5; "
+    b.add_argument("--model", help="the full id of the highest model that wrote the change, as the run reported it; "
                                    "a higher model of the same family may then review it")
     b.add_argument("--checkout", default=".", help="the checkout whose HEAD to bind; only its hash is stored")
     b.set_defaults(func=cmd_bind_head)
@@ -2181,9 +2757,17 @@ def build_parser():
     f.add_argument("--accept-unverified", action="store_true")
     f.add_argument("--reason", help="reason for any outcome, retained only as a digest; keep text in the "
                                     "coordinator report")
+    f.add_argument("--actual-model", type=wide_model_id,
+                   help="the model the host reported as the one that answered (Claude Code's result JSON, Codex's "
+                        "session log); without it the evidence model is unknown")
     f.add_argument("--retro", action="store_true", help="a record written after the fact; its duration is left "
                                                         "out of summary medians")
     f.set_defaults(func=cmd_finish)
+
+    a = sub.add_parser("authors", help="print the --authors value of a commit range from the ledger's bindings")
+    a.add_argument("range", help="<base>..<head>")
+    a.add_argument("--checkout", default=".", help="the checkout whose objects the range names")
+    a.set_defaults(func=cmd_authors)
 
     o = sub.add_parser("open", help="list dispatches with no finish line")
     o.add_argument("--project", help="only dispatches of this exact project name")
@@ -2215,10 +2799,12 @@ def build_parser():
     t.add_argument("--dispatch", action="append", help="only this dispatch id (repeatable)")
     t.set_defaults(func=cmd_codex_threads)
 
-    c = sub.add_parser("clean-worktrees", help="remove the merged, clean worktrees of finished dispatches "
+    c = sub.add_parser("clean-worktrees", help="remove merged, clean linked worktrees of finished dispatches "
                                                "(start and finish also start it in the background; "
                                                "FNL_WORKTREE_CLEAN=manual or off)")
-    c.add_argument("--checkout", default=".", help="any checkout of the repository")
+    c.add_argument("--checkout", default=".", help="a checkout of the current repository")
+    c.add_argument("--worktree", action="append", default=[], help="also consider this linked worktree (repeatable)")
+    c.add_argument("--dry-run", action="store_true", help="report would-remove and kept worktrees without changes")
     c.add_argument("--background", action="store_true", help="a detached run: one at a time, prints nothing")
     c.set_defaults(func=cmd_clean_worktrees)
     return p
@@ -2226,6 +2812,9 @@ def build_parser():
 
 def main():
     args = build_parser().parse_args()
+    if args.func in (cmd_start, cmd_finish, cmd_bind_head):
+        from run_env import refuse_in_worker_mode  # docs/specs/worker-mode.md B1
+        refuse_in_worker_mode()
     try:
         args.func(args)
     except ValueError as error:

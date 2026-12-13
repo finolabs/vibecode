@@ -10,8 +10,8 @@ compaction settings and, with no user threshold, the window of this session's ow
 snapshot. Codex (`--host codex`): reads
 only `last_token_usage.total_tokens` and `model_context_window` of the latest `token_count`
 event and the top-level `model_auto_compact_token_limit` of the Codex home's config.toml.
-Never blocks, always exits 0, sends nothing. See docs/specs/compaction-nudge.md and the
-eighth scoped exception in CLAUDE.md.
+Prints nothing in worker mode (docs/specs/worker-mode.md). Never blocks, always exits 0, sends
+nothing. See docs/specs/compaction-nudge.md and the eighth scoped exception in CLAUDE.md.
 """
 try:
     import fcntl
@@ -345,6 +345,9 @@ def main(argv=()):
         environ = os.environ
         if environ.get("FNL_COMPACT_NUDGE", "").strip().lower() == "off":
             return 0
+        from run_env import worker_mode
+        if worker_mode(environ):
+            return 0  # a delegated run's context is its coordinator's to manage (docs/specs/worker-mode.md)
         raw = sys.stdin.buffer.read(INPUT_LIMIT + 1)
         if len(raw) > INPUT_LIMIT:
             return 0

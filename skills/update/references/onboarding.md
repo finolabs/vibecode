@@ -23,6 +23,8 @@ The direction is `upgrade`, `installed` (already on it) or `rollback`. A rollbac
 
 A check's exit status decides the state: 0 done, 1 open, 3 not applicable, anything else (or a missing script, a timeout, a standalone skill without the plugin) unknown. An item with no check is unknown, except an `info` item, which shows as `[info]` and is only told. An unknown item is offered like an open one, never assumed done. The checklist covers what the plugin itself set up; a host feature the user changed outside the plugin may show stale.
 
+For the optional `0.4.0/settings-file` step, offer the conversion through `/setup` or `/setup doctor`. Explain that machine settings stay in `host.md` until the user confirms conversion. The preview moves those sections to the plugin data folder's `settings.json` and backs up the host file. A repository's `.finolabs/vibecode/settings.json` holds project settings. Update all hosts first. Older versions see the moved sections as absent, turn opt-ins off and read project progress as on, including a previously disabled project progress setting. After conversion use `/setup` for changes. Edits to the old sections have no effect.
+
 ## A chosen version
 
 Run the user's own `gh release view <version> --repo finolabs/vibecode --json tagName,isDraft,isPrerelease,url` (always the plugin's repository, whichever project the user is in; another host uses its equivalent bound to the same repository), save its output to a file in a private folder (`mktemp -d`), pass it with `--evidence` and delete the folder afterwards.

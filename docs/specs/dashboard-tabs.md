@@ -1,6 +1,6 @@
 # Dashboard tabs
 
-Status: implemented; splits the status page into two tabs, Overview and Now.
+Status: implemented; splits the status page into two tabs, Overview and Now. The dashboard page was removed in 0.4.0. See [status-report.md](status-report.md).
 
 ## Owner decisions (2026-11-06)
 
