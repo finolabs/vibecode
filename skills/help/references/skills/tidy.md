@@ -10,8 +10,8 @@ Typed by the user, or loaded by the agent when the task matches.
 
 ## Tips
 
-- Follow `tidy` "Cleanup" for your repository's delegated worktrees and the idle sessions you started. It reports what was removed, archived or kept. `ledger.py clean-worktrees --dry-run` previews the worktrees, and repeatable `--worktree <path>` adds a linked worktree you created for delegated work.
-- The cleaner accepts remote default or approved release ancestry, or a merged pull request at the exact head with remote base ancestry. It preserves Git-ignored results from `.finolabs/` and `evals/results/` in the main checkout before removal.
+- Follow `tidy` "Cleanup" for your repository's delegated worktrees and the idle sessions you started. It reports what was removed, archived or kept. `ledger.py clean-worktrees --dry-run` previews the worktrees, and repeatable `--worktree <path>` adds a linked worktree even if no finished dispatch names it.
+- The cleaner accepts remote default or approved release ancestry, or a merged pull request at the exact head with remote base ancestry. It preserves ignored regular files from `.finolabs/` and `evals/results/` in the main checkout. Removing the worktree deletes ignored files outside those folders. After previewing, copy out files you need or lock the worktree with `git worktree lock <path>`.
 
 - In a delegated run, `tidy` is the coordinator's. `context_snapshot.py probe`, `quota_probe.py read` and `handover_state.py write`, `take` and `survey` refuse with `coordinator-only; report to the coordinator`.
 - Save at milestones and on the cached low-quota warning. On `/handoff all`, each coordinator saves the repository handover before writing back decisions and lessons. When a replacement reconstructs missing or stale state, it saves and reads that handover back before doing work.
