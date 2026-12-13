@@ -358,7 +358,7 @@ Reviewed the first-parent range `42cfb29a..e2ca1d7e` (pull requests 571–579). 
 | Changelog | Current on the reviewed changes. The 0.4.0 entries record checks for any language, batch admission and tie handling, matrix conversion, release flow, doctor and status. Test isolation in PR 576 has no separate user step. |
 | Plugin manifests and marketplaces | Current. All three manifests remain at 0.4.0 with matching descriptions (16 model-invoked skills and 4 user-only commands). The Claude Code marketplace description matches. The local Codex marketplace has no count description. |
 | Specs index and linked specs | Current. The release-flow spec is indexed and records that real use is still an acceptance criterion. The reviewed matrix twin-order, deferred proof and sandbox admission entries match their implementation diffs. |
-| Diagram sources and published renders | Closed: `request-to-merge` and `task-lifecycle` show deferred proof and the opt-in version branch. `delegation-sequence` and `host-vs-vibecode` cover the approved check receipt path. `skills-architecture` shows build status and recent delegation alongside progress. `settings-scopes` already shows release defaults and the digest-bound build commands. `assignment-matrix` remains a legacy example and `session-health` is unaffected. The coordinator renders the updated sources. |
+| Diagram sources and published renders | Closed: `request-to-merge` and `task-lifecycle` show deferred proof and the opt-in version branch. `delegation-sequence` and `host-vs-vibecode` show the pull request's required checks at the head, naming a batch receipt only as one example (round 2 below). `skills-architecture` shows build status and recent delegation alongside progress. `settings-scopes` already shows release defaults and the digest-bound build commands. `assignment-matrix` remains a legacy example and `session-health` is unaffected. The coordinator renders the updated sources. |
 | `afk-mechanism` and `away-decision-sequence` (light and dark) | Closed: Updated against the 12 December owner decision on `claude/v040-afk-repos`. Both pairs show the user-scope registry, the initiating session’s intake and interview, selected repository coverage, coordinator handoff and repository stop reports. |
 
 ### Coordinating host takeover drift (12/12/2026)
@@ -392,11 +392,22 @@ The round 1 docs and UI reviews of the diagram pull request found four of the ro
 
 | Surface | Result |
 | --- | --- |
-| `request-to-merge`, `task-lifecycle`, `delegation-sequence` and `host-vs-vibecode` | Closed by the diagram pull request. Two test points are shown apart: a delegated worker's own tests and receipt at its head, which acceptance always needs, and at the pull request hosted checks by default, or with deferred tests turned on a batch receipt at the head. `task-lifecycle`'s Proof box names the ready point and the release branch as the places the batch can run. The README prose above `request-to-merge` says the same. This replaces the `host-vs-vibecode` "no change" row above. |
+| `request-to-merge`, `task-lifecycle`, `delegation-sequence` and `host-vs-vibecode` | Closed by the diagram pull request. Two test points are shown apart: a delegated worker's own tests and receipt at its head, which acceptance normally needs, and at the pull request the repository's required checks at the head, with deferred tests on, for example a batch receipt. Round 2 replaced the earlier "hosted checks by default" wording. `task-lifecycle`'s Proof box names the ready point; its SVG description and README alt add the release branch. The README prose above `request-to-merge` says the same. This replaces the `host-vs-vibecode` "no change" row above. |
 | `task-lifecycle` auto gate | Closed by the diagram pull request. The opt-in Claude Code auto gate can deny the first file edit or Bash branch or worktree start in Delegation mode auto when no recent decision exists; the label no longer calls it a nudge. The review-stop label reads "3rd try on a head: REWORK", and the Checkpoint return arrow meets the Red node. |
-| `away-decision-sequence` | Closed by the diagram pull request. After the queue and answers, the start box shows setting the host goal from the queue and, when waiting, `/loop` on Claude Code, as the earlier rows required. The one-use permission label names Claude Code. `afk-mechanism` keeps its "the hook allows it once" label (left open). |
+| `away-decision-sequence` | Closed by the diagram pull request. The one-use permission label names Claude Code. Round 2 below replaced the start box's handoff lines and the `afk-mechanism` "the hook allows it once" label. |
 | `settings-scopes` | Closed by the diagram pull request. The user settings box says machine settings are in `settings.json` on a converted install and in `host.md` before conversion, that `host.md` keeps its prose and the legacy assignment, and that release and development build defaults need conversion. |
 | `session-health` | Closed by the diagram pull request. The SVG description and README alt carry the visible caveat: re-injection is declared on Claude Code and Codex, live delivery is unverified, and Antigravity keeps the manual handover. |
+
+### Diagram review round 2 drift (13/12/2026)
+
+Round 2 found labels that named a default or a complete list the code does not hold. The fixes use short labels that hold in every setting. Each row applies to both themes, their SVG title and description and the README alt text.
+
+| Surface | Result |
+| --- | --- |
+| `request-to-merge`, `task-lifecycle`, `delegation-sequence` step 9 and `host-vs-vibecode` | Closed by the diagram pull request. The pull request step reads "PR: required checks" at the head. A batch receipt appears only as an example with deferred tests on. No label calls hosted checks the default or lists the proofs as complete. The worker's own tests and receipt stay a separate point, which acceptance normally needs. The README overview above `request-to-merge` says the same. |
+| `away-decision-sequence` and `afk-mechanism` start | Closed by the diagram pull request. The initiating session notifies each covered coordinator or prints the message for you to paste. Each coordinator checks coverage, reads its queue and sets its own host goal, with `/loop` on Claude Code in the sequence. Neither picture shows waking as guaranteed. |
+| `away-decision-sequence` and `afk-mechanism` outside the lease | Closed by the diagram pull request. `afk.py check` classifies the credential floor first, so outside coverage it returns `not-covered` unless the floor applies. Host prompts and questions work as usual outside the lease. |
+| `afk-mechanism` permission label, `delegation-sequence` Advisory line, `skills-architecture` verify box | Closed by the diagram pull request. The permission label names the Claude Code hook. The Advisory line no longer lists route, which `ledger.py start` and `delegate_env.py` enforce. The verify box and its alt say light modules run in parallel. |
 
 ## Owner decisions
 
@@ -446,7 +457,7 @@ None.
 - The baseline reproduction instructions in `docs/specs/token-budget.md` (code review of #512): point its pinned-checkout instructions at the re-measured exceptions in "Targets".
 - Pillar B evals: prompts may penalize a clarifying turn (#501), scaffolds do not isolate Git hooks (#501, #502), a stronger negative fixture for #502 (its negative case should implement the edge case but omit its proof), and `tests/test_eval_graders.py` does not catch a two-document `case.yaml`.
 - `brief_check.py` accepts an unfilled bracket placeholder and lacks fenced marker and label tests (#500).
-- Pillar B lessons: hints deferred by the re-sweep of 12/12/2026 (a project hook that must block on its own failure, `.worktreeinclude`, a fresh session after a long idle time).
+- Pillar B lessons: re-check the four named live pages for lessons added since the #487 inventory, for example deciding whether a hook failure should block the action.
 - Pillar B evals: run the eval cases of #501, #502 and #504, and check the third B criterion when they pass.
 - Hook launch: Codex, and any host without an exec-form hook launch, keeps a shell launch for its hooks as a recorded host limit (owner decision, 09/12/2026). Revisit when the host documents an argument-list launch.
 - Review carry: shipped in #524, not deferred. `review_route.py` now walks verified base merges before the first verdict too, and a binding on such a merge is ignored. The newest non-exempt head still needs its own binding, as before.

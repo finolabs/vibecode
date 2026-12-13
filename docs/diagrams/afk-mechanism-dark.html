@@ -17,7 +17,7 @@ svg{width:100%;min-width:900px;display:block}
 <p class="sub">The session where you type /afk gathers each registered coordinator’s questions, queue and blockers. Pick repositories before answering their questions. One lease covers those repositories and /afk stop reports their work.</p>
 <svg viewBox="0 0 1280 952" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="afk-mechanism-dark-title afk-mechanism-dark-desc">
 <title id="afk-mechanism-dark-title">afk: from coordinator intake to the stop report</title>
-<desc id="afk-mechanism-dark-desc">The shared repositories.json registry lists repositories and their coordinator sessions. It grants nothing. The session where you type /afk collects questions, queues and blockers from every registered coordinator. Coordinators reply without starting work. After five minutes, the initiating session checks any missing reply from outside and marks it unverified. Only that session asks you to tick repositories, then asks each repository’s questions in turn. One machine lease covers the selected repositories. Each selected coordinator gets its answers and queue, then wakes. Elsewhere, host prompts and questions work as usual and check returns not-covered. In covered repositories, each action goes through check. The credential floor and enabled default-branch guard park work. Questions and denied prompts go up the decision ladder, and the choice goes through check again. Host rules and server-side merge gates still apply. /afk stop lists merges, decisions and parked work by repository. You mark each decision kept or reversed.</desc>
+<desc id="afk-mechanism-dark-desc">The shared repositories.json registry lists repositories and their coordinator sessions. It grants nothing. The session where you type /afk collects questions, queues and blockers from every registered coordinator. Coordinators reply without starting work. After five minutes, the initiating session checks any missing reply from outside and marks it unverified. Only that session asks you to tick repositories, then asks each repository’s questions in turn. One machine lease covers the selected repositories. The initiating session notifies each selected coordinator, or prints the message for you to paste. Each coordinator checks coverage, reads its answers and queue, then sets its own host goal. Elsewhere, host prompts and questions work as usual, and check returns not-covered unless the credential floor applies, which it classifies first. In covered repositories, each action goes through check. The credential floor and enabled default-branch guard park work. Questions and denied prompts go up the decision ladder, and the choice goes through check again. Host rules and server-side merge gates still apply. /afk stop lists merges, decisions and parked work by repository. You mark each decision kept or reversed.</desc>
 <defs><marker id="afk-mechanism-dark-default" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#BCBCD0"/></marker><marker id="afk-mechanism-dark-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#E5D2F4"/></marker><marker id="afk-mechanism-dark-link" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#87D3E1"/></marker></defs>
 <rect width="100%" height="100%" fill="#050510"/>
 <path d="M320,96 H360" fill="none" stroke="#BCBCD0" stroke-width="1.2" marker-end="url(#afk-mechanism-dark-default)"/>
@@ -60,16 +60,16 @@ svg{width:100%;min-width:900px;display:block}
 <text x="1060" y="72" fill="#FFFFFF" font-size="16" font-weight="600" font-family="'Space Grotesk', system-ui, sans-serif" text-anchor="middle">The same session asks you</text>
 <text x="1060" y="96" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">tick repos, then answer each in turn</text>
 <text x="1060" y="116" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">one machine lease for ticked repos</text>
-<text x="1060" y="136" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">send each its answers and queue</text>
-<text x="1060" y="156" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">then wake its coordinator</text>
+<text x="1060" y="136" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">notify each, or print it to paste</text>
+<text x="1060" y="156" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">each checks, reads queue, sets goal</text>
 </g>
 <g class="node">
 <rect x="360" y="224" width="400" height="112" rx="8" fill="#050510"/>
 <rect x="360" y="224" width="400" height="112" rx="8" fill="#16162A" stroke="rgba(255,255,255,0.55)" stroke-width="1"/>
 <text x="560" y="256" fill="#FFFFFF" font-size="16" font-weight="600" font-family="'Space Grotesk', system-ui, sans-serif" text-anchor="middle">Before each covered action</text>
-<text x="560" y="280" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">afk.py check; outside: not-covered</text>
-<text x="560" y="300" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">outside: normal prompts and questions</text>
-<text x="560" y="320" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">inside: floor and guards park it</text>
+<text x="560" y="280" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">afk.py check: floor first, then coverage</text>
+<text x="560" y="300" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">outside: not-covered, prompts as usual</text>
+<text x="560" y="320" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">inside: guards park it too</text>
 </g>
 <g class="node">
 <rect x="880" y="224" width="360" height="112" rx="8" fill="#050510"/>
@@ -107,7 +107,7 @@ svg{width:100%;min-width:900px;display:block}
 <text x="560" y="544" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">3  deciders: advisor, choose mode</text>
 <text x="560" y="564" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">4  the host, table in view</text>
 <text x="560" y="584" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">run it: --approve-request,</text>
-<text x="560" y="604" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">the hook allows it once</text>
+<text x="560" y="604" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">Claude Code hook allows it once</text>
 <text x="560" y="624" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">a choice grants no authority</text>
 </g>
 <g class="node">
