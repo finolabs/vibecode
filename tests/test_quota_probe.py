@@ -124,10 +124,6 @@ class ParsersTest(unittest.TestCase):
                     self.assertEqual(qp.fresh(entry, current), expected)
 
     def test_strict_shapes_and_prompt(self):
-        bad = self.fixture("claude")
-        bad["result"] = "\n".join(x for x in bad["result"].splitlines() if not x.startswith("Current session"))
-        with self.assertRaises(qp.ShapeError):
-            qp.parse("claude", json.dumps(bad), MEASURED)
         for field in ("num_turns", "total_cost_usd"):
             bad = self.fixture("claude")
             bad[field] = 1
@@ -191,6 +187,32 @@ class ParsersTest(unittest.TestCase):
             bad = {**data, "result": data["result"].replace(old, new)}
             with self.subTest(line=new), self.assertRaises(qp.ShapeError):
                 qp.parse("claude", json.dumps(bad), MEASURED)
+
+    def test_claude_reply_without_a_session_line_stores_weekly_groups_only(self):
+        # Claude Code 2.1.346 can print no `Current session` line: the 5-hour window is then not reported.
+        self.require_claude_zone()
+        data = self.fixture("claude")
+        data["result"] = "\n".join((
+            "Current week (all models): 95% used · day 7 of 7 · resets Dec 14 at 4pm (Asia/Saigon)",
+            "Current week (Fable): 0% used · resets Dec 14 at 4pm (Asia/Saigon)"))
+        measured = qp.timestamp("2026-12-13T05:00:00Z")
+        groups = qp.parse("claude", json.dumps(data), measured)
+        self.assertEqual([item["name"] for item in groups], ["week-all", "week-model"])
+        self.assertAlmostEqual(groups[0]["remaining_fraction"], .05)
+        self.assertAlmostEqual(groups[1]["remaining_fraction"], 1.0)
+        week = data["result"].splitlines()
+        session = "Current session: 37% used · resets Dec 13 at 5pm (Asia/Saigon)"
+        refused = {
+            "two session lines": [session, "Current session: 0% used"] + week,
+            "session beside unused": [session, session] + week,
+            "no week-all": week[1:],
+            "two week-all": [week[0]] + week,
+            "no week-model": week[:1],
+            "unmatched line": ["Current extra: soon"] + week}
+        for label, lines in refused.items():
+            bad = {**data, "result": "\n".join(lines)}
+            with self.subTest(case=label), self.assertRaises(qp.ShapeError):
+                qp.parse("claude", json.dumps(bad), measured)
 
     def test_an_unused_agy_window_without_reset_is_skipped(self):
         # agy 1.5.29 gives an unused 5-hour window no reset_time: it records no pool, the weekly one still parses.
