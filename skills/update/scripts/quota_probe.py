@@ -150,7 +150,8 @@ def parse_agy(data, measured=None):
 
 
 CLAUDE_LINE = re.compile(
-    r"Current (session|week \(([^()\r\n]+)\)): ([0-9]+(?:\.[0-9]+)?)% used(?: · day [1-7] of 7)? · resets "
+    r"Current (session|week \(([^()\r\n]+)\)): ([0-9]+(?:\.[0-9]+)?)% used"
+    r"(?: · (?:day [1-7] of 7|(?:[0-5]h|(?:[0-4]h )?[0-5]?[0-9]m) of 5h))? · resets "
     r"([A-Z][a-z]{2}) ([0-9]{1,2}) at ([0-9]{1,2})(?::([0-9]{2}))?(am|pm) "
     r"\(([A-Za-z_]+(?:/[A-Za-z0-9_+-]+)*)\)")
 MONTHS = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split()

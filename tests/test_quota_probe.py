@@ -214,6 +214,26 @@ class ParsersTest(unittest.TestCase):
             with self.subTest(case=label), self.assertRaises(qp.ShapeError):
                 qp.parse("claude", json.dumps(bad), measured)
 
+    def test_claude_session_line_with_elapsed_time_is_read(self):
+        # Claude Code 2.1.346 can add how much of the 5-hour window has passed.
+        self.require_claude_zone()
+        data = self.fixture("claude")
+        week = ("Current week (all models): 2% used · resets Dec 20 at 6pm (Asia/Saigon)",
+                "Current week (Fable): 2% used · resets Dec 20 at 6pm (Asia/Saigon)")
+        measured = qp.timestamp("2026-12-13T12:05:00Z")
+        line = "Current session: 15% used · {} · resets Dec 13 at 11:20pm (Asia/Saigon)"
+        for elapsed in ("45m of 5h", "3h of 5h", "1h 20m of 5h", "0m of 5h"):
+            data["result"] = "\n".join((line.format(elapsed),) + week)
+            with self.subTest(elapsed=elapsed):
+                groups = qp.parse("claude", json.dumps(data), measured)
+                self.assertEqual([item["name"] for item in groups], ["session", "week-all", "week-model"])
+                self.assertAlmostEqual(groups[0]["remaining_fraction"], .85)
+                self.assertEqual(groups[0]["reset_time"], "2026-12-13T16:20:00Z")
+        for elapsed in ("6h of 5h", "45 of 5h", "of 5h", "45m of 7d"):
+            data["result"] = "\n".join((line.format(elapsed),) + week)
+            with self.subTest(elapsed=elapsed), self.assertRaises(qp.ShapeError):
+                qp.parse("claude", json.dumps(data), measured)
+
     def test_an_unused_agy_window_without_reset_is_skipped(self):
         # agy 1.5.29 gives an unused 5-hour window no reset_time: it records no pool, the weekly one still parses.
         data = self.fixture("agy")

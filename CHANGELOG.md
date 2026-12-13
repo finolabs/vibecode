@@ -145,7 +145,7 @@ In phase 0 the removals below are breaking, so this release bumps MINOR, and the
 ### Fixed
 
 - `/setup doctor` names routed Claude and Codex installs missing a config folder and points to `/setup quota`.
-- The quota probe reads a Claude usage reply that has no `Current session` line and stores its weekly groups, instead of refusing it and keeping an older reading.
+- The quota probe reads a Claude usage reply that has no `Current session` line and stores its weekly groups, instead of refusing it and keeping an older reading. It also reads a session line that says how much of the 5-hour window has passed.
 - The open-dispatch reminder reads whole lines in the last 4 MiB of the ledger.
 - The upgrade checklist keeps the settings step open when a converted install loses `settings.json`.
 - UI review uses user-supplied references and captures only the app window. Captures are model context for the reviewing provider.
