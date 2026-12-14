@@ -13,7 +13,7 @@ from pathlib import Path
 from unittest import mock
 
 from tests.data_root_fixture import account
-from tests.decision_matrix_fixture import ROOT, host, machine, reach, rc, reading, rp, rr
+from tests.decision_matrix_fixture import ROOT, host, load, machine, reach, rc, reading, rp, rr
 
 dm = rp.dm  # the module the consumers import (the fixture's `dm` is a separate load of the same file)
 
@@ -123,7 +123,7 @@ class ReviewHolderEveryLevel(unittest.TestCase):
 import review_config as config  # noqa: E402  the copy route_pick and review_route import
 
 BARE = machine() + reach()  # no `## Assignment matrix`
-SECTION = host(["codex: levels 1-5; roles code-review, security-review", "claude: levels 1-5"])
+SECTION = host(["codex: levels 1-5; roles code-review, security-review, docs-review", "claude: levels 1-5"])
 
 
 def C(install, model, effort):
@@ -143,6 +143,9 @@ def source(text, data=None, raw=None):
 
 CODE_FIRST = {"review.code": {"1-5": [C("antigravity", "gemini-4-carbon", "medium"), C("codex", "gpt-6.2-sol", "medium")]},
               "review.security": {"1-5": [C("codex", "gpt-6.2-sol", "medium"), C("claude", "claude-sonnet-5-5", "medium")]},
+              "review.docs": {"1-5": [C("antigravity", "gemini-4-neon", "medium")]},
+              "advisor.choose": {"1-5": [C("antigravity", "gemini-4-neon", "medium"),
+                                         C("codex", "gpt-6.2-sol", "medium")]},
               "implement.feature": {"1-4": [C("codex", "gpt-6.2-sol", "medium"), C("claude", "claude-sonnet-5-5", "medium")],
                                     "5": {"plan": True, "run": [C("codex", "gpt-6.2-astra", "medium"),
                                                                 C("claude", "claude-opus-5-5", "high")]}}}
@@ -154,17 +157,17 @@ class SourceStateMatrix(unittest.TestCase):
     """Each reader per source state: `none`, `legacy`, `legacy-newer`, `matrix`, `invalid` and `unsupported`, each with and
     without a usable legacy section where E7 distinguishes them."""
 
-    def states(self):
-        return {
-            "none": source(BARE),
-            "legacy": source(SECTION),
-            "matrix": source(BARE, matrix(CODE_FIRST)),
-            "invalid": source(BARE, raw=BROKEN),
-            "invalid+legacy": source(SECTION, raw=BROKEN),
-            "unsupported": source(BARE, raw=NEWER),
-            "unsupported+legacy": source(SECTION, raw=NEWER),
-            "legacy-newer": source(SECTION, dict(matrix(CODE_FIRST), source={"legacy_digest": "0" * 64, "converted": None})),
+    def files(self):
+        stale = dict(matrix(CODE_FIRST), source={"legacy_digest": "0" * 64, "converted": None})
+        return dict.fromkeys(("none", "legacy")) | {
+            "matrix": json.dumps(matrix(CODE_FIRST)).encode(),
+            "invalid": BROKEN, "invalid+legacy": BROKEN,
+            "unsupported": NEWER, "unsupported+legacy": NEWER,
+            "legacy-newer": json.dumps(stale).encode(),
         }
+
+    def states(self):
+        return {name: source(self.text(name), raw=raw) for name, raw in self.files().items()}
 
     def text(self, name):
         return SECTION if name.endswith("legacy") or name == "legacy-newer" else BARE
@@ -202,6 +205,26 @@ class SourceStateMatrix(unittest.TestCase):
     def test_route_pick_retry_in_a_matrix_points_to_retry_from(self):
         self.assertEqual(printed(BARE, retry=True, source=source(BARE, matrix(CODE_FIRST))), [rp.RETRY_FROM])
 
+    def test_volume_pick_passes_only_the_eligible_capped_tuple_to_the_budget_command(self):
+        row = [C("codex", "gpt-6-sol", "medium"), C("claude", "claude-fable-5-2", "medium"),
+               C("antigravity", "gemini-4-neon", "high")]
+        found = source(BARE, matrix({"implement.migrate": {
+            "1-4": row, "5": {"plan": True, "run": row}}}))
+        lines = printed(BARE, "implement.migrate", level=3, source=found)
+        chosen = [line.split()[:3] for line in lines if " effort=" in line]
+        self.assertEqual(chosen, [["antigravity", "gemini-4-neon-medium", "effort=medium"]])
+        self.assertIn("drop codex: model unavailable", lines)
+        self.assertIn("drop claude: below level floor", lines)
+        install, model, effort = chosen[0]
+        tier = dm.tier_of(dm.family_of(install), model)
+        self.assertEqual(tier, "frontier")
+        route_task = load(ROOT / "scripts/route_task.py", "routing_budget_command")
+        with contextlib.redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(route_task.main(["--kind", "implement", "--grade", "hard", "--tier", tier,
+                                              "--effort", effort.removeprefix("effort=")]), 0)
+        self.assertEqual(output.getvalue(), "route kind=implement grade=hard tier=frontier effort=medium "
+                                            "budget-min=60-90 runs-as=headless reason=required model=coordinator\n")
+
     def test_review_route(self):
         legacy = rr.route("claude", SECTION, [], kinds=("code", "security"), level=3)
         for name, found in self.states().items():
@@ -222,7 +245,8 @@ class SourceStateMatrix(unittest.TestCase):
 
     def test_review_config(self):
         expected = {"none": ("absent", None, {"judge": "host"}),
-                    "legacy": ("valid", 2, {"judge": "host", "code review": "codex", "security review": "codex"}),
+                    "legacy": ("valid", 2, {"judge": "host", "code review": "codex", "security review": "codex",
+                                            "docs review": "codex"}),
                     "invalid": ("unset", None, {"judge": "host"}), "unsupported": ("unset", None, {"judge": "host"})}
         for name, found in self.states().items():
             text = self.text(name)
@@ -239,6 +263,73 @@ class SourceStateMatrix(unittest.TestCase):
         self.assertEqual(config.read_roles(SECTION), expected["legacy"][2])
         self.assertEqual(config.review_families(SECTION), {"claude", "codex"})
         self.assertEqual(config.matrix_state(BARE), "absent")
+
+    def test_review_metadata_uses_the_effective_source(self):
+        for name, found in self.states().items():
+            text = self.text(name)
+            with self.subTest(state=name):
+                pools = rr.review_pools(text, "antigravity", "docs", 3, source=found)
+                states = rr.review_states(text, [], "docs-review", 3, source=found)
+                kind = rr.effective_kind(text, [], "docs", ["claude"], 3, source=found)
+                self.assertEqual(pools, ["gemini"] if name == "matrix" else [None])
+                self.assertEqual(states["claude"], "out" if name == "matrix" else "unknown")
+                self.assertEqual(kind, "docs" if name == "matrix" or found.legacy else "code")
+
+    def test_doctor_reports_no_route_for_rejected_sources_without_legacy(self):
+        with mock.patch.object(sys, "path", sys.path[:]):
+            doctor = load(ROOT / "skills/setup/scripts/checkup.py", "routing_source_doctor")
+        files = self.files()
+        for name in ("invalid", "unsupported"):
+            raw = files[name]
+            with self.subTest(state=name), mock.patch.object(dm, "read_file", return_value=(raw, None)), \
+                    mock.patch.dict(sys.modules, {"decision_matrix": dm}):
+                row = doctor.decision_matrix_evidence("ok", BARE)
+                self.assertEqual(row["status"], "missing")
+                self.assertIn(f"source={name}", row["reason"])
+                self.assertIn("no route", row["reason"])
+
+    def test_choose_command_respects_one_or_zero_lease_hosts(self):
+        for name, found in self.states().items():
+            for lease in ("codex", ""):
+                stdout = io.StringIO()
+                with self.subTest(state=name, lease=lease), contextlib.redirect_stdout(stdout), \
+                        mock.patch.object(dm, "host_text", return_value=self.text(name)), \
+                        mock.patch.object(dm, "load_source", return_value=found), \
+                        mock.patch.object(dm, "quota_lines", return_value=[]):
+                    self.assertEqual(dm.main(["resolve", "--row", "advisor.choose", "--level", "3",
+                                              "--coordinator", "claude", "--lease-hosts", lease]), 0)
+                    lines = stdout.getvalue().splitlines()
+                    routes = [line.split()[:3] for line in lines if " effort=" in line]
+                    if name in ("invalid", "unsupported"):
+                        self.assertEqual(lines, [f"runnable source={name}", found.note])
+                    elif lease:
+                        self.assertEqual(routes, [["codex", "gpt-6.2-sol", "effort=medium"]])
+                    else:
+                        self.assertEqual(routes, [])
+                        self.assertIn("no eligible candidate", lines)
+
+    def test_advisor_goal_and_committee_keep_routes_only_from_a_usable_source(self):
+        for name, found in self.states().items():
+            if name in ("legacy", "matrix"):  # The advisor parity tests cover these two sources.
+                continue
+            for row in ("advisor", "advisor.goal", "committee"):
+                with self.subTest(state=name, row=row):
+                    ctx = dm.Context(self.text(name), found.data, found.state, "claude")
+                    lines = dm.resolve_lines(ctx, found, row, 3)
+                    if name in ("invalid", "unsupported"):
+                        self.assertEqual(lines, [f"runnable source={name}", found.note])
+                        continue
+                    if found.note:
+                        self.assertIn(found.note, lines)
+                    routes = [line for line in lines if " effort=" in line]
+                    if row == "committee":
+                        coordinator, other = routes
+                        self.assertEqual(coordinator.split()[:3], ["claude", "claude-sonnet-5-5", "effort=medium"])
+                        self.assertIn("seat=coordinator", coordinator)
+                        self.assertIn("seat=other", other)
+                    else:
+                        other = routes[0]
+                    self.assertEqual(other.split()[:3], ["codex", "gpt-6.2-sol", "effort=medium"])
 
     def test_summary_closed_facts(self):
         def summary(text, found):
