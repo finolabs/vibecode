@@ -266,7 +266,7 @@ settings.delegation = interleave
         self.config.parent.rename(target)
         self.config.parent.symlink_to(target, target_is_directory=True)
         self.assertEqual(self.run_hook(), "")
-        self.run_writer("keep")
+        self.run_writer("keep", rejected=True)  # no keep line, so no decision and no receipt
         self.run_writer("implement", rejected=True)
         self.assertFalse(self.folder.exists())
 
@@ -805,6 +805,15 @@ auto_gate.fcntl.flock = contend
         import fnl_metrics
         self.assertEqual(set(fnl_metrics.SCHEMA["kept"]), {"tasks", "reason", "route_by"})
 
+    def test_failed_keep_line_writes_no_decision_and_no_receipt(self):
+        self.routed_config("claude")
+        (self.home / ".finolabs/vibecode/ledger.jsonl").mkdir(parents=True)  # the line cannot be appended
+        result = self.keep("--reason", "hard-grade")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertNotIn("keep receipt", result.stdout)
+        self.assertEqual(result.stderr.count("\n"), 1, result.stderr)
+        self.assertFalse(self.state.exists())
+
     def test_needs_context_requires_one_missing_word(self):
         for args in (("--reason", "needs-context"), ("--reason", "hard-grade", "--missing", "too-large"),
                      ("--reason", "needs-context", "--missing", "other"), ("--reason", "never-delegated", "--branch", "a b")):
@@ -1011,7 +1020,7 @@ auto_gate.fcntl.flock = contend
                                 capture_output=True, text=True, timeout=5)
         if rejected:
             self.assertNotEqual(result.returncode, 0)
-            self.assertIn("invalid data root" if kind == "keep" else "routing query failed", result.stderr)
+            self.assertIn("keep line could not be written" if kind == "keep" else "routing query failed", result.stderr)
             return
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertRegex(result.stderr, r"\A(label: [^\n]+\n)?"

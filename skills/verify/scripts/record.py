@@ -415,6 +415,13 @@ def main():
                 parser.exit(2, "record: keep refused: under Delegation mode auto the route picks another install, "
                                "so keep at most one task; dispatch the others with ledger.py start\n")
         print("keep route: %s %s" % (agent, model) if agent else "keep route: none")
+    # The keep line comes first: without it there is no decision and no receipt.
+    try:
+        append_keep(args)
+    except ImportError:
+        pass  # another copy: the routing warning already said the keep was not routed
+    except (Exception, SystemExit):
+        parser.exit(1, "record: keep refused: the keep line could not be written to the ledger\n")
     try:
         from auto_gate import bucket, write_decision
         if gate_on:
@@ -423,12 +430,6 @@ def main():
                 write_decision(key, "keep")
     except Exception:
         pass  # gate state must never change this command's output or exit code
-    try:
-        append_keep(args)
-    except ImportError:
-        pass  # another copy: the routing warning already said the keep was not routed
-    except (Exception, SystemExit):
-        print("record: keep line not recorded in the ledger", file=sys.stderr)
     print("keep receipt: tasks=%d reason=%s route_by=%s" % (args.tasks, args.reason, args.route_by))
 
 
