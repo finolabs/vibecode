@@ -11,7 +11,10 @@ migrate --apply --expect <hex>   write the previewed changes after a backup, the
 """
 import argparse
 from datetime import date
-import fcntl
+try:
+    import fcntl
+except ImportError:
+    raise ImportError("finolabs-vibecode needs POSIX file APIs (pwd, fcntl) and supports macOS and Linux; on Windows run it under WSL.") from None
 import hashlib
 import re
 import sys
