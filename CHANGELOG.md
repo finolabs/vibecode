@@ -5,6 +5,7 @@ All notable changes to this plugin are documented here. The format follows [Keep
 ## [Unreleased]
 
 - Release setup explains that commands such as `sh -c` with a command string are refused.
+- Codex update plans list plugins by catalog to avoid a stalled unscoped listing.
 
 ## [0.4.0] - 2026-12-12
 
