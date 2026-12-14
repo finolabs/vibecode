@@ -549,7 +549,7 @@ def main():
         folder = explicit.get('CODEX_HOME', explicit.get('CLAUDE_CONFIG_DIR'))
         release = validate_dispatch(args.family, argv, folder, launch, ident or '')
         argv = run_name_argv(args.family, argv, ident)
-        env =run_env.environment(names=names, explicit=explicit)
+        env = run_env.environment(names=names, explicit=explicit)
         # Worker mode (docs/specs/worker-mode.md): every child carries its validated id and the fixed role marker.
         if ident:
             env['FNL_DISPATCH_ID'] = ident
