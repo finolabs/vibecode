@@ -130,6 +130,64 @@ class WorktreeCleanTest(unittest.TestCase):
         self.assertTrue(path.exists())
         self.assertIn("feat-locked", self.branches())
 
+    def test_clean_worktrees_keeps_a_worktree_with_a_process_in_a_subfolder(self):
+        path = self.worktree("feat-busy")
+        self.dispatch(path)
+        nested = path / "folder"
+        nested.mkdir()
+        previous = os.getcwd()
+        os.chdir(nested)
+        try:
+            out = self.ledger_run("clean-worktrees")
+        finally:
+            os.chdir(previous)
+        self.assertTrue(path.exists())
+        kept = [line for line in out.stderr.splitlines() if line.startswith("ledger: kept worktree ")]
+        self.assertEqual(len(kept), 1)
+        self.assertIn("a live process has its working folder inside it", kept[0])
+
+    def test_clean_worktrees_keeps_a_worktree_when_process_folders_are_unknown(self):
+        path = self.worktree("feat-unknown-cwd")
+        self.dispatch(path)
+        ledger, _ = self.load_ledger()
+        lsof = "lsof"
+        reading = b"n/\0"
+        real_run = subprocess.run
+        for label, executable, result in (
+                ("missing", None, None),
+                ("nonzero exit", lsof, subprocess.CompletedProcess([lsof], 1, reading, b"")),
+                ("stderr", lsof, subprocess.CompletedProcess([lsof], 0, reading, b"warning")),
+                ("timeout", lsof, subprocess.TimeoutExpired(lsof, 2)),
+                ("empty", lsof, subprocess.CompletedProcess([lsof], 0, b"", b""))):
+            with self.subTest(label=label):
+                def read_cwd(argv, **kwargs):
+                    if argv[0] != lsof:
+                        return real_run(argv, **kwargs)
+                    if isinstance(result, subprocess.TimeoutExpired):
+                        raise result
+                    return result
+
+                with mock.patch.object(ledger.shutil, "which", return_value=executable), \
+                        mock.patch.object(ledger.subprocess, "run", side_effect=read_cwd):
+                    lines, _ = ledger.clean_worktrees(str(self.main), forge=False)
+                self.assertTrue(path.exists(), lines)
+                self.assertTrue(any("kept worktree" in line and "process working folders could not be checked" in line
+                                    for line in lines), lines)
+
+    def test_clean_worktrees_keeps_a_worktree_when_the_final_process_check_finds_a_process(self):
+        path = self.worktree("feat-late-cwd")
+        self.dispatch(path)
+        ledger, _ = self.load_ledger()
+        with mock.patch.object(ledger, "process_cwd_reason",
+                               side_effect=[None, "a live process has its working folder inside it"]) as check:
+            lines, _ = ledger.clean_worktrees(str(self.main), forge=False)
+        self.assertEqual(check.call_count, 2)
+        self.assertEqual(Path(check.call_args_list[0].args[1]), path)
+        self.assertTrue(ledger.retiring_name(check.call_args_list[1].args[1]))
+        self.assertTrue(path.exists(), lines)
+        self.assertTrue(any("kept worktree" in line and "a live process has its working folder inside it" in line
+                            for line in lines), lines)
+
     def test_unmerged_dirty_open_and_foreign_worktrees_stay(self):
         unmerged = self.worktree("feat-c", merge=False)
         self.dispatch(unmerged)
@@ -285,7 +343,7 @@ class WorktreeCleanTest(unittest.TestCase):
         self.assertFalse((retired / "cache").exists())
         self.assertFalse((retired / "evals/results/link").is_symlink())
 
-    def test_an_archive_collision_keeps_the_worktree_and_the_existing_file(self):
+    def test_an_archive_collision_uses_a_separate_folder(self):
         path = self.worktree("copy-collision")
         self.dispatch(path)
         retired = self.ignored_results(path)
@@ -295,10 +353,11 @@ class WorktreeCleanTest(unittest.TestCase):
             folder.chmod(0o700)
         existing.write_text("earlier")
         existing.chmod(0o600)
-        out = self.ledger_run("clean-worktrees", code=1)
-        self.assertIn("could not preserve ignored results", out.stderr)
-        self.assertTrue(path.exists())
+        self.ledger_run("clean-worktrees")
+        self.assertFalse(path.exists())
         self.assertEqual(existing.read_text(), "earlier")
+        saved, = (folder for folder in retired.parent.iterdir() if folder != retired)
+        self.assertEqual((saved / "evals/results/transcript.txt").read_text(), "evals/results/transcript.txt")
 
     def test_an_inherited_gh_repo_never_proves_a_merge(self):
         path = self.worktree("feat-l", merge=False)

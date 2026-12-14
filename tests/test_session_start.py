@@ -79,15 +79,23 @@ class SessionStartTest(SyntheticStateTest):
     def test_other_holder_adds_one_advisory_and_errors_are_silent(self):
         raw = b'{"source":"startup","session_id":"synthetic"}'
         baseline, _ = self.run_hook(raw)
-        holder = mock.Mock(return_value="other host=codex since=2026-12-12T01:00:00Z")
+        holder = mock.Mock(return_value="other host=codex since=2026-12-12T01:00:00Z age=2m")
         out, _ = self.run_hook(raw, holder=holder)
         self.assertEqual(out, baseline + b"Another session coordinates this repository (host=codex "
-                                        b"since=2026-12-12T01:00:00Z). Ask the user before writing.\n")
-        holder.assert_called_once_with(os.getcwd(), "synthetic")
+                                        b"since=2026-12-12T01:00:00Z age=2m). Ask the user before writing.\n")
+        holder.assert_called_once_with(os.getcwd(), "synthetic", advisory=True)
         holder.return_value = "mine"
         self.assertEqual(self.run_hook(raw, holder=holder)[0], baseline)
         holder.side_effect = OSError("private")
         self.assertEqual(self.run_hook(raw, holder=holder)[0], baseline)
+
+    def test_stale_holder_adds_one_advisory(self):
+        raw = b'{"source":"startup","session_id":"synthetic"}'
+        baseline, _ = self.run_hook(raw)
+        holder = mock.Mock(return_value="stale host=codex since=2026-12-12T01:00:00Z age=10081m")
+        out, _ = self.run_hook(raw, holder=holder)
+        self.assertEqual(out, baseline + b"Repository holder is stale (host=codex "
+                                        b"since=2026-12-12T01:00:00Z age=10081m). Ask the user before writing.\n")
 
     def after_compact(self):
         return self.baseline("on") + hook.COMPACT_TITLE.encode() + hook.COMPACT_DELEGATION.encode()

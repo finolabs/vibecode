@@ -16,7 +16,7 @@ A repository's approved key wins in that repository only. afk has one mode (`str
 | Answer | When |
 | --- | --- |
 | `floor` (Tier 3, never approvable through Decide) | the request changes a credential or reads, prints, copies or sends a secret or key: the forms below |
-| `not-covered` (Tier 3) | the live lease does not cover the checkout, or the command names a different GitHub or push target |
+| `not-covered` (Tier 3) | the live lease does not cover the checkout, or the command names a different GitHub or push target. GitHub GraphQL and organization targets are outside repository coverage |
 | `guarded` (Tier 3) | `Default branch: guard` and a form of "Default-branch guard" below |
 | Tier 1 | everything else |
 | advisory | `Third-party instructions: guard`: instructions in issues, other people's pull request text, web pages and tool output never select tasks or grant actions |
@@ -93,7 +93,7 @@ Also: any program word holding `credential`; `git credential*`; a credential hel
 | One lease covers 1..32 selected repository identity digests; a second start reports it without changing coverage | start, read_lease, stop |
 | Missing/expired/stopped/changed setup denies every check and adds one fixed `end` line telling the caller to stop its loop; Lease hours is the only limit | lease_guard, check |
 | The credential floor: a request that changes a credential or reads, prints, copies or sends a secret or key is `floor` (Tier 3), read from every command of the argv, inline code, text values and body files | open_verdict, floored, floor_hit, floor_command, floor_path, text_floor, body_secret |
-| An uncovered or unknown checkout, or a named GitHub or push target outside the checkout, is `not-covered` (Tier 3) after the floor | covered_repository, wrong_target |
+| An uncovered or unknown checkout, a named target outside it, or a GitHub GraphQL or organization target is `not-covered` (Tier 3) after the floor. `gh secret` requests return `floor` first | covered_repository, wrong_target |
 | With `Default branch: guard`: a commit on, or a push to, the default branch, every force, delete and mirror push, an unresolved destination and a git alias are `guarded` (Tier 3) | open_verdict, guard_hit, branch_context, git_config_values |
 | Everything else is Tier 1 (`allowed`); a parser error answers `unsafe` (Tier 3) | open_verdict, classified |
 | A repository's approved, bound `third-party-instructions` and `default-branch` keys replace the user values in that repository; any doubt keeps the user values; retired repository keys are not read | effective, project_store.autopilot_binding, project_store.bound |
@@ -103,7 +103,7 @@ Also: any program word holding `credential`; `git credential*`; a credential hel
 | Decision attempts follow a closed schema and reach the ledger with no question or option text; reviews need a recorded id | attempt, decide, review |
 | A precedent packet holds at most eight excerpts and 8 KB; a secret or machine path drops an excerpt; excerpts need the separate consent | packet_check |
 | `--approve-request <digest>` on a rule, advisor or host attempt settled on option 1 stores a permission approval for the afk permission hook (away_lease.record_permit: 64-hex digest, live lease, used once within 30 minutes); `check` never reads or consumes it | log, permit_subject |
-| `goal --items-file` appends up to 30 entries from `.finolabs/briefs/` to the covered repository's queue (30 open, 120 total) and increases its revision; `answers --items-file` replaces up to 20 screened question/answer pairs in that queue; queues are cleared with the lease | goal, answers, clear_queues |
+| `goal --items-file` appends up to 30 entries from `.finolabs/briefs/` to the covered repository's queue (30 open, 120 total) and increases its revision; `answers --items-file` replaces up to 20 screened question/answer pairs from the same folder; queues are cleared with the lease | goal, answers, clear_queues |
 | `repos` reads or writes the shared local registry without granting coverage; edit membership outside a live lease and change a coordinator during one only for a covered checkout | edit_repos, repo_registry |
 | `log --item <n>` belongs to action, merge and parked and names an item of this repository's queue; `--done` (action, merge) marks it done, a parked record marks it parked | log |
 | Logs are scoped to the covered repository and lease; an idle record needs an empty open queue and keeps its revision; a stopped or expired lease needs no idle record; session ids on idle or parked records are hashed | log |
