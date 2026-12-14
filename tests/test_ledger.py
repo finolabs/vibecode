@@ -1212,6 +1212,15 @@ else:
         self.assertEqual(self.records()[-1]["head0"], head)
         self.run_ledger(*START, "--checkout", str(Path(self.dir.name)))
         self.assertIsNone(self.records()[-1]["head0"])
+        for branch in ("fix/\u00e4nderung", "fix/a+b"):  # names the gate accepts but refs/ ASCII paths do not
+            git("checkout", "-qb", branch)
+            git("commit", "--allow-empty", "-qm", branch)
+            self.run_ledger(*START, "--checkout", str(repo))
+            self.assertEqual(self.records()[-1]["head0"], git("rev-parse", "HEAD"))
+        git("pack-refs", "--all")
+        self.run_ledger(*START, "--checkout", str(repo))
+        self.assertEqual(self.records()[-1]["head0"], git("rev-parse", "HEAD"))
+        git("checkout", "-q", head)
         before = self.run_ledger("open").stdout
         with self.path.open("a") as stream:
             stream.write(json.dumps({"event": "keep", "ts": "2026-12-15T00:00:00+00:00", "project": "demo",

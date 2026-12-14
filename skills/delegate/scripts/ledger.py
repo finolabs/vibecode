@@ -636,10 +636,39 @@ def checkout_head(checkout):
         import git_metadata
         import review_route
         _root, git_dir, common = git_metadata.checkout_dirs(checkout)
-        head = review_route.resolve_ref(git_dir, common, "HEAD")
+        try:
+            head = review_route.resolve_ref(git_dir, common, "HEAD")
+        except ValueError:
+            head = branch_head(review_route, git_dir, common)
         return head if isinstance(head, str) and re.fullmatch(r"[0-9a-f]{40}", head) else None
     except Exception:
         return None
+
+
+def branch_head(review_route, git_dir, common):
+    """The commit of the branch `HEAD` names when the branch is one the auto gate accepts but `resolve_ref` does not
+    (non-ASCII and other characters), read with the same bounded, owner-checked readers. Raises otherwise."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from auto_gate import BRANCH
+    text = review_route.bounded(git_dir / "HEAD", 4096).decode("utf-8").strip()
+    if not text.startswith("ref: refs/heads/") or not BRANCH.fullmatch(text[len("ref: refs/heads/"):]):
+        raise ValueError("not a branch the gate accepts")
+    ref = text[len("ref: "):]
+    for directory in (git_dir, common):
+        try:
+            value = review_route.bounded(directory / ref, 4096).decode("ascii").strip()
+        except FileNotFoundError:
+            continue
+        if re.fullmatch(r"[0-9a-f]{40}", value):
+            return value
+        raise ValueError("invalid ref")
+    try:
+        for line in review_route.bounded(common / "packed-refs").decode("utf-8").splitlines():
+            if line.endswith(" " + ref) and re.fullmatch(r"[0-9a-f]{40}", line[:40]):
+                return line[:40]
+    except FileNotFoundError:
+        pass
+    raise ValueError("unknown ref")
 
 
 def branch_name(value):

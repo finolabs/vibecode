@@ -8,6 +8,7 @@ start of work for the new branch the command names with a literal word, else it 
 """
 
 import os
+import re
 import signal
 import sys
 
@@ -17,11 +18,13 @@ BASH_KEYS = {"command", "description", "timeout", "run_in_background"}
 
 INPUT_LIMIT = 64 * 1024
 LINKS = {"&&", "||", ";", "|", "\n"}
+BRACE_EXPANSION = re.compile(r"\{[^{}]*(?:,|\.\.)[^{}]*\}")
 OPERATORS = (";;&", ";;", ";&", "&&", "||", "|&", "&>>", "&>", "<<<", "<<-", "<<", ">>",
              "<&", ">&", "<>", ">|", "<", ">", ";", "&", "|", "(", ")", "\n")
 REDIRECTIONS = {op for op in OPERATORS if "<" in op or ">" in op}
 GROUPS = {"if": "fi", "for": "done", "select": "done", "while": "done", "until": "done", "{": "}", "[[": "]]"}
 OPAQUE = "\0"  # impossible literal input; expansions cannot supply a verb or option
+BRACE = "\1"  # impossible literal input; marks an unquoted brace expansion, which makes its link no decision
 
 # Per subcommand: flags, options whose value is the next word, `--name=` prefixes, create options, operand range.
 FORMS = {
@@ -71,7 +74,7 @@ class ShellReader:
     def word(self, depth, stop="", delimiter=False):
         """Read a word, or the opaque contents of an arithmetic/parameter expansion."""
         source = self.command
-        quote, quoted, nesting, parts = "", False, 0, []
+        quote, quoted, nesting, parts, shape = "", False, 0, [], []
         while self.pos < len(source):
             char = source[self.pos]
             following = self.pos + 1
@@ -144,8 +147,11 @@ class ShellReader:
                 parts.append(OPAQUE)
             else:
                 parts.append(char)
+                shape.append(char if not quote else "q")
         if quote or stop:
             raise ValueError
+        if not delimiter and BRACE_EXPANSION.search("".join(shape)):
+            parts.append(BRACE)
         return "".join(parts), quoted
 
     def expansion(self, depth, stop):
@@ -310,9 +316,17 @@ def starts_work(command):
 
 def starts_link(words):
     """The literal branch a listed git form creates, or None. An opaque part can occur in an argument, never in an
-    option name; a branch name holding one is not literal, and `git worktree add` without `-b` or `-B` names none."""
+    option name; a branch name holding one is not literal, and `git worktree add` without `-b` or `-B` names none.
+    A link with an unquoted brace expansion, or whose name is no valid branch, is no decision and hides no later
+    link."""
+    if any(BRACE in word for word in words):
+        return None
     found = starts_form(words)
-    return found if found and OPAQUE not in found else None
+    try:
+        from auto_gate import BRANCH
+    except ImportError:
+        return None  # no helper beside this script: no decision
+    return found if found and OPAQUE not in found and BRANCH.fullmatch(found) else None
 
 
 def starts_form(words):
@@ -382,6 +396,16 @@ def main():
         tool_input = event.get("tool_input")
         if not isinstance(tool_input, dict):
             return 0  # an incomplete event spends no denial; a file tool's target and content are never read
+        # Decide nothing unless this file is the plugin's own script (docs/specs/auto-gate-start-of-work.md, launch).
+        root = os.environ.get("CLAUDE_PLUGIN_ROOT")
+        if not root or not os.path.isabs(root):
+            return 0
+        root = os.path.realpath(root)
+        if os.path.commonpath([root, os.path.realpath(__file__)]) != root:
+            return 0
+
+        sys.dont_write_bytecode = True
+        sys.path.insert(0, str(Path(__file__).resolve().parent))  # the reader checks names with auto_gate.py
         branch = None
         if tool == "Bash":
             # Monitor has its own matcher and tool name; unexpected Bash keys also allow.
@@ -396,16 +420,6 @@ def main():
         if not isinstance(cwd, str) or not os.path.isabs(cwd):
             return 0
 
-        # Decide nothing unless this file is the plugin's own script (docs/specs/auto-gate-start-of-work.md, launch).
-        root = os.environ.get("CLAUDE_PLUGIN_ROOT")
-        if not root or not os.path.isabs(root):
-            return 0
-        root = os.path.realpath(root)
-        if os.path.commonpath([root, os.path.realpath(__file__)]) != root:
-            return 0
-
-        sys.dont_write_bytecode = True
-        sys.path.insert(0, str(Path(__file__).resolve().parent))
         import settings
         from auto_gate import enabled, bucket, claim_denial
 

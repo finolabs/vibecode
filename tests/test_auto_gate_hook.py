@@ -435,7 +435,9 @@ auto_gate.fcntl.flock = contend
                 ('git checkout -b x "$(printf main)"', "x"),
                 ("cat <<'EOF'; git checkout -b x\ngit checkout -B ignored\nEOF", "x"),
                 ("git checkout -b x <<EOF\nbody\nEOF", "x"), ("cat <<EOF\nbody\nEOF\ngit checkout -b x", "x"),
-                ("echo hi; git switch -c x\necho 'unterminated", "x")):
+                ("echo hi; git switch -c x\necho 'unterminated", "x"),
+                ("git switch -c a..b; git switch -c x", "x"), ("git switch -c x{1,2} || git checkout -b x", "x"),
+                ("git switch -c 'x{1,2}'", "x{1,2}")):
             with self.subTest(command=command):
                 self.clear()
                 self.assert_deny(self.run_hook(self.bash(command)))
@@ -452,7 +454,8 @@ auto_gate.fcntl.flock = contend
                         'git -C r -C "$DIR" worktree add p', "git -C r worktree add p", ">out git worktree <in add p",
                         "true &\\\n& git worktree add p", 'git checkout -b "$(printf x)" "$(printf main)"',
                         'git worktree add "$(case x in x) echo p;; esac)"', 'git switch --create="${BRANCH:-x}" -q',
-                        'git switch -c "$B"', 'git checkout -b "x$y"', "git switch -c $B", "git switch -c a..b"):
+                        'git switch -c "$B"', 'git checkout -b "x$y"', "git switch -c $B", "git switch -c a..b",
+                        "git switch -c x{1,2}", "git checkout -b x{a..b}", "git worktree add -b x p{1,2}"):
             with self.subTest(command=command):
                 self.assertEqual(self.run_hook(self.bash(command)), "")
                 self.assertFalse(self.folder.exists())
