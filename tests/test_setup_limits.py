@@ -1,10 +1,18 @@
 """Setup restructure oracle: size limits, the consent inventory, prerequisites and entry forms."""
+import contextlib
+import importlib.util
+import io
+import json
+import os
 import re
 import shutil
 import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
+
+from tests.data_root_fixture import account
 
 # select-tests: reads skills/setup/
 
@@ -453,6 +461,217 @@ class EntryAndVocabularyTests(unittest.TestCase):
         self.assertIn("exactly one of `configured`, `missing` or `unverified`", check)
         for word in ("roles", "judge", "review posting"):
             self.assertIn(word, check)
+
+
+# Each grant (docs/specs/setup-simple.md): its home and the start of its own question there.
+GRANTS = {
+    1: ("core.md", "Move this plugin’s saved settings and records to another folder?"),
+    2: ("mode.md", "Let the lead AI keep or hand off each task to other AI helpers without asking each time?"),
+    3: ("mode.md", "Require a handoff decision before the first file edit or Bash branch/worktree start"),
+    4: ("features/delegation.md", "Let <agent family> receive the value of <VARIABLE_NAME> when it starts?"),
+    5: ("features/delegation.md", "Let Antigravity run this exact test command again in this repository without asking?"),
+    6: ("load-guard.md", "Turn on the load guard for delegated runs?"),
+    7: ("heavy-gate.md", "Turn on the heavy-job gate, which stops a heavy command in Claude Code"),
+    8: ("sandbox.md", "Run every delegated agent inside one shared sandbox"),
+    9: ("sandbox.md", "Allow dispatches for <families> through the wrapper shown"),
+    10: ("features/roles.md", "Let your AI provider review your saved instructions during setup checks?"),
+    11: ("features/roles.md", "Set up this AI helper to post its own review comments"),
+    12: ("security-fallback.md", "When every other AI helper that could review is out of quota"),
+    13: ("features/quota.md", "Let this plugin check your AI usage limits before sharing work with helpers?"),
+    14: ("features/metrics.md", "Let this plugin keep a private record of how its skills and helpers are used"),
+    15: ("features/metrics.md", "Let Antigravity record plugin usage on this computer?"),
+    16: ("features/compaction.md", "Show how much conversation space Claude Code or Antigravity is using?"),
+    17: ("features/compaction.md", "Set up Antigravity to ask for a fresh session when a saved conversation grows too large?"),
+    18: ("features/afk.md", "Save the shown away-session settings?"),
+    19: ("afk-native-rules.md", "Add these deny rules to Claude Code"),
+    20: ("afk-decisions.md", "Let excerpts of your past decisions go to the judge or another AI provider"),
+    21: ("afk-project.md", "Save these away settings for this repository?"),
+    22: ("instructions/procedure.md", "Save these instructions for future AI sessions in the scope shown?"),
+    23: ("features/verify.md", "Install this pre-push hook?"),
+    24: ("verify-cloud.md", "Write this workflow file to the repository?"),
+    25: ("features/release.md", "Use this repository's hosted CI as a runner at its test points?"),
+    26: ("release-flow.md", "Run the development build on this machine while a version is being built?"),
+    27: ("features/auto-merge.md", "Merge your pull requests without asking you"),
+}
+# What each old word must reach: a phrase in its procedure, or in the file that procedure links for it.
+OLD_WORD_CONTENT = {
+    "delegation": "project_progress.py settings --set parallel=", "roles": GRANTS[11][1], "quota": GRANTS[13][1],
+    "afk": "Which AI apps may run while you are away?", "metrics": GRANTS[14][1], "compaction": GRANTS[16][1],
+    "companions": "companions.md", "instructions": GRANTS[22][1], "mode [args]": "--delegation-mode auto",
+    "scan": "agent_scan.py", "project": "| Project row |", "verify": "checks_setup.py receipt on",
+    "release": "settings_setup.py set release_flow", "auto-merge": GRANTS[27][1], "doctor": "/setup doctor",
+    "convert": "settings_setup.py convert", "rollback": "settings_setup.py rollback --to host",
+}
+
+
+def section(text, start, end):
+    return text.split(start, 1)[1].split(end, 1)[0]
+
+
+class SimpleSetupContractTests(unittest.TestCase):
+    """PR 599 round 1: the documented sequence runs with the real commands, and no grant joins the one approval."""
+
+    def test_each_grant_has_its_own_question_in_its_home_and_stays_out_of_the_one_approval(self):
+        core = (REFS / "core.md").read_text()
+        approval = section(core, "## 3. One approval", "## 4. Grants")
+        tables = section(core, "## 2. Table", "## 3. One approval")
+        grants = section(core, "## 4. Grants", "## 5. Report")
+        homes = {}
+        for line in grants.splitlines():
+            cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
+            if line.startswith("| G"):
+                for first, last in re.findall(r"G(\d+)(?: to G(\d+))?", cells[0]):
+                    for number in range(int(first), int(last or first) + 1):
+                        homes.setdefault(number, set()).update(re.findall(r"`([\w/.-]+\.md)`", cells[-1]) or ["core.md"])
+        project = grants.split("`/setup project` asks:", 1)[1].split("\n", 1)[0]
+        for number, (home, question) in GRANTS.items():
+            with self.subTest(grant=number):
+                self.assertTrue(number in homes or "G%d" % number in project, number)
+                listed = homes.get(number) or set(re.findall(r"`([\w/.-]+\.md)`", project))
+                reached = set(listed)
+                for name in listed:  # the listed home, or a file it links for that grant
+                    text = (REFS / name).read_text()
+                    reached.update(str((Path(name).parent / link)).replace("features/../", "")
+                                   for link in re.findall(r"\]\(([\w./-]+\.md)(?:#[^)]*)?\)", text))
+                self.assertIn(home, reached)
+                text = (REFS / home).read_text()
+                self.assertEqual(text.count(question), 1)
+                after = text[text.index(question):]
+                self.assertRegex(after[:1500], r"\bYes\b")
+                self.assertRegex(after[:1500], r"\bNo\b")
+                self.assertRegex(after[:2500], r"(?i)\bundo\b")
+                self.assertNotIn(question, approval)
+                self.assertNotIn(question, tables)
+                self.assertNotRegex(approval, r"\bG%d\b" % number)
+        self.assertIn("One yes covers only the exact values shown", approval)
+        # A new runtime variable name is a consent key of the writer: listed in the table, asked as G4.
+        row = next(line for line in tables.splitlines() if line.startswith("| Runtime settings"))
+        self.assertIn("not saved", row)
+        self.assertIn("G4", row)
+        delegation = (REFS / "features/delegation.md").read_text()
+        self.assertNotIn("saves those names under the one approval", delegation)
+        self.assertIn("it saves nothing under the one approval", delegation)
+
+    def test_auto_mode_preview_comes_before_its_question(self):
+        mode = (REFS / "mode.md").read_text()
+        preview = mode.index("--delegation-mode auto")
+        self.assertLess(preview, mode.index(GRANTS[2][1]))
+        self.assertIn("for each target", mode[preview - 200:mode.index(GRANTS[2][1])])
+        self.assertIn("repeat exactly the previewed command", mode)
+
+    def test_each_old_word_opens_the_place_that_holds_its_content(self):
+        skill = (SKILL / "SKILL.md").read_text()
+        rows = dict(re.findall(r"\| `([^`]+)` \| [^|]+ \| `([\w/.-]+\.md)` \|", skill.split("## Old words", 1)[1]))
+        self.assertEqual(sorted(rows), sorted(OLD_WORD_CONTENT))
+        for word, phrase in OLD_WORD_CONTENT.items():
+            with self.subTest(word=word):
+                text = (REFS / rows[word]).read_text()
+                linked = [REFS / Path(rows[word]).parent / name
+                          for name in re.findall(r"\]\(([\w./-]+\.md)(?:#[^)]*)?\)", text)]
+                if word not in ("release", "companions"):  # these two reach their content through one link
+                    linked = []
+                self.assertTrue(phrase in text or any(phrase in path.read_text() for path in linked), word)
+        # `/setup release` reaches the user-scope switches as well as the project rows.
+        core = (REFS / "core.md").read_text()
+        user = section(core, "| User row |", "| Project row |")
+        self.assertIn("`release-flow.md`", user)
+        self.assertIn("both scopes", next(line for line in skill.splitlines() if line.startswith("| `release` |")))
+
+    def test_detection_keeps_workflow_commands_out_of_release(self):
+        core = (REFS / "core.md").read_text()
+        detect = section(core, "## 1. Detect", "## 2. Table")
+        self.assertIn("`checks_setup.py detect` only when the checks row is in play, never for `/setup release`", detect)
+        self.assertNotRegex(detect, r"`project_progress\.py settings --show`")
+        release = (REFS / "features/release.md").read_text()
+        self.assertIn("never read a workflow file or run `checks_setup.py detect` here", release)
+
+
+class DocumentedCommandTests(unittest.TestCase):
+    """The command forms core.md and its files document parse and work in a temporary data root and repository."""
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        base = Path(temp.name).resolve()
+        self.home = account(self, base / "home")
+        patch = mock.patch.dict(os.environ, {"HOME": str(self.home)}, clear=True)
+        patch.start()
+        self.addCleanup(patch.stop)
+        (self.home / ".finolabs/vibecode").mkdir(parents=True)
+        (self.home / ".finolabs/vibecode/host.md").write_text("# Host\n")
+        self.repo = base / "repo"
+        (self.repo / ".git").mkdir(parents=True)
+        cwd = os.getcwd()
+        os.chdir(self.repo)
+        self.addCleanup(os.chdir, cwd)
+
+    def run_script(self, name, *args):
+        spec = importlib.util.spec_from_file_location("documented_" + name.replace(".", "_"), SKILL / "scripts" / name)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err), \
+                mock.patch("subprocess.run", side_effect=AssertionError("command run")), \
+                mock.patch("subprocess.Popen", side_effect=AssertionError("command run")):
+            try:
+                code = module.main(list(args))
+            except SystemExit as stop:
+                code = stop.code
+        return code, out.getvalue(), err.getvalue()
+
+    def digest(self, *args):
+        code, out, err = self.run_script("checks_setup.py", *args)
+        self.assertEqual(code, 0, err)
+        return out.split("Digest: ")[1].splitlines()[0]
+
+    def test_checks_order_works_on_a_fresh_and_an_existing_repository(self):
+        # Fresh: the receipt and merge-tree previews exist only after the list is saved.
+        self.assertEqual(self.run_script("checks_setup.py", "receipt", "on")[0], 1)
+        for round_ in ("fresh", "existing"):
+            with self.subTest(repository=round_):
+                lists = ['test=["make","test"]'] + (['lint=["make","lint"]'] if round_ == "existing" else [])
+                digest = self.digest("preview", *[a for item in lists for a in ("--check", item)])
+                self.assertEqual(self.run_script("checks_setup.py", "apply", "--yes", "--digest", digest)[0], 0)
+                receipt = self.digest("receipt", "on")
+                mark = self.digest("merge-tree", "on", "--check", "test")
+                # Each preview replaces the last: only the latest digest applies.
+                self.assertEqual(self.run_script("checks_setup.py", "apply", "--yes", "--digest", receipt)[0], 1)
+                self.assertEqual(self.run_script("checks_setup.py", "apply", "--yes", "--digest", mark)[0], 0)
+                receipt = self.digest("receipt", "on")
+                self.assertEqual(self.run_script("checks_setup.py", "apply", "--yes", "--digest", receipt)[0], 0)
+        verify = (REFS / "features/verify.md").read_text()
+        self.assertIn("Each preview replaces the last", verify)
+        self.assertIn("once a list is saved", verify)
+        stored = json.loads((self.repo / ".finolabs/vibecode/checks.json").read_text())
+        self.assertIn("local_receipt", json.dumps(stored))
+        self.assertIn('"merge_tree": true', json.dumps(stored))
+
+    def test_project_settings_reads_and_setters_parse_as_documented(self):
+        code, out, err = self.run_script("project_progress.py", "settings", "--show", "release")
+        self.assertEqual(code, 0, err)
+        self.assertIn("deferred-tests: on (default)", out)
+        self.assertEqual(self.run_script("project_progress.py", "settings", "--show")[0], 2)
+        self.assertEqual(self.run_script("project_progress.py", "settings", "--set", "parallel=3", "--dry-run")[0], 1)
+        for args in (("--set", "parallel=3"), ("--set", "deferred-tests=off"), ("--clear", "parallel-caps")):
+            code, out, err = self.run_script("project_progress.py", "settings", *args)
+            self.assertEqual(code, 0, err)
+        code, out, err = self.run_script("parallel_slots.py", "check-config")
+        self.assertEqual(json.loads(out)["limit"], 3)
+        # Ledger and task file need metrics consent; without it the setter refuses and changes nothing.
+        self.assertEqual(self.run_script("project_progress.py", "settings", "--set", "ledger=demo")[0], 1)
+        documented = (REFS / "project-settings.md").read_text() + (REFS / "features/delegation.md").read_text()
+        self.assertNotIn("ledger approval in", documented)
+        self.assertNotIn("Preview each entry", documented)
+
+    def test_recommend_shows_the_detected_assignment_on_a_fresh_machine(self):
+        code, out, err = self.run_script("matrix_setup.py", "recommend", "--detected", "claude:claude,codex")
+        self.assertEqual(code, 0, err)
+        result = json.loads(out)
+        self.assertTrue(result["recommend"])
+        self.assertIn("plan", result["lines"][0])
+        self.assertIn("code-review", result["lines"][1])
+        self.assertIn("`--detected`", (REFS / "core.md").read_text())
+        self.assertIn("--detected <host>:<family>,<family>", (REFS / "matrix.md").read_text())
 
 
 class ParityBuildTests(unittest.TestCase):
