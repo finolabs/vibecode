@@ -51,7 +51,8 @@ class InstructionStandardTests(unittest.TestCase):
                        "Never stop a run or session you did not start", "Record what was still running"):
             self.assertIn(phrase, save)
         take = text("tidy", "references", "takeover.md")
-        self.assertIn("Use the recorded safe-to-take-over confirmation", take)
+        self.assertIn("Treat the recorded safe-to-take-over line", take)
+        self.assertIn("Use it only when the ledger, git and run artifacts agree.", take)
         check = text("setup", "references", "check.md")
         self.assertIn("by its session ID on the recorded host and install. Titles can change.", check)
 
