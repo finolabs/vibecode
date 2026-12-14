@@ -24,6 +24,7 @@ import argparse
 import contextlib
 import fcntl
 import fnmatch
+import hashlib
 import json
 import math
 import os
@@ -1207,12 +1208,35 @@ def t8_status(fixture, scores):
     return not reasons, reasons
 
 
+def scorer_digest(results):
+    """The SHA-256 of the scorer's fixture scores, which binds `t8/status.json` to the inputs it judged."""
+    try:
+        return hashlib.sha256((results / "t8" / "fixture-scores.json").read_bytes()).hexdigest()
+    except OSError:
+        return None
+
+
+def t8_calibrated(results):
+    """True only when `t8/status.json` records a passing calibration of the fixture scores present now."""
+    if results is None:
+        return False
+    try:
+        status = read_json(results_folder(results) / "t8" / "status.json", "t8/status.json")
+    except Refused:
+        return False
+    digest = scorer_digest(Path(results))
+    return (isinstance(status, dict) and status.get("scored") is True and digest is not None
+            and status.get("fixture_scores_sha256") == digest)
+
+
 def cmd_t8_check(args):
     results = results_folder(args.results)
     case = find_case(args.eval_dir, args.case, hidden=True)
+    digest = scorer_digest(results)
     scores = read_json(results / "t8" / "fixture-scores.json", "the scorer's fixture scores")
     scored, reasons = t8_status(t8_fixture(case), scores if isinstance(scores, dict) else {})
-    write_json(results / "t8" / "status.json", {"scored": scored, "reasons": reasons})
+    write_json(results / "t8" / "status.json", {"scored": scored, "reasons": reasons,
+                                                "fixture_scores_sha256": digest})
     print("T8 " + ("scored" if scored else "unscored: " + "; ".join(reasons)))
     return 0
 
@@ -1240,8 +1264,8 @@ def observation(run, metric, t8_scored):
     if metric == "cost":
         return float(run["cost"]) if number(run.get("cost")) and not run.get("cost_reconciled") else None
     if metric == "acceptance":
-        if run["task"] == "T8" and not t8_scored:
-            return None
+        if run["task"] == "T8":  # its own rule, from a valid score under a passing calibration only
+            return t8_passes(run["t8"]) if t8_scored and valid_score(run.get("t8")) else None
         return run.get("acceptance") if isinstance(run.get("acceptance"), bool) else None
     if metric == "stops":
         return run.get("stop") in ("asked", "blocked") if run.get("stop") in ("none", "limit", "asked",
@@ -1273,10 +1297,9 @@ def across(per_task, metric):
     return statistics.median(on - off for off, on in per_task)
 
 
-def aggregate(data):
+def aggregate(data, t8_scored=False):
     seed = data["seed"]
     plan_tasks = list(data["plan"]["tasks"])
-    t8_scored = bool(data.get("t8_scored"))
     runs = data["runs"]
     out = {"seed": seed, "resamples": RESAMPLES, "period": data["period"], "host_version": data["host_version"],
            "model": data["model"], "plugin_version": data["plugin_version"], "plugin_commit": data["plugin_commit"],
@@ -1373,15 +1396,16 @@ def aggregate(data):
     reliable = isinstance(data.get("canary_recall"), int) and data["canary_recall"] >= 2
     out["metrics"]["defects"] = {"by_arm": defects, "reliable": reliable,
                                  "tasks": sorted({r["task"] for r in executed if r.get("defects") is not None})}
-    out["t8"] = [{"arm": r["arm"], **r["t8"]} for r in executed if r["task"] == "T8" and isinstance(r.get("t8"), dict)
-                 and t8_scored]
+    out["t8"] = [{"arm": r["arm"], "recall": sum(v == "found" for v in r["t8"]["defects"].values()),
+                  "false_positives": r["t8"]["false_positives"]}
+                 for r in executed if t8_scored and r["task"] == "T8" and valid_score(r.get("t8"))]
     return out
 
 
 def cmd_aggregate(args):
     data = read_json(args.input, "the results file")
     try:
-        result = aggregate(data)
+        result = aggregate(data, t8_calibrated(args.results))
     except (KeyError, TypeError, ZeroDivisionError, statistics.StatisticsError) as error:
         raise Refused(f"the results file is incomplete ({type(error).__name__})") from None
     write_json(Path(args.out), result)
@@ -1601,7 +1625,7 @@ def parser():
     add("review", cmd_review, "--results", "--eval-dir", "--plugin-root", "--case", "--inputs", "--packet",
         "--dispatch-id", "--codex", "--model", "--dry-run")
     add("t8-check", cmd_t8_check, "--results", "--eval-dir", "--case")
-    add("aggregate", cmd_aggregate, "--input", "--out")
+    add("aggregate", cmd_aggregate, "--input", "--out", "--results")
     add("charts", cmd_charts, "--aggregate", "--out")
     return top
 

@@ -809,6 +809,39 @@ class T8Test(unittest.TestCase):
         del scores["misses"]
         self.assertFalse(ab.t8_status(fixture, scores)[0])
 
+    def test_aggregate_counts_t8_only_under_a_bound_passing_calibration(self):
+        evals = self.tmp / "evals"
+        kinds = t8_fixture(make_case(evals, "t8-review"))
+        results = self.tmp / "results"
+        (results / "t8").mkdir(parents=True)
+        results.chmod(0o700)
+        scores = {name: {k: v for k, v in value.items() if k != "real_extra"} for name, value in kinds.items()}
+        (results / "t8/fixture-scores.json").write_text(json.dumps(scores))
+        data = json.loads((FIXTURES / "results.json").read_text())
+        source, out = self.tmp / "results.json", self.tmp / "aggregate.json"
+        source.write_text(json.dumps(dict(data, t8_scored=True)))  # an input flag alone never calibrates
+        argv = ["aggregate", "--input", str(source), "--out", str(out), "--results", str(results)]
+
+        def t8_acceptance():
+            self.assertEqual(quiet(ab.main, argv)[0], 0)
+            agg = json.loads(out.read_text())
+            return agg["t8_scored"], agg["metrics"]["acceptance"]["tasks"]["T8"], agg["t8"]
+
+        scored, row, _ = t8_acceptance()
+        self.assertFalse(scored)
+        self.assertEqual(row["off"], {"eligible": 0, "unscored": 5, "count": 0})
+        self.assertEqual(quiet(ab.main, ["t8-check", "--results", str(results), "--eval-dir", str(evals), "--case",
+                                         "t8-review"])[0], 0)
+        scored, row, t8 = t8_acceptance()
+        self.assertTrue(scored)
+        # derived from each score, not from the run's own acceptance flag; an invalid score is unscored
+        self.assertEqual(row["off"], {"eligible": 4, "unscored": 1, "count": 2})
+        self.assertEqual(row["on"], {"eligible": 5, "unscored": 0, "count": 4})
+        self.assertEqual([(r["arm"], r["recall"], r["false_positives"]) for r in t8 if r["arm"] == "off"],
+                         [("off", 3, 0), ("off", 2, 0), ("off", 3, 1), ("off", 3, 2)])
+        (results / "t8/fixture-scores.json").write_text(json.dumps(dict(scores, passes=scores["misses"])))
+        self.assertFalse(t8_acceptance()[0])  # the status no longer matches the scorer inputs
+
     def test_rule_and_parsing(self):
         found = {"D1": "found", "D2": "found", "D3": "found"}
         self.assertTrue(ab.t8_passes({"defects": found, "false_positives": 1}))
