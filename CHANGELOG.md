@@ -4,6 +4,16 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 ## [Unreleased]
 
+- Setup checks ignore polling intervals when comparing load limits.
+- Session startup shows the repository holder’s age and marks old records as stale.
+- Cleanup archives worktrees with the same folder name separately.
+- Cleanup keeps worktrees in use by a local process or when the check is inconclusive.
+- Away leases refuse GitHub GraphQL, organization and out-of-repository targets.
+- Merge check omits release and unit notes in kinds, lane and CI modes.
+- Away lease answers files follow the queue input path rule.
+- Away leases resume 0.3.x queues whose answers field is missing.
+- Dispatch launches explain wrapper argument order and extra child delimiters.
+- Cleanup help explains when the cleaner runs and how to copy local files without printing them.
 - A/B evaluation helper `scripts/ab_eval.py` checks the case folders, gates launches on the approved budget, checks isolation, builds blind packets and renders the charts; no case or paid run exists yet ([spec](docs/specs/ab-eval.md)).
 
 ## [0.4.0] - 2026-12-12

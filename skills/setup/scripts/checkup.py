@@ -896,7 +896,10 @@ def instruction_scan(home, codex, root, cwd, git, common_git=None, claude=None):
                 in_comment = False
             if skill_names(line, RETIRED):
                 add("I14", "warn", path, number, "retired-skill", "retired skill pointer")
-            stated = re.search(r"\bload average\b[^.;\n]{0,40}?\b(\d+(?:\.\d+)?)\b", visible, re.I)
+            stated = re.search(
+                r"\bload average\b[^.;\n]{0,40}?\b(?<![\d.])(\d+(?:\.\d+)?)\b(?!\.\d)"
+                r"(?![ \t-]*(?:ms|s|sec(?:ond)?s?|mins?|minutes?|hrs?|hours?|days?)\b)",
+                visible, re.I)
             if stated and abs(float(stated.group(1)) - load_limit) >= 0.5:
                 add("I21", "warn", path, number, "load-limit", "differs from the host config's limit, which scripts enforce")
             for name in renamed_in(line):

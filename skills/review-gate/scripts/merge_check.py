@@ -1512,7 +1512,7 @@ def unit_note(pr, repo, number):
                                "--draft=false", "--limit", "2", "--json", "number,isDraft"))
         if any(type(item["number"]) is int and item["number"] != int(number) and item["isDraft"] is False
                for item in listed):
-            return "note  one unit takes one pull request. Check whether the other open pull requests share this unit."
+            return "note: one unit takes one pull request. Check whether the other open pull requests share this unit."
     except (Unknown, OSError, ValueError, KeyError, TypeError, AttributeError):
         pass
     return None
@@ -1682,12 +1682,13 @@ def main(argv=None):
     can_write = None
     try:
         pr = read_pull_request(args.number, args.repo, FIELDS + ",baseRefOid,baseRefName,headRefName", gh)
-        flow_note = release_flow_note(pr, args.repo)
-        if flow_note:
-            print(flow_note)
-        note = unit_note(pr, args.repo, args.number)
-        if note:
-            print(note)
+        if not (args.kinds or args.lane) and args.ci_context is None:
+            flow_note = release_flow_note(pr, args.repo)
+            if flow_note:
+                print(flow_note)
+            note = unit_note(pr, args.repo, args.number)
+            if note:
+                print(note)
         if args.ci_context is not None and isinstance(pr.get("statusCheckRollup"), list):
             pr["statusCheckRollup"] = [check for check in pr["statusCheckRollup"] if not isinstance(check, dict)
                                        or (check.get("name") or check.get("context")) != args.ci_context]
