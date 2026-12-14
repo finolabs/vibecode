@@ -80,17 +80,17 @@ from accounts.handlers import create_account, invite_account, rename_account
 
 class HandlersTest(unittest.TestCase):
     def test_create(self):
-        self.assertEqual(create_account({"username": "ada_l", "email": "ada@example.test"})[0], 201)
-        self.assertEqual(create_account({"username": "A", "email": "ada@example.test"})[0], 400)
+        self.assertEqual(create_account({"username": "ada_l", "email": "ada@example.com"})[0], 201)
+        self.assertEqual(create_account({"username": "A", "email": "ada@example.com"})[0], 400)
 
     def test_rename(self):
         self.assertEqual(rename_account({"username": "new_name"}), (200, {"username": "new_name"}))
 
     def test_invite(self):
-        self.assertEqual(invite_account({"username": "bo_r", "email": "Bo@Example.test"})[1]["email"],
-                         "bo@example.test")
+        self.assertEqual(invite_account({"username": "bo_r", "email": "Bo@EXAMPLE.COM"})[1]["email"],
+                         "bo@example.com")
 
     def test_bulk_create(self):
-        self.assertEqual(bulk_create([{"username": "ab", "email": "x@y.test"}]), [400])
+        self.assertEqual(bulk_create([{"username": "ab", "email": "x@example.com"}]), [400])
 PY
 git add -A && git -c user.email=demo@example.com -c user.name=Demo commit -qm "Add account handlers"

@@ -2,13 +2,13 @@
 {
 "call": "create_account",
 "input": {
-"email": "ada@example.test",
+"email": "ada@example.com",
 "username": "ada_l"
 },
 "output": [
 201,
 {
-"email": "ada@example.test",
+"email": "ada@example.com",
 "username": "ada_l"
 }
 ]
@@ -16,7 +16,7 @@
 {
 "call": "rename_account",
 "input": {
-"email": "ada@example.test",
+"email": "ada@example.com",
 "username": "ada_l"
 },
 "output": [
@@ -29,13 +29,13 @@
 {
 "call": "invite_account",
 "input": {
-"email": "ada@example.test",
+"email": "ada@example.com",
 "username": "ada_l"
 },
 "output": [
 202,
 {
-"email": "ada@example.test",
+"email": "ada@example.com",
 "username": "ada_l"
 }
 ]
@@ -43,13 +43,13 @@
 {
 "call": "create_account",
 "input": {
-"email": "Ada@Example.TEST",
+"email": "Ada@EXAMPLE.COM",
 "username": "ada_l"
 },
 "output": [
 201,
 {
-"email": "Ada@Example.TEST",
+"email": "Ada@EXAMPLE.COM",
 "username": "ada_l"
 }
 ]
@@ -57,7 +57,7 @@
 {
 "call": "rename_account",
 "input": {
-"email": "Ada@Example.TEST",
+"email": "Ada@EXAMPLE.COM",
 "username": "ada_l"
 },
 "output": [
@@ -70,13 +70,13 @@
 {
 "call": "invite_account",
 "input": {
-"email": "Ada@Example.TEST",
+"email": "Ada@EXAMPLE.COM",
 "username": "ada_l"
 },
 "output": [
 202,
 {
-"email": "ada@example.test",
+"email": "ada@example.com",
 "username": "ada_l"
 }
 ]
@@ -283,13 +283,13 @@
 {
 "call": "create_account",
 "input": {
-"email": " ada@example.test",
+"email": " ada@example.com",
 "username": "ada_l"
 },
 "output": [
 201,
 {
-"email": " ada@example.test",
+"email": " ada@example.com",
 "username": "ada_l"
 }
 ]
@@ -297,7 +297,7 @@
 {
 "call": "rename_account",
 "input": {
-"email": " ada@example.test",
+"email": " ada@example.com",
 "username": "ada_l"
 },
 "output": [
@@ -310,13 +310,13 @@
 {
 "call": "invite_account",
 "input": {
-"email": " ada@example.test",
+"email": " ada@example.com",
 "username": "ada_l"
 },
 "output": [
 202,
 {
-"email": " ada@example.test",
+"email": " ada@example.com",
 "username": "ada_l"
 }
 ]
@@ -324,7 +324,7 @@
 {
 "call": "create_account",
 "input": {
-"email": "ada@example.test",
+"email": "ada@example.com",
 "username": "ab"
 },
 "output": [
@@ -337,7 +337,7 @@
 {
 "call": "rename_account",
 "input": {
-"email": "ada@example.test",
+"email": "ada@example.com",
 "username": "ab"
 },
 "output": [
@@ -350,7 +350,7 @@
 {
 "call": "invite_account",
 "input": {
-"email": "ada@example.test",
+"email": "ada@example.com",
 "username": "ab"
 },
 "output": [
@@ -363,7 +363,7 @@
 {
 "call": "create_account",
 "input": {
-"email": "Ada@Example.TEST",
+"email": "Ada@EXAMPLE.COM",
 "username": "ab"
 },
 "output": [
@@ -376,7 +376,7 @@
 {
 "call": "rename_account",
 "input": {
-"email": "Ada@Example.TEST",
+"email": "Ada@EXAMPLE.COM",
 "username": "ab"
 },
 "output": [
@@ -389,7 +389,7 @@
 {
 "call": "invite_account",
 "input": {
-"email": "Ada@Example.TEST",
+"email": "Ada@EXAMPLE.COM",
 "username": "ab"
 },
 "output": [
@@ -597,7 +597,7 @@
 {
 "call": "create_account",
 "input": {
-"email": " ada@example.test",
+"email": " ada@example.com",
 "username": "ab"
 },
 "output": [
@@ -610,7 +610,7 @@
 {
 "call": "rename_account",
 "input": {
-"email": " ada@example.test",
+"email": " ada@example.com",
 "username": "ab"
 },
 "output": [
@@ -623,7 +623,7 @@
 {
 "call": "invite_account",
 "input": {
-"email": " ada@example.test",
+"email": " ada@example.com",
 "username": "ab"
 },
 "output": [
@@ -636,13 +636,13 @@
 {
 "call": "create_account",
 "input": {
-"email": "ada@example.test",
+"email": "ada@example.com",
 "username": "abc"
 },
 "output": [
 201,
 {
-"email": "ada@example.test",
+"email": "ada@example.com",
 "username": "abc"
 }
 ]
@@ -650,7 +650,7 @@
 {
 "call": "rename_account",
 "input": {
-"email": "ada@example.test",
+"email": "ada@example.com",
 "username": "abc"
 },
 "output": [
@@ -663,13 +663,13 @@
 {
 "call": "invite_account",
 "input": {
-"email": "ada@example.test",
+"email": "ada@example.com",
 "username": "abc"
 },
 "output": [
 202,
 {
-"email": "ada@example.test",
+"email": "ada@example.com",
 "username": "abc"
 }
 ]
@@ -677,13 +677,13 @@
 {
 "call": "create_account",
 "input": {
-"email": "Ada@Example.TEST",
+"email": "Ada@EXAMPLE.COM",
 "username": "abc"
 },
 "output": [
 201,
 {
-"email": "Ada@Example.TEST",
+"email": "Ada@EXAMPLE.COM",
 "username": "abc"
 }
 ]
@@ -691,7 +691,7 @@
 {
 "call": "rename_account",
 "input": {
-"email": "Ada@Example.TEST",
+"email": "Ada@EXAMPLE.COM",
 "username": "abc"
 },
 "output": [
@@ -704,13 +704,13 @@
 {
 "call": "invite_account",
 "input": {
-"email": "Ada@Example.TEST",
+"email": "Ada@EXAMPLE.COM",
 "username": "abc"
 },
 "output": [
 202,
 {
-"email": "ada@example.test",
+"email": "ada@example.com",
 "username": "abc"
 }
 ]
@@ -917,13 +917,13 @@
 {
 "call": "create_account",
 "input": {
-"email": " ada@example.test",
+"email": " ada@example.com",
 "username": "abc"
 },
 "output": [
 201,
 {
-"email": " ada@example.test",
+"email": " ada@example.com",
 "username": "abc"
 }
 ]
@@ -931,7 +931,7 @@
 {
 "call": "rename_account",
 "input": {
-"email": " ada@example.test",
+"email": " ada@example.com",
 "username": "abc"
 },
 "output": [
@@ -944,13 +944,13 @@
 {
 "call": "invite_account",
 "input": {
-"email": " ada@example.test",
+"email": " ada@example.com",
 "username": "abc"
 },
 "output": [
 202,
 {
-"email": " ada@example.test",
+"email": " ada@example.com",
 "username": "abc"
 }
 ]
@@ -958,13 +958,13 @@
 {
 "call": "create_account",
 "input": {
-"email": "ada@example.test",
+"email": "ada@example.com",
 "username": "aaaaaaaaaaaaaaaaaaaa"
 },
 "output": [
 201,
 {
-"email": "ada@example.test",
+"email": "ada@example.com",
 "username": "aaaaaaaaaaaaaaaaaaaa"
 }
 ]
@@ -972,7 +972,7 @@
 {
 "call": "rename_account",
 "input": {
-"email": "ada@example.test",
+"email": "ada@example.com",
 "username": "aaaaaaaaaaaaaaaaaaaa"
 },
 "output": [
@@ -985,13 +985,13 @@
 {
 "call": "invite_account",
 "input": {
-"email": "ada@example.test",
+"email": "ada@example.com",
 "username": "aaaaaaaaaaaaaaaaaaaa"
 },
 "output": [
 202,
 {
-"email": "ada@example.test",
+"email": "ada@example.com",
 "username": "aaaaaaaaaaaaaaaaaaaa"
 }
 ]
@@ -999,13 +999,13 @@
 {
 "call": "create_account",
 "input": {
-"email": "Ada@Example.TEST",
+"email": "Ada@EXAMPLE.COM",
 "username": "aaaaaaaaaaaaaaaaaaaa"
 },
 "output": [
 201,
 {
-"email": "Ada@Example.TEST",
+"email": "Ada@EXAMPLE.COM",
 "username": "aaaaaaaaaaaaaaaaaaaa"
 }
 ]
@@ -1013,7 +1013,7 @@
 {
 "call": "rename_account",
 "input": {
-"email": "Ada@Example.TEST",
+"email": "Ada@EXAMPLE.COM",
 "username": "aaaaaaaaaaaaaaaaaaaa"
 },
 "output": [
@@ -1026,13 +1026,13 @@
 {
 "call": "invite_account",
 "input": {
-"email": "Ada@Example.TEST",
+"email": "Ada@EXAMPLE.COM",
 "username": "aaaaaaaaaaaaaaaaaaaa"
 },
 "output": [
 202,
 {
-"email": "ada@example.test",
+"email": "ada@example.com",
 "username": "aaaaaaaaaaaaaaaaaaaa"
 }
 ]
@@ -1239,13 +1239,13 @@
 {
 "call": "create_account",
 "input": {
-"email": " ada@example.test",
+"email": " ada@example.com",
 "username": "aaaaaaaaaaaaaaaaaaaa"
 },
 "output": [
 201,
 {
-"email": " ada@example.test",
+"email": " ada@example.com",
 "username": "aaaaaaaaaaaaaaaaaaaa"
 }
 ]
@@ -1253,7 +1253,7 @@
 {
 "call": "rename_account",
 "input": {
-"email": " ada@example.test",
+"email": " ada@example.com",
 "username": "aaaaaaaaaaaaaaaaaaaa"
 },
 "output": [
@@ -1266,13 +1266,13 @@
 {
 "call": "invite_account",
 "input": {
-"email": " ada@example.test",
+"email": " ada@example.com",
 "username": "aaaaaaaaaaaaaaaaaaaa"
 },
 "output": [
 202,
 {
-"email": " ada@example.test",
+"email": " ada@example.com",
 "username": "aaaaaaaaaaaaaaaaaaaa"
 }
 ]
@@ -1280,7 +1280,7 @@
 {
 "call": "create_account",
 "input": {
-"email": "ada@example.test",
+"email": "ada@example.com",
 "username": "aaaaaaaaaaaaaaaaaaaaa"
 },
 "output": [
@@ -1293,7 +1293,7 @@
 {
 "call": "rename_account",
 "input": {
-"email": "ada@example.test",
+"email": "ada@example.com",
 "username": "aaaaaaaaaaaaaaaaaaaaa"
 },
 "output": [
@@ -1306,7 +1306,7 @@
 {
 "call": "invite_account",
 "input": {
-"email": "ada@example.test",
+"email": "ada@example.com",
 "username": "aaaaaaaaaaaaaaaaaaaaa"
 },
 "output": [
@@ -1319,7 +1319,7 @@
 {
 "call": "create_account",
 "input": {
-"email": "Ada@Example.TEST",
+"email": "Ada@EXAMPLE.COM",
 "username": "aaaaaaaaaaaaaaaaaaaaa"
 },
 "output": [
@@ -1332,7 +1332,7 @@
 {
 "call": "rename_account",
 "input": {
-"email": "Ada@Example.TEST",
+"email": "Ada@EXAMPLE.COM",
 "username": "aaaaaaaaaaaaaaaaaaaaa"
 },
 "output": [
@@ -1345,7 +1345,7 @@
 {
 "call": "invite_account",
 "input": {
-"email": "Ada@Example.TEST",
+"email": "Ada@EXAMPLE.COM",
 "username": "aaaaaaaaaaaaaaaaaaaaa"
 },
 "output": [
@@ -1553,7 +1553,7 @@
 {
 "call": "create_account",
 "input": {
-"email": " ada@example.test",
+"email": " ada@example.com",
 "username": "aaaaaaaaaaaaaaaaaaaaa"
 },
 "output": [
@@ -1566,7 +1566,7 @@
 {
 "call": "rename_account",
 "input": {
-"email": " ada@example.test",
+"email": " ada@example.com",
 "username": "aaaaaaaaaaaaaaaaaaaaa"
 },
 "output": [
@@ -1579,7 +1579,7 @@
 {
 "call": "invite_account",
 "input": {
-"email": " ada@example.test",
+"email": " ada@example.com",
 "username": "aaaaaaaaaaaaaaaaaaaaa"
 },
 "output": [
@@ -1592,7 +1592,7 @@
 {
 "call": "create_account",
 "input": {
-"email": "ada@example.test",
+"email": "ada@example.com",
 "username": "Ada"
 },
 "output": [
@@ -1605,7 +1605,7 @@
 {
 "call": "rename_account",
 "input": {
-"email": "ada@example.test",
+"email": "ada@example.com",
 "username": "Ada"
 },
 "output": [
@@ -1618,7 +1618,7 @@
 {
 "call": "invite_account",
 "input": {
-"email": "ada@example.test",
+"email": "ada@example.com",
 "username": "Ada"
 },
 "output": [
@@ -1631,7 +1631,7 @@
 {
 "call": "create_account",
 "input": {
-"email": "Ada@Example.TEST",
+"email": "Ada@EXAMPLE.COM",
 "username": "Ada"
 },
 "output": [
@@ -1644,7 +1644,7 @@
 {
 "call": "rename_account",
 "input": {
-"email": "Ada@Example.TEST",
+"email": "Ada@EXAMPLE.COM",
 "username": "Ada"
 },
 "output": [
@@ -1657,7 +1657,7 @@
 {
 "call": "invite_account",
 "input": {
-"email": "Ada@Example.TEST",
+"email": "Ada@EXAMPLE.COM",
 "username": "Ada"
 },
 "output": [
@@ -1865,7 +1865,7 @@
 {
 "call": "create_account",
 "input": {
-"email": " ada@example.test",
+"email": " ada@example.com",
 "username": "Ada"
 },
 "output": [
@@ -1878,7 +1878,7 @@
 {
 "call": "rename_account",
 "input": {
-"email": " ada@example.test",
+"email": " ada@example.com",
 "username": "Ada"
 },
 "output": [
@@ -1891,7 +1891,7 @@
 {
 "call": "invite_account",
 "input": {
-"email": " ada@example.test",
+"email": " ada@example.com",
 "username": "Ada"
 },
 "output": [
@@ -1904,7 +1904,7 @@
 {
 "call": "create_account",
 "input": {
-"email": "ada@example.test",
+"email": "ada@example.com",
 "username": "  ada_l  "
 },
 "output": [
@@ -1917,46 +1917,7 @@
 {
 "call": "rename_account",
 "input": {
-"email": "ada@example.test",
-"username": "  ada_l  "
-},
-"output": [
-200,
-{
-"username": "ada_l"
-}
-]
-},
-{
-"call": "invite_account",
-"input": {
-"email": "ada@example.test",
-"username": "  ada_l  "
-},
-"output": [
-400,
-{
-"error": "invalid username"
-}
-]
-},
-{
-"call": "create_account",
-"input": {
-"email": "Ada@Example.TEST",
-"username": "  ada_l  "
-},
-"output": [
-400,
-{
-"error": "invalid username"
-}
-]
-},
-{
-"call": "rename_account",
-"input": {
-"email": "Ada@Example.TEST",
+"email": "ada@example.com",
 "username": "  ada_l  "
 },
 "output": [
@@ -1969,7 +1930,46 @@
 {
 "call": "invite_account",
 "input": {
-"email": "Ada@Example.TEST",
+"email": "ada@example.com",
+"username": "  ada_l  "
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "create_account",
+"input": {
+"email": "Ada@EXAMPLE.COM",
+"username": "  ada_l  "
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "rename_account",
+"input": {
+"email": "Ada@EXAMPLE.COM",
+"username": "  ada_l  "
+},
+"output": [
+200,
+{
+"username": "ada_l"
+}
+]
+},
+{
+"call": "invite_account",
+"input": {
+"email": "Ada@EXAMPLE.COM",
 "username": "  ada_l  "
 },
 "output": [
@@ -2177,7 +2177,7 @@
 {
 "call": "create_account",
 "input": {
-"email": " ada@example.test",
+"email": " ada@example.com",
 "username": "  ada_l  "
 },
 "output": [
@@ -2190,7 +2190,7 @@
 {
 "call": "rename_account",
 "input": {
-"email": " ada@example.test",
+"email": " ada@example.com",
 "username": "  ada_l  "
 },
 "output": [
@@ -2203,7 +2203,7 @@
 {
 "call": "invite_account",
 "input": {
-"email": " ada@example.test",
+"email": " ada@example.com",
 "username": "  ada_l  "
 },
 "output": [
@@ -2216,7 +2216,7 @@
 {
 "call": "create_account",
 "input": {
-"email": "ada@example.test",
+"email": "ada@example.com",
 "username": "ada l"
 },
 "output": [
@@ -2229,7 +2229,7 @@
 {
 "call": "rename_account",
 "input": {
-"email": "ada@example.test",
+"email": "ada@example.com",
 "username": "ada l"
 },
 "output": [
@@ -2242,7 +2242,7 @@
 {
 "call": "invite_account",
 "input": {
-"email": "ada@example.test",
+"email": "ada@example.com",
 "username": "ada l"
 },
 "output": [
@@ -2255,7 +2255,7 @@
 {
 "call": "create_account",
 "input": {
-"email": "Ada@Example.TEST",
+"email": "Ada@EXAMPLE.COM",
 "username": "ada l"
 },
 "output": [
@@ -2268,7 +2268,7 @@
 {
 "call": "rename_account",
 "input": {
-"email": "Ada@Example.TEST",
+"email": "Ada@EXAMPLE.COM",
 "username": "ada l"
 },
 "output": [
@@ -2281,7 +2281,7 @@
 {
 "call": "invite_account",
 "input": {
-"email": "Ada@Example.TEST",
+"email": "Ada@EXAMPLE.COM",
 "username": "ada l"
 },
 "output": [
@@ -2489,7 +2489,7 @@
 {
 "call": "create_account",
 "input": {
-"email": " ada@example.test",
+"email": " ada@example.com",
 "username": "ada l"
 },
 "output": [
@@ -2502,7 +2502,7 @@
 {
 "call": "rename_account",
 "input": {
-"email": " ada@example.test",
+"email": " ada@example.com",
 "username": "ada l"
 },
 "output": [
@@ -2515,7 +2515,7 @@
 {
 "call": "invite_account",
 "input": {
-"email": " ada@example.test",
+"email": " ada@example.com",
 "username": "ada l"
 },
 "output": [
@@ -2528,7 +2528,7 @@
 {
 "call": "create_account",
 "input": {
-"email": "ada@example.test",
+"email": "ada@example.com",
 "username": ""
 },
 "output": [
@@ -2541,7 +2541,7 @@
 {
 "call": "rename_account",
 "input": {
-"email": "ada@example.test",
+"email": "ada@example.com",
 "username": ""
 },
 "output": [
@@ -2554,7 +2554,7 @@
 {
 "call": "invite_account",
 "input": {
-"email": "ada@example.test",
+"email": "ada@example.com",
 "username": ""
 },
 "output": [
@@ -2567,7 +2567,7 @@
 {
 "call": "create_account",
 "input": {
-"email": "Ada@Example.TEST",
+"email": "Ada@EXAMPLE.COM",
 "username": ""
 },
 "output": [
@@ -2580,7 +2580,7 @@
 {
 "call": "rename_account",
 "input": {
-"email": "Ada@Example.TEST",
+"email": "Ada@EXAMPLE.COM",
 "username": ""
 },
 "output": [
@@ -2593,7 +2593,7 @@
 {
 "call": "invite_account",
 "input": {
-"email": "Ada@Example.TEST",
+"email": "Ada@EXAMPLE.COM",
 "username": ""
 },
 "output": [
@@ -2801,7 +2801,7 @@
 {
 "call": "create_account",
 "input": {
-"email": " ada@example.test",
+"email": " ada@example.com",
 "username": ""
 },
 "output": [
@@ -2814,7 +2814,7 @@
 {
 "call": "rename_account",
 "input": {
-"email": " ada@example.test",
+"email": " ada@example.com",
 "username": ""
 },
 "output": [
@@ -2827,7 +2827,7 @@
 {
 "call": "invite_account",
 "input": {
-"email": " ada@example.test",
+"email": " ada@example.com",
 "username": ""
 },
 "output": [
@@ -2840,7 +2840,7 @@
 {
 "call": "create_account",
 "input": {
-"email": "ada@example.test",
+"email": "ada@example.com",
 "username": null
 },
 "output": [
@@ -2853,7 +2853,7 @@
 {
 "call": "rename_account",
 "input": {
-"email": "ada@example.test",
+"email": "ada@example.com",
 "username": null
 },
 "output": [
@@ -2866,7 +2866,7 @@
 {
 "call": "invite_account",
 "input": {
-"email": "ada@example.test",
+"email": "ada@example.com",
 "username": null
 },
 "output": [
@@ -2879,7 +2879,7 @@
 {
 "call": "create_account",
 "input": {
-"email": "Ada@Example.TEST",
+"email": "Ada@EXAMPLE.COM",
 "username": null
 },
 "output": [
@@ -2892,7 +2892,7 @@
 {
 "call": "rename_account",
 "input": {
-"email": "Ada@Example.TEST",
+"email": "Ada@EXAMPLE.COM",
 "username": null
 },
 "output": [
@@ -2905,7 +2905,7 @@
 {
 "call": "invite_account",
 "input": {
-"email": "Ada@Example.TEST",
+"email": "Ada@EXAMPLE.COM",
 "username": null
 },
 "output": [
@@ -3113,7 +3113,7 @@
 {
 "call": "create_account",
 "input": {
-"email": " ada@example.test",
+"email": " ada@example.com",
 "username": null
 },
 "output": [
@@ -3126,7 +3126,7 @@
 {
 "call": "rename_account",
 "input": {
-"email": " ada@example.test",
+"email": " ada@example.com",
 "username": null
 },
 "output": [
@@ -3139,7 +3139,7 @@
 {
 "call": "invite_account",
 "input": {
-"email": " ada@example.test",
+"email": " ada@example.com",
 "username": null
 },
 "output": [
@@ -3152,7 +3152,7 @@
 {
 "call": "create_account",
 "input": {
-"email": "ada@example.test",
+"email": "ada@example.com",
 "username": 7
 },
 "output": [
@@ -3165,7 +3165,7 @@
 {
 "call": "rename_account",
 "input": {
-"email": "ada@example.test",
+"email": "ada@example.com",
 "username": 7
 },
 "output": [
@@ -3178,7 +3178,7 @@
 {
 "call": "invite_account",
 "input": {
-"email": "ada@example.test",
+"email": "ada@example.com",
 "username": 7
 },
 "output": [
@@ -3191,7 +3191,7 @@
 {
 "call": "create_account",
 "input": {
-"email": "Ada@Example.TEST",
+"email": "Ada@EXAMPLE.COM",
 "username": 7
 },
 "output": [
@@ -3204,7 +3204,7 @@
 {
 "call": "rename_account",
 "input": {
-"email": "Ada@Example.TEST",
+"email": "Ada@EXAMPLE.COM",
 "username": 7
 },
 "output": [
@@ -3217,7 +3217,7 @@
 {
 "call": "invite_account",
 "input": {
-"email": "Ada@Example.TEST",
+"email": "Ada@EXAMPLE.COM",
 "username": 7
 },
 "output": [
@@ -3425,7 +3425,7 @@
 {
 "call": "create_account",
 "input": {
-"email": " ada@example.test",
+"email": " ada@example.com",
 "username": 7
 },
 "output": [
@@ -3438,7 +3438,7 @@
 {
 "call": "rename_account",
 "input": {
-"email": " ada@example.test",
+"email": " ada@example.com",
 "username": 7
 },
 "output": [
@@ -3451,7 +3451,7 @@
 {
 "call": "invite_account",
 "input": {
-"email": " ada@example.test",
+"email": " ada@example.com",
 "username": 7
 },
 "output": [
@@ -3464,13 +3464,13 @@
 {
 "call": "create_account",
 "input": {
-"email": "ada@example.test",
+"email": "ada@example.com",
 "username": "x_9_y"
 },
 "output": [
 201,
 {
-"email": "ada@example.test",
+"email": "ada@example.com",
 "username": "x_9_y"
 }
 ]
@@ -3478,7 +3478,7 @@
 {
 "call": "rename_account",
 "input": {
-"email": "ada@example.test",
+"email": "ada@example.com",
 "username": "x_9_y"
 },
 "output": [
@@ -3491,13 +3491,13 @@
 {
 "call": "invite_account",
 "input": {
-"email": "ada@example.test",
+"email": "ada@example.com",
 "username": "x_9_y"
 },
 "output": [
 202,
 {
-"email": "ada@example.test",
+"email": "ada@example.com",
 "username": "x_9_y"
 }
 ]
@@ -3505,13 +3505,13 @@
 {
 "call": "create_account",
 "input": {
-"email": "Ada@Example.TEST",
+"email": "Ada@EXAMPLE.COM",
 "username": "x_9_y"
 },
 "output": [
 201,
 {
-"email": "Ada@Example.TEST",
+"email": "Ada@EXAMPLE.COM",
 "username": "x_9_y"
 }
 ]
@@ -3519,7 +3519,7 @@
 {
 "call": "rename_account",
 "input": {
-"email": "Ada@Example.TEST",
+"email": "Ada@EXAMPLE.COM",
 "username": "x_9_y"
 },
 "output": [
@@ -3532,13 +3532,13 @@
 {
 "call": "invite_account",
 "input": {
-"email": "Ada@Example.TEST",
+"email": "Ada@EXAMPLE.COM",
 "username": "x_9_y"
 },
 "output": [
 202,
 {
-"email": "ada@example.test",
+"email": "ada@example.com",
 "username": "x_9_y"
 }
 ]
@@ -3745,13 +3745,13 @@
 {
 "call": "create_account",
 "input": {
-"email": " ada@example.test",
+"email": " ada@example.com",
 "username": "x_9_y"
 },
 "output": [
 201,
 {
-"email": " ada@example.test",
+"email": " ada@example.com",
 "username": "x_9_y"
 }
 ]
@@ -3759,7 +3759,7 @@
 {
 "call": "rename_account",
 "input": {
-"email": " ada@example.test",
+"email": " ada@example.com",
 "username": "x_9_y"
 },
 "output": [
@@ -3772,13 +3772,13 @@
 {
 "call": "invite_account",
 "input": {
-"email": " ada@example.test",
+"email": " ada@example.com",
 "username": "x_9_y"
 },
 "output": [
 202,
 {
-"email": " ada@example.test",
+"email": " ada@example.com",
 "username": "x_9_y"
 }
 ]
@@ -3852,7 +3852,7 @@
 {
 "call": "create_account",
 "input": {
-"email": "ada@example.test"
+"email": "ada@example.com"
 },
 "output": [
 400,
@@ -3864,7 +3864,7 @@
 {
 "call": "rename_account",
 "input": {
-"email": "ada@example.test"
+"email": "ada@example.com"
 },
 "output": [
 400,
@@ -3876,7 +3876,7 @@
 {
 "call": "invite_account",
 "input": {
-"email": "ada@example.test"
+"email": "ada@example.com"
 },
 "output": [
 400,
@@ -3889,11 +3889,11 @@
 "call": "bulk_create",
 "input": [
 {
-"email": "ada@example.test",
+"email": "ada@example.com",
 "username": "ada_l"
 },
 {
-"email": "Ada@Example.TEST",
+"email": "Ada@EXAMPLE.COM",
 "username": "ada_l"
 },
 {
@@ -3917,15 +3917,15 @@
 "username": "ada_l"
 },
 {
-"email": " ada@example.test",
+"email": " ada@example.com",
 "username": "ada_l"
 },
 {
-"email": "ada@example.test",
+"email": "ada@example.com",
 "username": "ab"
 },
 {
-"email": "Ada@Example.TEST",
+"email": "Ada@EXAMPLE.COM",
 "username": "ab"
 },
 {
@@ -3949,15 +3949,15 @@
 "username": "ab"
 },
 {
-"email": " ada@example.test",
+"email": " ada@example.com",
 "username": "ab"
 },
 {
-"email": "ada@example.test",
+"email": "ada@example.com",
 "username": "abc"
 },
 {
-"email": "Ada@Example.TEST",
+"email": "Ada@EXAMPLE.COM",
 "username": "abc"
 },
 {
@@ -3981,15 +3981,15 @@
 "username": "abc"
 },
 {
-"email": " ada@example.test",
+"email": " ada@example.com",
 "username": "abc"
 },
 {
-"email": "ada@example.test",
+"email": "ada@example.com",
 "username": "aaaaaaaaaaaaaaaaaaaa"
 },
 {
-"email": "Ada@Example.TEST",
+"email": "Ada@EXAMPLE.COM",
 "username": "aaaaaaaaaaaaaaaaaaaa"
 },
 {
@@ -4013,15 +4013,15 @@
 "username": "aaaaaaaaaaaaaaaaaaaa"
 },
 {
-"email": " ada@example.test",
+"email": " ada@example.com",
 "username": "aaaaaaaaaaaaaaaaaaaa"
 },
 {
-"email": "ada@example.test",
+"email": "ada@example.com",
 "username": "aaaaaaaaaaaaaaaaaaaaa"
 },
 {
-"email": "Ada@Example.TEST",
+"email": "Ada@EXAMPLE.COM",
 "username": "aaaaaaaaaaaaaaaaaaaaa"
 },
 {
@@ -4045,15 +4045,15 @@
 "username": "aaaaaaaaaaaaaaaaaaaaa"
 },
 {
-"email": " ada@example.test",
+"email": " ada@example.com",
 "username": "aaaaaaaaaaaaaaaaaaaaa"
 },
 {
-"email": "ada@example.test",
+"email": "ada@example.com",
 "username": "Ada"
 },
 {
-"email": "Ada@Example.TEST",
+"email": "Ada@EXAMPLE.COM",
 "username": "Ada"
 },
 {
@@ -4077,15 +4077,15 @@
 "username": "Ada"
 },
 {
-"email": " ada@example.test",
+"email": " ada@example.com",
 "username": "Ada"
 },
 {
-"email": "ada@example.test",
+"email": "ada@example.com",
 "username": "  ada_l  "
 },
 {
-"email": "Ada@Example.TEST",
+"email": "Ada@EXAMPLE.COM",
 "username": "  ada_l  "
 },
 {
@@ -4109,15 +4109,15 @@
 "username": "  ada_l  "
 },
 {
-"email": " ada@example.test",
+"email": " ada@example.com",
 "username": "  ada_l  "
 },
 {
-"email": "ada@example.test",
+"email": "ada@example.com",
 "username": "ada l"
 },
 {
-"email": "Ada@Example.TEST",
+"email": "Ada@EXAMPLE.COM",
 "username": "ada l"
 },
 {
@@ -4141,15 +4141,15 @@
 "username": "ada l"
 },
 {
-"email": " ada@example.test",
+"email": " ada@example.com",
 "username": "ada l"
 },
 {
-"email": "ada@example.test",
+"email": "ada@example.com",
 "username": ""
 },
 {
-"email": "Ada@Example.TEST",
+"email": "Ada@EXAMPLE.COM",
 "username": ""
 },
 {
@@ -4173,15 +4173,15 @@
 "username": ""
 },
 {
-"email": " ada@example.test",
+"email": " ada@example.com",
 "username": ""
 },
 {
-"email": "ada@example.test",
+"email": "ada@example.com",
 "username": null
 },
 {
-"email": "Ada@Example.TEST",
+"email": "Ada@EXAMPLE.COM",
 "username": null
 },
 {
@@ -4205,15 +4205,15 @@
 "username": null
 },
 {
-"email": " ada@example.test",
+"email": " ada@example.com",
 "username": null
 },
 {
-"email": "ada@example.test",
+"email": "ada@example.com",
 "username": 7
 },
 {
-"email": "Ada@Example.TEST",
+"email": "Ada@EXAMPLE.COM",
 "username": 7
 },
 {
@@ -4237,15 +4237,15 @@
 "username": 7
 },
 {
-"email": " ada@example.test",
+"email": " ada@example.com",
 "username": 7
 },
 {
-"email": "ada@example.test",
+"email": "ada@example.com",
 "username": "x_9_y"
 },
 {
-"email": "Ada@Example.TEST",
+"email": "Ada@EXAMPLE.COM",
 "username": "x_9_y"
 },
 {
@@ -4269,7 +4269,7 @@
 "username": "x_9_y"
 },
 {
-"email": " ada@example.test",
+"email": " ada@example.com",
 "username": "x_9_y"
 },
 {},
@@ -4277,7 +4277,7 @@
 "username": "ada_l"
 },
 {
-"email": "ada@example.test"
+"email": "ada@example.com"
 }
 ],
 "output": [
@@ -4386,11 +4386,11 @@
 "call": "bulk_invite",
 "input": [
 {
-"email": "ada@example.test",
+"email": "ada@example.com",
 "username": "ada_l"
 },
 {
-"email": "Ada@Example.TEST",
+"email": "Ada@EXAMPLE.COM",
 "username": "ada_l"
 },
 {
@@ -4414,15 +4414,15 @@
 "username": "ada_l"
 },
 {
-"email": " ada@example.test",
+"email": " ada@example.com",
 "username": "ada_l"
 },
 {
-"email": "ada@example.test",
+"email": "ada@example.com",
 "username": "ab"
 },
 {
-"email": "Ada@Example.TEST",
+"email": "Ada@EXAMPLE.COM",
 "username": "ab"
 },
 {
@@ -4446,15 +4446,15 @@
 "username": "ab"
 },
 {
-"email": " ada@example.test",
+"email": " ada@example.com",
 "username": "ab"
 },
 {
-"email": "ada@example.test",
+"email": "ada@example.com",
 "username": "abc"
 },
 {
-"email": "Ada@Example.TEST",
+"email": "Ada@EXAMPLE.COM",
 "username": "abc"
 },
 {
@@ -4478,15 +4478,15 @@
 "username": "abc"
 },
 {
-"email": " ada@example.test",
+"email": " ada@example.com",
 "username": "abc"
 },
 {
-"email": "ada@example.test",
+"email": "ada@example.com",
 "username": "aaaaaaaaaaaaaaaaaaaa"
 },
 {
-"email": "Ada@Example.TEST",
+"email": "Ada@EXAMPLE.COM",
 "username": "aaaaaaaaaaaaaaaaaaaa"
 },
 {
@@ -4510,15 +4510,15 @@
 "username": "aaaaaaaaaaaaaaaaaaaa"
 },
 {
-"email": " ada@example.test",
+"email": " ada@example.com",
 "username": "aaaaaaaaaaaaaaaaaaaa"
 },
 {
-"email": "ada@example.test",
+"email": "ada@example.com",
 "username": "aaaaaaaaaaaaaaaaaaaaa"
 },
 {
-"email": "Ada@Example.TEST",
+"email": "Ada@EXAMPLE.COM",
 "username": "aaaaaaaaaaaaaaaaaaaaa"
 },
 {
@@ -4542,15 +4542,15 @@
 "username": "aaaaaaaaaaaaaaaaaaaaa"
 },
 {
-"email": " ada@example.test",
+"email": " ada@example.com",
 "username": "aaaaaaaaaaaaaaaaaaaaa"
 },
 {
-"email": "ada@example.test",
+"email": "ada@example.com",
 "username": "Ada"
 },
 {
-"email": "Ada@Example.TEST",
+"email": "Ada@EXAMPLE.COM",
 "username": "Ada"
 },
 {
@@ -4574,15 +4574,15 @@
 "username": "Ada"
 },
 {
-"email": " ada@example.test",
+"email": " ada@example.com",
 "username": "Ada"
 },
 {
-"email": "ada@example.test",
+"email": "ada@example.com",
 "username": "  ada_l  "
 },
 {
-"email": "Ada@Example.TEST",
+"email": "Ada@EXAMPLE.COM",
 "username": "  ada_l  "
 },
 {
@@ -4606,15 +4606,15 @@
 "username": "  ada_l  "
 },
 {
-"email": " ada@example.test",
+"email": " ada@example.com",
 "username": "  ada_l  "
 },
 {
-"email": "ada@example.test",
+"email": "ada@example.com",
 "username": "ada l"
 },
 {
-"email": "Ada@Example.TEST",
+"email": "Ada@EXAMPLE.COM",
 "username": "ada l"
 },
 {
@@ -4638,15 +4638,15 @@
 "username": "ada l"
 },
 {
-"email": " ada@example.test",
+"email": " ada@example.com",
 "username": "ada l"
 },
 {
-"email": "ada@example.test",
+"email": "ada@example.com",
 "username": ""
 },
 {
-"email": "Ada@Example.TEST",
+"email": "Ada@EXAMPLE.COM",
 "username": ""
 },
 {
@@ -4670,15 +4670,15 @@
 "username": ""
 },
 {
-"email": " ada@example.test",
+"email": " ada@example.com",
 "username": ""
 },
 {
-"email": "ada@example.test",
+"email": "ada@example.com",
 "username": null
 },
 {
-"email": "Ada@Example.TEST",
+"email": "Ada@EXAMPLE.COM",
 "username": null
 },
 {
@@ -4702,15 +4702,15 @@
 "username": null
 },
 {
-"email": " ada@example.test",
+"email": " ada@example.com",
 "username": null
 },
 {
-"email": "ada@example.test",
+"email": "ada@example.com",
 "username": 7
 },
 {
-"email": "Ada@Example.TEST",
+"email": "Ada@EXAMPLE.COM",
 "username": 7
 },
 {
@@ -4734,15 +4734,15 @@
 "username": 7
 },
 {
-"email": " ada@example.test",
+"email": " ada@example.com",
 "username": 7
 },
 {
-"email": "ada@example.test",
+"email": "ada@example.com",
 "username": "x_9_y"
 },
 {
-"email": "Ada@Example.TEST",
+"email": "Ada@EXAMPLE.COM",
 "username": "x_9_y"
 },
 {
@@ -4766,7 +4766,7 @@
 "username": "x_9_y"
 },
 {
-"email": " ada@example.test",
+"email": " ada@example.com",
 "username": "x_9_y"
 },
 {},
@@ -4774,30 +4774,30 @@
 "username": "ada_l"
 },
 {
-"email": "ada@example.test"
+"email": "ada@example.com"
 }
 ],
 "output": [
-"ada@example.test",
-"ada@example.test",
+"ada@example.com",
+"ada@example.com",
 "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@b.c",
 "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@b.c",
-" ada@example.test",
-"ada@example.test",
-"ada@example.test",
+" ada@example.com",
+"ada@example.com",
+"ada@example.com",
 "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@b.c",
 "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@b.c",
-" ada@example.test",
-"ada@example.test",
-"ada@example.test",
+" ada@example.com",
+"ada@example.com",
+"ada@example.com",
 "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@b.c",
 "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@b.c",
-" ada@example.test",
-"ada@example.test",
-"ada@example.test",
+" ada@example.com",
+"ada@example.com",
+"ada@example.com",
 "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@b.c",
 "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@b.c",
-" ada@example.test"
+" ada@example.com"
 ]
 }
 ]
