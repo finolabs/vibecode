@@ -17,7 +17,7 @@ Commands, one per harness stage:
 - `aggregate` and `charts`: the aggregate JSON and the light and dark PNG charts.
 
 `launch` and `review` spend money or quota. They refuse unless the owner's approved values (O1) are recorded in the
-private results folder, and `--dry-run` prints what they would run. Every process start goes through `run_command`.
+private results folder, and `--dry-run` prints what they would run. Every run starts through `run_command`.
 A missing, unpriced or unreadable input refuses; nothing is estimated.
 """
 import argparse
@@ -40,6 +40,9 @@ import tempfile
 import zlib
 
 sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import run_env
+
 ROOT = Path(__file__).resolve().parent.parent
 TASKS = tuple(f"T{n}" for n in range(1, 9))
 ARMS = ("off", "on")
@@ -85,9 +88,23 @@ class Refused(Exception):
     pass
 
 
-def run_command(argv, env=None, cwd=None, stdout=None):
-    """The only place a process the helper launches starts; tests replace it with a stub."""
+def run_command(argv, extra=None, cwd=None, stdout=None):
+    """The only place a run, an afk command or a review starts; tests replace it with a stub. The child gets the
+    allowlisted environment plus the values in `extra`, never the caller's whole environment."""
+    env = run_env.environment()
+    env.update(extra or {})
     return subprocess.run(argv, env=env, cwd=cwd, stdin=subprocess.DEVNULL, stdout=stdout, check=False).returncode
+
+
+def git(folder, *args):
+    """Git's output as bytes. An evaluated workspace is untrusted, so its own config starts no program here."""
+    env = {"PATH": os.environ.get("PATH", os.defpath), "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1",
+           "GIT_NO_LAZY_FETCH": "1", "GIT_ALLOW_PROTOCOL": ""}
+    done = subprocess.run(["git", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-C", str(folder),
+                           *args], env=env, capture_output=True, check=False)
+    if done.returncode:
+        raise Refused(f"git {args[0]} failed")
+    return done.stdout
 
 
 # Files and folders ---------------------------------------------------------------------------------------------------
@@ -289,12 +306,9 @@ def export(repo, commit, out):
     if out.exists() and any(out.iterdir()):
         raise Refused("the export folder is not empty")
     out.mkdir(parents=True, exist_ok=True, mode=0o700)
-    done = subprocess.run(["git", "-C", str(repo), "archive", "--format=tar", commit], capture_output=True,
-                          check=False)
-    if done.returncode:
-        raise Refused("git archive failed")
+    data = git(repo, "archive", "--format=tar", commit)
     import io
-    with tarfile.open(fileobj=io.BytesIO(done.stdout)) as archive:
+    with tarfile.open(fileobj=io.BytesIO(data)) as archive:
         members = [m for m in archive.getmembers() if not hidden(m.name)]
         archive.extractall(out, members=members, filter="data")
     left = export_problems(out)
@@ -451,7 +465,7 @@ def cmd_launch(args):
     write_json(dest["run"] / "meta.json", record)
     with open(results / "attempts.jsonl", "a", encoding="utf-8") as stream:  # the attempt counts before it starts
         stream.write(json.dumps(record, sort_keys=True) + "\n")
-    code = run_command(argv, env=dict(os.environ, **env))
+    code = run_command(argv, env)
     write_json(dest["run"] / "exit.json", {"exit": code})
     return code
 
@@ -520,7 +534,7 @@ def cmd_prepare(args):
     root.mkdir(parents=True, mode=0o700)
     (root / "ab-eval-root").write_text("throwaway data root of the A/B evaluation\n", encoding="utf-8")
     (root / "host.md").write_text("# Host config\n\n## Delegation mode\n\nmanual\n", encoding="utf-8")
-    if run_command(argv, env=dict(os.environ, CLAUDE_CONFIG_DIR=str(config), **RUN_ENV)):
+    if run_command(argv, dict(RUN_ENV, CLAUDE_CONFIG_DIR=str(config))):
         raise Refused("afk start failed")
     lease = read_json(root / "state/autopilot/lease.json", "the new lease")
     if not isinstance(lease, dict) or not all(k in lease for k in ("id", "start", "expiry")):
@@ -642,7 +656,7 @@ def sandbox_available():
     if sys.platform != "darwin" or not os.path.exists("/usr/bin/sandbox-exec"):
         return False
     return subprocess.run(["/usr/bin/sandbox-exec", "-p", "(version 1)(allow default)", "/usr/bin/true"],
-                          capture_output=True, check=False).returncode == 0
+                          env={}, capture_output=True, check=False).returncode == 0
 
 
 def result_codes(output):
@@ -756,10 +770,7 @@ def matches(path, globs):
 
 
 def git_lines(workspace, *args):
-    done = subprocess.run(["git", "-C", str(workspace), *args], capture_output=True, check=False)
-    if done.returncode:
-        raise Refused("git failed in the workspace")
-    return done.stdout.decode("utf-8", "replace")
+    return git(workspace, *args).decode("utf-8", "replace")
 
 
 def normalize(workspace, base, globs, t8=False):
@@ -768,6 +779,8 @@ def normalize(workspace, base, globs, t8=False):
     workspace = Path(workspace)
     if t8:
         review = workspace / "REVIEW.md"
+        if review.is_symlink():
+            raise Refused("REVIEW.md is a link")
         if not review.is_file():
             raise Refused("the run left no REVIEW.md")
         return MARKER.sub("", review.read_text(encoding="utf-8"))
@@ -778,7 +791,9 @@ def normalize(workspace, base, globs, t8=False):
     for path in sorted(tracked | present):
         if path.startswith(PLUGIN_FILES) or not matches(path, globs):
             continue
-        old = git_lines(workspace, "show", f"{base}:{path}").splitlines(keepends=True) if path in tracked else []
+        if (workspace / path).is_symlink():  # a link could carry a file from outside the workspace into a packet
+            raise Refused("a task file in the workspace is a link")
+        old = git_lines(workspace, "show", "--no-textconv", f"{base}:{path}").splitlines(keepends=True) if path in tracked else []
         new = (workspace / path).read_text(encoding="utf-8").splitlines(keepends=True) if path in present else []
         out += difflib.unified_diff(old, new, f"a/{path}" if old or path in tracked else "/dev/null",
                                     f"b/{path}" if path in present else "/dev/null")

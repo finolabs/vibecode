@@ -46,6 +46,10 @@ MECHANICAL = {
     ('checks_list.py', 'git_query'): ("['git', '-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=" + '/' + "dev/null', '-C', str(root), *args]", 'env'),
     # The up-to-date doctor's read-only `gh api` GET (b78dcea7).
     ('uptodate_doctor.py', 'run_gh'): ('["gh", "api", *args]', None),
+    # The A/B helper: Git on an untrusted workspace, and the acceptance tests inside their sandbox (docs/specs/ab-eval.md).
+    ('ab_eval.py', 'git'): ("['git', '-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=" + '/' + "dev/null', '-C', str(folder), *args]", 'env'),
+    ('ab_eval.py', 'sandbox_available'): ("['/usr/bin/sandbox-exec', '-p', '(version 1)(allow default)', '/usr/bin/true']", '{}'),
+    ('ab_eval.py', 'run_acceptance'): ('argv', 'env'),
 }
 OWN_ENV = {'quota_probe.py', 'agent_processes.py'}
 

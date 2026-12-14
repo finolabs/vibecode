@@ -19,10 +19,11 @@ sys.path.insert(0, str(ROOT / "scripts"))
 import ab_eval as ab  # noqa: E402
 
 CALLS = []
+RUN_COMMAND = ab.run_command
 
 
-def stub(argv, env=None, cwd=None, stdout=None):
-    CALLS.append((list(argv), sorted(env or {})))
+def stub(argv, extra=None, cwd=None, stdout=None):
+    CALLS.append((list(argv), sorted(extra or {})))
     return 0
 
 
@@ -412,6 +413,51 @@ class StopCodeTest(unittest.TestCase):
         CALLS.clear()
         self.code("last-ask-denied.jsonl")
         self.assertEqual(CALLS, [])
+
+
+class LaunchEnvironmentTest(unittest.TestCase):
+    def test_a_child_gets_the_allowlist_and_the_extra_values_only(self):
+        with tempfile.TemporaryDirectory() as folder, \
+                mock.patch.dict(os.environ, {"SYNTHETIC_UNLISTED": "x"}), \
+                open(Path(folder) / "out", "w", encoding="utf-8") as out:
+            code = RUN_COMMAND([sys.executable, "-c", "import os; print(*sorted(os.environ))"],
+                               {"FNL_METRICS": "off"}, stdout=out)
+            names = (Path(folder) / "out").read_text(encoding="utf-8").split()
+        self.assertEqual(code, 0)
+        self.assertIn("FNL_METRICS", names)
+        self.assertNotIn("SYNTHETIC_UNLISTED", names)
+
+
+class UntrustedWorkspaceTest(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name)
+        self.ws = self.root / "ws"
+        self.ws.mkdir()
+        git(self.ws, "init", "-q")
+        (self.ws / "a.txt").write_text("one\n", encoding="utf-8")
+        (self.ws / ".gitattributes").write_text("*.txt diff=hostile\n", encoding="utf-8")
+        git(self.ws, "add", "-A")
+        git(self.ws, "commit", "-qm", "base")
+
+    def test_workspace_git_config_starts_no_program(self):
+        marker = self.root / "ran"
+        git(self.ws, "config", "diff.hostile.textconv", f"touch {marker}; cat")
+        git(self.ws, "config", "core.fsmonitor", f"touch {marker}")
+        (self.ws / "a.txt").write_text("two\n", encoding="utf-8")
+        marker.unlink(missing_ok=True)
+        self.assertIn("+two", ab.normalize(self.ws, "HEAD", ["*.txt"]))
+        self.assertFalse(marker.exists())
+
+    def test_a_linked_task_file_is_refused(self):
+        (self.root / "outside").write_text("outside\n", encoding="utf-8")
+        (self.ws / "b.txt").symlink_to(self.root / "outside")
+        with self.assertRaises(ab.Refused):
+            ab.normalize(self.ws, "HEAD", ["*.txt"])
+        (self.ws / "REVIEW.md").symlink_to(self.root / "outside")
+        with self.assertRaises(ab.Refused):
+            ab.normalize(self.ws, "HEAD", [], t8=True)
 
 
 class PacketTest(Base):
