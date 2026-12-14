@@ -921,6 +921,21 @@
           "text": "Update scripts and kept briefs: ledger.py start needs --level and the routed install; finish reviews with --actual-model <id>; briefs need the worker and foreground rules."
         }
       ]
+    },
+    {
+      "version": "0.4.1",
+      "items": [
+        {
+          "id": "0.4.1/auto-gate-branch",
+          "kind": "info",
+          "text": "The opt-in auto gate now decides once per branch for 14 days. Pass --branch <name> to ledger.py start or record.py keep before creating a branch. Older gate state files are no longer read and may be deleted."
+        },
+        {
+          "id": "0.4.1/keep-missing",
+          "kind": "info",
+          "text": "record.py keep --reason needs-context now needs --missing live-state|user-turns|observed-only|too-large. Update callers to avoid exit 2."
+        }
+      ]
     }
   ]
 }
