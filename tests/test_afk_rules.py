@@ -40,7 +40,11 @@ class RuleTableTest(AfkBase):
                 ['api', 'graphql'],
                 ['api', '-X', 'POST', '/orgs/other/repos'],
                 ['secret', 'set', 'A', '--org', 'other'],
-                ['variable', 'set', 'A', '--org=other']):
+                ['variable', 'set', 'A', '--org=other'],
+                ['variable', 'set', 'A', '-o', 'other'],
+                ['variable', 'set', 'A', '-oother'],
+                ['variable', 'set', 'A', '-o=other'],
+                ['ruleset', 'list', '-o', 'other']):
             with self.subTest(args=args):
                 self.check(argv=['gh', *args], tier=3, code='not-covered')
         self.check(argv=['gh', 'repo', 'archive', '-y', 'example/demo'])

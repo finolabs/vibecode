@@ -1449,7 +1449,7 @@ def github_targets(words, env):
             yield github_target(value if equal else following)
         elif token.startswith('-R') and len(token) > 2:
             yield github_target(token[2:])
-        elif flag == '--org':
+        elif flag == '--org' or (words[0] in {'variable', 'secret', 'ruleset'} and token.startswith('-o')):
             yield None
         elif flag == '--hostname':
             host = value if equal else following
