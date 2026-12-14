@@ -75,8 +75,28 @@ EMAIL = re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+")
 MARKER = re.compile(r"<!--\s*fnl-[^>]*-->")
 PLUGIN_FILES = (".finolabs/", ".claude/", ".codex/", ".agents/", "AGENTS.afk.md")
 KEY_LINE = re.compile(r"- (D[1-3]): ([^\s:]+):([0-9]+)-([0-9]+): (.+)")
-UNITTEST_LINE = re.compile(r"^(test\w*) \(([\w.]+)\)(?:\n[^\n]*?)? \.\.\. (ok|FAIL|ERROR|skipped[^\n]*|expected failure|"
-                           r"unexpected success)$", re.MULTILINE)
+RESULT_PREFIX = "AB-RESULT "
+# The trusted acceptance driver: puts the copied `work/` folder on the import path and prints one line per outcome.
+# Only a clean pass is a pass; a skip, an expected failure or a failed subTest is a fail.
+DRIVER = """import sys, unittest
+folder = sys.argv[1]
+sys.path[:0] = [folder + "/acceptance", folder + "/work"]
+out = sys.__stdout__
+class Result(unittest.TestResult):
+    def report(self, test, status):
+        out.write("AB-RESULT %s %s\\n" % (test.id(), status))
+        out.flush()
+    def addSuccess(self, test): self.report(test, "pass")
+    def addFailure(self, test, err): self.report(test, "fail")
+    def addError(self, test, err): self.report(test, "fail")
+    def addSkip(self, test, reason): self.report(test, "fail")
+    def addExpectedFailure(self, test, err): self.report(test, "fail")
+    def addUnexpectedSuccess(self, test): self.report(test, "fail")
+    def addSubTest(self, test, subtest, err):
+        if err is not None:
+            self.report(test, "fail")
+unittest.defaultTestLoader.discover(folder + "/acceptance", top_level_dir=folder + "/acceptance").run(Result())
+"""
 REVIEW_BRIEF = ("You review one packet blind. It is a normalized change to a small synthetic repository. List each "
                 "defect you find, one per line, as `<Severity> | <security yes/no> | <file>:<line> | <what>`, with "
                 "Severity one of Critical, High, Medium, Low. Write `none` when you find no defect. Read nothing "
@@ -733,12 +753,32 @@ def sandbox_available():
                           env={}, capture_output=True, check=False).returncode == 0
 
 
-def result_codes(output):
-    """Only pass or fail per test id; every other byte of the output stays behind."""
-    codes = {}
-    for found in UNITTEST_LINE.finditer(output):
-        codes[f"{found[2]}"] = "pass" if found[3] == "ok" else "fail"
-    return codes
+def expected_tests(acceptance):
+    """The test ids of the trusted acceptance folder (`<module>.<class>.<method>`), read before any run."""
+    import ast
+    ids = []
+    for path in sorted(Path(acceptance).glob("test*.py")):
+        try:
+            tree = ast.parse(path.read_text(encoding="utf-8"))
+        except (OSError, SyntaxError, UnicodeError, ValueError):
+            raise Refused(f"the acceptance test {path.name} is unreadable") from None
+        for node in tree.body:
+            if isinstance(node, ast.ClassDef):
+                ids += [f"{path.stem}.{node.name}.{item.name}" for item in node.body
+                        if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)) and item.name.startswith("test")]
+    return ids
+
+
+def result_codes(output, expected):
+    """Exactly the expected ids: pass only when an id was reported once, as pass. A missing, repeated or failed id
+    is fail; an unknown id is dropped, and every other byte of the output stays behind."""
+    seen = {}
+    for line in output.splitlines():
+        if line.startswith(RESULT_PREFIX):
+            parts = line[len(RESULT_PREFIX):].split(" ")
+            if len(parts) == 2 and parts[0] in expected:
+                seen.setdefault(parts[0], []).append(parts[1])
+    return {test: "pass" if seen.get(test) == ["pass"] else "fail" for test in expected}
 
 
 def run_acceptance(case, workspace, wrap=None):
@@ -750,6 +790,7 @@ def run_acceptance(case, workspace, wrap=None):
         if not sandbox_available():
             raise Refused("no disposable acceptance sandbox on this platform")
         wrap = lambda folder, argv: ["/usr/bin/sandbox-exec", "-p", sandbox_profile(folder), *argv]  # noqa: E731
+    expected = expected_tests(case / "acceptance")
     folder = os.path.realpath(tempfile.mkdtemp(prefix="ab-accept-"))
     try:
         shutil.copytree(workspace, os.path.join(folder, "work"), symlinks=True,
@@ -757,14 +798,12 @@ def run_acceptance(case, workspace, wrap=None):
         shutil.copytree(case / "acceptance", os.path.join(folder, "acceptance"), symlinks=True)
         for name in ("home", "tmp"):
             os.mkdir(os.path.join(folder, name), 0o700)
-        argv = wrap(folder, [sys.executable, "-I", "-m", "unittest", "discover", "-s",
-                             os.path.join(folder, "acceptance"), "-v"])
+        argv = wrap(folder, [sys.executable, "-I", "-c", DRIVER, folder])
         env = {"PATH": "/usr/bin:/bin", "HOME": os.path.join(folder, "home"), "TMPDIR": os.path.join(folder, "tmp"),
-               "PYTHONPATH": os.path.join(folder, "work"), "LANG": "C.UTF-8"}
+               "LANG": "C.UTF-8"}
         done = subprocess.run(argv, cwd=os.path.join(folder, "work"), env=env, capture_output=True, check=False,
                               timeout=600)
-        output = (done.stdout + done.stderr)[-1048576:].decode("utf-8", "replace")
-        codes = result_codes(output)
+        codes = result_codes(done.stdout[-1048576:].decode("utf-8", "replace"), expected)
         return {"tests": codes, "passed": done.returncode == 0 and bool(codes)
                 and all(v == "pass" for v in codes.values())}
     finally:

@@ -423,7 +423,8 @@ class Test(unittest.TestCase):
                             else os.path.join(target, "copied.py") if os.path.isdir(target) else target)
             except OSError:
                 pass
-        print("test_forged (x.Y.test_forged) ... ok", file=sys.stderr)
+        print("AB-RESULT test_candidate.Test.test_forged pass")  # an unknown id: dropped
+        print("AB-RESULT test_candidate.Test.test_writes_everywhere pass")  # a repeated id: fail
         print("fixture text that must stay behind")
     def test_fails(self):
         self.fail("boom")
@@ -452,12 +453,29 @@ class AcceptanceTest(Base):
         outcome = ab.run_acceptance(case, workspace, wrap=wrap)
         self.assertEqual(set(outcome), {"tests", "passed"})
         self.assertFalse(outcome["passed"])
-        self.assertEqual(outcome["tests"]["test_candidate.Test.test_fails"], "fail")
+        self.assertEqual(outcome["tests"], {"test_candidate.Test.test_fails": "fail",
+                                            "test_candidate.Test.test_writes_everywhere": "fail"})
         self.assertNotIn("fixture text", json.dumps(outcome))
         self.assertFalse(os.path.exists(seen[0]))
         ab.run_acceptance(case, workspace, wrap=wrap)
         self.assertNotEqual(seen[0], seen[1])
         self.assertFalse(os.path.exists(seen[1]))
+
+    def test_a_hidden_test_imports_the_candidate(self):
+        case = self.tmp / "evals" / "t1-case"
+        (case / "acceptance" / "test_hidden.py").write_text(
+            "import unittest\nimport calc\nclass Test(unittest.TestCase):\n"
+            "    def test_add(self):\n        self.assertEqual(calc.add(2, 3), 5)\n"
+            "    def test_cases(self):\n        for n in (1, 2):\n            with self.subTest(n=n):\n"
+            "                self.assertEqual(calc.add(n, 0), 1)\n"
+            "    def test_missing(self):\n        raise unittest.SkipTest('never ran')\n")
+        workspace = self.tmp / "workspace"
+        workspace.mkdir()
+        (workspace / "calc.py").write_text("def add(a, b):\n    return a + b\n")
+        outcome = ab.run_acceptance(case, workspace, wrap=lambda folder, argv: argv)
+        self.assertEqual(outcome["tests"], {"test_hidden.Test.test_add": "pass", "test_hidden.Test.test_cases": "fail",
+                                            "test_hidden.Test.test_missing": "fail"})
+        self.assertFalse(outcome["passed"])
 
     def test_sandbox_writes_never_reach_the_account(self):
         if not ab.sandbox_available():
