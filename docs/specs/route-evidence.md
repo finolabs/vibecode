@@ -1,6 +1,6 @@
 # Route evidence: delegate by the matrix, per branch
 
-Status: draft; spec only (no code); the owner agreed on 15/12/2026 to specify three points; the rule text in "Draft rule text" is not yet approved, and no code lands before it is.
+Status: accepted; the owner approved the rule text in "Rule text" and decisions D1 to D6 as recommended on 15/12/2026; rule and code land together in one pull request for 0.4.1.
 
 ## Problem
 
@@ -103,7 +103,7 @@ And in the ledger section: "An allowed keep adds one local ledger line: time, pr
 
 ## Small work
 
-A one-line fix needs one command before the first write: `record.py keep --tasks 1 --level 1 --reason <reason>`. It routes in process from cached quota, starts nothing and writes the branch decision. Today a level 1 route that picks another install refuses `brief-costs-more`, so the fix must either be dispatched or claim an override reason. Open decision D3 proposes to accept `brief-costs-more` for exactly one task at level 1 against any route; point 2 still records it.
+A one-line fix needs one command before the first write: `record.py keep --tasks 1 --level 1 --reason <reason>`. It routes in process from cached quota, starts nothing and writes the branch decision. Today a level 1 route that picks another install refuses `brief-costs-more`, so the fix must either be dispatched or claim an override reason. Decision D3 accepts `brief-costs-more` for exactly one task at level 1 against any route; point 2 still records it.
 
 ## Cases
 
@@ -140,9 +140,9 @@ The last row estimates the point 2 note: no keep line exists yet, so every commi
 
 What the count cannot show: branches and worktrees already deleted (repository B shows 27 branches for 178 dispatches), so B's figures are low; whether agents would pass `--branch` before creating a branch; today's real denials (gate state and metrics were not read); today's per-worktree buckets, which already deny once per linked worktree; Codex and Antigravity sessions, which the hook does not cover; how many named commits were legitimate.
 
-## Draft rule text
+## Rule text
 
-Draft, not yet approved. It replaces the first scoped exception bullet of `CLAUDE.md` ("One scoped exception to that hook rule ...").
+Approved by the owner as written on 15/12/2026. It replaces the first scoped exception bullet of `CLAUDE.md`, the one that starts "One scoped exception to that hook rule".
 
 > One scoped exception to that hook rule (owner decisions, 05/11/2026 and 15/12/2026; design in `docs/specs/release-0.1.8.md`, package 7, `docs/specs/auto-gate-start-of-work.md` and `docs/specs/route-evidence.md`): the opt-in auto gate may deny the first file write on a branch when Delegation mode is `auto`, the user opted in during setup and no decision and no denial was recorded for that branch of that repository in the last 14 days. The repository is the common Git folder of the checkout that holds the hook's working folder, so linked worktrees share it, and the branch is the one its `HEAD` names; to find them it reads only the `.git` file of a linked worktree, `commondir` and `HEAD`, each at most 1 KiB, and stores neither path nor branch name, only digests in a file name. Under the same conditions, lifetime, state and claim, it may also deny the first Bash call that, read lexically, starts a branch or a worktree (owner decisions, 08/12/2026 and 13/12/2026; design in `docs/specs/auto-gate-start-of-work.md`): `git worktree add` with a path, `git switch` with `-c`, `-C` or `--create` and a branch name, or `git checkout` with `-b` or `-B` and a branch name, each with only the options the spec lists, and with any number of `-C <path>` before the verb; such a call is claimed for the new branch when the command names it with a literal word, and is no decision otherwise. It reads the command line by line and link by link (`&&`, `||`, `;`, `|`), ignoring redirections, comments and the bodies of here-documents, so a start of work beside other commands counts. It makes no decision on a link it cannot classify with certainty (aliases, `eval`, `sh -c`, subshells, loops and other compound commands, a git verb or option that comes from a variable or a substitution, a help form such as `-h` or `--help`, an option the spec does not list or whose position it cannot place), and such a link does not hide a start of work in another link. A variable or a substitution in a path or start-point argument does not stop the reading, because nothing is expanded or run. It never tries to find file writes inside a shell command. It reads the command in memory only, and never stores, logs or sends it. A branch gets one denial per 14 days, shared by file tools and Bash; an implementation `ledger.py start` and an allowed `record.py keep` record the decision for the branch of their checkout or the branch they name. It acts on the Delegation mode of the canonical machine settings only (the environment may only turn the gate off), and on the repository that holds the hook's working folder, whatever the command changes to. It makes no decision on a detached or unreadable `HEAD` and in worker mode. Because its Bash matcher hands every Bash call to the hook before any check, the hook is launched as the run-name gate is: the script named by its absolute path under `${CLAUDE_PLUGIN_ROOT}`, run by an interpreter from a fixed list of absolute paths, never looked up through `PATH`, in the host's exec form where it is supported, and the script decides nothing unless its own real path lies inside the plugin root. It allows on every other path and on any error, never blocks a session start, a stop or a read, and `FNL_AUTO_GATE=off` removes it. No hook other than the scoped exceptions that say they may deny blocks. `merge_check.py` names, in one `note` line that changes no verdict or exit code, the agent commits of a pull request that no dispatch range or keep line of the local ledger ties (advisory). No code for this change lands before this rule is merged.
 
@@ -174,7 +174,9 @@ Everything else is today's text.
 7. `merge_check.py` prints the route evidence note for an untied trailer commit, nothing when all are tied, the "not checked" note on a broken ledger, and the same verdict and exit code in every case.
 8. No written file holds command text, a branch name or a path; the metrics `kept` event is unchanged.
 
-## Open decisions
+## Decisions
+
+The owner approved D1 to D6 as recommended on 15/12/2026.
 
 - **D1. Lifetime of a branch decision.** Recommend 14 days. Shorter repeats prompts on long branches; "while the branch exists" would need ref reads the hook avoids.
 - **D2. A keep's reach.** Recommend: a keep covers every later agent commit on its branch, so a session keeps one decision per branch. The alternative, one keep per task with a task label, adds a field and more prompts.
