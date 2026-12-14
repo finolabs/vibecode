@@ -20,6 +20,7 @@ Columns: Setting, Recommended, Why or where detected, Saved in. A recorded value
 | Host config: how helpers start and reach | scan; unknown commands stay open | `features/delegation.md` |
 | Runtime settings passed to helpers | as recorded; names the user gives are listed, not saved | none; each new name is G4 |
 | Compaction threshold; reminder bands | the host's own (`auto`) when none is set; 85% and 95% | `compaction-details.md` |
+| Release branch default; development build | off; off | `release-flow.md`; the build is G26 |
 | Companions | missing ones (`companions.md`): install lines printed | nothing stored |
 | Instruction files | presence; "no draft now" | none; a sentence opens `instructions/procedure.md` |
 | Setup notes | inert facts, saved through the access the user's instructions approve (`tidy` "Remember or recall") | that store; report a failed write |
@@ -70,10 +71,11 @@ One neutral question each, in this order, only when it can work here and no answ
 | G14, G15 | Usage metrics; Antigravity hook | always; Antigravity and metrics on | `features/metrics.md` |
 | G16, G17 | Context reading; compaction stop | on request; Antigravity present | `features/compaction.md` |
 | G18 to G20 | afk permissions, native rules, excerpts | on request | `features/afk.md` |
+| G26 | Development build | on request | `release-flow.md` |
 | G22 | Each instruction file write | after a requested draft | `instructions/procedure.md` |
 | G27 | Auto-merge | request only; never offered | `features/auto-merge.md` |
 
-`/setup project` asks: G5 Antigravity test command (per detected command; `features/delegation.md`), G11 review posting (per family with a review role; `features/roles.md`), then G12 same-family fallback (`security-fallback.md`), and on request G21 (`afk-project.md`), G23, G24 (`features/verify.md`), G25 and G26 (`features/release.md`, `release-flow.md`).
+`/setup project` asks: G5 Antigravity test command (per detected command; `features/delegation.md`), G11 review posting (per family with a review role; `features/roles.md`), then G12 same-family fallback (`security-fallback.md`), and on request G21 (`afk-project.md`), G23, G24 (`features/verify.md`), G25 (`features/release.md`) and G26 for this repository.
 
 **G1.** Ask: "Move this plugin’s saved settings and records to another folder?"
 Yes: Choose a folder; a second approval precedes any copy. Nothing is sent.
