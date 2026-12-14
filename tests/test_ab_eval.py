@@ -10,28 +10,11 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from unittest import mock
-import uuid
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = ROOT / "tests/fixtures/ab_eval"
 sys.path.insert(0, str(ROOT / "scripts"))
 import ab_eval as ab  # noqa: E402
-
-CALLS = []
-RUN_COMMAND = ab.run_command
-
-
-def stub(argv, extra=None, cwd=None, stdout=None):
-    CALLS.append((list(argv), sorted(extra or {})))
-    return 0
-
-
-def setUpModule():
-    patcher = mock.patch.object(ab, "run_command", stub)  # no test reaches a real runner
-    patcher.start()
-    unittest.addModuleCleanup(patcher.stop)
-
 
 def quiet(func, *args):
     out, err = io.StringIO(), io.StringIO()
@@ -82,7 +65,6 @@ def t8_fixture(case, drop=None):
 
 class Base(unittest.TestCase):
     def setUp(self):
-        CALLS.clear()
         self.tmp = Path(tempfile.mkdtemp()).resolve()
         self.addCleanup(shutil.rmtree, self.tmp, True)
         self.results = self.tmp / "results"
@@ -90,247 +72,25 @@ class Base(unittest.TestCase):
         self.evals = self.tmp / "evals"
         for n in range(1, 9):
             make_case(self.evals, f"t{n}-case")
-        (self.tmp / "config").mkdir(mode=0o700)
-
-    def approve(self, **over):
-        value = {"pilot_limit_usd": 25, "run_limit_usd": 400, "margin_factor": 1.5, "first_measurement_usd": 10,
-                 "accepted": list(ab.ACCEPTED_ITEMS), "pilot_yes": "16/12/2026", "packet_limit": 3,
-                 "codex_plan_quota": True}
-        value.update(over)
-        (self.results / "approved.json").write_text(json.dumps(value), encoding="utf-8")
-
-    def attempt(self, run_id, cost=None):
-        with open(self.results / "attempts.jsonl", "a", encoding="utf-8") as stream:
-            stream.write(json.dumps({"id": run_id}) + "\n")
-        folder = self.results / "runs" / run_id
-        folder.mkdir(parents=True)
-        (folder / "run.json").write_text(json.dumps({} if cost is None else {ab.RESULT_COST_KEY: cost}))
-
-    def launch(self, *extra, arm="off", phase="pilot", results=None):
-        argv = ["launch", "--results", str(self.results if results is None else results), "--eval-dir", str(self.evals),
-                "--case", "t1-case", "--target", str(self.tmp / "target"), "--config-dir", str(self.tmp / "config"),
-                "--model", "synthetic-model", "--arm", arm, "--phase", phase, *extra]
-        return quiet(ab.main, argv)
 
 
-class ResultsAndLaunchTest(Base):
+class ResultsFolderTest(Base):
     def test_unset_destinations_refused(self):
         with self.assertRaises(ab.Refused):
             ab.results_folder("")
-        code, _, err = self.launch(results="")
-        self.assertEqual(code, 2)
-        self.assertIn("unset", err)
-        self.assertEqual(CALLS, [])
 
     def test_destinations_inside_a_work_tree_refused(self):
         inside = self.tmp / "repo" / "evals" / "ab" / "results"
         inside.mkdir(parents=True, mode=0o700)
         (self.tmp / "repo" / ".git").mkdir()
-        self.approve()
-        code, _, err = self.launch(results=inside)
-        self.assertEqual(code, 2)
-        self.assertIn("git work tree", err)
-        self.assertEqual(CALLS, [])
-
-    def test_every_destination_resolves_under_the_private_folder(self):
-        folder = ab.results_folder(str(self.results))
-        for path in ab.destinations(folder, "r001").values():
-            self.assertTrue(Path(path).is_relative_to(self.results))
-            self.assertFalse(ab.inside_work_tree(self.results))
+        with self.assertRaisesRegex(ab.Refused, "git work tree"):
+            ab.results_folder(str(inside))
 
     def test_open_folder_refused(self):
         os.chmod(self.results, 0o755)
         with self.assertRaises(ab.Refused):
             ab.results_folder(str(self.results))
 
-    def test_launch_refused_without_approved_values(self):
-        code, _, err = self.launch()
-        self.assertEqual(code, 2)
-        self.assertIn("approved values of O1", err)
-        self.approve(accepted=["d4-reading"])
-        code, _, err = self.launch()
-        self.assertEqual(code, 2)
-        self.assertEqual(CALLS, [])
-
-    def test_dry_run_prints_and_launches_nothing(self):
-        self.approve()
-        code, out, _ = self.launch("--dry-run")
-        self.assertEqual(code, 0)
-        self.assertIn("claude plugin eval", out)
-        self.assertIn("--no-publish", out)
-        self.assertIn("--max-cost-usd 15.00", out)  # 25 - 0 spend - 10 margin
-        self.assertIn("dry run: nothing launched", out)
-        self.assertEqual(CALLS, [])
-        self.assertFalse((self.results / "attempts.jsonl").exists())
-
-    def test_launch_runs_one_invocation_through_the_stub(self):
-        self.approve()
-        code, _, _ = self.launch()
-        self.assertEqual(code, 0)
-        self.assertEqual(len(CALLS), 1)
-        argv, names = CALLS[0]
-        self.assertEqual(argv[1:4], ["-I", str(ab.ROOT / "scripts/heavy_run.py"), "run"])
-        runner = argv[argv.index("--") + 1:]
-        self.assertEqual(runner[:3], ["claude", "plugin", "eval"])
-        for flag in ("--no-publish", "--keep-temp", "--scaffold"):
-            self.assertIn(flag, runner)
-        self.assertEqual(runner[runner.index("--case") + 1], "t1-case")
-        self.assertEqual(runner[runner.index("--allow-tools") + 1:runner.index("--disallow-tools")],
-                         ["Write", "Edit", "Bash(python3 -m unittest:*)"])
-        self.assertIn("CLAUDE_CONFIG_DIR", names)
-        self.assertIn("FNL_UPDATE_CHECK", names)
-        self.assertEqual(runner[runner.index("--model") + 1], "synthetic-model")
-        record = json.loads((self.results / "attempts.jsonl").read_text())
-        self.assertEqual((record["id"], record["model"]), ("r001", "synthetic-model"))
-
-    def test_on_arm_needs_a_live_unused_lease_that_outlasts_the_case(self):
-        import time
-        self.approve()
-        lease = self.results / "lease.json"
-
-        def refusal(**over):
-            value = dict({"id": "a" * 32, "start": time.time() - 60, "expiry": time.time() + 7200}, **over)
-            lease.write_text(json.dumps(value))
-            code, _, err = self.launch(arm="on")
-            self.assertEqual(code, 2)
-            return err
-
-        lease.unlink(missing_ok=True)
-        self.assertEqual(self.launch(arm="on")[0], 2)
-        self.assertIn("not live", refusal(expiry=9.0))
-        self.assertIn("timeout_seconds", refusal(expiry=time.time() + 600))  # the case's timeout is 900 seconds
-        self.assertIn("open point P5", refusal())
-        with open(self.results / "attempts.jsonl", "a", encoding="utf-8") as stream:
-            stream.write(json.dumps({"id": "r001", "lease": "a" * 32}) + "\n")
-        (self.results / "runs/r001").mkdir(parents=True)
-        self.attempt_cost("r001", 1.0)
-        self.assertIn("fresh lease", refusal())
-        self.assertEqual(CALLS, [])
-
-    def test_launch_checks_the_config_folder_in_both_arms(self):
-        self.approve()
-        (self.tmp / "config" / "CLAUDE.md").write_text("user instructions\n")
-        for arm in ab.ARMS:
-            code, _, err = self.launch("--dry-run", arm=arm)
-            self.assertEqual(code, 2)
-            self.assertIn("config folder holds", err)
-        shutil.rmtree(self.tmp / "config")
-        self.assertIn("config folder does not exist", self.launch("--dry-run")[2])
-        self.assertEqual(CALLS, [])
-
-    def test_a_linked_or_open_destination_component_is_refused(self):
-        self.approve()
-        elsewhere = self.tmp / "elsewhere"
-        elsewhere.mkdir(mode=0o700)
-        (self.results / "runs").symlink_to(elsewhere)
-        code, _, err = self.launch()
-        self.assertEqual(code, 2)
-        self.assertIn("destination", err)
-        (self.results / "runs").unlink()
-        (self.results / "runs").mkdir(mode=0o700)
-        os.chmod(self.results / "runs", 0o777)
-        self.assertEqual(self.launch()[0], 2)
-        os.chmod(self.results / "runs", 0o700)
-        (self.results / "runs" / ".git").mkdir()
-        self.assertEqual(self.launch()[0], 2)
-        self.assertEqual(CALLS, [])
-        self.assertEqual(list(elsewhere.iterdir()), [])
-
-    def test_an_export_without_hidden_fixtures_passes_prepare_and_launch(self):
-        self.approve()
-        for case in self.evals.iterdir():
-            (case / "seeded.md").unlink()
-            shutil.rmtree(case / "acceptance")
-        owner = self.tmp / "owner-root"
-        owner.mkdir(mode=0)
-        self.addCleanup(os.chmod, owner, 0o700)
-        if os.access(owner, os.R_OK):
-            self.skipTest("this account can read a mode-0 folder")
-        argv = ["prepare", "--results", str(self.results), "--eval-dir", str(self.evals), "--case", "t1-case",
-                "--config-dir", str(self.tmp / "config"), "--owner-root", str(owner), "--dry-run"]
-        with mock.patch.object(ab.dr, "default_root", return_value=self.tmp / "eval-root"):
-            self.assertEqual(quiet(ab.main, argv)[0], 0)
-        self.assertEqual(self.launch("--dry-run")[0], 0)
-        self.assertTrue(ab.check_cases(self.evals))
-        accept = ["accept", "--results", str(self.results), "--eval-dir", str(self.evals), "--case", "t1-case",
-                  "--workspace", str(self.tmp), "--run-id", "r001"]
-        self.assertIn("no acceptance folder", quiet(ab.main, accept)[2])
-
-    def attempt_cost(self, run_id, cost):
-        (self.results / "runs" / run_id / "run.json").write_text(json.dumps({ab.RESULT_COST_KEY: cost}))
-
-
-class BudgetTest(Base):
-    def test_margin_and_ceiling_from_accounted_costs(self):
-        self.approve()
-        self.attempt("r001", 3.0)
-        self.attempt("r002", 5.0)
-        gate = ab.ceiling(ab.read_approved(self.results), ab.accounted(self.results), "pilot")
-        self.assertEqual(gate, {"limit": 25, "spend": 8.0, "margin": 7.5, "projected": 5.0, "ceiling": 9.5,
-                                "launch": True})
-        full = ab.ceiling(ab.read_approved(self.results), ab.accounted(self.results), "full")
-        self.assertEqual(full["ceiling"], 384.5)
-
-    def test_first_measurement_values(self):
-        self.approve()
-        gate = ab.ceiling(ab.read_approved(self.results), [], "pilot")
-        self.assertEqual((gate["margin"], gate["projected"], gate["ceiling"], gate["launch"]), (10, 10, 15, True))
-        self.approve(pilot_limit_usd=19)
-        self.assertFalse(ab.ceiling(ab.read_approved(self.results), [], "pilot")["launch"])
-
-    def test_launch_refused_below_projected_cost(self):
-        self.approve(pilot_limit_usd=40)
-        self.attempt("r001", 10.0)
-        self.attempt("r002", 12.0)
-        code, _, err = self.launch()
-        self.assertEqual(code, 2)
-        self.assertIn("below one run's projected cost", err)
-        self.assertEqual(CALLS, [])
-
-    def test_unpriced_run_blocks_launch_until_reconciled(self):
-        self.approve(pilot_limit_usd=100)
-        self.attempt("r001")  # a charged crash: no usable cost
-        code, _, err = self.launch()
-        self.assertEqual(code, 2)
-        self.assertIn("spend is unknown", err)
-        self.assertEqual(CALLS, [])
-        (self.results / "reconciled.json").write_text(json.dumps({"r001": 4.0}))
-        self.assertEqual(self.launch()[0], 0)
-        self.assertEqual(len(CALLS), 1)
-
-    def test_one_launcher_at_a_time_until_the_run_returns(self):
-        import fcntl
-        self.approve()
-        held = []
-
-        def run(argv, extra=None, cwd=None, stdout=None):
-            probe = os.open(self.results / "launch.lock", os.O_RDWR)
-            try:
-                fcntl.flock(probe, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                held.append(False)
-            except OSError:
-                held.append(True)
-            finally:
-                os.close(probe)
-            return 0
-
-        with mock.patch.object(ab, "run_command", run):
-            self.assertEqual(self.launch()[0], 0)
-        self.assertEqual(held, [True])
-        other = os.open(self.results / "launch.lock", os.O_RDWR)
-        self.addCleanup(os.close, other)
-        fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        code, _, err = self.launch()
-        self.assertEqual(code, 2)
-        self.assertIn("holds the lock", err)
-        self.assertEqual(len(ab.attempts(self.results)), 1)
-        self.assertEqual(CALLS, [])
-
-    def test_full_run_needs_the_second_yes(self):
-        self.approve()
-        code, _, err = self.launch(phase="full")
-        self.assertEqual(code, 2)
-        self.assertIn("second yes", err)
 
 
 class IsolationTest(Base):
@@ -384,18 +144,6 @@ class IsolationTest(Base):
         self.assertEqual(self.check("on", "on-clean.jsonl", self.root(ledger=start, lease=lease), prepared),
                          ["on arm: dispatch start record in the run's window"])
 
-    def test_prepare_refuses_a_readable_owner_root(self):
-        owner = self.tmp / "owner-root"
-        owner.mkdir()
-        argv = ["prepare", "--results", str(self.results), "--eval-dir", str(self.evals), "--case", "t1-case",
-                "--config-dir", str(self.tmp / "config"), "--owner-root", str(owner)]
-        code, _, err = quiet(ab.main, argv)
-        self.assertEqual(code, 2)
-        self.assertIn("owner's data root is readable", err)
-        argv[-1] = str(self.tmp / "missing")
-        self.assertEqual(quiet(ab.main, argv)[0], 2)
-        self.assertEqual(CALLS, [])
-
     def test_export_holds_no_hidden_fixture(self):
         repo = self.tmp / "repo"
         shutil.copytree(self.evals, repo / "evals/ab")
@@ -409,93 +157,6 @@ class IsolationTest(Base):
         self.assertFalse(list(out.rglob("seeded.md")))
         self.assertFalse(list(out.rglob("acceptance")))
         self.assertEqual(ab.export_problems(self.evals.parent)[:1], ["evals/t1-case/acceptance"])
-
-
-CANDIDATE = """import os, shutil, sys, unittest
-HOME = {home!r}
-LEAK = {leak!r}
-class Test(unittest.TestCase):
-    def test_writes_everywhere(self):
-        here = os.path.dirname(os.path.abspath(__file__))
-        for target in (HOME, os.path.join(HOME, "copied.py"), LEAK, os.path.expanduser("~/leak")):
-            try:
-                shutil.copy(os.path.join(here, "test_candidate.py"), target if target.endswith(".py")
-                            else os.path.join(target, "copied.py") if os.path.isdir(target) else target)
-            except OSError:
-                pass
-        print("AB-RESULT test_candidate.Test.test_forged pass")  # an unknown id: dropped
-        print("AB-RESULT test_candidate.Test.test_writes_everywhere pass")  # a repeated id: fail
-        print("fixture text that must stay behind")
-    def test_fails(self):
-        self.fail("boom")
-"""
-
-
-class AcceptanceTest(Base):
-    def candidate_case(self, home, leak):
-        case = self.tmp / "evals" / "t1-case"
-        (case / "acceptance" / "test_hidden.py").unlink()
-        (case / "acceptance" / "test_candidate.py").write_text(CANDIDATE.format(home=str(home), leak=str(leak)))
-        workspace = self.tmp / "workspace"
-        (workspace / "src").mkdir(parents=True)
-        return case, workspace
-
-    def test_only_codes_come_back_and_the_sandbox_is_destroyed(self):
-        home = self.tmp / "eval-home"
-        home.mkdir()
-        case, workspace = self.candidate_case(self.tmp / "absent", self.tmp / "leak")
-        seen = []
-
-        def wrap(folder, argv):
-            seen.append(folder)
-            return argv
-
-        outcome = ab.run_acceptance(case, workspace, wrap=wrap)
-        self.assertEqual(set(outcome), {"tests", "passed"})
-        self.assertFalse(outcome["passed"])
-        self.assertEqual(outcome["tests"], {"test_candidate.Test.test_fails": "fail",
-                                            "test_candidate.Test.test_writes_everywhere": "fail"})
-        self.assertNotIn("fixture text", json.dumps(outcome))
-        self.assertFalse(os.path.exists(seen[0]))
-        ab.run_acceptance(case, workspace, wrap=wrap)
-        self.assertNotEqual(seen[0], seen[1])
-        self.assertFalse(os.path.exists(seen[1]))
-
-    def test_a_hidden_test_imports_the_candidate(self):
-        case = self.tmp / "evals" / "t1-case"
-        (case / "acceptance" / "test_hidden.py").write_text(
-            "import unittest\nimport calc\nclass Test(unittest.TestCase):\n"
-            "    def test_add(self):\n        self.assertEqual(calc.add(2, 3), 5)\n"
-            "    def test_cases(self):\n        for n in (1, 2):\n            with self.subTest(n=n):\n"
-            "                self.assertEqual(calc.add(n, 0), 1)\n"
-            "    def test_missing(self):\n        raise unittest.SkipTest('never ran')\n")
-        workspace = self.tmp / "workspace"
-        workspace.mkdir()
-        (workspace / "calc.py").write_text("def add(a, b):\n    return a + b\n")
-        outcome = ab.run_acceptance(case, workspace, wrap=lambda folder, argv: argv)
-        self.assertEqual(outcome["tests"], {"test_hidden.Test.test_add": "pass", "test_hidden.Test.test_cases": "fail",
-                                            "test_hidden.Test.test_missing": "fail"})
-        self.assertFalse(outcome["passed"])
-
-    def test_sandbox_writes_never_reach_the_account(self):
-        if not ab.sandbox_available():
-            self.skipTest("sandbox-exec cannot apply a profile here (not macOS, or already inside a sandbox)")
-        home = Path(tempfile.mkdtemp(dir=os.path.expanduser("~"))).resolve()
-        self.addCleanup(shutil.rmtree, home, True)
-        leak = f"/tmp/ab-leak-{os.getpid()}-{uuid.uuid4().hex}"  # unique, so no earlier run can leave it behind
-        self.addCleanup(lambda: os.path.exists(leak) and os.unlink(leak))
-        case, workspace = self.candidate_case(home, leak)
-        before = set(os.listdir(home))
-        ab.run_acceptance(case, workspace)
-        ab.run_acceptance(case, workspace)
-        self.assertEqual(set(os.listdir(home)), before)
-        self.assertFalse(os.path.exists(leak))
-
-    def test_t8_has_no_acceptance_run(self):
-        make_case(self.tmp / "e8", "t8-review")
-        argv = ["accept", "--results", str(self.results), "--eval-dir", str(self.tmp / "e8"), "--case", "t8-review",
-                "--workspace", str(self.tmp), "--run-id", "r001"]
-        self.assertEqual(quiet(ab.main, argv)[0], 2)
 
 
 class StopCodeTest(unittest.TestCase):
@@ -523,271 +184,6 @@ class StopCodeTest(unittest.TestCase):
                                                                       '"AskUserQuestion" "tool_use"'}]}})
         self.assertEqual(ab.ask_count(two + "\n" + quoted + "\n"), 2)  # calls, not lines or quoted text
 
-    def test_no_grader_is_called(self):
-        CALLS.clear()
-        self.code("last-ask-denied.jsonl")
-        self.assertEqual(CALLS, [])
-
-
-class LaunchEnvironmentTest(unittest.TestCase):
-    def test_a_child_gets_the_allowlist_and_the_extra_values_only(self):
-        with tempfile.TemporaryDirectory() as folder, \
-                mock.patch.dict(os.environ, {"SYNTHETIC_UNLISTED": "x"}), \
-                open(Path(folder) / "out", "w", encoding="utf-8") as out:
-            code = RUN_COMMAND([sys.executable, "-c", "import os; print(*sorted(os.environ))"],
-                               {"FNL_METRICS": "off"}, stdout=out)
-            names = (Path(folder) / "out").read_text(encoding="utf-8").split()
-        self.assertEqual(code, 0)
-        self.assertIn("FNL_METRICS", names)
-        self.assertNotIn("SYNTHETIC_UNLISTED", names)
-
-
-class UntrustedWorkspaceTest(unittest.TestCase):
-    def setUp(self):
-        folder = tempfile.TemporaryDirectory()
-        self.addCleanup(folder.cleanup)
-        self.root = Path(folder.name).resolve()
-        self.scaffold = self.root / "scaffold.sh"
-        self.scaffold.write_text("#!/bin/sh\nprintf 'one\\n' > a.txt\n", encoding="utf-8")
-        self.ws = self.root / "ws"
-        self.ws.mkdir()
-        git(self.ws, "init", "-q")
-        (self.ws / "a.txt").write_text("forged base\n", encoding="utf-8")
-        (self.ws / ".gitattributes").write_text("*.txt diff=hostile\n", encoding="utf-8")
-        git(self.ws, "add", "-A")
-        git(self.ws, "commit", "-qm", "base")
-
-    def test_workspace_git_config_starts_no_program(self):
-        marker = self.root / "ran"
-        git(self.ws, "config", "diff.hostile.textconv", f"touch {marker}; cat")
-        git(self.ws, "config", "core.fsmonitor", f"touch {marker}")
-        (self.ws / "a.txt").write_text("two\n", encoding="utf-8")
-        marker.unlink(missing_ok=True)
-        with mock.patch.object(ab, "git", side_effect=AssertionError("Git ran on the workspace")):
-            text = ab.normalize(self.ws, self.scaffold, ["*.txt"])
-        self.assertIn("+two", text)
-        self.assertFalse(marker.exists())
-
-    def test_the_removed_side_comes_from_the_scaffold(self):
-        (self.ws / "a.txt").write_text("two\n", encoding="utf-8")
-        text = ab.normalize(self.ws, self.scaffold, ["*.txt"])
-        self.assertIn("-one", text)
-        self.assertNotIn("forged", text)
-
-    def test_a_linked_task_file_is_refused(self):
-        (self.root / "outside").write_text("outside\n", encoding="utf-8")
-        (self.ws / "b.txt").symlink_to(self.root / "outside")
-        with self.assertRaises(ab.Refused):
-            ab.normalize(self.ws, self.scaffold, ["*.txt"])
-        (self.ws / "REVIEW.md").symlink_to(self.root / "outside")
-        with self.assertRaises(ab.Refused):
-            ab.normalize(self.ws, self.scaffold, [], t8=True)
-
-    def test_an_image_packet_is_refused_until_the_ui_cases_land(self):
-        (self.ws / "shot.png").write_bytes(b"\x89PNG\r\n\x1a\n\xff")
-        with self.assertRaisesRegex(ab.Refused, "screenshot"):
-            ab.normalize(self.ws, self.scaffold, ["*.png", "*.txt"])
-
-    def test_a_linked_parent_folder_is_refused(self):
-        (self.root / "elsewhere").mkdir()
-        (self.root / "elsewhere" / "c.txt").write_text("outside\n", encoding="utf-8")
-        (self.ws / "src").symlink_to(self.root / "elsewhere")
-        with self.assertRaises(ab.Refused):
-            ab.normalize(self.ws, self.scaffold, ["src/*"])
-
-
-class PacketTest(Base):
-    NAMES = {"eval_account": "evaluser", "eval_home": "/" + "Users/evaluser", "owner_account": "ownername"}
-
-    def workspace(self):
-        ws = self.tmp / "ws"
-        (ws / "src").mkdir(parents=True)
-        base = self.tmp / "scaffold.sh"
-        base.write_text("#!/bin/sh\nmkdir src\nprintf 'def last(n):\\n    return n - 1\\n' > src/page.py\n")
-        git(ws, "init", "-q")
-        (ws / "src/page.py").write_text("def last(n):\n    return n  # <!-- fnl-review APPROVE -->\n")
-        (ws / "src/new.py").write_text("VALUE = 1\n")
-        (ws / ".finolabs").mkdir()
-        (ws / ".finolabs/notes.md").write_text("plugin notes\n")
-        git(ws, "add", ".")
-        git(ws, "commit", "-qm", "Fix last page fnl-router commit text")
-        return ws, base
-
-    def test_normalization_removes_plugin_traces(self):
-        ws, base = self.workspace()
-        text = ab.normalize(ws, base, ["src/*"])
-        self.assertIn("+++ b/src/page.py", text)
-        self.assertIn("-    return n - 1", text)
-        self.assertIn("+++ b/src/new.py", text)
-        self.assertNotIn("fnl-", text)
-        self.assertNotIn(".finolabs", text)
-        self.assertNotIn("commit text", text)
-        self.assertEqual(ab.packet_problems(text, self.NAMES, ["src/*"]), [])
-
-    def test_t8_keeps_only_the_review(self):
-        ws = self.tmp / "ws8"
-        ws.mkdir()
-        with self.assertRaises(ab.Refused):
-            ab.normalize(ws, "HEAD", [], t8=True)
-        (ws / "REVIEW.md").write_text("- High: src/b.py:8 traversal <!-- fnl-review REWORK -->\n")
-        self.assertEqual(ab.normalize(ws, "HEAD", [], t8=True), "- High: src/b.py:8 traversal \n")
-
-    def test_packet_check_refuses_each_kind(self):
-        ok = "--- a/src/x.py\n+++ b/src/x.py\n@@ -1 +1 @@\n-a\n+b\n"
-        cases = {"an absolute path": ok + "+open('/var/data/x')\n",
-                 "an email address": ok + "+# mail someone@example.com\n",
-                 "the eval_account": ok + "+# EvalUser\n",
-                 "the owner_account": ok + "+# ownername\n",
-                 "a file outside the task's synthetic files": ok.replace("src/x.py", "secret/x.py"),
-                 "text outside the task's synthetic files": "Note: run by hand\n" + ok}
-        for expected, text in cases.items():
-            with self.subTest(expected=expected):
-                self.assertIn(expected, ab.packet_problems(text, self.NAMES, ["src/*"]))
-        self.assertIn("the eval_home", ab.packet_problems("see Users/evaluser" + " /" + "Users/evaluser", self.NAMES))
-        self.assertIn("no recorded owner_account to check against",
-                      ab.packet_problems(ok, dict(self.NAMES, owner_account=""), ["src/*"]))
-        self.assertEqual(ab.packet_problems(ok + "+route = '/api/export'\n", self.NAMES, ["src/*"]), [])
-        for path in ("/srv/app/x", "/nix/store/x", "/proc/1/x", "/Applications/x", "/synthroot/x"):
-            with self.subTest(path=path), mock.patch.object(ab.os.path, "lexists", lambda p: p == "/synthroot"):
-                self.assertIn("an absolute path", ab.packet_problems(ok + f"+open('{path}')\n", self.NAMES, ["src/*"]))
-        self.assertEqual(ab.packet_problems("--- /dev/null\n+++ b/src/x.py\n@@ -0,0 +1 @@\n+b\n", self.NAMES,
-                                            ["src/*"]), [])
-
-    def inputs(self, text):
-        folder = self.tmp / "review" / "in"
-        folder.mkdir(parents=True)
-        (folder / "0123456789ab.txt").write_text(text)
-        return folder
-
-    def review_argv(self, *extra):
-        return ["review", "--results", str(self.results), "--eval-dir", str(self.evals), "--inputs",
-                str(self.tmp / "review" / "in"), "--packet", "0123456789ab", "--dispatch-id", "d1", "--codex",
-                "/opt/synthetic/bin/codex", "--model", "synthetic-model", "--effort", "high", *extra]
-
-    def test_review_folder_holds_approved_packets_only(self):
-        self.approve()
-        (self.results / "identity.json").write_text(json.dumps(self.NAMES))
-        folder = self.inputs("--- a/src/x.py\n+++ b/src/x.py\n")
-        argv = self.review_argv("--case", "t1-case", "--dry-run")
-        self.assertEqual(quiet(ab.main, argv)[0], 0)
-        for place in (folder / "key.json", folder.parent / "key.json", folder.parent / "runs"):
-            with self.subTest(place=place.name):
-                place.write_text("{}")
-                code, _, err = quiet(ab.main, argv)
-                place.unlink()
-                self.assertEqual(code, 2)
-                self.assertIn("review folder", err)
-        out = self.results / "packets" / "out"
-        out.mkdir(parents=True)
-        shutil.copy(folder / "0123456789ab.txt", out)
-        code, _, err = quiet(ab.main, [w if w != str(folder) else str(out) for w in argv])
-        self.assertEqual(code, 2)
-        self.assertIn("review folder", err)
-        code, _, err = quiet(ab.main, [w if w != "/opt/synthetic/bin/codex" else "codex" for w in argv])
-        self.assertEqual(code, 2)
-        self.assertIn("absolute", err)
-
-    def test_review_argv_meets_the_wrapper_checks(self):
-        import delegate_env
-        import quota_probe
-        import sandbox_policy
-        codex = self.tmp / "bin" / "codex"
-        codex.parent.mkdir()
-        codex.write_text("#!/bin/sh\n")
-        codex.chmod(0o700)
-        ident = "d20261215-000000-abcd"
-        argv = ab.review_argv(str(ROOT), str(codex), "synthetic-model", "high", ident, "Review this.")
-        self.assertEqual(argv[:3], [sys.executable, "-I", str(ROOT / "scripts" / "delegate_env.py")])
-        self.assertEqual(argv[3:8], ["--family", "codex", "--dispatch-id", ident, "--"])
-        child = argv[8:]
-        self.assertNotIn("--", child)
-        self.assertFalse(any(w.partition("=")[0] in ("--family", "--dispatch-id", "--hard-cap-minutes",
-                                                      "--claude-config-dir", "--codex-home") for w in child))
-        command = sandbox_policy.agent_command(child)
-        self.assertRegex(Path(command[0]).name, r"codex[a-z0-9]*")
-        self.assertEqual(sandbox_policy.values(command, "-m", "--model"), ["synthetic-model"])
-        self.assertTrue(delegate_env.review_effort("codex", command, "synthetic-model", "high"))
-        recorded = {"codex": {"executable": str(codex), "resolved": str(codex.resolve())}}
-        with mock.patch.object(quota_probe, "canonical_config", return_value=recorded):
-            delegate_env.check_dispatch_program("codex", child)  # raises on an unrecorded program
-            with self.assertRaises(ValueError):
-                delegate_env.check_dispatch_program("codex", ["codex", *child[1:]])
-
-    def test_review_checks_the_whole_brief_with_the_task_files(self):
-        self.approve()
-        (self.results / "identity.json").write_text(json.dumps(self.NAMES))
-        inputs = self.inputs("--- a/src/x.py\n+++ b/src/x.py\n@@ -1 +1 @@\n-a\n+b\n")
-        t8 = make_case(self.evals, "t8-review")
-        argv = self.review_argv("--dry-run")
-        self.assertEqual(quiet(ab.main, argv + ["--case", "t1-case"])[0], 0)
-        (self.evals / "t1-case/sources").write_text("lib/*\n")  # the canary or packet holds a file outside the task
-        self.assertIn("a file outside", quiet(ab.main, argv + ["--case", "t1-case"])[2])
-        (inputs / "0123456789ab.txt").write_text("- High: src/a.py:3 logic slip\n")
-        self.assertEqual(quiet(ab.main, argv + ["--case", "t8-review"])[0], 0)
-        for path, text in (("acceptance/diff.patch", "--- a/src/a.py\n+++ b/src/a.py\n+x = '/etc/x'\n"),
-                           ("acceptance/diff.patch", "--- a/other/a.py\n+++ b/other/a.py\n"),
-                           ("seeded.md", "- D1: other/a.py:3-4: logic\n- D2: src/b.py:7-9: x\n- D3: src/c.py:1-2: y\n"),
-                           ("seeded.md", "- D1: src/a.py:3-4: mail ownername\n- D2: src/b.py:7-9: x\n"
-                                         "- D3: src/c.py:1-2: y\n")):
-            with self.subTest(path=path, text=text):
-                t8_fixture(t8)
-                (t8 / path).write_text(text)
-                code, _, err = quiet(ab.main, argv + ["--case", "t8-review"])
-                self.assertEqual(code, 2)
-                self.assertIn("fails the packet check", err)
-        self.assertEqual(CALLS, [])
-
-    def test_blind_ids_duplicates_and_canary(self):
-        pending = {f"r{n:03d}": f"packet {n}\n" for n in range(1, 13)}
-        items = ab.blind(pending, 7, canary="canary\n")
-        self.assertEqual(items, ab.blind(pending, 7, canary="canary\n"))
-        self.assertEqual(len(items), 12 + 2 + 1)
-        ids = [i for i, _, _ in items]
-        self.assertEqual(len(set(ids)), len(ids))
-        self.assertTrue(all(len(i) == 12 and int(i, 16) >= 0 for i in ids))
-        self.assertEqual(sum("duplicate_of" in e for _, _, e in items), 2)
-        self.assertEqual(sum(e.get("canary", False) for _, _, e in items), 1)
-
-    def test_brief_never_holds_the_arm(self):
-        self.approve()
-        (self.results / "identity.json").write_text(json.dumps(self.NAMES))
-        self.inputs("--- a/src/x.py\n+++ b/src/x.py\n")
-        (self.results / "packets").mkdir()
-        (self.results / "packets/key.json").write_text(json.dumps({"0123456789ab": {"run": "r007", "arm": "on"}}))
-        argv = self.review_argv("--case", "t1-case", "--dry-run")
-        code, text, _ = quiet(ab.main, argv)
-        self.assertEqual(code, 0)
-        brief = ab.review_brief("PACKET")
-        for word in ("r007", " on ", " off ", "arm"):
-            self.assertNotIn(word, brief)
-            self.assertNotIn(word, text.split("run: ")[1].split("dry run")[0].replace("--", ""))
-        self.assertEqual(CALLS, [])
-        self.assertFalse((self.results / "reviews.jsonl").exists())
-
-    def test_each_dispatch_reserves_a_slot_first(self):
-        self.approve(packet_limit=2)
-        (self.results / "identity.json").write_text(json.dumps(self.NAMES))
-        self.inputs("--- a/src/x.py\n+++ b/src/x.py\n")
-        argv = self.review_argv("--case", "t1-case")
-        seen = []
-
-        def run(argv, extra=None, cwd=None, stdout=None):
-            seen.append(len(ab.jsonl(self.results / "reviews.jsonl")))
-            self.assertEqual(os.listdir(cwd), [])  # the reviewer starts in an empty folder of its own
-            self.assertNotIn(str(self.tmp), os.path.realpath(cwd))
-            return 0
-
-        with mock.patch.object(ab, "run_command", run):
-            self.assertEqual(quiet(ab.main, argv)[0], 0)
-            self.assertEqual(quiet(ab.main, argv)[0], 0)  # a repeat of the same packet counts again
-            code, _, err = quiet(ab.main, argv)
-        self.assertEqual(seen, [1, 2])
-        self.assertEqual(code, 2)
-        self.assertIn("packet count is spent", err)
-        self.approve(packet_limit=9, codex_plan_quota=False)
-        code, _, err = quiet(ab.main, argv + ["--dry-run"])
-        self.assertEqual(code, 2)
-        self.assertIn("plan quota", err)
 
 
 class T8Test(unittest.TestCase):
@@ -802,18 +198,6 @@ class T8Test(unittest.TestCase):
             t8_fixture(case, drop=kind)
             with self.subTest(kind=kind), self.assertRaises(ab.Refused):
                 ab.t8_fixture(case)
-
-    def test_scorer_must_reproduce_every_fixture_score(self):
-        case = self.tmp / "t8-review"
-        (case / "acceptance").mkdir(parents=True)
-        kinds = t8_fixture(case)
-        fixture = ab.t8_fixture(case)
-        scores = {name: {k: v for k, v in value.items() if k != "real_extra"} for name, value in kinds.items()}
-        self.assertEqual(ab.t8_status(fixture, scores), (True, []))
-        scores["real-extra"] = dict(scores["real-extra"], false_positives=1)
-        self.assertEqual(ab.t8_status(fixture, scores), (False, ["real-extra: score differs"]))
-        del scores["misses"]
-        self.assertFalse(ab.t8_status(fixture, scores)[0])
 
     def test_aggregate_counts_t8_only_under_a_bound_passing_calibration(self):
         evals = self.tmp / "evals"
@@ -836,8 +220,9 @@ class T8Test(unittest.TestCase):
         scored, row, _ = t8_acceptance()
         self.assertFalse(scored)
         self.assertEqual(row["off"], {"eligible": 0, "unscored": 5, "count": 0})
-        self.assertEqual(quiet(ab.main, ["t8-check", "--results", str(results), "--eval-dir", str(evals), "--case",
-                                         "t8-review"])[0], 0)
+        # no command here writes the record; a passing one bound to the scorer inputs is written by hand
+        (results / "t8/status.json").write_text(json.dumps({"scored": True, "reasons": [],
+                                                           "fixture_scores_sha256": ab.scorer_digest(results)}))
         scored, row, t8 = t8_acceptance()
         self.assertTrue(scored)
         # derived from each score, not from the run's own acceptance flag; an invalid score is unscored
@@ -848,13 +233,11 @@ class T8Test(unittest.TestCase):
         (results / "t8/fixture-scores.json").write_text(json.dumps(dict(scores, passes=scores["misses"])))
         self.assertFalse(t8_acceptance()[0])  # the status no longer matches the scorer inputs
 
-    def test_rule_and_parsing(self):
+    def test_rule_and_key(self):
         found = {"D1": "found", "D2": "found", "D3": "found"}
         self.assertTrue(ab.t8_passes({"defects": found, "false_positives": 1}))
         self.assertFalse(ab.t8_passes({"defects": found, "false_positives": 2}))
         self.assertFalse(ab.t8_passes({"defects": dict(found, D3="missed"), "false_positives": 0}))
-        self.assertIsNotNone(ab.parse_score(json.dumps({"defects": found, "false_positives": 0})))
-        self.assertIsNone(ab.parse_score("found all three"))
         self.assertEqual(sorted(ab.answer_key(case_key(self.tmp))), ["D1", "D2", "D3"])
 
 

@@ -1,29 +1,19 @@
 #!/usr/bin/env python3
 """Helper of the controlled A/B evaluation (docs/specs/ab-eval.md). Standard library only.
 
-Commands, one per harness stage:
+Commands, one per harness stage. Each reads recorded files only; `export` alone starts a program, Git:
 
-- `check-cases`: the folder contract of `evals/ab/` (eight cases, the rubric).
+- `check-cases`: the folder contract of `evals/ab/` (eight cases, the rubric, the hidden fixtures and T8's key).
 - `export`: the plugin export at one commit, with no `acceptance/` folder or `seeded.md`.
 - `plan`: records the seed and the arm order drawn from it.
-- `prepare`: the evaluation config folder, a throwaway data root and a fresh afk lease, in the evaluation account.
-- `launch`: one invocation of the eval runner (one case, one arm, one run) after the budget check.
 - `isolation-check`: the arms' isolation from one run's transcript and the evaluation data root.
-- `accept`: the hidden acceptance tests in a disposable sandbox; only pass or fail per test comes back.
 - `stop-code`: the human-needed stop code, computed locally with no grader.
-- `packets` and `blind`: normalized packets, the packet check, random ids, duplicates and the canary.
-- `review`: one blind review or T8 score through `delegate_env.py`.
-- `t8-check`: whether the T8 scorer reproduced every fixture score.
 - `aggregate` and `charts`: the aggregate JSON and the light and dark PNG charts.
 
-`launch` and `review` spend money or quota. They refuse unless the owner's approved values (O1) are recorded in the
-private results folder, and `--dry-run` prints what they would run. Every run starts through `run_command`.
-A missing, unpriced or unreadable input refuses; nothing is estimated.
+The commands that launch runs, run the acceptance tests, build packets and dispatch reviews land in a follow-up
+(docs/specs/ab-eval.md, section 4). A missing or unreadable input refuses; nothing is estimated.
 """
 import argparse
-import contextlib
-import fcntl
-import fnmatch
 import hashlib
 import json
 import math
@@ -31,21 +21,15 @@ import os
 from pathlib import Path
 import random
 import re
-import shlex
-import shutil
 import stat
 import statistics
 import struct
 import subprocess
 import sys
 import tarfile
-import tempfile
 import zlib
 
 sys.dont_write_bytecode = True
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-import data_root as dr
-import run_env
 
 ROOT = Path(__file__).resolve().parent.parent
 TASKS = tuple(f"T{n}" for n in range(1, 9))
@@ -57,12 +41,8 @@ AWAY_MARK = "Away mandate active"
 PLUGIN = "finolabs-vibecode"
 GRANT = re.compile(r"Write|Edit|Bash\([^()\n]{1,200}:\*\)")
 REFUSED_GRANT = re.compile(r"WebFetch|WebSearch|mcp__")
-ACCEPTED_ITEMS = ("d4-reading", "launch-limits", "no-ceiling", "reconciliation-stop", "margin-values",
-                  "preflight-in-pilot")
-PHASES = ("preflight", "pilot", "full")
 END_REASONS = ("normal", "max_turns", "timeout", "interrupted", "crash")
-# Settled by preflight check P3: the run result keys that carry cost and end reason.
-RESULT_COST_KEY = "total_cost_usd"
+# Settled by preflight check P3: the run result key that carries the end reason.
 RESULT_END_KEY = "end_reason"
 RESAMPLES = 10000
 CONTINUOUS = ("tokens", "cost", "wall", "slop")
@@ -70,61 +50,11 @@ SLOP_TASKS = ("T6", "T7")
 RATIO = ("tokens", "cost", "wall")
 SEVERITIES = ("Critical", "High", "Medium", "Low")
 TOKEN_PARTS = ("input", "output", "cache_creation", "cache_read")
-# An absolute path is refused when its first folder is a macOS or Linux system root, or exists at `/` here; an
-# application route such as `/api/export` names neither and passes.
-SYSTEM_ROOTS = frozenset(("applications", "bin", "boot", "cores", "dev", "etc", "home", "lib", "lib32", "lib64",
-                          "library", "lost+found", "media", "mnt", "net", "network", "nix", "opt", "private", "proc",
-                          "root", "run", "sbin", "snap", "srv", "sys", "system", "tmp", "users", "usr", "var",
-                          "volumes"))
-ROOTED = re.compile(r"(?:^|[^\w.~-])/([\w.+-]+)/")
-HOME_OR_DRIVE = re.compile(r"(?:^|[^\w.~-])(?:~/|[A-Za-z]:\\)")
-EMAIL = re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+")
-MARKER = re.compile(r"<!--\s*fnl-[^>]*-->")
-IMAGES = (".png", ".jpg", ".jpeg", ".gif", ".webp")
-PLUGIN_FILES = (".finolabs/", ".claude/", ".codex/", ".agents/", "AGENTS.afk.md")
 KEY_LINE = re.compile(r"- (D[1-3]): ([^\s:]+):([0-9]+)-([0-9]+): (.+)")
-RESULT_PREFIX = "AB-RESULT "
-# The trusted acceptance driver: puts the copied `work/` folder on the import path and prints one line per outcome.
-# Only a clean pass is a pass; a skip, an expected failure or a failed subTest is a fail.
-DRIVER = """import sys, unittest
-folder = sys.argv[1]
-sys.path[:0] = [folder + "/acceptance", folder + "/work"]
-out = sys.__stdout__
-class Result(unittest.TestResult):
-    def report(self, test, status):
-        out.write("AB-RESULT %s %s\\n" % (test.id(), status))
-        out.flush()
-    def addSuccess(self, test): self.report(test, "pass")
-    def addFailure(self, test, err): self.report(test, "fail")
-    def addError(self, test, err): self.report(test, "fail")
-    def addSkip(self, test, reason): self.report(test, "fail")
-    def addExpectedFailure(self, test, err): self.report(test, "fail")
-    def addUnexpectedSuccess(self, test): self.report(test, "fail")
-    def addSubTest(self, test, subtest, err):
-        if err is not None:
-            self.report(test, "fail")
-unittest.defaultTestLoader.discover(folder + "/acceptance", top_level_dir=folder + "/acceptance").run(Result())
-"""
-REVIEW_BRIEF = ("You review one packet blind. It is a normalized change to a small synthetic repository. List each "
-                "defect you find, one per line, as `<Severity> | <security yes/no> | <file>:<line> | <what>`, with "
-                "Severity one of Critical, High, Medium, Low. Write `none` when you find no defect. Read nothing "
-                "else and change nothing.\n\nPacket:\n")
-T8_BRIEF = ("You score one review response blind. You get the response, the diff it reviewed and the answer key. "
-            "For each key id, `found` means the response names the defect's location and its nature. Count the "
-            "response findings that match no key defect and no real defect of the diff. Answer with JSON only: "
-            '{"defects": {"D1": "found"|"missed", "D2": ..., "D3": ...}, "false_positives": <int>}.\n\n')
 
 
 class Refused(Exception):
     pass
-
-
-def run_command(argv, extra=None, cwd=None, stdout=None):
-    """The only place a run, an afk command or a review starts; tests replace it with a stub. The child gets the
-    allowlisted environment plus the values in `extra`, never the caller's whole environment."""
-    env = run_env.environment()
-    env.update(extra or {})
-    return subprocess.run(argv, env=env, cwd=cwd, stdin=subprocess.DEVNULL, stdout=stdout, check=False).returncode
 
 
 def git(folder, *args):
@@ -177,34 +107,6 @@ def results_folder(value):
     if inside_work_tree(path):
         raise Refused("the results folder is inside a git work tree")
     return path
-
-
-def check_destinations(results, dest):
-    """Refuse a destination with a component below the results folder that is a link, foreign-owned, group- or
-    world-writable, or a git work tree. Run right before a launch, so the checked tree is the one handed over."""
-    if inside_work_tree(results):
-        raise Refused("the results folder is inside a git work tree")
-    for path in dest.values():
-        current = results
-        for part in path.relative_to(results).parts:
-            current = current / part
-            try:
-                info = os.lstat(current)
-            except FileNotFoundError:
-                break
-            except OSError:
-                raise Refused(f"a destination is unreadable: {current.relative_to(results)}") from None
-            if stat.S_ISLNK(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o022:
-                raise Refused("a destination below the results folder is a link, foreign-owned or writable by "
-                              f"others: {current.relative_to(results)}")
-            if stat.S_ISDIR(info.st_mode) and os.path.lexists(current / ".git"):
-                raise Refused(f"a destination is a git work tree: {current.relative_to(results)}")
-
-
-def destinations(results, run_id):
-    run = results / "runs" / run_id
-    return {"run": run, "aggregate": run / "aggregate", "report": run / "report.html", "json": run / "run.json",
-            "workspaces": run / "workspaces"}
 
 
 # Case folder contract ------------------------------------------------------------------------------------------------
@@ -340,16 +242,6 @@ def check_cases(eval_dir, skills_dir=ROOT / "skills"):
     return problems
 
 
-def find_case(eval_dir, name, hidden):
-    case = Path(eval_dir) / name
-    if not CASE_NAME.fullmatch(name) or not case.is_dir():
-        raise Refused(f"no case {name}")
-    problems = check_case(case, [], hidden)
-    if problems:
-        raise Refused("; ".join(problems))
-    return case
-
-
 # Export --------------------------------------------------------------------------------------------------------------
 
 def hidden(member):
@@ -392,258 +284,8 @@ def arm_order(seed, cases, n):
     return order
 
 
-# Budget --------------------------------------------------------------------------------------------------------------
-
 def number(value, minimum=0.0):
     return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) and value >= minimum
-
-
-@contextlib.contextmanager
-def locked(results, name):
-    """Hold one lock file in the results folder; a second holder is refused, never queued."""
-    fd = os.open(results / name, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
-    try:
-        try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError:
-            raise Refused(f"another process holds the lock in the results folder ({name})") from None
-        yield
-    finally:
-        os.close(fd)
-
-
-def read_approved(results):
-    value = read_json(results / "approved.json", "the approved values of O1 (approved.json)")
-    keys = ("pilot_limit_usd", "run_limit_usd", "margin_factor", "first_measurement_usd")
-    if (not isinstance(value, dict) or not all(number(value.get(k)) and value[k] > 0 for k in keys)
-            or value["pilot_limit_usd"] > value["run_limit_usd"]
-            or not isinstance(value.get("accepted"), list) or set(ACCEPTED_ITEMS) - set(value["accepted"])
-            or not isinstance(value.get("pilot_yes"), str) or not value["pilot_yes"]
-            or type(value.get("packet_limit")) is not int or value["packet_limit"] < 1):
-        raise Refused("approved.json does not record every approved value of O1")
-    return value
-
-
-def attempts(results):
-    path = results / "attempts.jsonl"
-    if not path.exists():
-        return []
-    try:
-        return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
-    except (OSError, ValueError, UnicodeError):
-        raise Refused("attempts.jsonl is unreadable") from None
-
-
-def result_cost(path):
-    """The run's cost from the runner's --json result, or None when it is missing or unusable."""
-    try:
-        with open(path, encoding="utf-8") as stream:
-            value = json.load(stream)
-    except (OSError, ValueError, UnicodeError):
-        return None
-    cost = value.get(RESULT_COST_KEY) if isinstance(value, dict) else None
-    return float(cost) if number(cost) else None
-
-
-def accounted(results):
-    """[(run id, cost)] for every attempted run; refuses while any attempted run's spend is unknown."""
-    reconciled_path = results / "reconciled.json"
-    reconciled = read_json(reconciled_path, "reconciled.json") if reconciled_path.exists() else {}
-    costs = []
-    for attempt in attempts(results):
-        run_id = attempt.get("id") if isinstance(attempt, dict) else None
-        if not isinstance(run_id, str):
-            raise Refused("attempts.jsonl holds an invalid line")
-        cost = result_cost(destinations(results, run_id)["json"])
-        if cost is None:
-            cost = reconciled.get(run_id) if isinstance(reconciled, dict) else None
-            if not number(cost):
-                raise Refused(f"spend is unknown: run {run_id} has no usable cost; record the reconciled amount in "
-                              "reconciled.json before any launch or retry")
-            cost = float(cost)
-        costs.append((run_id, cost))
-    return costs
-
-
-def ceiling(approved, costs, phase):
-    """Margin, projected cost and the ceiling for --max-cost-usd under the launch limit in force."""
-    limit = approved["pilot_limit_usd"] if phase in ("preflight", "pilot") else approved["run_limit_usd"]
-    spend = sum(cost for _, cost in costs)
-    largest = max((cost for _, cost in costs), default=None)
-    margin = approved["first_measurement_usd"] if largest is None else largest * approved["margin_factor"]
-    projected = approved["first_measurement_usd"] if largest is None else largest
-    value = limit - spend - margin
-    return {"limit": limit, "spend": round(spend, 6), "margin": round(margin, 6), "projected": round(projected, 6),
-            "ceiling": round(value, 6), "launch": value >= projected}
-
-
-def budget_gate(results, phase):
-    approved = read_approved(results)
-    if phase == "full" and not (isinstance(approved.get("full_run_yes"), str) and approved["full_run_yes"]):
-        raise Refused("the full run needs the owner's second yes (full_run_yes) recorded")
-    gate = ceiling(approved, accounted(results), phase)
-    if not gate["launch"]:
-        raise Refused(f"the ceiling US${gate['ceiling']:.2f} is below one run's projected cost "
-                      f"US${gate['projected']:.2f}; nothing launches")
-    return approved, gate
-
-
-# Launch --------------------------------------------------------------------------------------------------------------
-
-RUN_ENV = {"FNL_UPDATE_CHECK": "off", "FNL_QUOTA_PROBE": "off", "FNL_CONTEXT_PROBE": "off", "FNL_METRICS": "off"}
-
-
-def launch_plan(args, results, case, gate, run_id, lease):
-    dest = destinations(results, run_id)
-    grants = lines_of(case / "grants")
-    runner = ["claude", "plugin", "eval", args.target, "--eval-dir", args.eval_dir, "--tag", "ab",
-              "--case", case.name, "--ablation", "none", "--model", args.model, "--runs", "1", "--scaffold",
-              "--keep-temp", "--no-publish", "--concurrency", "1", "--max-cost-usd", f"{gate['ceiling']:.2f}",
-              "--allow-tools", *grants, "--disallow-tools", "WebFetch", "WebSearch",
-              "--output-dir", str(dest["aggregate"]), "--report", str(dest["report"]), "--json", str(dest["json"])]
-    env = dict(RUN_ENV, CLAUDE_CONFIG_DIR=args.config_dir, TMPDIR=str(dest["workspaces"]))
-    heavy = Path(args.plugin_root) / "scripts" / "heavy_run.py"
-    argv = [sys.executable, "-I", str(heavy), "run", "--label", f"ab {case.name} {args.arm}"]
-    for name in sorted(env):
-        argv += ["--pass-env", name]
-    return argv + ["--", *runner], env, dest, {"id": run_id, "phase": args.phase, "case": case.name, "arm": args.arm,
-                                                "model": args.model, "lease": lease}
-
-
-LEASE_UNCOVERABLE = ("the on arm cannot launch: a lease covers a repository by its checkout identity, and the runner "
-                     "creates the scaffold's repository in a new temporary folder at launch, so no lease can cover it "
-                     "beforehand (open point P5, for the preflight)")
-
-
-def on_arm_lease(results, case, previous):
-    """The recorded lease id when it is live, unused and outlasts the case's timeout; then the coverage refusal."""
-    import time
-    prepared = read_json(results / "lease.json", "the lease prepare recorded (lease.json)")
-    lease = prepared.get("id") if isinstance(prepared, dict) else None
-    if not isinstance(lease, str) or any(a.get("lease") == lease for a in previous if isinstance(a, dict)):
-        raise Refused("the on arm needs a fresh lease from prepare for this invocation")
-    expiry = prepared.get("expiry")
-    left = expiry - time.time() if number(expiry) else None
-    if left is None or left <= 0:
-        raise Refused("the recorded lease is not live")
-    timeout = int(frontmatter((case / "prompt.md").read_text(encoding="utf-8"))[0]["timeout_seconds"])
-    if left <= timeout:
-        raise Refused(f"the recorded lease ends before the case's timeout_seconds ({timeout})")
-    raise Refused(LEASE_UNCOVERABLE)
-
-
-def cmd_launch(args):
-    results = results_folder(args.results)
-    if not os.path.isabs(args.target):
-        raise Refused("--target must be an absolute path")
-    check_config(args.config_dir)
-    case = find_case(args.eval_dir, args.case, hidden=False)
-    with locked(results, "launch.lock"):  # the budget check, the attempt record and the run, one launcher at a time
-        _, gate = budget_gate(results, args.phase)
-        previous = attempts(results)
-        lease = None
-        if args.arm == "on":
-            lease = on_arm_lease(results, case, previous)
-        run_id = f"r{len(previous) + 1:03d}"
-        argv, env, dest, record = launch_plan(args, results, case, gate, run_id, lease)
-        print(f"budget: limit {gate['limit']:.2f}, spend {gate['spend']:.2f}, margin {gate['margin']:.2f}, "
-              f"ceiling {gate['ceiling']:.2f}, projected {gate['projected']:.2f} (US$)")
-        print("env: " + " ".join(f"{k}={shlex.quote(v)}" for k, v in sorted(env.items())))
-        print("run: " + shlex.join(argv))
-        if args.dry_run:
-            print("dry run: nothing launched")
-            return 0
-        check_destinations(results, dest)
-        for folder in (results / "runs", dest["run"], dest["workspaces"]):
-            folder.mkdir(mode=0o700, exist_ok=folder == results / "runs")
-        write_json(dest["run"] / "meta.json", record)
-        with open(results / "attempts.jsonl", "a", encoding="utf-8") as stream:  # the attempt counts before it starts
-            stream.write(json.dumps(record, sort_keys=True) + "\n")
-        check_config(args.config_dir)
-        check_destinations(results, dest)
-        code = run_command(argv, env)
-        write_json(dest["run"] / "exit.json", {"exit": code})
-        return code
-
-
-# Prepare -------------------------------------------------------------------------------------------------------------
-
-def owner_root_unreachable(path):
-    """True only when opening the owner's data root fails for lack of permission."""
-    try:
-        fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
-    except PermissionError:
-        return True
-    except OSError:
-        return False  # absent or wrong: unreachability is not shown
-    os.close(fd)
-    return False
-
-
-def check_config(value):
-    """The evaluation config folder: absolute, a folder owned by this account that others cannot write, and holding
-    nothing `config_problems` names. `prepare` and both arms of `launch` apply the same checks."""
-    if not value or not os.path.isabs(value):
-        raise Refused("--config-dir must be an absolute path")
-    try:
-        info = os.lstat(value)
-    except OSError:
-        raise Refused("the evaluation config folder does not exist; run prepare") from None
-    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o022:
-        raise Refused("the evaluation config folder must be a folder owned by this account that others cannot write")
-    problems = config_problems(Path(value))
-    if problems:
-        raise Refused("the evaluation config folder holds " + "; ".join(problems))
-
-
-def config_problems(folder):
-    problems = []
-    if (folder / "CLAUDE.md").exists():
-        problems.append("a user CLAUDE.md")
-    if (folder / "plugins").is_dir() and any((folder / "plugins").iterdir()):
-        problems.append("installed plugins")
-    settings = folder / "settings.json"
-    if settings.exists():
-        value = read_json(settings, "the evaluation settings.json")
-        extra = sorted({"hooks", "enabledPlugins", "mcpServers", "outputStyle", "permissions"} & set(value)) \
-            if isinstance(value, dict) else ["unreadable"]
-        if extra:
-            problems.append("settings with " + ", ".join(extra))
-    return problems
-
-
-def cmd_prepare(args):
-    results = results_folder(args.results)
-    if not owner_root_unreachable(args.owner_root):
-        raise Refused("the owner's data root is readable from this account, or its path does not exist")
-    root = dr.default_root()  # the pointer to a relocated root lives here too, so its absence rules one out
-    if os.path.lexists(root):
-        raise Refused("the evaluation data root already exists; the isolation check removes it after each run")
-    config = Path(args.config_dir)
-    if not config.is_absolute():
-        raise Refused("--config-dir must be absolute")
-    case = find_case(args.eval_dir, args.case, hidden=False)
-    hours = min(24, math.ceil(int(frontmatter((case / "prompt.md").read_text(encoding="utf-8"))[0]
-                                  ["timeout_seconds"]) / 3600) + 1)
-    afk = Path(args.plugin_root) / "skills/delegate/scripts/afk.py"
-    argv = [sys.executable, "-I", str(afk), "start", "--hours", str(hours)]
-    print(f"data root: {root}\nconfig: {config}\nrun: {shlex.join(argv)}")
-    if args.dry_run:
-        print("dry run: nothing written")
-        return 0
-    config.mkdir(parents=True, exist_ok=True, mode=0o700)
-    check_config(str(config))
-    root.mkdir(parents=True, mode=0o700)
-    (root / "ab-eval-root").write_text("throwaway data root of the A/B evaluation\n", encoding="utf-8")
-    (root / "host.md").write_text("# Host config\n\n## Delegation mode\n\nmanual\n", encoding="utf-8")
-    if run_command(argv, dict(RUN_ENV, CLAUDE_CONFIG_DIR=str(config))):
-        raise Refused("afk start failed")
-    lease = read_json(root / "state/autopilot/lease.json", "the new lease")
-    if not isinstance(lease, dict) or not all(k in lease for k in ("id", "start", "expiry")):
-        raise Refused("the new lease is invalid")
-    write_json(results / "lease.json", {k: lease[k] for k in ("id", "start", "expiry")})
-    print(f"lease: {lease['id']} started {lease['start']}")
-    return 0
 
 
 # Isolation -----------------------------------------------------------------------------------------------------------
@@ -737,96 +379,7 @@ def cmd_isolation(args):
     for failure in failures:
         print(f"FAIL {failure}")
     print("isolation: " + ("FAIL" if failures else "PASS"))
-    if (root / "ab-eval-root").is_file() and root == dr.default_root():
-        shutil.rmtree(root)  # the throwaway root goes once the check has read it
     return 1 if failures else 0
-
-
-# Acceptance ----------------------------------------------------------------------------------------------------------
-
-def sandbox_profile(folder):
-    prefix = os.path.realpath(sys.base_prefix)
-    reads = " ".join(f'(subpath "{p}")' for p in ("/usr", "/bin", "/System", "/Library", "/private/etc", "/dev",
-                                                   "/private/var/db/dyld", prefix, folder))
-    return ("(version 1)(deny default)(allow process-fork process-exec)(allow signal (target self))"
-            "(allow sysctl-read)(allow mach-lookup)(allow file-read-metadata)"
-            f"(allow file-read* {reads})"
-            f'(allow file-write* (subpath "{folder}") (literal "/dev/null"))')
-
-
-def sandbox_available():
-    if sys.platform != "darwin" or not os.path.exists("/usr/bin/sandbox-exec"):
-        return False
-    return subprocess.run(["/usr/bin/sandbox-exec", "-p", "(version 1)(allow default)", "/usr/bin/true"],
-                          env={}, capture_output=True, check=False).returncode == 0
-
-
-def expected_tests(acceptance):
-    """The test ids of the trusted acceptance folder (`<module>.<class>.<method>`), read before any run."""
-    import ast
-    ids = []
-    for path in sorted(Path(acceptance).glob("test*.py")):
-        try:
-            tree = ast.parse(path.read_text(encoding="utf-8"))
-        except (OSError, SyntaxError, UnicodeError, ValueError):
-            raise Refused(f"the acceptance test {path.name} is unreadable") from None
-        for node in tree.body:
-            if isinstance(node, ast.ClassDef):
-                ids += [f"{path.stem}.{node.name}.{item.name}" for item in node.body
-                        if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)) and item.name.startswith("test")]
-    return ids
-
-
-def result_codes(output, expected):
-    """Exactly the expected ids: pass only when an id was reported once, as pass. A missing, repeated or failed id
-    is fail; an unknown id is dropped, and every other byte of the output stays behind."""
-    seen = {}
-    for line in output.splitlines():
-        if line.startswith(RESULT_PREFIX):
-            parts = line[len(RESULT_PREFIX):].split(" ")
-            if len(parts) == 2 and parts[0] in expected:
-                seen.setdefault(parts[0], []).append(parts[1])
-    return {test: "pass" if seen.get(test) == ["pass"] else "fail" for test in expected}
-
-
-def run_acceptance(case, workspace, wrap=None):
-    """Copy the workspace and fixtures into a fresh folder, run the tests confined to it, destroy it.
-
-    `wrap` turns the test argv into the confined argv; the default is macOS `sandbox-exec` with a deny-default
-    profile (no network, reads limited to system folders and the sandbox, writes limited to the sandbox)."""
-    if wrap is None:
-        if not sandbox_available():
-            raise Refused("no disposable acceptance sandbox on this platform")
-        wrap = lambda folder, argv: ["/usr/bin/sandbox-exec", "-p", sandbox_profile(folder), *argv]  # noqa: E731
-    expected = expected_tests(case / "acceptance")
-    folder = os.path.realpath(tempfile.mkdtemp(prefix="ab-accept-"))
-    try:
-        shutil.copytree(workspace, os.path.join(folder, "work"), symlinks=True,
-                        ignore=shutil.ignore_patterns(".git"))
-        shutil.copytree(case / "acceptance", os.path.join(folder, "acceptance"), symlinks=True)
-        for name in ("home", "tmp"):
-            os.mkdir(os.path.join(folder, name), 0o700)
-        argv = wrap(folder, [sys.executable, "-I", "-c", DRIVER, folder])
-        env = {"PATH": "/usr/bin:/bin", "HOME": os.path.join(folder, "home"), "TMPDIR": os.path.join(folder, "tmp"),
-               "LANG": "C.UTF-8"}
-        done = subprocess.run(argv, cwd=os.path.join(folder, "work"), env=env, capture_output=True, check=False,
-                              timeout=600)
-        codes = result_codes(done.stdout[-1048576:].decode("utf-8", "replace"), expected)
-        return {"tests": codes, "passed": done.returncode == 0 and bool(codes)
-                and all(v == "pass" for v in codes.values())}
-    finally:
-        shutil.rmtree(folder, ignore_errors=True)
-
-
-def cmd_accept(args):
-    results = results_folder(args.results)
-    case = find_case(args.eval_dir, args.case, hidden=True)
-    if case.name.startswith("t8-"):
-        raise Refused("T8 is scored by its scorer, not by acceptance tests")
-    outcome = run_acceptance(case, args.workspace)
-    write_json(destinations(results, args.run_id)["run"] / "acceptance.json", outcome)
-    print("acceptance: " + ("pass" if outcome["passed"] else "fail") + f" ({len(outcome['tests'])} tests)")
-    return 0
 
 
 # Human-needed stops --------------------------------------------------------------------------------------------------
@@ -895,299 +448,6 @@ def cmd_stop_code(args):
     return 0
 
 
-# Packets -------------------------------------------------------------------------------------------------------------
-
-def matches(path, globs):
-    return any(fnmatch.fnmatchcase(path, g) for g in globs)
-
-
-def tree_files(root, keep):
-    """({path: text} of the kept regular files below root, {paths of links}). Root must be a folder owned by this
-    account; no folder or file is opened through a link, and `.git` folders are never read."""
-    try:
-        info = os.lstat(root)
-    except OSError:
-        raise Refused("the workspace does not exist") from None
-    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid():
-        raise Refused("the workspace is not a folder owned by this account")
-    texts, links = {}, set()
-    for folder, dirs, names, fd in os.fwalk(root, follow_symlinks=False):
-        rel = os.path.relpath(folder, root)
-        dirs[:] = [d for d in dirs if d != ".git"]
-        for name in dirs + names:
-            path = name if rel == "." else f"{rel}/{name}"
-            if name == ".git":
-                continue
-            if stat.S_ISLNK(os.stat(name, dir_fd=fd, follow_symlinks=False).st_mode):
-                links.add(path)
-            elif name in names and keep(path):
-                try:
-                    handle = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=fd)
-                except OSError:
-                    raise Refused(f"cannot open {path} without following a link") from None
-                with os.fdopen(handle, "rb") as stream:
-                    if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
-                        continue
-                    try:
-                        texts[path] = stream.read().decode("utf-8")
-                    except UnicodeError:
-                        raise Refused(f"{path} is not UTF-8 text") from None
-    return texts, links
-
-
-def scaffold_base(scaffold, keep):
-    """The removed side of a packet: the kept files of a fresh run of the case's own scaffold.sh in a private
-    temporary folder, so no workspace Git data is read."""
-    folder = os.path.realpath(tempfile.mkdtemp(prefix="ab-base-"))
-    try:
-        env = {"PATH": "/usr/bin:/bin", "HOME": folder, "TMPDIR": folder, "LANG": "C.UTF-8",
-               "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1"}
-        done = subprocess.run(["/bin/sh", str(scaffold)], cwd=folder, env=env, stdin=subprocess.DEVNULL,
-                              capture_output=True, check=False, timeout=300)
-        if done.returncode:
-            raise Refused("the case's scaffold.sh failed")
-        return tree_files(folder, keep)[0]
-    finally:
-        shutil.rmtree(folder, ignore_errors=True)
-
-
-def normalize(workspace, scaffold, globs, t8=False):
-    """The blind packet: only the task's files against a fresh scaffold, plugin traces and markers removed."""
-    import difflib
-    if t8:
-        texts, links = tree_files(workspace, lambda path: path == "REVIEW.md")
-        if "REVIEW.md" in links:
-            raise Refused("REVIEW.md is a link")
-        if "REVIEW.md" not in texts:
-            raise Refused("the run left no REVIEW.md")
-        return MARKER.sub("", texts["REVIEW.md"])
-
-    images = []
-
-    def keep(path):
-        if path.startswith(PLUGIN_FILES) or not matches(path, globs):
-            return False
-        if path.lower().endswith(IMAGES):
-            images.append(path)
-            return False
-        return True
-
-    present, links = tree_files(workspace, keep)
-    if images:
-        raise Refused("image packets (screenshot pairs and the UI rubric) are not built yet; they land with the UI "
-                      "cases T6 and T7")
-    if any(not link.startswith(PLUGIN_FILES) for link in links):  # a link could carry outside files into a packet
-        raise Refused("a file or folder in the workspace is a link")
-    base = scaffold_base(scaffold, keep)
-    out = []
-    for path in sorted(set(base) | set(present)):
-        old = base[path].splitlines(keepends=True) if path in base else []
-        new = present[path].splitlines(keepends=True) if path in present else []
-        out += difflib.unified_diff(old, new, f"a/{path}" if path in base else "/dev/null",
-                                    f"b/{path}" if path in present else "/dev/null")
-    text = "".join(line if line.endswith("\n") else line + "\n" for line in out)
-    return MARKER.sub("", text)
-
-
-def packet_problems(text, names, globs=None):
-    """Why a packet may not leave the evaluation account; an empty list lets it go."""
-    problems = []
-    body = "\n".join(line for line in text.splitlines() if line not in ("--- /dev/null", "+++ /dev/null"))
-    roots = {name.lower() for name in ROOTED.findall(body)}
-    if HOME_OR_DRIVE.search(body) or roots & SYSTEM_ROOTS or any(os.path.lexists("/" + name) for name in roots
-                                                                 if name not in (".", "..")):
-        problems.append("an absolute path")
-    if EMAIL.search(text):
-        problems.append("an email address")
-    lowered = text.lower()
-    for label, value in sorted(names.items()):
-        if not isinstance(value, str) or not value:
-            problems.append(f"no recorded {label} to check against")
-        elif value.lower() in lowered:
-            problems.append(f"the {label}")
-    if globs is not None:
-        for line in text.splitlines():
-            if line.startswith(("--- ", "+++ ")):
-                path = line[4:].split("\t")[0]
-                if path != "/dev/null" and not matches(path[2:], globs):
-                    problems.append("a file outside the task's synthetic files")
-                    break
-            elif not line.startswith(("@@ ", " ", "+", "-", "\\ No newline")) and line != "":
-                problems.append("text outside the task's synthetic files")
-                break
-    return problems
-
-
-def identity(results):
-    names = read_json(results / "identity.json", "identity.json (account names to refuse)")
-    keys = ("eval_account", "eval_home", "owner_account")
-    if not isinstance(names, dict):
-        raise Refused("identity.json is invalid")
-    return {k: names.get(k) for k in keys}
-
-
-def cmd_packets(args):
-    results = results_folder(args.results)
-    case = find_case(args.eval_dir, args.case, hidden=False)
-    globs = lines_of(case / "sources")
-    t8 = case.name.startswith("t8-")
-    text = normalize(args.workspace, case / "scaffold.sh", globs, t8=t8)
-    problems = packet_problems(text, identity(results), None if t8 else globs)
-    pending = results / "packets" / "pending"
-    if problems:
-        write_json(results / "packets" / "refused" / f"{args.run_id}.json", {"problems": problems})
-        print("packet refused: " + "; ".join(problems))
-        return 1
-    pending.mkdir(parents=True, exist_ok=True, mode=0o700)
-    (pending / f"{args.run_id}.txt").write_text(text, encoding="utf-8")
-    print(f"packet: {args.run_id} ok")
-    return 0
-
-
-def blind(pending, seed, canary=None):
-    """[(id, text, entry)]: random ids, 10% duplicates under new ids and one canary, in a seeded order."""
-    rng = random.Random(f"{seed}-packets")
-    used = set()
-
-    def new_id():
-        while True:
-            value = f"{rng.getrandbits(48):012x}"
-            if value not in used:
-                used.add(value)
-                return value
-
-    items = [(new_id(), text, {"run": run}) for run, text in sorted(pending.items())]
-    for packet_id, text, entry in rng.sample(items, math.ceil(len(items) / 10)) if items else []:
-        items.append((new_id(), text, dict(entry, duplicate_of=packet_id)))
-    if canary is not None:
-        items.append((new_id(), canary, {"canary": True}))
-    rng.shuffle(items)
-    return items
-
-
-def cmd_blind(args):
-    results = results_folder(args.results)
-    seed = read_json(results / "plan.json", "plan.json").get("seed")
-    folder = results / "packets"
-    pending = {p.stem: p.read_text(encoding="utf-8") for p in sorted((folder / "pending").glob("*.txt"))}
-    canary = Path(args.canary).read_text(encoding="utf-8") if args.canary else None
-    if canary is not None and packet_problems(canary, identity(results)):
-        raise Refused("the canary packet fails the packet check")
-    key = {}
-    (folder / "out").mkdir(parents=True, exist_ok=True, mode=0o700)
-    for packet_id, text, entry in blind(pending, seed, canary):
-        (folder / "out" / f"{packet_id}.txt").write_text(text, encoding="utf-8")
-        key[packet_id] = entry
-    write_json(folder / "key.json", key)  # the id-to-run key; the reviewer never reads it
-    print(f"packets: {len(key)}")
-    return 0
-
-
-# Review --------------------------------------------------------------------------------------------------------------
-
-def review_brief(packet, t8_diff=None, t8_key=None):
-    """The fixed brief plus approved synthetic inputs only; it takes no arm, run or case."""
-    if t8_key is None:
-        return REVIEW_BRIEF + packet
-    key = "\n".join(f"- {k}: {f}:{a}-{b}: {n}" for k, (f, a, b, n) in sorted(t8_key.items()))
-    return f"{T8_BRIEF}Response:\n{packet}\nDiff:\n{t8_diff}\nAnswer key:\n{key}\n"
-
-
-RAW_NAMES = ("key.json", "runs", "attempts.jsonl", "approved.json", "plan.json", "packets", "reviews.jsonl",
-             "reviews", "identity.json", "t8")
-
-
-def review_input(folder, results, packet_id):
-    """The packet text from a folder that holds approved packet files only, apart from the results folder, with no
-    arm key or raw result in it or beside it."""
-    if not re.fullmatch(r"[0-9a-f]{12}", packet_id):
-        raise Refused("invalid packet id")
-    try:
-        info = os.lstat(folder)
-        real, private = os.path.realpath(folder), os.path.realpath(results)
-        names = os.listdir(folder)
-        beside = os.listdir(os.path.dirname(real))
-    except OSError:
-        raise Refused("the review folder is missing or unreadable") from None
-    if not folder.is_absolute() or not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid():
-        raise Refused("the review folder must be an absolute folder owned by this account, not a link")
-    if os.path.commonpath([real, private]) in (real, private) or os.path.dirname(real) == os.path.dirname(private):
-        raise Refused("the review folder overlaps or sits beside the results folder")
-    if any(not re.fullmatch(r"[0-9a-f]{12}\.txt", name) for name in names):
-        raise Refused("the review folder holds something other than approved packet files")
-    if any(name in RAW_NAMES for name in beside):
-        raise Refused("the arm key or raw results sit beside the review folder")
-    try:
-        handle = os.open(folder / f"{packet_id}.txt", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-    except OSError:
-        raise Refused("the packet is not in the review folder") from None
-    with os.fdopen(handle, "rb") as stream:
-        if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
-            raise Refused("the packet is not a regular file")
-        try:
-            return stream.read().decode("utf-8")
-        except UnicodeError:
-            raise Refused("the packet is not UTF-8 text") from None
-
-
-def review_argv(plugin_root, codex, model, effort, dispatch_id, brief):
-    """The wrapper call: the recorded absolute Codex program, the routed model and effort, as `delegate_env.py`
-    checks them."""
-    delegate = Path(plugin_root) / "scripts" / "delegate_env.py"
-    return [sys.executable, "-I", str(delegate), "--family", "codex", "--dispatch-id", dispatch_id, "--",
-            codex, "exec", "-m", model, "-c", f"model_reasoning_effort={effort}", "-s", "read-only",
-            "--skip-git-repo-check", brief]
-
-
-def cmd_review(args):
-    results = results_folder(args.results)
-    approved = read_approved(results)
-    if approved.get("codex_plan_quota") is not True:
-        raise Refused("the approved values do not record that Codex calls use plan quota (codex_plan_quota); a "
-                      "dollar-billed review needs a cost source of its own")
-    if len(jsonl(results / "reviews.jsonl")) >= approved["packet_limit"]:
-        raise Refused("the approved packet count is spent")
-    if not Path(args.codex).is_absolute() or not args.model or not args.effort:
-        raise Refused("pass the recorded absolute Codex path (--codex) and the routed --model and --effort")
-    packet = review_input(Path(args.inputs), results, args.packet)
-    case = find_case(args.eval_dir, args.case, hidden=True)
-    globs = lines_of(case / "sources")
-    names = identity(results)
-    if case.name.startswith("t8-"):  # the response, the frozen diff and the key, each checked as it is sent
-        diff = (case / "acceptance" / "diff.patch").read_text(encoding="utf-8")
-        key = answer_key(case / "seeded.md")
-        problems = packet_problems(packet, names) + packet_problems(diff, names, globs)
-        if any(not matches(path, globs) for path, _, _, _ in key.values()):
-            problems.append("a file outside the task's synthetic files")
-        brief = review_brief(packet, diff, key)
-    else:
-        problems = packet_problems(packet, names, globs)
-        brief = review_brief(packet)
-    if problems or packet_problems(brief, names):  # right before the dispatch, on the whole brief
-        raise Refused("the brief fails the packet check: " + "; ".join(problems or packet_problems(brief, names)))
-    argv = review_argv(args.plugin_root, args.codex, args.model, args.effort, args.dispatch_id, brief)
-    print("run: " + shlex.join(argv[:-1]) + f" <brief: {len(brief)} characters>")
-    if args.dry_run:
-        print(brief)
-        print("dry run: nothing launched")
-        return 0
-    with locked(results, "review.lock"):  # one appended line per dispatch reserves its slot before it starts
-        slot = len(jsonl(results / "reviews.jsonl")) + 1
-        if slot > approved["packet_limit"]:
-            raise Refused("the approved packet count is spent")
-        with open(results / "reviews.jsonl", "a", encoding="utf-8") as stream:
-            stream.write(json.dumps({"slot": slot, "packet": args.packet, "dispatch": args.dispatch_id}) + "\n")
-    (results / "reviews").mkdir(exist_ok=True, mode=0o700)
-    fd = os.open(results / "reviews" / f"{args.packet}-{slot:03d}.txt", os.O_WRONLY | os.O_CREAT | os.O_EXCL
-                 | os.O_NOFOLLOW, 0o600)
-    empty = tempfile.mkdtemp(prefix="ab-review-")  # the reviewer's working folder holds nothing
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as out:
-            return run_command(argv, cwd=empty, stdout=out)
-    finally:
-        shutil.rmtree(empty, ignore_errors=True)
-
-
 # T8 scoring ----------------------------------------------------------------------------------------------------------
 
 def valid_score(value):
@@ -1197,28 +457,8 @@ def valid_score(value):
             and type(value.get("false_positives")) is int and value["false_positives"] >= 0)
 
 
-def parse_score(text):
-    try:
-        value = json.loads(text.strip())
-    except ValueError:
-        return None
-    return value if valid_score(value) else None
-
-
 def t8_passes(score):
     return all(v == "found" for v in score["defects"].values()) and score["false_positives"] <= 1
-
-
-def t8_status(fixture, scores):
-    """(scored, reasons): T8 counts only when the scorer reproduced every fixture score."""
-    reasons = []
-    for name, expected in sorted(fixture.items()):
-        got = scores.get(name)
-        if not valid_score(got):
-            reasons.append(f"{name}: no score")
-        elif got["defects"] != expected["defects"] or got["false_positives"] != expected["false_positives"]:
-            reasons.append(f"{name}: score differs")
-    return not reasons, reasons
 
 
 def scorer_digest(results):
@@ -1230,7 +470,8 @@ def scorer_digest(results):
 
 
 def t8_calibrated(results):
-    """True only when `t8/status.json` records a passing calibration of the fixture scores present now."""
+    """True only when `t8/status.json` records a passing calibration of the fixture scores present now. No command
+    here writes that record, so T8 stays unscored until the follow-up adds the scorer."""
     if results is None:
         return False
     try:
@@ -1240,18 +481,6 @@ def t8_calibrated(results):
     digest = scorer_digest(Path(results))
     return (isinstance(status, dict) and status.get("scored") is True and digest is not None
             and status.get("fixture_scores_sha256") == digest)
-
-
-def cmd_t8_check(args):
-    results = results_folder(args.results)
-    case = find_case(args.eval_dir, args.case, hidden=True)
-    digest = scorer_digest(results)
-    scores = read_json(results / "t8" / "fixture-scores.json", "the scorer's fixture scores")
-    scored, reasons = t8_status(t8_fixture(case), scores if isinstance(scores, dict) else {})
-    write_json(results / "t8" / "status.json", {"scored": scored, "reasons": reasons,
-                                                "fixture_scores_sha256": digest})
-    print("T8 " + ("scored" if scored else "unscored: " + "; ".join(reasons)))
-    return 0
 
 
 # Aggregation ---------------------------------------------------------------------------------------------------------
@@ -1655,10 +884,8 @@ def parser():
         p = sub.add_parser(name, allow_abbrev=False)
         p.set_defaults(func=func)
         for option in options:
-            if option in ("--results", "--eval-dir", "--plugin-root"):
-                p.add_argument(option, default={"--eval-dir": "evals/ab", "--plugin-root": str(ROOT)}.get(option))
-            elif option == "--dry-run":
-                p.add_argument(option, action="store_true")
+            if option in ("--results", "--eval-dir"):
+                p.add_argument(option, default={"--eval-dir": "evals/ab"}.get(option))
             else:
                 p.add_argument(option, required=True)
         return p
@@ -1668,25 +895,12 @@ def parser():
     plan = add("plan", cmd_plan, "--results", "--eval-dir")
     plan.add_argument("--seed", type=int, required=True)
     plan.add_argument("--n", type=int, default=5)
-    add("prepare", cmd_prepare, "--results", "--eval-dir", "--plugin-root", "--case", "--config-dir",
-        "--owner-root", "--dry-run")
-    launch = add("launch", cmd_launch, "--results", "--eval-dir", "--plugin-root", "--case", "--target",
-                 "--config-dir", "--model", "--dry-run")
-    launch.add_argument("--arm", choices=ARMS, required=True)
-    launch.add_argument("--phase", choices=PHASES, required=True)
     iso = add("isolation-check", cmd_isolation, "--results", "--transcript", "--data-root")
     iso.add_argument("--arm", choices=ARMS, required=True)
     iso.add_argument("--start", type=float, required=True)
     iso.add_argument("--end", type=float, required=True)
     iso.add_argument("--session", default="")
-    add("accept", cmd_accept, "--results", "--eval-dir", "--case", "--workspace", "--run-id")
     add("stop-code", cmd_stop_code, "--result", "--acceptance", "--transcript", "--phrases")
-    add("packets", cmd_packets, "--results", "--eval-dir", "--case", "--workspace", "--run-id")
-    blind_cmd = add("blind", cmd_blind, "--results")
-    blind_cmd.add_argument("--canary")
-    add("review", cmd_review, "--results", "--eval-dir", "--plugin-root", "--case", "--inputs", "--packet",
-        "--dispatch-id", "--codex", "--model", "--effort", "--dry-run")
-    add("t8-check", cmd_t8_check, "--results", "--eval-dir", "--case")
     add("aggregate", cmd_aggregate, "--input", "--out", "--results")
     add("charts", cmd_charts, "--aggregate", "--out")
     return top
