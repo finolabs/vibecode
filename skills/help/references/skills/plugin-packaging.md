@@ -12,5 +12,6 @@ Typed by the user, or loaded by the agent when the task matches.
 
 - One manifest holds the version and the others copy it; CI fails when they differ.
 - Single skills install with `npx skills add owner/repo --skill <name>`; pick one install path per agent, since both list every skill.
+- The README checklist adds the counts in "N skills the model calls, M commands you type" and compares the total with the shipped skills.
 - A validator pass shows the package loads; only the trigger suite and real use show the skills help.
 - Creating a marketplace repository, directory portal steps, tagging and publishing need your explicit approval.

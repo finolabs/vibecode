@@ -6,6 +6,7 @@ import io
 import json
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -78,6 +79,31 @@ class UpdatePlanTest(unittest.TestCase):
                          ['claude plugin marketplace update finolabs', f'claude plugin update {RELEASE} --scope user'])
         self.assertEqual(self.runs('plan', 'codex', '0.3.7', self.plugins('codex', RELEASE), self.catalogs('codex')),
                          ['codex plugin marketplace upgrade finolabs', f'codex plugin add {RELEASE}'])
+
+    def test_claude_project_pointing_to_default_config_is_skipped(self):
+        home = self.dir / 'home'
+        alias = self.dir / 'project'
+        (home / '.claude').mkdir(parents=True)
+        alias.mkdir()
+        (alias / '.claude').symlink_to(home / '.claude', target_is_directory=True)
+        skipped = [(DEV, 'project', str(path), '0.3.6-dev') for path in (home, alias)]
+        catalogs = self.catalogs('claude')
+        with mock.patch.object(p.Path, 'home', return_value=home):
+            before = self.plugins('claude', *skipped, DEV)
+            lines = self.call('plan', 'claude', '0.3.7', before, catalogs)
+            notes = [line for line in lines if line.startswith('note:')]
+            self.assertEqual(len(notes), 1)
+            self.assertIn('default Claude Code install', notes[0])
+            self.assertFalse(any('--scope project' in line for line in lines))
+            self.assertIn(f'run: claude plugin install {RELEASE} --scope user', lines)
+            self.assertIn(f'run: claude plugin uninstall {DEV} --scope user', lines)
+            after = self.save('now.json', json.loads(Path(self.plugins(
+                'claude', *skipped, (RELEASE, 'user', None, '0.3.7'))).read_text()))
+            before = self.plugins('claude', *skipped, DEV)
+            for step in ('installed', 'done'):
+                self.assertEqual(self.call(step, 'claude', '0.3.7', before, now=after), [f'ok: {RELEASE} 0.3.7'])
+            only_skipped = self.plugins('claude', *skipped)
+            self.assertEqual(self.call('plan', 'claude', '0.3.7', only_skipped, catalogs), notes)
 
     def test_a_development_install_is_switched_whatever_its_own_source(self):
         local = {'name': 'finolabs-vibecode', 'source': 'directory', 'path': '/x', 'installLocation': '/x'}
