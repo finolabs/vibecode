@@ -248,12 +248,13 @@ def dispatch(command):
             if ids:
                 raise Uncertain()  # a repeated prefix
             ids.append(literal_id(Word(value, '')))
-    names, position = [], script + 1
+    names, values, position = [], {}, script + 1
     while position < len(words) and words[position].raw != '--':
         option = words[position].raw
         if option not in WRAPPER_OPTIONS or option in names or position + 1 >= len(words):
             raise Uncertain()
         names.append(option)
+        values[option] = words[position + 1].raw
         if option == '--dispatch-id':
             ids.append(literal_id(words[position + 1]))
         if option == '--family' and words[position + 1].raw not in FAMILIES:
@@ -263,6 +264,10 @@ def dispatch(command):
         position += 2
     children = words[position + 1:]
     if position >= len(words) or not children or not ids or len(set(ids)) != 1 or '--family' not in names:
+        raise Uncertain()
+    # delegate_env.py environment_options refuses a config folder of another family.
+    if ('--claude-config-dir' in names and values['--family'] != 'claude'
+            or '--codex-home' in names and values['--family'] != 'codex'):
         raise Uncertain()
     # The wrapper's own order rule (delegate_env.py main): with an id or a cap argument the options keep this order;
     # older capped launches without an id argument may put the cap first.

@@ -451,6 +451,8 @@ class GateTest(unittest.TestCase):
             f"{bare} --family claude --dispatch-id {IDENT} -- /bin/claude -- -p go",  # extra delimiter
             f"{bare} --family claude --dispatch-id {IDENT} -- /bin/claude --family=x -p go",  # wrapper option
             f"{script} --claude-config-dir /c --hard-cap-minutes 9 --family claude -- /bin/claude -p go",
+            f"{bare} --family codex --dispatch-id {IDENT} --claude-config-dir /c -- /bin/codex exec go",  # family
+            f"{bare} --family claude --dispatch-id {IDENT} --codex-home /c -- /bin/claude -p go",  # family
         ]:
             with self.subTest(command=command):
                 self.assertIsNone(self.decide(command, "x"))
