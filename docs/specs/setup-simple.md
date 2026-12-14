@@ -1,8 +1,8 @@
 # Simple setup: three commands, one table, separate grants
 
-Status: draft; spec only (no code); owner request 15/12/2026; waits for the owner's answer on the example tables and the open decisions; for 0.4.1.
+Status: accepted (owner decision, 15/12/2026: the two example tables, O1 to O5 as recommended, and the removal of the beginner path and of Quick and Advanced); for 0.4.1.
 
-This document narrows [setup-restructure.md](setup-restructure.md) and [setup-defaults.md](setup-defaults.md). Where they disagree, this document wins once the owner accepts it. It never weakens a consent rule of `CLAUDE.md`: where they conflict, the `CLAUDE.md` rule wins.
+This document narrows [setup-restructure.md](setup-restructure.md) and [setup-defaults.md](setup-defaults.md). Where they disagree, this document wins. It never weakens a consent rule of `CLAUDE.md`: where they conflict, the `CLAUDE.md` rule wins.
 
 ## Why
 
@@ -200,7 +200,7 @@ New place: **D** detected, **A** the one approval, **G** own question (rule in "
 | G8, G9 | Shared sandbox; dispatch permissions | `CLAUDE.md` fourteenth exception; host permission write |
 | G10 | Instruction check | sends instruction lines to the provider |
 | G11 | Review posting | token or allow-rules; posts to GitHub |
-| G12 | Same-family security fallback | `CLAUDE.md` "Same-family security fallback": own neutral question and preview |
+| G12 | Same-family security fallback | the `CLAUDE.md` same-family security fallback rule: own neutral question and preview |
 | G13 | Quota probe | `CLAUDE.md` quota exception: opt-in, user-confirmed executable paths |
 | G14, G15 | Usage metrics; Antigravity hook | `CLAUDE.md`: metrics off until consent |
 | G16 | Context reading | writes the host's status line; runs the context probe |
@@ -208,7 +208,7 @@ New place: **D** detected, **A** the one approval, **G** own question (rule in "
 | G18 to G21 | afk permissions, guards, native rules, excerpts, overlay | widen or limit what agents do while away; excerpts leave the machine; overlay under the ninth exception |
 | G22 | Instruction file write | user-authored content, per-file backup and digest |
 | G23 to G26 | Pre-push hook; cloud workflow; hosted CI runner; dev build | write git hooks or shared CI files, or run commands |
-| G27 | Auto-merge | `CLAUDE.md` "Auto-merge": own consent question; never offered |
+| G27 | Auto-merge | the `CLAUDE.md` auto-merge rule: own consent question; never offered |
 
 ## Before and after
 
@@ -222,11 +222,13 @@ Desk counts from the reference text, not a live run. Fresh machine: the example 
 | Questions, fresh machine, project scope | 4 | 2 (1 approval, review posting for one family) |
 | Questions, worst case, both scopes | about 122 | about 52 (29 user, 23 project) |
 
-## Decisions this would replace (owner to confirm)
+## Decisions this replaces
+
+The owner confirmed these replacements on 15/12/2026.
 
 | Decision | Date | Source | Replaced by |
 | --- | --- | --- | --- |
-| Short core plus features on demand; scope question on a bare run | 07/11/2026 | `setup-restructure.md` "Decisions settled", A, B | three commands |
+| Short core plus features on demand; scope question on a bare run | 07/11/2026 | `setup-restructure.md` "Decisions settled (owner, 2026-11-07)", A, B | three commands |
 | Declined features remembered so a bare run skips them | 07/11/2026 | `setup-restructure.md` | declines still read; no menu to skip |
 | Quick and Advanced modes; Quick companion multi-select | 07/11/2026 | `setup-restructure.md` F | one flow; companions a table row |
 | Beginner path | 14/11/2026 (0.2.6, PR 266) | `release-0.2.6.md` | one flow |
@@ -248,9 +250,11 @@ Kept: auto-merge never offered (30/11/2026); every `CLAUDE.md` consent exception
 - Docs in the "Docs that describe the product" list (`README.md` setup table, help pages, `check.md`, `upgrades.json`) describe the three commands.
 - The fresh-machine count of the example holds in a recorded live run on one host.
 
-## Open decisions
+## Settled decisions
 
-| # | Question | Recommendation |
+The owner settled O1 to O5 as recommended on 15/12/2026.
+
+| # | Question | Decision (15/12/2026) |
 | --- | --- | --- |
 | O1 | Ask every applicable grant on a fresh run (6 questions), or show grants as rows marked off and ask only those the user names (1 question) | Ask them, as proposed: an unasked opt-in is easy to miss; the list is short once detection skips what cannot work |
 | O2 | Agent skills block and compaction threshold inside the one approval with the diff shown, or their own question | Inside the approval: they grant nothing and the writer still checks the digest |
