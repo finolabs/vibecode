@@ -200,39 +200,25 @@ class T8Test(unittest.TestCase):
             with self.subTest(kind=kind), self.assertRaises(ab.Refused):
                 ab.t8_fixture(case)
 
-    def test_aggregate_counts_t8_only_under_a_bound_passing_calibration(self):
-        evals = self.tmp / "evals"
-        kinds = t8_fixture(make_case(evals, "t8-review"))
+    def test_aggregate_never_scores_t8_in_this_slice(self):
         results = self.tmp / "results"
         (results / "t8").mkdir(parents=True)
         results.chmod(0o700)
-        scores = {name: {k: v for k, v in value.items() if k != "real_extra"} for name, value in kinds.items()}
-        (results / "t8/fixture-scores.json").write_text(json.dumps(scores))
+        # a passing record and scorer inputs written by hand, and an input flag, change nothing
+        (results / "t8/fixture-scores.json").write_text("{}")
+        (results / "t8/status.json").write_text(json.dumps({"scored": True, "reasons": []}))
         data = json.loads((FIXTURES / "results.json").read_text())
         source, out = self.tmp / "results.json", self.tmp / "aggregate.json"
-        source.write_text(json.dumps(dict(data, t8_scored=True)))  # an input flag alone never calibrates
-        argv = ["aggregate", "--input", str(source), "--out", str(out), "--results", str(results)]
-
-        def t8_acceptance():
-            self.assertEqual(quiet(ab.main, argv)[0], 0)
-            agg = json.loads(out.read_text())
-            return agg["t8_scored"], agg["metrics"]["acceptance"]["tasks"]["T8"], agg["t8"]
-
-        scored, row, _ = t8_acceptance()
-        self.assertFalse(scored)
-        self.assertEqual(row["off"], {"eligible": 0, "unscored": 5, "count": 0})
-        # no command here writes the record; a passing one bound to the scorer inputs is written by hand
-        (results / "t8/status.json").write_text(json.dumps({"scored": True, "reasons": [],
-                                                           "fixture_scores_sha256": ab.scorer_digest(results)}))
-        scored, row, t8 = t8_acceptance()
-        self.assertTrue(scored)
-        # derived from each score, not from the run's own acceptance flag; an invalid score is unscored
-        self.assertEqual(row["off"], {"eligible": 4, "unscored": 1, "count": 2})
-        self.assertEqual(row["on"], {"eligible": 5, "unscored": 0, "count": 4})
-        self.assertEqual([(r["arm"], r["recall"], r["false_positives"]) for r in t8 if r["arm"] == "off"],
-                         [("off", 3, 0), ("off", 2, 0), ("off", 3, 1), ("off", 3, 2)])
-        (results / "t8/fixture-scores.json").write_text(json.dumps(dict(scores, passes=scores["misses"])))
-        self.assertFalse(t8_acceptance()[0])  # the status no longer matches the scorer inputs
+        source.write_text(json.dumps(dict(data, t8_scored=True)))
+        with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):  # it takes no results folder
+            ab.main(["aggregate", "--input", str(source), "--out", str(out), "--results", str(results)])
+        self.assertEqual(quiet(ab.main, ["aggregate", "--input", str(source), "--out", str(out)])[0], 0)
+        agg = json.loads(out.read_text())
+        self.assertFalse(agg["t8_scored"])
+        self.assertNotIn("t8", agg)
+        self.assertEqual(agg["metrics"]["acceptance"]["tasks"]["T8"]["off"], {"eligible": 0, "unscored": 5,
+                                                                                "count": 0})
+        self.assertFalse(hasattr(ab, "t8_calibrated"))
 
     def test_rule_and_key(self):
         found = {"D1": "found", "D2": "found", "D3": "found"}
@@ -296,7 +282,7 @@ class AggregateTest(unittest.TestCase):
         self.assertEqual(stops["totals"]["all"]["off"], {"count": 8, "eligible": 39})
         self.assertEqual(stops["unscored"]["on"], 1)
         self.assertEqual(stops["difference"]["value"], -0.205128)
-        self.assertEqual(self.agg["t8"], [])
+        self.assertNotIn("t8", self.agg)
 
     def test_seed_reproduces(self):
         self.assertEqual(ab.aggregate(self.data)["metrics"]["cost"], self.agg["metrics"]["cost"])
@@ -367,8 +353,6 @@ class AggregateTest(unittest.TestCase):
         self.assertEqual(acceptance["bars"]["T8"], [None, None])  # unscored, never a zero bar
         self.assertEqual(acceptance["bars"]["T1"], [2, 3])
         self.assertIn("T8 unscored", acceptance["notes"])
-        scored = ab.chart_values(ab.aggregate(self.data, t8_scored=True), "acceptance")
-        self.assertIn("T8 recall off 11 of 12, on 14 of 15; false positives off 3, on 1", scored["notes"])
         data = json.loads(json.dumps(self.data))
         for run in data["runs"]:
             if run["task"] == "T1" and run["arm"] == "on":

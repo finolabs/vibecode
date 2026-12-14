@@ -462,28 +462,6 @@ def t8_passes(score):
     return all(v == "found" for v in score["defects"].values()) and score["false_positives"] <= 1
 
 
-def scorer_digest(results):
-    """The SHA-256 of the scorer's fixture scores, which binds `t8/status.json` to the inputs it judged."""
-    try:
-        return hashlib.sha256((results / "t8" / "fixture-scores.json").read_bytes()).hexdigest()
-    except OSError:
-        return None
-
-
-def t8_calibrated(results):
-    """True only when `t8/status.json` records a passing calibration of the fixture scores present now. No command
-    here writes that record, so T8 stays unscored until the follow-up adds the scorer."""
-    if results is None:
-        return False
-    try:
-        status = read_json(results_folder(results) / "t8" / "status.json", "t8/status.json")
-    except Refused:
-        return False
-    digest = scorer_digest(Path(results))
-    return (isinstance(status, dict) and status.get("scored") is True and digest is not None
-            and status.get("fixture_scores_sha256") == digest)
-
-
 # Aggregation ---------------------------------------------------------------------------------------------------------
 
 def quantile(values, q):
@@ -498,7 +476,7 @@ def r6(value):
     return None if value is None else round(value, 6)
 
 
-def observation(run, metric, t8_scored):
+def observation(run, metric):
     """The run's valid observation of a metric, or None (unscored)."""
     if metric == "tokens":
         tokens = run.get("tokens")
@@ -507,8 +485,8 @@ def observation(run, metric, t8_scored):
     if metric == "cost":
         return float(run["cost"]) if number(run.get("cost")) and not run.get("cost_reconciled") else None
     if metric == "acceptance":
-        if run["task"] == "T8":  # its own rule, from a valid score under a passing calibration only
-            return t8_passes(run["t8"]) if t8_scored and valid_score(run.get("t8")) else None
+        if run["task"] == "T8":  # unscored in this slice: no command here calibrates the scorer (spec row F1)
+            return None
         return run.get("acceptance") if isinstance(run.get("acceptance"), bool) else None
     if metric == "defects":  # a reviewed packet: its list of findings, possibly empty; one malformed entry unscores it
         found = run.get("defects")
@@ -545,13 +523,13 @@ def across(per_task, metric):
     return statistics.median(on - off for off, on in per_task)
 
 
-def aggregate(data, t8_scored=False):
+def aggregate(data):
     seed = data["seed"]
     plan_tasks = list(data["plan"]["tasks"])
     runs = data["runs"]
     out = {"seed": seed, "resamples": RESAMPLES, "period": data["period"], "host_version": data["host_version"],
            "model": data["model"], "plugin_version": data["plugin_version"], "plugin_commit": data["plugin_commit"],
-           "plan": {"tasks": plan_tasks, "n": data["plan"]["n"]}, "t8_scored": t8_scored, "states": {},
+           "plan": {"tasks": plan_tasks, "n": data["plan"]["n"]}, "t8_scored": False, "states": {},
            "metrics": {}, "canary_recall": data.get("canary_recall"), "noise": data.get("noise")}
     for task in plan_tasks:
         out["states"][task] = {arm: {s: sum(1 for r in runs if r["task"] == task and r["arm"] == arm
@@ -565,7 +543,7 @@ def aggregate(data, t8_scored=False):
         for run in executed:
             if metric == "slop" and run["task"] not in SLOP_TASKS:
                 continue
-            value = observation(run, metric, t8_scored) if metric != "defects" or reliable else None
+            value = observation(run, metric) if metric != "defects" or reliable else None
             if value is None:
                 unscored[run["task"]][run["arm"]] += 1
             else:
@@ -621,7 +599,7 @@ def aggregate(data, t8_scored=False):
             if metric == "tokens":
                 entry["parts"] = {t: {a: {p: r6(statistics.median(
                     [float(r["tokens"][p]) for r in executed if r["task"] == t and r["arm"] == a
-                     and observation(r, "tokens", t8_scored) is not None]))
+                     and observation(r, "tokens") is not None]))
                     for p in TOKEN_PARTS} for a in ARMS if values[t][a]} for t in tasks}
         elif metric == "defects":  # counts by severity over the claim's reviewed runs only
             entry["by_arm"] = {a: {s: {"count": 0, "security": 0} for s in SEVERITIES} for a in ARMS}
@@ -653,16 +631,13 @@ def aggregate(data, t8_scored=False):
 
     out["attempts"] = {kind: {t: {a: attempts_of(kind, t, a) for a in ARMS} for t in plan_tasks}
                        for kind in ("asks", "denied")}
-    out["t8"] = [{"arm": r["arm"], "recall": sum(v == "found" for v in r["t8"]["defects"].values()),
-                  "false_positives": r["t8"]["false_positives"]}
-                 for r in executed if t8_scored and r["task"] == "T8" and valid_score(r.get("t8"))]
     return out
 
 
 def cmd_aggregate(args):
     data = read_json(args.input, "the results file")
     try:
-        result = aggregate(data, t8_calibrated(args.results))
+        result = aggregate(data)
     except (KeyError, TypeError, ZeroDivisionError, statistics.StatisticsError) as error:
         raise Refused(f"the results file is incomplete ({type(error).__name__})") from None
     write_json(Path(args.out), result)
@@ -787,15 +762,8 @@ def chart_values(agg, metric):
                 intervals[task] = row.get("interval")
             else:
                 bars[task] = [row[a]["count"] if row[a]["eligible"] else None for a in ARMS]
-    if metric == "acceptance":
-        if not agg["t8_scored"]:
-            notes.append("T8 unscored")
-        else:
-            found = {a: [r for r in agg["t8"] if r["arm"] == a] for a in ARMS}
-            notes.append(f"T8 recall off {sum(r['recall'] for r in found['off'])} of {3 * len(found['off'])}, on "
-                         f"{sum(r['recall'] for r in found['on'])} of {3 * len(found['on'])}; false positives off "
-                         f"{sum(r['false_positives'] for r in found['off'])}, on "
-                         f"{sum(r['false_positives'] for r in found['on'])}")
+    if metric == "acceptance" and not agg["t8_scored"]:
+        notes.append("T8 unscored")
     return {"bars": bars, "intervals": intervals, "security": security, "notes": notes}
 
 
@@ -914,7 +882,7 @@ def parser():
     iso.add_argument("--end", type=float, required=True)
     iso.add_argument("--session", default="")
     add("stop-code", cmd_stop_code, "--result", "--acceptance", "--transcript", "--phrases")
-    add("aggregate", cmd_aggregate, "--input", "--out", "--results")
+    add("aggregate", cmd_aggregate, "--input", "--out")
     add("charts", cmd_charts, "--aggregate", "--out")
     return top
 
