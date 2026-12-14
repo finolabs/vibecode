@@ -928,7 +928,7 @@
         {
           "id": "0.4.1/run-log-names",
           "kind": "setup",
-          "text": "On Claude Code, the run-name gate checks each delegated run's Bash description and log name. Run /setup delegation to move your saved headless forms to the printed log stem; until then only the description is checked.",
+          "text": "On Claude Code the run-name gate checks delegated runs. Run /setup delegation to move saved headless forms to the log stem; until then only the description is checked.",
           "setup": "/setup delegation"
         }
       ]
