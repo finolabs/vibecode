@@ -39,7 +39,6 @@ class RuleTableTest(AfkBase):
                 ['repo', 'archive', '-y', 'other/x'],
                 ['api', 'graphql'],
                 ['api', '-X', 'POST', '/orgs/other/repos'],
-                ['secret', 'set', 'A', '--org', 'other'],
                 ['variable', 'set', 'A', '--org=other'],
                 ['variable', 'set', 'A', '-o', 'other'],
                 ['variable', 'set', 'A', '-oother'],
@@ -48,7 +47,13 @@ class RuleTableTest(AfkBase):
             with self.subTest(args=args):
                 self.check(argv=['gh', *args], tier=3, code='not-covered')
         self.check(argv=['gh', 'repo', 'archive', '-y', 'example/demo'])
+
+    def test_github_secret_reaches_the_floor_before_organization_coverage(self):
+        self.start('## afk\n- Default branch: open\n')
         self.check(argv=['gh', 'secret', 'set', 'A'], tier=3, code='floor')
+        for flag in ('--org', '-o'):
+            with self.subTest(flag=flag):
+                self.check(argv=['gh', 'secret', 'set', 'A', flag, 'other'], tier=3, code='floor')
 
     def test_the_procedure_stays_within_its_size(self):
         size = sum(len((ROOT / 'skills/afk' / name).read_bytes()) for name in ('SKILL.md', 'references/lease-rules.md'))
