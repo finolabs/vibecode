@@ -154,7 +154,7 @@
         {
           "id": "0.2.5/skill-names",
           "kind": "rename",
-          "text": "Skills lost the fnl- prefix (fnl-setup is now setup). 0.3.2 removed the old names."
+          "text": "Skills lost the fnl- prefix (fnl-setup is now setup). Old names work only when typed; instruction files must use the new names. /setup doctor lists each old name with its new one."
         },
         {
           "id": "0.2.5/afk-section",
