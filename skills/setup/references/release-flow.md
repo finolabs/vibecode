@@ -1,6 +1,6 @@
 # Release flow setup
 
-Use [interview.md](interview.md) for four separate previews and decisions (advisory, agent judgment). Use the selected user or project scope for questions 1 and 2. Questions 3 and 4 need a repository. Pending answers grant nothing.
+Use [interview.md](interview.md) for the previews and decisions below (advisory, agent judgment). Use the selected user or project scope for questions 1 and 2. Questions 3 and 4 need a repository. Pending answers grant nothing.
 
 From a checkout, `dev_build.py show` (in the `verify` skill) reads both effective values, their sources and the approved commands. Both switches default to off. An approved project value wins over the user value. Unapproved or unreadable project settings read as off.
 
@@ -10,13 +10,9 @@ For worktree cleanup on a release branch, set its exact remote-tracking ref with
 
 At project scope use `project_progress.py settings --set <key>=<on|off>` inside the repository. It writes the approved `.finolabs/vibecode/settings.json` of the main checkout. These writers enforce the settings and their approval rules. Apply a change only after its own explicit yes. For a switch already on, preview off and ask to turn it off instead.
 
-1. Preview `release_branch` (user) or `release-branch` (project). Ask: "Gather a version's pull requests on one release branch?"
-Yes: Save the shown setting locally. Unit pull requests target `dev/vX.Y.Z`. One release pull request goes to the default branch.
-No: Keep the current setting and decide later.
-Undo: Restore the prior setting through setup.
-Choices: "Yes, save the setting" / "No, keep it as is".
+1. Preview `release_branch` (user) or `release-branch` (project) as the release branch row of the setup table, saved under the one approval (`core.md`). On: unit pull requests target `dev/vX.Y.Z` and one release pull request goes to the default branch. Undo: restore the prior setting through setup.
 
-2. Preview `dev_build` (user) or `dev-build` (project). Ask: "Run the development build on this machine while a version is being built?"
+2. G26, on request. Preview `dev_build` (user) or `dev-build` (project). Ask: "Run the development build on this machine while a version is being built?"
 Yes: Save the shown setting locally. With approved commands, the agent can apply the build after a landing with green checks. Nothing runs from setup.
 No: Keep the current setting and decide later.
 Undo: Restore the prior setting through setup. Turning `dev-build` off blocks `dev_build.py apply`. You can still run `dev_build.py return` with approved commands to restore the stable build.

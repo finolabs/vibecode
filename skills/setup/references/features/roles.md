@@ -1,11 +1,11 @@
 # Feature: roles (user scope)
 
-Needs: the agent scan (`scan.md`), asked as its own consent; declining it ends the roles and posting steps. If `roles` is never run the judge is `host`. Roles, the judge and posting grant nothing by themselves; the section is never an access or posting right. Asking is advisory (agent judgment); `## Assignment matrix` and `## Review posting` are read strictly by their readers, and an unreadable section falls back to the routing rule.
+Needs: the agent scan (`scan.md`), saved under the one approval; declining it ends the roles and posting steps. If `roles` is never run the judge is `host`. Roles, the judge and posting grant nothing by themselves; the section is never an access or posting right. Asking is advisory (agent judgment); `## Assignment matrix` and `## Review posting` are read strictly by their readers, and an unreadable section falls back to the routing rule.
 
 Every question follows [interview.md](../interview.md): native question tool, neutral approvals with none preselected, listed choices where given, explicit yes; fallback only as stated there (advisory, agent judgment).
 
 Roles and the judge live only in the assignment matrix ([../matrix.md](../matrix.md), part of `/setup delegation`); `## Agent roles` is never read or written.
-Setup passes `--judge host`, and the roles answers become each helper's `roles`, written only after the matrix's own save question (enforcer: `matrix_setup.py`).
+Setup passes `--judge host`, and the roles answers become each helper's `roles`, written only after the one approval (enforcer: `matrix_setup.py`).
 Start from the lines `matrix_setup.py show` prints, shown before the helper question (none preselected): a re-picked helper keeps its values, an unpicked one loses its line, and a helper new to the matrix gets `levels 1-5` for the user to edit. With old sections and no matrix, run `matrix_setup.py migrate` first, as matrix.md says.
 Once `decision-matrix.json` routes (`decision_matrix.py summary` prints `source=matrix`), a role is the candidate list of its row (`review.code`, `review.security`, `review.docs`, `review.ui`, `plan`, `advisor`, `advisor.goal`): change it through matrix.md "Decision matrix", not the assignment matrix line, which routing no longer reads while the file matches it.
 
@@ -15,7 +15,7 @@ Setup no longer asks who judges evidence. The judge is the small model of your c
 A matrix's existing `Judge:` line stays valid and both values (`jev`, `host`) mean the host model; `matrix_setup.py --judge` still takes either; setup writes `host`, and a line that says `jev` stays until the matrix is saved again.
 The optional `typesafe-ai` skill is a companion for the user's own projects and is no part of this path. Deterministic rules and explicit choices precede a bounded judge question. Receipts hold the answer and an identifier, never the criterion text.
 
-Explain the data and retention below, then ask a separate question: "Let your AI provider review your saved instructions during setup checks?"
+Explain the data and retention below, then ask G10 as a separate question: "Let your AI provider review your saved instructions during setup checks?"
 Yes: Save the instruction-check opt-in and today's date. Send selected lines from files telling AI how to behave, excluding secret/path matches, to the small host model under that provider’s retention.
 No: Record off; the agent assesses those items itself. Ask later.
 Undo: Set Instruction check to off through setup.
@@ -26,20 +26,16 @@ A yes does not follow from any other answer. After conversion use `settings_setu
 
 ## Roles
 
-Ask after showing the exact matrix lines: "Save which AI helpers review changes, give advice and plan work?"
-Yes: Carry the shown roles into the assignment matrix preview; the matrix's save question writes them in local host.md. Saving sends nothing; later tasks use the selected helpers’ providers. This grants no access or posting rights.
-No: Leave assignments unchanged; ask later.
-Undo: Restore or change these role lines through setup.
-Choices: "Yes, save these assignments" / "No, keep current assignments".
-When no matrix is set, offer the recommended assignment first (`matrix_setup.py recommend`, as matrix.md says).
+Show the exact matrix lines as the assignment rows of the setup table; they are saved under the one approval (`core.md`) through matrix.md's preview and apply. This grants no access or posting rights.
+When no matrix is set, the rows show the recommended assignment (`matrix_setup.py recommend`, as matrix.md says).
 
-On No, or when it has nothing to recommend, ask the roles as matrix.md's per-role multiple-choice questions among the chosen helpers plus "None" (`code-review`, `security-review`, `advisor` and `ui-review`, then `docs-review` and `plan` in a second call; one helper per role), recommending a family other than the coordinator's from `matrix_setup.py choices` (for `plan`, the strongest planning model, any family).
+When the user edits them, or it has nothing to recommend, ask the roles as matrix.md's per-role multiple-choice questions among the chosen helpers plus "None" (`code-review`, `security-review`, `advisor` and `ui-review`, then `docs-review` and `plan` in a second call; one helper per role), recommending a family other than the coordinator's from `matrix_setup.py choices` (for `plan`, the strongest planning model, any family).
 
 Show one line per helper with roles, then preview, ask and apply via [matrix.md](../matrix.md). The family that codes and the family that reviews should differ (highly recommended, not forced).
 
 ## Review posting
 
-Explain pull requests as proposals to add code changes. Per family, one at a time, show the exact setup step before any write and ask: "Set up this AI helper to post its own review comments on this repository’s pull requests?"
+Asked in `/setup project` (G11). Explain pull requests as proposals to add code changes. Per family, one at a time, show the exact setup step before any write and ask: "Set up this AI helper to post its own review comments on this repository’s pull requests?"
 Yes: Apply the exact shown permission or approved credential injection, and record the posting state as unverified. A posting check sends the review to GitHub; permission alone proves no successful post.
 No: Leave posting setup unchanged; ask later.
 Undo: Revoke the injected permission or remembered rule and update the posting record.

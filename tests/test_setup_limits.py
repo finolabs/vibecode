@@ -15,63 +15,59 @@ FEATURES = sorted((REFS / "features").glob("*.md"))
 MARKDOWN = [SKILL / "SKILL.md", *sorted(REFS.rglob("*.md"))]
 
 # (inventory row, consent sentence, home file under references/ or SKILL.md). Each sentence appears exactly once
-# in the whole skill, in its home. Core step 4 (knowledge-base write-back) has no row: it asks nothing new.
+# in the whole skill, in its home. Settings that grant nothing are rows under the one approval (docs/specs/setup-simple.md).
 INVENTORY = [
     (1, "Move this plugin’s saved settings and records to another folder?", "core.md"),
     (1, "Copy the saved settings and records to the folder shown?", "core.md"),
-    (2, "When should other AI helpers join, and should the coding guide start with each session?", "mode.md"),
     (3, "Let the lead AI keep or hand off each task to other AI helpers without asking each time?", "mode.md"),
     (3, "Require a handoff decision before the first file edit or Bash branch/worktree start in a repository?", "mode.md"),
-    (4, "Save this list of AI helpers and models for future tasks?", "scan.md"),
-    (5, "Save how this computer starts and shares work with other AI helpers?", "features/delegation.md"),
     (5, "Let Antigravity run this exact test command again in this repository without asking?", "features/delegation.md"),
     (6, "Let this plugin check your AI usage limits before sharing work with helpers?", "features/quota.md"),
     (6, "Use the programs at the locations shown to check your AI usage limits?", "features/quota.md"),
     (8, "Let your AI provider review your saved instructions during setup checks?", "features/roles.md"),
-    (9, "Save which AI helpers review changes, give advice and plan work?", "features/roles.md"),
     (9, "Set up this AI helper to post its own review comments on this repository’s pull requests?", "features/roles.md"),
     (10, "Let this plugin keep a private record of how its skills and helpers are used on this computer?", "features/metrics.md"),
-    (14, "Choose when Claude Code or Codex shortens a long conversation to make room?", "features/compaction.md"),
-    (14, "Where should this limit apply?", "features/compaction.md"),
-    (14, "How many tokens should the conversation reach before it is shortened?", "features/compaction.md"),
-    (14, "At what two percentages should the reminder to save your work appear?", "features/compaction.md"),
-    (14, "Save the shown limit and both reminder percentages?", "features/compaction.md"),
     (15, "Set up Antigravity to ask for a fresh session when a saved conversation grows too large?", "features/compaction.md"),
     (15, "Save the shown Antigravity session stop and its size limit?", "features/compaction.md"),
-    (16, "Hide this plugin’s local working files from Git’s untracked-file list?", "core.md"),
-    (17, "Save these plugin rules for AI sessions in this repository?", "core.md"),
     (18, "How does this repository keep its building plan and task progress?", "core.md"),
     (21, "Save these instructions for future AI sessions in the scope shown?", "instructions/procedure.md"),
-    (22, "Which kinds of work would you like optional helpers for?", "features/companions.md"),
-    (23, "Show how you can install this optional helper yourself?", "features/companions.md"),
-    (24, "Show how you can install or update this optional review helper yourself?", "features/companions.md"),
 ]
 # Approvals found outside the numbered design inventory. Same home/shape contract.
 EXTRA_APPROVALS = [
+    ("Save the settings shown?", REFS / "core.md"),
     ('Save the shown away-session settings?', REFS / "features" / "afk.md"),
     ('Save these away settings for this repository?', REFS / "afk-project.md"),
     ('Let these afk overlay entries replace the named rules while an away lease covers this repository?', REFS / "afk-project.md"),
-    ('Save this change to the away repository list?', REFS / "features" / "afk.md"),
     ('Let excerpts of your past decisions go to the judge or another AI provider when agents decide for you?',
      REFS / "afk-decisions.md"),
-    ("Start with only the essential setup questions?", SKILL / "SKILL.md"),
-    ("Save only the notes shown about this setup?", REFS / "core.md"),
-    ("Save the shown helper preferences and coding-guide setting?", REFS / "mode.md"),
     ("Show how the plugin would plan a one-line documentation correction?", REFS / "check.md"),
-    ("Explore <the plain-language goal of this feature>?", REFS / "menu.md"),
-    ("Draft instructions for how AI helpers should work with you?", REFS / "menu.md"),
     ("Show how much conversation space Claude Code or Antigravity is using?", REFS / "features" / "compaction.md"),
     ("Save the shown command to display and record conversation-space usage?", REFS / "context-reading.md"),
-    ("Let <agent family> receive any named runtime settings when it starts?", REFS / "features" / "delegation.md"),
     ("Let <agent family> receive the value of <VARIABLE_NAME> when it starts?", REFS / "features" / "delegation.md"),
-    ("Save this list of checks for this repository?", REFS / "features" / "verify.md"),
-    ("Run each task's own tests in this repository instead of deferring them to the test points?",
-     REFS / "features" / "release.md"),
     ("Use this repository's hosted CI as a runner at its test points?", REFS / "features" / "release.md"),
     ("Stop using this repository's hosted CI as a runner at its test points?", REFS / "features" / "release.md"),
     ("Turn on the heavy-job gate, which stops a heavy command in Claude Code unless it runs through heavy_run.py?",
      REFS / "heavy-gate.md"),
 ]
+# Questions the one approval replaced (docs/specs/setup-simple.md); none may come back as its own question.
+RETIRED = [
+    "Start with only the essential setup questions?", "Save only the notes shown about this setup?",
+    "When should other AI helpers join, and should the coding guide start with each session?",
+    "Save the shown helper preferences and coding-guide setting?", "Save this list of AI helpers and models for future tasks?",
+    "Save how this computer starts and shares work with other AI helpers?", "Save which AI helpers review changes, give advice and plan work?",
+    "Let <agent family> receive any named runtime settings when it starts?", "How many agent runs may work at the same time in this repository?",
+    "Choose when Claude Code or Codex shortens a long conversation to make room?", "Save the shown limit and both reminder percentages?",
+    "At what two percentages should the reminder to save your work appear?", "Hide this plugin’s local working files from Git’s untracked-file list?",
+    "Save these plugin rules for AI sessions in this repository?", "Which kinds of work would you like optional helpers for?",
+    "Show how you can install this optional helper yourself?", "Explore <the plain-language goal of this feature>?",
+    "Draft instructions for how AI helpers should work with you?", "Save this change to the away repository list?",
+    "Link this repository’s report to the work-run records named here?", "Use this checkbox file to count this repository’s tasks in the status report?",
+    "Save this list of checks for this repository?", "Turn on the local receipt for this repository?",
+    "Run each task's own tests in this repository instead of deferring them to the test points?",
+    "Gather a version's pull requests on one release branch?", "Save this assignment matrix", "Save this decision matrix?",
+]
+OLD_WORDS = ["afk", "auto-merge", "companions", "compaction", "delegation", "metrics", "project", "quota", "release", "roles",
+             "verify", "instructions", "convert", "rollback", "doctor", "scan", "mode [args]"]
 PREREQUISITES = {
     "delegation": "the agent scan", "quota": "the agent scan", "roles": "the agent scan",
     "metrics": "the plugin's hooks installed", "project": "metrics consent",
@@ -105,58 +101,33 @@ class SizeLimitTests(unittest.TestCase):
 
     def test_delegation_asks_project_limit_and_optional_family_caps_with_validator(self):
         text = (REFS / 'features/delegation.md').read_text()
-        for sentence in ('How many agent runs may work at the same time in this repository?',
-                         'Any per-family caps for claude, codex or antigravity in this repository?',
-                         'free text', 'such as 3', '1 to 32', 'share quota pools', 'default of 3',
-                         'settings --set parallel=<n>', '--set parallel-caps=<list>',
+        for sentence in ('parallel runs row recommends 3', '1 to 32', 'share quota pools', 'default of 3',
+                         'settings --set parallel=<n>', '--set parallel-caps=<list>', 'under the one approval',
                          'parallel_slots.py check-config', 'advisory (agent judgment)'):
             self.assertIn(sentence, text)
         self.assertNotIn('5 or fewer', text)
         self.assertNotIn('on this computer?', text)
 
     def test_bare_run_static_budget(self):
-        # Follow the literal references from the bare entry, including conditional beginner
-        # and closing material. Companion tables load only in the post-core feature,
-        # along with the other command/feature dispatch targets; they are not core loads.
+        # A bare run reads the entry, the flow, the scan and mode readers and the question contract. Writers and
+        # grant homes are named in tables (or the project grant line) and load only when a row changes or a grant is asked.
         skill = (SKILL / "SKILL.md").read_text()
-        # Before Menu, table rows dispatch explicit commands; prose runs for bare setup.
-        entry = "\n".join(line for line in skill.split("## Menu\n", 1)[0].splitlines()
-                          if not line.startswith("|"))
-        def references(text, base):
-            names = re.findall(r"references/[\w/.-]+\.md", text)
-            paths = [SKILL / name for name in names]
-            paths += [base / name for name in re.findall(r"\]\(([^)#]+\.md)(?:#[^)]*)?\)", text)]
-            # Relative code pointers (e.g. instructions/procedure.md) also load text.
-            paths += [base / name for name in re.findall(r"`((?:[\w.-]+/)+[\w.-]+\.md)`", text)
-                      if not name.startswith("references/")]
-            return paths
-
-        pending = references(entry, SKILL)
-        loaded = {SKILL / "SKILL.md"}
-        while pending:
-            path = pending.pop().resolve()
-            if path in loaded:
-                continue
-            self.assertTrue(path.is_relative_to(SKILL), str(path))
-            loaded.add(path)
-            text = path.read_text()
-            if path == REFS / "core.md":
-                # Count the offer. Only an accepted conversion, a settings write or rollback loads the procedure.
-                text = re.sub(r"^On acceptance, before preview or apply, read .*machine-settings\.md.*$",
-                              "", text, flags=re.MULTILINE)
-            pending += references(text, path.parent)
-        for name in ("core.md", "scan.md", "mode.md", "work-tracking.md", "interview.md", "plain-language.md"):
-            self.assertIn(REFS / name, loaded)
+        entry = "\n".join(line for line in skill.splitlines() if not line.startswith("|"))
+        named = {SKILL / name for name in re.findall(r"references/[\w/.-]+\.md", entry)}
+        loaded = {SKILL / "SKILL.md", REFS / "core.md", REFS / "scan.md", REFS / "mode.md", REFS / "interview.md"}
+        self.assertLessEqual(named, loaded)
+        core = (REFS / "core.md").read_text()
+        prose = [line for line in core.splitlines() if not line.startswith("|") and not line.startswith("`/setup project` asks")]
+        links = re.findall(r"\]\(([^)#]+\.md)(?:#[^)]*)?\)", "\n".join(prose))
+        self.assertEqual(links, ["machine-settings.md"])  # read only on an accepted conversion
         total = sum(len(p.read_bytes()) for p in loaded)
-        # 0.4.0: machine settings source check and conversion offer, measured 16172 bytes.
+        # 0.4.1: one flow; kept at the 0.4.0 limit (16172 bytes measured then, with the beginner path).
         self.assertLessEqual(total, 16200, {str(p.relative_to(SKILL)): p.stat().st_size for p in loaded})
 
-
-    def test_beginner_threshold_step_budget(self):
-        # Review of PR 339: the beginner and Quick threshold step loads the menu, the compaction feature and its
-        # details on top of the bare run; measure that step on its own so its growth stays visible.
-        step = ("references/menu.md", "references/features/compaction.md", "references/compaction-details.md")
-        self.assertIn("the menu's threshold", (SKILL / "SKILL.md").read_text())
+    def test_threshold_row_budget(self):
+        # The threshold and band rows load the compaction feature and its details on top of the bare run; this
+        # step once also loaded the menu, under the same limit.
+        step = ("references/features/compaction.md", "references/compaction-details.md")
         total = sum(len((SKILL / name).read_bytes()) for name in step)
         self.assertLessEqual(total, 16000, total)
 
@@ -195,10 +166,11 @@ class ConsentInventoryTests(unittest.TestCase):
                     self.assertNotIn(word, extra_choices)
 
     def test_setup_offers_afk_and_no_longer_add_autopilot(self):
-        for path in (SKILL / "SKILL.md", REFS / "menu.md", REFS / "features" / "afk.md"):
+        for path in (SKILL / "SKILL.md", REFS / "core.md", REFS / "features" / "afk.md"):
             text = path.read_text()
             self.assertNotIn("add autopilot", text, path.name)
             self.assertNotIn("autopilot_setup.py", text, path.name)
+        self.assertFalse((REFS / "menu.md").exists())
         feature = (REFS / "features" / "afk.md").read_text()
         self.assertIn("/setup afk", feature)
         # Since 579dd023 a converted install writes the `afk` area of machine settings; a legacy one the section only.
@@ -266,37 +238,61 @@ class ConsentInventoryTests(unittest.TestCase):
 
     def test_inventory_covers_every_row(self):
         # This inventory pins verbatim wording for the questions outside the status-report change.
-        self.assertEqual({row for row, _, _ in INVENTORY}, set(range(1, 25)) - {7, 11, 12, 13, 19, 20})
+        self.assertEqual({row for row, _, _ in INVENTORY}, {1, 3, 5, 6, 8, 9, 10, 15, 18, 21})
 
-    def test_core_read_back_holds_inert_facts_only(self):
+    def test_one_approval_holds_no_grant(self):
         core = (REFS / "core.md").read_text()
-        for part in re.findall(r"\*\*Read-back[^\n]*", core):
-            for row, sentence, _ in INVENTORY:
-                self.assertNotIn(sentence, part, "row %d is in a read-back" % row)
-        self.assertIn("Nothing that grants something is in it", core)
+        approval = core.split("## 3. One approval", 1)[1].split("## 4. Grants", 1)[0]
+        tables = core.split("## 2. Table", 1)[1].split("## 3. One approval", 1)[0]
+        for row, sentence, _ in INVENTORY:
+            self.assertNotIn(sentence, approval, "row %d is in the one approval" % row)
+            if row != 18:  # the workflow question is asked inside its row only when two workflows fit
+                self.assertNotIn(sentence, tables, "row %d is a table row" % row)
+        for sentence, _ in EXTRA_APPROVALS[1:]:
+            self.assertNotIn(sentence, approval)
+        self.assertNotRegex(tables, r"\| G\d")  # grants are never row choices
+        texts = [path.read_text() for path in MARKDOWN]
+        rule = "One yes covers only the previews shown."
+        self.assertEqual(sum(text.count(rule) for text in texts), 1)
+        self.assertIn(rule, approval)
+        for words in ("own token or digest", "changes, expires or is refused needs a new yes"):
+            self.assertIn(words, approval)
         skill = (SKILL / "SKILL.md").read_text()
         for row, sentence, _ in INVENTORY:
             self.assertNotIn(sentence, skill)
-        self.assertIn("inert facts only", skill)
+        self.assertIn("grant nothing", skill)
 
-    def test_quick_and_beginner_still_ask_the_own_question_rows(self):
-        skill = (SKILL / "SKILL.md").read_text()
-        sentence = skill.split("In every mode these keep their own question:", 1)[1].split(". In Quick mode", 1)[0]
-        for words in ("moving the data root and its copy", "arming `auto` and the auto gate", "filling host config",
-                      "each Antigravity test-command grant", "roles and review posting",
-                      "the Antigravity hook write", "the compaction threshold", "each instruction-file write"):
-            self.assertIn(words, sentence)
-        self.assertIn("beginner and Quick included, with no default", skill)
+    def test_retired_questions_are_gone(self):
+        texts = {path: path.read_text() for path in MARKDOWN}
+        for sentence in RETIRED:
+            self.assertEqual([path.name for path, text in texts.items() if sentence in text], [], sentence)
+        for path, text in texts.items():
+            for word in ("**Quick**", "**Advanced**", "beginner path", "Quick mode", "Quick setup", "one scope question, user, project or both"):
+                self.assertNotIn(word, text, path.name)
 
-    def test_beginner_and_quick_offer_the_threshold_with_one_advisory_recommendation(self):
-        self.assertIn("project steps 3, 2 and the menu's threshold", (SKILL / "SKILL.md").read_text())
-        menu = (REFS / "menu.md").read_text()
-        self.assertIn("The beginner and Quick open the `## Native threshold` section of `compaction` directly", menu)
+    def test_every_grant_keeps_its_own_question(self):
+        core = (REFS / "core.md").read_text()
+        grants = core.split("## 4. Grants", 1)[1].split("## 5. Report", 1)[0]
+        numbers = set()
+        for first, last in re.findall(r"\bG(\d+)(?: to G(\d+))?", grants):
+            numbers.update(range(int(first), int(last or first) + 1))
+        self.assertEqual(numbers, set(range(1, 28)))
+        for home in set(re.findall(r"`((?:features/|instructions/)?[\w-]+\.md)`", grants)):
+            self.assertTrue((REFS / home).is_file(), home)
+        self.assertIn("only when it can work here and no answer is recorded", grants)
+        self.assertIn("a recorded decline counts", grants)
+        self.assertIn("request only; never offered", grants)
+        project = grants.split("`/setup project` asks:", 1)[1]
+        for number in ("G5", "G11"):
+            self.assertIn(number, project)
+        self.assertIn("| Auto-merge | read-only, shown only when on |", core)
+        self.assertIn("no default", (SKILL / "SKILL.md").read_text())
+
+    def test_threshold_row_keeps_one_advisory_recommendation(self):
         feature = (REFS / "features/compaction.md").read_text().split("## Native threshold", 1)[1].split("## Context", 1)[0]
-        self.assertIn("assumes 400K", feature.split('Ask: "Choose when', 1)[0])
-        self.assertIn("assumes 400,000 tokens", feature.split('No: ', 1)[1].split("\n", 1)[0])
-        self.assertLess(feature.index("Recommended threshold"),
-                        feature.index("How many tokens should the conversation reach before it is shortened?"))
+        self.assertIn("assumes 400K (400,000 tokens)", feature)
+        self.assertIn("under the one approval", feature)
+        self.assertLess(feature.index("assumes 400K"), feature.index("Recommended threshold"))
         self.assertIn("never preselected or prefilled", feature)
         # The suggested numbers live in one place, marked advisory.
         details = (REFS / "compaction-details.md").read_text()
@@ -304,12 +300,11 @@ class ConsentInventoryTests(unittest.TestCase):
         tree = [path for path in (ROOT / "skills").rglob("*.md") if "300000 to 500000" in path.read_text()]
         self.assertEqual(tree, [REFS / "compaction-details.md"])
 
-    def test_knowledge_base_step_follows_the_users_access_and_asks_nothing_new(self):
+    def test_knowledge_base_row_follows_the_users_access_and_asks_nothing_new(self):
         core = (REFS / "core.md").read_text()
-        step = core.split("4. **Knowledge base.**", 1)[1].split("5. **Read-back.**", 1)[0]
-        for words in ("through the access those instructions approve", "asks nothing new", "no consent row",
-                      "report any write that failed"):
-            self.assertIn(words, step)
+        row = next(line for line in core.splitlines() if line.startswith("| Setup notes |"))
+        for words in ("through the access the user's instructions approve", "report a failed write"):
+            self.assertIn(words, row)
 
 
 class PrerequisiteTests(unittest.TestCase):
@@ -322,16 +317,14 @@ class PrerequisiteTests(unittest.TestCase):
     def test_declining_a_prerequisite_ends_the_dependent_without_recording_consent(self):
         for name in ("delegation", "quota", "roles"):
             self.assertIn("declining it ends", (REFS / "features" / (name + ".md")).read_text())
-        self.assertIn("declining it ends the dependent feature and never records consent as given",
-                      (REFS / "menu.md").read_text())
         self.assertIn("declining it ends that step without recording any", (REFS / "features/metrics.md").read_text())
         self.assertIn("leaves this feature pending", (REFS / "features/project.md").read_text())
 
-    def test_declined_is_recorded_distinctly_and_add_asks_again(self):
-        skill = (REFS / "menu.md").read_text()
-        for words in ("setup_features.py decline <feature> --dry-run", "`--yes --token <full token>`", "a bare run does not offer it again",
-                      "that record is not a consent", "`/setup <feature>` always asks again"):
-            self.assertIn(words, skill)
+    def test_recorded_declines_count_and_a_named_grant_asks_again(self):
+        core = (REFS / "core.md").read_text()
+        for words in ("`setup_features.py show` (recorded answers and declines)", "a recorded decline counts",
+                      "An old word or a sentence that names a grant opens it even when answered"):
+            self.assertIn(words, core)
 
     def test_judge_defaults_to_host_when_roles_is_never_run(self):
         self.assertIn("If `roles` is never run the judge is `host`", (REFS / "features/roles.md").read_text())
@@ -344,31 +337,38 @@ class EntryAndVocabularyTests(unittest.TestCase):
         description = meta["description"].lower()
         for group in ("host configuration", "instruction files"):
             self.assertIn(group, description)
-        hint = meta["argument-hint"].strip('"')[1:-1]
-        words = [part.strip() for part in hint.split("|")]
-        self.assertEqual(words, ["afk", "auto-merge", "companions", "compaction", "delegation", "metrics",
-                                 "project", "quota", "release", "roles", "verify", "instructions", "convert", "rollback", "doctor",
-                                 "scan", "mode [args]"])
-        self.assertEqual(sorted(words[:11]), sorted(path.stem for path in FEATURES))
-        self.assertNotIn("add", hint.split())
+        self.assertEqual(meta["argument-hint"], '"[project | doctor | <what to change>]"')
         self.assertNotRegex(meta["description"], r"\badd\b|\bcheck\b")
         self.assertIn("doctor", meta["description"])
         policy = (SKILL / "agents/openai.yaml").read_text()
         self.assertEqual(policy, "policy:\n  allow_implicit_invocation: false\n")
 
+    def test_each_old_word_still_selects_its_procedure(self):
+        skill = (SKILL / "SKILL.md").read_text()
+        table = skill.split("## Old words", 1)[1]
+        rows = {}
+        for line in table.splitlines():
+            match = re.match(r"\| `([^`]+)` \| [^|]+ \| `([\w/.-]+\.md)` \|$", line)
+            if match:
+                rows[match.group(1)] = match.group(2)
+        self.assertEqual(sorted(rows), sorted(OLD_WORDS))
+        for word, procedure in rows.items():
+            self.assertTrue((REFS / procedure).is_file(), word)
+        for path in FEATURES:  # `project` is now its own command, the flow of core.md
+            self.assertEqual(rows[path.stem], "core.md" if path.stem == "project" else "features/" + path.name)
+        self.assertIn("with no notice", table)
+
     def test_three_entry_forms_and_sentence_rules(self):
         skill = (SKILL / "SKILL.md").read_text()
-        for words in ("Codex: `$setup <word>`", "| none |", "A plain sentence", "never answers a consent question",
-                      "one clarifying question", "never several features at once", "is unverified",
-                      "`<feature>`", "`instructions`", "`doctor`", "`scan` / `mode [args]`"):
+        for words in ("Codex: `$setup <word>`", "| none |", "| `project` |", "| `doctor` |", "| `<what to change>` |",
+                      "A plain sentence", "never answers a consent question", "one clarifying question",
+                      "never several features at once", "is unverified", "grants nothing"):
             self.assertIn(words, skill)
         for old in ("`add <feature>`", "| `check` |", "`/setup check`"):
             self.assertNotIn(old, skill)
 
     def test_stray_add_gets_one_line_and_stops(self):
         skill = (SKILL / "SKILL.md").read_text()
-        other = next(line for line in skill.splitlines() if line.startswith("| `<feature>`"))
-        self.assertIn("another word: list these words, stop", other)
         row = next(line for line in skill.splitlines() if line.startswith("| `add <x>`"))
         self.assertIn("say: \"The syntax is now `/setup <x>`.\"", row)
         self.assertIn("; stop", row)

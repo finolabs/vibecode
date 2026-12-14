@@ -6,40 +6,27 @@ Every question follows [interview.md](../interview.md): native question tool, ne
 
 ## Native threshold (Claude Code, Codex)
 
-Beginner and Quick open this. First say: with no limit or `auto`, Claude Code's `tidy` nudge assumes 400K, unless the window is smaller or a percent override set (Codex: 90% of the window).
-Ask: "Choose when Claude Code or Codex shortens a long conversation to make room?"
-Yes: Choose a limit measured in tokens, small pieces of text, and where it applies; a separate approval follows before host settings change. Preparation stays local.
-No: Leave conversation settings unchanged; Claude Code's reminder to save work usually assumes 400,000 tokens. Ask later.
-Undo: Cancel before applying; after applying, approve a removal plan.
-Choices: "Yes, choose a limit" / "No, keep current settings".
-After yes, recheck the host control in `tidy` "Context pressure". For Claude Code ask: "Where should this limit apply?" Choices: "Every repository (user scope)" / "This repository only", none preselected. User scope covers every repository of that install. Repository scope writes untracked `.claude/settings.local.json` on this machine, overriding the user value (managed settings win). Codex supports user scope only. Preview the chosen scope.
-Explain when shortening occurs. Show the "Recommended threshold" row and reason for this session kind and the Claude coordinator line in [compaction-details.md](../compaction-details.md), never preselected or prefilled, and ask the token value as free text: "How many tokens should the conversation reach before it is shortened?" This is the task limit. On Claude Code ask as optional free text "Which threshold should coordinator sessions use?", and put it in the launch line.
-Description: Enter a token count for the local preview. Skip to keep settings or edit before saving.
+The threshold and the reminder bands are rows of the setup table, saved under the one approval (`core.md`). Say first: with no limit or `auto`, Claude Code's `tidy` nudge assumes 400K (400,000 tokens), unless the window is smaller or a percent override set (Codex: 90% of the window). The threshold row recommends the host's own value when none is set, else the recorded one; the bands row 85% and 95%.
+When the user asks for a limit in a sentence, recheck the host control in `tidy` "Context pressure". Claude Code: every repository (user scope, that whole install) or this repository only (untracked `.claude/settings.local.json` on this machine, overriding the user value; managed settings win); Codex supports user scope only.
+Explain when shortening occurs. Show the "Recommended threshold" row and reason for this session kind and the Claude coordinator line in [compaction-details.md](../compaction-details.md), never preselected or prefilled; the user gives the token value (the task limit) and, on Claude Code, an optional coordinator threshold for the launch line.
 Claude Code allows 100000 to 1000000; Codex 1000 to 10000000. Explain that `auto` is 400K on current 1M models from 2.1.334 (rolling out); lower compacts earlier; the user picks the number (advisory, agent judgment). Antigravity docs through 1.5.3 (07/11/2026) show no threshold or off switch, and `/compact` may not exist: skip this, offer the stop below and `/new` or `/fork` (advisory, agent judgment).
+Bands: two whole numbers from 50 through 99, lower first; both hosts share them across repositories.
 
-Ask once as free text, with nothing prefilled: "At what two percentages should the reminder to save your work appear? The defaults are 85% and 95%." Accept two whole numbers from 50 through 99, lower first. Accept “defaults” or ask again on invalid input. Both hosts share these bands across repositories.
-
-Preview the limit and bands using [compaction-details.md](../compaction-details.md).
-"Save the shown limit and both reminder percentages?"
-Yes: Save the shown threshold in the listed host settings with backups and the shown reminder bands in local host.md. The native threshold applies to new sessions. Saving sends nothing.
-No: Leave those files unchanged; ask later.
-Undo: Preview --off for the limit or choose new bands in setup.
-Choices: "Yes, save these settings" / "No, leave settings unchanged".
-After yes, apply as in [compaction-details.md](../compaction-details.md).
+Preview the limit and bands using [compaction-details.md](../compaction-details.md); after the one approval, apply as described there.
 
 ## Context reading
 
-Offer Claude Code context reading, and Antigravity context reading when present, each with its own neutral Yes/No question: "Show how much conversation space Claude Code or Antigravity is using?"
+On request (G16), offer Claude Code context reading, and Antigravity context reading when present, each with its own neutral Yes/No question: "Show how much conversation space Claude Code or Antigravity is using?"
 Yes: Prepare a local display-command plan for this host; save nothing in its settings until separate approval. The eventual reader keeps counts locally and sends nothing.
 No: Leave this host’s display and recording unchanged; ask later.
 Undo: Cancel now, or later approve removal of this command.
 Choices: "Yes, prepare the space display" / "No, leave the display unchanged".
-After yes follow [../context-reading.md](../context-reading.md): the previewed `statusline_setup.py` plan with its own separate approval, including in Quick setup, or the printed recipe when a status line already exists. Asking is advisory (agent judgment); the script enforces the plan, digest, expiry and safe writes. The reading is no compaction trigger; Codex is not covered.
+After yes follow [../context-reading.md](../context-reading.md): the previewed `statusline_setup.py` plan with its own separate approval, or the printed recipe when a status line already exists. Asking is advisory (agent judgment); the script enforces the plan, digest, expiry and safe writes. The reading is no compaction trigger; Codex is not covered.
 Reading the current session's size on request instead (the context probe, Claude Code and Codex) needs `/setup quota`, which confirms the program it runs. Antigravity uses `--host antigravity` and keeps its separate byte-proxy stop.
 
 ## Antigravity stop
 
-Offer only when the findings show Antigravity present. Ask: "Set up Antigravity to ask for a fresh session when a saved conversation grows too large?"
+G17. Offer only when the findings show Antigravity present. Ask: "Set up Antigravity to ask for a fresh session when a saved conversation grows too large?"
 Yes: Choose a byte limit to prepare a local stop-command plan; files change only after separate approval. It checks file size only, sends nothing and its first-call-of-turn assumption is unverified.
 No: Leave this stop off; ask later.
 Undo: Cancel now, or later approve removal of the stop.
@@ -55,7 +42,7 @@ No: Leave both files unchanged; ask later.
 Undo: Approve preview --remove, or disable with FNL_COMPACT_STOP=off.
 Choices: "Yes, save the session stop" / "No, leave files unchanged".
 Only after that yes run `compact_stop_setup.py apply --digest <full digest> --yes`; removal uses `preview --remove` with the same approval. Enforcer: the installer checks the stored private preview, full digest, 60-minute expiry, unchanged files, plugin root, owner, mode and safe paths; it writes the `## Compaction stop` section and its own `finolabs-vibecode-compact-stop` group atomically per file with a hooks backup, leaving the metrics group alone. It requires the whole plugin and an existing safe config folder.
-Asking, showing and applying only the approved preview are advisory (agent judgment), including in quick setup.
+Asking, showing and applying only the approved preview are advisory (agent judgment).
 
 Enforcer: `compact_stop_hook.py` acts only on Antigravity `PreInvocation` with `invocationNum` 0, never on a tool call, prompt, session start or user stop. Whether the counter resets per user turn is unverified. It checks only a regular, non-symlink transcript's size within the account's conversation folder, stops again after both 10% and 20000 bytes of growth, resets on shrink, and allows on errors. It never runs `/compact`, reads content or sends data. `FNL_COMPACT_STOP=off` disables it.
 

@@ -349,7 +349,7 @@ class AgentScanTest(unittest.TestCase):
 
     def test_neutral_yes_clause(self):
         clause = "Offer neutral Yes and No choices with none preselected or marked recommended; a default, a timeout or an auto-selected option never counts as the yes."
-        for name in ("setup/references/interview.md", "setup/references/scan.md", "setup/references/mode.md",
+        for name in ("setup/references/interview.md", "setup/references/mode.md",
                      "delegate/references/delegation-mode.md"):
             self.assertIn(clause, (ROOT / "skills" / name).read_text(), name)
 

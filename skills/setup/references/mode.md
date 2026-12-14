@@ -1,25 +1,16 @@
 # Delegation mode and Routing (`/setup mode`)
 
-Script: preview, atomic sections, no symlinks/network/model. Questions: `interview.md` (advisory). Offer neutral Yes and No choices with none preselected or marked recommended; a default, a timeout or an auto-selected option never counts as the yes.
+Script: preview, atomic sections, no symlinks/network/model. Offer neutral Yes and No choices with none preselected or marked recommended; a default, a timeout or an auto-selected option never counts as the yes.
 
 1. Run `python3 -I <this skill folder>/scripts/mode.py show`; report values and sources. `FNL_DELEGATION_MODE`/`FNL_ROUTING` override host config. Unset or invalid values default to suggest/on. Only canonical Auto gate on enables the hook. `FNL_AUTO_GATE=off|0|false|no` disables.
-2. Ask the preferences question in every mode: "When should other AI helpers join, and should the coding guide start with each session?"
-Description: Choose requested-only (manual), ask-first (suggest) or a per-task decision (auto); coding guide on/off. Saving asks first.
-Default suggest/on; offer manual/suggest; ask auto separately: "Let the lead AI keep or hand off each task to other AI helpers without asking each time?"
+2. The mode (manual or suggest) and coding-guide rows are saved under the one approval (`core.md`): preview `mode.py set --delegation-mode <m> --routing <on|off>` (requested flags only) and show changes and overrides. Routing off removes the session-start reminder; stronger/named instructions remain. `auto` is never a row value; when the user asks for it, ask G2: "Let the lead AI keep or hand off each task to other AI helpers without asking each time?"
 Yes: Save auto in the previewed mode target; helpers get tasks via providers.
 No: Keep the mode; ask later.
 Undo: /setup mode manual or suggest.
 Choices: "Yes, allow handoffs" / "No, keep the mode".
-Preview `mode.py set --delegation-mode <m> --routing <on|off>` (requested flags only); show changes/overrides; ask separately for each target:
-"Save the shown helper preferences and coding-guide setting?"
-Yes: Write the shown machine preferences; nothing sent now; helpers use providers.
-No: Keep the sections; answer later.
-Undo: /setup mode.
-Choices: "Yes, save preferences" / "No, keep preferences".
-3. In effective auto, preview `set --auto-gate on|off`. Ask: "Require a handoff decision before the first file edit or Bash branch/worktree start in a repository? Bash commands are read in memory to detect those starts."
+3. In effective auto, preview `set --auto-gate on|off`. Ask G3: "Require a handoff decision before the first file edit or Bash branch/worktree start in a repository? Bash commands are read in memory to detect those starts."
 Yes: Save the canonical setting. Claude Code may deny that call once in eight hours. It stores or sends no command text. Elsewhere advisory.
 No: Keep that setting; ask later.
 Undo: /setup mode auto-gate off.
 Choices: "Yes, require a decision" / "No, keep the setting".
-Routing off removes the session-start reminder; stronger/named instructions remain.
 4. After yes, repeat with `--yes --token <full token>` for canonical writes or `--yes` for a separate mode override. Verify with `show`. Routing and Auto gate use canonical data-root `settings.json` after conversion, else `host.md`. Confirm a separate `ORCHESTRATION_HOST_CONFIG` target for mode on its own. Change only requested sections and report refusals, pending items and overrides.

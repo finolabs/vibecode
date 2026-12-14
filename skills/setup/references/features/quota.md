@@ -1,6 +1,6 @@
 # Feature: quota (user scope)
 
-Needs: the agent scan (`scan.md`), asked as its own consent; declining it ends this feature. Optional, off by default. Offer only agents the scan recorded present.
+Needs: the agent scan (`scan.md`), saved under the one approval; declining it ends this feature. Optional, off by default. Offer only agents the scan recorded present.
 
 Every question follows [interview.md](../interview.md): native question tool, neutral approvals, explicit yes; fallback only as stated there (advisory, agent judgment).
 
