@@ -921,6 +921,16 @@
           "text": "Update scripts and kept briefs: ledger.py start needs --level and the routed install; finish reviews with --actual-model <id>; briefs need the worker and foreground rules."
         }
       ]
+    },
+    {
+      "version": "0.4.1",
+      "items": [
+        {
+          "id": "0.4.1/setup-three-commands",
+          "kind": "info",
+          "text": "Setup has three commands: /setup, /setup project and /setup doctor. One table under one yes; each permission keeps its own question. Older words still work."
+        }
+      ]
     }
   ]
 }

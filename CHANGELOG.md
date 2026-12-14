@@ -4,6 +4,10 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 ## [Unreleased]
 
+### Changed
+
+- Setup has three commands ([spec](docs/specs/setup-simple.md), owner decision 15/12/2026). `/setup` reads the machine, shows one table of recommended user settings, saves them after one yes and then asks each permission on its own question; `/setup project` does the same for the repository, where review posting and the Antigravity test commands are now asked; `/setup doctor` offers one fix per finding, including `convert` and `rollback`. One yes covers only the previews shown; each writer still checks its own token or digest. The scope question, the beginner path, Quick and Advanced, and the feature menu are gone. Every older word, such as `/setup quota` or `/setup mode auto`, still works and opens the matching rows or permissions. Auto-merge stays off until asked for and is never offered.
+
 ## [0.4.0] - 2026-12-12
 
 - Token-budget checks verify startup handler counts and matchers and measure hooks with a synthetic account.
