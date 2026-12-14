@@ -88,7 +88,7 @@ Unchanged: same commands, checks and limits. It now runs only past the floor of 
 | 3. Codex session feed | `quota_probe.py` | `tests.test_quota_probe` |
 | 4. Run spending and `mismatch` | `delegate_env.py`, `quota_probe.py` | `tests.test_quota_on_demand`, `tests.test_route_pick` |
 | 5. Fallback evidence takes `probe` only | `merge_check.py` | `tests.test_merge_check_fallback` |
-| 6. Docs listed in `CLAUDE.md` "Versions" | README, help, `check.md`, `PRIVACY.md` | `tests.test_spec_status` |
+| 6. The docs that the Versions section of `CLAUDE.md` lists | README, help, `check.md`, `PRIVACY.md` | `tests.test_spec_status` |
 
 ## G. Draft rule text (draft, not yet approved)
 
