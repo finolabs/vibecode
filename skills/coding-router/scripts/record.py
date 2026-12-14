@@ -17,6 +17,10 @@ picks another install, a keep of more than one task is refused with exit 2 unles
 --route-by user (owner decision, 08/12/2026). Only the delegate copy holds route_pick.py and mode.py, so only it
 routes a keep; another copy prints the receipt and a warning. The router receipt is followed, only under
 Delegation mode auto, by one fixed line that sends the agent to the keep-or-hand-off step before it reads code.
+The auto gate decision is for the branch of the working checkout, or for --branch before it exists. An allowed keep
+of the delegate copy also appends one keep line to the local ledger (docs/specs/route-evidence.md part B), in every
+Delegation mode; needs-context requires --missing with a fixed word. A level 1 keep of one task may give
+brief-costs-more against any route (decision D3).
 """
 
 import argparse
@@ -38,6 +42,8 @@ TRIGGERS = ("none", "contract", "security", "privacy", "permission", "migration"
 REASONS = ("needs-context", "brief-costs-more", "hard-grade", "no-delegate", "never-delegated", "user-choice")
 ROUTE_BY = ("table", "judge", "user")
 OVERRIDE_REASONS = ("needs-context", "never-delegated", "user-choice")
+# What a needs-context keep lacks and why a brief cannot carry it (docs/specs/route-evidence.md part D).
+MISSING = ("live-state", "user-turns", "observed-only", "too-large")
 # A copy of route_pick.py's kinds (assignments.KINDS + run_choice.EXTRA_KINDS); a test keeps them equal.
 KEEP_KINDS = ("implement", "code-review", "security-review", "advisor", "ui-review", "docs-review", "plan",
               "mechanical", "base-merge")
@@ -287,6 +293,29 @@ def gate_enabled():
         return False
 
 
+def append_keep(args):
+    """Append one keep line to the local ledger under its lock (delegate copy only; ImportError elsewhere)."""
+    import ledger
+    from auto_gate import bucket
+    key = bucket(".", args.branch)
+    session = os.environ.get("CLAUDE_CODE_SESSION_ID", "")
+    try:
+        checkout_id = checkout_identity(".")
+    except (OSError, ValueError, subprocess.SubprocessError):
+        checkout_id = None
+    record = {"event": "keep", "ts": ledger.now(), "project": ledger.this_project(), "kind": args.kind,
+              "level": args.level, "tasks": args.tasks, "reason": args.reason, "route_by": args.route_by,
+              **({"missing": args.missing} if args.missing else {}),
+              "head": ledger.checkout_head("."), "branch": key.split("-")[1] if key else None,
+              "checkout_id": checkout_id,
+              "coord_session": (hashlib.sha256(session.encode("utf-8")).hexdigest()[:12]
+                                if re.fullmatch(r"[A-Za-z0-9_-]{1,128}", session) else None)}
+    if len(json.dumps(record, ensure_ascii=False).encode("utf-8")) >= 1024:
+        raise ValueError("keep line too long")
+    with ledger.finish_lock():
+        ledger.append(record)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest="command", required=True)
@@ -304,6 +333,10 @@ def main():
     keep.add_argument("--coordinator", help="your family; default: the one recorded on this machine")
     keep.add_argument("--coordinator-install", metavar="LABEL",
                       help="your exact install, as for route_pick.py; default: your family's default install")
+    keep.add_argument("--missing", choices=MISSING,
+                      help="with needs-context only: what is missing and why a brief cannot carry it")
+    keep.add_argument("--branch", help="the branch the kept work will create; default: the branch of this checkout; "
+                                       "only its digest is stored")
     judge = sub.add_parser("judge", help="print the judge receipt", allow_abbrev=False)
     judge.add_argument("--site", required=True, choices=JUDGE_SITES)
     judge.add_argument("--grader", required=True, choices=JUDGE_GRADERS)
@@ -349,6 +382,15 @@ def main():
         print("judge receipt: site=%s grader=%s result=%s followed=%s" %
               (args.site, args.grader, args.result, args.followed))
         return
+    if (args.reason == "needs-context") != (args.missing is not None):
+        parser.exit(2, "record: keep refused: --reason needs-context requires --missing %s, and --missing needs "
+                       "that reason\n" % "|".join(MISSING))
+    try:
+        from auto_gate import BRANCH
+    except ImportError:
+        BRANCH = None
+    if args.branch is not None and BRANCH is not None and not BRANCH.fullmatch(args.branch):
+        parser.exit(2, "record: keep refused: --branch must be a branch name\n")
     # One canonical reading decides both the keep cap and whether a keep decision is published,
     # so a project-level mode override cannot skip the cap and still record the decision.
     gate_on = gate_enabled()
@@ -359,7 +401,8 @@ def main():
         print("record: keep route unavailable; recorded without the route check", file=sys.stderr)
     if route is not None:
         agent, model, own = route
-        if (agent and not own and args.reason not in OVERRIDE_REASONS) or (
+        small = args.reason == "brief-costs-more" and args.tasks == 1 and args.level == 1  # decision D3
+        if (agent and not own and args.reason not in OVERRIDE_REASONS and not small) or (
                 agent and not own and args.reason == "user-choice" and args.route_by != "user"):
             parser.exit(2, "record: keep refused: the route picks %s %s; hand off, or keep with needs-context, "
                            "never-delegated or user-choice --route-by user\n" % (agent, model))
@@ -373,13 +416,19 @@ def main():
                                "so keep at most one task; dispatch the others with ledger.py start\n")
         print("keep route: %s %s" % (agent, model) if agent else "keep route: none")
     try:
-        from auto_gate import repository_key, write_decision
+        from auto_gate import bucket, write_decision
         if gate_on:
-            key = repository_key(os.getcwd())
+            key = bucket(".", args.branch)
             if key:
                 write_decision(key, "keep")
     except Exception:
         pass  # gate state must never change this command's output or exit code
+    try:
+        append_keep(args)
+    except ImportError:
+        pass  # another copy: the routing warning already said the keep was not routed
+    except (Exception, SystemExit):
+        print("record: keep line not recorded in the ledger", file=sys.stderr)
     print("keep receipt: tasks=%d reason=%s route_by=%s" % (args.tasks, args.reason, args.route_by))
 
 
