@@ -46,7 +46,9 @@ class WorkTrackingSkillsTests(unittest.TestCase):
 
     def test_settings_are_separate_neutral_approvals_and_script_writes(self):
         text = read('references/project-settings.md')
-        for phrase in ('metrics consent', 'project progress are on', 'separate question',
+        # PR 599: the ledger and task-file rows are saved under the one approval, not a separate question.
+        self.assertNotIn('separate question', text)
+        for phrase in ('metrics consent', 'project progress are on', 'The one approval (`core.md`)',
                        'neutral Yes and No', 'none preselected or marked recommended',
                        'only after its explicit yes', 'one argument', 'verbatim',
                        'script validates', '"ledger": "<name>"', '"tasks": "<relative path>"',
