@@ -6,7 +6,7 @@ in the resolved data root. Environment variables cannot redirect the ledger.
 """
 
 import argparse
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 try:
     import fcntl
 except ImportError:
@@ -2325,7 +2325,7 @@ def copy_result(source, dest, name, dry_run):
             raise ValueError("result changed during retirement")
 
 
-def preserve_results(sweep, path, main_checkout, archive_name, *, dry_run=False):
+def preserve_results(sweep, path, main_checkout, archive_name, instance, *, dry_run=False):
     """Save only Git-ignored regular files in the two result folders, without following links."""
     from git_metadata import opened
     excludes = sweep.excludes_file()
@@ -2337,19 +2337,33 @@ def preserve_results(sweep, path, main_checkout, archive_name, *, dry_run=False)
     files = result.stdout.split("\0")[:-1]
     if not files:
         return False
-    with opened(path, directory=True) as src, opened(main_checkout, directory=True) as main:
+    with ExitStack() as stack, opened(path, directory=True) as src, opened(main_checkout, directory=True) as main:
+        archive = None
         for file in files:
             *parts, name = file.split("/")
             with result_folder(src, parts) as source:
                 if not stat.S_ISREG(os.stat(name, dir_fd=source, follow_symlinks=False).st_mode):
                     continue
                 # A pre-upgrade claim cannot tell us where to archive these results.
-                if not archive_name:
-                    raise ValueError("original worktree name is unavailable")
+                if not archive_name or archive_name in {".", ".."} or "/" in archive_name or not instance:
+                    raise ValueError("original worktree name or instance is unavailable")
                 try:
-                    with result_folder(main, [".finolabs"], create=not dry_run, private=False) as storage, \
-                            result_folder(storage, ["retired", archive_name, *parts],
-                                          create=not dry_run, private=True) as dest:
+                    if archive is None:
+                        storage = stack.enter_context(result_folder(main, [".finolabs"], create=not dry_run,
+                                                                    private=False))
+                        retired = stack.enter_context(result_folder(storage, ["retired"], create=not dry_run,
+                                                                    private=True))
+                        try:
+                            os.stat(archive_name, dir_fd=retired, follow_symlinks=False)
+                        except FileNotFoundError:
+                            folder = archive_name
+                        else:
+                            # The cleanup lock serializes archive selection. A stable suffix also lets a retry
+                            # reuse its own private copies.
+                            folder = "worktree-" + instance
+                        archive = stack.enter_context(result_folder(retired, [folder], create=not dry_run,
+                                                                    private=True))
+                    with result_folder(archive, parts, create=not dry_run, private=True) as dest:
                         copy_result(source, dest, name, dry_run)
                 except FileNotFoundError:
                     if not dry_run:
@@ -2467,7 +2481,7 @@ def clean_worktrees(checkout=".", forge=True, deadline=CLEAN_DEADLINE, *, worktr
                 if reason is None:
                     name = read_claim(path)[1] if retiring_name(path) else os.path.basename(path)
                     try:
-                        preserve_results(sweep, path, main_checkout, name, dry_run=True)
+                        preserve_results(sweep, path, main_checkout, name, info["instance"], dry_run=True)
                     except (OSError, ValueError, subprocess.SubprocessError, UnicodeError):
                         reason = "could not preserve ignored results"
                 if reason is None:
@@ -2499,7 +2513,7 @@ def clean_worktrees(checkout=".", forge=True, deadline=CLEAN_DEADLINE, *, worktr
                 reason = replaced if checkout_instance(moved) != info.get("instance") else inner
                 if reason is None:
                     try:
-                        if preserve_results(sweep, moved, main_checkout, info["archive_name"]):
+                        if preserve_results(sweep, moved, main_checkout, info["archive_name"], info["instance"]):
                             reason = holds_checkout(moved)  # the copy may have taken time
                     except (OSError, ValueError, subprocess.SubprocessError, UnicodeError):
                         reason = "could not preserve ignored results"

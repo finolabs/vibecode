@@ -285,7 +285,7 @@ class WorktreeCleanTest(unittest.TestCase):
         self.assertFalse((retired / "cache").exists())
         self.assertFalse((retired / "evals/results/link").is_symlink())
 
-    def test_an_archive_collision_keeps_the_worktree_and_the_existing_file(self):
+    def test_an_archive_collision_uses_a_separate_folder(self):
         path = self.worktree("copy-collision")
         self.dispatch(path)
         retired = self.ignored_results(path)
@@ -295,10 +295,11 @@ class WorktreeCleanTest(unittest.TestCase):
             folder.chmod(0o700)
         existing.write_text("earlier")
         existing.chmod(0o600)
-        out = self.ledger_run("clean-worktrees", code=1)
-        self.assertIn("could not preserve ignored results", out.stderr)
-        self.assertTrue(path.exists())
+        self.ledger_run("clean-worktrees")
+        self.assertFalse(path.exists())
         self.assertEqual(existing.read_text(), "earlier")
+        saved, = (folder for folder in retired.parent.iterdir() if folder != retired)
+        self.assertEqual((saved / "evals/results/transcript.txt").read_text(), "evals/results/transcript.txt")
 
     def test_an_inherited_gh_repo_never_proves_a_merge(self):
         path = self.worktree("feat-l", merge=False)
