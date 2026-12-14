@@ -32,6 +32,20 @@ class RuleTableTest(AfkBase):
         for row in afk.__doc__.split('| Rule | Enforcer |')[1].split('\n\n')[0].splitlines()[2:]:
             self.assertIn(row, output)
 
+    def test_github_selectors_outside_the_checkout_are_not_covered(self):
+        self.start('## afk\n- Default branch: open\n')
+        for args in (
+                ['repo', 'delete', '--yes', 'other/x'],
+                ['repo', 'archive', '-y', 'other/x'],
+                ['api', 'graphql'],
+                ['api', '-X', 'POST', '/orgs/other/repos'],
+                ['secret', 'set', 'A', '--org', 'other'],
+                ['variable', 'set', 'A', '--org=other']):
+            with self.subTest(args=args):
+                self.check(argv=['gh', *args], tier=3, code='not-covered')
+        self.check(argv=['gh', 'repo', 'archive', '-y', 'example/demo'])
+        self.check(argv=['gh', 'secret', 'set', 'A'], tier=3, code='floor')
+
     def test_the_procedure_stays_within_its_size(self):
         size = sum(len((ROOT / 'skills/afk' / name).read_bytes()) for name in ('SKILL.md', 'references/lease-rules.md'))
         self.assertLessEqual(size, LIMIT)

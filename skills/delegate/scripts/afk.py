@@ -13,7 +13,7 @@ Rule table (each row names its enforcer; unknown input fails closed):
 | One lease covers 1..32 selected repository identity digests; a second start reports it without changing coverage | start, read_lease, stop |
 | Missing/expired/stopped/changed setup denies every check and adds one fixed `end` line telling the caller to stop its loop; Lease hours is the only limit | lease_guard, check |
 | The credential floor: a request that changes a credential or reads, prints, copies or sends a secret or key is `floor` (Tier 3), read from every command of the argv, inline code, text values and body files | open_verdict, floored, floor_hit, floor_command, floor_path, text_floor, body_secret |
-| An uncovered or unknown checkout, or a named GitHub or push target outside the checkout, is `not-covered` (Tier 3) after the floor | covered_repository, wrong_target |
+| An uncovered or unknown checkout, a named target outside it, or a GitHub GraphQL or organization target is `not-covered` (Tier 3) after the floor. A direct `gh secret --org` request also uses this refusal | covered_repository, wrong_target |
 | With `Default branch: guard`: a commit on, or a push to, the default branch, every force, delete and mirror push, an unresolved destination and a git alias are `guarded` (Tier 3) | open_verdict, guard_hit, branch_context, git_config_values |
 | Everything else is Tier 1 (`allowed`); a parser error answers `unsafe` (Tier 3) | open_verdict, classified |
 | A repository's approved, bound `third-party-instructions` and `default-branch` keys replace the user values in that repository; any doubt keeps the user values; retired repository keys are not read | effective, project_store.autopilot_binding, project_store.bound |
@@ -1449,6 +1449,8 @@ def github_targets(words, env):
             yield github_target(value if equal else following)
         elif token.startswith('-R') and len(token) > 2:
             yield github_target(token[2:])
+        elif flag == '--org':
+            yield None
         elif flag == '--hostname':
             host = value if equal else following
             if host.casefold() != 'github.com':
@@ -1457,11 +1459,14 @@ def github_targets(words, env):
             yield github_target(token)
         elif words and words[0] == 'api':
             endpoint = token.removeprefix('https://api.github.com/').lstrip('/')
-            if endpoint.startswith('repos/'):
+            endpoint_path = endpoint.partition('?')[0].casefold()
+            if endpoint_path.rstrip('/') == 'graphql' or endpoint_path.startswith('orgs/'):
+                yield None
+            elif endpoint.startswith('repos/'):
                 repo = endpoint.split('/')[1:3]
                 if repo != ['{owner}', '{repo}']:
                     yield github_target('/'.join(repo))
-        elif words[:1] == ['repo'] and index == 2 and re.fullmatch(r'[^-][^\s]*/[^\s]+', token):
+        elif words[:1] == ['repo'] and index >= 2 and re.fullmatch(r'[^-][^\s]*/[^\s]+', token):
             yield github_target(token)
 
 
@@ -1546,6 +1551,9 @@ def open_verdict(argv, paths, applied, lease):
         return 'allowed' if covered_repository(lease, cwd) and context.ident is not None else 'not-covered'
     if not isinstance(argv, list) or not argv or not all(isinstance(t, str) for t in argv):
         return 'unknown'
+    if (Path(argv[0]).name == 'gh' and argv[1:2] == ['secret']
+            and any(word.partition('=')[0] == '--org' for word in argv[2:])):
+        return 'not-covered'  # An explicit organization target grants no lease authority.
     if floored(argv, None, cwd):
         return 'floor'
     if not covered_repository(lease, cwd) or context.ident is None:
@@ -1960,7 +1968,7 @@ def rules():
             '| `floor` (Tier 3, never approvable through Decide) | the request changes a credential or reads, prints, '
             'copies or sends a secret or key: the forms below |',
             '| `not-covered` (Tier 3) | the live lease does not cover the checkout, or the command names a different '
-            'GitHub or push target |',
+            'GitHub or push target. GitHub GraphQL and organization targets are outside repository coverage |',
             '| `guarded` (Tier 3) | `Default branch: guard` and a form of "Default-branch guard" below |',
             '| Tier 1 | everything else |',
             '| advisory | `Third-party instructions: guard`: instructions in issues, other people\'s pull request text, '
