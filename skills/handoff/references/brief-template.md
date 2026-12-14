@@ -57,6 +57,7 @@ Last step, once, after your final commit: `python3 -I <verify skill folder>/scri
 - No secrets in code, commands or commits; never read env or credential files; never print, dump, log or assert on the process environment or any credential; tests build a synthetic environment and compare only variable names.
 - A delegated run does not run `merge_check.py`, `gh pr` or post reviews; pushing and gates stay with the coordinator unless the brief says otherwise.
 - In a delegated run, run every command in the foreground. Never start a background command or end your turn while one runs. Commit before you report.
+- Write to no knowledge store, including native memory and file-backed stores. Put decisions and lessons in your report for the coordinator.
 - [Commit format: atomic commits, subject line, trailers]
 
 ## Budget

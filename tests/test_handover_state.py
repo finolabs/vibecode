@@ -120,6 +120,7 @@ class HandoverRepositoriesTest(HandoverFixture):
 
         desktop = "local_" + self.SECOND
         env = {"CLAUDE_CODE_SESSION_ID": self.FIRST, "CLAUDE_CODE_HOST_SESSION_ID": desktop}
+        kept = "Kept the recorded coordinator. This session could not be verified as coordinator.\n"
         with mock.patch.dict(os.environ, env, clear=True):
             self.assertEqual(self.register("write", repo), (0, "", ""))
             self.assertEqual(snapshot()[key]["coordinator"]["session"], desktop)
@@ -127,7 +128,7 @@ class HandoverRepositoriesTest(HandoverFixture):
             self.assertEqual(self.register("write", repo), (0, "", ""))
         recorded = snapshot()[key]["coordinator"]
         with mock.patch.dict(os.environ, {}, clear=True):
-            self.assertEqual(self.register("write", repo), (0, "", ""))
+            self.assertEqual(self.register("write", repo), (0, "", kept))
             self.assertEqual(self.cli("holder", "--repo", repo, "--session", self.FIRST)[1], "mine\n")
             self.assertIn("Private next action", self.cli("read", "--session", self.FIRST)[1])
             coord = snapshot()[key]["coordinator"]
@@ -138,9 +139,11 @@ class HandoverRepositoriesTest(HandoverFixture):
             self.assertEqual(row["coordinator"], {"host": "claude-code", "install": "claude"})
             self.assertEqual(row["holder"]["session"], hs.session_digest(self.FIRST))
             self.assertIn("coordinator claude-code (claude)", self.cli("survey")[1])
-            self.assertIn("host=claude", self.register("take", repo, self.SECOND)[1])
-            self.assertEqual(snapshot()[key]["coordinator"]["session"], self.SECOND)
-            self.assertEqual(self.cli("holder", "--repo", repo, "--session", self.SECOND)[1], "mine\n")
+            child = "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
+            code, out, err = self.register("take", repo, child)
+            self.assertEqual((code, err), (0, kept))
+            self.assertIn("host=claude", out)
+            self.assertEqual(snapshot()[key]["coordinator"], recorded)
 
     def test_desktop_session_variables_must_match_and_be_valid(self):
         from repo_registry import snapshot
@@ -176,6 +179,7 @@ class HandoverRepositoriesTest(HandoverFixture):
         self.assertNotIn(str(alt), (self.root / "repositories.json").read_text())
 
     def test_register_write_take_and_displaced_save_share_main_checkout(self):
+        from afk import main as afk
         from away_lease import covered_repository, live_lease
 
         repo = self.repository()
@@ -188,6 +192,14 @@ class HandoverRepositoriesTest(HandoverFixture):
         self.assertEqual((entry["checkout"], entry["coordinator"]["session"], entry["coordinator"]["host"]),
                          (repo, self.FIRST, "claude-code"))
         self.assertEqual((self.root / "repositories.json").stat().st_mode & 0o777, 0o600)
+        code, out, err = self.register("write", worktree, self.SECOND, "codex")
+        self.assertEqual((code, out), (0, ""))
+        self.assertEqual(err.splitlines(), ["Kept the recorded coordinator. This session could not be verified as coordinator."])
+        self.assertEqual(snapshot()[key], entry)
+        with contextlib.redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(afk(["repos", "coordinator", "--repo", worktree,
+                                  "--host", "codex", "--session", self.SECOND]), 0)
+        self.assertEqual(output.getvalue(), "afk coordinator replaced\n")
         self.assertEqual(self.register("take", repo, self.SECOND, "codex"), (0, "", ""))
         self.assertIn("session's handover only", self.register("write", worktree)[1])
         self.assertEqual(set(snapshot()), {key})

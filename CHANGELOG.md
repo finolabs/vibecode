@@ -15,6 +15,9 @@ All notable changes to this plugin are documented here. The format follows [Keep
 - On Claude Code, the run-name gate denies a dispatch whose Bash description or stdout log name does not match its ledger record. `FNL_RUN_NAME_GATE=off` turns it off.
 - `run_log_names.py` lists saved headless forms without a log stem redirect and migrates them after a preview.
 - The host template writes every headless run's stdout to its literal log stem; the Codex log is `<log stem>.log`.
+- A handover save or take keeps the recorded coordinator when the session ID cannot be matched.
+- Single-repository and all-repository handovers share an advisory stop procedure. The replacement reuses the outgoing coordinator's recorded confirmation.
+- Delegated briefs keep decisions and lessons in the report. The host template shows how to disable knowledge tools for a launch.
 - Setup checks ignore polling intervals when comparing load limits.
 - Session startup shows the repository holder’s age and marks old records as stale.
 - Cleanup archives worktrees with the same folder name separately.

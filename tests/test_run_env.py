@@ -231,6 +231,8 @@ class RunEnvironmentTest(unittest.TestCase):
         text = (ROOT / 'skills/delegate/references/host-template.md').read_text()
         for family in delegate_env.FAMILIES:
             self.assertEqual(delegate_env.names_from_host(text, family), [])
+        self.assertIn("--disallowedTools 'mcp__demo-notes__*'", text)
+        self.assertIn("-c 'mcp_servers.demo-notes.enabled=false'", text)
 
 
 if __name__ == '__main__':

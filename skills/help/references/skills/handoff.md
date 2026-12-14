@@ -2,7 +2,7 @@
 
 Typed by the user, or loaded by `delegate` or on session wrap-up.
 
-**What it does.** Dispatch sends one task with a self-contained brief and a hard time budget. Resume saves progress and writes back decisions and lessons through `tidy`. Save all asks every known coordinator to save and stop at a safe point. Take over checks the evidence and records the replacement coordinator after the user hands over.
+**What it does.** Dispatch sends one task with a self-contained brief and a hard time budget. Resume saves progress and writes back decisions and lessons through `tidy`. A handover for one repository or a save all request also stops the outgoing coordinator's loop and settles the runs and sessions it started for the repository. This stop procedure is advisory (agent judgment). Take over checks the evidence and records the replacement coordinator after the user hands over.
 
 **When to use it.** Handing one task or half-finished work to an agent, restarting a timed-out or stalled run with a fresh brief, sending review findings back for a fix, wrapping up to resume later, or continuing when the current host runs out of quota.
 
