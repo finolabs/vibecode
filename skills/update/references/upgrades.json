@@ -226,7 +226,7 @@
         {
           "id": "0.2.5/shape",
           "kind": "info",
-          "text": "New shape skill: brainstorming or discussing an idea or design runs an interview through the question tool; the router sends open ideas to it first, and grilling only if you ask for it."
+          "text": "New shape skill: it interviews you about an open idea or design before building."
         },
         {
           "id": "0.2.5/zcode",
@@ -556,7 +556,7 @@
         {
           "id": "0.3.3/heavy-job-gate",
           "kind": "setup",
-          "text": "On Claude Code you may turn on the heavy-job gate: a heavy command such as docker compose up is refused unless it runs through heavy_run.py. Heavy jobs now wait at a load of 25, not 12.",
+          "text": "On Claude Code you may turn on the heavy-job gate: a heavy command such as docker compose up is refused unless it runs through heavy_run.py.",
           "setup": "/setup delegation"
         },
         {
@@ -691,13 +691,13 @@
         {
           "id": "0.3.5/command-metrics",
           "kind": "setup",
-          "text": "Existing metrics consent covers merge checks, merges and heavy jobs. FNL_METRICS=off stops recording. FNL_STATE_DIR suppresses command events. Use status purge to remove events and queue tickets.",
+          "text": "Existing metrics consent covers merge checks, merges and heavy jobs. FNL_METRICS=off stops recording; status purge removes events.",
           "setup": "/setup metrics"
         },
         {
           "id": "0.3.5/dispatch-metrics",
           "kind": "info",
-          "text": "Pass the routed effort to ledger.py start --effort. The ledger copies cached quota at start and finish when available. View it with ledger.py summary --scorecard or --quota. No metrics consent needed."
+          "text": "Pass the routed effort to ledger.py start --effort. ledger.py summary --scorecard or --quota shows it; no metrics consent needed."
         },
         {
           "id": "0.3.5/merge-metrics",
@@ -707,7 +707,7 @@
         {
           "id": "0.3.5/heavy-job-metrics",
           "kind": "setup",
-          "text": "Run heavy commands through heavy_run.py for wait, outcome and queue figures. With metrics consent the optional Claude Code gate records denials too. Rerun /setup delegation if you use the gate.",
+          "text": "Run heavy commands through heavy_run.py for wait, outcome and queue figures.",
           "setup": "/setup delegation"
         },
         {
@@ -934,6 +934,16 @@
           "id": "0.4.1/keep-missing",
           "kind": "info",
           "text": "record.py keep --reason needs-context needs --missing: live-state, user-turns, observed-only or too-large."
+        },
+        {
+          "id": "0.4.1/handover-coordinator",
+          "kind": "info",
+          "text": "After switching coordinators, run afk.py repos coordinator with the new session's verified ID if the registry still names the old one."
+        },
+        {
+          "id": "0.4.1/delegate-knowledge",
+          "kind": "info",
+          "text": "Add to kept delegate briefs: write to no knowledge store; put decisions and lessons in the report."
         }
       ]
     }

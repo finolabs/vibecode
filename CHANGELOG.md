@@ -10,6 +10,9 @@ All notable changes to this plugin are documented here. The format follows [Keep
 - The README check adds model-invoked skills and user commands when a description lists them as parts of the shipped skills.
 - Antigravity quota readings skip unused weekly windows that have no reset.
 - Reference-check tests copy tracked working-tree files so ignored local files do not affect the fixture.
+- A handover save or take keeps the recorded coordinator when the session ID cannot be matched.
+- Single-repository and all-repository handovers share an advisory stop procedure. The replacement reuses the outgoing coordinator's recorded confirmation.
+- Delegated briefs keep decisions and lessons in the report. The host template shows how to disable knowledge tools for a launch.
 - Setup checks ignore polling intervals when comparing load limits.
 - Session startup shows the repository holder’s age and marks old records as stale.
 - Cleanup archives worktrees with the same folder name separately.

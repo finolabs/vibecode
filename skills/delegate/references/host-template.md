@@ -28,6 +28,13 @@ Brief preamble that lets a delegated agent skip its own workflow entry read: "<p
 
 Each headless command below passes the id printed by `ledger.py start` with the wrapper’s `--dispatch-id` option. Use the recorded absolute executable path. A saved shell-function or third-party launcher that lacks an executable record can still use its inherited dispatch id in 0.4.0. `delegate_env.py` requires an unused start for the routed agent and install, and checks the model when the command takes one. Usage metrics also use the id to identify delegated sessions. It is a short label and carries no task data.
 
+### Deny knowledge tools at launch
+
+Optional recipe (advisory, agent judgment). Confirm the knowledge server name on the routed install using its supported tool inventory. Use that name in place of `demo-notes`. Add the flag to the host command after the wrapper delimiter. Keep the brief's write constraint for file-backed stores and hosts without a per-run deny flag.
+
+- Claude Code: add `--disallowedTools 'mcp__demo-notes__*'` before `-p` in the headless command. [CLI reference](https://code.claude.com/docs/en/cli-reference)
+- Codex: add `-c 'mcp_servers.demo-notes.enabled=false'` after `exec` and before the brief. For a bundled server, use the install's plugin and server IDs, for example `-c 'plugins."demo-helper@demo-market".mcp_servers.demo-notes.enabled=false'`. [Configuration reference](https://learn.chatgpt.com/docs/config-file/config-reference)
+
 ## Claude Code
 
 - First lint the brief with `brief_check.py` from `handoff`; set `umask 077` and create the private log folder as the common procedure in `agents.md` requires; the wrapper checks its mode. Headless command: python3 -I <delegate skill folder>/scripts/delegate_env.py --family claude --dispatch-id <id> --hard-cap-minutes <minutes> -- <claude path> -p "$(cat "$B")" --model <full model id> --effort <effort> --output-format json --max-turns <n> --max-budget-usd <cap> --allowedTools "<tools the brief needs>" < /dev/null; add `--no-session-persistence` for a one-shot run (review, advice, a small task with no rework round expected).
