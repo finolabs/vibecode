@@ -735,9 +735,10 @@ class DataRootCopiesTest(unittest.TestCase):
                             or isinstance(node, ast.Import) and any(a.name == "tempfile" for a in node.names)):
                         allowed.update(range(node.lineno, node.end_lineno + 1))
             if path.name == "ab_eval.py":
-                # The disposable acceptance sandbox holds one run's workspace copy, never plugin data (ab-eval.md).
+                # The disposable acceptance sandbox holds one run's workspace copy and the scaffold folder one fresh
+                # baseline, never plugin data (ab-eval.md).
                 for node in ast.parse(source).body:
-                    if (isinstance(node, ast.FunctionDef) and node.name == "run_acceptance"
+                    if (isinstance(node, ast.FunctionDef) and node.name in ("run_acceptance", "scaffold_base")
                             or isinstance(node, ast.Import) and any(a.name == "tempfile" for a in node.names)):
                         allowed.update(range(node.lineno, node.end_lineno + 1))
             scratch = set()

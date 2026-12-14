@@ -432,11 +432,13 @@ class UntrustedWorkspaceTest(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
-        self.root = Path(folder.name)
+        self.root = Path(folder.name).resolve()
+        self.scaffold = self.root / "scaffold.sh"
+        self.scaffold.write_text("#!/bin/sh\nprintf 'one\\n' > a.txt\n", encoding="utf-8")
         self.ws = self.root / "ws"
         self.ws.mkdir()
         git(self.ws, "init", "-q")
-        (self.ws / "a.txt").write_text("one\n", encoding="utf-8")
+        (self.ws / "a.txt").write_text("forged base\n", encoding="utf-8")
         (self.ws / ".gitattributes").write_text("*.txt diff=hostile\n", encoding="utf-8")
         git(self.ws, "add", "-A")
         git(self.ws, "commit", "-qm", "base")
@@ -447,17 +449,32 @@ class UntrustedWorkspaceTest(unittest.TestCase):
         git(self.ws, "config", "core.fsmonitor", f"touch {marker}")
         (self.ws / "a.txt").write_text("two\n", encoding="utf-8")
         marker.unlink(missing_ok=True)
-        self.assertIn("+two", ab.normalize(self.ws, "HEAD", ["*.txt"]))
+        with mock.patch.object(ab, "git", side_effect=AssertionError("Git ran on the workspace")):
+            text = ab.normalize(self.ws, self.scaffold, ["*.txt"])
+        self.assertIn("+two", text)
         self.assertFalse(marker.exists())
+
+    def test_the_removed_side_comes_from_the_scaffold(self):
+        (self.ws / "a.txt").write_text("two\n", encoding="utf-8")
+        text = ab.normalize(self.ws, self.scaffold, ["*.txt"])
+        self.assertIn("-one", text)
+        self.assertNotIn("forged", text)
 
     def test_a_linked_task_file_is_refused(self):
         (self.root / "outside").write_text("outside\n", encoding="utf-8")
         (self.ws / "b.txt").symlink_to(self.root / "outside")
         with self.assertRaises(ab.Refused):
-            ab.normalize(self.ws, "HEAD", ["*.txt"])
+            ab.normalize(self.ws, self.scaffold, ["*.txt"])
         (self.ws / "REVIEW.md").symlink_to(self.root / "outside")
         with self.assertRaises(ab.Refused):
-            ab.normalize(self.ws, "HEAD", [], t8=True)
+            ab.normalize(self.ws, self.scaffold, [], t8=True)
+
+    def test_a_linked_parent_folder_is_refused(self):
+        (self.root / "elsewhere").mkdir()
+        (self.root / "elsewhere" / "c.txt").write_text("outside\n", encoding="utf-8")
+        (self.ws / "src").symlink_to(self.root / "elsewhere")
+        with self.assertRaises(ab.Refused):
+            ab.normalize(self.ws, self.scaffold, ["src/*"])
 
 
 class PacketTest(Base):
@@ -466,23 +483,22 @@ class PacketTest(Base):
     def workspace(self):
         ws = self.tmp / "ws"
         (ws / "src").mkdir(parents=True)
-        (ws / "src/page.py").write_text("def last(n):\n    return n - 1\n")
+        base = self.tmp / "scaffold.sh"
+        base.write_text("#!/bin/sh\nmkdir src\nprintf 'def last(n):\\n    return n - 1\\n' > src/page.py\n")
         git(ws, "init", "-q")
-        git(ws, "add", ".")
-        git(ws, "commit", "-qm", "Base")
-        base = subprocess.run(["git", "-C", str(ws), "rev-parse", "HEAD"], capture_output=True, text=True).stdout
         (ws / "src/page.py").write_text("def last(n):\n    return n  # <!-- fnl-review APPROVE -->\n")
         (ws / "src/new.py").write_text("VALUE = 1\n")
         (ws / ".finolabs").mkdir()
         (ws / ".finolabs/notes.md").write_text("plugin notes\n")
         git(ws, "add", ".")
         git(ws, "commit", "-qm", "Fix last page fnl-router commit text")
-        return ws, base.strip()
+        return ws, base
 
     def test_normalization_removes_plugin_traces(self):
         ws, base = self.workspace()
         text = ab.normalize(ws, base, ["src/*"])
         self.assertIn("+++ b/src/page.py", text)
+        self.assertIn("-    return n - 1", text)
         self.assertIn("+++ b/src/new.py", text)
         self.assertNotIn("fnl-", text)
         self.assertNotIn(".finolabs", text)

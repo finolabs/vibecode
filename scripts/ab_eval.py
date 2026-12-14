@@ -98,7 +98,7 @@ def run_command(argv, extra=None, cwd=None, stdout=None):
 
 
 def git(folder, *args):
-    """Git's output as bytes. An evaluated workspace is untrusted, so its own config starts no program here."""
+    """Git's output as bytes, for the owner's own checkout only; no Git command reads an evaluated workspace."""
     env = {"PATH": os.environ.get("PATH", os.defpath), "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1",
            "GIT_NO_LAZY_FETCH": "1", "GIT_ALLOW_PROTOCOL": ""}
     done = subprocess.run(["git", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-C", str(folder),
@@ -762,33 +762,79 @@ def matches(path, globs):
     return any(fnmatch.fnmatchcase(path, g) for g in globs)
 
 
-def git_lines(workspace, *args):
-    return git(workspace, *args).decode("utf-8", "replace")
+def tree_files(root, keep):
+    """({path: text} of the kept regular files below root, {paths of links}). Root must be a folder owned by this
+    account; no folder or file is opened through a link, and `.git` folders are never read."""
+    try:
+        info = os.lstat(root)
+    except OSError:
+        raise Refused("the workspace does not exist") from None
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid():
+        raise Refused("the workspace is not a folder owned by this account")
+    texts, links = {}, set()
+    for folder, dirs, names, fd in os.fwalk(root, follow_symlinks=False):
+        rel = os.path.relpath(folder, root)
+        dirs[:] = [d for d in dirs if d != ".git"]
+        for name in dirs + names:
+            path = name if rel == "." else f"{rel}/{name}"
+            if name == ".git":
+                continue
+            if stat.S_ISLNK(os.stat(name, dir_fd=fd, follow_symlinks=False).st_mode):
+                links.add(path)
+            elif name in names and keep(path):
+                try:
+                    handle = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=fd)
+                except OSError:
+                    raise Refused(f"cannot open {path} without following a link") from None
+                with os.fdopen(handle, "rb") as stream:
+                    if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+                        continue
+                    try:
+                        texts[path] = stream.read().decode("utf-8")
+                    except UnicodeError:
+                        raise Refused(f"{path} is not UTF-8 text") from None
+    return texts, links
 
 
-def normalize(workspace, base, globs, t8=False):
-    """The blind packet: only the task's files against the scaffold base, plugin traces and markers removed."""
+def scaffold_base(scaffold, keep):
+    """The removed side of a packet: the kept files of a fresh run of the case's own scaffold.sh in a private
+    temporary folder, so no workspace Git data is read."""
+    folder = os.path.realpath(tempfile.mkdtemp(prefix="ab-base-"))
+    try:
+        env = {"PATH": "/usr/bin:/bin", "HOME": folder, "TMPDIR": folder, "LANG": "C.UTF-8",
+               "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1"}
+        done = subprocess.run(["/bin/sh", str(scaffold)], cwd=folder, env=env, stdin=subprocess.DEVNULL,
+                              capture_output=True, check=False, timeout=300)
+        if done.returncode:
+            raise Refused("the case's scaffold.sh failed")
+        return tree_files(folder, keep)[0]
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+
+
+def normalize(workspace, scaffold, globs, t8=False):
+    """The blind packet: only the task's files against a fresh scaffold, plugin traces and markers removed."""
     import difflib
-    workspace = Path(workspace)
     if t8:
-        review = workspace / "REVIEW.md"
-        if review.is_symlink():
+        texts, links = tree_files(workspace, lambda path: path == "REVIEW.md")
+        if "REVIEW.md" in links:
             raise Refused("REVIEW.md is a link")
-        if not review.is_file():
+        if "REVIEW.md" not in texts:
             raise Refused("the run left no REVIEW.md")
-        return MARKER.sub("", review.read_text(encoding="utf-8"))
-    tracked = set(git_lines(workspace, "ls-tree", "-r", "--name-only", base).splitlines())
-    present = {str(p.relative_to(workspace)) for p in workspace.rglob("*")
-               if p.is_file() and ".git" not in p.relative_to(workspace).parts}
+        return MARKER.sub("", texts["REVIEW.md"])
+
+    def keep(path):
+        return not path.startswith(PLUGIN_FILES) and matches(path, globs)
+
+    present, links = tree_files(workspace, keep)
+    if any(not link.startswith(PLUGIN_FILES) for link in links):  # a link could carry outside files into a packet
+        raise Refused("a file or folder in the workspace is a link")
+    base = scaffold_base(scaffold, keep)
     out = []
-    for path in sorted(tracked | present):
-        if path.startswith(PLUGIN_FILES) or not matches(path, globs):
-            continue
-        if (workspace / path).is_symlink():  # a link could carry a file from outside the workspace into a packet
-            raise Refused("a task file in the workspace is a link")
-        old = git_lines(workspace, "show", "--no-textconv", f"{base}:{path}").splitlines(keepends=True) if path in tracked else []
-        new = (workspace / path).read_text(encoding="utf-8").splitlines(keepends=True) if path in present else []
-        out += difflib.unified_diff(old, new, f"a/{path}" if old or path in tracked else "/dev/null",
+    for path in sorted(set(base) | set(present)):
+        old = base[path].splitlines(keepends=True) if path in base else []
+        new = present[path].splitlines(keepends=True) if path in present else []
+        out += difflib.unified_diff(old, new, f"a/{path}" if path in base else "/dev/null",
                                     f"b/{path}" if path in present else "/dev/null")
     text = "".join(line if line.endswith("\n") else line + "\n" for line in out)
     return MARKER.sub("", text)
@@ -833,7 +879,7 @@ def cmd_packets(args):
     case = find_case(args.eval_dir, args.case)
     globs = lines_of(case / "sources")
     t8 = case.name.startswith("t8-")
-    text = normalize(args.workspace, args.base, globs, t8=t8)
+    text = normalize(args.workspace, case / "scaffold.sh", globs, t8=t8)
     problems = packet_problems(text, identity(results), None if t8 else globs)
     pending = results / "packets" / "pending"
     if problems:
@@ -1346,7 +1392,7 @@ def parser():
     iso.add_argument("--session", default="")
     add("accept", cmd_accept, "--results", "--eval-dir", "--case", "--workspace", "--run-id")
     add("stop-code", cmd_stop_code, "--result", "--acceptance", "--transcript", "--phrases")
-    add("packets", cmd_packets, "--results", "--eval-dir", "--case", "--workspace", "--base", "--run-id")
+    add("packets", cmd_packets, "--results", "--eval-dir", "--case", "--workspace", "--run-id")
     blind_cmd = add("blind", cmd_blind, "--results")
     blind_cmd.add_argument("--canary")
     review = add("review", cmd_review, "--results", "--eval-dir", "--plugin-root", "--packet", "--dispatch-id",
