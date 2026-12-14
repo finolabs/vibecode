@@ -614,6 +614,16 @@ class SimpleSetupContractTests(unittest.TestCase):
         self.assertIn("whole entry for that family, not only its approval", undo)
         self.assertIn("the next handoff omits it", undo)
 
+    def test_fresh_install_records_its_version_before_the_first_write(self):
+        # Round 3, code B1: `onboard first` returns once host.md exists, so it runs before storage or any grant.
+        core = (REFS / "core.md").read_text()
+        approval = section(core, "## 3. One approval", "## 4. Grants")
+        self.assertIn("the first write after this answer, before storage or any grant, is `update_check.py onboard first`", approval)
+        self.assertNotIn("onboard", section(core, "## 5. Report", "## Conversion"))
+        # Round 3, code B2: with a separate mode file, the mode and Routing are two previews under the one approval.
+        self.assertIn("preview the mode (that file) and Routing (canonical) as two commands; one approval binds both",
+                      (REFS / "mode.md").read_text())
+
 
 class DocumentedCommandTests(unittest.TestCase):
     """The command forms core.md and its files document parse and work in a temporary data root and repository."""
@@ -699,6 +709,25 @@ class DocumentedCommandTests(unittest.TestCase):
         documented = (REFS / "project-settings.md").read_text() + (REFS / "features/delegation.md").read_text()
         self.assertNotIn("ledger approval in", documented)
         self.assertNotIn("Preview each entry", documented)
+
+    def test_separate_mode_file_takes_the_mode_and_routing_as_two_commands(self):
+        other = self.home / "other-host.md"
+        other.write_text("# Host\n\n## Delegation mode\n\nsuggest\n")
+
+        def mode(*args):
+            spec = importlib.util.spec_from_file_location("documented_mode", SKILL / "scripts/mode.py")
+            module = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(module)
+            out = io.StringIO()
+            with mock.patch.dict(os.environ, {"ORCHESTRATION_HOST_CONFIG": str(other)}), \
+                    mock.patch("sys.argv", ["mode.py", *args]), contextlib.redirect_stdout(out):
+                self.assertEqual(module.main(), 0)
+            return out.getvalue()
+
+        self.assertIn("set Delegation mode separately; nothing written",
+                      mode("set", "--delegation-mode", "manual", "--routing", "off"))
+        self.assertIn("Preview only", mode("set", "--delegation-mode", "manual"))
+        self.assertNotIn("separately", mode("set", "--routing", "off"))
 
     def test_recommend_shows_the_detected_assignment_on_a_fresh_machine(self):
         code, out, err = self.run_script("matrix_setup.py", "recommend", "--detected", "claude:claude,codex")

@@ -55,6 +55,7 @@ Yes: Each shown row is saved by its own writer at the listed place, with backups
 No: Write nothing; the grants below are still asked.
 Undo: Each writer's backup or removal preview.
 Choices: "Yes, save these settings" / "No, keep current settings".
+User scope, fresh data root: the first write after this answer, before storage or any grant, is `update_check.py onboard first` (in `update`).
 One yes covers only the exact values shown; each writer still applies with its own token or digest. Save in table order. A row that depends on an earlier save (all after storage; matrix after scan; checks after hiding files; receipt and merge-tree after checks) previews again then and applies only an equal value; `project_progress.py settings` has no preview. One that differs, changes, expires or is refused needs a new yes for that row; others stand.
 
 ## 4. Grants
@@ -93,7 +94,7 @@ After yes: `data_location.py apply --to <path> --yes --digest <full digest>` che
 
 ## 5. Report
 
-Written, refused, skipped, open, next step. On a fresh root run `update_check.py onboard first` (in `update`). Print missing companions' install lines, offer `/setup doctor`, and in user scope say: "To adopt the review gate in a repository, run `/setup project` there." Ask what to build.
+Written, refused, skipped, open, next step. Print missing companions' install lines, offer `/setup doctor`, and in user scope say: "To adopt the review gate in a repository, run `/setup project` there." Ask what to build.
 
 ## Conversion and recovery
 
