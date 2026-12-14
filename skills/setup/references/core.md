@@ -6,7 +6,7 @@
 
 Read only; an unread fact shows "not detected", never a guess.
 User: the data root and `host.md` (`data_root.py`), `settings_setup.py check`, the scan preview (`scan.md`: runs each present program's `--version`, creates nothing), `mode.py show`, `matrix_setup.py show` and `recommend` (`--detected` while no scan is saved; `matrix.md`), the host's compaction setting, `command -v srt`, `setup_features.py show` (recorded answers and declines).
-Project: git root, default branch, `origin`, `.github/workflows` (names only), `.git/info/exclude`, instruction files and their Agent skills block, `work-tracking.md`, `checks_setup.py show`, `project_progress.py settings --show release`, `parallel_slots.py check-config`; `checks_setup.py detect` only when the checks row is in play, never for `/setup release` (its argv is the checks row); with a saved inventory, `matrix_setup.py show` and `setup_features.py show`, else rows that need helpers say "run /setup first". Never the scan: no helper program starts and no data folder is created before an answer.
+Project: git root, default branch, `origin`, `.github/workflows` (names only), `.git/info/exclude`, instruction files and their Agent skills block, `work-tracking.md`, `checks_setup.py show`, `project_progress.py settings --show release`, `parallel_slots.py check-config`, `auto_merge.py state --repo <owner/name>`; `checks_setup.py detect` only when the checks row is in play, never for `/setup release` (its argv is the checks row); with a saved inventory, `matrix_setup.py show` and `setup_features.py show`, else rows that need helpers say "run /setup first". Never the scan: no helper program starts and no data folder is created before an answer.
 
 ## 2. Table
 
@@ -29,14 +29,14 @@ Columns: Setting, Recommended, Why or source, Saved in. A recorded value is show
 
 | Project row | Recommended from | Writer |
 | --- | --- | --- |
-| Hide `.finolabs/` and `.orchestration/` from Git | yes when absent from `.git/info/exclude` | that file; `.gitignore` only on request |
+| Hide `.finolabs/` and `.orchestration/` from Git | yes when absent from `.git/info/exclude`; saving any project row needs it; declined, those rows stay unsaved | that file; `.gitignore` only on request |
 | Agent skills block | add or refresh in `AGENTS.md` or `CLAUDE.md` (skip importers); diff and digest shown | `instructions_write.py` (below) |
 | Workflow | detected; ask "How does this repository keep its building plan and task progress?" only when two fit | the block's line |
 | Checks; local receipt; merge-tree budget | `checks_setup.py detect`; on without hosted CI; off unless the user names a budget check | `features/verify.md` |
 | Parallel runs; family caps | 3; none | `project_progress.py settings` (`features/delegation.md`) |
 | Ledger link; task file | newest tasks file; pending without metrics consent | `features/project.md` |
 | Deferred tests; release branch | on; off unless one is found | `features/release.md`, `release-flow.md` |
-| Auto-merge | read-only, shown only when on | none |
+| Auto-merge | `auto_merge.py state`, shown only when on | none |
 
 Agent skills block, with only the confirmed workflow line, neither when none:
 
@@ -51,7 +51,7 @@ Preview with `instructions_write.py preview --target <file> --content-file <draf
 ## 3. One approval
 
 Show each changed row's exact value, with its dry run where one can run. Then ask once: "Save the settings shown?"
-Yes: Each shown row is saved by its own writer at the listed place, with backups; saving sends nothing and grants nothing.
+Yes: Each row's own writer saves it at the listed place, with backups; nothing is sent or granted.
 No: Save and record nothing; the grants below are still asked.
 Undo: Each writer's backup or removal preview.
 Choices: "Yes, save these settings" / "No, keep current settings".
@@ -60,7 +60,7 @@ One yes covers only the exact values shown; each writer still applies with its o
 
 ## 4. Grants
 
-One neutral question each, in this order, only when it can work here and no answer is recorded (a recorded decline counts). Each keeps its question, preview and wording in its home and is never a row choice. An old word or a sentence that names a grant opens it even when answered.
+One neutral question each, in this order, only when it can work here and no answer is recorded (a recorded decline counts). Each keeps its question, preview and wording in its home. An old word or a sentence that names a grant opens it even when answered.
 
 | # | Grant | Asked when | Home |
 | --- | --- | --- | --- |
@@ -90,12 +90,12 @@ Yes: Copy locally, switch the pointer; source kept; nothing sent.
 No: Keep the files and location; ask later.
 Undo: Switch back to the retained source.
 Choices: "Yes, copy and switch" / "No, keep it here".
-After yes: `data_location.py apply --to <path> --yes --digest <full digest>`. An invalid pointer blocks consent writes.
+After yes: `data_location.py apply --to <path> --yes --digest <full digest>`.
 
 ## 5. Report
 
-Written, refused, skipped, open, next. Print missing companions' install lines, offer `/setup doctor`, and in user scope say: "To adopt the review gate in a repository, run `/setup project` there." Ask what to build.
+Written, refused, skipped, open, next. Print missing companions' install lines, offer `/setup doctor`, and in user scope say: "To adopt the review gate in a repository, run `/setup project` there."
 
 ## Conversion and recovery
 
-On an unconverted install with records, writes use each feature's legacy preview. `/setup doctor` offers conversion (`convert`) and recovery (`rollback`); on acceptance, before preview or apply, read [Convert](machine-settings.md#convert) or its section for converted writes or rollback.
+On an unconverted install with records, writes use each feature's legacy preview. `/setup doctor` offers conversion (`convert`) and recovery (`rollback`); on acceptance, before preview or apply, read the matching section of [Convert](machine-settings.md#convert).
