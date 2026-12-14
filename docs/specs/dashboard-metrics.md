@@ -1,6 +1,6 @@
 # Dashboard metrics: effort scorecard, quota per dispatch, merge gate, heavy-job queue
 
-Status: accepted; owner decision 01/12/2026: all four metrics ship in 0.3.5; P0 to P4 are implemented; owner decisions 5 to 7 and the narrower choices taken after the round-1 to round-3 reviews are in "Settled decisions".
+Status: accepted; owner decision 01/12/2026: all four metrics ship in 0.3.5; P0 to P4 are implemented; owner decisions 5 to 7 and the narrower choices taken after the round-1 to round-3 reviews are in "Settled decisions". The dashboard page was removed in 0.4.0. Usage recording continues. See [status-report.md](status-report.md).
 
 Depth: DEEP, trigger `privacy` (new fields in the ledger and new usage events, and a new read of the quota cache at dispatch time).
 

@@ -1,7 +1,7 @@
-# Setup menu (after core)
+# Setup menu
 
-The beginner skips companion questions/extras and the instructions offer. Quick opens `companions` directly unless declined. The beginner and Quick open the `## Native threshold` section of `compaction` directly, with its own question, unless `compaction` is recorded declined; the rest of that feature stays an extra (advisory, agent judgment). Advanced skips recorded declines on a bare run; otherwise interviews, then offers extras. `/setup <feature>` works in either.
-Show feature/cost lines in Advanced. Load selected features only. For each extra, ask "Explore <the plain-language goal of this feature>?"
+The beginner skips companion questions, extras and the instructions offer. Quick opens `companions` directly unless declined. The beginner and Quick open the `## Native threshold` section of `compaction` directly, with its own question, unless `compaction` is recorded declined; the rest is an extra (advisory, agent judgment). Advanced skips recorded declines on a bare run, interviews, offers extras. `/setup <feature>` works in any mode.
+Advanced shows feature/cost lines. Load only selected features. For each extra, ask "Explore <the plain-language goal of this feature>?"
 Yes: Open only that interview; no feature setting changes or data is sent by this answer. Each later grant keeps its own approval.
 No: Save only <feature>: declined in Setup features in local host.md; leave feature settings unchanged. Ask later with /setup <feature>.
 Undo: Run /setup <feature> to revisit it.
@@ -19,10 +19,12 @@ Choices: "Yes, draft instructions" / "No, leave instructions unchanged".
 | `roles` | user | reviewers, advisor, posting |
 | `quota` | user | AI usage checks |
 | `afk` | user | away-session permissions and limits |
-| `metrics` | user | private counts, progress, running programs |
+| `metrics` | user | usage records, retention, progress switch |
 | `compaction` | user | conversation limits (Claude Code: all repositories or one) |
 | `companions` | user | optional helpers; prints commands only |
-| `project` | project | task counts, display name |
+| `project` | project | ledger mapping, task file |
 | `verify` | project | the repository's check list; runs nothing |
+| `release` | project | test points, hosted CI |
+| `auto-merge` | user or project | merge without asking |
 
 Install nothing (advisory, agent judgment).

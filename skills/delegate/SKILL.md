@@ -15,9 +15,7 @@ Offer neutral Yes and No choices with none preselected or marked recommended; a 
 
 ## The loop
 
-Read [references/loop.md](references/loop.md): grade, route, brief, dispatch, watch, accept, record; name runs as `tidy` "Titles" says.
-Accept starts with `log_scan.py scan <log>` and `log_scan.py show <log>`; finish uses `ledger.py finish --log-path <log>`.
-Report a leak by name, never chase it; the reference owns redaction and the environment-only residual-risk report.
+Read [references/loop.md](references/loop.md): grade, route, brief, dispatch, watch, accept, record; name runs as `tidy` "Titles" says. Accept starts with `log_scan.py scan <log>` and `log_scan.py show <log>`; finish uses `ledger.py finish --log-path <log>`. Report a leak by name, never chase it; the reference owns redaction and the environment-only residual-risk report.
 
 ## Grade
 Read [references/grade.md](references/grade.md) for this step.
@@ -63,10 +61,10 @@ Read [references/where-files-go.md](references/where-files-go.md) for this step.
 
 ## Ledger
 
-Record every dispatch with `scripts/ledger.py` in this skill's base directory, at the moment it happens: a `start` line at dispatch, a `finish` line when the run is accepted, rejected or stopped. Commands, the agent values and what `summary` reports are in [references/ledger.md](references/ledger.md). The ledger holds short task labels only: no task data, secrets or personal data.
+Record every dispatch with `scripts/ledger.py` in this skill's base directory, at the moment it happens: a `start` line at dispatch, a `finish` line when the run is accepted, rejected or stopped. Commands, the agent values and what `summary` reports are in [references/ledger.md](references/ledger.md). The ledger holds short task labels only: no task data, secrets or personal data. For cleanup after acceptance and merge, follow `tidy` "Cleanup". For milestone and quota saves, see `tidy`’s `references/save-handover.md`.
 
 ## Related skills
 
 - `handoff`: write the brief and dispatch one task.
 - `advisor`: one second opinion or two contrasting families for root cause or planning when stuck, all read-only.
-- `status`: the usage dashboard (router coverage, skill use, load cost, delegation, review gate) and the runs still open.
+- `status`: repository progress in chat, with per-feature task counts, what unfinished work waits on, open pull requests and open delegated runs.

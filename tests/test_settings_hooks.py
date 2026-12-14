@@ -279,7 +279,8 @@ class E2bHookBounds(unittest.TestCase):
         start = time.time() - 60
         digest = hashlib.sha256(json.dumps(AFK_LEASE_VALUES, sort_keys=True, separators=(",", ":")).encode())
         self.write(root / "state/autopilot/lease.json",
-                   json.dumps({"id": "1" * 32, "start": start, "expiry": start + 3600, "settings_hash": digest.hexdigest()}))
+                   json.dumps({"id": "1" * 32, "start": start, "expiry": start + 3600, "settings_hash": digest.hexdigest(),
+                               "repositories": [hashlib.sha256(str(root.parents[1] / "repo").encode()).hexdigest()]}))
         file = root / "settings.json"
         valid = json.dumps({**HEADER, **ON})
         if case == "missing":
@@ -310,6 +311,11 @@ class E2bHookBounds(unittest.TestCase):
                 home = Path(tmp).resolve() / "home"
                 root = home / ".finolabs/vibecode"
                 self.fixture(root, case)
+                event = payload
+                if kind == "afk":
+                    checkout = home / "repo"
+                    (checkout / ".git").mkdir(parents=True)
+                    event = dict(payload, cwd=str(checkout))
                 good = case in ("valid", "legacy")
                 before = {p.relative_to(root): p.read_bytes() for p in root.rglob("*") if p.is_file()}
                 if case == "swap":
@@ -317,7 +323,7 @@ class E2bHookBounds(unittest.TestCase):
                 boot = f"MARK = {MARK!r}\n" + BOOT
                 result = subprocess.run([sys.executable, "-I", "-c", boot, str(ROOT), str(home),
                                          str(ROOT / "scripts" / script), case, kind, str(cap)],
-                                        input=json.dumps(payload), env={"PATH": os.defpath},
+                                        input=json.dumps(event), env={"PATH": os.defpath},
                                         capture_output=True, text=True, timeout=cap + 3)
                 self.assertEqual((result.returncode, result.stderr), (0, ""))
                 limit = root / "state/quota/limits.json"

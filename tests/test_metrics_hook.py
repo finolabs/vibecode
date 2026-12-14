@@ -8,10 +8,8 @@ import os
 import subprocess
 import sys
 import tempfile
-import time
 from tests.hook_fixture import target
 import unittest
-from contextlib import ExitStack
 from pathlib import Path
 from tests.data_root_fixture import account
 from unittest import mock
@@ -47,15 +45,9 @@ class HookTest(unittest.TestCase):
         fm.write_consent(days)
 
     def run_hook(self, payload, env=None, raw=None, args=(), stdout=""):
-        with ExitStack() as stack:
-            if "antigravity" in args and self.dir.is_dir():
-                import fcntl
-                # Recording tests must not leave a detached writer racing cleanup.
-                # Use the documented lock probe; DetachedFreshnessTest owns rebuilds.
-                held = stack.enter_context((self.dir / "refresh.lock").open("a"))
-                fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            result = subprocess.run([sys.executable, "-I", str(HOOK), *args], input=raw if raw is not None else json.dumps(payload),
-                                    capture_output=True, text=True, env=env or self.env)
+        result = subprocess.run([sys.executable, "-I", str(HOOK), *args],
+                                input=raw if raw is not None else json.dumps(payload),
+                                capture_output=True, text=True, env=env or self.env)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout, stdout)
         return result
@@ -229,21 +221,6 @@ class HookTest(unittest.TestCase):
         self.assertEqual(started["sid"], "31357bed-2c92-4bc3-ad3d-23c9545c7b3e")
         self.assertEqual((edited["event"], committed["event"]), ("first_edit", "commit"))
 
-    def test_antigravity_recording_holds_the_refresh_lock_until_hook_exit(self):
-        import fcntl
-        self.consent()
-
-        def run(*args, **kwargs):
-            with (self.dir / "refresh.lock").open("a") as probe:
-                with self.assertRaises(BlockingIOError):
-                    fcntl.flock(probe, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            return subprocess.CompletedProcess(args[0], 0, "{}\n", "")
-
-        with mock.patch.object(subprocess, "run", side_effect=run):
-            self.agy("post_tool_use", {"name": "run_command", "args": {"CommandLine": "ls"}})
-        with (self.dir / "refresh.lock").open("a") as probe:
-            fcntl.flock(probe, fcntl.LOCK_EX | fcntl.LOCK_NB)
-
     def test_an_antigravity_hook_still_answers_with_an_empty_object_when_off_or_given_garbage(self):
         self.run_hook(None, raw="garbage", args=("--host", "antigravity", "--event", "post_tool_use"), stdout="{}\n")
         self.assertFalse(self.dir.exists())
@@ -282,7 +259,7 @@ class HookTest(unittest.TestCase):
         groups = json.loads((ROOT / ".claude-plugin/hooks.json").read_text())["hooks"]
         events = {event for event, entries in groups.items() for group in entries for hook in group["hooks"]
                   if "${CLAUDE_PLUGIN_ROOT}/scripts/metrics_hook.py" in hook.get("args", [])}
-        self.assertEqual(events, {"SessionStart", "Stop", "PostToolUse", "UserPromptSubmit"})
+        self.assertEqual(events, {"SessionStart", "PostToolUse", "UserPromptSubmit"})
 
     def test_shell_only_host_commands_end_with_exit_zero(self):
         for name in (".codex-plugin/hooks.json",):
@@ -487,14 +464,6 @@ class HookTest(unittest.TestCase):
         self.assertFalse(self.dir.exists())
         self.assertEqual(list(self.repo.iterdir()), [self.repo / ".git"])
 
-    def test_project_progress_session_notice_once_without_hook_declaration_changes(self):
-        self.consent()
-        (self.home / '.finolabs/vibecode/host.md').write_text('## Project progress\n- Project progress: on\n')
-        payload = dict(hook_event_name='SessionStart', session_id='notice-session', cwd=str(self.repo), source='startup')
-        self.run_hook(payload, stdout='Project progress now reads this repository\'s task list and the ledger; nothing leaves your machine; turn off with Project progress: off in host.md under ## Project progress, or FNL_PROGRESS=off.\n')
-        self.run_hook(payload)
-        self.assertTrue((self.home / '.finolabs/vibecode/state/notices.json').exists())
-
     def test_task_receipt_copies_validate_without_writing(self):
         records = [ROOT / ("skills/" + skill + "/scripts/record.py")
                    for skill in ("coding-router", "delegate")]
@@ -599,77 +568,41 @@ class HookTest(unittest.TestCase):
         self.assertEqual((first["host"], first["source"], first["dispatch"]), ("claude", "resume", "20261103-abc"))
         self.assertIsNone(second["dispatch"])
 
-    def test_session_start_refreshes_the_dashboard_files(self):
+    def test_recording_starts_no_child_for_any_host(self):
         self.consent()
-        self.run_hook({"hook_event_name": "SessionStart", "session_id": "s1", "cwd": str(self.repo), "source": "startup"})
-        self.assertTrue((self.dir / "data.js").is_file())
-        self.assertEqual((self.dir / "dashboard.html").read_bytes(), (ROOT / "skills/status/assets/dashboard.html").read_bytes())
+        (self.dir.parent / "host.md").write_text("## Project progress\n- Project progress: on\n")
+        spec = importlib.util.spec_from_file_location("no_rebuild_hook", HOOK)
+        hook = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(hook)
+        for host in ("claude", "codex", "antigravity"):
+            sid = "test-" + host
+            for event in ("session_start", "post_tool_use"):
+                payload = {
+                    **self.tool_call(session_id=sid, tool_name="Edit", tool_input={}),
+                    "hook_event_name": "SessionStart" if event == "session_start" else "PostToolUse",
+                    "conversationId": sid, "workspacePaths": [str(self.repo)],
+                    "toolCall": {"name": "write_file"},
+                }
+                argv = [str(HOOK), "--host", host, "--event", event]
+                with self.subTest(host=host, event=event), mock.patch.object(sys, "argv", argv), \
+                        mock.patch.object(sys, "stdin", io.TextIOWrapper(io.BytesIO(json.dumps(payload).encode()))), \
+                        mock.patch("sys.stdout", new_callable=io.StringIO) as out, \
+                        mock.patch.object(subprocess, "Popen") as spawn, mock.patch.object(subprocess, "run") as run:
+                    hook.main()
+                spawn.assert_not_called()
+                run.assert_not_called()
+                expected = {"antigravity": "{}\n", "claude": REMINDER if event == "post_tool_use" else ""}
+                self.assertEqual(out.getvalue(), expected.get(host, ""))
+        events = self.events()
+        for host in ("claude", "codex", "antigravity"):
+            self.assertEqual([row["event"] for row in events if row["sid"] == "test-" + host],
+                             ["session_start", "first_edit"])
+        self.assertFalse((self.dir / "data.js").exists())
+        self.assertFalse((self.dir / "notices.json").exists())
 
     def tool_call(self, **extra):
         return {"hook_event_name": "PostToolUse", "session_id": "s1", "cwd": str(self.repo), "tool_name": "Bash",
                 "tool_input": {"command": "ls"}, **extra}
-
-    def test_a_tool_call_rebuilds_old_dashboard_data_and_leaves_fresh_data_alone(self):
-        self.consent()
-        self.run_hook(self.tool_call())
-        data = self.dir / "data.js"
-        fresh = data.stat().st_mtime_ns
-        self.run_hook(self.tool_call())
-        self.assertEqual(data.stat().st_mtime_ns, fresh, "rebuilt inside the 10 seconds")
-        os.utime(data, (0, 0))
-        self.run_hook(self.tool_call())
-        self.assertGreater(data.stat().st_mtime, 1_000_000_000, "old data is rebuilt")
-
-    def test_a_timed_out_tool_refresh_is_best_effort(self):
-        self.consent()
-        spec = importlib.util.spec_from_file_location("timeout_hook", HOOK)
-        hook = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(hook)
-        payload = json.dumps(self.tool_call()).encode()
-        with mock.patch.object(sys, "argv", [str(HOOK)]), \
-                mock.patch.object(sys, "stdin", io.TextIOWrapper(io.BytesIO(payload))), \
-                mock.patch.object(subprocess, "run", side_effect=subprocess.TimeoutExpired("refresh", 4)) as run, \
-                mock.patch("sys.stdout", new_callable=io.StringIO) as out:
-            hook.main()
-        run.assert_called_once_with(
-            [sys.executable, "-I", str(hook.REFRESH), "run", "--throttle", "10", "--cwd", str(self.repo)],
-            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=4)
-        self.assertEqual(out.getvalue(), "")
-        self.assertFalse((self.dir / "data.js").exists())
-        self.assertFalse((self.dir / "errors.count").exists())
-
-    def test_stop_and_session_start_rebuild_fresh_data(self):
-        self.consent()
-        data = self.dir / "data.js"
-        # Seed the precondition directly: PostToolUse may time out without a file.
-        # Stop and SessionStart must still replace fresh data without throttling.
-        fm.atomic_write(data, "window.FNL_DATA = {};\n")
-        for payload in ({"hook_event_name": "Stop", "session_id": "s1", "cwd": str(self.repo)},
-                        {"hook_event_name": "SessionStart", "session_id": "s1", "cwd": str(self.repo), "source": "startup"}):
-            fresh = time.time() - 1  # inside the 10 second throttle: a forced rebuild must still run
-            os.utime(data, (fresh, fresh))
-            self.run_hook(payload)
-            self.assertGreater(data.stat().st_mtime, fresh + 0.5, payload["hook_event_name"])
-
-    def test_nothing_is_rebuilt_without_consent_or_when_turned_off(self):
-        stop = {"hook_event_name": "Stop", "session_id": "s1", "cwd": str(self.repo)}
-        self.run_hook(stop)
-        self.run_hook(self.tool_call())
-        self.assertFalse((self.dir / "data.js").exists())
-        self.consent()
-        off = {**self.env, "FNL_METRICS": "off"}
-        self.run_hook(stop, env=off)
-        self.run_hook(self.tool_call(), env=off)
-        self.assertFalse((self.dir / "data.js").exists())
-
-    def test_the_stop_hook_is_async_on_both_hosts(self):
-        for name in (".claude-plugin", ".codex-plugin"):
-            config = json.loads((ROOT / name / "hooks.json").read_text())
-            for group in config["hooks"]["Stop"]:
-                # The proof nudge and the afk stop hook must run synchronously so their output reaches the host.
-                hooks = [h for h in group["hooks"]
-                         if "proof_nudge.py" not in target(h) and "afk_stop_hook.py" not in target(h)]
-                self.assertTrue(all(h["async"] for h in hooks), name)
 
     def test_session_start_prunes_files_past_retention(self):
         self.consent(30)
@@ -780,135 +713,6 @@ class HookTest(unittest.TestCase):
         codex = json.loads((ROOT / ".codex-plugin/hooks.json").read_text())["hooks"].get("UserPromptSubmit", [])
         self.assertFalse(any("metrics_hook.py" in h["command"] for g in codex for h in g["hooks"]))
 
-
-class DetachedFreshnessTest(unittest.TestCase):
-    """Acceptance 2: Antigravity starts, never waits, and fails closed."""
-
-    def setUp(self):
-        HookTest.setUp(self)
-        spec = importlib.util.spec_from_file_location("freshness_hook", HOOK)
-        self.hook = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(self.hook)
-
-    def invoke(self, event):
-        payload = {"conversationId": "freshness", "workspacePaths": [str(self.repo)],
-                   "toolCall": {"name": "run_command", "args": {"command": "ls"}}}
-        with mock.patch.object(sys, "argv", [str(HOOK), "--host", "antigravity", "--event", event]), \
-                mock.patch.object(sys, "stdin", io.TextIOWrapper(io.BytesIO(json.dumps(payload).encode()))), \
-                mock.patch("sys.stdout", new_callable=io.StringIO) as out:
-            self.hook.main()
-        self.assertEqual(out.getvalue(), "{}\n")
-
-    def test_fixed_launch_contract_for_both_antigravity_events(self):
-        fm.write_consent(90)
-        with mock.patch.dict(os.environ, {"PYTHONPATH": "hostile", "FNL_DISPATCH_ID": "ignored", "EXTRA": "ignored"}):
-            for event in ("session_start", "post_tool_use"):
-                with self.subTest(event=event), mock.patch.object(subprocess, "Popen") as start, \
-                        mock.patch.object(subprocess, "run") as synchronous:
-                    self.invoke(event)
-                    start.assert_called_once_with(
-                        [sys.executable, "-I", str(self.hook.REFRESH), "run", "--throttle", "10", "--cwd", str(self.repo)],
-                        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                        start_new_session=True, close_fds=True, cwd=str(self.hook.REFRESH.parent),
-                        env={})
-                    synchronous.assert_not_called()
-
-    def test_progress_off_switch_and_payload_working_folder_reach_detached_refresh(self):
-        fm.write_consent(90)
-        for value in ('off', 'OFF', 'on', 'hostile'):
-            with mock.patch.dict(os.environ, {'FNL_PROGRESS': value}), mock.patch.object(subprocess, 'Popen') as start:
-                self.invoke('post_tool_use')
-                argv = start.call_args.args[0]
-                self.assertIn('--cwd', argv)
-                self.assertEqual(argv[argv.index('--cwd') + 1], str(self.repo))
-                self.assertEqual(start.call_args.kwargs['env'].get('FNL_PROGRESS'), 'off' if value.lower() == 'off' else None)
-
-    def test_detached_refresh_preserves_only_the_snapshot_off_switch(self):
-        fm.write_consent(90)
-        for value in ('off', 'OFF', 'on', 'hostile'):
-            with self.subTest(value=value), mock.patch.dict(os.environ, {'FNL_AGENT_SNAPSHOT': value}), \
-                    mock.patch.object(subprocess, 'Popen') as start:
-                self.hook.start_detached_refresh()
-                env = start.call_args.kwargs['env']
-                expected = {}
-                if value.lower() == 'off':
-                    expected['FNL_AGENT_SNAPSHOT'] = 'off'
-                self.assertEqual(env, expected)
-
-    def test_no_start_without_recorded_consent_when_off_or_lock_held(self):
-        with mock.patch.object(subprocess, "Popen") as start:
-            self.invoke("post_tool_use")
-            start.assert_not_called()
-        fm.write_consent(90)
-        with mock.patch.dict(os.environ, {"FNL_METRICS": "off"}), mock.patch.object(subprocess, "Popen") as start:
-            self.invoke("post_tool_use")
-            start.assert_not_called()
-        import fcntl
-        self.dir.mkdir(parents=True, exist_ok=True)
-        with (self.dir / "refresh.lock").open("w") as held:
-            fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            with mock.patch.object(subprocess, "Popen") as start:
-                self.invoke("session_start")
-                self.invoke("post_tool_use")
-                start.assert_not_called()
-
-    def test_lock_probe_matches_child_state_when_host_overrides_state(self):
-        fm.write_consent(90)
-        import fcntl
-        other = Path(self.tmp.name) / "overridden-state"
-        with (self.dir / "refresh.lock").open("w") as held:
-            fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            with mock.patch.dict(os.environ, {"FNL_STATE_DIR": str(other)}), \
-                    mock.patch.object(subprocess, "Popen") as start:
-                self.invoke("post_tool_use")
-                start.assert_not_called()
-                self.assertFalse(other.exists())
-
-    def test_real_detached_rebuild_publishes_in_the_synthetic_account(self):
-        fm.write_consent(90)
-        children = []
-        original = subprocess.Popen
-
-        def launch(*args, **kwargs):
-            child = original(*args, **kwargs)
-            children.append(child)
-            return child
-
-        with mock.patch.object(subprocess, "Popen", side_effect=launch):
-            self.invoke("session_start")
-        self.assertEqual(len(children), 1)
-        self.assertEqual(children[0].wait(timeout=5), 0)
-        data = json.loads((self.dir / "data.js").read_text().removeprefix("window.FNL_DATA = ").removesuffix(";\n"))
-        self.assertIn("antigravity", data["freshness"]["latest_event"])
-
-    def test_hook_returns_while_slow_detached_rebuild_is_still_alive(self):
-        fm.write_consent(90)
-        slow = Path(self.tmp.name) / "slow.py"
-        slow.write_text("import time; time.sleep(2)\n")
-        original = subprocess.Popen
-        children = []
-
-        def launch(*args, **kwargs):
-            child = original(*args, **kwargs)
-            children.append(child)
-            return child
-
-        with mock.patch.object(self.hook, "REFRESH", slow), mock.patch.object(subprocess, "Popen", side_effect=launch):
-            before = time.monotonic()
-            self.invoke("post_tool_use")
-            elapsed = time.monotonic() - before
-        try:
-            self.assertEqual(len(children), 1)
-            self.assertIsNone(children[0].poll())
-            self.assertLess(elapsed, 1, "the hook waited for a two-second rebuild")
-        finally:
-            for child in children:
-                child.wait(timeout=5)
-
-    def test_spawn_failure_is_ignored_and_antigravity_still_gets_json(self):
-        fm.write_consent(90)
-        with mock.patch.object(subprocess, "Popen", side_effect=OSError("cannot start")):
-            self.invoke("post_tool_use")
 
 
 if __name__ == "__main__":

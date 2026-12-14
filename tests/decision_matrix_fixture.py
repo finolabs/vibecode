@@ -204,6 +204,9 @@ BASELINE_BLOBS = {
 # the pinned blob, so every other row keeps exact parity.
 REPINNED = {
     "run_choice": (
+        # Owner decision 12/12/2026 (decision 43): GPT-6.3 Astra replaces 6.2 in every default Astra cell.
+        ('TERRA, SOL, ASTRA, LUNA = "gpt-6.1-terra", "gpt-6.2-sol", "gpt-6.2-astra", "gpt-6-luna"\n',
+         'TERRA, SOL, ASTRA, LUNA = "gpt-6.1-terra", "gpt-6.2-sol", "gpt-6.3-astra", "gpt-6-luna"\n'),
         ('H, S, O = CLAUDE["haiku"], CLAUDE["sonnet"], CLAUDE["opus"]\n',
          'H, S, O, F = CLAUDE["haiku"], CLAUDE["sonnet"], CLAUDE["opus"], "claude-fable-5-'
          '2"\n'),

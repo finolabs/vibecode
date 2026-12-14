@@ -7,15 +7,16 @@ argument-hint: "<question>"
 
 # Advisor
 
-In a delegated run, do not run this skill; the coordinator does (enforcer: `delegate`'s `route_pick.py` and `ledger.py start` refuse in worker mode).
+The coordinator runs this skill; a delegated run leaves it to the coordinator (enforcer: `delegate`'s `route_pick.py` and `ledger.py start` refuse in worker mode).
 
-For a committee of two contrasting families, load [references/committee.md](references/committee.md) and follow that procedure instead. Load it only for a committee: stuck or looping work, or a very hard planning or design problem. The procedure below is for one second opinion.
+## Modes
 
-For a choice among given options while an away lease is live (`afk` "Decide"), load [references/choose.md](references/choose.md) and follow that choose mode instead: it returns exactly one option with its reason, or `none`, and there the advisor decides, not you.
+Pick the mode first; each reference replaces the open procedure below.
 
-For `goal`, or when the question asks whether the work is on track for its goal or criteria (including the proportion question `coding-router` sends on an over signal), load [references/goal.md](references/goal.md) and follow that course check instead: it reports drift against the confirmed anchors with up to three options and their costs, and you and the user decide.
-
-The procedure below is the open mode. One agent reads the situation and gives a judgement. You stay the decider; the advisor does not drive the work.
+- **Committee** of two contrasting families, only for stuck or looping work or a very hard planning or design problem: load [references/committee.md](references/committee.md).
+- **Choose** among given options while an away lease is live (`afk` "Decide"): load [references/choose.md](references/choose.md). It returns exactly one option with its reason, or `none`, and there the advisor decides, not you.
+- **Goal** for `goal`, or a question whether the work is on track for its goal or criteria (including the proportion question `coding-router` sends on an over signal): load [references/goal.md](references/goal.md). That course check reports drift against the confirmed anchors with up to three options and their costs, and you and the user decide.
+- **Open**, one second opinion, for everything else: the procedure below. One agent reads the situation and gives a judgement. You stay the decider; the advisor does not drive the work.
 
 **User's request:** $ARGUMENTS
 

@@ -4,7 +4,9 @@ import io
 import json
 import os
 from pathlib import Path
+import re
 import select
+import shlex
 import signal
 import stat
 import subprocess
@@ -240,6 +242,137 @@ class EndedLineTest(unittest.TestCase):
                 with mock.patch.dict(os.environ, source, clear=True), mock.patch.object(sys, 'argv', argv), \
                         mock.patch.object(log_scan, 'run_log_folder', return_value=self.logs):
                     self.assertEqual(delegate_env.main(), want)
+
+    def test_documented_headless_forms_pass_resolved_model_and_effort(self):
+        from tests.decision_matrix_fixture import dm, machine, reach
+
+        refs = ROOT / 'skills/delegate/references/agents'
+        runners = (
+            ('claude', 'claude-code', 'claude', 'claude-sonnet-5-5', 'high'),
+            ('codex', 'codex', 'codex', 'gpt-6.2-sol', 'high'),
+            ('antigravity', 'antigravity', 'agy', 'gemini-4-neon', 'high'),
+            ('zcode', 'zcode', 'zcode', 'default', 'none'),
+        )
+        text = machine(present=tuple(r[0] for r in runners)) + reach()
+        for family, doc, program, model, effort in runners:
+            row = 'implement.fix' if family == 'zcode' else 'review.code'
+            named = family in ('claude', 'codex')
+            wanted_install = family + 'alt' if named else family
+            candidates = [{'install': wanted_install, 'model': model, 'effort': effort}]
+            cells = ({'1-4': candidates, '5': {'plan': True, 'run': candidates}}
+                     if family == 'zcode' else {'1-5': candidates})
+            data = {'schema': 1, 'consent': '2026-12-08', 'source': {'legacy_digest': None, 'converted': None},
+                    'installs': {wanted_install: {'levels': [1, 5]}},
+                    'rows': {row: cells}}
+            source = dm.source_state(text, json.dumps(data).encode())
+            self.assertEqual(source.state, 'matrix', source.note)
+            ctx = dm.Context(text, source.data, source.state)
+            line, = [line for line in dm.resolve_lines(ctx, source, row, 3) if ' effort=' in line]
+            install, routed_model, effort_field, *_ = line.split()
+            routed_effort = effort_field.removeprefix('effort=')
+            self.assertEqual((install, routed_effort), (wanted_install, effort))
+            expected_model = 'gemini-4-neon-high' if family == 'antigravity' else model
+            self.assertEqual(routed_model, expected_model)
+
+            doc_lines = (refs / f'{doc}.md').read_text().splitlines()
+            headless = next(line.split('`')[1] for line in doc_lines if line.startswith('- **Headless**'))
+            wrapper, command = headless.split(' -- ', 1)
+            forms = [command]
+            if family == 'codex':
+                review = next(line for line in doc_lines if line.startswith('- **Read-only work**'))
+                forms.extend(form.split(' -- ', 1)[1] if ' -- ' in form else form
+                             for form in re.findall(r'`([^`]+)`', review) if 'model_reasoning_effort=' in form)
+                forms.append(forms[1].replace('--base <branch>', '--uncommitted'))
+            commands = [(wrapper + ' -- ' + form, False) for form in forms]
+            if family != 'zcode':
+                shared = next(line for line in doc_lines if line.startswith('- **With the shared sandbox on**'))
+                options = re.findall(r'`([^`]+)`', shared)
+                if family == 'claude':
+                    prompt = next(option for option in options if option.startswith('-p '))
+                    settings = next(option for option in options if option.startswith('--settings '))
+                    wrapped = [forms[0].replace(prompt, '').strip() + ' ' + settings + ' ' + prompt]
+                elif family == 'codex':
+                    flags = next(option for option in options if option.startswith('--dangerously-bypass-'))
+                    wrapped = [forms[0].replace('-s workspace-write', flags),
+                               *(form + ' ' + flags for form in forms[1:])]
+                else:
+                    settings = next(option for option in options if option.startswith('--settings '))
+                    flag = next(option for option in options if option == '--dangerously-skip-permissions')
+                    wrapped = [forms[0] + ' ' + settings + ' ' + flag]
+                commands.extend((wrapper + ' -- ' + form, True) for form in wrapped)
+            if named:
+                declared = next(line for line in doc_lines if line.startswith('- **Declared '))
+                shell_form, = [form for form in re.findall(r'`([^`]+)`', declared)
+                               if '<headless arguments>' in form]
+                commands.append(('python3 -I ' + shell_form.replace('<headless arguments>', command.split('> ', 1)[1]),
+                                 False))
+            record = {'event': 'start', 'id': DISPATCH, 'agent': family, 'install': install,
+                      'model': routed_model, 'effort': routed_effort, 'kind': 'implement'}
+            if family != 'zcode':
+                record.update(kind='review', pick_query={'selected_effort': routed_effort})
+            executable = str(self.home / (wanted_install if named else program))
+            values = {'this skill folder': 'skill', 'id': DISPATCH, 'minutes': '1', 'model': routed_model,
+                      'effort': routed_effort, 'branch': 'synthetic-base', 'worktree': str(self.home),
+                      'worktree, absolute': str(self.home), 'last-message-file': str(self.home / 'message'),
+                      'plan|edit': 'edit', f'{program} path': executable, 'zcode executable': executable,
+                      'full model id': routed_model,
+                      'model id with its effort suffix, as route_pick.py prints it; a pin without a suffix is printed '
+                      'with the routed one': routed_model}
+            for form, wrapped in commands:
+                with self.subTest(family=family, form=form):
+                    command = form.replace('"$(cat "$B")"', shlex.quote('synthetic brief'))
+                    full = re.sub(r'<([^>]+)>', lambda m: shlex.quote(values[m[1]]), command)
+                    argv = shlex.split(full)[2:]
+                    start = argv.index('--') + 1
+                    if argv[start] == 'codex':  # The nested review form names the same recorded executable.
+                        argv[start] = executable
+                    expected = argv[start:]
+                    sandbox = types.SimpleNamespace(prefix=['synthetic-sandbox'], env={}, close=mock.Mock())
+                    if wrapped:
+                        expected = sandbox.prefix + expected
+                    inherited = '--dispatch-id' not in argv
+                    if family in ('claude', 'codex'):
+                        flag = '--model' if family == 'claude' else '-m'
+                        self.assertEqual(expected[expected.index(flag) + 1], routed_model)
+                        flag = '--effort' if family == 'claude' else '-c'
+                        setting = routed_effort if family == 'claude' else f'model_reasoning_effort={routed_effort}'
+                        self.assertEqual(expected[expected.index(flag) + 1], setting)
+                    elif family == 'antigravity':
+                        self.assertEqual(expected[expected.index('--model') + 1], routed_model)
+                        self.assertTrue(routed_model.endswith('-' + routed_effort))
+                    else:
+                        self.assertNotIn('--model', expected)
+                        self.assertNotIn('--effort', expected)
+                    for change in ('valid', 'model', 'effort') if family != 'zcode' else ('valid', 'install'):
+                        actual = list(argv)
+                        if change == 'model':
+                            actual[actual.index(routed_model, start)] = 'wrong-model'
+                        elif change == 'effort':
+                            if family == 'antigravity':
+                                actual[actual.index(routed_model, start)] = routed_model.removesuffix('-high') + '-medium'
+                            else:
+                                actual[actual.index(setting, start)] = setting.replace('high', 'medium')
+                        elif change == 'install':
+                            actual[start] += 'alt'
+                        self.ledger.write_text(json.dumps(record) + '\n')
+                        env = {**self.source, 'FNL_DISPATCH_ID': DISPATCH} if inherited else self.source
+                        with mock.patch.dict(os.environ, env, clear=True), \
+                                mock.patch.object(sys, 'argv', actual), \
+                                mock.patch.object(delegate_env, 'check_dispatch_program'), \
+                                mock.patch.object(delegate_env.sandbox_policy, 'prepare',
+                                                  return_value=sandbox if wrapped else None), \
+                                mock.patch.object(delegate_env, 'stage_event_drain', return_value=None), \
+                                mock.patch.object(delegate_env, 'watch_load', return_value=None), \
+                                mock.patch.object(log_scan, 'run_log_folder', return_value=self.logs), \
+                                mock.patch.object(subprocess, 'call', return_value=0) as uncapped, \
+                                mock.patch.object(subprocess, 'Popen') as child:
+                            child.return_value.wait.return_value = 0
+                            self.assertEqual(delegate_env.main(), 0 if change == 'valid' else 125)
+                        launches = [call.args[0] for call in child.call_args_list + uncapped.call_args_list]
+                        if change == 'valid':
+                            self.assertEqual(launches[0], expected)
+                        else:
+                            self.assertEqual(launches, [])
 
     def test_a_gateway_launch_matches_its_raw_id_to_the_opaque_key(self):
         import hashlib

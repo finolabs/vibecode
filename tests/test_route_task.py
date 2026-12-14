@@ -48,6 +48,21 @@ class RouteTaskTest(unittest.TestCase):
                 self.assertNotIn("agents=", out)
                 self.assertNotIn("retry-effort", out)
 
+    def test_a_resolved_candidate_supplies_tier_and_effort_to_the_budget_command(self):
+        from tests.decision_matrix_fixture import dm, machine, reach
+
+        text = machine() + reach()
+        source = dm.source_state(text, None)
+        resolved = dm.resolve_lines(dm.Context(text, None, source.state), source, "implement.fix", 3)
+        line = next(line for line in resolved if " effort=" in line)
+        install, model, effort, *_ = line.split()
+        tier = dm.tier_of(dm.family_of(install), model)
+        out = run("--kind", "implement", "--grade", "hard", "--tier", tier,
+                  "--effort", effort.removeprefix("effort="))
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertEqual(out.stdout, f"route kind=implement grade=hard tier={tier} {effort} budget-min=60-90 "
+                                     "runs-as=headless model=coordinator\n")
+
     def test_invalid_arguments_exit_2(self):
         good = ["--tier", "strong", "--effort", "medium"]
         for args in ([], ["--kind", "implement"], ["--grade", "easy"], ["--kind", "implement", "--grade", "easy"],

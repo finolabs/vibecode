@@ -20,7 +20,7 @@ from pathlib import Path
 from unittest import mock
 
 from tests.data_root_fixture import account
-from tests.decision_matrix_fixture import ROOT, host, load, machine, reach
+from tests.decision_matrix_fixture import ROOT, host, load, machine, reach, rr
 from tests.merge_check_fixture import WRITERS, comment, ev, marker, mc, pr
 
 LEDGER_PATH = ROOT / "skills/delegate/scripts/ledger.py"
@@ -125,7 +125,8 @@ class StartRank(unittest.TestCase):
         self.assertEqual(fields["row_rank"], 0)
 
     def test_rows_of_other_pick_kinds_and_base_merge(self):
-        for pick_kind, kind, row in (("code-review", "review", "review.code"), ("navigator", "advise", "advisor.goal"),
+        # The `navigator` pick kind was retired in 0.4.0 (advisor-goal-and-verify.md): `/advisor goal` records `advisor`.
+        for pick_kind, kind, row in (("code-review", "review", "review.code"), ("advisor", "advise", "advisor"),
                                      ("advisor", "committee", "committee"), ("plan", "implement", "plan")):
             fields, _ = self.fields("legacy", pick_kind=pick_kind, kind=kind)
             self.assertEqual(fields["row"], row)
@@ -301,12 +302,13 @@ class LedgerCli(unittest.TestCase):
         quota and evidence families and its evidence model only."""
         import review_route
         _, (_, one, two, three) = self.repo(4)
+        # The observed model must be one the Antigravity catalog lists (security B2 of PR 529); Haiku is not.
         self.write(self.start("d-ag", agent="antigravity", model="gemini-4-neon"),
-                   self.finish("d-ag", one, agent="antigravity", actual_model="claude-haiku-5-5",
-                               evidence_family="claude", evidence_model="claude-haiku-5-5"))
+                   self.finish("d-ag", one, agent="antigravity", actual_model="claude-sonnet-5-5",
+                               evidence_family="claude", evidence_model="claude-sonnet-5-5"))
         records = review_route.ledger_records(self.path.read_text())
         bound, _ = review_route.bindings(records)
-        self.assertEqual(bound[one], {("antigravity", None), ("claude", "claude-haiku-5-5")})
+        self.assertEqual(bound[one], {("antigravity", None), ("claude", "claude-sonnet-5-5")})
         self.write(self.start("d-cl", agent="claude", model="claude-haiku-5-5"),
                    self.finish("d-cl", two, agent="claude", actual_model="claude-opus-5-5",
                                evidence_family="claude", evidence_model="claude-opus-5-5"),
@@ -361,6 +363,51 @@ class CatalogReaders(unittest.TestCase):
                 self.assertEqual(ledger.primary_pool("antigravity", "app", {}), "other/weekly")
                 self.assertEqual(ledger.primary_pool("antigravity", "gemini-4-neon-high", {"gemini/5h": {}}),
                                  "gemini/5h")
+
+
+class ReviewReaders(unittest.TestCase):
+    def test_config_roles_counts_and_families_follow_the_resolver_source(self):
+        legacy = host(["claude: levels 1-5; roles code-review"])
+        data = matrix(installs={"codex": {"levels": [1, 5]}}, rows={
+            "review.code": {"1-5": [C("codex", "gpt-6.2-sol", "medium")]}})
+        for text, value, state, status, owner, count, families in (
+                (BARE, None, "none", "absent", None, None, {"claude", "codex", "antigravity"}),
+                (legacy, None, "legacy", "valid", "claude", 1, {"claude"}),
+                (legacy, data, "legacy-newer", "valid", "claude", 1, {"claude"}),
+                (legacy, dict(data, bogus=1), "invalid", "valid", "claude", 1, {"claude"}),
+                (legacy, dict(data, schema=2), "unsupported", "valid", "claude", 1, {"claude"}),
+                (BARE, data, "matrix", "valid", "codex", 1, {"codex"}),
+                (BARE, dict(data, bogus=1), "invalid", "unset", None, None, {"claude", "codex", "antigravity"}),
+                (BARE, dict(data, schema=2), "unsupported", "unset", None, None, {"claude", "codex", "antigravity"})):
+            with self.subTest(state=state, status=status), source(text, value):
+                snapshot = dm.load_source(text)
+                self.assertEqual(snapshot.state, state)
+                self.assertEqual(dm.config.matrix_state(text, snapshot), status)
+                self.assertEqual(dm.config.read_roles(text, snapshot).get("code review"), owner)
+                self.assertEqual(dm.config.matrix_agents(text, snapshot), count)
+                self.assertEqual(dm.config.review_families(text, snapshot), families)
+                if status == "unset":
+                    with self.assertRaisesRegex(ValueError, "assignment matrix unset"):
+                        rr.route("antigravity", text, [], kinds=("code",), level=3, source=snapshot)
+                else:
+                    row, = rr.route("antigravity", text, [], kinds=("code",), level=3, source=snapshot)
+                    if owner:
+                        self.assertEqual(row[0], owner)
+                    else:
+                        self.assertIn(row[0], ("claude", "codex"))
+
+    def test_review_metadata_uses_the_filtered_row_and_model_pool(self):
+        data = matrix()
+        data["rows"]["review.docs"] = {"1-5": [C("claude", "claude-fable-5-2", "medium"),
+                                               C("antigravity", "gemini-4-neon", "medium")]}
+        with source(BARE, data):
+            snapshot = dm.load_source(BARE)
+            self.assertEqual(snapshot.state, "matrix")
+            self.assertEqual(rr.review_states(BARE, [], "docs-review", 3, source=snapshot)["claude"], "out")
+            self.assertNotEqual(rr.review_states(BARE, [], "docs-review", 4, source=snapshot)["claude"], "out")
+            self.assertEqual(rr.review_pools(BARE, "antigravity", "docs", 3, source=snapshot), ["gemini"])
+            self.assertEqual(rr.effective_kind(BARE, [], "docs", ["codex"], 3, source=snapshot), "docs")
+            self.assertEqual(rr.effective_kind(BARE, [], "docs", ["antigravity"], 3, source=snapshot), "code")
 
 
 def review_records(head, *dispatches):

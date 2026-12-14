@@ -53,10 +53,12 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # support python -I
 import checks_list as cl
 import project_progress as pp
+from project_store import git_query as git
 import run_env
 import select_tests
 
 HEAVY = Path(__file__).resolve().parent / 'heavy_run.py'
+RESERVED = (75, 77)  # heavy_run.py's own no-command exits (its RESERVED): the wait cap ended, a pause
 MODULE = re.compile(r'tests\.test_[A-Za-z0-9_]{1,100}')
 DEFAULT_BASE = 'origin/main'
 DISPATCH = re.compile(r'd[0-9]{8}-[0-9]{6}-[0-9a-f]{4}')  # the ids `ledger.py start` prints
@@ -67,25 +69,15 @@ class Refused(Exception):
     pass
 
 
-def launch_argv(name, argv):
+def launch_argv(name, argv, *, max_minutes=None):
     """The canonical heavy_run.py launch form; the check's own argument array follows `--` unchanged."""
-    return [sys.executable, '-I', str(HEAVY), 'run', '--label', 'check ' + name, '--', *argv]
+    limit = [] if max_minutes is None else ['--max-minutes', str(max_minutes)]
+    return [sys.executable, '-I', str(HEAVY), 'run', '--label', 'check ' + name, *limit, '--', *argv]
 
 
 def run_one(name, argv, root):
     done = subprocess.run(launch_argv(name, argv), cwd=root, env=run_env.environment(), check=False)
     return done.returncode
-
-
-def git(root, *args):
-    """(exit code, stdout) of a read-only git query with a fixed prefix; never raises for a git failure."""
-    try:
-        done = subprocess.run(['git', '-c', 'core.fsmonitor=false', '-c', 'core.untrackedCache=false',
-                               '-C', str(root), *args], capture_output=True, text=True, encoding='utf-8',
-                              timeout=60, check=False, env=run_env.environment())
-    except (OSError, subprocess.SubprocessError, UnicodeError):
-        return 1, ''
-    return done.returncode, done.stdout
 
 
 def head(root):
@@ -390,7 +382,7 @@ def merge_tree_run(base, head):
         for name, argv in checks:
             print(f'check {name} on the merged tree {tree[:12]}: {cl.check_argv(list(argv))}', flush=True)
             result = run_one(name, argv, candidate)
-            if result in hr.RESERVED:
+            if result in RESERVED:
                 print(f'no merge-tree receipt: check {name} did not run (exit {result}); no test ran')
                 return 1
             if result != 0:

@@ -75,9 +75,8 @@ def load(name, path):
 
 class ChecksSetupTest(unittest.TestCase):
     def setUp(self):
-        scratch = ROOT / '.finolabs/tmp'  # git-ignored; keeps test files inside the checkout
-        scratch.mkdir(parents=True, exist_ok=True)
-        self.temp = tempfile.TemporaryDirectory(dir=scratch)
+        # Keep synthetic Git config and hooks in the run's temporary area.
+        self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         base = Path(self.temp.name).resolve()
         self.home = account(self, base / 'home')
@@ -259,10 +258,20 @@ class ChecksSetupTest(unittest.TestCase):
         self.assertEqual(data['sources'], [])
         self.assertEqual({item['where'] for item in data['skipped']}, {'package.json', 'Makefile'})
 
+    def test_detect_proposes_the_standard_test_command_of_a_language(self):
+        (self.repo / 'go.mod').write_text('module example.com/x\n')
+        (self.repo / 'Cargo.toml').write_text('[package]\nname = "x"\n')
+        data = json.loads(self.cli('detect', '--root', str(self.repo), '--json')[1])
+        self.assertEqual([item['argv'] for item in data['checks']], [['go', 'test', './...'], ['cargo', 'test']])
+        (self.repo / 'Makefile').write_text('test:\n\tgo test ./...\n')  # the project's own command wins
+        data = json.loads(self.cli('detect', '--root', str(self.repo), '--json')[1])
+        self.assertEqual([item['argv'] for item in data['checks']], [['make', 'test']])
+
     def test_detect_with_nothing_found(self):
         code, out, _ = self.cli('detect', '--root', str(self.repo))
         self.assertEqual(code, 0)
         self.assertIn('No checks found', out)
+        self.assertIn('any language', out)
 
     # Stored argument form
 
@@ -386,8 +395,7 @@ class ChecksSetupTest(unittest.TestCase):
         self.assertEqual(json.loads((self.repo / '.finolabs/vibecode/settings.json').read_text()),
                          {'version': 1, 'parallel': '5'})
         self.assertEqual(self.module().checks_for(code_, root=self.repo), ([], 'no entry'))
-        for path in (ROOT / 'skills/delegate/scripts/parallel_slots.py', ROOT / 'scripts/parallel_slots.py',
-                     ROOT / 'skills/status/scripts/parallel_slots.py'):
+        for path in (ROOT / 'skills/delegate/scripts/parallel_slots.py', ROOT / 'scripts/parallel_slots.py'):
             with self.subTest(path=str(path.relative_to(ROOT))):
                 reader = load('settings_reader_' + path.parent.parent.name + path.stem, path)
                 self.assertEqual(reader.parse_config('', self.repo)['limit'], 5)
@@ -927,9 +935,8 @@ class HookTest(unittest.TestCase):
     """The optional pre-push hook: resolved hooks folder, preview, digest, backup, no silent overwrite."""
 
     def setUp(self):
-        scratch = ROOT / '.finolabs/tmp'
-        scratch.mkdir(parents=True, exist_ok=True)
-        self.temp = tempfile.TemporaryDirectory(dir=scratch)
+        # Keep synthetic Git config and hooks in the run's temporary area.
+        self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         base = Path(self.temp.name).resolve()
         self.home = account(self, base / 'home')

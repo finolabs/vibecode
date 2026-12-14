@@ -28,7 +28,7 @@ LIFETIME = 24 * 3600
 SKEW = 300
 SESSION = re.compile(r'[A-Za-z0-9-]{8,64}')
 DISPATCH = re.compile(r'[A-Za-z0-9-]{1,40}')
-HANDOVER = re.compile(r'[0-9a-f]{16}\.md')
+HANDOVER = re.compile(r'[0-9a-f]{16}(?:-[0-9a-f]{64}-(?:claude|codex|antigravity))?\.md')
 CACHE_LIMIT = 16 * 1024 * 1024
 CACHE_MAX_AGE = 900
 FAMILIES = ('claude', 'codex', 'agy')
@@ -188,24 +188,20 @@ def checkpoint_problem(session, started):
     import handover_state
     if started is None:
         return 'no active pause'
-    if not handover_state.read(session):
+    snapshot = handover_state.session_snapshot(session)
+    if snapshot is None or not snapshot[1]:
         return 'not readable'
-    try:
-        with dr.data_folder('state/handover', private=True) as folder:
-            info = os.stat(handover_state.filename(session), dir_fd=folder, follow_symlinks=False)
-    except (OSError, ValueError):
-        return 'not readable'
-    return None if info.st_mtime > started else 'older than the pause'
+    return None if snapshot[0] > started else 'older than the pause'
 
 
 def host_section_on():
     """Whether the pause view of the agent snapshot opt-in is on."""
     from settings import agent_snapshot
-    return agent_snapshot("pause")
+    return agent_snapshot()
 
 
 def process_counts():
-    """{family: count} from the dashboard's last snapshot, read as data only; None when not observed.
+    """{family: count} from a snapshot kept by an older installation, read as data only; None when not observed.
 
     No collection happens here. Metrics consent, the snapshot setting and both off switches must allow it, and the
     snapshot must be recent and without a failure reason."""

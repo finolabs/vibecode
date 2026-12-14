@@ -435,9 +435,8 @@ class ParallelSlotsTest(unittest.TestCase):
                 mock.patch.object(subprocess, 'Popen', side_effect=AssertionError('process')):
             self.assertEqual(slots.status()['free'], 5)
         self.assertEqual(snapshot(), before)
-        for folder in ('delegate', 'status'):
-            self.assertEqual((ROOT / 'scripts/parallel_slots.py').read_bytes(),
-                             (ROOT / 'skills' / folder / 'scripts/parallel_slots.py').read_bytes())
+        self.assertEqual((ROOT / 'scripts/parallel_slots.py').read_bytes(),
+                         (ROOT / 'skills/delegate/scripts/parallel_slots.py').read_bytes())
 
     def test_environment_paths_cannot_replace_canonical_state(self):
         self.host(8, None)

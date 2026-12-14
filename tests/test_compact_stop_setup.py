@@ -372,9 +372,9 @@ class CompactStopSetupTest(unittest.TestCase):
                          str(self.plugin / 'scripts/compact_stop_hook.py'))
 
     def test_acceptance_3_installers_coexist_in_both_orders(self):
-        refresh = ROOT / 'skills/status/scripts/refresh.py'
+        usage = ROOT / 'skills/status/scripts/usage.py'
         def metrics(remove=False):
-            result = subprocess.run([sys.executable, '-I', str(refresh), 'antigravity-hook', '--config', str(self.config), '--yes', *(['--remove'] if remove else [])], capture_output=True, text=True)
+            result = subprocess.run([sys.executable, '-I', str(usage), 'antigravity-hook', '--config', str(self.config), '--yes', *(['--remove'] if remove else [])], capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stderr)
         for metrics_first in (True, False):
             with self.subTest(metrics_first=metrics_first):

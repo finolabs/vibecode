@@ -11,6 +11,7 @@ import json
 import os
 from pathlib import Path
 import sys
+import tempfile
 import unittest
 from unittest import mock
 
@@ -50,6 +51,10 @@ class MergeTreeTest(unittest.TestCase):
         environment = mock.patch.dict(os.environ, self.scratch.env(), clear=True)
         environment.start()
         self.addCleanup(environment.stop)
+        # tempfile caches the first TMPDIR it reads; reset it so each test's scratch TMPDIR is used, not a removed one
+        cached = mock.patch.object(tempfile, 'tempdir', None)
+        cached.start()
+        self.addCleanup(cached.stop)
         self.log = self.scratch.path / 'heavy.log'
         self.fake = self.scratch.path / 'fake_heavy_run.py'
         self.fake.write_text(FAKE_HEAVY % str(self.log))

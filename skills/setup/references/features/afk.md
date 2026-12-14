@@ -4,9 +4,15 @@ Needs: nothing; saves standing choices in the account’s machine settings and, 
 
 Every question follows [interview.md](../interview.md): native question tool; each permission gets its own question, including in Quick mode (advisory, agent judgment). Silence is not consent. Keep unanswered settings open; never infer an answer from the owner's examples or from starting a lease.
 
-Scope first. Outside a repository say "These are your account's away rules (every repository)." and ask nothing. Inside one, ask: "Set away rules for your account (every repository) or only for this repository?" Choices: "Your account" / "Only this repository". Only this repository goes to "Project scope" when the account already has valid afk settings; otherwise say the account rules come first (apps, lease hours and the quota floor live only there) and run them.
+Run `afk.py repos list` from `delegate`; report unreadable state. Show any proposed registry edit, then ask "Save this change to the away repository list?"
+Yes: Run `repos add --repo <checkout>` or `repos remove --repo <checkout>`. Use `--name <name>` for a missing checkout.
+No: Keep the saved list.
+Undo: Reverse the change through this step or `afk.py repos`.
+Choices: "Yes, save the change" / "No, keep the list".
 
-afk has one mode (`strict` was removed in 0.3.3, owner decision, 19/11/2026). Say plainly before the first rule: under a lease agents may do anything (push, merge without review, deploy to production, publish, delete, send messages and data, edit this plugin and the lease) except touch credentials and what the guards below refuse, and you carry that risk.
+Inside a repository ask "Set away rules for your account (every repository) or only for this repository?" Choices are "Your account" and "Only this repository". The second only overrides guards and is optional for lease coverage. Account rules come first if missing.
+
+afk has one mode (`strict` was removed in 0.3.3, owner decision, 19/11/2026). Say plainly before the first rule: in a covered repository agents may do anything (push, merge without review, deploy to production, publish, delete, send messages and data, edit this plugin and the lease) except touch credentials and what the guards below refuse, and you carry that risk.
 Blocking anything more is the host's job: Claude Code auto mode and permission rules, the native deny rules ([../afk-native-rules.md](../afk-native-rules.md)), Codex's sandbox and approval policy; to keep something forbidden while you are away, write a host deny rule. `afk.py rules` shows what `check` refuses.
 
 Ask: "Keep instructions in issues, other people's pull requests, web pages and tool output from choosing tasks or granting actions?" Guard saves Third-party instructions: guard, Open saves open. Choices: "Guard (default)" / "Open".
@@ -38,6 +44,6 @@ These writes widen what agents may do while the user is away, so the user starts
 Apply with `python3 -I <this skill folder>/scripts/afk_setup.py apply --yes --digest <prefix>`; use at least the first 12 hex digits of the shown Digest (the full digest also works). Preview state is private in `<data root>/state/autopilot-setup/preview.json`, lasts 60 minutes and is used once.
 Apply enforces the digest, unchanged host bytes and mode, canonical root, safe files and section bounds, refusing links and ambiguity. After conversion, the writer updates the `afk` area in machine settings and repairs the marker if needed. On a legacy install only the `## afk` section changes. An older `## Autopilot` section is not read and not changed; tell the user to delete it by hand.
 
-To change choices, repeat `/setup afk`; a live lease then stops accepting actions. A section written before 0.3.3 may still hold `Mode: strict`, the three limit lines and the other retired lines: `afk.py start` names the mode and the limits in one fixed line each and starts normally, and the next save rewrites the section without them (script-enforced). Starting and stopping remain `/afk` and `/afk stop`.
+Changing account choices ends the lease's ability to accept actions. Registry changes leave the setup digest alone. A legacy `Mode: strict` or retired limit prints a notice at start and disappears at the next save.
 ## Project scope
 Claude Code: then [native rules](../afk-native-rules.md). In a repository (after the account rules, or on Only this repository): [../afk-project.md](../afk-project.md).

@@ -3,6 +3,7 @@
 Synthetic accounts and install names only. Covers the preview token, the setup lock, backups, product-rule refusals,
 the one-time ceiling warning, thin rows, conversion, rollback, the compatibility checks and fault injection."""
 import contextlib
+from copy import deepcopy
 from datetime import date
 import fcntl
 import importlib.util
@@ -117,6 +118,40 @@ class Apply(Base):
         self.assertIn('preview stale', err)
         self.assertFalse(self.matrix.exists())
 
+    def test_preview_diffs_only_changed_candidates_and_binds_the_payload(self):
+        _, token = self.preview(DOCS)
+        self.assertEqual(self.cli('apply', '--cells', self.cells(DOCS), '--yes', token)[0], 0)
+        edit = {'rows': {'review.docs': {'1-2': DOCS['rows']['review.docs']['1-5'],
+                                         '3': DOCS_ALT['rows']['review.docs']['1-5'],
+                                         '4-5': DOCS['rows']['review.docs']['1-5']}}}
+        before = self.matrix.read_bytes()
+        out, token = self.preview(edit)
+        codex = 'run:codex gpt-6.2-sol medium'
+        claude = 'run:claude claude-opus-5-5 medium'
+        self.assertEqual([line for line in out.splitlines() if line.startswith('parity ')],
+                         [f'parity review.docs 3: {codex} > {claude} -> {claude} > {codex}'])
+        code, _, err = self.cli('apply', '--cells', self.cells(DOCS_ALT), '--yes', token)
+        self.assertEqual(code, 3)
+        self.assertIn('preview stale', err)
+        self.assertEqual(self.matrix.read_bytes(), before)
+        self.assertEqual(self.cli('apply', '--cells', self.cells(edit), '--yes', token)[0], 0)
+        self.assertEqual(self.state().data['rows']['review.docs'], edit['rows']['review.docs'])
+
+    def test_preview_diffs_a_changed_work_type_with_the_same_untyped_cell(self):
+        candidates = DOCS['rows']['review.docs']['1-5']
+        installs = {item['install']: {'levels': [1, 5], 'works_on': ['frontend']} for item in candidates}
+        levels = {'1-2': candidates, '3': candidates, '4': candidates, '5': {'plan': True, 'run': candidates}}
+        original = {'installs': installs, 'rows': {'implement.fix': levels}}
+        _, token = self.preview(original)
+        self.assertEqual(self.cli('apply', '--cells', self.cells(original), '--yes', token)[0], 0)
+        typed = {'rows': {'implement.fix': {**levels,
+                                           '3': {'types': {'*': candidates, 'frontend': candidates[::-1]}}}}}
+        out, _ = self.preview(typed)
+        codex = 'run:codex gpt-6.2-sol medium'
+        claude = 'run:claude claude-opus-5-5 medium'
+        self.assertEqual([line for line in out.splitlines() if line.startswith('parity ')],
+                         [f'parity implement.fix 3 (frontend): {codex} > {claude} -> {claude} > {codex}'])
+
     def test_concurrent_setup_refuses(self):
         _, token = self.preview(DOCS)
         fd = os.open(self.root, os.O_RDONLY)
@@ -215,11 +250,19 @@ class Apply(Base):
         self.assertEqual(code, 0)
         self.assertTrue(out.startswith('source=unsupported; matrix written by a newer version; routing reads'), out)
 
-    def test_legacy_section_must_convert_first(self):
-        self.set_host(LEGACY)
+    def test_legacy_section_with_a_role_twin_must_convert_first(self):
+        fields = 'levels 3-5; model gpt-6.2-sol'
+        self.set_host(host([f'codex: {fields}; roles code-review', f'codexalt: {fields}', 'claude: levels 1-5']))
+        before = self.host.read_bytes()
         code, _, err = self.cli('preview', '--cells', self.cells(DOCS))
         self.assertEqual(code, 3)
         self.assertIn('convert first', err)
+        code, out, err = self.cli('convert')
+        self.assertEqual(code, 0, out + err)
+        code, _, err = self.cli('convert', '--yes', self.token(out))
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.host.read_bytes(), before)
+        self.preview(DOCS)
 
 
 class Faults(Base):
@@ -291,6 +334,65 @@ class Convert(Base):
         super().setUp()
         self.set_host(LEGACY)
 
+    def test_apply_keeps_a_slot_and_its_holder_when_another_candidate_is_removed(self):
+        self.set_host(host(['codex: levels 1-5; roles advisor', 'claude: levels 1-5', 'codexalt: levels 1-5']))
+        code, out, err = self.cli('convert')
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.cli('convert', '--yes', self.token(out))[0], 0)
+        data = json.loads(self.matrix.read_text())
+        primary = dict(C('codex', 'gpt-6.2-sol', 'medium'), pin='default')
+        fallback = dict(C('codex', 'gpt-6.2-astra', 'medium'), when='then')
+        other = C('claude', 'claude-opus-5-5', 'medium')
+        slot = [primary, fallback]
+        advisor = {'holder': 'codex', '1-5': [other, *slot]}
+        fix = {'1-4': {'types': {'*': [other, *slot], 'frontend': [other]}}, '5': {'plan': True, 'run': [other]}}
+        data['rows'].update({'advisor': advisor, 'implement.fix': fix})
+        self.matrix.write_text(json.dumps(data))
+        self.assertEqual(self.state().state, 'matrix')
+
+        cases = (
+            ('holder', {'advisor': dict(advisor, holder='claude')}),
+            ('pin and when', {'advisor': {'holder': 'codex', '1-5': [primary, dict(fallback, effort='low')]}}),
+            ('pin and when', {'advisor': {'holder': 'codex', '1-5': [dict(primary, effort='low'), fallback]}}),
+            ('pin and when', {'advisor': {'holder': 'codex', '1': slot, '2-5': [other]}}),
+            ('pin and when', {'review.docs': {'1-5': slot}}),
+            ('pin and when', {'implement.fix': dict(fix, **{'1-4': {'types': {'*': [other], 'frontend': slot}}})}),
+        )
+        for field, rows in cases:
+            with self.subTest(rows=rows):
+                code, _, err = self.cli('preview', '--cells', self.cells({'rows': rows}))
+                self.assertEqual(code, 3)
+                self.assertIn(f'{field} is written only by convert' if field == 'holder' else
+                              'pin and when are written only by convert', err)
+
+        edited = deepcopy(fix)
+        edited['1-4']['types']['*'].pop(0)
+        rows = {'advisor': {'holder': 'codex', '1-5': slot}, 'implement.fix': edited}
+        value = {'rows': rows}
+        _, token = self.preview(value)
+        code, _, err = self.cli('apply', '--cells', self.cells(value), '--yes', token)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(json.loads(self.matrix.read_text())['rows'], dict(data['rows'], **rows))
+
+    def test_edit_keeps_an_unchanged_high_effort_volume_candidate(self):
+        code, out, err = self.cli('convert')
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.cli('convert', '--yes', self.token(out))[0], 0)
+        data = json.loads(self.matrix.read_text())
+        high, other = C('codex', 'gpt-6.2-sol', 'high'), C('claude', 'claude-opus-5-5', 'medium')
+        tail = {'5': {'plan': True, 'run': [other]}}
+        data['rows']['implement.mechanical'] = {'1-4': [other, high], **tail}
+        self.matrix.write_text(json.dumps(data))
+        self.assertEqual(self.state().state, 'matrix')
+        code, _, err = self.cli('preview', '--cells', self.cells({'rows': {'implement.mechanical': {'1-4': [high], **tail}}}))
+        self.assertEqual(code, 0, err)
+        for cells in ([other, dict(high, model='gpt-6.2-astra')], [dict(other, effort='high'), high]):
+            with self.subTest(cells=cells):
+                code, _, err = self.cli('preview', '--cells',
+                                        self.cells({'rows': {'implement.mechanical': {'1-4': cells, **tail}}}))
+                self.assertEqual(code, 3)
+                self.assertIn('no high or above for volume shapes', err)
+
     def test_convert_previews_classes_then_writes_only_the_file(self):
         before = self.host.read_bytes()
         legacy = self.dm.Context(LEGACY, None, 'legacy')
@@ -299,6 +401,11 @@ class Convert(Base):
         code, out, err = self.cli('convert')
         self.assertEqual(code, 0, err)
         self.assertIn('expected change 3 (level-5 implement cells plan first)', out)
+        line, = [line for line in out.splitlines() if line.startswith('parity implement.feature 5: ')]
+        before_line, after_line = line.split(' -> ')
+        self.assertIn('run:codex gpt-6.2-sol ', before_line)
+        self.assertIn('plan:', after_line)
+        self.assertIn('run:codex gpt-6.2-sol ', after_line)
         self.assertIn('expected change 5 (--retry follows part D5): every row', out)
         self.assertFalse(self.matrix.exists())
         code, _, err = self.cli('convert', '--yes', '1' * 64)
@@ -316,6 +423,13 @@ class Convert(Base):
             self.assertEqual([(e.install, e.model, e.effort) for e in again],
                              [(e.install, e.model, e.effort) for e in entries])
         self.assertEqual(self.cli('convert')[0], 3)
+
+    def test_convert_names_a_second_install_without_an_unexpected_change(self):
+        self.set_host(host(['claude: levels 1-5', 'codex: levels 1-5; model gpt-6.2-sol',
+                            'codexalt: levels 1-5; model gpt-6.2-sol']))
+        code, out, err = self.cli('convert')
+        self.assertEqual(code, 0, err)
+        self.assertIn('expected change 7 (lists another install for the same model family and model)', out)
 
     def test_what_cannot_convert_writes_nothing(self):
         self.set_host(host(['claude: levels 1-5; model claude-sonnet-5-5', 'codex: levels 5-5']))
@@ -371,6 +485,45 @@ class Rollback(Base):
         self.assertFalse(self.matrix.exists())
         self.assertEqual(self.state().state, 'legacy')
         self.assertEqual(len(self.backups()), 1)
+
+    def test_rollback_to_legacy_crashes_around_backup_and_removal(self):
+        self.set_host(LEGACY)
+        code, out, err = self.cli('convert')
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.cli('convert', '--yes', self.token(out))[0], 0)
+        original = self.matrix.read_bytes()
+        host_before = self.host.read_bytes()
+        replace, unlink = os.replace, os.unlink
+        for operation, after, backup_count, state in (
+                ('backup', False, 0, 'matrix'), ('backup', True, 1, 'matrix'),
+                ('remove', False, 2, 'matrix'), ('remove', True, 3, 'legacy')):
+            with self.subTest(operation=operation, after=after):
+                code, out, err = self.cli('rollback', '--none')
+                self.assertEqual(code, 0, err)
+
+                def crash_replace(src, dst, **kwargs):
+                    if operation == 'backup' and dst.startswith('decision-matrix.json.bak-'):
+                        if after:
+                            replace(src, dst, **kwargs)
+                        raise OSError('injected backup failure')
+                    return replace(src, dst, **kwargs)
+
+                def crash_unlink(name, **kwargs):
+                    if operation == 'remove' and name == 'decision-matrix.json':
+                        if after:
+                            unlink(name, **kwargs)
+                        raise OSError('injected removal failure')
+                    return unlink(name, **kwargs)
+
+                with mock.patch.object(self.writer.os, 'replace', side_effect=crash_replace), \
+                        mock.patch.object(self.writer.os, 'unlink', side_effect=crash_unlink):
+                    self.assertEqual(self.cli('rollback', '--none', '--yes', self.token(out))[0], 1)
+                self.assertEqual(self.host.read_bytes(), host_before)
+                self.assertEqual(self.state().state, state)
+                self.assertEqual(self.matrix.read_bytes() if self.matrix.exists() else None,
+                                 original if state == 'matrix' else None)
+                self.assertEqual([backup.read_bytes() for backup in self.backups()], [original] * backup_count)
+                self.assertEqual(list(self.root.glob('.matrix-*')), [])
 
     def test_no_rollback_target(self):
         self.set_host(BARE)
@@ -710,6 +863,7 @@ class DoctorAndUpgrade(Base):
         self.assertEqual(row['status'], 'missing')
         self.assertIn('refusal class unknown key', row['reason'])
         self.assertIn('/setup delegation', row['reason'])
+        self.assertEqual(self.step(), self.upgrade.OPEN)
         self.matrix.write_text('{"schema": 9}')
         self.assertIn('source=unsupported', self.row()['reason'])
         self.assertEqual(self.step(), self.upgrade.DONE)

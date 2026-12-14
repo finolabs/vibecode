@@ -13,4 +13,4 @@ The ledger project name is `sample-project`.
 Outcome (2026-11-07): ship the sample importer. Success criteria: imports a file of 10,000 rows; reports invalid rows by line; runs in CI.
 ```
 
-The block describes repository facts for agents; it is not dashboard configuration, and the setup-owned `## Agent skills` block stays intact.
+The block describes repository facts for agents. The setup-owned `## Agent skills` block stays intact.

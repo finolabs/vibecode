@@ -33,7 +33,7 @@ def valid(home):
                                             {"name": "PLAIN_NAME", "approved": False}],
                                  "codex": [], "codex_home_row": False},
         "review_posting": {"claude": {"state": "yes", "checked": "2026-12-01"}},
-        "reviews": {"rework_limit": 4, "fix_now_cap": 1001,
+        "reviews": {"rework_limit": 4, "fix_now_cap": 1001, "review_test_modules": 0, "pr_size_limit": 100,
                     "same_family_security_fallback": {"value": "yes", "date": "2026-12-01"},
                     "auto_merge": {"value": "on", "date": "2026-12-08"}},
         "quota_probe": {"enabled": True, "date": "2026-12-01", "changed": "2026-12-01T10:00:00.123456Z",
@@ -46,7 +46,9 @@ def valid(home):
                         "codex_homes": [{"label": "default", "folder": str(home / ".codex")}],
                         "weekly_floors": {"claude/claudealt": 10, "claude/default": 95}},
         "heavy_jobs": {"limits": {"load": 256, "memory_gb": 0, "memory_window_seconds": 1,
-                                  "swapout_mb_per_second": 10000, "wait_minutes": 720, "max_minutes": 1.125},
+                                  "swapout_mb_per_second": 10000, "wait_minutes": 720, "max_minutes": 1.125,
+                                  "unit_test_memory_gb": 0.125, "unit_test_ceiling_gb": 4, "light_slots": 6,
+                                  "light_load": 0.0001},
                        "gate": {"enabled": True, "commands": [["make", f"test{i}"] for i in range(65)]},
                        "load_guard": {"enabled": True, "limit": None, "minutes": 3}},
         "sandbox": {"enabled": True, "date": "2026-12-01", "srt": {"path": "/opt/synthetic/srt", "version": "1.2.3-beta"},
@@ -137,15 +139,22 @@ class Schema(unittest.TestCase):
         cases = [("reviews", "rework_limit", 1), ("reviews", "rework_limit", 5), ("reviews", "fix_now_cap", -1),
                  ("afk", "lease_hours", 0), ("afk", "lease_hours", 25), ("afk", "quota_floor_percent", 101),
                  ("compaction_stop", "limit_bytes", 49999), ("compaction_stop", "limit_bytes", 20000001),
-                 ("delegation", "mode", "sometimes")]
+                 ("delegation", "mode", "sometimes"), ("reviews", "review_test_modules", -1),
+                 ("reviews", "review_test_modules", 21), ("reviews", "pr_size_limit", 99)]
         for area, key, value in cases:
             with self.subTest(key=key, value=value):
                 self.refused("bound", lambda d: d[area].update({key: value}))
         for key, (low, high) in settings.HEAVY_BOUNDS.items():
+            if key == "light_load":  # any positive number, checked below
+                continue
             for value in (low - 0.001, high + 0.001):
                 with self.subTest(key=key, value=value):
                     self.refused("bound", lambda d: d["heavy_jobs"]["limits"].update({key: value}))
         self.refused("bound", lambda d: d["heavy_jobs"]["limits"].update(load=1.0005))
+        for value in (0, -1):
+            self.refused("bound", lambda d: d["heavy_jobs"]["limits"].update(light_load=value))
+        self.refused("type", lambda d: d["heavy_jobs"]["limits"].update(light_slots=2.5))
+        self.refused("type", lambda d: d["reviews"].update(pr_size_limit=1500.5))
         self.refused("bound", lambda d: d["heavy_jobs"]["load_guard"].update(limit=0))
         self.refused("bound", lambda d: d["quota_probe"]["weekly_floors"].update({"claude/default": 9}))
         self.refused("bound", lambda d: d["quota_probe"]["weekly_floors"].update({"claude/default": 96}))

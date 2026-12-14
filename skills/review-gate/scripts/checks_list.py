@@ -173,14 +173,14 @@ def project_folder(main, create=False):
     return store.project_folder(main, create=create)
 
 
-def read_project_file(folder):
+def read_project_file(folder, filename=PROJECT_FILE):
     """The project file's bytes; FileNotFoundError when absent, ValueError when linked, unsafe or too large."""
-    return store.read_project_file(folder, PROJECT_FILE, PROJECT_LIMIT)
+    return store.read_project_file(folder, filename, PROJECT_LIMIT)
 
 
-def read_project_bytes(main):
+def read_project_bytes(main, filename=PROJECT_FILE):
     with project_folder(main) as folder:
-        return read_project_file(folder)
+        return read_project_file(folder, filename)
 
 
 def _object(pairs):
@@ -244,7 +244,7 @@ def render_project(checks, receipt, light=frozenset(), merge_tree=frozenset()):
     return (json.dumps(data, indent=2, ensure_ascii=True) + '\n').encode()
 
 
-def read_approved(code, identity=None):
+def read_approved(code, identity=None, *, approvals=APPROVED):
     """The approved SHA-256 of this repository's project file; FileNotFoundError when none, ValueError when invalid.
 
     A record bound to a main checkout (its full `identity` digest) counts only for that checkout, so another
@@ -252,34 +252,34 @@ def read_approved(code, identity=None):
     and still counts, as the project settings approvals do, until setup writes it again."""
     if not isinstance(code, str) or not CODE.fullmatch(code):
         raise ValueError('invalid code')
-    with dr.data_folder(APPROVED, private=True) as folder:
+    with dr.data_folder(approvals, private=True) as folder:
         record = json.loads(dr.read_file(folder, code + '.json', RECEIPT_LIMIT), object_pairs_hook=_object)
     if (not isinstance(record, dict) or set(record) - {'identity'} != APPROVED_KEYS
             or not isinstance(record['sha256'], str) or not DIGEST.fullmatch(record['sha256'])
             or type(record['approved']) is not int or record['approved'] < 0
             or 'identity' in record and not (isinstance(record['identity'], str) and DIGEST.fullmatch(record['identity']))):
         raise ValueError('invalid approval')
-    if 'identity' in record and record['identity'] != identity:
+    if ('identity' in record or approvals != APPROVED) and record.get('identity') != identity:
         raise ValueError('approval of another checkout')
     return record['sha256']
 
 
-def write_approved(code, sha256, identity):
+def write_approved(code, sha256, identity, *, approvals=APPROVED):
     if not isinstance(code, str) or not CODE.fullmatch(code) or not isinstance(sha256, str) \
             or not DIGEST.fullmatch(sha256) or not isinstance(identity, str) or not DIGEST.fullmatch(identity) \
             or identity[:8] != code:
         raise ValueError('invalid approval')
     record = {'sha256': sha256, 'approved': int(time.time()), 'identity': identity}
-    with dr.data_folder(APPROVED, create=True, private=True) as folder:
+    with dr.data_folder(approvals, create=True, private=True) as folder:
         dr.atomic_write(folder, code + '.json', json.dumps(record, sort_keys=True).encode())
 
 
-def remove_approved(code):
+def remove_approved(code, *, approvals=APPROVED):
     """Remove this repository's approved digest, if any; a missing record or folder is fine."""
     if not isinstance(code, str) or not CODE.fullmatch(code):
         raise ValueError('invalid code')
     try:
-        with dr.data_folder(APPROVED, private=True) as folder:
+        with dr.data_folder(approvals, private=True) as folder:
             try:
                 os.unlink(code + '.json', dir_fd=folder)
             except FileNotFoundError:
@@ -311,19 +311,19 @@ def read_project_full(code, root):
     return checks, receipt, light, None
 
 
-def approved_bytes(code, root):
+def approved_bytes(code, root, *, filename=PROJECT_FILE, approvals=APPROVED):
     """(the project file's bytes, None) when they match the approved digest, else (None, reason)."""
     main, _ = layout(root)
     if code_of(main) != code:
         return None, 'invalid code'
     try:
-        raw = read_project_bytes(main)
+        raw = read_project_bytes(main, filename)
     except FileNotFoundError:
         return None, 'no entry'
     except (OSError, ValueError):
         return None, 'unreadable'
     try:
-        approved = read_approved(code, store.identity_digest(main))
+        approved = read_approved(code, store.identity_digest(main), approvals=approvals)
     except (OSError, ValueError, TypeError, UnicodeError, RecursionError):
         approved = None
     if approved is None or approved != hashlib.sha256(raw).hexdigest():

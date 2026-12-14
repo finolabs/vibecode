@@ -602,35 +602,35 @@ class DataRootTest(unittest.TestCase):
         decoy = self.home / "events"
         decoy.mkdir()
         (decoy / "consent.json").write_text("keep decoy unchanged")
-        spec = importlib.util.spec_from_file_location("root_refresh", ROOT / "skills/status/scripts/refresh.py")
-        refresh = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(refresh)
+        spec = importlib.util.spec_from_file_location("root_usage", ROOT / "skills/status/scripts/usage.py")
+        usage = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(usage)
         with mock.patch.dict(os.environ, {"FNL_STATE_DIR": str(decoy)}), mock.patch("builtins.print"):
-            refresh.cmd_consent(SimpleNamespace(revoke=True, yes=True))
+            usage.cmd_consent(SimpleNamespace(revoke=True, yes=True))
         self.assertIsNone(fm.read_consent())
         self.assertEqual((decoy / "consent.json").read_text(), "keep decoy unchanged")
 
     def test_invalid_root_consent_commands_exit_with_one_error_and_no_writes(self):
         self.pointer_to(identity="mismatch")
-        spec = importlib.util.spec_from_file_location("root_refresh_invalid", ROOT / "skills/status/scripts/refresh.py")
-        refresh = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(refresh)
+        spec = importlib.util.spec_from_file_location("root_usage_invalid", ROOT / "skills/status/scripts/usage.py")
+        usage = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(usage)
         before = {p.relative_to(self.home): p.read_bytes() for p in self.home.rglob("*") if p.is_file()}
         for revoke in (True, False):
             with self.subTest(revoke=revoke), mock.patch("builtins.print") as output:
                 with self.assertRaises(SystemExit) as error:
-                    refresh.cmd_consent(SimpleNamespace(revoke=revoke, retention=30, yes=True))
+                    usage.cmd_consent(SimpleNamespace(revoke=revoke, retention=30, yes=True))
                 self.assertEqual(str(error.exception), "consent: invalid data root; nothing recorded")
                 output.assert_not_called()
             self.assertEqual(before, {p.relative_to(self.home): p.read_bytes() for p in self.home.rglob("*") if p.is_file()})
 
     def test_revoke_without_state_is_idempotent(self):
-        spec = importlib.util.spec_from_file_location("root_refresh_empty", ROOT / "skills/status/scripts/refresh.py")
-        refresh = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(refresh)
+        spec = importlib.util.spec_from_file_location("root_usage_empty", ROOT / "skills/status/scripts/usage.py")
+        usage = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(usage)
         with mock.patch("builtins.print"):
-            refresh.cmd_consent(SimpleNamespace(revoke=True, yes=True))
-            refresh.cmd_consent(SimpleNamespace(revoke=True, yes=True))
+            usage.cmd_consent(SimpleNamespace(revoke=True, yes=True))
+            usage.cmd_consent(SimpleNamespace(revoke=True, yes=True))
         self.assertFalse(self.default.exists())
 
     def test_move_makes_existing_empty_target_private(self):
@@ -734,7 +734,24 @@ class DataRootCopiesTest(unittest.TestCase):
                     if (isinstance(node, ast.FunctionDef) and node.name == "carried_heads"
                             or isinstance(node, ast.Import) and any(a.name == "tempfile" for a in node.names)):
                         allowed.update(range(node.lineno, node.end_lineno + 1))
+            scratch = set()
+            if path.relative_to(ROOT).as_posix() == "skills/verify/scripts/checks.py":
+                # The merged tree is materialized in isolated scratch that holds no plugin data
+                # (review-merge-throughput.md D and Q3). Only the import and that one TemporaryDirectory call may name
+                # tempfile; both data-path rules stay in force everywhere in the file.
+                for node in ast.parse(source).body:
+                    if isinstance(node, ast.Import) and any(a.name == "tempfile" for a in node.names):
+                        scratch.update(range(node.lineno, node.end_lineno + 1))
+                    if isinstance(node, ast.FunctionDef) and node.name == "merge_tree_run":
+                        for inner in ast.walk(node):
+                            if (isinstance(inner, ast.Call) and isinstance(inner.func, ast.Attribute)
+                                    and inner.func.attr == "TemporaryDirectory"
+                                    and isinstance(inner.func.value, ast.Name) and inner.func.value.id == "tempfile"):
+                                scratch.update(range(inner.lineno, inner.end_lineno + 1))
             for line, text in enumerate(source.splitlines(), 1):
-                if re.search(r"\.finolabs/vibecode|FNL_STATE_DIR|\btempfile\b", text) and line not in allowed:
+                if line in allowed:
+                    continue
+                if (re.search(r"\.finolabs/vibecode|FNL_STATE_DIR", text)
+                        or re.search(r"\btempfile\b", text) and line not in scratch):
                     bad.append((str(path.relative_to(ROOT)), line))
         self.assertEqual(bad, [])

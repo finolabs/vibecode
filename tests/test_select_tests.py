@@ -406,9 +406,31 @@ class SelectTestsTest(unittest.TestCase):
         self.assertEqual(done.returncode, 2)
         self.assertEqual(done.stdout, '')
 
+    def test_selection_at_a_commit_reads_that_tree_not_the_working_folder(self):
+        # The merge check picks a pull request's modules at its head, whatever the clone has checked out.
+        self.git('switch', '-q', '-c', 'feature')
+        (self.repo / 'tests/test_beta.py').write_text('import alpha\n')
+        (self.repo / 'skills/fnl-one/references/terms.md').write_text('changed terms\n')
+        self.git('add', '.')
+        self.git('-c', 'user.name=Synthetic', '-c', 'user.email=synthetic@example.com', 'commit', '-qm', 'Add beta')
+        head = self.git('rev-parse', 'HEAD').strip()
+        self.git('switch', '-q', 'main')
+        self.assertFalse((self.repo / 'tests/test_beta.py').exists())
+        reasons, unnamed = select_tests.selected_at(self.repo, head, ['scripts/alpha.py',
+                                                                      'skills/fnl-one/references/terms.md'])
+        self.assertEqual(sorted(reasons), ['tests.test_alpha', 'tests.test_beta', 'tests.test_shared_copy'])
+        self.assertEqual(unnamed, [])
+        self.assertEqual(sorted(select_tests.modules_at(self.repo, head)),
+                         ['tests.test_alpha', 'tests.test_beta', 'tests.test_notes', 'tests.test_other',
+                          'tests.test_shared_copy'])
+
+    def test_selection_at_a_commit_the_clone_lacks_raises(self):
+        with self.assertRaises(ValueError):
+            select_tests.selected_at(self.repo, 'c' * 40, ['scripts/alpha.py'])
+
     def test_skill_copy_matches(self):
-        copy = ROOT / 'skills/verify/scripts/select_tests.py'
-        self.assertEqual(copy.read_bytes(), SCRIPT.read_bytes())
+        for copy in (ROOT / 'skills/verify/scripts/select_tests.py', ROOT / 'skills/review-gate/scripts/select_tests.py'):
+            self.assertEqual(copy.read_bytes(), SCRIPT.read_bytes())
 
 
 if __name__ == '__main__':

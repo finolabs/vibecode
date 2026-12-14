@@ -1,6 +1,7 @@
 """E2a source states and reader parity (settings-file.md parts 5, 8.3 and 13)."""
 # select-tests: reads tests/settings_e2a_fixture.py tests/fixtures/settings/conversion/heavy_prose.md
 import importlib.util
+import json
 import os
 from unittest import mock
 
@@ -30,7 +31,7 @@ BAD_DOCUMENTS = {
 def views(snap):
     return {
         "delegation": settings.delegation(snap),
-        "agent_snapshot": (settings.agent_snapshot("dashboard", snap), settings.agent_snapshot("pause", snap)),
+        "agent_snapshot": settings.agent_snapshot(snap),
         "project_progress": settings.project_progress(snap),
         "compaction_stop": (settings.compaction_stop(snap), settings.nudge_bands(snap)),
         "setup_features": settings.setup_features(snap),
@@ -41,7 +42,7 @@ def views(snap):
 
 OFF_VIEWS = {
     "delegation": {"delegation_mode": "suggest", "routing": "on", "auto_gate": "off"},
-    "agent_snapshot": (False, False),
+    "agent_snapshot": False,
     "project_progress": None,
     "compaction_stop": (None, (85, 95)),
     "setup_features": [],
@@ -50,7 +51,7 @@ OFF_VIEWS = {
 }
 ON_VIEWS = {
     "delegation": {"delegation_mode": "auto", "routing": "off", "auto_gate": "on"},
-    "agent_snapshot": (True, True),
+    "agent_snapshot": True,
     "project_progress": {},
     "compaction_stop": (50000, (70, 88)),
     "setup_features": ["quota"],
@@ -138,7 +139,7 @@ class SettingsStatesE2a(E2aRoot):
             read.assert_not_called()
 
     def test_legacy_heavy_readers_ignore_embedded_prose(self):
-        spec = importlib.util.spec_from_file_location("e2a_host_limits", REPO / "skills/checks/scripts/host_limits.py")
+        spec = importlib.util.spec_from_file_location("e2a_host_limits", REPO / "skills/verify/scripts/host_limits.py")
         limits = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(limits)
         from heavy_gate_hook import gate_on
@@ -638,6 +639,9 @@ class ActivationDiagnostics(E2aRoot):
         self.assertIn("stale section: reviews", item["reason"])
         self.assertNotIn("stale section: instruction_check", item["reason"])
         self.assertNotIn("private-decoy", item["reason"])
+        # A visible stale section keeps the step open: host.md must hold prose only.
+        self.assertEqual(upgrade_state.state("settings-file"), upgrade_state.OPEN)
+        self.host("## Notes\n```md\n## Instruction check\n```\n")
         self.assertEqual(upgrade_state.state("settings-file"), upgrade_state.DONE)
         self.install(document(extra="private-decoy"))
         item = checkup.settings_evidence(settings.load(canonical_only=True))
@@ -690,7 +694,7 @@ class ConvertedConsentStates(E2aRoot):
             "heavy_jobs.gate.enabled": settings.heavy_gate(snap)[0],
             "heavy_jobs.load_guard.enabled": settings.load_guard(snap) is not None,
             "project_progress.enabled": settings.project_progress(snap) is not None,
-            "agent_snapshot.enabled": settings.agent_snapshot("dashboard", snap),
+            "agent_snapshot.enabled": settings.agent_snapshot(snap),
             "instruction_check.enabled": settings.instruction_check(snap),
             "compaction_stop.enabled": settings.compaction_stop(snap) is not None,
             "quota_probe.enabled": bool(settings.quota_probe(snap, inventory=True)),
@@ -698,7 +702,8 @@ class ConvertedConsentStates(E2aRoot):
             "sandbox.network.github.com": bool(sandbox and "github.com" in sandbox["hosts"]),
             "reviews.auto_merge": settings.auto_merge(snap),
             "reviews.same_family_security_fallback": settings.security_fallback(snap),
-            "review_posting.claude": settings.review_posting(snap).get("claude") == "yes",
+            **{f"review_posting.{family}": settings.review_posting(snap).get(family) == "yes"
+               for family in settings.FAMILIES},
             "afk.excerpts_leave_the_machine": away.get("Excerpts leave the machine") == "yes",
             "afk.default_branch": away.get("Default branch") == "open",
             "afk.third_party_instructions": away.get("Third-party instructions") == "open",
@@ -708,42 +713,86 @@ class ConvertedConsentStates(E2aRoot):
         }
 
     def test_writer_revocations_survive_every_source_state_until_confirmed_rollback(self):
+        import checkup
         from settings_writer import transact
 
         template = (REPO / "tests/fixtures/settings/legacy/template.md").read_text()
-        original = template.replace("- Project progress: off", "- Project progress: on") + "\n" + HOST_ON
+        posting = "\n".join(f"- {family}: yes (checked 2026-12-01)" for family in settings.FAMILIES)
+        original = (template.replace("- Project progress: off", "- Project progress: on")
+                    .replace("- claude: yes (checked 2026-12-01)\n- codex: no (checked 2026-12-01)", posting)
+                    + "\n" + HOST_ON)
         original = original.replace("- Shared sandbox: on\n", "- Shared sandbox: on\n- Network: api.github.com, github.com\n")
+        disabled = template + "\n" + HOST_OFF
+        for before, after in (("\n## Auto gate\n\non\n", "\n## Auto gate\n\noff\n"),
+                              ("- Heavy-job gate: on", "- Heavy-job gate: off"),
+                              ("- Load guard: on", "- Load guard: off"),
+                              ("- Snapshot: on", "- Snapshot: off"),
+                              ("- Enabled: yes", "- Enabled: no"),
+                              ("- Instruction check: on", "- Instruction check: off"),
+                              ("- Same-family security fallback: yes", "- Same-family security fallback: no"),
+                              ("- Auto-merge: on", "- Auto-merge: off"),
+                              ("- claude: yes (checked", "- claude: no (checked")):
+            disabled = disabled.replace(before, after)
+        self.host(original)
+        initial = self.consent_answers()
+        self.assertTrue(all(initial.values()), initial)
+        off = dict.fromkeys(initial, False)
+        self.host(disabled)
+        self.assertEqual(self.consent_answers(), off)
         self.host(original)
         preview = transact("convert")
         transact("convert", token=preview.token)
         marker = self.host_path.read_text()
         on = self.consent_answers()
-        self.assertTrue(all(on.values()), on)
-        for area in sorted({key.split(".")[0] for key in on}):
+        self.assertEqual(on, initial)
+        areas = sorted({key.split(".")[0] for key in on})
+
+        for stale in (original, disabled):
+            with self.subTest(stale="on" if stale == original else "off", stored="on"):
+                self.host(marker + stale)
+                self.assertEqual(self.consent_answers(), on)
+                self.host(stale)
+                self.assertEqual(self.consent_answers(), on)
+                self.host_path.unlink()
+                self.assertEqual(self.consent_answers(), on)
+        self.host(marker)
+        for area in areas:
             value = {"enabled": False} if area == "project_progress" else {}
             update = transact("set", area=area, value=value)
             transact("set", area=area, value=value, token=update.token)
 
-        off = dict.fromkeys(on, False)
         revoked = self.path.read_bytes()
-        for host in (marker + original, original, None):
-            with self.subTest(host="absent" if host is None else "stale"):
-                if host is None:
-                    self.host_path.unlink()
-                else:
-                    self.host(host)
+        for stale in (original, disabled):
+            with self.subTest(stale="on" if stale == original else "off", stored="off"):
+                self.install(revoked)
+                self.host(stale)
                 self.assertEqual(self.consent_answers(), off)
-        self.host(marker + original)
-        self.path.unlink()
-        self.assertEqual(self.consent_answers(), off)
-        for word, raw in BAD_DOCUMENTS.items():
-            with self.subTest(refused=word):
-                self.install(raw, mode=0o644 if word == "file" else 0o600)
-                self.assertEqual(settings.load(canonical_only=True).word, word)
+                self.host_path.unlink()
                 self.assertEqual(self.consent_answers(), off)
-        for raw in (document(), {**document(), "schema": 2}):
-            self.install(raw)
-            self.assertEqual(self.consent_answers(), off)
+                self.host(marker + stale)
+                self.assertEqual(self.consent_answers(), off)
+                snap = settings.load(canonical_only=True)
+                reason = checkup.settings_evidence(snap)["reason"]
+                for area in areas:
+                    self.assertIn(f"stale section: {area}", reason)
+
+                self.path.unlink()
+                self.assertEqual(self.consent_answers(), off)
+                for word, raw in BAD_DOCUMENTS.items():
+                    with self.subTest(refused=word):
+                        self.install(raw, mode=0o644 if word == "file" else 0o600)
+                        self.assertEqual(settings.load(canonical_only=True).word, word)
+                        self.assertEqual(self.consent_answers(), off)
+                for area in areas:
+                    with self.subTest(absent=area):
+                        remaining = json.loads(revoked)
+                        del remaining[area]
+                        self.install(remaining)
+                        self.assertEqual(settings.state(area), "missing")
+                        self.assertEqual(self.consent_answers(), off)
+                self.install({**document(), "schema": 2})
+                self.assertEqual(settings.load(canonical_only=True).source, "unsupported")
+                self.assertEqual(self.consent_answers(), off)
 
         self.host(marker)
         self.install(revoked)

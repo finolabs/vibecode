@@ -19,7 +19,6 @@ REFUSALS = [
     ("conversion", "heavy_fenced", "heavy_jobs ambiguous"),
     ("conversion", "heavy_span", "heavy_jobs ambiguous"),
     ("conversion", "heavy_prose", "heavy_jobs ambiguous"),
-    ("legacy", "heavy_unit_test_memory", "heavy_jobs ambiguous"),
     ("legacy", "nudge_bands_reversed", "compaction_stop rejected"),
     ("legacy", "nudge_bands_duplicate", "compaction_stop rejected"),
     ("conversion", "posting_views", "review_posting views"),
@@ -179,14 +178,19 @@ class Conversion(legacy.TemporaryRoot):
         return {name: legacy.outcome(new if converted else old) for name, old, new in views}
 
     @staticmethod
-    def semantic_answer(name, outcome):
+    def expected_converted_answer(name, outcome):
         kind, value = outcome
         if kind != "value":
             return outcome
-        if name in ("review settings", "routing review settings", "heavy limits", "load guard reading"):
-            return kind, value[0]  # provenance is asserted separately
-        if name == "project progress":
-            return kind, value is not None  # enabled() and collect() do not consume the "Project progress" entry
+        # The JSON reader reports provenance separately from the removed Markdown line numbers.
+        if name in ("review settings", "routing review settings", "heavy limits"):
+            return kind, (value[0], {})
+        if name == "load guard reading":
+            return kind, (value[0], None)
+        if name == "project progress" and value is not None:
+            return kind, {}  # The JSON schema stores only enabled.
+        if name == "matrix models":
+            return kind, [model for model in value if model != "Allowed models (confirmed by user)"]
         return outcome
 
     def test_every_convertible_fixture_keeps_its_answers(self):
@@ -198,7 +202,7 @@ class Conversion(legacy.TemporaryRoot):
         old_defaults = self.reader_answers()
         for word, value in {"fallback": False, "auto-merge": False, "posting": {}, "quota executable": {},
                             "sandbox": None, "heavy gate": (False, []), "load guard": None,
-                            "snapshot dashboard": False, "snapshot pause": False, "compaction stop": None,
+                            "snapshot pause": False, "compaction stop": None,
                             "nudge bands": (85, 95),
                             "instruction check": False, "project progress": {},
                             "delegation gate": {"auto_gate": "off", "delegation_mode": "suggest"}}.items():
@@ -214,8 +218,12 @@ class Conversion(legacy.TemporaryRoot):
                 try:
                     preview = transact("convert", day=TODAY)
                 except ValueError as error:
-                    for line in str(error).splitlines():
-                        self.assertRegex(line, r"^not converted: [a-z_]+ (rejected|ambiguous|views|size)$")
+                    if settings.has_marker(raw.decode()):
+                        # The marker alone makes the install converted (part 4.3), so the writer refuses first.
+                        self.assertEqual(str(error), "already converted")
+                    else:
+                        for line in str(error).splitlines():
+                            self.assertRegex(line, r"^not converted: [a-z_]+ (rejected|ambiguous|views|size)$")
                     self.assertEqual((self.root / "host.md").read_bytes(), raw)
                     self.assertFalse((self.root / "settings.json").exists())
                     self.assertEqual(self.reader_answers(), before)
@@ -232,8 +240,7 @@ class Conversion(legacy.TemporaryRoot):
                     answers = self.reader_answers(converted=True)
                     for view in before:
                         with self.subTest(view=view):
-                            self.assertEqual(self.semantic_answer(view, before[view]),
-                                             self.semantic_answer(view, answers[view]))
+                            self.assertEqual(answers[view], self.expected_converted_answer(view, before[view]))
                     with mock.patch.object(settings, "_TEST_JSON_PATH", True):
                         snap = settings.load(TODAY)
                     self.assert_matrix_views(raw.decode(), host.decode(), snap)
@@ -246,7 +253,8 @@ class Conversion(legacy.TemporaryRoot):
                     path.unlink()
         expected = {"template", "progress_on", "progress_absent_line", "prose_only", "fix_now_1001",
                     "heavy_commands_65", "afk_retired", "afk_defaults", "quota_inventory", "sandbox",
-                    "delegate_valid", "delegate_legacy_state", "nudge_bands"}
+                    "delegate_valid", "delegate_legacy_state", "nudge_bands", "heavy_unit_test_memory",
+                    "limits_low_bounds", "limits_high_bounds", "limits_outside", "limits_absent"}
         self.assertEqual(expected - converted, set())
 
     def assert_matrix_views(self, original, converted, snap):
@@ -365,11 +373,13 @@ class Conversion(legacy.TemporaryRoot):
         for folder, name, raw in cases:
             with self.subTest(folder=folder, fixture=name):
                 self.host(raw.decode())
-                legacy_snap = settings.load(TODAY)
+                with mock.patch.object(settings, "LEGACY_ONLY", True):  # a marker alone would make it converted
+                    legacy_snap = settings.load(TODAY)
                 for area in settings.AREAS:
                     self.assertIn(settings.state(area, legacy_snap), ("legacy", "none"))
+                reported = [area for area in settings.AREAS if area != 'release_flow']
                 self.assertEqual(settings.show(legacy_snap),
-                                 [f"{area} source={settings.state(area, legacy_snap)}" for area in settings.AREAS])
+                                 [f"{area} source={settings.state(area, legacy_snap)}" for area in reported])
                 try:
                     stored, host = self.convert(raw)
                 except ValueError as error:
@@ -386,9 +396,9 @@ class Conversion(legacy.TemporaryRoot):
                                     for area in settings.AREAS}
                         self.assertEqual({area: settings.state(area, snap) for area in settings.AREAS}, expected)
                         self.assertEqual(settings.show(snap),
-                                         [f"{area} source={word}" for area, word in expected.items()]
-                                         + [f"settings missing: {area}" for area, word in expected.items()
-                                            if word == "missing"])
+                                         [f"{area} source={expected[area]}" for area in reported]
+                                         + [f"settings missing: {area}" for area in reported
+                                            if expected[area] == "missing"])
                     finally:
                         path.unlink()
 
@@ -400,7 +410,7 @@ class Conversion(legacy.TemporaryRoot):
                         snap = settings.load(TODAY)
                     self.assertEqual({settings.state(area, snap) for area in settings.AREAS}, {"invalid"})
                     self.assertEqual(settings.show(snap), [f"{area} source=invalid class=unknown-key"
-                                                          for area in settings.AREAS]
+                                                          for area in reported]
                                      + ["settings invalid: unknown-key"])
                 finally:
                     path.unlink()

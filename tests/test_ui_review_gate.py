@@ -533,14 +533,44 @@ class SnippetRules(unittest.TestCase):
         self.assertIn("2.3.3", a11y)
 
     def test_skill_folder_is_self_contained(self):
-        for path in SKILL.rglob("*"):
-            if path.is_file():
-                text = path.read_text(encoding="utf-8")
-                with self.subTest(file=str(path.relative_to(ROOT))):
+        with tempfile.TemporaryDirectory() as tmp:
+            installed = Path(tmp) / SKILL.name
+            shutil.copytree(SKILL, installed)
+            documents = [installed / "SKILL.md", *(installed / "references").rglob("*.md")]
+            # These names refer to the workspace under review or to named companion skills.
+            external = {"components.json", "package.json", "post_review.py", "merge_check.py",
+                        "review_route.py", "route_pick.py"}
+            for path in documents:
+                with self.subTest(file=str(path.relative_to(installed))):
+                    text = path.read_text(encoding="utf-8")
                     self.assertNotIn("../", text)
-                    for link in re.findall(r"\]\(([^)#]+)", text):
-                        if not link.startswith("http"):
-                            self.assertTrue((path.parent / link).is_file(), link)
+                    links = re.findall(r"\]\(([^)#]+)", text)
+                    named = set(re.findall(r"(?<![\w./-])((?:(?:scripts|references)/)?[\w.-]+\.(?:md|js|json|py|txt))\b",
+                                           text)) - external
+                    targets = [path.parent / link for link in links if not link.startswith("https://")]
+                    for name in named:
+                        if "/" in name:
+                            targets.append(installed / name)
+                        elif name == "SKILL.md":
+                            targets.append(installed / name)
+                        else:
+                            targets.append(installed / ("references" if name.endswith(".md") else "scripts") / name)
+                    for target in targets:
+                        self.assertTrue(target.resolve().is_relative_to(installed.resolve()), target)
+                        self.assertTrue(target.is_file(), target)
+            for script in (installed / "scripts").iterdir():
+                with self.subTest(script=script.name):
+                    self.assertNotIn("../", script.read_text(encoding="utf-8"))
+                    if script.suffix == ".py":
+                        command = [sys.executable, "-I", str(script), "--help"]
+                    elif NODE and script.suffix == ".js":
+                        command = [NODE, "--check", str(script)]
+                    else:
+                        continue
+                    done = subprocess.run(command, cwd=installed, env={}, capture_output=True, text=True, timeout=10)
+                    self.assertEqual(done.returncode, 0, done.stderr)
+                    if script.suffix == ".py":
+                        self.assertIn("usage:", done.stdout)
 
 
 def _load_pixels():

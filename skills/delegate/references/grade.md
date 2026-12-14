@@ -21,8 +21,8 @@ The grade fixes the budget and the run form; the resolver fixes the model and th
 | easy | 20 minutes | headless run | the coordinator |
 | medium | 30–45 minutes | headless run | the coordinator |
 | hard | 60–90 minutes; split a task that needs more | headless run | the coordinator, reading the receipt the delegate's `verify_claim.py` run wrote |
-| very hard | 90 minutes per headless sub-run | a session, not a headless run | the coordinator, reading the receipt the delegate's `verify_claim.py` run wrote |
-| ultra hard | 90 minutes per headless sub-run | a session, not a headless run | the coordinator, reading the receipt the delegate's `verify_claim.py` run wrote |
+| very hard | 90 minutes per headless sub-run | headless sub-runs; a session only in a case [Keep or hand off](route.md#keep-or-hand-off) lists | the coordinator, reading the receipt the delegate's `verify_claim.py` run wrote |
+| ultra hard | 90 minutes per headless sub-run | headless sub-runs; a session only in a case [Keep or hand off](route.md#keep-or-hand-off) lists | the coordinator, reading the receipt the delegate's `verify_claim.py` run wrote |
 
 **Model and effort fit the work** (owner decision, 30/11/2026, narrowing the effort default of 04/11/2026): every delegated or spawned agent, implementation and review, of every family, gets the model and the effort that `route_pick.py pick` (or `decision_matrix.py resolve`) prints for its row and level, so it spends no more tokens than the work needs; neither is inherited from the coordinator's session, and every command form passes both explicitly. A line marked `reason-required` needs its reason in the dispatch line and the ledger label, for example "<grade>: <why> → <model>, <effort>". Enforcer: the resolver prints the model, the effort and why, `route_task.py` the tier and effort of the resolved line, and both mark an escalation (`reason-required`, `reason=required`); passing them is advisory (agent judgment), and the plugin's agent files set their own effort in their frontmatter (host).
 

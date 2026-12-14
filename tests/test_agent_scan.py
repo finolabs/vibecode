@@ -78,7 +78,8 @@ class AgentScanTest(unittest.TestCase):
         self.config.unlink()
         self.config.parent.rmdir()
         self.config.parent.symlink_to(self.bin, target_is_directory=True)
-        self.assertIn("unsafe path", self.run_scan("--host", "claude", "--yes"))
+        # A symlinked data root is refused with the writer's bounded diagnostic (settings_writer.diagnostic).
+        self.assertIn("invalid data root", self.run_scan("--host", "claude", "--yes"))
         self.assertFalse((self.bin / "host.md").exists())
 
     def test_timeout_untrusted_version_and_fixed_commands(self):

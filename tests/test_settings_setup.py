@@ -69,6 +69,30 @@ class SettingsTransactions(E2aRoot):
             self.assertEqual(self.host_path.read_bytes(), initial)
             self.assertEqual(list(self.root.iterdir()), [self.host_path])
 
+    def test_conversion_keeps_persisted_active_away_lease_valid(self):
+        import afk
+
+        self.host((REPO / 'tests/fixtures/settings/conversion/afk_retired.md').read_text())
+        applied, notices = afk.read_settings()
+        self.assertEqual(len(notices), 2)
+        start = datetime.datetime(2026, 12, 1, tzinfo=datetime.timezone.utc).timestamp()
+        lease = {'id': 'a' * 32, 'start': start, 'expiry': start + 3600,
+                 'settings_hash': afk.digest(applied), 'repositories': ['b' * 64]}
+        during_lease = lease['start'] + 60
+        path = self.root / 'state/autopilot/lease.json'
+        with afk.private_folder() as folder:
+            afk.save_lease(folder, lease)
+            self.assertEqual(afk.lease_guard(folder, during_lease), (None, lease, applied))
+        original = path.read_bytes()
+
+        self.save('convert')
+
+        self.assertEqual(writer.settings.state('afk'), 'settings')
+        self.assertEqual(path.read_bytes(), original)
+        with afk.private_folder() as folder:
+            self.assertEqual(afk.lease_guard(folder, during_lease), (None, lease, applied))
+        self.assertEqual(afk.read_settings(), (applied, notices))
+
     def test_convert_preserves_canonical_mode_under_external_and_runtime_overrides(self):
         import mode
         import session_start
@@ -169,7 +193,8 @@ class SettingsTransactions(E2aRoot):
                 self.assertTrue(lines[0].startswith('reviews.auto_merge: off -> on from '))
                 self.assertNotIn('Token: ', output.getvalue())
                 for area in writer.settings.AREAS:
-                    self.assertTrue(any(line.startswith(area + ': ') and ' -> ' in line for line in lines), area)
+                    self.assertEqual(any(line.startswith(area + ': ') and ' -> ' in line for line in lines),
+                                     area != 'release_flow', area)
                 reviews = next(line for line in lines if line.startswith('reviews: '))
                 old, new = map(json.loads, reviews.removeprefix('reviews: ').split(' -> '))
                 self.assertEqual(old['fix_now_cap'], 5)
@@ -512,6 +537,22 @@ class SettingsTransactions(E2aRoot):
         self.assertEqual((self.root / writer.BACKUPS).stat().st_mode & 0o777, 0o700)
         self.assertTrue(all(path.stat().st_mode & 0o777 == 0o600 for path in kept))
 
+    def test_update_keeps_five_backups_when_a_descriptor_caches_its_listing(self):
+        real, seen, close = os.listdir, {}, os.close
+
+        def cached(path='.'):
+            return real(path) if not isinstance(path, int) else seen.setdefault(path, real(path))
+
+        def forget(fd):
+            seen.pop(fd, None)
+            close(fd)
+
+        self.save('convert')
+        with mock.patch.object(writer.os, 'listdir', cached), mock.patch.object(writer.os, 'close', forget):
+            for cap in range(7):
+                self.save('set', area='reviews', value={'fix_now_cap': cap})
+        self.assertEqual(len(self.backups('settings.json')), 5)
+
     def test_ordinary_routing_discards_captured_out_after_real_rebind(self):
         import copy
         import quota_probe as qp
@@ -612,27 +653,54 @@ class SettingsTransactions(E2aRoot):
         import quota_probe as qp
         from tests.test_settings_states import QUOTA
 
-        self.save('convert')
-        value = copy.deepcopy(QUOTA)
-        preview = self.plan('set', area='quota_probe', value=value)
-        applied = qp.timestamp('2026-12-01T00:10:00.800000Z')
-        current = applied + qp.timedelta(seconds=1)
-        with mock.patch.object(writer, 'now', return_value=applied):
-            self.plan('set', token=preview.token, approvals=['quota_probe.enabled'], area='quota_probe', value=value)
-        self.host_path.write_bytes(self.host_path.read_bytes() + b'\n## Quota probe\n- Quota probe: off\n')
-        self.save('set', area='reviews', value={'rework_limit': 3})
-        for micros, expected in ((300000, False), (800000, False), (800001, True)):
-            entry = {'measured': qp.stamp(applied.replace(microsecond=micros)), 'source': 'claude-usage',
+        def cache_reading(measured, current):
+            entry = {'measured': qp.stamp(measured), 'source': 'claude-usage',
                      'groups': [qp.group('week-all', 'weekly', .01, qp.stamp(current + qp.timedelta(days=1)))]}
             with qp.state_folder(create=True, writer=True) as folder:
                 qp.write_json(folder, 'quota.json', {'claude': {'claudealt': entry}})
                 qp.write_json(folder, 'backoff.json', {'claude': {'claudealt': {
                     'error': '', 'retry_after': qp.stamp(current + qp.timedelta(minutes=15))}}})
+
+        def assert_fallback(expected, changed, measured, current):
             with mock.patch.object(writer.settings, '_TEST_JSON_PATH', True), \
                     mock.patch.object(qp, 'program_change', return_value=None):
                 evidence = qp.live_evidence(current)
-                self.assertEqual(evidence['config_changed'], applied)
+                self.assertEqual(evidence['config_changed'], changed)
+                self.assertEqual(evidence['cache']['claude']['claudealt']['measured'], qp.stamp(measured))
                 self.assertEqual(qp.live_out(evidence, 'claude'), expected)
+
+        self.save('convert')
+        previous_apply = qp.timestamp('2026-12-01T00:08:58.000000Z')
+        value = copy.deepcopy(QUOTA)
+        with mock.patch.object(writer, 'now', return_value=previous_apply):
+            self.save('set', area='quota_probe', value=value, approvals=['quota_probe.enabled'])
+
+        # Change only the floor, so apply leaves the install's cached reading in place.
+        applied = qp.timestamp('2026-12-01T00:10:00.800000Z')
+        for label, lead in (('while waiting', qp.timedelta(seconds=1, microseconds=800000)),
+                            ('same second', qp.timedelta(microseconds=500000))):
+            opened = applied - qp.timedelta(seconds=3)
+            measured = applied - lead
+            current = applied + qp.timedelta(seconds=1)
+            value['weekly_floors']['claude/claudealt'] += 1
+            with mock.patch.object(writer, 'now', return_value=opened):
+                preview = self.plan('set', area='quota_probe', value=value)
+            cache_reading(measured, current)
+            assert_fallback(True, previous_apply, measured, current)
+            with mock.patch.object(writer, 'now', return_value=applied):
+                self.plan('set', token=preview.token, area='quota_probe', value=value)
+            with self.subTest(reading=label):
+                assert_fallback(False, applied, measured, current)
+            previous_apply = applied
+            applied += qp.timedelta(minutes=1)
+
+        self.host_path.write_bytes(self.host_path.read_bytes() + b'\n## Quota probe\n- Quota probe: off\n')
+        self.save('set', area='reviews', value={'rework_limit': 3})
+        for micros, expected in ((800000, False), (800001, True)):
+            with self.subTest(microsecond=micros):
+                measured = previous_apply.replace(microsecond=micros)
+                cache_reading(measured, current)
+                assert_fallback(expected, previous_apply, measured, current)
 
     def test_declined_mode_write_refuses_concurrent_edit_conversion_and_busy_root(self):
         import contextlib
@@ -648,7 +716,9 @@ class SettingsTransactions(E2aRoot):
             return output.getvalue().split('Token: ')[1].splitlines()[0]
 
         token = preview()
-        self.host_path.write_bytes(self.host_path.read_bytes() + b'Additional prose.\n')
+        # The concurrent edit is personal prose; appended at the end it would fall inside `## Reviews`, which
+        # conversion then refuses as ambiguous.
+        self.host_path.write_bytes(self.host_path.read_bytes().replace(b'Keep this.\n', b'Keep this.\nAdditional prose.\n'))
         with self.assertRaisesRegex(ValueError, 'preview stale'):
             mode.canonical_change(self.root, changes, True, token)
         token = preview()
@@ -662,20 +732,20 @@ class SettingsTransactions(E2aRoot):
         self.assertTrue(writer.settings.has_marker(self.host_path.read_text()))
 
     def test_feature_writer_binds_unrelated_edits_and_updates_only_its_area(self):
-        import agent_processes
+        import project_progress
 
         self.save('convert')
-        preview = agent_processes.configure('on', dry_run=True)
+        preview = project_progress.configure('off', dry_run=True)
         token = preview.split('Token: ')[1]
         self.save('set', area='reviews', value={'fix_now_cap': 1001})
         with self.assertRaisesRegex(ValueError, 'preview stale'):
-            agent_processes.configure('on', yes=True, token=token)
-        token = agent_processes.configure('on', dry_run=True).split('Token: ')[1]
-        agent_processes.configure('on', yes=True, token=token)
+            project_progress.configure('off', yes=True, token=token)
+        token = project_progress.configure('off', dry_run=True).split('Token: ')[1]
+        project_progress.configure('off', yes=True, token=token)
         values = json.loads(self.path.read_bytes())
         self.assertEqual(values['reviews']['fix_now_cap'], 1001)
-        self.assertTrue(values['agent_snapshot']['enabled'])
-        self.assertNotIn('## Agent snapshot', self.host_path.read_text())
+        self.assertFalse(values['project_progress']['enabled'])
+        self.assertNotIn('## Project progress', self.host_path.read_text())
 
     def test_compound_feature_preview_preserves_sibling_keys_and_refuses_drift(self):
         import compact_stop_setup

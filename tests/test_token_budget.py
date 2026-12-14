@@ -47,9 +47,17 @@ STARTUP_HOOKS = {
     "proof_nudge.py start stdout (Claude Code)": ("proof_nudge.py", ("start",), False),
 }
 HOST_STARTUP = {
-    ".claude-plugin": ["session_start.py stdout", "update_check.py stdout",
-                       "metrics_hook.py startup stdout (Claude Code)", "proof_nudge.py start stdout (Claude Code)"],
-    ".codex-plugin": ["session_start.py stdout", "update_check.py stdout", "metrics_hook.py --host codex startup stdout"],
+    ".claude-plugin": [
+        ("session_start.py stdout", "startup|resume|clear|compact"),
+        ("update_check.py stdout", "startup"),
+        ("metrics_hook.py startup stdout (Claude Code)", None),
+        ("proof_nudge.py start stdout (Claude Code)", None),
+    ],
+    ".codex-plugin": [
+        ("session_start.py stdout", None),
+        ("update_check.py stdout", "startup"),
+        ("metrics_hook.py --host codex startup stdout", None),
+    ],
     ".antigravity-plugin": [],
 }
 
@@ -70,14 +78,14 @@ HOOK_CEILINGS = {
 
 # Task scenarios (spec "Task scenarios"): files under skills/ counted once per path; SKILL.md counts its body.
 SCENARIOS = {
-    "small fix through coding-router": (6415.75, [  # 5,832.5
+    "small fix through coding-router": (6415.75, [
         "coding-router/SKILL.md",
         "coding-router/references/proportion.md",
         "coding-router/references/workflows/none.md",
-        "checks/SKILL.md",
-        "checks/references/proportion.md",
+        "verify/SKILL.md",
+        "verify/references/proportion.md",
     ]),
-    "delegated code review through delegate, then review-gate": (44190.025, [  # 40,172.75
+    "delegated code review through delegate, then review-gate": (44190.025, [
         "delegate/SKILL.md",
         "delegate/references/entry.md",
         "delegate/references/delegation-mode.md",
@@ -102,7 +110,7 @@ SCENARIOS = {
         "review-gate/references/convergence.md",
         "review-gate/references/relay-and-posting-setup.md",
         "review-gate/references/rework.md",
-        "checks/SKILL.md",
+        "verify/SKILL.md",
     ]),
     "release pass through versioning": (16776.65, [  # 15,251.5
         "versioning/SKILL.md",
@@ -119,50 +127,50 @@ CONDITIONAL_CEILINGS = {
     "coding-router/references/decisions.md": 187,                 # 170
     "coding-router/references/checkpoint.md": 269.775,            # 245.25
     "coding-router/references/pr-marker.md": 411.125,             # 373.75
-    "checks/references/checks.md": 2578.675,                      # 2,344.25
-    "checks/references/ci.md": 1609.575,                          # 1,463.25
-    "checks/references/proportion.md": 778.8,                     # 708
-    "checks/references/accepting.md": 1147.575,                   # 1,043.25
-    "checks/references/judgments.md": 924.55,                     # 840.5
+    "verify/references/checks.md": 2578.675,
+    "verify/references/ci.md": 1609.575,                          # 1,463.25
+    "verify/references/proportion.md": 778.8,                     # 708
+    "verify/references/accepting.md": 1147.575,
+    "verify/references/judgments.md": 924.55,                     # 840.5
     "tidy/SKILL.md": 1717.65,                                     # 1,561.5
     "tidy/references/titles.md": 1642.85,                         # 1,493.5
     "tidy/references/handover.md": 854.425,                       # 776.75
     "tidy/references/knowledge.md": 1163.8,                       # 1,058
     "tidy/references/context-pressure.md": 1745.7,                # 1,587
-    "commit-messages/SKILL.md": 1290.575,                         # 1,173.25
-    "commit-messages/references/branches.md": 1489.4,             # 1,354
-    "review-gate/SKILL.md": 2502.225,                             # 2,274.75
-    "review-gate/references/routing-and-posting.md": 5318.775,    # 4,835.25
-    "review-gate/references/reviewers.md": 2908.125,              # 2,643.75
+    "commit-messages/SKILL.md": 1290.575,
+    "commit-messages/references/branches.md": 1489.4,
+    "review-gate/SKILL.md": 2870,
+    "review-gate/references/routing-and-posting.md": 5318.775,
+    "review-gate/references/reviewers.md": 3230,
     "review-gate/references/convergence.md": 1036.75,             # 942.5
-    "review-gate/references/merge-check.md": 4947.8,              # 4,498
+    "review-gate/references/merge-check.md": 5630,
     "security-review-gate/SKILL.md": 1571.35,                     # 1,428.5
-    "ui-review-gate/SKILL.md": 2979.9,                             # 2,709
+    "ui-review-gate/SKILL.md": 2979.9,
     "delegate/references/agents/claude-code.md": 1366.75,         # 1,242.5
     "delegate/references/agents/antigravity.md": 3663.275,        # 3,330.25
     "delegate/references/agents/zcode.md": 1191.025,              # 1,082.75
     "delegate/references/host-template.md": 4178.075,             # 3,798.25
-    "delegate/references/dispatch.md": 1763.85,                   # 1,603.5
+    "delegate/references/dispatch.md": 1763.85,
     "delegate/references/parallel-dispatch.md": 2330.625,         # 2,118.75
-    "delegate/references/heavy-jobs.md": 384.45,                  # 349.5
+    "delegate/references/heavy-jobs.md": 384.45,
     "delegate/references/handover-after-an-interrupted-run.md": 70.95,  # 64.5
     "delegate/references/route-judgment.md": 611.325,             # 555.75
-    "delegate/references/coordinator-sessions.md": 1509.2,        # 1,372
+    "delegate/references/coordinator-sessions.md": 1509.2,
     "plugin-packaging/SKILL.md": 2344.65,                         # 2,131.5
 }
 
 # The spec's isolated startup profile: an empty home as working folder and as the password database's home,
-# a literal environment, `{}` on stdin, and update_check.py's detached fetch replaced with a no-op.
+# a literal environment, `{}` on stdin, and an installed version fixture with no detached fetch.
 CHILD = (
-    "import importlib, pwd, runpy, sys\n"
+    "import importlib, os, pwd, runpy, sys\n"
     "home, scripts, script = sys.argv[1:4]\n"
-    "real = pwd.getpwuid\n"
-    "pwd.getpwuid = lambda uid: pwd.struct_passwd((*real(uid)[:5], home, real(uid)[6]))\n"
+    "pwd.getpwuid = lambda uid: pwd.struct_passwd(('demo', '', uid, os.getgid(), '', home, '/bin/sh'))\n"
     "sys.path.insert(0, scripts)\n"
     "sys.argv = [script, *sys.argv[4:]]\n"
     "if script.endswith('/update_check.py'):\n"
     "    module = importlib.import_module('update_check')\n"
     "    module.start_fetch = lambda: None\n"
+    "    module.installed_version = lambda: '0.4.0'\n"
     "    sys.exit(module.main(sys.argv[1:]))\n"
     "runpy.run_path(script, run_name='__main__')\n"
 )
@@ -205,7 +213,7 @@ def checkout_free_base(candidates=None):
 def hook_stdout(script, *args, expect_output=False):
     with tempfile.TemporaryDirectory(dir=checkout_free_base()) as home:
         env = {"HOME": home, "PATH": "/usr/bin:/bin", "CLAUDE_PLUGIN_ROOT": str(ROOT)}
-        done = subprocess.run([sys.executable, "-I", "-c", CHILD, home, str(SCRIPTS), str(SCRIPTS / script), *args],
+        done = subprocess.run([sys.executable, "-I", "-S", "-c", CHILD, home, str(SCRIPTS), str(SCRIPTS / script), *args],
                               input="{}", capture_output=True, text=True, env=env, cwd=home, timeout=30)
     if done.returncode != 0:
         raise AssertionError(f"{script} exited {done.returncode}")
@@ -247,19 +255,20 @@ def manifest_startup_calls(folder):
     """(script, arguments) of every SessionStart handler a host manifest names."""
     manifest = json.loads((ROOT / folder / "plugin.json").read_text(encoding="utf-8"))
     if "hooks" not in manifest:
-        return set()
+        return []
     hooks = json.loads((ROOT / manifest["hooks"]).read_text(encoding="utf-8"))["hooks"]
-    calls = set()
+    calls = []
     for group in hooks.get("SessionStart", []):
         for hook in group["hooks"]:
             if "args" in hook:
                 script, *args = hook["args"]
-                calls.add((Path(script).name, tuple(args)))
+                calls.append((Path(script).name, tuple(args), group.get("matcher")))
                 continue
             match = re.search(r'/scripts/([\w.]+\.py)"([^;]*)', hook["command"])
             if not match:
                 raise AssertionError(f"{folder}: unreadable startup command")
-            calls.add((match[1], tuple(arg for arg in match[2].split() if ">" not in arg)))
+            args = tuple(arg for arg in match[2].split() if ">" not in arg)
+            calls.append((match[1], args, group.get("matcher")))
     return calls
 
 
@@ -312,18 +321,21 @@ class TokenBudgetTest(unittest.TestCase):
 
     def test_startup_handlers_match_the_host_manifests(self):
         for folder, rows in HOST_STARTUP.items():
-            self.assertEqual(manifest_startup_calls(folder), {STARTUP_HOOKS[row][:2] for row in rows}, folder)
+            expected = [(*STARTUP_HOOKS[row][:2], matcher) for row, matcher in rows]
+            self.assertCountEqual(manifest_startup_calls(folder), expected, folder)
 
     def test_per_prompt_and_per_tool_hook_messages_stay_within_their_ceilings(self):
         self.check(measure_hooks(), HOOK_CEILINGS)
 
     def test_task_scenarios_stay_within_their_ceilings(self):
+        required("task scenarios", SCENARIOS)
         totals = {name: sum(skill_file(p) for p in required(name, paths)) for name, (_, paths) in SCENARIOS.items()}
         for name, (_, paths) in SCENARIOS.items():
             self.assertEqual(len(set(paths)), len(paths), f"{name}: a file is counted twice")
         self.check(totals, {name: limit for name, (limit, _) in SCENARIOS.items()})
 
     def test_conditional_scenario_files_stay_within_their_ceilings(self):
+        required("conditional ceilings", CONDITIONAL_CEILINGS)
         self.check({p: skill_file(p) for p in CONDITIONAL_CEILINGS}, CONDITIONAL_CEILINGS)
 
 

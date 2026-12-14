@@ -1,4 +1,5 @@
-# Frozen copy of the reader functions of scripts/review_limits.py at dev/v0.4.0 (858eea53).
+# Frozen copy of the reader functions of scripts/review_limits.py at dev/v0.4.0 (858eea53), with the review brief
+# settings of cc5e6184, the last change to its own reader before it read through settings.py.
 # Test fixture for tests/test_settings_parity.py (docs/specs/settings-file.md part 8.3); not imported by product code.
 import datetime
 import math
@@ -78,3 +79,15 @@ def rework_limit(text):
 
 def fix_now_cap(text):
     return review_settings(text)[0]["Fix-now cap"]
+
+
+# The review brief's settings (docs/specs/review-scope.md C1 rule 7 and E1 item 6).
+SETTINGS.update({"Review test modules": (4, 0, 20), "PR size limit": (1500, 100, None)})
+
+
+def review_test_modules(text):
+    return review_settings(text)[0]["Review test modules"]
+
+
+def pr_size_limit(text):
+    return review_settings(text)[0]["PR size limit"]

@@ -95,8 +95,16 @@ def depleted(family):
             f"5h 5h: 3% remaining, resets {stamp(current + timedelta(hours=2))}"]
 
 
+def synthetic_home(test):
+    """Keep this machine's own settings and decision matrix out of in-process command tests."""
+    folder = tempfile.TemporaryDirectory()
+    test.addCleanup(folder.cleanup)
+    account(test, Path(folder.name) / "home")
+
+
 class PickTest(unittest.TestCase):
     def setUp(self):
+        synthetic_home(self)
         self.rp = load()
 
     def pick(self, text=None, work_type="frontend", level=3, author=None, quota=()):
@@ -422,6 +430,7 @@ class ModelsTest(unittest.TestCase):
     """docs/specs/matrix-models.md: `--kind`, optional `--type`, the model per dispatch and the quota fallback."""
 
     def setUp(self):
+        synthetic_home(self)
         self.rp = load()
 
     def lines(self, kind="implement", work_type=None, level=3, quota=(), matrix=OWNER):
@@ -546,7 +555,7 @@ class ModelsTest(unittest.TestCase):
         self.assertEqual(c("codex", None, "implement", 2), ("gpt-6.2-sol", "low", "matrix-implement-2,level-2", False))
         self.assertEqual(c("codex", None, "code-review", 4)[:2], ("gpt-6.2-sol", "high"))
         # Astra runs at medium wherever the defaults pick it (spec decision 41, owner decision 09/12/2026).
-        self.assertEqual(c("codex", None, "implement", 5)[:2], ("gpt-6.2-astra", "medium"))
+        self.assertEqual(c("codex", None, "implement", 5)[:2], ("gpt-6.3-astra", "medium"))
         self.assertEqual(c("codex", None, "implement", 2, "transcription")[:2], ("gpt-6.1-terra", "low"))
         self.assertEqual(c("codex", "gpt-6-luna", "code-review", 2)[:3],
                          ("gpt-6.1-terra", "medium", "excluded-pin,matrix-code-review-2,level-2"))
@@ -820,6 +829,7 @@ class PlanKindTest(unittest.TestCase):
     """docs/specs/plan-kind.md: `--kind plan` puts the `plan` role holder first; the rest keep line order."""
 
     def setUp(self):
+        synthetic_home(self)
         self.rp = load()
 
     def lines(self, kind="plan", level=3, quota=(), matrix=PLAN):

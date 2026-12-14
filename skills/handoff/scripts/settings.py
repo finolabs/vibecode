@@ -46,6 +46,7 @@ AREAS = {
     "compaction_stop": ("## Compaction stop",),
     "setup_features": ("## Setup features",),
     "instruction_check": ("## Instruction check",),
+    "release_flow": (),
 }
 
 # Test-only injection (docs/specs/settings-file.md part 5): tests set this to True to reach the JSON read path
@@ -77,11 +78,14 @@ FLOOR_KEY = re.compile(r"(claude|codex|agy)/([A-Za-z0-9_-]{1,32})")
 QUOTA_AGENTS = ("agy", "claude", "codex")
 MAX_INSTALLS = 4
 HEAVY_BOUNDS = {"load": (1, 256), "memory_gb": (0, 64), "memory_window_seconds": (1, 900),
-                "swapout_mb_per_second": (0, 10000), "wait_minutes": (1, 720), "max_minutes": (1, 720)}
+                "swapout_mb_per_second": (0, 10000), "wait_minutes": (1, 720), "max_minutes": (1, 720),
+                "unit_test_memory_gb": (0.125, 4), "unit_test_ceiling_gb": (0.125, 4), "light_slots": (1, 6),
+                # `Light load` takes any positive number (docs/specs/heavy-jobs.md); checked apart.
+                "light_load": (None, None)}
 AFK_HOSTS = ("Claude Code", "Codex", "Antigravity")
 AFK_NOTICES = ("strict-removed", "limits-removed")
 SETUP_FEATURES = ("delegation", "roles", "quota", "afk", "metrics", "compaction", "companions", "project", "verify",
-                  "auto-merge")
+                  "auto-merge", "release")
 
 
 def _no_repeat(pairs):
@@ -243,11 +247,11 @@ def _check_review_posting(area, today):
 
 
 def _check_reviews(area, today):
-    _obj(area, ("rework_limit", "fix_now_cap", "same_family_security_fallback", "auto_merge"))
-    if "rework_limit" in area:
-        _int(area["rework_limit"], 2, 4)
-    if "fix_now_cap" in area:
-        _int(area["fix_now_cap"], 0)
+    _obj(area, (*REVIEW_KEYS.values(), "same_family_security_fallback", "auto_merge"))
+    for label, key in REVIEW_KEYS.items():
+        if key in area:
+            _, low, high = REVIEW_LIMITS[label]
+            _int(area[key], low, high)
     for key, allowed in (("same_family_security_fallback", ("yes", "no")), ("auto_merge", ("on", "off"))):
         if key in area:
             entry = _obj(area[key], ("value", "date"))
@@ -352,7 +356,12 @@ def _check_heavy_jobs(area, today):
     _obj(area, ("limits", "gate", "load_guard"))
     if "limits" in area:
         for key, value in _obj(area["limits"], HEAVY_BOUNDS).items():
+            if key == "light_load":
+                _number(value, positive=True)
+                continue
             _number(value, *HEAVY_BOUNDS[key])
+            if key == "light_slots" and not isinstance(value, int):
+                raise Refused("type")
             if not _three_decimals(value):
                 raise Refused("bound")
     if "gate" in area:
@@ -439,6 +448,15 @@ def _check_enabled(area, today):
         _bool(area["enabled"])
 
 
+def _check_release_flow(area, today):
+    keys = ("release_branch", "dev_build")
+    _obj(area, keys)
+    if not all(key in area for key in keys):
+        raise Refused("required")
+    for key in keys:
+        _bool(area[key])
+
+
 def _check_compaction_stop(area, today):
     _obj(area, ("enabled", "limit_bytes", "nudge_bands"))
     if "enabled" in area:
@@ -481,6 +499,7 @@ CHECKS = {
     "sandbox": _check_sandbox, "afk": _check_afk, "agent_snapshot": _check_enabled,
     "project_progress": _check_enabled, "compaction_stop": _check_compaction_stop,
     "setup_features": _check_setup_features, "instruction_check": _check_instruction_check,
+    "release_flow": _check_release_flow,
 }
 
 
@@ -703,6 +722,8 @@ def show(snap=None):
     lines = []
     for area in AREAS:
         current = snap.state(area)
+        if area == "release_flow" and current != "settings":
+            continue
         line = f"{area} source={current}"
         if current == "invalid":
             line += f" class={snap.word}"
@@ -712,7 +733,8 @@ def show(snap=None):
     elif snap.source == "unsupported":
         lines.append("settings written by a newer version; update the plugin")
     elif snap.source in ("settings", "missing"):
-        lines += [f"settings missing: {area}" for area in AREAS if snap.state(area) == "missing"]
+        lines += [f"settings missing: {area}" for area in AREAS
+                  if area != "release_flow" and snap.state(area) == "missing"]
     if snap.converted and snap.source is not None:
         stale = {area for _, _, _, _, area in _conversion_spans(snap.host(), {})}
         lines.extend(f"stale section: {area}" for area in sorted(stale))
@@ -766,16 +788,17 @@ def _legacy_review_section(text, heading, maximum=10):
     return lines if len(lines) <= maximum else None
 
 
-REVIEW_LIMITS = {"Rework limit": (4, 2, 4), "Fix-now cap": (5, 0, None)}
-# The review brief's settings (docs/specs/review-scope.md C1 rule 7 and E1 item 6). Like the
-# unit-test heavy limits, they have no schema key yet: host.md rows are read, conversion refuses them.
-REVIEW_BRIEF_LIMITS = {"Review test modules": (4, 0, 20), "PR size limit": (1500, 100, None)}
-LEGACY_REVIEW_LIMITS = {**REVIEW_LIMITS, **REVIEW_BRIEF_LIMITS}
+# Name: (default, minimum, maximum or None). The last two are the review brief's settings
+# (docs/specs/review-scope.md C1 rule 7 and E1 item 6).
+REVIEW_LIMITS = {"Rework limit": (4, 2, 4), "Fix-now cap": (5, 0, None),
+                 "Review test modules": (4, 0, 20), "PR size limit": (1500, 100, None)}
+REVIEW_KEYS = {"Rework limit": "rework_limit", "Fix-now cap": "fix_now_cap",
+               "Review test modules": "review_test_modules", "PR size limit": "pr_size_limit"}
 
 
 def _legacy_review_settings(text):
     """review_limits.py `review_settings`."""
-    values = {name: default for name, (default, _, _) in LEGACY_REVIEW_LIMITS.items()}
+    values = {name: default for name, (default, _, _) in REVIEW_LIMITS.items()}
     lines, sections, active, fence = {}, [], None, None
     for number, line in enumerate(text.splitlines(), 1):
         mark = re.match(r"^\s*(`{3,}|~{3,})", line)
@@ -795,7 +818,7 @@ def _legacy_review_settings(text):
             active.append((number, line))
     if len(sections) != 1:
         return values, lines
-    for name, (_, minimum, maximum) in LEGACY_REVIEW_LIMITS.items():
+    for name, (_, minimum, maximum) in REVIEW_LIMITS.items():
         key = f"- {name}:"
         entries = [(number, line) for number, line in sections[0] if line.startswith(key)]
         if len(entries) != 1:
@@ -947,19 +970,13 @@ def _legacy_unreachable(text, own=None):
 
 HEAVY_DEFAULTS = {"load": 25.0, "memory_gb": 4.0, "wait_minutes": 40.0, "max_minutes": 90.0,
                   "memory_window_seconds": 60.0, "swapout_mb_per_second": 5.0,
-                  "unit_test_memory_gb": 0.5, "unit_test_ceiling_gb": 2.0, "light_slots": 3, "light_load": 15.0}
-UNIT_TEST_LIMITS = {"Unit test memory minimum GB": "unit_test_memory_gb",
-                    "Unit test memory ceiling GB": "unit_test_ceiling_gb"}
-# The light-slot limits (docs/specs/heavy-jobs.md) have no schema key yet either: read from host.md,
-# refused by conversion. `Light load` takes any positive number; `Light slots` an integer from 1 to 6.
-LIGHT_LIMITS = {"Light slots": "light_slots", "Light load": "light_load"}
-LEGACY_HEAVY_BOUNDS = {**HEAVY_BOUNDS, **dict.fromkeys(UNIT_TEST_LIMITS.values(), (0.125, 4.0)),
-                       "light_slots": (1, 6)}
+                  "unit_test_memory_gb": 1.5, "unit_test_ceiling_gb": 2.0, "light_slots": 3, "light_load": 15.0}
 HEAVY_KEYS = {"Load limit": "load", "Memory minimum GB": "memory_gb", "Wait cap minutes": "wait_minutes",
               "Max job minutes": "max_minutes", "Memory window seconds": "memory_window_seconds",
-              "Swap-out limit MB per second": "swapout_mb_per_second"}
-LEGACY_HEAVY_KEYS = {**HEAVY_KEYS, **UNIT_TEST_LIMITS, **LIGHT_LIMITS}
-KEY_LINE = re.compile(r"(?:- )?(%s): (\d{1,15}(?:\.\d{1,15})?)" % "|".join(map(re.escape, LEGACY_HEAVY_KEYS)))
+              "Swap-out limit MB per second": "swapout_mb_per_second",
+              "Unit test memory minimum GB": "unit_test_memory_gb", "Unit test memory ceiling GB": "unit_test_ceiling_gb",
+              "Light slots": "light_slots", "Light load": "light_load"}
+KEY_LINE = re.compile(r"(?:- )?(%s): (\d{1,15}(?:\.\d{1,15})?)" % "|".join(map(re.escape, HEAVY_KEYS)))
 SHORT_VALUE = re.compile(r"\d{1,6}(?:\.\d{1,3})?")
 
 
@@ -975,7 +992,7 @@ def _legacy_heavy_limits(text):
             continue
         match = KEY_LINE.fullmatch(line.strip())
         if match:
-            key, value = LEGACY_HEAVY_KEYS[match[1]], float(match[2])
+            key, value = HEAVY_KEYS[match[1]], float(match[2])
             if key == "light_load":
                 if value > 0:
                     values[key], lines[key] = value, number
@@ -986,7 +1003,7 @@ def _legacy_heavy_limits(text):
                 if value != int(value):
                     continue
                 value = int(value)
-            low, high = LEGACY_HEAVY_BOUNDS[key]
+            low, high = HEAVY_BOUNDS[key]
             if low <= value <= high:
                 values[key], lines[key] = value, number
     return values, lines
@@ -1070,8 +1087,8 @@ def _legacy_load_guard(text):
         return None, None
 
 
-def _legacy_snapshot_dashboard(text):
-    """agent_processes.py `section` (a fence closes on a marker run even with text after it)."""
+def _legacy_snapshot_old_fence(text):
+    """The retired reader's fence grammar, kept to refuse ambiguous legacy conversions."""
     lines, fence = [], None
     for line in text.splitlines():
         match = re.match(r"^\s*(`{3,}|~{3,})", line)
@@ -1220,7 +1237,7 @@ def _legacy_setup_features(text):
     end = headings[index + 1][0] if index + 1 < len(headings) else len(text)
     body = text[headings[index][0]:end].splitlines()[1:]
     lines = [line.rstrip() for line in body if line.strip()]
-    if len(lines) > 10:
+    if len(lines) > len(SETUP_FEATURES):
         return None
     found = []
     for line in lines:
@@ -1556,10 +1573,7 @@ def review_settings(snap=None):
     current, area = _area(snap, "reviews")
     if current not in ("legacy", "none"):
         area = area or {}
-        values = {label: area.get(key, REVIEW_LIMITS[label][0])
-                  for label, key in (("Rework limit", "rework_limit"), ("Fix-now cap", "fix_now_cap"))}
-        values.update({label: default for label, (default, _, _) in REVIEW_BRIEF_LIMITS.items()})
-        return values, {}
+        return {label: area.get(key, REVIEW_LIMITS[label][0]) for label, key in REVIEW_KEYS.items()}, {}
     return _legacy_review_settings(snap.host())
 
 
@@ -1730,11 +1744,11 @@ def matrix_inventory(snap):
         raise ValueError('duplicate inventory')
     if not spans:
         return None, None
-    coordinator, rows, seen = None, {}, set()
+    found, rows, seen = None, {}, set()
     for line in _matrix_unfenced(text[spans[0][0]:spans[0][1]]):
         match = re.fullmatch(r'Coordinator: (.+)', line.strip())
         if match:
-            coordinator = AGENT_NAMES.get(match[1].strip())
+            found = AGENT_NAMES.get(match[1].strip())
             continue
         cells = [cell.strip() for cell in line.strip().strip('|').split('|')]
         if len(cells) != 5 or cells[0] not in AGENT_NAMES:
@@ -1743,7 +1757,7 @@ def matrix_inventory(snap):
         present = {'yes': True, 'no': False}.get(cells[1], 'unverified')
         rows[family] = ('unverified', None) if family in seen else (present, cells[4])
         seen.add(family)
-    return coordinator, rows
+    return found, rows
 
 
 def coordinator(snap=None):
@@ -1777,7 +1791,8 @@ def heavy_limits(snap=None):
     current, area = _area(snap, "heavy_jobs")
     if current == "settings":
         values = dict(HEAVY_DEFAULTS)
-        values.update({key: float(value) for key, value in area.get("limits", {}).items()})
+        values.update({key: int(value) if key == "light_slots" else float(value)
+                       for key, value in area.get("limits", {}).items()})
         return values, {}
     if current in ("missing", "invalid", "unsupported"):
         return dict(HEAVY_DEFAULTS), {}
@@ -1824,19 +1839,21 @@ def load_guard(snap=None):
     return load_guard_reading(snap)[0]
 
 
-def agent_snapshot(view, snap=None):
-    """`dashboard`: agent_processes.py `enabled`; `pause`: pause.py `host_section_on`."""
-    if view not in ("dashboard", "pause"):
-        raise ValueError("view")
-    if view == "dashboard" and os.environ.get("FNL_AGENT_SNAPSHOT", "").lower() == "off":
-        return False
+def agent_snapshot(snap=None):
+    """The opt-in for reading a recent snapshot kept by an older installation."""
     snap = _snap(snap)
     current, area = _area(snap, "agent_snapshot")
     if current == "settings":
         return bool(area.get("enabled", False))
     if current in ("missing", "invalid", "unsupported") or snap.error is not None:
         return False
-    return (_legacy_snapshot_dashboard if view == "dashboard" else _legacy_snapshot_pause)(snap.host())
+    return _legacy_snapshot_pause(snap.host())
+
+
+def release_flow(snap=None):
+    """The explicitly stored user defaults, with no legacy or environment form."""
+    current, area = _area(snap or load(canonical_only=True), "release_flow")
+    return dict(area) if current == "settings" else {}
 
 
 def project_progress(snap=None):
@@ -1956,7 +1973,7 @@ def provenance(area, key, snap=None):
         if area == "heavy_jobs" and key == "Load guard" and os.environ.get("FNL_LOAD_GUARD", "").lower() == "off":
             return "built-in default"
         stored = snap.data[area]
-        path = {"Rework limit": ("rework_limit",), "Fix-now cap": ("fix_now_cap",),
+        path = {**{label: (stored,) for label, stored in REVIEW_KEYS.items()},
                 "Load guard": ("load_guard", "enabled")}.get(key, ("limits", key))
         for part in path:
             stored = stored.get(part, {}) if isinstance(stored, dict) else {}
@@ -2430,8 +2447,8 @@ def _convert_posting(text, lines, today):
 
 
 def _convert_reviews(text, lines, today):
-    keys = {"Rework limit": "rework_limit", "Fix-now cap": "fix_now_cap",
-            "Same-family security fallback": "same_family_security_fallback", "Auto-merge": "auto_merge"}
+    keys = {**REVIEW_KEYS, "Same-family security fallback": "same_family_security_fallback",
+            "Auto-merge": "auto_merge"}
     _known_rows(lines, re.compile(r"- (?:" + "|".join(keys) + r"):"))
     values, locations = _legacy_review_settings(text)
     found = {keys[key]: values[key] for key in locations}
@@ -2448,8 +2465,6 @@ def _convert_reviews(text, lines, today):
 
 
 def _convert_heavy(text, lines):
-    # The unit-test limits shipped after part 4.2 was written. Until they have schema keys,
-    # treat those rows as outside the conversion grammar and leave the entire host file intact.
     prefixes = "|".join((*HEAVY_KEYS, *LOAD_GUARD_KEYS, "Heavy-job gate", "Heavy command"))
     _known_rows([line.strip() for line in lines], re.compile(r"(?:- )?(?:" + prefixes + r"):"))
     values, locations = _legacy_heavy_limits(text)
@@ -2458,8 +2473,6 @@ def _convert_heavy(text, lines):
         raise _CannotConvert("rejected")
     found = {}
     if locations:
-        if any(key not in HEAVY_BOUNDS for key in locations):
-            raise _CannotConvert("views")
         found["limits"] = {key: values[key] for key in locations}
     if commands or any(line.strip().removeprefix("- ").startswith("Heavy-job gate:") for line in lines):
         found["gate"] = {"enabled": gate, **({"commands": commands} if commands else {})}
@@ -2557,7 +2570,7 @@ def _convert_area(area, heading, text, body, today):
         return result
     if area == "agent_snapshot":
         _known_rows(lines, re.compile(r"- Snapshot:"))
-        on = _legacy_snapshot_dashboard(text)
+        on = _legacy_snapshot_old_fence(text)
         if on != _legacy_snapshot_pause(text):
             raise _CannotConvert("views")
         return {"enabled": on} if lines else {}
@@ -2620,7 +2633,7 @@ def build_conversion(host_raw, today, *, coinciding_root=False):
     spans = _conversion_spans(text, issues)
     if has_marker(text):
         issues.setdefault("project_progress", "ambiguous")
-    if _legacy_snapshot_dashboard(text) != _legacy_snapshot_pause(text):
+    if _legacy_snapshot_old_fence(text) != _legacy_snapshot_pause(text):
         issues["agent_snapshot"] = "views"
     date = today.isoformat()
     data = {"schema": SCHEMA, "converted": date}

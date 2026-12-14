@@ -29,7 +29,7 @@ NAMES = ("route_pick", "run_choice", "assignments", "review_config", "quota_prob
 # `delegate` references/models.md at the baseline: "Tiers" (strong and frontier per family) and the order the
 # families are listed in, which the contrast rule follows.
 STRONG = {"claude": ("claude-sonnet-5-5",), "codex": ("gpt-6.2-sol", "gpt-6.1-sol"), "antigravity": ("gemini-4-hydrogen",)}
-FRONTIER = {"claude": ("claude-opus-5-5", "claude-fable-5-2", "claude-mythos-5-2"), "codex": ("gpt-6.2-astra",),
+FRONTIER = {"claude": ("claude-opus-5-5", "claude-fable-5-2", "claude-mythos-5-2"), "codex": ("gpt-6.3-astra", "gpt-6.2-astra"),
             "antigravity": ("gemini-4-neon", "gemini-4-carbon")}
 FAST = {"claude": ("claude-haiku-5-5",), "codex": ("gpt-6.1-terra", "gpt-6-luna"), "antigravity": ()}
 TIER = {model: tier for tier, table in (("strong", STRONG), ("frontier", FRONTIER), ("fast", FAST))
@@ -37,7 +37,8 @@ TIER = {model: tier for tier, table in (("strong", STRONG), ("frontier", FRONTIE
 LISTED = ("claude", "codex", "antigravity", "zcode")
 # Re-pinned 09/12/2026 for the owner decision of that date (decision-matrix spec decision 41): Astra and Fable run at
 # `medium` wherever the defaults pick them, so the level-5 choose tuple and the committee's frontier seat take it.
-DEFAULT_EFFORT = {"gpt-6.2-astra": "medium", "claude-fable-5-2": "medium"}
+# Re-pinned 12/12/2026 (decision 43): GPT-6.3 Astra comes first in the Codex frontier tier.
+DEFAULT_EFFORT = {"gpt-6.3-astra": "medium", "gpt-6.2-astra": "medium", "claude-fable-5-2": "medium"}
 DISPLAY = {"Claude Code": "claude", "Codex": "codex", "Antigravity": "antigravity", "ZCode": "zcode"}
 
 

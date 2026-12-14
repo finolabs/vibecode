@@ -445,8 +445,10 @@ class ResumeTest(Base):
 class HeavyRunRefusalTest(Base):
     def setUp(self):
         super().setUp()
+        # No memory gates, as on Linux: on macOS the memory window's first poll is a wait whose queue report would
+        # reach stderr, and these cases are about the pause alone.
         for name, value in (('read_load', lambda: 1.0), ('read_free_gb', lambda: 8.0), ('read_pressure', lambda: 'normal'),
-                            ('read_swapout_bytes', lambda: 0)):
+                            ('read_swapout_bytes', lambda: 0), ('memory_gates_available', lambda: False)):
             patcher = mock.patch.object(heavy, name, value)
             patcher.start()
             self.addCleanup(patcher.stop)

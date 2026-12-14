@@ -93,6 +93,9 @@ class RunEnvironmentTest(unittest.TestCase):
                 delegate_env.names_from_host(text, 'codex')
 
     def test_child_sees_only_allowlisted_names_from_synthetic_source(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        account(self, Path(tmp.name))  # never this machine's own converted settings
         source = {'PATH': os.defpath, 'HOME': '/' + 'synthetic', 'LANG': 'C',
                   'TMPDIR': tempfile.gettempdir(), 'FNL_DISPATCH_ID': 'synthetic', 'FNL_RUN_ROLE': 'synthetic',
                   'EXTRA': 'synthetic', 'BUILD_MODE': 'synthetic', 'ACCOUNT_TOKEN': 'synthetic'}
@@ -195,6 +198,9 @@ class RunEnvironmentTest(unittest.TestCase):
 
     def test_child_exit_is_distinct_from_wrapper_refusal(self):
         # Keep host sandbox and load-guard settings out of this mocked launch.
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        account(self, Path(tmp.name))  # never this machine's own converted settings
         for child, expected in ((0, 0), (2, 2), (125, 1), (-9, 1)):
             output = io.StringIO()
             with mock.patch.object(delegate_env, 'validate_dispatch'), \

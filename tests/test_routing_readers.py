@@ -50,7 +50,10 @@ class ResolverIsTheAuthority(unittest.TestCase):
         self.assertEqual(printed(text, "review.code"), printed(text, "code-review"))
         self.assertEqual(printed(text, "implement.fix"), printed(text, "implement"))
         self.assertEqual(printed(text, "implement", shape="migrate"), printed(text, "implement"))
-        self.assertEqual(printed(text, "advisor.goal"), printed(text, "navigator"))
+        self.assertEqual(printed(text, "advisor.goal"), printed(text, "advisor"))
+        # The navigator kind word was retired into advisor goal (a27f3d74).
+        with self.assertRaises(ValueError):
+            rp.legacy_kind("navigator")
         with self.assertRaises(ValueError):
             rp.pick(text, None, 3, kind="review.code", shape="fix")
         with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
@@ -284,8 +287,11 @@ class ReviewRouteMatrix(unittest.TestCase):
             with self.subTest(level=level):
                 self.assertEqual(rr.route("claude", text, [], kinds=("code",), level=level, source=confirmed)[0][:3],
                                  ("codex", "headless", "assigned"))
-                # The legacy reader keeps the line's levels (decision B11): no codex line covers the level.
-                self.assertNotEqual(rr.route("claude", text, [], kinds=("code",), level=level)[0][0], "codex")
+                # The legacy reader keeps the line's levels (decision B11): no codex line covers the level, so codex
+                # serves only by borrowing its nearest approved level (21f8c389, review-merge-throughput.md B).
+                borrowed = rr.route("claude", text, [], kinds=("code",), level=level)[0]
+                self.assertEqual(borrowed[:3], ("codex", "headless", "independence-level-band"))
+                self.assertIn("selected-level=3", borrowed)
 
     def route(self, row, **kwargs):
         found = source(BARE, matrix({"review.code": {"1-5": row}}))

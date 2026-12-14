@@ -15,3 +15,5 @@ Loaded by the agent when committing or working with branches; you can also type 
 - Branch names follow `<type>/<task>`, for example `fix/142-parser-null`.
 - Merges are pinned to the reviewed head (`gh pr merge <number> --merge --match-head-commit <sha>`); after a merge, `worktree_sweep.py list` shows which worktrees can go and deletes nothing itself.
 - Committing locally is part of the task; pushing, force-pushing and merging need your explicit go.
+
+- With release branches on, cut `dev/vX.Y.Z` from the default branch and land the version's units there as pull requests. Open one release pull request into the default branch. Land an urgent `hotfix/...` directly there through its own pull request, then bring the updated default branch into the release branch. The branch flow is advisory (agent judgment). `merge_check.py` can print a note without blocking the merge.

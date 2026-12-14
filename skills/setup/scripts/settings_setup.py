@@ -10,7 +10,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import settings
 from settings_writer import diagnostic, display, encode, transact
 
-MANUAL = ("reach", "delegate_environment", "review_posting", "reviews", "instruction_check",
+MANUAL = ("reach", "delegate_environment", "review_posting", "reviews", "instruction_check", "release_flow",
           "heavy_jobs.limits", "heavy_jobs.gate.commands", "heavy_jobs.load_guard")
 
 

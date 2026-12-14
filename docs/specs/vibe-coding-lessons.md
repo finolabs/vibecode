@@ -101,6 +101,23 @@ Enforcer rule. Only changes with an explicit host setting, hook, review gate, or
 | Return errors that tell the caller how to correct the request (T17). | none | out of scope — tool response design | — |
 | Mark MCP tools whose effects are destructive or reach beyond the local system (T20). | none | out of scope — annotations belong to MCP authors and are not enforcement | — |
 
+## Live page re-sweep (12/12/2026)
+
+The four pages were read again and compared with the table above. A was published on 19/12/2024, T on 11/09/2025 and E on 29/09/2025; none shows a later update, and no action on them lacks a row. C shows no date or version, so the sweep is dated by its reading: 12/12/2026, with C read again on 13/12/2026, which added the row on large directories and dependency setup. C has these actions without a row of their own:
+
+| Action on page C | Verdict and reason |
+| --- | --- |
+| Make a hook for a strict rule block when the hook itself fails (`onFailure: "block"`). | Out of scope for the plugin's own hooks: the recorded hook rule has them allow on every error. Deferred as a hint for hooks a project owns. |
+| Use a command, HTTP or MCP tool hook for enforcement, because a prompt or agent hook lets a model decide. | Covered: every hook in both plugin manifests is a command hook. |
+| Scan the working tree to catch files a shell command changed, and add an edit deny rule beside an edit hook. | Out of scope: project hooks and permissions belong to the host and the project, as for C26 and C27. |
+| List the ignored files a new worktree needs in `.worktreeinclude`. | Deferred: such files can hold credentials, so the project's owner decides. |
+| Link large directories into a new worktree with `worktree.symlinkDirectories`, or keep the dependency install command in the instruction file so the agent runs it in a new checkout. | Deferred: which directories a new checkout links and which dependencies it installs are the project owner's choice, and the plugin ships no worktree setting. A project can record the install command as an exact command (C1, C2; advisory (agent judgment)). |
+| Remove worktrees of headless runs yourself. | Covered: `skills/commit-messages/references/branches.md`, "Worktree sweep" (advisory (agent judgment)). |
+| Watch the first runs of a new scheduled task. | Out of scope: the plugin ships no scheduler. C33 covers watching the start of a run. |
+| Start fresh after a long idle time, when the prompt cache has expired. | Deferred: a cost hint with no acceptance criterion in this release. |
+
+The sweep adds no change to 0.4.0.
+
 ## Proposed changes for 0.4.0
 
 Each item has its own pull request. Closures without a B-number remain outside this release proposal. These PRs use the adoption review gate to check the rule and its named enforcer.

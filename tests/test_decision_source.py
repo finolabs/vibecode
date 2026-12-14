@@ -146,7 +146,7 @@ def _generated(path, lines, number, unit, spans):
 
 
 def _records(path, lines, number, unit, spans):
-    return path.startswith("docs/specs/") or path == "CHANGELOG.md"
+    return path.startswith(("docs/specs/", "docs/metrics/")) or path == "CHANGELOG.md"
 
 
 def _section(lines, number, heading):

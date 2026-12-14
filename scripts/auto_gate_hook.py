@@ -2,8 +2,7 @@
 """Claude Code PreToolUse nudge; every failure allows silently with exit 0.
 
 It reads the file tools and the Bash calls that, read lexically, start a branch or a worktree
-(docs/specs/auto-gate-start-of-work.md); the manifest hands it no Bash call until the shared launch
-item lands. The command is matched in memory and never stored.
+(docs/specs/auto-gate-start-of-work.md). The command is matched in memory and never stored.
 """
 
 import os
@@ -14,10 +13,14 @@ FILE_TOOLS = ("Write", "Edit", "MultiEdit", "NotebookEdit")
 BASH_KEYS = {"command", "description", "timeout", "run_in_background"}
 
 
-RESERVED = {"!", "{", "}", "[[", "]]", "if", "then", "elif", "else", "fi", "case", "esac", "for", "select", "while",
-            "until", "do", "done", "function", "time", "coproc"}
-OPERATOR = set(";&|<>()")
-EXPANDING = set("$*?[]{}")
+INPUT_LIMIT = 64 * 1024
+LINKS = {"&&", "||", ";", "|", "\n"}
+OPERATORS = (";;&", ";;", ";&", "&&", "||", "|&", "&>>", "&>", "<<<", "<<-", "<<", ">>",
+             "<&", ">&", "<>", ">|", "<", ">", ";", "&", "|", "(", ")", "\n")
+REDIRECTIONS = {op for op in OPERATORS if "<" in op or ">" in op}
+GROUPS = {"if": "fi", "for": "done", "select": "done", "while": "done", "until": "done", "{": "}", "[[": "]]"}
+OPAQUE = "\0"  # impossible literal input; expansions cannot supply a verb or option
+
 # Per subcommand: flags, options whose value is the next word, `--name=` prefixes, create options, operand range.
 FORMS = {
     "worktree": ({"-f", "--force", "-d", "--detach", "--checkout", "--no-checkout", "--lock", "-q", "--quiet", "--track",
@@ -34,118 +37,314 @@ FORMS = {
 }
 
 
-def tokens(command):
-    """The lexical contract of docs/specs/auto-gate-start-of-work.md: words and operator runs, or None."""
-    if not isinstance(command, str) or "$(" in command or any(
-            c in "\\`" or (ord(c) < 32 and c != "\t") or ord(c) == 127 for c in command):
-        return None
-    out, word, i = [], None, 0
-    while i < len(command):
-        c = command[i]
-        if c in "'\"":
-            close = command.find(c, i + 1)
-            # Inside double quotes `$` still expands, so the word is not literal.
-            if close < 0 or (c == '"' and "$" in command[i + 1:close]):
-                return None
-            word = (word or "") + command[i + 1:close]
-            i = close + 1
-            continue
-        if c in " \t" or c in OPERATOR:
-            if word is not None:
-                out.append(("word", word))
-                word = None
-            if c in OPERATOR:
-                run = c
-                while i + 1 < len(command) and command[i + 1] in OPERATOR:
-                    i += 1
-                    run += command[i]
-                out.append(("op", run))
-            i += 1
-            continue
-        if c in EXPANDING or (c == "#" and word is None):
-            return None
-        word = (word or "") + c
-        i += 1
-    if word is not None:
-        out.append(("word", word))
-    return out
+class ShellReader:
+    """Find complete top-level links. Never evaluate a shell word."""
+
+    def __init__(self, command):
+        self.command = command
+        self.pos = 0
+
+    def continued(self, pos):
+        while self.command.startswith("\\\n", pos):
+            pos += 2
+        return pos
+
+    def operator(self):
+        source = self.command
+        end = self.pos + 1
+        spelling = source[self.pos:end]
+        ends = [end]
+        for _ in range(2):
+            pos = self.continued(end)
+            if pos == len(source) or source[pos] not in ";&|<>()":
+                break
+            end = pos + 1
+            spelling += source[pos]
+            ends.append(end)
+        if spelling.startswith(("<(", ">(")):
+            return "", self.pos
+        op = next(op for op in OPERATORS if spelling.startswith(op))
+        return op, ends[len(op) - 1]
+
+    def word(self, depth, stop="", delimiter=False):
+        """Read a word, or the opaque contents of an arithmetic/parameter expansion."""
+        source = self.command
+        quote, quoted, nesting, parts = "", False, 0, []
+        while self.pos < len(source):
+            char = source[self.pos]
+            following = self.pos + 1
+            if char in "$<>@+!?*" and quote != "'":
+                following = self.continued(following)
+            pair = char + source[following:following + 1]
+            if not quote:
+                if stop:
+                    if char == stop:
+                        if not nesting:
+                            self.pos += 1
+                            return "", False
+                        nesting -= 1
+                    elif char == {")": "(", "}": "{"}[stop]:
+                        nesting += 1
+                elif pair not in ("<(", ">(") and char in " \t\n;&|<>()":
+                    break
+            self.pos += 1
+            if char == quote:
+                quote = ""
+            elif char in "'\"" and not quote:
+                quote = char
+                quoted = True
+            elif quote == "'":
+                parts.append(char)
+            elif char == "\\":
+                if self.pos == len(source):
+                    raise ValueError
+                escaped = source[self.pos]
+                if quote and escaped not in '\\"$`\n':
+                    parts.append(char)
+                else:
+                    if escaped != "\n":
+                        parts.append(escaped)
+                        quoted = True
+                    self.pos += 1
+            elif not quote and pair in ("$'", '$"') and not delimiter:
+                # ANSI-C quoting and locale translation can change the literal word.
+                quote = pair[1]
+                self.pos = following + 1
+                quoted = True
+                parts.append(OPAQUE)
+                if quote == "'":
+                    self.skip_quoted("'")
+                    quote = ""
+            elif delimiter:
+                if pair in ("$'", '$"', "$(", "<(", ">("):
+                    raise ValueError  # the delimiter needs shell syntax we do not interpret
+                parts.append(char)
+            elif pair == "$(" and source.startswith("(", self.continued(following + 1)):
+                self.pos = following
+                self.expansion(depth, ")")
+                parts.append(OPAQUE)
+            elif pair == "$(" or (not quote and pair in ("<(", ">(")):
+                self.pos = following + 1
+                self.read(depth + 1, substitution=True)
+                parts.append(OPAQUE)
+            elif pair == "${":
+                self.pos = following
+                self.expansion(depth, "}")
+                parts.append(OPAQUE)
+            elif char == "`":
+                self.skip_quoted("`")
+                parts.append(OPAQUE)
+            elif char == "$":
+                parts.append(OPAQUE)
+            elif not quote and char in "@+!?*" and pair.endswith("("):
+                self.pos = following
+                self.expansion(depth, ")")
+                parts.append(OPAQUE)
+            else:
+                parts.append(char)
+        if quote or stop:
+            raise ValueError
+        return "".join(parts), quoted
+
+    def expansion(self, depth, stop):
+        if depth >= 32:
+            raise ValueError
+        self.pos += 1
+        self.word(depth + 1, stop)
+
+    def skip_quoted(self, quote):
+        while self.pos < len(self.command):
+            char = self.command[self.pos]
+            self.pos += 1
+            if char == quote:
+                return
+            if char == "\\":
+                self.pos += 1
+        raise ValueError
+
+    def skip_here_documents(self, documents):
+        source = self.command
+        for delimiter, strip_tabs, quoted in documents:
+            parts = []
+            while self.pos < len(source):
+                end = source.find("\n", self.pos)
+                if end < 0:
+                    end = len(source)
+                line = source[self.pos:end]
+                self.pos = min(end + 1, len(source))
+                if not quoted and end < len(source) and line.endswith("\\"):
+                    trailing = len(line) - len(line.rstrip("\\"))
+                    if trailing % 2:
+                        parts.append(line[:-1])
+                        continue
+                parts.append(line)
+                logical = "".join(parts)
+                if (logical.lstrip("\t") if strip_tabs else logical) == delimiter:
+                    break
+                parts.clear()
+            else:
+                raise ValueError
+        documents.clear()
+
+    def read(self, depth=0, substitution=False):
+        if depth > 32:
+            raise ValueError
+        source = self.command
+        words, groups, documents = [], [], []
+        skip, redirect, found = False, "", False
+        prefix = ""
+        while self.pos < len(source):
+            start = self.pos
+            char = source[start]
+            if char in " \t" or source.startswith("\\\n", start):
+                self.pos += 2 if char == "\\" else 1
+                continue
+            if char == "#":
+                end = source.find("\n", start)
+                self.pos = len(source) if end < 0 else end
+                continue
+            op, end = self.operator() if char in ";&|<>()\n" else ("", start)
+            group = groups[-1] if groups else ""
+            if not op:
+                heredoc = redirect in ("<<", "<<-")
+                word, quoted = self.word(depth, delimiter=heredoc)
+                bare = not quoted
+                if redirect:
+                    if heredoc:
+                        documents.append((word, redirect == "<<-", not bare))
+                    redirect = ""
+                    continue
+                if group == "]]":
+                    if bare and word == group:
+                        groups.pop()
+                    continue
+                if group == "case-subject":
+                    groups[-1] = "case-in"
+                elif group == "case-in" and bare and word == "in":
+                    groups[-1] = "case-pattern"
+                    words.clear()
+                    continue
+                elif group == "case-pattern":
+                    if not words and bare and word == "esac":
+                        groups.pop()
+                elif prefix == "function":
+                    prefix = ""
+                    continue  # the function name is followed by a compound body
+                elif (not words or (prefix == "coproc" and len(words) == 1)) and bare:
+                    if word == group or (group == "case-body" and word == "esac"):
+                        groups.pop()
+                    elif word in GROUPS:
+                        groups.append(GROUPS[word])
+                        if word in {"if", "while", "until", "{"}:
+                            continue
+                    elif word == "case":
+                        groups.append("case-subject")
+                    elif word in {"then", "elif", "else", "do", "!", "time", "coproc", "function"}:
+                        skip = True
+                        prefix = word
+                        continue  # another keyword can follow this one
+                if word.isascii() and word.isdigit() and bare and source[self.pos:self.pos + 1] in ("<", ">"):
+                    continue  # an adjacent file descriptor is part of the redirection
+                words.append(word)
+                continue
+
+            self.pos = end
+            if group == "]]":
+                continue
+            if group == "case-pattern":
+                if op == ")":
+                    groups[-1] = "case-body"
+                    words.clear()
+                elif op == "(":
+                    words.append(OPAQUE)  # optional opening parenthesis marks a pattern
+                continue
+            if op in REDIRECTIONS:
+                skip |= bool(redirect)
+                redirect = op
+                continue
+            if op == "(":
+                if source.startswith("(", self.continued(self.pos)):
+                    self.word(depth, stop=")")
+                else:
+                    groups.append(")")
+                    words.clear()
+                skip = True
+                continue
+            if op == ")":
+                if group == ")":
+                    groups.pop()
+                    words.clear()  # a function's () may be followed by a compound body
+                elif substitution and not groups and not documents:
+                    return False
+                else:
+                    raise ValueError
+                skip = True
+                continue
+            if group == "case-body" and op in (";;", ";&", ";;&"):
+                groups[-1] = "case-pattern"
+            if not substitution and not groups and not skip and not redirect and op in LINKS:
+                found |= starts_link(words)
+            if op == "\n" and documents:
+                self.skip_here_documents(documents)
+            if found and not documents:
+                return True
+            words.clear()
+            skip, redirect, prefix = op not in LINKS, "", ""
+        if substitution or documents:
+            raise ValueError
+        return found or (not groups and not skip and not redirect and starts_link(words))
 
 
 def starts_work(command):
-    """True only when the command certainly runs `git worktree add`, `git switch -c|-C|--create` or
-    `git checkout -b|-B`, alone or in a chain joined only by `&&` or `;` whose other links are all
-    understood; anything unclear anywhere in the command is False."""
-    parts = tokens(command)
-    if not parts:
+    if (not isinstance(command, str) or len(command) >= INPUT_LIMIT
+            or any((ord(char) < 32 and char not in "\t\n") or ord(char) == 127 for char in command)):
         return False
-    links, link = [], []
-    for kind, value in parts:
-        if kind == "op":
-            if value not in ("&&", ";") or not link:
-                return False
-            links.append(link)
-            link = []
-        else:
-            link.append(value)
-    if link:
-        links.append(link)
-    elif parts[-1] != ("op", ";"):
+    try:
+        return ShellReader(command).read()
+    except ValueError:
+        return False  # the reader could not delimit a candidate
+
+
+def starts_link(words):
+    """Match only listed git forms. An opaque part can occur in an argument, never in an option name."""
+    if not words or words[0] != "git":
         return False
-    kinds = [link_kind(words) for words in links]
-    return UNSURE not in kinds and START in kinds
-
-
-START, ORDINARY, UNSURE = "start", "ordinary", "unsure"
-# First words that run, or may run, another command, so the link cannot be read with certainty.
-WRAPPERS = {"eval", "exec", "command", "builtin", "env", "sudo", "doas", "sh", "bash", "zsh", "dash", "ksh", "fish",
-            "xargs", "nohup", "nice", "timeout", "source", ".", "alias", "unalias"}
-
-
-def link_kind(words):
-    """START for a start of work, ORDINARY for a link understood not to start work, UNSURE otherwise."""
-    first = words[0]
-    if first in RESERVED or first in WRAPPERS or "/" in first or "=" in first:
-        return UNSURE
-    if first != "git":
-        return ORDINARY
-    if len(words) < 2:
-        return ORDINARY
-    if words[1].startswith("-"):
-        return UNSURE
-    if words[1] not in FORMS:
-        return ORDINARY
-    rest = words[2:]
-    if words[1] == "worktree":
-        if rest and rest[0].startswith("-"):
-            return UNSURE
+    verb = 1
+    while verb < len(words) and words[verb] == "-C":
+        if verb + 1 == len(words) or not words[verb + 1] or words[verb + 1].startswith("-"):
+            return False
+        verb += 2
+    if verb == len(words) or words[verb] not in FORMS:
+        return False
+    form = words[verb]
+    rest = words[verb + 1:]
+    if form == "worktree":
         if not rest or rest[0] != "add":
-            return ORDINARY
+            return False
         rest = rest[1:]
     if "" in rest:
-        return UNSURE
-    flags, valued, prefixes, create, (low, high) = FORMS[words[1]]
+        return False
+    flags, valued, prefixes, create, (low, high) = FORMS[form]
     creates, operands, i = 0, 0, 0
     while i < len(rest):
         word = rest[i]
         if word in valued or word in create:
-            if i + 1 >= len(rest) or rest[i + 1].startswith("-"):
-                return UNSURE
+            if i + 1 == len(rest) or rest[i + 1].startswith("-"):
+                return False
             creates += word in create
             i += 2
             continue
-        if words[1] == "switch" and word.startswith("--create="):
+        if form == "switch" and word.startswith("--create="):
             if word[len("--create="):][:1] in ("", "-"):
-                return UNSURE
+                return False
             creates += 1
         elif word.startswith("-"):
             if word not in flags and not any(word.startswith(p) and len(word) > len(p) for p in prefixes):
-                return UNSURE
+                return False
         else:
             operands += 1
         i += 1
-    if creates > 1 or not low <= operands <= high:
-        return UNSURE
-    return START if creates == 1 or not create else ORDINARY
+    return low <= operands <= high and (creates == 1 or not create)
 
 
 def main():
@@ -154,19 +353,11 @@ def main():
         signal.alarm(2)
         if os.environ.get("FNL_AUTO_GATE", "").lower() in {"off", "0", "false", "no"}:
             return 0
-        # Decide nothing unless this file is the plugin's own script (docs/specs/auto-gate-start-of-work.md, launch).
-        root = os.environ.get("CLAUDE_PLUGIN_ROOT")
-        if not root or not os.path.isabs(root):
-            return 0
-        root = os.path.realpath(root)
-        if os.path.commonpath([root, os.path.realpath(__file__)]) != root:
-            return 0
-
         import json
         from pathlib import Path
 
-        raw = sys.stdin.buffer.read(64 * 1024)
-        if len(raw) == 64 * 1024:
+        raw = sys.stdin.buffer.read(INPUT_LIMIT)
+        if len(raw) == INPUT_LIMIT:
             return 0
         event = json.loads(raw)
         if not isinstance(event, dict) or event.get("hook_event_name") != "PreToolUse":
@@ -176,13 +367,21 @@ def main():
         if not isinstance(tool_input, dict):
             return 0  # an incomplete event spends no denial; a file tool's target and content are never read
         if tool == "Bash":
-            # Only the Bash tool's own keys: a Monitor command can reach a Bash matcher (spec, "Monitor").
+            # Monitor has its own matcher and tool name; unexpected Bash keys also allow.
             if not set(tool_input) <= BASH_KEYS or not starts_work(tool_input.get("command")):
                 return 0
         elif tool not in FILE_TOOLS:
             return 0
         cwd = event.get("cwd")
         if not isinstance(cwd, str) or not os.path.isabs(cwd):
+            return 0
+
+        # Decide nothing unless this file is the plugin's own script (docs/specs/auto-gate-start-of-work.md, launch).
+        root = os.environ.get("CLAUDE_PLUGIN_ROOT")
+        if not root or not os.path.isabs(root):
+            return 0
+        root = os.path.realpath(root)
+        if os.path.commonpath([root, os.path.realpath(__file__)]) != root:
             return 0
 
         sys.dont_write_bytecode = True

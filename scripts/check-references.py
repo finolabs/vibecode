@@ -227,7 +227,7 @@ def check_flag(options, sub, flag, value, where, problems, extra=()):
         problems.append(f"{where}: ledger.py {sub} takes no option --{flag}")
         return
     choices = options[sub][flag] if sub else merged[flag]
-    if value and choices and value not in choices:
+    if value and choices and value not in {str(c) for c in choices}:
         problems.append(f"{where}: --{flag} {value} is not one of {sorted(choices)}")
 
 
@@ -342,10 +342,13 @@ def check_skill_inventory(root, problems):
         return
     for relative in result.stdout.decode().split("\0"):
         path = root / relative
-        if not relative or not path.is_file():
-            continue  # a tracked deletion in the working tree
+        if not relative or not path.is_file() or "__pycache__" in Path(relative).parts:
+            continue  # a tracked deletion in the working tree, or byte-compiled output
+        data = path.read_bytes()
+        if b"\0" in data:
+            continue  # binary
         version = heading = ""
-        for n, line in enumerate(path.read_bytes().decode("utf-8", errors="replace").splitlines(), 1):
+        for n, line in enumerate(data.decode("utf-8", errors="replace").splitlines(), 1):
             if line.startswith("## "):
                 version, heading = line, ""
             elif line.startswith("### "):

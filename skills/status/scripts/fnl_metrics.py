@@ -472,22 +472,6 @@ def bump_errors(error=None):
         pass
 
 
-def errors_last():
-    """The time and exception class of the latest writer failure, or None."""
-    try:
-        text = (state_dir() / "errors.last").read_text(encoding="utf-8").strip()
-    except (OSError, ValueError):
-        return None
-    return text if re.match(r"^\d{4}-\d{2}-\d{2}T[\d:+]+ [A-Za-z_][A-Za-z0-9_]{0,60}\Z", text) else None
-
-
-def errors_count():
-    try:
-        return (state_dir() / "errors.count").stat().st_size
-    except OSError:
-        return 0
-
-
 def append(event_dict):
     folder = ensure_dir(state_dir(), follow=True)
     path = folder / ("events-%s.jsonl" % event_dict["ts"][:7])
@@ -663,29 +647,6 @@ def _open_store():
     return fd
 
 
-def read_events():
-    """(events, skipped): every well-formed event line, oldest first, and the count of lines ignored."""
-    events, skipped = [], 0
-    for path in sorted(state_dir().glob("events-*.jsonl")):
-        if not EVENT_FILE.match(path.name):
-            continue
-        try:
-            lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
-        except OSError:
-            continue
-        for line in lines:
-            try:
-                item = json.loads(line)
-            except ValueError:
-                skipped += 1
-                continue
-            if valid_event(item):
-                events.append(item)
-            else:
-                skipped += 1
-    return events, skipped
-
-
 def _store_state():
     """Whether state_dir() names the canonical <data root>/state: "same" (equal paths, or the same device
     and inode by a no-follow stat of each), "other", or "absent" (no canonical folder, or no data root).
@@ -709,7 +670,7 @@ def _store_state():
 
 
 def purge_store():
-    """Delete the recorded events, the marker files, the error record and the dashboard files. Keeps
+    """Delete the recorded events, the marker files, the error record and the legacy page files. Keeps
     consent.json. Returns files removed.
 
     When state_dir() names the canonical folder by any spelling, everything is removed relative to its
@@ -799,7 +760,7 @@ def _purge_folder(folder, counter):
 def purge_canonical():
     """Also purge the canonical state folder when state_dir() is another folder. Returns (removed, complete).
 
-    Removes what purge_store removes from state_dir(): event files, the error record, the dashboard
+    Removes what purge_store removes from state_dir(): event files, the error record, the legacy page
     files and the marker files; never consent.json, projects.json or another name.
     """
     counter = [0]
@@ -811,6 +772,61 @@ def purge_canonical():
         return counter[0], complete
     except Exception:
         return counter[0], False
+
+
+TEST_RUN_FOLDERS = ("test-batches", "test-baselines")
+
+
+def _remove_entries(folder):
+    """Remove everything under an opened folder, descending no-follow (a link is removed, never followed); returns
+    the files and links removed."""
+    count = 0
+    with os.scandir(folder) as entries:
+        names = [(entry.name, entry.is_dir(follow_symlinks=False)) for entry in entries]
+    for name, is_dir in names:
+        if is_dir:
+            child = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=folder)
+            try:
+                count += _remove_entries(child)
+            finally:
+                os.close(child)
+            os.rmdir(name, dir_fd=folder)
+        else:
+            os.unlink(name, dir_fd=folder)
+            count += 1
+    return count
+
+
+def purge_test_runs():
+    """Remove the kept test batches and cached test baselines under <data root>/state (docs/specs/review-scope.md
+    I4). Returns (files removed, complete). A linked, foreign or unsafe folder is refused, never followed."""
+    removed, complete = 0, True
+    try:
+        with dr.data_folder("state") as state:
+            for name in TEST_RUN_FOLDERS:
+                try:
+                    info = os.stat(name, dir_fd=state, follow_symlinks=False)
+                except FileNotFoundError:
+                    continue
+                if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid():
+                    complete = False
+                    continue
+                counter = [0]
+                try:
+                    folder = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=state)
+                    try:
+                        counter[0] = _remove_entries(folder)
+                    finally:
+                        os.close(folder)
+                    os.rmdir(name, dir_fd=state)
+                except OSError:
+                    complete = False
+                removed += counter[0]
+    except FileNotFoundError:
+        return removed, complete
+    except (OSError, ValueError):
+        return removed, False
+    return removed, complete
 
 
 def _ticket_name(name):

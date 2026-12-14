@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Validated repository identity and the project-scoped settings file, without running git.
+"""Validated repository identity, project-scoped settings and read-only Git queries.
 
 User scope is the data root; project scope is the same relative path (`PROJECT_FOLDERS`) inside the main checkout.
 A linked worktree shares its main checkout's identity and folder only in the canonical, reciprocal, owner- and
 mode-checked layout `<main>/.git/worktrees/<name>` that `git_metadata.git_dirs` requires. Two readers apply that
 rule: `identity` (authorization: away permissions, their setup writer, branch and remote reads) reports a rejected
-layout as unknown, and `layout` (display, capacity, labels and checks) resolves it to the checkout's own root.
+layout as unknown, and `layout` (display, capacity and checks) resolves it to the checkout's own root.
 `settings.json` there counts only while its exact bytes match the SHA-256
 approved in the private state folder, so a branch cannot raise `parallel` or redirect `tasks`. A file with no
 approval record reads as unset; an approved file that is now missing, invalid, unsafe or changed is broken, which
@@ -13,8 +13,8 @@ capacity and ledger readers report as unknown (`settings_state`) and writers ref
 `autopilot` object also records the GitHub repository origin named when it was approved (`target`); a reader treats
 a different origin as broken. Every approval record also carries the full SHA-256 of its main checkout root
 (`identity`): the eight-character code only names the record's file, so a record bound to another checkout reads as
-broken, and an `autopilot` object whose record carries no binding grants nothing (`bound`). Nothing is repaired on read; `reset_settings` discards every setting to recover. Makes
-no network call and runs nothing.
+broken, and an `autopilot` object whose record carries no binding grants nothing (`bound`). Nothing is repaired on read;
+`reset_settings` discards every setting to recover. The settings and identity readers run no Git subprocesses.
 """
 from contextlib import contextmanager
 try:
@@ -27,6 +27,7 @@ import os
 from pathlib import Path
 import re
 import stat
+import subprocess
 import sys
 import time
 from typing import NamedTuple
@@ -35,13 +36,20 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import data_root as dr
 import git_metadata
+import run_env
 
 PROJECT_FOLDERS = ('.finolabs', 'vibecode')
 SETTINGS_FILE = 'settings.json'
 SETTINGS_LIMIT = 16384
 SETTINGS_APPROVED = 'state/settings-approved'
+RELEASE_FLOW_KEYS = ('release-branch', 'dev-build')
+RELEASE_BASE = 'release-base'
+# The retired 'label' key is still valid in approved files written before 0.4.0.
 SETTING_KEYS = ('ledger', 'tasks', 'parallel', 'parallel-caps', 'label', 'autopilot', 'auto-merge',
-                'decision-matrix')
+                'decision-matrix', 'deferred-tests', 'hosted-ci', RELEASE_BASE, *RELEASE_FLOW_KEYS)
+# The release keys of docs/specs/review-scope.md I8, `on` or `off`, with the value an absent key means in an approved
+# file (or with no file at all); an unreadable or unapproved file means `off` for both.
+RELEASE_DEFAULTS = {'deferred-tests': 'on', 'hosted-ci': 'off'}
 # The project-scoped away keys (docs/specs/autopilot.md "Project scope"), in stored order; every other autopilot
 # key is user scope only, so a project file cannot carry it. Since 0.3.3 (docs/specs/afk-one-mode.md) only
 # LIVE_AUTOPILOT_KEYS are written or read; the others stay valid in an approved file written before, so that file keeps
@@ -299,6 +307,17 @@ def repository_code(root):
     return code_of(layout(root)[0])
 
 
+def git_query(root, *args):
+    """(exit code, stdout) of a read-only Git query with a fixed prefix and allowlisted environment."""
+    try:
+        done = subprocess.run(['git', '-c', 'core.fsmonitor=false', '-c', 'core.untrackedCache=false',
+                               '-C', str(root), *args], capture_output=True, text=True, encoding='utf-8',
+                              timeout=60, check=False, env=run_env.environment())
+    except (OSError, subprocess.SubprocessError, UnicodeError):
+        return 1, ''
+    return done.returncode, done.stdout
+
+
 @contextmanager
 def project_folder(main, create=False):
     """An fd of the project data folder under <main> opened with no-follow descent from the filesystem root; each folder owned by
@@ -429,6 +448,15 @@ def valid_setting(key, value):
         return True
     if key == 'auto-merge':
         return value in ('on', 'off')  # docs/specs/auto-merge.md
+    if key in RELEASE_DEFAULTS or key in RELEASE_FLOW_KEYS:
+        return value in ('on', 'off')
+    if key == RELEASE_BASE:
+        prefix = 'refs/remotes/origin/'
+        branch = value.removeprefix(prefix)
+        return (value.startswith(prefix) and bool(re.fullmatch(r'[A-Za-z0-9_./-]{1,200}', branch))
+                and '..' not in branch and not branch.endswith('.')
+                and all(part and not part.startswith('.') and not part.endswith('.lock')
+                        for part in branch.split('/')))
     if key in ('ledger', 'label'):
         return bool(LABEL.fullmatch(value) and value.strip())
     if key == 'tasks':
@@ -564,8 +592,43 @@ def preview_token(ident, state, prior, target, value):
 
 def read_settings(root):
     """This repository's approved settings as a dict of set keys; unset and broken are both empty here, so task-file
-    and label readers fall back to off and none. Capacity and ledger readers use `settings_state` to tell them apart."""
+    readers fall back to off and none. Capacity and ledger readers use `settings_state` to tell them apart."""
     return settings_state(root)[1]
+
+
+def release_project_settings(root):
+    """Distinguish no project file from one that cannot be trusted for release settings."""
+    if root is None:
+        return 'unreadable', {}
+    state, values = settings_state(root)
+    if state == 'approved':
+        return 'repository', values
+    if state != 'unset':
+        return 'unreadable', {}
+    try:
+        main, _ = layout(root)
+        with project_folder(main) as folder:
+            os.stat(SETTINGS_FILE, dir_fd=folder, follow_symlinks=False)
+    except FileNotFoundError:
+        return 'default', {}
+    except (OSError, ValueError, TypeError, UnicodeError, RecursionError):
+        return 'unreadable', {}
+    return 'unapproved', {}
+
+
+def release_settings(root, *, stored=None):
+    """The effective release keys (docs/specs/review-scope.md I8) as {key: (value, source)}.
+
+    `repository`: the approved file sets the key. `default`: an approved file without the key, or no settings file
+    and no approval record at all (`deferred-tests` on, `hosted-ci` off). `unapproved`: a settings file nobody approved
+    here (a branch-supplied file or a hand edit). `unreadable`: broken settings, an unsafe folder or no repository.
+    Both of the last two read as `off`, so a failure lands on per-task tests and the local runner. Never authorizes.
+    """
+    source, values = release_project_settings(root) if stored is None else stored
+    if source in ('unreadable', 'unapproved'):
+        return {key: ('off', source) for key in RELEASE_DEFAULTS}
+    return {key: (values[key], 'repository') if key in values else (default, 'default')
+            for key, default in RELEASE_DEFAULTS.items()}
 
 
 def _write_approval(folder, code, raw, binding):
@@ -596,7 +659,7 @@ def write_setting(root, key, value, ident=None, expect=None):
     those two keys is set refuses. Other keys carry the recorded binding forward unchanged.
     The settings file is written before its approval, so an interrupted pair reads as broken.
     """
-    if key not in SETTING_KEYS or value is not None and not valid_setting(key, value):
+    if key == 'label' or key not in SETTING_KEYS or value is not None and not valid_setting(key, value):
         raise ValueError('invalid project setting')
     if key == 'autopilot' and not isinstance(ident, Identity):
         raise ValueError('away settings need a validated repository identity')

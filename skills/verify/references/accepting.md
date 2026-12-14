@@ -1,8 +1,6 @@
 # Accepting someone else's work
 
-The procedure for `SKILL.md` "Accepting someone else's work": the coordinator's check, the delegate's receipt, `verify_claim.py`, its brief and the ledger gate.
-
-Testing happens once per layer. The delegate writes a failing test first, turns it green on the modules it touches, and its single local run writes the receipt, which is the acceptance evidence. The coordinator checks the branch and base, every hunk's acceptance-criterion trace, and the delegate's test output and receipt, and reruns no test (advisory, agent judgment). A spec's integrated check runs once, after its last pull request lands.
+Test once per layer (advisory, agent judgment). The delegate writes a failing test first, turns it green on touched modules and writes the scoped run's receipt. The coordinator follows "Accepting someone else's work" in the skill. A spec's integrated check runs once after its last PR lands.
 
 With no approved check list, the delegate runs the brief's tests with the self-contained command:
 
@@ -22,7 +20,7 @@ List whole test modules and their traced consumers, never a full suite; the coor
 
 `verify_claim.py` checks the reported head, ancestor base, clean checkout before and after testing, changed-file scope and test exits. It prints `PASS`/`FAIL` plus the evidence, then writes a metadata-only `verify` receipt through `record.py` (script-enforced). Exits: 0 for passing mechanics, 1 for failed mechanics, 2 for invalid input or unavailable evidence/storage. Exit 0 grants no acceptance. The receipt holds head, checkout hash, results, an evidence-packet digest and each criterion's identifier, answer, source and fallback flag; no text, commands, output or paths.
 
-For a criterion comparing two documents, use `{"id":"C2","documents":[{"path":"docs/first.md","question":"The document states the reset interval is fifteen minutes."},{"path":"docs/second.md","question":"The document states the reset interval is fifteen minutes."}]}`. The coordinator splits the criterion into equivalent positive statements per document (advisory, agent judgment); the script reads each independently at the reported head, asks once per document and compares answers in code. Both must be `yes` for support; either `no` is reported as `no`, otherwise
+For a two-document criterion, use `{"id":"C2","documents":[{"path":"docs/first.md","question":"The document states the reset interval is fifteen minutes."},{"path":"docs/second.md","question":"The document states the reset interval is fifteen minutes."}]}`. Split into equivalent positive statements (advisory, agent judgment). The script reads each at the reported head, asks once per document and compares in code. Both must be `yes` for support; either `no` is reported as `no`, otherwise
 `insufficient`. Two `no` answers never prove agreement.
 
 Read [judgments.md](judgments.md) for each semantic check, host-answer completion, fallback and validation.

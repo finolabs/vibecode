@@ -134,9 +134,13 @@ def main():
         sys.dont_write_bytecode = True
         sys.path.insert(0, str(Path(__file__).resolve().parent))
         import away_lease
+        from run_env import worker_mode
+
+        if worker_mode():
+            return 0
 
         current = time.time()
-        lease = away_lease.live_lease(current)
+        lease = away_lease.covered_lease(cwd, current)
         if lease is None:
             return 0
         name = session_hash(session)

@@ -75,7 +75,7 @@ class CheckReferencesTest(unittest.TestCase):
         self.root = Path(self.dir.name)
         for name in ["skills", "agents", "rules", "scripts", "docs", ".codex-plugin", ".antigravity-plugin"]:
             if (ROOT / name).exists():
-                shutil.copytree(ROOT / name, self.root / name)
+                shutil.copytree(ROOT / name, self.root / name, ignore=shutil.ignore_patterns("__pycache__"))
         for path in ROOT.iterdir():
             if path.is_file() and (path.suffix == ".md" or path.name == "LICENSE"):
                 shutil.copy(path, self.root / path.name)
