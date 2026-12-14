@@ -1,13 +1,17 @@
 #!/usr/bin/env python3
 """Saved headless forms and the run-name gate's log check (docs/specs/run-names.md part D).
 
-check            list each form in `## Claude Code`, `## Codex` and `## Antigravity` of the canonical host config
-                 whose dispatch has no literal stdout redirect to `<log stem>.json` or `.log`, by section and line
-migrate          preview the change of each listed form's stdout redirect; nothing is written
-migrate --apply  write the previewed changes after a backup, then the readiness line when no listed form remains
+check                            list each form in `## Claude Code`, `## Codex`, `## Antigravity` and `## ZCode` of
+                                 the canonical host config whose dispatch has no literal stdout redirect to
+                                 `<log stem>.json` or `.log`, by section and line
+migrate                          preview the change of each listed form's stdout redirect and print the digest of the
+                                 file it read; nothing is written
+migrate --apply --expect <hex>   write the previewed changes after a backup, then the readiness line when no listed
+                                 form remains; refused when the file no longer has the previewed digest
 """
 import argparse
 from datetime import date
+import hashlib
 import re
 import sys
 from pathlib import Path
@@ -15,11 +19,12 @@ from pathlib import Path
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import data_root as dr
+import run_name_gate as gate  # the gate's own tokenizer, so both read a dispatch the same way
 
-SECTIONS = ("Claude Code", "Codex", "Antigravity")
-# A redirect starts after white space, so the `>` that closes a `<placeholder>` never reads as one.
-MIGRATED = re.compile(r'(?:(?<=\s)|(?<=\s1))>\s*"<log stem>\.(?:json|log)"')
-STDOUT = re.compile(r'(?:(?<=\s)|(?<=\s1))>(?![&>|])\s*("[^"]*"|[^\s;&|]+)')
+SECTIONS = ("Claude Code", "Codex", "Antigravity", "ZCode")
+# A `<placeholder>` becomes a word of the same length, so offsets in the read text match the saved text.
+PLACEHOLDER = re.compile(r"<[A-Za-z][^<>\n]*>")
+STEMS = ("<log stem>.json", "<log stem>.log")
 READINESS = re.compile(r"- Run log names: migrated \([0-9]{4}-[0-9]{2}-[0-9]{2}\)")
 BACKUP = "host.md.bak-run-log-names"
 
@@ -40,32 +45,101 @@ def forms(lines):
     return found
 
 
+def command_end(text, start):
+    """The end of the command that starts at `start`: a closing backtick when a backtick opened it, else the first
+    unquoted `;`, or `,` or `.` that ends a sentence. None when it cannot be read."""
+    opened, index = start > 0 and text[start - 1] == "`", start
+    while index < len(text):
+        char = text[index]
+        if char == "\\":
+            index += 2
+        elif char == "'":
+            end = text.find("'", index + 1)
+            if end < 0:
+                return None
+            index = end + 1
+        elif char == '"':
+            index = gate.read_double(text, index + 1)[0]
+        elif char == "`":
+            if opened:
+                return index
+            index = gate.skip_nested(text, index + 1, "`")
+        elif char == "$" and text[index + 1:index + 2] in ("(", "{"):
+            index = gate.skip_nested(text, index + 2, ")" if text[index + 1] == "(" else "}")
+        elif char == ";" or (char in ",." and text[index + 1:index + 2] in ("", " ", "\t", "\n")
+                             and text[index - 1] != "."):
+            return index
+        else:
+            index += 1
+    return None if opened else len(text)
+
+
+def dispatch(text):
+    """(start, words, redirects, piped) of the form's one `delegate_env.py` command, offsets into `text`; None when
+    the form cannot be read with certainty."""
+    clean = PLACEHOLDER.sub(lambda match: "_" * len(match.group()), text)
+    script = clean.find("delegate_env.py")
+    if script < 0 or clean.count("delegate_env.py") != 1:
+        return None
+    for start in range(script):
+        if start and clean[start - 1] not in " \t\n`":
+            continue
+        try:
+            end = command_end(clean, start)
+            if end is None or end <= script:
+                continue
+            words, redirects, piped, _ = gate.dispatch_command(clean[start:end])
+        except (gate.Uncertain, IndexError, StopIteration):
+            continue
+        return start, words, redirects, piped
+    return None
+
+
+def stdout(text):
+    """(start, words, target) of the dispatch's effective stdout (a Word, None or Ellipsis), or None."""
+    found = dispatch(text)
+    if found is None:
+        return None
+    start, words, redirects, piped = found
+    return start, words, redirects, (Ellipsis if piped else gate.stdout_target(redirects))
+
+
+def written(text, start, word):
+    raw = text[start + word.start:start + word.start + len(word.raw)]
+    return raw[1:-1] if len(raw) >= 2 and raw[0] == raw[-1] and raw[0] in "'\"" else raw
+
+
 def migrated(lines, first, last):
-    return bool(MIGRATED.search("\n".join(lines[first:last + 1])))
+    text = "\n".join(lines[first:last + 1])
+    found = stdout(text)
+    if found is None or found[3] in (None, Ellipsis):
+        return False
+    start, _, _, target = found
+    return written(text, start, target) in STEMS
 
 
 def rewrite(lines, section, first, last):
     """The changed lines of one form, or None when it cannot be parsed with certainty (left for the user)."""
     text = "\n".join(lines[first:last + 1])
-    ext = "json" if section in ("Claude Code", "Antigravity") and "--output-format json" in text else "log"
-    target = f'"<log stem>.{ext}"'
-    redirects = list(STDOUT.finditer(text))
-    if len(redirects) > 1:
+    found = stdout(text)
+    if found is None or found[3] is Ellipsis:
         return None
-    if redirects:
-        found = redirects[0]
-        if "$" not in found.group(1):
-            return None  # a literal target the user chose
-        text = text[:found.start(1)] + target + text[found.end(1):]
-    elif text.count("< /dev/null") == 1:
-        text = text.replace("< /dev/null", f"< /dev/null > {target}")
+    start, words, redirects, target = found
+    json = any(word.text == "--output-format" and following.text == "json" for word, following in zip(words, words[1:]))
+    new = f'"<log stem>.{"json" if section in ("Claude Code", "Antigravity", "ZCode") and json else "log"}"'
+    if target is None:
+        end = start + max(word.start + len(word.raw) for word in [*words, *(item[2] for item in redirects)])
+        text = text[:end] + " > " + new + text[end:]
+    elif "$" in target.raw:
+        begin = start + target.start
+        text = text[:begin] + new + text[begin + len(target.raw):]
     else:
-        return None
+        return None  # a literal target the user chose
     return text.split("\n")
 
 
 def read_host():
-    return dr.read_data("host.md").decode("utf-8").split("\n")
+    return dr.read_data("host.md")
 
 
 def listed(lines):
@@ -92,9 +166,11 @@ def main(argv=None):
     sub.add_parser("check")
     migrate = sub.add_parser("migrate")
     migrate.add_argument("--apply", action="store_true")
+    migrate.add_argument("--expect", help="the digest the preview printed")
     args = parser.parse_args(argv)
     try:
-        lines = read_host()
+        raw = read_host()
+        lines = raw.decode("utf-8").split("\n")
     except FileNotFoundError:
         print("run_log_names: no host config")
         return 0
@@ -105,6 +181,13 @@ def main(argv=None):
         for section, first, _ in listed(lines):
             print(f"{section}: line {first + 1}")
         return 0
+    digest = hashlib.sha256(raw).hexdigest()
+    if args.apply and args.expect != digest:
+        print("run_log_names: refused: the host config differs from the previewed one; run migrate again",
+              file=sys.stderr)
+        return 1
+    if not args.apply:
+        print(f"preview digest: {digest}")
     changed, manual = list(lines), []
     for section, first, last in reversed(listed(lines)):
         new = rewrite(lines, section, first, last)
@@ -128,7 +211,10 @@ def main(argv=None):
         return 0
     data = "\n".join(changed).encode("utf-8")
     with dr.data_folder() as folder:
-        dr.atomic_write(folder, BACKUP, "\n".join(lines).encode("utf-8"))
+        if hashlib.sha256(read_host()).hexdigest() != args.expect:  # right before the replacement
+            print("run_log_names: refused: the host config changed during the migration", file=sys.stderr)
+            return 1
+        dr.atomic_write(folder, BACKUP, raw)
         dr.atomic_write(folder, "host.md", data)
     print(f"written; the previous file is kept as {BACKUP} in the data root")
     return 0

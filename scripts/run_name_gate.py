@@ -38,9 +38,10 @@ class Uncertain(Exception):
 
 
 class Word:
-    def __init__(self, raw, text):
+    def __init__(self, raw, text, start=None):
         self.raw = raw  # as written
         self.text = text  # quotes and escapes removed; expansions kept as written
+        self.start = start  # offset of `raw` in the command
 
     def base(self):
         return self.text.rsplit('/', 1)[-1]
@@ -159,7 +160,7 @@ def tokens(command):
             if raw.isdigit() and index < size and command[index] in '<>':
                 out.append(('io', raw))
             else:
-                out.append(('word', Word(raw, ''.join(text))))
+                out.append(('word', Word(raw, ''.join(text), start)))
     return out
 
 
@@ -207,27 +208,38 @@ def literal_id(word):
     return raw
 
 
-def dispatch(command):
-    """(id, stdout) of the one dispatch in the command. stdout is a target Word, None for no redirect, or
-    Ellipsis when the log check cannot decide. Uncertain when the command holds no single readable dispatch."""
+def dispatch_command(command):
+    """(words, redirects, piped, script index) of the one simple command that runs `delegate_env.py`: prefix
+    assignments, a Python interpreter with its options, then the script word. Uncertain otherwise."""
     commands = simple_commands(tokens(command))
     found = [(words, redirects, piped, index) for words, redirects, piped in commands
              for index, word in enumerate(words) if word.base() == 'delegate_env.py']
     if len(found) != 1:
         raise Uncertain()
     words, redirects, piped, script = found[0]
-    position, ids = 0, []
+    position = 0
     while position < script and ASSIGNMENT.match(words[position].raw):
-        name, _, value = words[position].raw.partition('=')
-        if name == 'FNL_DISPATCH_ID':
-            if ids:
-                raise Uncertain()  # a repeated prefix
-            ids.append(literal_id(Word(value, '')))
         position += 1
     if position >= script or words[position].base() not in PYTHON:
         raise Uncertain()
     if any(word.raw not in INTERPRETER_FLAGS for word in words[position + 1:script]):
         raise Uncertain()
+    return words, redirects, piped, script
+
+
+def dispatch(command):
+    """(id, stdout) of the one dispatch in the command. stdout is a target Word, None for no redirect, or
+    Ellipsis when the log check cannot decide. Uncertain when the command holds no single readable dispatch."""
+    words, redirects, piped, script = dispatch_command(command)
+    ids = []
+    for word in words[:script]:
+        if not ASSIGNMENT.match(word.raw):
+            break
+        name, _, value = word.raw.partition('=')
+        if name == 'FNL_DISPATCH_ID':
+            if ids:
+                raise Uncertain()  # a repeated prefix
+            ids.append(literal_id(Word(value, '')))
     names, position = [], script + 1
     while position < len(words) and words[position].raw != '--':
         option = words[position].raw

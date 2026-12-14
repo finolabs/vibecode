@@ -582,18 +582,20 @@ Each headless command passes the id.
 ## Claude Code
 
 - Headless command: python3 -I /d/scripts/delegate_env.py --family claude --dispatch-id <id> -- /bin/claudealt -p "$(cat "$B")" --allowedTools "<tools the brief needs>" --output-format json < /dev/null; add more.
+- Quoted: python3 -I /d/scripts/delegate_env.py --family claude -- /bin/claude -p 'say > "<log stem>.json"' < /dev/null; echo > "<log stem>.json"
 - Allowed models: <full model ids>.
 
 ## Codex
 
 python3 -I /d/scripts/delegate_env.py --family codex --dispatch-id <id> -- <codex path> exec \\
   -m <model> "$(cat "$B")" \\
-  < /dev/null > "$O/$T-codex.log" 2>&1; echo "$T=$?"
+  < /dev/null > "$O/$T-codex.log" 2>&1; echo "$T=$?" > "$O/status.txt"
 - Reviews: `python3 -I /d/scripts/delegate_env.py --family codex --dispatch-id <id> -- <codex path> exec review --base <branch>`.
 
 ## Antigravity
 
 - Fallback: python3 -I /d/scripts/delegate_env.py --family antigravity -- <agy path> -p x < /dev/null > "<log stem>.json" 2> "<log stem>.err".
+- Piped: python3 -I /d/scripts/delegate_env.py --family antigravity -- <agy path> -p x | tee "$O/x.log"
 """
 
 
@@ -611,30 +613,37 @@ class SetupLogNamesTest(unittest.TestCase):
         import run_log_names
         self.module = run_log_names
 
-    def run_script(self, *args):
+    def run_script(self, *args, code=0):
         out = io.StringIO()
         with mock.patch.object(sys, "stdout", out):
-            self.assertEqual(self.module.main(list(args)), 0)
+            self.assertEqual(self.module.main(list(args)), code)
         return out.getvalue()
 
-    def test_check_lists_unmigrated_forms_by_section_and_line_only(self):
-        self.assertEqual(self.run_script("check"), "Claude Code: line 7\nCodex: line 12\nCodex: line 15\n")
+    def apply(self):
+        digest = self.run_script("migrate").splitlines()[0].removeprefix("preview digest: ")
+        return self.run_script("migrate", "--apply", "--expect", digest)
 
-    def test_migration_changes_only_the_redirect_and_keeps_a_backup(self):
+    def test_check_lists_unmigrated_forms_by_section_and_line_only(self):
+        self.assertEqual(self.run_script("check"), "Claude Code: line 7\nClaude Code: line 8\nCodex: line 13\n"
+                         "Codex: line 16\nAntigravity: line 21\n")
+
+    def test_migration_changes_only_the_dispatch_redirect_and_keeps_a_backup(self):
         preview = self.run_script("migrate")
         self.assertEqual(self.host.read_text(), HOST)  # a preview writes nothing
-        self.assertIn("edit by hand: Codex: line 15", preview)
-        self.run_script("migrate", "--apply")
+        self.assertIn("edit by hand: Antigravity: line 21", preview)  # piped: unreadable stdout
+        self.apply()
         text = self.host.read_text()
         self.assertEqual((self.data / "host.md.bak-run-log-names").read_text(), HOST)
         self.assertIn('-- /bin/claudealt -p "$(cat "$B")" --allowedTools "<tools the brief needs>" --output-format json '
                       '< /dev/null > "<log stem>.json"; add more.', text)
-        self.assertIn('< /dev/null > "<log stem>.log" 2>&1; echo "$T=$?"', text)
-        self.assertIn("exec review --base <branch>`.", text)  # unparsable: left for the user
+        self.assertIn(""" -p 'say > "<log stem>.json"' < /dev/null > "<log stem>.log"; echo > "<log stem>.json"\n""", text)
+        self.assertIn('< /dev/null > "<log stem>.log" 2>&1; echo "$T=$?" > "$O/status.txt"', text)
+        self.assertIn('exec review --base <branch> > "<log stem>.log"`.', text)
+        self.assertIn('-p x | tee "$O/x.log"', text)  # left for the user
         self.assertNotIn("Run log names", text)  # one form remains
-        self.assertEqual(self.run_script("check"), "Codex: line 15\n")
-        self.host.write_text(text.replace("--base <branch>`.", '--base <branch> > "<log stem>.log"`.'))
-        self.run_script("migrate", "--apply")
+        self.assertEqual(self.run_script("check"), "Antigravity: line 21\n")
+        self.host.write_text(text.replace('| tee "$O/x.log"', '> "<log stem>.log"'))
+        self.apply()
         text = self.host.read_text()
         self.assertRegex(text, r"Each headless command passes the id.\n- Run log names: migrated \(\d{4}-\d{2}-\d{2}\)\n")
         self.assertEqual(self.run_script("check"), "")
@@ -643,6 +652,14 @@ class SetupLogNamesTest(unittest.TestCase):
         import ledger  # the readiness line is what ledger.py start reads
         with mock.patch.object(ledger.dr, "read_data", return_value=text.encode()):
             self.assertTrue(ledger.run_log_names_migrated())
+
+    def test_apply_refuses_a_file_that_changed_after_its_preview(self):
+        digest = self.run_script("migrate").splitlines()[0].removeprefix("preview digest: ")
+        self.host.write_text(HOST + "\n")
+        self.run_script("migrate", "--apply", "--expect", digest, code=1)
+        self.assertEqual(self.host.read_text(), HOST + "\n")
+        self.assertFalse((self.data / "host.md.bak-run-log-names").exists())
+        self.run_script("migrate", "--apply", code=1)  # an apply needs the preview's digest
 
 
 if __name__ == "__main__":
