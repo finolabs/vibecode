@@ -41,6 +41,7 @@ import zlib
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import data_root as dr
 import run_env
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -472,11 +473,6 @@ def cmd_launch(args):
 
 # Prepare -------------------------------------------------------------------------------------------------------------
 
-def account_home():
-    import pwd
-    return Path(pwd.getpwuid(os.getuid()).pw_dir)
-
-
 def owner_root_unreachable(path):
     """True only when opening the owner's data root fails for lack of permission."""
     try:
@@ -509,11 +505,8 @@ def cmd_prepare(args):
     results = results_folder(args.results)
     if not owner_root_unreachable(args.owner_root):
         raise Refused("the owner's data root is readable from this account, or its path does not exist")
-    home = account_home()
-    if (home / "root.json").exists():
-        raise Refused("this account has a data root pointer (root.json); the run needs the default root only")
-    root = home / ".finolabs/vibecode"
-    if root.exists():
+    root = dr.default_root()  # the pointer to a relocated root lives here too, so its absence rules one out
+    if os.path.lexists(root):
         raise Refused("the evaluation data root already exists; the isolation check removes it after each run")
     config = Path(args.config_dir)
     if not config.is_absolute():
@@ -635,7 +628,7 @@ def cmd_isolation(args):
     for failure in failures:
         print(f"FAIL {failure}")
     print("isolation: " + ("FAIL" if failures else "PASS"))
-    if (root / "ab-eval-root").is_file() and root == account_home() / ".finolabs/vibecode":
+    if (root / "ab-eval-root").is_file() and root == dr.default_root():
         shutil.rmtree(root)  # the throwaway root goes once the check has read it
     return 1 if failures else 0
 

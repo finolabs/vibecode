@@ -734,6 +734,12 @@ class DataRootCopiesTest(unittest.TestCase):
                     if (isinstance(node, ast.FunctionDef) and node.name == "carried_heads"
                             or isinstance(node, ast.Import) and any(a.name == "tempfile" for a in node.names)):
                         allowed.update(range(node.lineno, node.end_lineno + 1))
+            if path.name == "ab_eval.py":
+                # The disposable acceptance sandbox holds one run's workspace copy, never plugin data (ab-eval.md).
+                for node in ast.parse(source).body:
+                    if (isinstance(node, ast.FunctionDef) and node.name == "run_acceptance"
+                            or isinstance(node, ast.Import) and any(a.name == "tempfile" for a in node.names)):
+                        allowed.update(range(node.lineno, node.end_lineno + 1))
             scratch = set()
             if path.relative_to(ROOT).as_posix() == "skills/verify/scripts/checks.py":
                 # The merged tree is materialized in isolated scratch that holds no plugin data
