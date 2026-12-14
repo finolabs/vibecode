@@ -6,6 +6,7 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 - Release setup explains that commands such as `sh -c` with a command string are refused.
 - Codex update plans list plugins by catalog to avoid a stalled unscoped listing.
+- Claude Code update plans skip project scopes that point to the default install's settings.
 
 ## [0.4.0] - 2026-12-12
 
