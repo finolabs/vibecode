@@ -176,6 +176,16 @@ class SettingsTransactions(E2aRoot):
         self.save('rollback', approvals=['reviews.auto_merge'], target='host')
         self.assertEqual(self.host_path.read_text().count('## Reviews'), 1)
         self.assertTrue(self.host_path.read_text().startswith('Current prose.'))
+
+    def test_rollback_without_a_backup_does_not_write(self):
+        self.host('## Machine settings\n')
+        before = self.host_path.read_bytes()
+        with self.assertRaisesRegex(ValueError, '^no rollback target$'):
+            self.plan('rollback')
+        self.assertEqual(self.host_path.read_bytes(), before)
+        self.assertFalse(self.path.exists())
+        self.assertEqual(self.backups('host.md'), [])
+        self.assertEqual(self.backups('settings.json'), [])
         self.assertFalse(self.path.exists())
         for path in self.backups('settings.json') + self.backups('host.md'):
             self.assertEqual(path.stat().st_mode & 0o777, 0o600)
@@ -394,39 +404,54 @@ class SettingsTransactions(E2aRoot):
     def test_crash_before_and_after_each_conversion_rename(self):
         initial = self.host_path.read_bytes()
         original_write = writer.dr.atomic_write
-        for stop in ('host.md', 'settings.json'):
+        for stop in ('backup', 'conversion-host', 'host.md', 'settings.json'):
             for after in (False, True):
-                self.host_path.write_bytes(initial)
-                self.path.unlink(missing_ok=True)
-                preview = self.plan('convert')
+                remove_marker_cases = (False, True) if stop == 'settings.json' and after else (False,)
+                for remove_marker in remove_marker_cases:
+                    with self.subTest(stop=stop, after=after, remove_marker=remove_marker):
+                        self.host_path.write_bytes(initial)
+                        self.path.unlink(missing_ok=True)
+                        preview = self.plan('convert')
+                        backups = set(self.backups('host.md'))
+                        reference = self.root / writer.BACKUPS / 'conversion-host'
+                        previous = reference.read_bytes() if reference.exists() else None
 
-                def crash(folder, name, raw):
-                    if name == stop and not after:
-                        raise RuntimeError('power loss')
-                    original_write(folder, name, raw)
-                    if name == stop and after:
-                        raise RuntimeError('power loss')
+                        def crash(folder, name, raw):
+                            match = name == stop or (stop == 'backup' and name.endswith('-host.md'))
+                            if match and not after:
+                                raise RuntimeError('power loss')
+                            original_write(folder, name, raw)
+                            if match and after:
+                                raise RuntimeError('power loss')
 
-                with mock.patch.object(writer.dr, 'atomic_write', side_effect=crash), self.assertRaises(RuntimeError):
-                    self.plan('convert', token=preview.token)
-                marker = writer.settings.has_marker(self.host_path.read_text())
-                self.assertEqual(marker, stop == 'settings.json' or after)
-                self.assertEqual(self.path.exists(), stop == 'settings.json' and after)
-                if not marker:
-                    # The failed conversion left the original opt-in live. Confirm a fresh conversion.
-                    self.assertTrue(writer.settings.auto_merge(today=self.day))
-                    self.save('convert')
-                elif not self.path.exists():
-                    snap = writer.settings.load(canonical_only=True)
-                    self.assertTrue(all(snap.state(area) == 'missing' for area in writer.settings.AREAS))
-                    self.assertFalse(writer.settings.auto_merge(snap, today=self.day))
-                else:
-                    # Lose just the marker before recording the revocation.
-                    self.host('User prose.\n')
-                self.save('set', area='reviews', value={'auto_merge': {'value': 'off', 'date': '2026-11-01'}})
-                self.assertTrue(writer.settings.has_marker(self.host_path.read_text()))
-                self.path.unlink()
-                self.assertFalse(writer.settings.auto_merge(today=self.day))
+                        with mock.patch.object(writer.dr, 'atomic_write', side_effect=crash), \
+                                self.assertRaisesRegex(RuntimeError, '^power loss$'):
+                            self.plan('convert', token=preview.token)
+                        host_published = stop == 'settings.json' or (stop == 'host.md' and after)
+                        file_published = stop == 'settings.json' and after
+                        self.assertEqual(self.host_path.read_bytes(), preview.host if host_published else initial)
+                        self.assertEqual(self.path.read_bytes() if self.path.exists() else None,
+                                         preview.file if file_published else None)
+                        new_backups = set(self.backups('host.md')) - backups
+                        self.assertEqual([path.read_bytes() for path in new_backups],
+                                         [] if stop == 'backup' and not after else [initial])
+                        reference_published = stop in ('host.md', 'settings.json') or (
+                            stop == 'conversion-host' and after)
+                        expected_reference = next(iter(new_backups)).name.encode() if reference_published else previous
+                        self.assertEqual(reference.read_bytes() if reference.exists() else None, expected_reference)
+                        if not host_published:
+                            self.assertTrue(writer.settings.auto_merge(today=self.day))
+                            self.save('convert')
+                        elif not file_published:
+                            snap = writer.settings.load(canonical_only=True)
+                            self.assertTrue(all(snap.state(area) == 'missing' for area in writer.settings.AREAS))
+                            self.assertFalse(writer.settings.auto_merge(snap, today=self.day))
+                        if remove_marker:
+                            self.host('User prose.\n')
+                        self.save('set', area='reviews', value={'auto_merge': {'value': 'off', 'date': '2026-11-01'}})
+                        self.assertTrue(writer.settings.has_marker(self.host_path.read_text()))
+                        self.path.unlink()
+                        self.assertFalse(writer.settings.auto_merge(today=self.day))
 
     def assert_crash_boundaries(self, operation, args, approvals=()):
         old_host = self.host_path.read_bytes()
