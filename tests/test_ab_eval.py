@@ -642,6 +642,38 @@ class PacketTest(Base):
         self.assertIn("no recorded owner_account to check against",
                       ab.packet_problems(ok, dict(self.NAMES, owner_account=""), ["src/*"]))
         self.assertEqual(ab.packet_problems(ok + "+route = '/api/export'\n", self.NAMES, ["src/*"]), [])
+        for path in ("/srv/app/x", "/nix/store/x", "/proc/1/x", "/Applications/x", "/synthroot/x"):
+            with self.subTest(path=path), mock.patch.object(ab.os.path, "lexists", lambda p: p == "/synthroot"):
+                self.assertIn("an absolute path", ab.packet_problems(ok + f"+open('{path}')\n", self.NAMES, ["src/*"]))
+        self.assertEqual(ab.packet_problems("--- /dev/null\n+++ b/src/x.py\n@@ -0,0 +1 @@\n+b\n", self.NAMES,
+                                            ["src/*"]), [])
+
+    def test_review_checks_the_whole_brief_with_the_task_files(self):
+        self.approve()
+        (self.results / "identity.json").write_text(json.dumps(self.NAMES))
+        inputs = self.results / "packets/out"
+        inputs.mkdir(parents=True)
+        (inputs / "0123456789ab.txt").write_text("--- a/src/x.py\n+++ b/src/x.py\n@@ -1 +1 @@\n-a\n+b\n")
+        t8 = make_case(self.evals, "t8-review")
+        argv = ["review", "--results", str(self.results), "--eval-dir", str(self.evals),
+                "--packet", "0123456789ab", "--dispatch-id", "d1", "--dry-run"]
+        self.assertEqual(quiet(ab.main, argv + ["--case", "t1-case"])[0], 0)
+        (self.evals / "t1-case/sources").write_text("lib/*\n")  # the canary or packet holds a file outside the task
+        self.assertIn("a file outside", quiet(ab.main, argv + ["--case", "t1-case"])[2])
+        (inputs / "0123456789ab.txt").write_text("- High: src/a.py:3 logic slip\n")
+        self.assertEqual(quiet(ab.main, argv + ["--case", "t8-review"])[0], 0)
+        for path, text in (("acceptance/diff.patch", "--- a/src/a.py\n+++ b/src/a.py\n+x = '/etc/x'\n"),
+                           ("acceptance/diff.patch", "--- a/other/a.py\n+++ b/other/a.py\n"),
+                           ("seeded.md", "- D1: other/a.py:3-4: logic\n- D2: src/b.py:7-9: x\n- D3: src/c.py:1-2: y\n"),
+                           ("seeded.md", "- D1: src/a.py:3-4: mail ownername\n- D2: src/b.py:7-9: x\n"
+                                         "- D3: src/c.py:1-2: y\n")):
+            with self.subTest(path=path, text=text):
+                t8_fixture(t8)
+                (t8 / path).write_text(text)
+                code, _, err = quiet(ab.main, argv + ["--case", "t8-review"])
+                self.assertEqual(code, 2)
+                self.assertIn("fails the packet check", err)
+        self.assertEqual(CALLS, [])
 
     def test_blind_ids_duplicates_and_canary(self):
         pending = {f"r{n:03d}": f"packet {n}\n" for n in range(1, 13)}
@@ -661,8 +693,8 @@ class PacketTest(Base):
         out.mkdir(parents=True)
         (out / "0123456789ab.txt").write_text("--- a/src/x.py\n+++ b/src/x.py\n")
         (self.results / "packets/key.json").write_text(json.dumps({"0123456789ab": {"run": "r007", "arm": "on"}}))
-        argv = ["review", "--results", str(self.results), "--packet", "0123456789ab", "--dispatch-id", "d1",
-                "--dry-run"]
+        argv = ["review", "--results", str(self.results), "--eval-dir", str(self.evals), "--case", "t1-case",
+                "--packet", "0123456789ab", "--dispatch-id", "d1", "--dry-run"]
         code, text, _ = quiet(ab.main, argv)
         self.assertEqual(code, 0)
         brief = ab.review_brief("PACKET")
@@ -677,7 +709,8 @@ class PacketTest(Base):
         (self.results / "identity.json").write_text(json.dumps(self.NAMES))
         (self.results / "packets/out").mkdir(parents=True)
         (self.results / "packets/out/0123456789ab.txt").write_text("--- a/src/x.py\n+++ b/src/x.py\n")
-        argv = ["review", "--results", str(self.results), "--packet", "0123456789ab", "--dispatch-id", "d1"]
+        argv = ["review", "--results", str(self.results), "--eval-dir", str(self.evals), "--case", "t1-case",
+                "--packet", "0123456789ab", "--dispatch-id", "d1"]
         seen = []
 
         def run(argv, extra=None, cwd=None, stdout=None):

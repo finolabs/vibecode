@@ -69,8 +69,14 @@ SLOP_TASKS = ("T6", "T7")
 RATIO = ("tokens", "cost", "wall")
 SEVERITIES = ("Critical", "High", "Medium", "Low")
 TOKEN_PARTS = ("input", "output", "cache_creation", "cache_read")
-ABSOLUTE_PATH = re.compile(r"(?:^|[^\w.~-])(?:/(?:Users|home|private|var|tmp|opt|etc|Volumes|root|mnt|usr|Library|System)"
-                           r"/|~/|[A-Za-z]:\\)")
+# An absolute path is refused when its first folder is a macOS or Linux system root, or exists at `/` here; an
+# application route such as `/api/export` names neither and passes.
+SYSTEM_ROOTS = frozenset(("applications", "bin", "boot", "cores", "dev", "etc", "home", "lib", "lib32", "lib64",
+                          "library", "lost+found", "media", "mnt", "net", "network", "nix", "opt", "private", "proc",
+                          "root", "run", "sbin", "snap", "srv", "sys", "system", "tmp", "users", "usr", "var",
+                          "volumes"))
+ROOTED = re.compile(r"(?:^|[^\w.~-])/([\w.+-]+)/")
+HOME_OR_DRIVE = re.compile(r"(?:^|[^\w.~-])(?:~/|[A-Za-z]:\\)")
 EMAIL = re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+")
 MARKER = re.compile(r"<!--\s*fnl-[^>]*-->")
 IMAGES = (".png", ".jpg", ".jpeg", ".gif", ".webp")
@@ -974,7 +980,10 @@ def normalize(workspace, scaffold, globs, t8=False):
 def packet_problems(text, names, globs=None):
     """Why a packet may not leave the evaluation account; an empty list lets it go."""
     problems = []
-    if ABSOLUTE_PATH.search(text):
+    body = "\n".join(line for line in text.splitlines() if line not in ("--- /dev/null", "+++ /dev/null"))
+    roots = {name.lower() for name in ROOTED.findall(body)}
+    if HOME_OR_DRIVE.search(body) or roots & SYSTEM_ROOTS or any(os.path.lexists("/" + name) for name in roots
+                                                                 if name not in (".", "..")):
         problems.append("an absolute path")
     if EMAIL.search(text):
         problems.append("an email address")
@@ -1083,14 +1092,21 @@ def cmd_review(args):
     if not re.fullmatch(r"[0-9a-f]{12}", args.packet):
         raise Refused("invalid packet id")
     packet = (results / "packets" / "out" / f"{args.packet}.txt").read_text(encoding="utf-8")
-    if packet_problems(packet, identity(results)):
-        raise Refused("the packet fails the packet check")
-    if args.t8_case:
-        case = find_case(args.eval_dir, args.t8_case, hidden=True)
+    case = find_case(args.eval_dir, args.case, hidden=True)
+    globs = lines_of(case / "sources")
+    names = identity(results)
+    if case.name.startswith("t8-"):  # the response, the frozen diff and the key, each checked as it is sent
         diff = (case / "acceptance" / "diff.patch").read_text(encoding="utf-8")
-        brief = review_brief(packet, diff, answer_key(case / "seeded.md"))
+        key = answer_key(case / "seeded.md")
+        problems = packet_problems(packet, names) + packet_problems(diff, names, globs)
+        if any(not matches(path, globs) for path, _, _, _ in key.values()):
+            problems.append("a file outside the task's synthetic files")
+        brief = review_brief(packet, diff, key)
     else:
+        problems = packet_problems(packet, names, globs)
         brief = review_brief(packet)
+    if problems or packet_problems(brief, names):  # right before the dispatch, on the whole brief
+        raise Refused("the brief fails the packet check: " + "; ".join(problems or packet_problems(brief, names)))
     delegate = Path(args.plugin_root) / "scripts" / "delegate_env.py"
     argv = [sys.executable, "-I", str(delegate), "--family", "codex", "--dispatch-id", args.dispatch_id, "--",
             "codex", "exec", "-s", "read-only", "--skip-git-repo-check", brief]
@@ -1536,9 +1552,8 @@ def parser():
     add("packets", cmd_packets, "--results", "--eval-dir", "--case", "--workspace", "--run-id")
     blind_cmd = add("blind", cmd_blind, "--results")
     blind_cmd.add_argument("--canary")
-    review = add("review", cmd_review, "--results", "--eval-dir", "--plugin-root", "--packet", "--dispatch-id",
-                 "--dry-run")
-    review.add_argument("--t8-case")
+    add("review", cmd_review, "--results", "--eval-dir", "--plugin-root", "--case", "--packet", "--dispatch-id",
+        "--dry-run")
     add("t8-check", cmd_t8_check, "--results", "--eval-dir", "--case")
     add("aggregate", cmd_aggregate, "--input", "--out")
     add("charts", cmd_charts, "--aggregate", "--out")
