@@ -1,6 +1,6 @@
 # Run names: the label a delegated run carries, enforced
 
-Status: accepted; owner decision 07/12/2026. This pull request records the rule (the fifteenth scoped exception in `CLAUDE.md`, the eighth that may deny or stop work), this spec and the `PRIVACY.md` section "Run-name gate". No code lands before it is merged; parts A to D are the scope of the code pull request.
+Status: implemented, ships in 0.4.1; owner decisions 07/12/2026 and 15/12/2026. The rule (the fifteenth scoped exception in `CLAUDE.md`, the eighth that may deny or stop work), this spec and the `PRIVACY.md` section "Run-name gate" landed first; parts A to D land with their tests in `tests/test_run_names.py`. The host facts under "Verify on the host before shipping" are still open. Part D lives in `skills/setup/scripts/run_log_names.py`; its backup is `host.md.bak-run-log-names` in the data root.
 
 ## Why
 

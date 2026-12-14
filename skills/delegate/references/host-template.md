@@ -28,9 +28,13 @@ Brief preamble that lets a delegated agent skip its own workflow entry read: "<p
 
 Each headless command below passes the id printed by `ledger.py start` with the wrapper’s `--dispatch-id` option. Use the recorded absolute executable path. A saved shell-function or third-party launcher that lacks an executable record can still use its inherited dispatch id in 0.4.0. `delegate_env.py` requires an unused start for the routed agent and install, and checks the model when the command takes one. Usage metrics also use the id to identify delegated sessions. It is a short label and carries no task data.
 
+Run `ledger.py start --details` and copy its `label:` line as the run's name and Bash description, and its `log:` line as `<log stem>`. Every headless command writes its stdout to `"<log stem>.json"` or `"<log stem>.log"` literally, never through a shell variable, so the run-name gate can compare it (`docs/specs/run-names.md`).
+
+- Run log names: migrated (<the date setup wrote this file>)
+
 ## Claude Code
 
-- First lint the brief with `brief_check.py` from `handoff`; set `umask 077` and create the private log folder as the common procedure in `agents.md` requires; the wrapper checks its mode. Headless command: python3 -I <delegate skill folder>/scripts/delegate_env.py --family claude --dispatch-id <id> --hard-cap-minutes <minutes> -- <claude path> -p "$(cat "$B")" --model <full model id> --effort <effort> --output-format json --max-turns <n> --max-budget-usd <cap> --allowedTools "<tools the brief needs>" < /dev/null; add `--no-session-persistence` for a one-shot run (review, advice, a small task with no rework round expected).
+- First lint the brief with `brief_check.py` from `handoff`; set `umask 077` and create the private log folder as the common procedure in `agents.md` requires; the wrapper checks its mode. Headless command: python3 -I <delegate skill folder>/scripts/delegate_env.py --family claude --dispatch-id <id> --hard-cap-minutes <minutes> -- <claude path> -p "$(cat "$B")" --model <full model id> --effort <effort> --output-format json --max-turns <n> --max-budget-usd <cap> --allowedTools "<tools the brief needs>" < /dev/null > "<log stem>.json" 2> "<log stem>.err"; add `--no-session-persistence` for a one-shot run (review, advice, a small task with no rework round expected).
 - Allowed models: <full model ids>.
 - With the shared sandbox on: the same command with its shared sandbox form (`agents/claude-code.md`).
 - How task sessions start on this host: <desktop app session tools | `claude -p` headless>.
@@ -41,26 +45,26 @@ Each headless command below passes the id printed by `ledger.py start` with the 
 Invocation with a hard cap and the extra directories the toolchain needs:
 
 ```bash
-B="<brief file>"; O="<logs folder>"; W="<worktree>"; T="<ledger id>-<slug>"  # slug: a-z, 0-9, -, at most 40 characters
+B="<brief file>"; W="<worktree>"
 umask 077
 # Prepare the private log folder first, as the common procedure in agents.md requires.
 python3 -I <handoff skill folder>/scripts/brief_check.py "$B" || exit 1
 python3 -I <delegate skill folder>/scripts/delegate_env.py --family codex --dispatch-id <id> --hard-cap-minutes <minutes> -- <codex path> exec \
-  -m <model> -c model_reasoning_effort=<effort> -s workspace-write -C "$W" -o "$O/$T-last.txt" "$(cat "$B")" \
-  < /dev/null > "$O/$T-codex.log" 2>&1; echo "$T=$?"
+  -m <model> -c model_reasoning_effort=<effort> -s workspace-write -C "$W" -o "<log stem>-last.txt" "$(cat "$B")" \
+  < /dev/null > "<log stem>.log" 2>&1; echo "<id>=$?"
 ```
 
 - Allowed models: <list>.
 - One-shot runs (reviews, advice, small tasks with no rework round expected): add `--ephemeral` after `exec`, so no session file is saved.
-- Reviews and advice: `-s read-only`, or `python3 -I <delegate skill folder>/scripts/delegate_env.py --family codex --dispatch-id <id> --hard-cap-minutes <minutes> -- <codex path> exec review --ephemeral -m <model> -c model_reasoning_effort=<effort> --base <branch>`.
+- Reviews and advice: `-s read-only`, or `python3 -I <delegate skill folder>/scripts/delegate_env.py --family codex --dispatch-id <id> --hard-cap-minutes <minutes> -- <codex path> exec review --ephemeral -m <model> -c model_reasoning_effort=<effort> --base <branch> < /dev/null > "<log stem>.log" 2>&1`.
 - With the shared sandbox on: the same command with its shared sandbox form (`agents/codex.md`) in place of `-s`, `--add-dir` and the network overrides.
 - Machine quirks: <e.g. broken Node shim on PATH, missing `timeout`>.
 
 ## Antigravity
 
 - Transport: <desktop (agybird `--via desktop`, macOS, the signed-in app with Accessibility granted to the coordinator's app) / cli>. Desktop comes first; `agy -p` is used only when desktop cannot be, or when the work must run a chosen model (`agents/antigravity.md` "Transport: the desktop app first"). agybird version: <version, which sets the machine-wide desktop slot>. App permissions preset: <Request Review / Default / Auto / Turbo>, the user's own, as a record only. Projects open in the app: <the long-lived worktree per repository>.
-- Desktop command: FNL_DISPATCH_ID=<id> python3 -I <delegate skill folder>/scripts/delegate_env.py --hard-cap-minutes <minutes> --family antigravity -- <recorded node> <recorded desktop.mjs> ... --via desktop, with no `--model` (the app's model; the ledger records `--model app`).
-- First lint with `brief_check.py` from `handoff`; set `umask 077` and create the private log folder as the common procedure in `agents.md` requires; the wrapper checks its mode. Fallback command: python3 -I <delegate skill folder>/scripts/delegate_env.py --family antigravity --dispatch-id <id> --hard-cap-minutes <minutes> -- <agy path> -p "$(cat "$B")" --model <model id with its effort suffix> --mode accept-edits --output-format json --print-timeout 30m.
+- Desktop command: FNL_DISPATCH_ID=<id> python3 -I <delegate skill folder>/scripts/delegate_env.py --hard-cap-minutes <minutes> --family antigravity -- <recorded node> <recorded desktop.mjs> ... --via desktop > "<log stem>.log" 2>&1, with no `--model` (the app's model; the ledger records `--model app`).
+- First lint with `brief_check.py` from `handoff`; set `umask 077` and create the private log folder as the common procedure in `agents.md` requires; the wrapper checks its mode. Fallback command: python3 -I <delegate skill folder>/scripts/delegate_env.py --family antigravity --dispatch-id <id> --hard-cap-minutes <minutes> -- <agy path> -p "$(cat "$B")" --model <model id with its effort suffix> --mode accept-edits --output-format json --print-timeout 30m > "<log stem>.json" 2> "<log stem>.err".
 - With the shared sandbox on: the fallback command with its shared sandbox form (`agents/antigravity.md`).
 - Allowed models and their pools: <list>.
 - For runs outside the shared sandbox, per-run settings file with allow-rules: <path>. Global allow-rules: <file path and the command prefixes allowed>. Everything else is soft-denied.
