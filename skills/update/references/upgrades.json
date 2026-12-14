@@ -220,7 +220,7 @@
         {
           "id": "0.2.5/compaction-config",
           "kind": "setup",
-          "text": "Compaction setup now warns when a Claude Code setting or environment variable turns auto-compaction off, so the threshold you choose would never fire; it changes nothing.",
+          "text": "Compaction setup warns when a Claude Code setting or environment variable turns auto-compaction off, so your threshold would never fire.",
           "setup": "/setup compaction"
         },
         {
@@ -273,7 +273,7 @@
         {
           "id": "0.2.6/afk-end",
           "kind": "info",
-          "text": "afk.py check answers exhausted when a lease's runs or runtime are spent (limit is now only the hourly cap) and adds an end line telling the agent to stop its loop once the lease ends."
+          "text": "afk.py check answers exhausted when a lease's runs are spent, with an end line telling the agent to stop its loop."
         },
         {
           "id": "0.2.6/setup-beginner",
@@ -288,7 +288,7 @@
         {
           "id": "0.2.6/afk-worktree-cleanup",
           "kind": "info",
-          "text": "With Merge allowed, an install read from the main checkout may remove the worktree of a pull request the lease merged; never the main or current checkout, a forced removal or the install's own."
+          "text": "With Merge allowed, an install read from the main checkout may remove the worktree of a pull request the lease merged."
         }
       ]
     },
@@ -411,7 +411,7 @@
         {
           "id": "0.3.1/repository-moved",
           "kind": "info",
-          "text": "The repository moved to github.com/finolabs/vibecode; the plugin keeps its name finolabs-vibecode. Installs of 0.3.0 and earlier stop seeing update notices, so update those once by hand."
+          "text": "The repository moved to github.com/finolabs/vibecode. Installs of 0.3.0 and earlier stop seeing update notices; update them once by hand."
         }
       ]
     },
@@ -453,7 +453,7 @@
         {
           "id": "0.3.2/afk-check-hook",
           "kind": "info",
-          "text": "Claude Code: under a lease a Bash hook judges each command like afk.py check and denies forms it cannot read in full ($VAR, $(...), xargs, find -exec); commit with -F <file>."
+          "text": "Removed again in 0.3.3: a Claude Code Bash hook judged each command under a lease."
         },
         {
           "id": "0.3.2/proof-nudge",
@@ -534,12 +534,12 @@
         {
           "id": "0.3.3/instructions-conflict-scan",
           "kind": "info",
-          "text": "/setup instructions now flags lines in your instruction files that stop afk or delegate (merge only where you said so, own away rules, machine facts) and proposes fixes."
+          "text": "/setup instructions flags lines in your instruction files that stop afk or delegate and proposes fixes."
         },
         {
           "id": "0.3.3/ui-review-gate",
           "kind": "info",
-          "text": "New ui-review-gate: a report-only UI review (audit, forms, responsive, WCAG 2.2 AA) with read-only measurement snippets in your host's browser; advisory beside the code and security reviews."
+          "text": "New ui-review-gate: a report-only UI review (audit, forms, responsive, WCAG 2.2 AA) beside the code and security reviews."
         },
         {
           "id": "0.3.3/quota-weekly-floor",
@@ -641,7 +641,7 @@
         {
           "id": "0.3.5/setup-defaults",
           "kind": "info",
-          "text": "Setup is shorter: /setup scan proposes the plugin's model ids for you to confirm, and /setup roles offers a recommended assignment to preview and save instead of one question per role.",
+          "text": "Setup proposes the plugin's model ids for you to confirm and one recommended assignment.",
           "setup": "/setup roles"
         },
         {
@@ -713,7 +713,7 @@
         {
           "id": "0.3.5/dashboard-metrics",
           "kind": "info",
-          "text": "With metrics consent, open the plugin status. Overview shows model x effort, merge outcomes and quota per dispatch. Now shows 14 days of heavy jobs. Older runs can lack effort or quota readings."
+          "text": "Removed in 0.4.0: a status dashboard showed metrics per model and effort."
         },
         {
           "id": "0.3.5/load-guard",
@@ -928,12 +928,12 @@
         {
           "id": "0.4.1/auto-gate-branch",
           "kind": "info",
-          "text": "The opt-in auto gate now decides once per branch for 14 days. Pass --branch <name> to ledger.py start or record.py keep before creating a branch. Older gate state files are no longer read and may be deleted."
+          "text": "The opt-in auto gate decides once per branch for 14 days. Before creating a branch, pass --branch (name) to ledger.py start or record.py keep."
         },
         {
           "id": "0.4.1/keep-missing",
           "kind": "info",
-          "text": "record.py keep --reason needs-context now needs --missing live-state|user-turns|observed-only|too-large. Update callers to avoid exit 2."
+          "text": "record.py keep --reason needs-context needs --missing: live-state, user-turns, observed-only or too-large."
         }
       ]
     }
