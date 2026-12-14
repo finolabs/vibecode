@@ -2,10 +2,13 @@
 """Claude Code PreToolUse nudge; every failure allows silently with exit 0.
 
 It reads the file tools and the Bash calls that, read lexically, start a branch or a worktree
-(docs/specs/auto-gate-start-of-work.md). The command is matched in memory and never stored.
+(docs/specs/auto-gate-start-of-work.md). A file write is claimed for the branch its checkout's `HEAD` names; a Bash
+start of work for the new branch the command names with a literal word, else it is no decision
+(docs/specs/route-evidence.md part A). The command is matched in memory and never stored.
 """
 
 import os
+import re
 import signal
 import sys
 
@@ -15,11 +18,13 @@ BASH_KEYS = {"command", "description", "timeout", "run_in_background"}
 
 INPUT_LIMIT = 64 * 1024
 LINKS = {"&&", "||", ";", "|", "\n"}
+BRACE_EXPANSION = re.compile(r"\{[^{}]*(?:,|\.\.)[^{}]*\}")
 OPERATORS = (";;&", ";;", ";&", "&&", "||", "|&", "&>>", "&>", "<<<", "<<-", "<<", ">>",
              "<&", ">&", "<>", ">|", "<", ">", ";", "&", "|", "(", ")", "\n")
 REDIRECTIONS = {op for op in OPERATORS if "<" in op or ">" in op}
 GROUPS = {"if": "fi", "for": "done", "select": "done", "while": "done", "until": "done", "{": "}", "[[": "]]"}
 OPAQUE = "\0"  # impossible literal input; expansions cannot supply a verb or option
+BRACE = "\1"  # impossible literal input; marks an unquoted brace expansion, which makes its link no decision
 
 # Per subcommand: flags, options whose value is the next word, `--name=` prefixes, create options, operand range.
 FORMS = {
@@ -69,7 +74,7 @@ class ShellReader:
     def word(self, depth, stop="", delimiter=False):
         """Read a word, or the opaque contents of an arithmetic/parameter expansion."""
         source = self.command
-        quote, quoted, nesting, parts = "", False, 0, []
+        quote, quoted, nesting, parts, shape = "", False, 0, [], []
         while self.pos < len(source):
             char = source[self.pos]
             following = self.pos + 1
@@ -142,8 +147,11 @@ class ShellReader:
                 parts.append(OPAQUE)
             else:
                 parts.append(char)
+                shape.append(char if not quote else "q")
         if quote or stop:
             raise ValueError
+        if not delimiter and BRACE_EXPANSION.search("".join(shape)):
+            parts.append(BRACE)
         return "".join(parts), quoted
 
     def expansion(self, depth, stop):
@@ -283,30 +291,45 @@ class ShellReader:
             if group == "case-body" and op in (";;", ";&", ";;&"):
                 groups[-1] = "case-pattern"
             if not substitution and not groups and not skip and not redirect and op in LINKS:
-                found |= starts_link(words)
+                found = found or starts_link(words)
             if op == "\n" and documents:
                 self.skip_here_documents(documents)
             if found and not documents:
-                return True
+                return found
             words.clear()
             skip, redirect, prefix = op not in LINKS, "", ""
         if substitution or documents:
             raise ValueError
-        return found or (not groups and not skip and not redirect and starts_link(words))
+        return found or (not groups and not skip and not redirect and starts_link(words)) or None
 
 
 def starts_work(command):
+    """The literal new branch name of the first start of work, or None (none, or no literal name)."""
     if (not isinstance(command, str) or len(command) >= INPUT_LIMIT
             or any((ord(char) < 32 and char not in "\t\n") or ord(char) == 127 for char in command)):
-        return False
+        return None
     try:
-        return ShellReader(command).read()
+        return ShellReader(command).read() or None
     except ValueError:
-        return False  # the reader could not delimit a candidate
+        return None  # the reader could not delimit a candidate
 
 
 def starts_link(words):
-    """Match only listed git forms. An opaque part can occur in an argument, never in an option name."""
+    """The literal branch a listed git form creates, or None. An opaque part can occur in an argument, never in an
+    option name; a branch name holding one is not literal, and `git worktree add` without `-b` or `-B` names none.
+    A link with an unquoted brace expansion, or whose name is no valid branch, is no decision and hides no later
+    link."""
+    if any(BRACE in word for word in words):
+        return None
+    found = starts_form(words)
+    try:
+        from auto_gate import BRANCH
+    except ImportError:
+        return None  # no helper beside this script: no decision
+    return found if found and OPAQUE not in found and BRANCH.fullmatch(found) else None
+
+
+def starts_form(words):
     if not words or words[0] != "git":
         return False
     verb = 1
@@ -325,26 +348,31 @@ def starts_link(words):
     if "" in rest:
         return False
     flags, valued, prefixes, create, (low, high) = FORMS[form]
-    creates, operands, i = 0, 0, 0
+    creates, operands, i, names = 0, 0, 0, []
     while i < len(rest):
         word = rest[i]
         if word in valued or word in create:
             if i + 1 == len(rest) or rest[i + 1].startswith("-"):
                 return False
             creates += word in create
+            if word in create or word in ("-b", "-B"):
+                names.append(rest[i + 1])
             i += 2
             continue
         if form == "switch" and word.startswith("--create="):
             if word[len("--create="):][:1] in ("", "-"):
                 return False
             creates += 1
+            names.append(word[len("--create="):])
         elif word.startswith("-"):
             if word not in flags and not any(word.startswith(p) and len(word) > len(p) for p in prefixes):
                 return False
         else:
             operands += 1
         i += 1
-    return low <= operands <= high and (creates == 1 or not create)
+    if not (low <= operands <= high and (creates == 1 or not create)):
+        return False
+    return names[0] if len(names) == 1 else False
 
 
 def main():
@@ -353,6 +381,8 @@ def main():
         signal.alarm(2)
         if os.environ.get("FNL_AUTO_GATE", "").lower() in {"off", "0", "false", "no"}:
             return 0
+        if os.environ.get("FNL_RUN_ROLE") == "worker":
+            return 0  # worker mode: the coordinator's dispatch already decided the branch
         import json
         from pathlib import Path
 
@@ -366,16 +396,6 @@ def main():
         tool_input = event.get("tool_input")
         if not isinstance(tool_input, dict):
             return 0  # an incomplete event spends no denial; a file tool's target and content are never read
-        if tool == "Bash":
-            # Monitor has its own matcher and tool name; unexpected Bash keys also allow.
-            if not set(tool_input) <= BASH_KEYS or not starts_work(tool_input.get("command")):
-                return 0
-        elif tool not in FILE_TOOLS:
-            return 0
-        cwd = event.get("cwd")
-        if not isinstance(cwd, str) or not os.path.isabs(cwd):
-            return 0
-
         # Decide nothing unless this file is the plugin's own script (docs/specs/auto-gate-start-of-work.md, launch).
         root = os.environ.get("CLAUDE_PLUGIN_ROOT")
         if not root or not os.path.isabs(root):
@@ -385,19 +405,33 @@ def main():
             return 0
 
         sys.dont_write_bytecode = True
-        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        sys.path.insert(0, str(Path(__file__).resolve().parent))  # the reader checks names with auto_gate.py
+        branch = None
+        if tool == "Bash":
+            # Monitor has its own matcher and tool name; unexpected Bash keys also allow.
+            if not set(tool_input) <= BASH_KEYS:
+                return 0
+            branch = starts_work(tool_input.get("command"))
+            if branch is None:
+                return 0
+        elif tool not in FILE_TOOLS:
+            return 0
+        cwd = event.get("cwd")
+        if not isinstance(cwd, str) or not os.path.isabs(cwd):
+            return 0
+
         import settings
-        from auto_gate import enabled, repository_key, claim_denial
+        from auto_gate import enabled, bucket, claim_denial
 
         snapshot = settings.load(canonical_only=True)
         if not enabled(lambda **options: settings.delegation(snapshot, **options)):
             return 0
-        key = repository_key(cwd)
+        key = bucket(cwd, branch, symbolic=True)  # a detached HEAD is no decision, named branch or not
         if key and claim_denial(key):
             # Claude Code's documented PreToolUse JSON decision, with exit 0.
             os.write(1, b'{"hookSpecificOutput":{"hookEventName":"PreToolUse",'
                      b'"permissionDecision":"deny","permissionDecisionReason":'
-                     b'"Run the keep-or-hand-off step of delegate, then retry."}}\n')
+                     b'"Run ledger.py start or record.py keep with --branch, retry."}}\n')
     except Exception:
         pass
     finally:

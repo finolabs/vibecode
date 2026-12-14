@@ -36,6 +36,7 @@ REFUSALS = [
     ("legacy", "snapshot_info_string_close", "agent_snapshot views"),
     ("legacy", "duplicate_reviews", "reviews rejected"),
 ]
+REFUSAL_CLASS = {(folder, name): word for folder, name, word in REFUSALS}
 
 
 class Conversion(legacy.TemporaryRoot):
@@ -175,7 +176,12 @@ class Conversion(legacy.TemporaryRoot):
     def reader_answers(self, *, converted=False):
         with mock.patch.object(settings, "LEGACY_ONLY", not converted):
             views = legacy.LegacyParity.views(self, TODAY)
-        return {name: legacy.outcome(new if converted else old) for name, old, new in views}
+            snap = settings.load(TODAY, canonical_only=True)
+        result = {name: legacy.outcome(new if converted else old) for name, old, new in views}
+        result["canonical delegation"] = legacy.outcome(
+            (lambda: settings.delegation_canonical(snap)) if converted
+            else (lambda: legacy.BASE["e5_mode"].effective(gate_opt_in=True)))
+        return result
 
     @staticmethod
     def expected_converted_answer(name, outcome):
@@ -192,6 +198,15 @@ class Conversion(legacy.TemporaryRoot):
         if name == "matrix models":
             return kind, [model for model in value if model != "Allowed models (confirmed by user)"]
         return outcome
+
+    def routing_views(self):
+        snap = settings.load(TODAY, canonical_only=True)
+        return {
+            "agent scan inventory": settings.agents(snap, inventory=True),
+            "resolver model cells": settings.model_cells(snap),
+            "coordinator reach rows": {family: settings.reach(snap, family) for family in settings.FAMILIES},
+            "doctor quota inventory": settings.quota_doctor(snap),
+        }
 
     def test_every_convertible_fixture_keeps_its_answers(self):
         from settings_writer import transact
@@ -222,6 +237,9 @@ class Conversion(legacy.TemporaryRoot):
                         # The marker alone makes the install converted (part 4.3), so the writer refuses first.
                         self.assertEqual(str(error), "already converted")
                     else:
+                        expected_class = REFUSAL_CLASS.get((folder, name))
+                        if expected_class:
+                            self.assertIn("not converted: " + expected_class, str(error).splitlines())
                         for line in str(error).splitlines():
                             self.assertRegex(line, r"^not converted: [a-z_]+ (rejected|ambiguous|views|size)$")
                     self.assertEqual((self.root / "host.md").read_bytes(), raw)
@@ -229,6 +247,7 @@ class Conversion(legacy.TemporaryRoot):
                     self.assertEqual(self.reader_answers(), before)
                     continue
                 converted.add(name)
+                routing = self.routing_views()
                 transact("convert", day=TODAY, token=preview.token)
                 path = self.root / "settings.json"
                 host = (self.root / "host.md").read_bytes()
@@ -241,6 +260,9 @@ class Conversion(legacy.TemporaryRoot):
                     for view in before:
                         with self.subTest(view=view):
                             self.assertEqual(answers[view], self.expected_converted_answer(view, before[view]))
+                    for view, got in self.routing_views().items():
+                        with self.subTest(view=view):
+                            self.assertEqual(got, routing[view])
                     with mock.patch.object(settings, "_TEST_JSON_PATH", True):
                         snap = settings.load(TODAY)
                     self.assert_matrix_views(raw.decode(), host.decode(), snap)
