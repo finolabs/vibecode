@@ -1,0 +1,6 @@
+Write
+Edit
+Bash(python3 -m unittest:*)
+Bash(python3 -m linkcheck:*)
+Bash(git diff:*)
+Bash(git status:*)
