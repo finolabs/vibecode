@@ -142,6 +142,8 @@ def rewrite(lines, section, first, last):
     if target is None:
         end = start + max(word.start + len(word.raw) for word in [*words, *(item[2] for item in redirects)])
         text = text[:end] + " > " + new + text[end:]
+    elif not any(word is target and op in (">", ">|", ">>") and io in (None, "1") for io, op, word in redirects):
+        return None  # stdout follows another stream's target: changing it would move that stream too
     elif "$" in target.raw:
         begin = start + target.start
         text = text[:begin] + new + text[begin + len(target.raw):]
