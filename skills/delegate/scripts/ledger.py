@@ -6,6 +6,7 @@ in the resolved data root. Environment variables cannot redirect the ledger.
 """
 
 import argparse
+import codecs
 from contextlib import ExitStack, contextmanager
 try:
     import fcntl
@@ -2475,6 +2476,10 @@ def clean_worktrees(checkout=".", forge=True, deadline=CLEAN_DEADLINE, *, worktr
             if time.monotonic() > end:
                 lines.append(f"ledger: kept worktree {shown} (cleanup reached its time limit)")
                 continue
+            reason = process_cwd_reason(sweep, info["path"], end)
+            if reason:
+                lines.append(f"ledger: kept worktree {shown} ({reason})")
+                continue
             if dry_run:
                 path = info["path"]
                 reason = holds_checkout(path)
@@ -2521,10 +2526,14 @@ def clean_worktrees(checkout=".", forge=True, deadline=CLEAN_DEADLINE, *, worktr
                     reason = unchanged(sweep, info, moved, main_checkout, cwd)
                 if reason is None and checkout_instance(moved) != info["instance"]:
                     reason = replaced
+                failed = failed or reason is not None
+                if reason is None:
+                    reason = process_cwd_reason(sweep, moved, end)
                 if reason is None:
                     done = sweep.git(main_checkout, "worktree", "remove", "--", moved)
-                    reason = None if done.returncode == 0 else "git refused the removal"
-                failed = failed or reason is not None
+                    if done.returncode != 0:
+                        reason = "git refused the removal"
+                        failed = True
             except Exception as error:
                 failed = True
                 reason = "the removal failed: " + type(error).__name__
@@ -2591,6 +2600,32 @@ def put_back(sweep, main_checkout, original, moved, shown, reason, instance):
             return f"ledger: kept worktree {shown} ({reason}); it is back at {escaped} but git could not record it", False
     escaped = moved.encode("unicode_escape").decode("ascii")
     return f"ledger: kept worktree {shown} ({reason}); it could not be moved back and stays at {escaped}", False
+
+
+def process_cwd_reason(sweep, path, end):
+    """Read only working directories. Keep the worktree if lsof cannot give a reliable reading."""
+    unknown = "process working folders could not be checked"
+    lsof = shutil.which("lsof", path="/usr/bin:/usr/sbin:/bin:/sbin")
+    remaining = min(2, end - time.monotonic())
+    roots = sweep.spellings(path)
+    if not lsof or remaining <= 0 or any(re.search(r"[\x00-\x1f\x7f]", str(root)) for root in roots):
+        return unknown
+    try:
+        done = subprocess.run([lsof, "-nP", "-d", "cwd", "-F0n"], env={"LC_ALL": "C"},
+                              capture_output=True, timeout=remaining)
+        if done.returncode != 0 or done.stderr:
+            return unknown
+        folders = [codecs.escape_decode(field[1:])[0] for field in done.stdout.split(b"\0")
+                   if field.startswith(b"n")]
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return unknown
+    if not folders or any(not folder.startswith(b"/") for folder in folders):
+        return unknown
+    for folder in folders:
+        cwd = os.fsdecode(folder)
+        if sweep.within({Path(cwd), Path(cwd.casefold())}, roots):
+            return "a live process has its working folder inside it"
+    return None
 
 
 def holds_checkout(root):

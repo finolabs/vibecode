@@ -130,6 +130,22 @@ class WorktreeCleanTest(unittest.TestCase):
         self.assertTrue(path.exists())
         self.assertIn("feat-locked", self.branches())
 
+    def test_clean_worktrees_keeps_a_worktree_with_a_process_in_a_subfolder(self):
+        path = self.worktree("feat-busy")
+        self.dispatch(path)
+        nested = path / "folder"
+        nested.mkdir()
+        previous = os.getcwd()
+        os.chdir(nested)
+        try:
+            out = self.ledger_run("clean-worktrees")
+        finally:
+            os.chdir(previous)
+        self.assertTrue(path.exists())
+        kept = [line for line in out.stderr.splitlines() if line.startswith("ledger: kept worktree ")]
+        self.assertEqual(len(kept), 1)
+        self.assertIn("a live process has its working folder inside it", kept[0])
+
     def test_unmerged_dirty_open_and_foreign_worktrees_stay(self):
         unmerged = self.worktree("feat-c", merge=False)
         self.dispatch(unmerged)

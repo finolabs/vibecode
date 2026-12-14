@@ -7,6 +7,7 @@ All notable changes to this plugin are documented here. The format follows [Keep
 - Setup checks ignore polling intervals when comparing load limits.
 - Session startup shows the repository holder’s age and marks old records as stale.
 - Cleanup archives worktrees with the same folder name separately.
+- Cleanup keeps worktrees in use by a local process or when the check is inconclusive.
 
 ## [0.4.0] - 2026-12-12
 
