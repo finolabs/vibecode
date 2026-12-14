@@ -94,7 +94,8 @@ class Base(unittest.TestCase):
 
     def approve(self, **over):
         value = {"pilot_limit_usd": 25, "run_limit_usd": 400, "margin_factor": 1.5, "first_measurement_usd": 10,
-                 "accepted": list(ab.ACCEPTED_ITEMS), "pilot_yes": "16/12/2026", "packet_limit": 3}
+                 "accepted": list(ab.ACCEPTED_ITEMS), "pilot_yes": "16/12/2026", "packet_limit": 3,
+                 "codex_plan_quota": True}
         value.update(over)
         (self.results / "approved.json").write_text(json.dumps(value), encoding="utf-8")
 
@@ -284,6 +285,34 @@ class BudgetTest(Base):
         (self.results / "reconciled.json").write_text(json.dumps({"r001": 4.0}))
         self.assertEqual(self.launch()[0], 0)
         self.assertEqual(len(CALLS), 1)
+
+    def test_one_launcher_at_a_time_until_the_run_returns(self):
+        import fcntl
+        self.approve()
+        held = []
+
+        def run(argv, extra=None, cwd=None, stdout=None):
+            probe = os.open(self.results / "launch.lock", os.O_RDWR)
+            try:
+                fcntl.flock(probe, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                held.append(False)
+            except OSError:
+                held.append(True)
+            finally:
+                os.close(probe)
+            return 0
+
+        with mock.patch.object(ab, "run_command", run):
+            self.assertEqual(self.launch()[0], 0)
+        self.assertEqual(held, [True])
+        other = os.open(self.results / "launch.lock", os.O_RDWR)
+        self.addCleanup(os.close, other)
+        fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        code, _, err = self.launch()
+        self.assertEqual(code, 2)
+        self.assertIn("holds the lock", err)
+        self.assertEqual(len(ab.attempts(self.results)), 1)
+        self.assertEqual(CALLS, [])
 
     def test_full_run_needs_the_second_yes(self):
         self.approve()
@@ -606,10 +635,31 @@ class PacketTest(Base):
             self.assertNotIn(word, brief)
             self.assertNotIn(word, text.split("run: ")[1].split("dry run")[0].replace("--", ""))
         self.assertEqual(CALLS, [])
-        self.approve(packet_limit=1)
-        (self.results / "reviews").mkdir()
-        (self.results / "reviews/aaaaaaaaaaaa.txt").write_text("done\n")
-        self.assertEqual(quiet(ab.main, argv)[0], 2)
+        self.assertFalse((self.results / "reviews.jsonl").exists())
+
+    def test_each_dispatch_reserves_a_slot_first(self):
+        self.approve(packet_limit=2)
+        (self.results / "identity.json").write_text(json.dumps(self.NAMES))
+        (self.results / "packets/out").mkdir(parents=True)
+        (self.results / "packets/out/0123456789ab.txt").write_text("--- a/src/x.py\n+++ b/src/x.py\n")
+        argv = ["review", "--results", str(self.results), "--packet", "0123456789ab", "--dispatch-id", "d1"]
+        seen = []
+
+        def run(argv, extra=None, cwd=None, stdout=None):
+            seen.append(len(ab.jsonl(self.results / "reviews.jsonl")))
+            return 0
+
+        with mock.patch.object(ab, "run_command", run):
+            self.assertEqual(quiet(ab.main, argv)[0], 0)
+            self.assertEqual(quiet(ab.main, argv)[0], 0)  # a repeat of the same packet counts again
+            code, _, err = quiet(ab.main, argv)
+        self.assertEqual(seen, [1, 2])
+        self.assertEqual(code, 2)
+        self.assertIn("packet count is spent", err)
+        self.approve(packet_limit=9, codex_plan_quota=False)
+        code, _, err = quiet(ab.main, argv + ["--dry-run"])
+        self.assertEqual(code, 2)
+        self.assertIn("plan quota", err)
 
 
 class T8Test(unittest.TestCase):

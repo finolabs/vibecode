@@ -21,6 +21,8 @@ private results folder, and `--dry-run` prints what they would run. Every run st
 A missing, unpriced or unreadable input refuses; nothing is estimated.
 """
 import argparse
+import contextlib
+import fcntl
 import fnmatch
 import json
 import math
@@ -368,6 +370,20 @@ def number(value, minimum=0.0):
     return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) and value >= minimum
 
 
+@contextlib.contextmanager
+def locked(results, name):
+    """Hold one lock file in the results folder; a second holder is refused, never queued."""
+    fd = os.open(results / name, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            raise Refused(f"another process holds the lock in the results folder ({name})") from None
+        yield
+    finally:
+        os.close(fd)
+
+
 def read_approved(results):
     value = read_json(results / "approved.json", "the approved values of O1 (approved.json)")
     keys = ("pilot_limit_usd", "run_limit_usd", "margin_factor", "first_measurement_usd")
@@ -472,34 +488,35 @@ def cmd_launch(args):
         raise Refused("--target must be an absolute path")
     check_config(args.config_dir)
     case = find_case(args.eval_dir, args.case, hidden=False)
-    _, gate = budget_gate(results, args.phase)
-    previous = attempts(results)
-    lease = None
-    if args.arm == "on":
-        prepared = read_json(results / "lease.json", "the lease prepare recorded (lease.json)")
-        lease = prepared.get("id") if isinstance(prepared, dict) else None
-        if not isinstance(lease, str) or any(a.get("lease") == lease for a in previous):
-            raise Refused("the on arm needs a fresh lease from prepare for this invocation")
-    run_id = f"r{len(previous) + 1:03d}"
-    argv, env, dest, record = launch_plan(args, results, case, gate, run_id, lease)
-    print(f"budget: limit {gate['limit']:.2f}, spend {gate['spend']:.2f}, margin {gate['margin']:.2f}, "
-          f"ceiling {gate['ceiling']:.2f}, projected {gate['projected']:.2f} (US$)")
-    print("env: " + " ".join(f"{k}={shlex.quote(v)}" for k, v in sorted(env.items())))
-    print("run: " + shlex.join(argv))
-    if args.dry_run:
-        print("dry run: nothing launched")
-        return 0
-    check_destinations(results, dest)
-    for folder in (results / "runs", dest["run"], dest["workspaces"]):
-        folder.mkdir(mode=0o700, exist_ok=folder == results / "runs")
-    write_json(dest["run"] / "meta.json", record)
-    with open(results / "attempts.jsonl", "a", encoding="utf-8") as stream:  # the attempt counts before it starts
-        stream.write(json.dumps(record, sort_keys=True) + "\n")
-    check_config(args.config_dir)
-    check_destinations(results, dest)
-    code = run_command(argv, env)
-    write_json(dest["run"] / "exit.json", {"exit": code})
-    return code
+    with locked(results, "launch.lock"):  # the budget check, the attempt record and the run, one launcher at a time
+        _, gate = budget_gate(results, args.phase)
+        previous = attempts(results)
+        lease = None
+        if args.arm == "on":
+            prepared = read_json(results / "lease.json", "the lease prepare recorded (lease.json)")
+            lease = prepared.get("id") if isinstance(prepared, dict) else None
+            if not isinstance(lease, str) or any(a.get("lease") == lease for a in previous):
+                raise Refused("the on arm needs a fresh lease from prepare for this invocation")
+        run_id = f"r{len(previous) + 1:03d}"
+        argv, env, dest, record = launch_plan(args, results, case, gate, run_id, lease)
+        print(f"budget: limit {gate['limit']:.2f}, spend {gate['spend']:.2f}, margin {gate['margin']:.2f}, "
+              f"ceiling {gate['ceiling']:.2f}, projected {gate['projected']:.2f} (US$)")
+        print("env: " + " ".join(f"{k}={shlex.quote(v)}" for k, v in sorted(env.items())))
+        print("run: " + shlex.join(argv))
+        if args.dry_run:
+            print("dry run: nothing launched")
+            return 0
+        check_destinations(results, dest)
+        for folder in (results / "runs", dest["run"], dest["workspaces"]):
+            folder.mkdir(mode=0o700, exist_ok=folder == results / "runs")
+        write_json(dest["run"] / "meta.json", record)
+        with open(results / "attempts.jsonl", "a", encoding="utf-8") as stream:  # the attempt counts before it starts
+            stream.write(json.dumps(record, sort_keys=True) + "\n")
+        check_config(args.config_dir)
+        check_destinations(results, dest)
+        code = run_command(argv, env)
+        write_json(dest["run"] / "exit.json", {"exit": code})
+        return code
 
 
 # Prepare -------------------------------------------------------------------------------------------------------------
@@ -989,8 +1006,10 @@ def review_brief(packet, t8_diff=None, t8_key=None):
 def cmd_review(args):
     results = results_folder(args.results)
     approved = read_approved(results)
-    done = sorted((results / "reviews").glob("*.txt")) if (results / "reviews").is_dir() else []
-    if len(done) >= approved["packet_limit"]:
+    if approved.get("codex_plan_quota") is not True:
+        raise Refused("the approved values do not record that Codex calls use plan quota (codex_plan_quota); a "
+                      "dollar-billed review needs a cost source of its own")
+    if len(jsonl(results / "reviews.jsonl")) >= approved["packet_limit"]:
         raise Refused("the approved packet count is spent")
     if not re.fullmatch(r"[0-9a-f]{12}", args.packet):
         raise Refused("invalid packet id")
@@ -1011,8 +1030,16 @@ def cmd_review(args):
         print(brief)
         print("dry run: nothing launched")
         return 0
+    with locked(results, "review.lock"):  # one appended line per dispatch reserves its slot before it starts
+        slot = len(jsonl(results / "reviews.jsonl")) + 1
+        if slot > approved["packet_limit"]:
+            raise Refused("the approved packet count is spent")
+        with open(results / "reviews.jsonl", "a", encoding="utf-8") as stream:
+            stream.write(json.dumps({"slot": slot, "packet": args.packet, "dispatch": args.dispatch_id}) + "\n")
     (results / "reviews").mkdir(exist_ok=True, mode=0o700)
-    with open(results / "reviews" / f"{args.packet}.txt", "w", encoding="utf-8") as out:
+    fd = os.open(results / "reviews" / f"{args.packet}-{slot:03d}.txt", os.O_WRONLY | os.O_CREAT | os.O_EXCL
+                 | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as out:
         return run_command(argv, stdout=out)
 
 
