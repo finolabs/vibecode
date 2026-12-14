@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Local repository-window state for the opt-in auto gate (stdlib only).
+"""Local per-branch state for the opt-in auto gate (stdlib only; docs/specs/route-evidence.md part A).
 
 Invalid state raises: callers must allow silently, not replace unsafe state.
 Only a missing file is an empty state. No environment variable selects storage.
@@ -29,18 +29,104 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import data_root as dr
 
 OFF_VALUES = {"off", "0", "false", "no"}
-WINDOW = timedelta(hours=8)
+LIFETIME = timedelta(days=14)
+CAP = 256  # state files per repository key
 MAX_BYTES = 4096
+SMALL = 1024  # each of `.git`, `commondir` and `HEAD`
+KEY = re.compile(r"([0-9a-f]{12})-([0-9a-f]{12})\.json")
+# A branch name git could store: no control or space characters, none of ~^:?*[\ and no "..", "@{" or "//".
+BRANCH = re.compile(r"(?!-)(?!.*(?:\.\.|@\{|//|/\.|\.lock/))[^\x00-\x20\x7f~^:?*\[\\]+(?<![/.])(?<!\.lock)")
+
+
+def small_text(name, dir_fd=None):
+    """One no-follow regular file of at most 1 KiB, as text without control characters but a final newline."""
+    fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=dir_fd)
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise ValueError("not a regular file")
+        data = os.read(fd, SMALL + 1)
+    finally:
+        os.close(fd)
+    text = data.decode("utf-8")
+    text = text[:-1] if text.endswith("\n") else text
+    if len(data) > SMALL or not text or any(ord(c) < 32 or ord(c) == 127 for c in text):
+        raise ValueError("unsafe git file")
+    return text
+
+
+def locate(cwd):
+    """(real path of the common Git folder, the ref `HEAD` names or None), or None when no decision can be made.
+
+    It walks up to the nearest `.git` entry and reads only the `.git` file of a linked worktree, that folder's
+    `commondir` and `HEAD`, each no-follow, regular and at most 1 KiB. Never raises."""
+    try:
+        root = Path(os.path.realpath(cwd))
+        while not os.path.lexists(root / ".git"):
+            if root == root.parent:
+                return None
+            root = root.parent
+        entry = os.lstat(root / ".git")
+        if stat.S_ISDIR(entry.st_mode):
+            git_dir = common = os.path.realpath(root / ".git")
+        elif stat.S_ISREG(entry.st_mode):
+            line = small_text(str(root / ".git"))
+            if not line.startswith("gitdir: "):
+                return None
+            git_dir = os.path.realpath(root / line[len("gitdir: "):])
+            folder = os.open(git_dir, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+            try:
+                common = os.path.realpath(os.path.join(git_dir, small_text("commondir", folder)))
+            finally:
+                os.close(folder)
+            # A linked worktree's folder is <common>/worktrees/<name>; any other place is no decision.
+            if Path(git_dir).parent.name != "worktrees" or str(Path(git_dir).parent.parent) != common:
+                return None
+        else:
+            return None
+        if not os.path.isdir(common):
+            return None
+        folder = os.open(git_dir, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            head = small_text("HEAD", folder)
+        finally:
+            os.close(folder)
+        ref = head[len("ref: "):] if head.startswith("ref: refs/heads/") else None
+        if ref is not None and not BRANCH.fullmatch(ref[len("refs/heads/"):]):
+            return None
+        return common, ref
+    except (OSError, ValueError):
+        return None
 
 
 def repository_key(cwd):
-    root = Path(os.path.realpath(cwd))
-    while True:
-        if os.path.lexists(root / ".git"):
-            return hashlib.sha256(os.fsencode(root)).hexdigest()[:12]
-        if root == root.parent:
+    """The first 12 hex of SHA-256 of the real path of the common Git folder, or None."""
+    found = locate(cwd)
+    return hashlib.sha256(os.fsencode(found[0])).hexdigest()[:12] if found else None
+
+
+def branch_key(name):
+    """The first 12 hex of SHA-256 of `refs/heads/<name>`; raises on a name git could not store."""
+    if not isinstance(name, str) or not BRANCH.fullmatch(name):
+        raise ValueError("invalid branch name")
+    return hashlib.sha256(("refs/heads/" + name).encode("utf-8")).hexdigest()[:12]
+
+
+def bucket(cwd, branch=None):
+    """`<repository key>-<branch key>` for the branch `HEAD` names, or for `branch` when given; None when no decision
+    can be made (no repository, a detached or unreadable `HEAD`, an invalid name). Never raises."""
+    found = locate(cwd)
+    if not found:
+        return None
+    common, ref = found
+    try:
+        if branch is not None:
+            ref = "refs/heads/" + branch if BRANCH.fullmatch(branch) else None
+        if ref is None:
             return None
-        root = root.parent
+        return (hashlib.sha256(os.fsencode(common)).hexdigest()[:12] + "-"
+                + hashlib.sha256(ref.encode("utf-8")).hexdigest()[:12])
+    except (TypeError, ValueError):
+        return None
 
 
 def enabled(effective):
@@ -74,8 +160,8 @@ def state_folder(*, writer=False):
 
 
 def filename(key):
-    if not isinstance(key, str) or not re.fullmatch(r"[0-9a-f]{12}", key):
-        raise ValueError("invalid repository key")
+    if not isinstance(key, str) or not KEY.fullmatch(key + ".json"):
+        raise ValueError("invalid branch key")
     return key + ".json"
 
 
@@ -110,10 +196,39 @@ def read_state(folder, key):
         os.close(fd)
 
 
-def in_window(state, now=None):
+def newest(state):
+    return max(timestamp(state[field]) for field in ("decided", "denied") if field in state)
+
+
+def in_lifetime(state, now=None):
     now = now or datetime.now(timezone.utc)
-    return any(timedelta(0) <= now - timestamp(state[field]) < WINDOW
+    return any(timedelta(0) <= now - timestamp(state[field]) < LIFETIME
                for field in ("decided", "denied") if field in state)
+
+
+def retire(folder, key):
+    """Under the lock: remove this repository's expired files and, beyond CAP, its oldest. Unsafe files stay."""
+    now = datetime.now(timezone.utc)
+    repository = key.split("-")[0]
+    kept = []
+    for name in os.listdir(folder):
+        match = KEY.fullmatch(name)
+        if not match or match.group(1) != repository:
+            continue
+        try:
+            state = read_state(folder, name[:-len(".json")])
+            if not state:
+                continue
+            if in_lifetime(state, now):
+                kept.append((newest(state), name))
+            else:
+                os.unlink(name, dir_fd=folder)
+        except (OSError, ValueError, TypeError):
+            continue
+    kept.sort()
+    for _, name in kept[:max(0, len(kept) - CAP)]:
+        if name != filename(key):
+            os.unlink(name, dir_fd=folder)
 
 
 def write_state(folder, key, state, exclusive=False):
@@ -150,16 +265,23 @@ def write_decision(key, decision):
         state = read_state(folder, key)
         state.update(decision=decision, decided=datetime.now(timezone.utc).isoformat())
         write_state(folder, key, state)
+        retire(folder, key)
 
 
 def claim_denial(key):
     """True only for a durable, exclusively claimed and read-back first denial."""
     with state_folder() as folder:
         state = read_state(folder, key)
-        if in_window(state):
+        if in_lifetime(state):
             return False
         if state:
             # Only validated, expired state is retired, under the merge lock.
             os.unlink(filename(key), dir_fd=folder)
         state["denied"] = datetime.now(timezone.utc).isoformat()
-        return write_state(folder, key, state, exclusive=True) and read_state(folder, key) == state
+        claimed = write_state(folder, key, state, exclusive=True) and read_state(folder, key) == state
+        if claimed:
+            try:
+                retire(folder, key)
+            except Exception:
+                pass  # the denial is claimed; retirement never changes the answer
+        return claimed

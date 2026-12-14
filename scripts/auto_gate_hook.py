@@ -2,7 +2,9 @@
 """Claude Code PreToolUse nudge; every failure allows silently with exit 0.
 
 It reads the file tools and the Bash calls that, read lexically, start a branch or a worktree
-(docs/specs/auto-gate-start-of-work.md). The command is matched in memory and never stored.
+(docs/specs/auto-gate-start-of-work.md). A file write is claimed for the branch its checkout's `HEAD` names; a Bash
+start of work for the new branch the command names with a literal word, else it is no decision
+(docs/specs/route-evidence.md part A). The command is matched in memory and never stored.
 """
 
 import os
@@ -283,30 +285,37 @@ class ShellReader:
             if group == "case-body" and op in (";;", ";&", ";;&"):
                 groups[-1] = "case-pattern"
             if not substitution and not groups and not skip and not redirect and op in LINKS:
-                found |= starts_link(words)
+                found = found or starts_link(words)
             if op == "\n" and documents:
                 self.skip_here_documents(documents)
             if found and not documents:
-                return True
+                return found
             words.clear()
             skip, redirect, prefix = op not in LINKS, "", ""
         if substitution or documents:
             raise ValueError
-        return found or (not groups and not skip and not redirect and starts_link(words))
+        return found or (not groups and not skip and not redirect and starts_link(words)) or None
 
 
 def starts_work(command):
+    """The literal new branch name of the first start of work, or None (none, or no literal name)."""
     if (not isinstance(command, str) or len(command) >= INPUT_LIMIT
             or any((ord(char) < 32 and char not in "\t\n") or ord(char) == 127 for char in command)):
-        return False
+        return None
     try:
-        return ShellReader(command).read()
+        return ShellReader(command).read() or None
     except ValueError:
-        return False  # the reader could not delimit a candidate
+        return None  # the reader could not delimit a candidate
 
 
 def starts_link(words):
-    """Match only listed git forms. An opaque part can occur in an argument, never in an option name."""
+    """The literal branch a listed git form creates, or None. An opaque part can occur in an argument, never in an
+    option name; a branch name holding one is not literal, and `git worktree add` without `-b` or `-B` names none."""
+    found = starts_form(words)
+    return found if found and OPAQUE not in found else None
+
+
+def starts_form(words):
     if not words or words[0] != "git":
         return False
     verb = 1
@@ -325,26 +334,31 @@ def starts_link(words):
     if "" in rest:
         return False
     flags, valued, prefixes, create, (low, high) = FORMS[form]
-    creates, operands, i = 0, 0, 0
+    creates, operands, i, names = 0, 0, 0, []
     while i < len(rest):
         word = rest[i]
         if word in valued or word in create:
             if i + 1 == len(rest) or rest[i + 1].startswith("-"):
                 return False
             creates += word in create
+            if word in create or word in ("-b", "-B"):
+                names.append(rest[i + 1])
             i += 2
             continue
         if form == "switch" and word.startswith("--create="):
             if word[len("--create="):][:1] in ("", "-"):
                 return False
             creates += 1
+            names.append(word[len("--create="):])
         elif word.startswith("-"):
             if word not in flags and not any(word.startswith(p) and len(word) > len(p) for p in prefixes):
                 return False
         else:
             operands += 1
         i += 1
-    return low <= operands <= high and (creates == 1 or not create)
+    if not (low <= operands <= high and (creates == 1 or not create)):
+        return False
+    return names[0] if len(names) == 1 else False
 
 
 def main():
@@ -353,6 +367,8 @@ def main():
         signal.alarm(2)
         if os.environ.get("FNL_AUTO_GATE", "").lower() in {"off", "0", "false", "no"}:
             return 0
+        if os.environ.get("FNL_RUN_ROLE") == "worker":
+            return 0  # worker mode: the coordinator's dispatch already decided the branch
         import json
         from pathlib import Path
 
@@ -366,9 +382,13 @@ def main():
         tool_input = event.get("tool_input")
         if not isinstance(tool_input, dict):
             return 0  # an incomplete event spends no denial; a file tool's target and content are never read
+        branch = None
         if tool == "Bash":
             # Monitor has its own matcher and tool name; unexpected Bash keys also allow.
-            if not set(tool_input) <= BASH_KEYS or not starts_work(tool_input.get("command")):
+            if not set(tool_input) <= BASH_KEYS:
+                return 0
+            branch = starts_work(tool_input.get("command"))
+            if branch is None:
                 return 0
         elif tool not in FILE_TOOLS:
             return 0
@@ -387,12 +407,12 @@ def main():
         sys.dont_write_bytecode = True
         sys.path.insert(0, str(Path(__file__).resolve().parent))
         import settings
-        from auto_gate import enabled, repository_key, claim_denial
+        from auto_gate import enabled, bucket, claim_denial
 
         snapshot = settings.load(canonical_only=True)
         if not enabled(lambda **options: settings.delegation(snapshot, **options)):
             return 0
-        key = repository_key(cwd)
+        key = bucket(cwd, branch)
         if key and claim_denial(key):
             # Claude Code's documented PreToolUse JSON decision, with exit 0.
             os.write(1, b'{"hookSpecificOutput":{"hookEventName":"PreToolUse",'

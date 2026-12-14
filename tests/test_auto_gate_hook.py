@@ -33,14 +33,17 @@ class AutoGateHookTest(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.home = Path(tmp.name).resolve()
         self.repo = self.home / "repo"
-        self.repo.mkdir()
-        (self.repo / ".git").touch()
+        # The fixture checkout is on branch x, the name most start commands below create, so a Bash claim for x and a
+        # file write in the checkout share one bucket.
+        (self.repo / ".git").mkdir(parents=True)
+        (self.repo / ".git/HEAD").write_text("ref: refs/heads/x\n")
         self.config = self.home / ".finolabs/vibecode/host.md"
         self.config.parent.mkdir(parents=True)
         self.config.write_text("## Delegation mode\nauto\n## Auto gate\non\n")
         self.folder = self.home / ".finolabs/vibecode/state/auto-gate"
         import hashlib
-        self.key = hashlib.sha256(os.fsencode(self.repo)).hexdigest()[:12]
+        self.common = hashlib.sha256(os.fsencode(self.repo / ".git")).hexdigest()[:12]
+        self.key = self.branch_key("x")
         self.state = self.folder / (self.key + ".json")
         self.env = {"HOME": str(self.home / "decoy"), "ORCHESTRATION_HOST_CONFIG": str(self.config),
                     "FNL_STATE_DIR": str(self.home / "decoy"), "XDG_STATE_HOME": str(self.home / "decoy"),
@@ -48,6 +51,14 @@ class AutoGateHookTest(unittest.TestCase):
         self.payload = json.dumps({"hook_event_name": "PreToolUse", "tool_name": "Write", "cwd": str(self.repo),
                                    "tool_input": {"file_path": "synthetic.txt"}})
         self.setup = 'sys.path.insert(0, ' + repr(str(ROOT / 'scripts')) + ')'
+
+    def branch_key(self, name):
+        import hashlib
+        return self.common + "-" + hashlib.sha256(("refs/heads/" + name).encode()).hexdigest()[:12]
+
+    def clear(self):
+        for path in self.folder.glob("*.json"):
+            path.unlink()
 
     def run_hook(self, payload=None, setup=None):
         result = subprocess.run([sys.executable, "-I", "-c", BOOT.format(setup=self.setup if setup is None else setup),
@@ -312,7 +323,7 @@ auto_gate.fcntl.flock = contend
         self.assertFalse(self.folder.exists())
 
     def test_stale_decision_and_denial_deny_again(self):
-        old = (datetime.now(timezone.utc) - timedelta(hours=9)).isoformat()
+        old = (datetime.now(timezone.utc) - timedelta(days=15)).isoformat()
         recent = datetime.now(timezone.utc).isoformat()
         self.seed(json.dumps({"decision": "keep", "decided": old, "denied": recent}))
         self.assertEqual(self.run_hook(), "")
@@ -410,30 +421,79 @@ auto_gate.fcntl.flock = contend
                 self.assertNotIn(command.encode(), path.read_bytes(), path)
 
     def test_bash_start_of_work_denies_once(self):
-        for command in ("git worktree add -b x p", "cd r && git switch -c x", "git checkout -B x",
-                        "git switch --create x; git status", "cd 'r' && git checkout -b feature/x ;",
-                        '"g"it switch -c x', "git worktree add --reason='a b' -f p main",
-                        "git switch -c 'a&&b' origin/main;", "cd r; git checkout -q -b x", "git switch --create=x",
-                        "git worktree add --detach p", "git status\ngit checkout -b x",
-                        "git checkout -b x 2>&1 | tail -1", "git switch -c x 2>/dev/null",
-                        'git -C r -C "$DIR" worktree add p', "git -C r worktree add p",
-                        "git checkout -b x || true", "git checkout -b x # comment",
-                        ">out git worktree <in add p", "git switch \\\n-c x",
-                        "true &\\\n& git worktree add p",
-                        'git checkout -b "$(printf x)" "$(printf main)"',
-                        'git worktree add "$(case x in x) echo p;; esac)"',
-                        'git switch --create="${BRANCH:-x}" -q',
-                        "cat <<'EOF'; git checkout -b x\ngit checkout -B ignored\nEOF",
-                        "git checkout -b x <<EOF\nbody\nEOF",
-                        "cat <<EOF\nbody\nEOF\ngit checkout -b x",
-                        "echo hi; git switch -c x\necho 'unterminated"):
+        # The claim is for the literal new branch; the fixture checkout is on x, so a file write there shares it.
+        for command, branch in (
+                ("git worktree add -b x p", "x"), ("cd r && git switch -c x", "x"), ("git checkout -B x", "x"),
+                ("git switch --create x; git status", "x"), ("cd 'r' && git checkout -b feature/x ;", "feature/x"),
+                ('"g"it switch -c x', "x"), ("git switch -c 'a&&b' origin/main;", "a&&b"),
+                ("cd r; git checkout -q -b x", "x"), ("git switch --create=x", "x"),
+                ("git status\ngit checkout -b x", "x"), ("git checkout -b x 2>&1 | tail -1", "x"),
+                ("git switch -c x 2>/dev/null", "x"), ('git -C r -C "$DIR" worktree add -b x p', "x"),
+                ("git -C r worktree add -B x p", "x"), ("git checkout -b x || true", "x"),
+                ("git checkout -b x # comment", "x"), (">out git worktree <in add -b x p", "x"),
+                ("git switch \\\n-c x", "x"), ("true &\\\n& git worktree add -b x p", "x"),
+                ('git checkout -b x "$(printf main)"', "x"),
+                ("cat <<'EOF'; git checkout -b x\ngit checkout -B ignored\nEOF", "x"),
+                ("git checkout -b x <<EOF\nbody\nEOF", "x"), ("cat <<EOF\nbody\nEOF\ngit checkout -b x", "x"),
+                ("echo hi; git switch -c x\necho 'unterminated", "x")):
             with self.subTest(command=command):
-                self.state.unlink(missing_ok=True)
-                self.assertFalse(self.state.exists())
+                self.clear()
                 self.assert_deny(self.run_hook(self.bash(command)))
+                self.assertEqual([p.name for p in self.folder.iterdir()], [self.branch_key(branch) + ".json"])
                 self.assertEqual(self.run_hook(self.bash(command)), "")
-                self.assertEqual(self.run_hook(), "")
+                if branch == "x":
+                    self.assertEqual(self.run_hook(), "")
                 self.assert_no_command_text(command)
+                for path in self.folder.iterdir():
+                    self.assertNotIn(("refs/heads/" + branch).encode(), path.read_bytes())
+
+    def test_bash_start_without_a_literal_branch_makes_no_decision(self):
+        for command in ("git worktree add --reason='a b' -f p main", "git worktree add --detach p",
+                        'git -C r -C "$DIR" worktree add p', "git -C r worktree add p", ">out git worktree <in add p",
+                        "true &\\\n& git worktree add p", 'git checkout -b "$(printf x)" "$(printf main)"',
+                        'git worktree add "$(case x in x) echo p;; esac)"', 'git switch --create="${BRANCH:-x}" -q',
+                        'git switch -c "$B"', 'git checkout -b "x$y"', "git switch -c $B", "git switch -c a..b"):
+            with self.subTest(command=command):
+                self.assertEqual(self.run_hook(self.bash(command)), "")
+                self.assertFalse(self.folder.exists())
+
+    def test_bash_claim_for_a_new_branch_then_writes_in_its_worktree(self):
+        # Acceptance criterion 2: a dispatch records its branch first; the start and the writes in it then allow.
+        admin = self.repo / ".git/worktrees/p"
+        admin.mkdir(parents=True)
+        (admin / "commondir").write_text("../..\n")
+        (admin / "HEAD").write_text("ref: refs/heads/y\n")
+        worktree = self.home / "p"
+        worktree.mkdir()
+        (worktree / ".git").write_text("gitdir: %s\n" % admin)
+        self.run_writer("implement", extra=["--branch", "y"])
+        self.assertEqual(self.run_hook(self.bash("git worktree add -b y p")), "")
+        write = json.dumps({"hook_event_name": "PreToolUse", "tool_name": "Write", "cwd": str(worktree),
+                            "tool_input": {"file_path": "synthetic.txt"}})
+        self.assertEqual(self.run_hook(write), "")
+        # Acceptance criterion 1: another branch gets its own single denial; linked worktrees share a branch's claim.
+        self.assert_deny(self.run_hook())
+        self.assertEqual(self.run_hook(), "")
+        (admin / "HEAD").write_text("ref: refs/heads/z\n")
+        self.assert_deny(self.run_hook(write))
+        self.assertEqual(self.run_hook(write), "")
+        (self.repo / ".git/HEAD").write_text("ref: refs/heads/z\n")
+        self.assertEqual(self.run_hook(), "")
+        self.assertEqual(len(list(self.folder.iterdir())), 3)
+
+    def test_no_decision_on_detached_head_unreadable_git_or_worker_mode(self):
+        (self.repo / ".git/HEAD").write_text("0" * 40 + "\n")
+        self.assertEqual(self.run_hook(), "")
+        (self.repo / ".git/HEAD").write_text("ref: refs/heads/" + "x" * 1100 + "\n")
+        self.assertEqual(self.run_hook(), "")
+        self.assertFalse(self.folder.exists())
+        (self.repo / ".git/HEAD").write_text("ref: refs/heads/x\n")
+        self.env["FNL_RUN_ROLE"] = "worker"
+        self.assertEqual(self.run_hook(), "")
+        self.assertEqual(self.run_hook(self.bash("git switch -c x")), "")
+        self.assertFalse(self.folder.exists())
+        del self.env["FNL_RUN_ROLE"]
+        self.assert_deny(self.run_hook())
 
     def test_bash_other_commands_allow_without_state(self):
         for command in (
@@ -481,7 +541,7 @@ auto_gate.fcntl.flock = contend
                 self.state.unlink(missing_ok=True)
                 self.assert_deny(self.run_hook(first))
                 self.assertEqual(self.run_hook(second), "")
-                old = (datetime.now(timezone.utc) - timedelta(hours=9)).isoformat()
+                old = (datetime.now(timezone.utc) - timedelta(days=15)).isoformat()
                 self.seed(json.dumps({"denied": old}))
                 self.assert_deny(self.run_hook(second))
                 self.assertEqual(self.run_hook(first), "")
@@ -555,12 +615,11 @@ auto_gate.fcntl.flock = contend
         self.assertFalse(self.folder.exists())
 
     def test_bash_operands_allow_expansion_but_not_empty_literals(self):
-        for command in ('git switch -c "$B"', 'git checkout -b "x$y"', 'git worktree add "$P"',
-                        'git worktree add -b x "${P}"', "git switch -c 'a$b'", "git switch -c $B"):
+        for command in ('git worktree add -b x "${P}"', "git switch -c 'a$b'", 'git switch -c x "$START"'):
             with self.subTest(command=command):
-                self.state.unlink(missing_ok=True)
+                self.clear()
                 self.assert_deny(self.run_hook(self.bash(command)))
-        self.state.unlink()
+        self.clear()
         for command in ('git worktree add ""', "git worktree add -b x ''",
                         'git worktree add p ""', 'git switch -c x ""', "git checkout -b x ''"):
             with self.subTest(command=command):
@@ -576,7 +635,7 @@ auto_gate.fcntl.flock = contend
                         "f() { true; git switch -c inside; }; git switch -c outside",
                         "case y in y) git switch -c inside;; esac\ngit switch -c outside"):
             with self.subTest(command=command):
-                self.state.unlink(missing_ok=True)
+                self.clear()
                 self.assert_deny(self.run_hook(self.bash(command)))
 
     def test_large_hostile_commands_finish_within_script_limit(self):
@@ -589,10 +648,10 @@ auto_gate.fcntl.flock = contend
 
     def test_bash_ordinary_link_beside_a_start_denies(self):
         for command in ("cd r && git status && git switch -c x", "echo hi; git checkout -b x",
-                        "git switch main && git switch -c x", "git worktree list && git worktree add p",
+                        "git switch main && git switch -c x", "git worktree list && git worktree add -b x p",
                         "git fetch origin && git switch -c x origin/main", "git checkout main; git checkout -b x"):
             with self.subTest(command=command):
-                self.state.unlink(missing_ok=True)
+                self.clear()
                 self.assert_deny(self.run_hook(self.bash(command)))
 
     def test_bash_event_with_keys_outside_the_bash_tool_allows(self):
@@ -692,6 +751,81 @@ auto_gate.fcntl.flock = contend
                                str(folder / "record.py"), "keep", "--tasks", "1", "--level", "2", *args],
                               cwd=self.repo, env=self.env, capture_output=True, text=True, timeout=5)
 
+    def keep_raw(self, *args):
+        folder = ROOT / "skills/delegate/scripts"
+        setup = 'sys.path.insert(0, ' + repr(str(folder)) + ')'
+        return subprocess.run([sys.executable, "-I", "-c", BOOT.format(setup=setup), str(self.home),
+                               str(folder / "record.py"), "keep", *args],
+                              cwd=self.repo, env=self.env, capture_output=True, text=True, timeout=5)
+
+    def ledger_lines(self):
+        path = self.home / ".finolabs/vibecode/ledger.jsonl"
+        return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+
+    def test_keep_line_holds_exactly_the_part_b_fields(self):
+        self.routed_config("claude")
+        result = self.keep("--reason", "hard-grade", "--branch", "feature/kept")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stderr, "")
+        line = self.ledger_lines()[-1]
+        self.assertEqual(set(line), {"event", "ts", "project", "kind", "level", "tasks", "reason", "route_by", "head",
+                                     "branch", "checkout_id", "coord_session"})
+        self.assertEqual((line["event"], line["kind"], line["level"], line["tasks"], line["reason"], line["route_by"]),
+                         ("keep", "implement", 2, 1, "hard-grade", "table"))
+        self.assertEqual(line["branch"], self.branch_key("feature/kept").split("-")[1])
+        self.assertIsNone(line["head"])  # the fixture checkout has no commit
+        state = self.folder / (self.branch_key("feature/kept") + ".json")
+        self.assertEqual(json.loads(state.read_text())["decision"], "keep")
+        self.assertFalse(self.state.exists())
+        self.routed_config("codex")
+        result = self.keep("--reason", "needs-context", "--missing", "live-state")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        line = self.ledger_lines()[-1]
+        self.assertEqual((line["reason"], line["missing"], line["branch"]),
+                         ("needs-context", "live-state", self.key.split("-")[1]))
+        self.assertTrue(self.state.exists())
+        # A refused keep writes neither the decision nor the line.
+        self.clear()
+        count = len(self.ledger_lines())
+        self.assertEqual(self.keep("--reason", "hard-grade", "--branch", "other").returncode, 2)
+        self.assertEqual(len(self.ledger_lines()), count)
+        self.assertEqual(list(self.folder.iterdir()), [])
+        # No written file holds a branch name, a path or the command; the metrics event keeps its fields.
+        for path in (self.home / ".finolabs").rglob("*"):
+            if path.is_file():
+                data = path.read_bytes()
+                for text in (b"feature/kept", os.fsencode(self.repo), b"record.py"):
+                    self.assertNotIn(text, data, path)
+        sys.path.insert(0, str(ROOT / "scripts"))
+        import fnl_metrics
+        self.assertEqual(set(fnl_metrics.SCHEMA["kept"]), {"tasks", "reason", "route_by"})
+
+    def test_needs_context_requires_one_missing_word(self):
+        for args in (("--reason", "needs-context"), ("--reason", "hard-grade", "--missing", "too-large"),
+                     ("--reason", "needs-context", "--missing", "other"), ("--reason", "never-delegated", "--branch", "a b")):
+            with self.subTest(args=args):
+                result = self.keep(*args)
+                self.assertEqual(result.returncode, 2)
+                self.assertEqual(result.stdout, "")
+                self.assertFalse(self.folder.exists())
+                self.assertEqual(self.ledger_lines(), [])
+
+    def test_brief_costs_more_is_accepted_for_one_level_1_task_only(self):
+        self.routed_config("codex")
+        result = self.keep_raw("--tasks", "1", "--level", "1", "--reason", "brief-costs-more")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertRegex(result.stdout, r"\Akeep route: codex \S+\nkeep receipt: tasks=1 reason=brief-costs-more "
+                                        r"route_by=table\n\Z")
+        self.assertTrue(self.state.exists())
+        self.clear()
+        for args in (("--tasks", "2", "--level", "1"), ("--tasks", "1", "--level", "2")):
+            with self.subTest(args=args):
+                result = self.keep_raw(*args, "--reason", "brief-costs-more")
+                self.assertEqual(result.returncode, 2)
+                self.assertIn("record: keep refused", result.stderr)
+        self.assertEqual(list(self.folder.iterdir()), [])
+        self.assertEqual(len(self.ledger_lines()), 1)
+
     def test_keep_against_another_family_route_is_refused(self):
         self.routed_config("codex")
         for reason in ("hard-grade", "brief-costs-more", "no-delegate", "user-choice"):
@@ -705,8 +839,8 @@ auto_gate.fcntl.flock = contend
 
     def test_keep_override_with_allowed_reason_writes_decision(self):
         self.routed_config("codex")
-        for args in (("--reason", "needs-context"), ("--reason", "never-delegated"),
-                     ("--reason", "user-choice", "--route-by", "user"), ("--reason", "needs-context", "--kind", "advisor")):
+        for args in (("--reason", "needs-context", "--missing", "too-large"), ("--reason", "never-delegated"),
+                     ("--reason", "user-choice", "--route-by", "user"), ("--reason", "needs-context", "--missing", "too-large", "--kind", "advisor")):
             with self.subTest(args=args):
                 self.state.unlink(missing_ok=True)
                 result = self.keep(*args)
@@ -736,7 +870,7 @@ auto_gate.fcntl.flock = contend
         self.assertEqual(result.returncode, 2)
         self.assertRegex(result.stderr, r"\Arecord: keep refused: the route picks claudealt \S+;")
         self.assertFalse(self.folder.exists())
-        result = self.keep_tasks(2, "--reason", "needs-context")
+        result = self.keep_tasks(2, "--reason", "needs-context", "--missing", "too-large")
         self.assertEqual(result.returncode, 2)
         self.assertIn("route picks another install", result.stderr)
         self.assertFalse(self.folder.exists())
@@ -757,7 +891,7 @@ auto_gate.fcntl.flock = contend
     def test_keep_requires_level(self):
         folder = ROOT / "skills/delegate/scripts"
         result = subprocess.run([sys.executable, "-I", str(folder / "record.py"), "keep", "--tasks", "1",
-                                 "--reason", "needs-context"], cwd=self.repo, env=self.env,
+                                 "--reason", "needs-context", "--missing", "too-large"], cwd=self.repo, env=self.env,
                                 capture_output=True, text=True, timeout=5)
         self.assertEqual(result.returncode, 2)
         self.assertIn("--level", result.stderr)
@@ -771,7 +905,7 @@ auto_gate.fcntl.flock = contend
 
     def test_keep_of_many_tasks_against_another_family_is_refused_under_auto(self):
         self.routed_config("codex")
-        result = self.keep_tasks(2, "--reason", "needs-context")
+        result = self.keep_tasks(2, "--reason", "needs-context", "--missing", "too-large")
         self.assertEqual(result.returncode, 2)
         self.assertEqual(result.stdout, "")
         self.assertEqual(result.stderr, "record: keep refused: under Delegation mode auto the route picks another "
@@ -785,22 +919,22 @@ auto_gate.fcntl.flock = contend
         override = self.home / "override.md"
         override.write_text(self.config.read_text().replace("## Delegation mode\nauto", "## Delegation mode\nsuggest"))
         self.env["ORCHESTRATION_HOST_CONFIG"] = str(override)
-        result = self.keep_tasks(2, "--reason", "needs-context")
+        result = self.keep_tasks(2, "--reason", "needs-context", "--missing", "too-large")
         self.assertEqual(result.returncode, 2)
         self.assertEqual(result.stdout, "")
         self.assertIn("route picks another install", result.stderr)
         self.assertFalse(self.folder.exists())
         # The environment may only turn the gate off: then no decision is written either way.
         self.env["FNL_DELEGATION_MODE"] = "suggest"
-        result = self.keep_tasks(2, "--reason", "needs-context")
+        result = self.keep_tasks(2, "--reason", "needs-context", "--missing", "too-large")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertFalse(self.folder.exists())
 
     def test_keep_count_cap_allows_one_task_user_choice_own_family_and_suggest(self):
-        cases = (("codex", "auto", 1, ("--reason", "needs-context")),
+        cases = (("codex", "auto", 1, ("--reason", "needs-context", "--missing", "too-large")),
                  ("codex", "auto", 3, ("--reason", "user-choice", "--route-by", "user")),
                  ("claude", "auto", 3, ("--reason", "hard-grade")),
-                 ("codex", "suggest", 3, ("--reason", "needs-context")))
+                 ("codex", "suggest", 3, ("--reason", "needs-context", "--missing", "too-large")))
         for first, mode, tasks, args in cases:
             with self.subTest(first=first, mode=mode, tasks=tasks):
                 self.state.unlink(missing_ok=True)
@@ -814,7 +948,7 @@ auto_gate.fcntl.flock = contend
                                  % (tasks, args[1], "user" if "user" in args else "table"))
 
     def test_keep_kind_is_validated_against_route_pick_kinds(self):
-        result = self.keep_tasks(1, "--reason", "needs-context", "--kind", "nonsense")
+        result = self.keep_tasks(1, "--reason", "needs-context", "--missing", "too-large", "--kind", "nonsense")
         self.assertEqual(result.returncode, 2)
         self.assertIn("--kind", result.stderr)
         self.assertFalse(self.folder.exists())
@@ -852,11 +986,11 @@ auto_gate.fcntl.flock = contend
                 result = self.router(skill)
                 self.assertEqual((result.returncode, result.stdout, result.stderr), (0, receipt, ""))
 
-    def run_writer(self, kind="keep", setup="", rejected=False):
+    def run_writer(self, kind="keep", setup="", rejected=False, extra=()):
         folder = ROOT / "skills/delegate/scripts"
         if kind == "keep":
             script = folder / "record.py"
-            args = ["keep", "--tasks", "1", "--reason", "needs-context", "--level", "2"]
+            args = ["keep", "--tasks", "1", "--reason", "needs-context", "--missing", "too-large", "--level", "2"]
         else:
             script = folder / "ledger.py"
             args = ["start", "--project", "fixture", "--task", "fixture", "--kind", kind,
@@ -867,7 +1001,7 @@ auto_gate.fcntl.flock = contend
             args += ["--author", "codex", "--review-kind", "code"]
         setup = 'sys.path.insert(0, ' + repr(str(folder)) + ')\n' + setup
         result = subprocess.run([sys.executable, "-I", "-c", BOOT.format(setup=setup),
-                                 str(self.home), str(script), *args], cwd=self.repo,
+                                 str(self.home), str(script), *args, *extra], cwd=self.repo,
                                 env={**self.env, "ORCHESTRATION_LEDGER": str(self.home / "ledger.jsonl")},
                                 capture_output=True, text=True, timeout=5)
         if rejected:
@@ -876,7 +1010,8 @@ auto_gate.fcntl.flock = contend
             return
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertRegex(result.stderr, r"\A(label: [^\n]+\n)?"
-                                        r"(record: keep route unavailable; recorded without the route check\n)?\Z")
+                                        r"(record: keep route unavailable; recorded without the route check\n)?"
+                                        r"(record: keep line not recorded in the ledger\n)?\Z")
         if kind == "keep":
             self.assertEqual(result.stdout.splitlines()[-1], "keep receipt: tasks=1 reason=needs-context route_by=table")
         else:
