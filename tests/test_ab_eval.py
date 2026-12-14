@@ -90,6 +90,7 @@ class Base(unittest.TestCase):
         self.evals = self.tmp / "evals"
         for n in range(1, 9):
             make_case(self.evals, f"t{n}-case")
+        (self.tmp / "config").mkdir(mode=0o700)
 
     def approve(self, **over):
         value = {"pilot_limit_usd": 25, "run_limit_usd": 400, "margin_factor": 1.5, "first_measurement_usd": 10,
@@ -192,6 +193,55 @@ class ResultsAndLaunchTest(Base):
         self.assertEqual(code, 2)
         self.assertIn("fresh lease", err)
         self.assertEqual(len(CALLS), 1)
+
+    def test_launch_checks_the_config_folder_in_both_arms(self):
+        self.approve()
+        (self.tmp / "config" / "CLAUDE.md").write_text("user instructions\n")
+        for arm in ab.ARMS:
+            code, _, err = self.launch("--dry-run", arm=arm)
+            self.assertEqual(code, 2)
+            self.assertIn("config folder holds", err)
+        shutil.rmtree(self.tmp / "config")
+        self.assertIn("config folder does not exist", self.launch("--dry-run")[2])
+        self.assertEqual(CALLS, [])
+
+    def test_a_linked_or_open_destination_component_is_refused(self):
+        self.approve()
+        elsewhere = self.tmp / "elsewhere"
+        elsewhere.mkdir(mode=0o700)
+        (self.results / "runs").symlink_to(elsewhere)
+        code, _, err = self.launch()
+        self.assertEqual(code, 2)
+        self.assertIn("destination", err)
+        (self.results / "runs").unlink()
+        (self.results / "runs").mkdir(mode=0o700)
+        os.chmod(self.results / "runs", 0o777)
+        self.assertEqual(self.launch()[0], 2)
+        os.chmod(self.results / "runs", 0o700)
+        (self.results / "runs" / ".git").mkdir()
+        self.assertEqual(self.launch()[0], 2)
+        self.assertEqual(CALLS, [])
+        self.assertEqual(list(elsewhere.iterdir()), [])
+
+    def test_an_export_without_hidden_fixtures_passes_prepare_and_launch(self):
+        self.approve()
+        for case in self.evals.iterdir():
+            (case / "seeded.md").unlink()
+            shutil.rmtree(case / "acceptance")
+        owner = self.tmp / "owner-root"
+        owner.mkdir(mode=0)
+        self.addCleanup(os.chmod, owner, 0o700)
+        if os.access(owner, os.R_OK):
+            self.skipTest("this account can read a mode-0 folder")
+        argv = ["prepare", "--results", str(self.results), "--eval-dir", str(self.evals), "--case", "t1-case",
+                "--config-dir", str(self.tmp / "config"), "--owner-root", str(owner), "--dry-run"]
+        with mock.patch.object(ab.dr, "default_root", return_value=self.tmp / "eval-root"):
+            self.assertEqual(quiet(ab.main, argv)[0], 0)
+        self.assertEqual(self.launch("--dry-run")[0], 0)
+        self.assertTrue(ab.check_cases(self.evals))
+        accept = ["accept", "--results", str(self.results), "--eval-dir", str(self.evals), "--case", "t1-case",
+                  "--workspace", str(self.tmp), "--run-id", "r001"]
+        self.assertIn("no acceptance folder", quiet(ab.main, accept)[2])
 
     def attempt_cost(self, run_id, cost):
         (self.results / "runs" / run_id / "run.json").write_text(json.dumps({ab.RESULT_COST_KEY: cost}))

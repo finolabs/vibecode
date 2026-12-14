@@ -149,6 +149,28 @@ def results_folder(value):
     return path
 
 
+def check_destinations(results, dest):
+    """Refuse a destination with a component below the results folder that is a link, foreign-owned, group- or
+    world-writable, or a git work tree. Run right before a launch, so the checked tree is the one handed over."""
+    if inside_work_tree(results):
+        raise Refused("the results folder is inside a git work tree")
+    for path in dest.values():
+        current = results
+        for part in path.relative_to(results).parts:
+            current = current / part
+            try:
+                info = os.lstat(current)
+            except FileNotFoundError:
+                break
+            except OSError:
+                raise Refused(f"a destination is unreadable: {current.relative_to(results)}") from None
+            if stat.S_ISLNK(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o022:
+                raise Refused("a destination below the results folder is a link, foreign-owned or writable by "
+                              f"others: {current.relative_to(results)}")
+            if stat.S_ISDIR(info.st_mode) and os.path.lexists(current / ".git"):
+                raise Refused(f"a destination is a git work tree: {current.relative_to(results)}")
+
+
 def destinations(results, run_id):
     run = results / "runs" / run_id
     return {"run": run, "aggregate": run / "aggregate", "report": run / "report.html", "json": run / "run.json",
@@ -216,7 +238,9 @@ def t8_fixture(case):
     return fixture
 
 
-def check_case(case, skills):
+def check_case(case, skills, hidden=True):
+    """The case's problems. The public part is what the evaluation account holds after the export; `hidden` adds
+    `seeded.md`, `acceptance/` and T8's key and fixture, which only the owner's copy holds."""
     problems = []
     name = case.name
     fields, body = frontmatter((case / "prompt.md").read_text(encoding="utf-8")) if (case / "prompt.md").is_file() \
@@ -248,14 +272,16 @@ def check_case(case, skills):
             problems.append(f"{name}: invalid grants: " + ", ".join(bad))
     if not lines_of(case / "sources"):
         problems.append(f"{name}: no sources")
+    for grader in sorted((case / "graders").glob("*.md")) if (case / "graders").is_dir() else []:
+        if frontmatter(grader.read_text(encoding="utf-8"))[0].get("type") in ("llm", "baseline"):
+            problems.append(f"{name}: paid grader {grader.name}")
+    if not hidden:
+        return problems
     if not (case / "seeded.md").is_file():
         problems.append(f"{name}: no seeded.md")
     acceptance = case / "acceptance"
     if not acceptance.is_dir() or not any(acceptance.iterdir()):
         problems.append(f"{name}: no acceptance folder")
-    for grader in sorted((case / "graders").glob("*.md")) if (case / "graders").is_dir() else []:
-        if frontmatter(grader.read_text(encoding="utf-8"))[0].get("type") in ("llm", "baseline"):
-            problems.append(f"{name}: paid grader {grader.name}")
     if name.startswith("t8-") and not problems:
         try:
             answer_key(case / "seeded.md")
@@ -284,11 +310,11 @@ def check_cases(eval_dir, skills_dir=ROOT / "skills"):
     return problems
 
 
-def find_case(eval_dir, name):
+def find_case(eval_dir, name, hidden):
     case = Path(eval_dir) / name
     if not CASE_NAME.fullmatch(name) or not case.is_dir():
         raise Refused(f"no case {name}")
-    problems = check_case(case, [])
+    problems = check_case(case, [], hidden)
     if problems:
         raise Refused("; ".join(problems))
     return case
@@ -442,9 +468,10 @@ def launch_plan(args, results, case, gate, run_id, lease):
 
 def cmd_launch(args):
     results = results_folder(args.results)
-    if not args.config_dir or not os.path.isabs(args.config_dir) or not os.path.isabs(args.target):
-        raise Refused("--config-dir and --target must be absolute paths")
-    case = find_case(args.eval_dir, args.case)
+    if not os.path.isabs(args.target):
+        raise Refused("--target must be an absolute path")
+    check_config(args.config_dir)
+    case = find_case(args.eval_dir, args.case, hidden=False)
     _, gate = budget_gate(results, args.phase)
     previous = attempts(results)
     lease = None
@@ -462,10 +489,14 @@ def cmd_launch(args):
     if args.dry_run:
         print("dry run: nothing launched")
         return 0
-    dest["workspaces"].mkdir(parents=True, mode=0o700)
+    check_destinations(results, dest)
+    for folder in (results / "runs", dest["run"], dest["workspaces"]):
+        folder.mkdir(mode=0o700, exist_ok=folder == results / "runs")
     write_json(dest["run"] / "meta.json", record)
     with open(results / "attempts.jsonl", "a", encoding="utf-8") as stream:  # the attempt counts before it starts
         stream.write(json.dumps(record, sort_keys=True) + "\n")
+    check_config(args.config_dir)
+    check_destinations(results, dest)
     code = run_command(argv, env)
     write_json(dest["run"] / "exit.json", {"exit": code})
     return code
@@ -483,6 +514,22 @@ def owner_root_unreachable(path):
         return False  # absent or wrong: unreachability is not shown
     os.close(fd)
     return False
+
+
+def check_config(value):
+    """The evaluation config folder: absolute, a folder owned by this account that others cannot write, and holding
+    nothing `config_problems` names. `prepare` and both arms of `launch` apply the same checks."""
+    if not value or not os.path.isabs(value):
+        raise Refused("--config-dir must be an absolute path")
+    try:
+        info = os.lstat(value)
+    except OSError:
+        raise Refused("the evaluation config folder does not exist; run prepare") from None
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o022:
+        raise Refused("the evaluation config folder must be a folder owned by this account that others cannot write")
+    problems = config_problems(Path(value))
+    if problems:
+        raise Refused("the evaluation config folder holds " + "; ".join(problems))
 
 
 def config_problems(folder):
@@ -511,7 +558,7 @@ def cmd_prepare(args):
     config = Path(args.config_dir)
     if not config.is_absolute():
         raise Refused("--config-dir must be absolute")
-    case = find_case(args.eval_dir, args.case)
+    case = find_case(args.eval_dir, args.case, hidden=False)
     hours = min(24, math.ceil(int(frontmatter((case / "prompt.md").read_text(encoding="utf-8"))[0]
                                   ["timeout_seconds"]) / 3600) + 1)
     afk = Path(args.plugin_root) / "skills/delegate/scripts/afk.py"
@@ -521,9 +568,7 @@ def cmd_prepare(args):
         print("dry run: nothing written")
         return 0
     config.mkdir(parents=True, exist_ok=True, mode=0o700)
-    problems = config_problems(config)
-    if problems:
-        raise Refused("the evaluation config folder holds " + "; ".join(problems))
+    check_config(str(config))
     root.mkdir(parents=True, mode=0o700)
     (root / "ab-eval-root").write_text("throwaway data root of the A/B evaluation\n", encoding="utf-8")
     (root / "host.md").write_text("# Host config\n\n## Delegation mode\n\nmanual\n", encoding="utf-8")
@@ -692,7 +737,7 @@ def run_acceptance(case, workspace, wrap=None):
 
 def cmd_accept(args):
     results = results_folder(args.results)
-    case = find_case(args.eval_dir, args.case)
+    case = find_case(args.eval_dir, args.case, hidden=True)
     if case.name.startswith("t8-"):
         raise Refused("T8 is scored by its scorer, not by acceptance tests")
     outcome = run_acceptance(case, args.workspace)
@@ -876,7 +921,7 @@ def identity(results):
 
 def cmd_packets(args):
     results = results_folder(args.results)
-    case = find_case(args.eval_dir, args.case)
+    case = find_case(args.eval_dir, args.case, hidden=False)
     globs = lines_of(case / "sources")
     t8 = case.name.startswith("t8-")
     text = normalize(args.workspace, case / "scaffold.sh", globs, t8=t8)
@@ -953,7 +998,7 @@ def cmd_review(args):
     if packet_problems(packet, identity(results)):
         raise Refused("the packet fails the packet check")
     if args.t8_case:
-        case = find_case(args.eval_dir, args.t8_case)
+        case = find_case(args.eval_dir, args.t8_case, hidden=True)
         diff = (case / "acceptance" / "diff.patch").read_text(encoding="utf-8")
         brief = review_brief(packet, diff, answer_key(case / "seeded.md"))
     else:
@@ -1006,7 +1051,7 @@ def t8_status(fixture, scores):
 
 def cmd_t8_check(args):
     results = results_folder(args.results)
-    case = find_case(args.eval_dir, args.case)
+    case = find_case(args.eval_dir, args.case, hidden=True)
     scores = read_json(results / "t8" / "fixture-scores.json", "the scorer's fixture scores")
     scored, reasons = t8_status(t8_fixture(case), scores if isinstance(scores, dict) else {})
     write_json(results / "t8" / "status.json", {"scored": scored, "reasons": reasons})

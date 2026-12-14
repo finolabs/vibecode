@@ -239,6 +239,8 @@ Estimate, to be replaced by the pilot's measured figures:
 - sets the ceiling passed to `--max-cost-usd` to the launch limit in force minus accounted spend minus a margin
 - launches only when that ceiling is at least one run's projected cost; otherwise it stops and reports
 
+**Remaining risk for the owner.** The approval, attempt, reconciliation and reservation files sit in the private results folder, in the same OS account that runs the candidate. A candidate that escapes its run can therefore edit them, so the gate guards against mistakes and concurrent launches, not against a hostile run in that account.
+
 The margin and the projected cost before any measurement are proposals the owner settles in O1, and the helper refuses to launch until the approved values are recorded in the private results folder. Proposed: a margin of the largest per-run cost accounted so far times 1.5, a projected cost per run of the largest accounted per-run cost, and US$10 for both before the first measurement. The margin lowers the chance of crossing a limit; it is not a bound. The helper's tests cover an unpriced run followed by a pending launch: the launch is refused until a reconciled amount is recorded.
 
 **What the owner accepts under O1.** Nothing spends before O1. The pilot yes states, in its own words, that the owner accepts or replaces each of these, and the values approved are recorded with it:
