@@ -572,8 +572,8 @@ class DataRootTest(unittest.TestCase):
         self.pointer_to()
         import auto_gate
         with mock.patch.dict(os.environ, {"FNL_STATE_DIR": str(self.default / "state"), "HOME": str(self.default)}):
-            auto_gate.write_decision("a" * 12, "keep")
-        self.assertTrue((self.target / "state/auto-gate" / ("a" * 12 + ".json")).is_file())
+            auto_gate.write_decision("a" * 12 + "-" + "b" * 12, "keep")
+        self.assertTrue((self.target / "state/auto-gate" / ("a" * 12 + "-" + "b" * 12 + ".json")).is_file())
         self.assertFalse((self.default / "state/auto-gate").exists())
 
     def test_foreign_root(self):
