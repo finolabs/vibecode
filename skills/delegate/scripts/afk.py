@@ -23,7 +23,7 @@ Rule table (each row names its enforcer; unknown input fails closed):
 | Decision attempts follow a closed schema and reach the ledger with no question or option text; reviews need a recorded id | attempt, decide, review |
 | A precedent packet holds at most eight excerpts and 8 KB; a secret or machine path drops an excerpt; excerpts need the separate consent | packet_check |
 | `--approve-request <digest>` on a rule, advisor or host attempt settled on option 1 stores a permission approval for the afk permission hook (away_lease.record_permit: 64-hex digest, live lease, used once within 30 minutes); `check` never reads or consumes it | log, permit_subject |
-| `goal --items-file` appends up to 30 entries from `.finolabs/briefs/` to the covered repository's queue (30 open, 120 total) and increases its revision; `answers --items-file` replaces up to 20 screened question/answer pairs in that queue; queues are cleared with the lease | goal, answers, clear_queues |
+| `goal --items-file` appends up to 30 entries from `.finolabs/briefs/` to the covered repository's queue (30 open, 120 total) and increases its revision; `answers --items-file` replaces up to 20 screened question/answer pairs from the same folder; queues are cleared with the lease | goal, answers, clear_queues |
 | `repos` reads or writes the shared local registry without granting coverage; edit membership outside a live lease and change a coordinator during one only for a covered checkout | edit_repos, repo_registry |
 | `log --item <n>` belongs to action, merge and parked and names an item of this repository's queue; `--done` (action, merge) marks it done, a parked record marks it parked | log |
 | Logs are scoped to the covered repository and lease; an idle record needs an empty open queue and keeps its revision; a stopped or expired lease needs no idle record; session ids on idle or parked records are hashed | log |
@@ -398,7 +398,11 @@ def live_repository(folder, current, command):
 
 
 def read_items_file(path, cap):
-    """Read a bounded JSON list from a regular file."""
+    """Read a bounded JSON list from a regular file under the briefs folder."""
+    path = Path(os.getcwd(), path)
+    parent = Path(os.path.realpath(path.parent))
+    if parent.parts[-2:] != ('.finolabs', 'briefs'):
+        raise Refusal('--items-file names a file under .finolabs/briefs/')
     fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     try:
         info = os.fstat(fd)
@@ -419,10 +423,6 @@ def read_items_file(path, cap):
 
 
 def items_file(path):
-    path = Path(os.getcwd(), path)
-    parent = Path(os.path.realpath(path.parent))
-    if parent.parts[-2:] != ('.finolabs', 'briefs'):
-        raise Refusal('--items-file names a file under .finolabs/briefs/')
     items = read_items_file(path, MAX_ITEMS)
     for number, item in enumerate(items, 1):
         if not isinstance(item, dict) or set(item) != {'label', 'kind', 'minutes'}:
@@ -453,7 +453,7 @@ def validate_answers(items):
 
 def answers(folder, args):
     lease, key = live_repository(folder, now(), 'answers')
-    items = read_items_file(Path(os.getcwd(), args.items_file), MAX_ANSWERS)
+    items = read_items_file(args.items_file, MAX_ANSWERS)
     validate_answers(items)
     queue = read_queue(folder, key, lease) or dict(lease=lease['id'], revision=1, items=[], answers=[])
     queue['answers'] = items
