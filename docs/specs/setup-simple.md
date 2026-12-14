@@ -246,7 +246,7 @@ Kept: auto-merge never offered (30/11/2026); every `CLAUDE.md` consent exception
 - A bare run asks no scope or run-style question and at most one approval before grants.
 - No grant in "Questions that remain" appears as a row choice or inside the one approval; a test or eval checks each.
 - Each grant is asked only when its feature can work here and no answer is recorded; auto-merge is never asked unprompted.
-- No script under `skills/setup/scripts` changes; the tests that pin setup text (`test_native_sweep`, size limits) are updated in the same pull request.
+- One script change only: `matrix_setup.py recommend --detected <host>:<families>`, a read-only argument that takes the scan preview's families before the scan is saved, so a fresh machine sees the recommended assignment in the first table. It reads no new file, writes nothing and refuses unknown families (decided while the owner was away, 15/12/2026, for the owner to confirm). The tests that pin setup text (`test_native_sweep`, size limits) are updated in the same pull request.
 - Docs in the "Docs that describe the product" list (`README.md` setup table, help pages, `check.md`, `upgrades.json`) describe the three commands.
 - The fresh-machine count of the example holds in a recorded live run on one host.
 

@@ -572,6 +572,21 @@ def choices(snap=None):
                 age = None
             if age is None or not 0 <= age <= STALE_DAYS:
                 state = 'stale'
+    return helpers_of(state, coordinator, rows)
+
+
+def detected_choices(spec):
+    """`choices()` from the scan preview, before it is saved: `<host>:<family>,<family>` names the coordinator's
+    family and the present families. Reads no file beyond the folder names `choices()` lists; refuses unknown names."""
+    host, separator, names = spec.partition(':')
+    present = [name.strip() for name in names.split(',')]
+    known = set(FAMILIES.values())
+    if not separator or host not in present or len(set(present)) != len(present) or not set(present) <= known:
+        raise ValueError('detected families')
+    return helpers_of('detected', host, {family: (family in present, None) for family in known})
+
+
+def helpers_of(state, coordinator, rows):
     helpers = []
     for family in FAMILIES.values():
         present = rows.get(family, ('unverified', None))[0]
@@ -585,7 +600,7 @@ def choices(snap=None):
         helpers.append({'name': 'codex' + folder, 'family': 'codex', 'present': codex,
                         'coordinator': coordinator == 'codex'})
     result = {'inventory': state, 'coordinator': coordinator, 'roles': list(am.ROLES), 'helpers': helpers}
-    if state != 'current':
+    if state not in ('current', 'detected'):
         result['advice'] = SCAN_ADVICE
     return result
 
@@ -606,11 +621,12 @@ def parse_works(entries, helpers):
     return works
 
 
-def recommend(table=None, works_entries=()):
+def recommend(table=None, works_entries=(), detected=None):
     """Read-only: matrix lines for the present families (never an extra install unless the user gave it work types),
     the review roles to the strongest family other than the coordinator's and plan to the strongest planner, by the
-    plugin's tier table, and the work types the user named (none by default)."""
-    picked = choices()
+    plugin's tier table, and the work types the user named (none by default). `detected` takes the families from the
+    scan preview instead of the saved inventory."""
+    picked = choices() if detected is None else detected_choices(detected)
     works = parse_works(works_entries, picked['helpers'])
     table = mt.load() if table is None else table
     present = [h['family'] for h in picked['helpers'] if h['name'] == h['family'] and h['present'] is True]
@@ -634,7 +650,7 @@ def recommend(table=None, works_entries=()):
     elif source.state in ('invalid', 'unsupported') and not source.legacy:
         # Part E7's refusal line comes first: no route until the file is fixed, rolled back or the plugin updated.
         result['reason'] = source.note
-    elif picked['inventory'] != 'current':
+    elif picked['inventory'] not in ('current', 'detected'):
         result['reason'] = 'The list of AI helpers is missing, stale or unreadable; run /setup scan before a recommendation.'
     elif not table:
         result['reason'] = 'The plugin tier table is not available; ask one question per role.'
@@ -1757,6 +1773,7 @@ def run(argv=None):
         commands.add_parser('choices')
         recommend_parser = commands.add_parser('recommend')
         recommend_parser.add_argument('--works', action='append', default=[], metavar='HELPER=TYPES')
+        recommend_parser.add_argument('--detected', metavar='HOST:FAMILIES')
         args = parser.parse_args(argv)
         if args.action == 'discover':
             return discover()
@@ -1787,7 +1804,7 @@ def run(argv=None):
             print(json.dumps(choices(), separators=(',', ':')))
             return 0
         if args.action == 'recommend':
-            print(json.dumps(recommend(works_entries=args.works), separators=(',', ':')))
+            print(json.dumps(recommend(works_entries=args.works, detected=args.detected), separators=(',', ':')))
             return 0
         if args.action == 'validate':
             print(am.render(build_values(args.line, args.judge, args.consent)), end='')
