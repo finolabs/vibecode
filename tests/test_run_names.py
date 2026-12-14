@@ -653,6 +653,22 @@ class SetupLogNamesTest(unittest.TestCase):
         with mock.patch.object(ledger.dr, "read_data", return_value=text.encode()):
             self.assertTrue(ledger.run_log_names_migrated())
 
+    def test_every_shipped_headless_form_is_migrated_and_passes_the_gate(self):
+        lines = read("skills/delegate/references/host-template.md").split("\n")
+        found = self.module.forms(lines)
+        self.assertEqual({section for section, _, _ in found}, set(self.module.SECTIONS))
+        self.assertIn("delegate_env.py", "\n".join(lines[:35]))  # exempt: `## Dispatch marker` holds prose only
+        stem = f"/r/.finolabs/logs/{IDENT}-run"
+        for section, first, last in found:
+            with self.subTest(section=section, line=first + 1):
+                self.assertTrue(self.module.migrated(lines, first, last))
+                text = "\n".join(lines[first:last + 1]).replace("<id>", IDENT).replace("<log stem>", stem)
+                text = self.module.PLACEHOLDER.sub("x", text.replace("<minutes>", "9"))
+                start = self.module.dispatch(text)[0]
+                ident, stdout = run_name_gate.dispatch(text[start:self.module.command_end(text, start)])
+                self.assertEqual(ident, IDENT)
+                self.assertTrue(run_name_gate.log_ok(stdout, IDENT, "run"))
+
     def test_apply_refuses_a_file_that_changed_after_its_preview(self):
         digest = self.run_script("migrate").splitlines()[0].removeprefix("preview digest: ")
         self.host.write_text(HOST + "\n")

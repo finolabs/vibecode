@@ -74,6 +74,6 @@ python3 -I <delegate skill folder>/scripts/delegate_env.py --family codex --disp
 
 - Executable: <confirmed absolute path to the zcode executable>
 - ZCode version and the date of the permission check in `agents/zcode.md` "ZCode": <version, date, result>.
-- Command: python3 -I <delegate skill folder>/scripts/delegate_env.py --family zcode --dispatch-id <id> --hard-cap-minutes <minutes> -- <executable> --prompt "$(cat "$B")" --cwd <worktree, absolute> --mode edit --disallowed-tools "AskUserQuestion EnterPlanMode ExitPlanMode" --output-format json --no-color. Use `--mode plan` for advice. Never `yolo`, `guarded` or `build`.
+- Command: python3 -I <delegate skill folder>/scripts/delegate_env.py --family zcode --dispatch-id <id> --hard-cap-minutes <minutes> -- <executable> --prompt "$(cat "$B")" --cwd <worktree, absolute> --mode edit --disallowed-tools "AskUserQuestion EnterPlanMode ExitPlanMode" --output-format json --no-color > "<log stem>.json" 2> "<log stem>.err". Use `--mode plan` for advice. Never `yolo`, `guarded` or `build`.
 - Model the user configured in ZCode for delegation, as a record only (ZCode takes no model flag): <model id>.
 - ZCode's configuration folder on this machine, if the user wants it recorded: <path>.
