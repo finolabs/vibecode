@@ -1130,11 +1130,13 @@ def review_input(folder, results, packet_id):
             raise Refused("the packet is not UTF-8 text") from None
 
 
-def review_argv(plugin_root, codex, model, dispatch_id, brief):
-    """The wrapper call: the recorded absolute Codex program and the routed model, as `delegate_env.py` checks them."""
+def review_argv(plugin_root, codex, model, effort, dispatch_id, brief):
+    """The wrapper call: the recorded absolute Codex program, the routed model and effort, as `delegate_env.py`
+    checks them."""
     delegate = Path(plugin_root) / "scripts" / "delegate_env.py"
     return [sys.executable, "-I", str(delegate), "--family", "codex", "--dispatch-id", dispatch_id, "--",
-            codex, "exec", "-m", model, "-s", "read-only", "--skip-git-repo-check", brief]
+            codex, "exec", "-m", model, "-c", f"model_reasoning_effort={effort}", "-s", "read-only",
+            "--skip-git-repo-check", brief]
 
 
 def cmd_review(args):
@@ -1145,8 +1147,8 @@ def cmd_review(args):
                       "dollar-billed review needs a cost source of its own")
     if len(jsonl(results / "reviews.jsonl")) >= approved["packet_limit"]:
         raise Refused("the approved packet count is spent")
-    if not Path(args.codex).is_absolute() or not args.model:
-        raise Refused("pass the recorded absolute Codex path (--codex) and the routed model (--model)")
+    if not Path(args.codex).is_absolute() or not args.model or not args.effort:
+        raise Refused("pass the recorded absolute Codex path (--codex) and the routed --model and --effort")
     packet = review_input(Path(args.inputs), results, args.packet)
     case = find_case(args.eval_dir, args.case, hidden=True)
     globs = lines_of(case / "sources")
@@ -1163,7 +1165,7 @@ def cmd_review(args):
         brief = review_brief(packet)
     if problems or packet_problems(brief, names):  # right before the dispatch, on the whole brief
         raise Refused("the brief fails the packet check: " + "; ".join(problems or packet_problems(brief, names)))
-    argv = review_argv(args.plugin_root, args.codex, args.model, args.dispatch_id, brief)
+    argv = review_argv(args.plugin_root, args.codex, args.model, args.effort, args.dispatch_id, brief)
     print("run: " + shlex.join(argv[:-1]) + f" <brief: {len(brief)} characters>")
     if args.dry_run:
         print(brief)
@@ -1683,7 +1685,7 @@ def parser():
     blind_cmd = add("blind", cmd_blind, "--results")
     blind_cmd.add_argument("--canary")
     add("review", cmd_review, "--results", "--eval-dir", "--plugin-root", "--case", "--inputs", "--packet",
-        "--dispatch-id", "--codex", "--model", "--dry-run")
+        "--dispatch-id", "--codex", "--model", "--effort", "--dry-run")
     add("t8-check", cmd_t8_check, "--results", "--eval-dir", "--case")
     add("aggregate", cmd_aggregate, "--input", "--out", "--results")
     add("charts", cmd_charts, "--aggregate", "--out")

@@ -662,7 +662,7 @@ class PacketTest(Base):
     def review_argv(self, *extra):
         return ["review", "--results", str(self.results), "--eval-dir", str(self.evals), "--inputs",
                 str(self.tmp / "review" / "in"), "--packet", "0123456789ab", "--dispatch-id", "d1", "--codex",
-                "/opt/synthetic/bin/codex", "--model", "synthetic-model", *extra]
+                "/opt/synthetic/bin/codex", "--model", "synthetic-model", "--effort", "high", *extra]
 
     def test_review_folder_holds_approved_packets_only(self):
         self.approve()
@@ -696,7 +696,7 @@ class PacketTest(Base):
         codex.write_text("#!/bin/sh\n")
         codex.chmod(0o700)
         ident = "d20261215-000000-abcd"
-        argv = ab.review_argv(str(ROOT), str(codex), "synthetic-model", ident, "Review this.")
+        argv = ab.review_argv(str(ROOT), str(codex), "synthetic-model", "high", ident, "Review this.")
         self.assertEqual(argv[:3], [sys.executable, "-I", str(ROOT / "scripts" / "delegate_env.py")])
         self.assertEqual(argv[3:8], ["--family", "codex", "--dispatch-id", ident, "--"])
         child = argv[8:]
@@ -706,6 +706,7 @@ class PacketTest(Base):
         command = sandbox_policy.agent_command(child)
         self.assertRegex(Path(command[0]).name, r"codex[a-z0-9]*")
         self.assertEqual(sandbox_policy.values(command, "-m", "--model"), ["synthetic-model"])
+        self.assertTrue(delegate_env.review_effort("codex", command, "synthetic-model", "high"))
         recorded = {"codex": {"executable": str(codex), "resolved": str(codex.resolve())}}
         with mock.patch.object(quota_probe, "canonical_config", return_value=recorded):
             delegate_env.check_dispatch_program("codex", child)  # raises on an unrecorded program
