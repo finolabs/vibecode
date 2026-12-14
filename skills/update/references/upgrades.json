@@ -154,7 +154,7 @@
         {
           "id": "0.2.5/skill-names",
           "kind": "rename",
-          "text": "Skills lost the fnl- prefix (fnl-setup is now setup). Old names work only when typed; instruction files must use the new names. /setup doctor lists each old name with its new one."
+          "text": "Skills lost the fnl- prefix (fnl-setup is now setup). 0.3.2 removed the old names."
         },
         {
           "id": "0.2.5/afk-section",
@@ -226,7 +226,7 @@
         {
           "id": "0.2.5/shape",
           "kind": "info",
-          "text": "New shape skill: brainstorming or discussing an idea or design runs an interview through the question tool; the router sends open ideas to it first, and grilling only if you ask for it."
+          "text": "New shape skill: it interviews you about an open idea or design before building."
         },
         {
           "id": "0.2.5/zcode",
@@ -556,7 +556,7 @@
         {
           "id": "0.3.3/heavy-job-gate",
           "kind": "setup",
-          "text": "On Claude Code you may turn on the heavy-job gate: a heavy command such as docker compose up is refused unless it runs through heavy_run.py. Heavy jobs now wait at a load of 25, not 12.",
+          "text": "On Claude Code you may turn on the heavy-job gate: a heavy command such as docker compose up is refused unless it runs through heavy_run.py.",
           "setup": "/setup delegation"
         },
         {
