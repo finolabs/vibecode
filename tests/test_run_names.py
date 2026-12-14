@@ -699,6 +699,22 @@ class SetupLogNamesTest(unittest.TestCase):
                 self.assertEqual(ident, IDENT)
                 self.assertTrue(run_name_gate.log_ok(stdout, IDENT, "run"))
 
+    def test_a_form_outside_the_gate_grammar_is_edited_by_hand(self):
+        script = "python3 -I /d/scripts/delegate_env.py --family claude -- /bin/claude -p x"
+        done = f'{script} > "<log stem>.json"'
+        for form in (f"- A: if true; then {script}; fi", f"- A: if true; then {done}; fi",
+                     f"- A: while true; do {done}; done", f"- A: {{ cd /w; {done}; }}", f"- A: ( cd /w; {done}; )",
+                     f"- A: ( {done} )", f"- A: `if true; then {done}; fi` in prose.", f"- A: `( {done} )`.",
+                     f"- A: if {done}; then echo ok; fi"):
+            with self.subTest(form=form):
+                self.host.write_text(f"## Dispatch marker\n\nx\n\n## Claude Code\n\n{form}\n")
+                self.assertFalse(self.module.migrated(form.split("\n"), 0, 0))
+                self.assertEqual(self.run_script("check"), "Claude Code: line 7\n")
+                self.assertIn("edit by hand: Claude Code: line 7", self.run_script("migrate"))
+        for form in (f"- A: run `{done}` (the reviewer's form), then wait.", f"- A: cd /w && {done}; add more."):
+            with self.subTest(form=form):
+                self.assertTrue(self.module.migrated(form.split("\n"), 0, 0))
+
     def test_apply_refuses_a_file_that_changed_after_its_preview(self):
         digest = self.run_script("migrate").splitlines()[0].removeprefix("preview digest: ")
         self.host.write_text(HOST + "\n")

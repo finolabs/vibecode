@@ -45,9 +45,9 @@ def forms(lines):
     return found
 
 
-def command_end(text, start):
+def command_end(text, start, statement=False):
     """The end of the command that starts at `start`: a closing backtick when a backtick opened it, else the first
-    unquoted `;`, or `,` or `.` that ends a sentence. None when it cannot be read."""
+    unquoted `;` (unless `statement`), or `,` or `.` that ends a sentence. None when it cannot be read."""
     opened, index = start > 0 and text[start - 1] == "`", start
     while index < len(text):
         char = text[index]
@@ -66,7 +66,7 @@ def command_end(text, start):
             index = gate.skip_nested(text, index + 1, "`")
         elif char == "$" and text[index + 1:index + 2] in ("(", "{"):
             index = gate.skip_nested(text, index + 2, ")" if text[index + 1] == "(" else "}")
-        elif char == ";" or (char in ",." and text[index + 1:index + 2] in ("", " ", "\t", "\n")
+        elif (char == ";" and not statement) or (char in ",."and text[index + 1:index + 2] in ("", " ", "\t", "\n")
                              and text[index - 1] != "."):
             return index
         else:
@@ -81,16 +81,41 @@ def dispatch(text):
     script = clean.find("delegate_env.py")
     if script < 0 or clean.count("delegate_env.py") != 1:
         return None
+    ticks = [index for index, char in enumerate(clean) if char == "`"]
+    if len(ticks) % 2:
+        return None
+    spans = list(zip(ticks[::2], ticks[1::2]))  # inline code spans; the prose around them is not shell text
+    for opening, closing in spans:
+        if opening < script < closing:  # a form inside backticks is the whole span
+            try:
+                words, redirects, piped, _ = gate.dispatch_command(clean[opening + 1:closing])
+            except (gate.Uncertain, IndexError, StopIteration):
+                return None
+            return opening + 1, words, redirects, piped
     for start in range(script):
-        if start and clean[start - 1] not in " \t\n`":
+        if start and clean[start - 1] not in " \t\n":
             continue
+        before = clean[:start].split()
+        if before and (before[-1] in gate.RESERVED or before[-1][-1] in ";&|(){}"):
+            continue  # a conditional, loop, group or subshell may open before the dispatch
         try:
-            end = command_end(clean, start)
+            end = command_end(clean, start, statement=True)
             if end is None or end <= script:
                 continue
             words, redirects, piped, _ = gate.dispatch_command(clean[start:end])
         except (gate.Uncertain, IndexError, StopIteration):
-            continue
+            # Prose may follow a `;`: read up to it, and only when nothing after it closes a compound command.
+            try:
+                cut = command_end(clean, start)
+                if cut is None or cut <= script or clean[cut:cut + 1] != ";":
+                    continue
+                rest = clean[cut + 1:end if end is not None else len(clean)].split()
+                if rest and (rest[0] in gate.RESERVED or any(word in ("fi", "done", "esac", "}") or ")" in word
+                                                             for word in rest)):
+                    continue
+                words, redirects, piped, _ = gate.dispatch_command(clean[start:cut])
+            except (gate.Uncertain, IndexError, StopIteration):
+                continue
         return start, words, redirects, piped
     return None
 
