@@ -38,27 +38,50 @@ KEY = re.compile(r"([0-9a-f]{12})-([0-9a-f]{12})\.json")
 BRANCH = re.compile(r"(?!-)(?!.*(?:\.\.|@\{|//|/\.|\.lock/))[^\x00-\x20\x7f~^:?*\[\\]+(?<![/.])(?<!\.lock)")
 
 
+def owned(fd):
+    """Refuse an open descriptor not owned by the user or writable by group or others, as git_metadata.py does."""
+    info = os.fstat(fd)
+    if info.st_uid != os.getuid() or info.st_mode & 0o022:
+        raise ValueError("unsafe git metadata")
+    return info
+
+
 def small_text(name, dir_fd=None):
-    """One no-follow regular file of at most 1 KiB, as text without control characters but a final newline."""
+    """One no-follow, owner-checked regular file of at most 1 KiB, as text without control characters but a final
+    newline."""
     fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=dir_fd)
     try:
-        if not stat.S_ISREG(os.fstat(fd).st_mode):
-            raise ValueError("not a regular file")
-        data = os.read(fd, SMALL + 1)
+        info = owned(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_size > SMALL:
+            raise ValueError("not a small regular file")
+        data = os.read(fd, SMALL)
     finally:
         os.close(fd)
     text = data.decode("utf-8")
     text = text[:-1] if text.endswith("\n") else text
-    if len(data) > SMALL or not text or any(ord(c) < 32 or ord(c) == 127 for c in text):
+    if not text or any(ord(c) < 32 or ord(c) == 127 for c in text):
         raise ValueError("unsafe git file")
     return text
+
+
+def folder_fd(path):
+    """A no-follow, owner-checked descriptor of a folder."""
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        owned(fd)
+    except ValueError:
+        os.close(fd)
+        raise
+    return fd
 
 
 def locate(cwd):
     """(real path of the common Git folder, the ref `HEAD` names or None), or None when no decision can be made.
 
     It walks up to the nearest `.git` entry and reads only the `.git` file of a linked worktree, that folder's
-    `commondir` and `HEAD`, each no-follow, regular and at most 1 KiB. Never raises."""
+    `commondir` and `HEAD`, each no-follow, regular and at most 1 KiB; every entry, folder and file it uses must be
+    owned by the user and not writable by group or others. Never raises.
+    The reciprocal `gitdir` file is not read: the approved rule names three reads."""
     try:
         root = Path(os.path.realpath(cwd))
         while not os.path.lexists(root / ".git"):
@@ -73,7 +96,7 @@ def locate(cwd):
             if not line.startswith("gitdir: "):
                 return None
             git_dir = os.path.realpath(root / line[len("gitdir: "):])
-            folder = os.open(git_dir, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+            folder = folder_fd(git_dir)
             try:
                 common = os.path.realpath(os.path.join(git_dir, small_text("commondir", folder)))
             finally:
@@ -83,9 +106,8 @@ def locate(cwd):
                 return None
         else:
             return None
-        if not os.path.isdir(common):
-            return None
-        folder = os.open(git_dir, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        os.close(folder_fd(common))
+        folder = folder_fd(git_dir)
         try:
             head = small_text("HEAD", folder)
         finally:
@@ -111,14 +133,17 @@ def branch_key(name):
     return hashlib.sha256(("refs/heads/" + name).encode("utf-8")).hexdigest()[:12]
 
 
-def bucket(cwd, branch=None):
+def bucket(cwd, branch=None, symbolic=False):
     """`<repository key>-<branch key>` for the branch `HEAD` names, or for `branch` when given; None when no decision
-    can be made (no repository, a detached or unreadable `HEAD`, an invalid name). Never raises."""
+    can be made (no repository, a detached or unreadable `HEAD`, an invalid name). With `symbolic` (the hook), a
+    detached `HEAD` is no decision also when `branch` is given. Never raises."""
     found = locate(cwd)
     if not found:
         return None
     common, ref = found
     try:
+        if symbolic and ref is None:
+            return None
         if branch is not None:
             ref = "refs/heads/" + branch if BRANCH.fullmatch(branch) else None
         if ref is None:

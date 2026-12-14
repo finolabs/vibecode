@@ -45,7 +45,8 @@ The owner agreed (15/12/2026) to specify three changes:
 - Both run before the branch is created, as `route.md` already asks ("before ... creating its branch or worktree"), so a dispatch that follows the flow is never denied.
 
 **No decision** (the gate prints nothing):
-- a detached `HEAD` (no symbolic ref), an unborn branch, or a `HEAD` the reader cannot parse;
+- a detached `HEAD` (no symbolic ref) or a `HEAD` the reader cannot parse, also when a Bash start of work names the new branch;
+- a `.git` entry, Git folder, `commondir` or `HEAD` not owned by the user or writable by group or others. An unborn branch is not on this list: telling it apart needs a ref read beyond the three files, so it is gated like any branch;
 - worker mode (`FNL_RUN_ROLE=worker`, [worker mode](worker-mode.md)): the environment may only turn the gate off, so this keeps the opt-in rule; the coordinator's dispatch already decided the branch;
 - every error, oversized or malformed input, unsafe state, and every case that is no decision today.
 

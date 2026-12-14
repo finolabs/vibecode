@@ -484,8 +484,10 @@ auto_gate.fcntl.flock = contend
     def test_no_decision_on_detached_head_unreadable_git_or_worker_mode(self):
         (self.repo / ".git/HEAD").write_text("0" * 40 + "\n")
         self.assertEqual(self.run_hook(), "")
+        self.assertEqual(self.run_hook(self.bash("git switch -c y")), "")
         (self.repo / ".git/HEAD").write_text("ref: refs/heads/" + "x" * 1100 + "\n")
         self.assertEqual(self.run_hook(), "")
+        self.assertEqual(self.run_hook(self.bash("git switch -c y")), "")
         self.assertFalse(self.folder.exists())
         (self.repo / ".git/HEAD").write_text("ref: refs/heads/x\n")
         self.env["FNL_RUN_ROLE"] = "worker"

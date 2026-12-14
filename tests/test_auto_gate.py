@@ -100,6 +100,12 @@ class AutoGateStateTest(unittest.TestCase):
             "gitdir control": lambda: (wt / ".git").write_text("gitdir: %s\x07\n" % admin),
             "symlinked HEAD": lambda: ((admin / "HEAD").unlink(), (admin / "HEAD").symlink_to(self.repo / ".git/HEAD")),
             "symlinked .git": lambda: ((wt / ".git").unlink(), (wt / ".git").symlink_to(self.repo / ".git")),
+            "group-writable HEAD": lambda: (admin / "HEAD").chmod(0o664),
+            "world-writable commondir": lambda: (admin / "commondir").chmod(0o646),
+            "group-writable .git file": lambda: (wt / ".git").chmod(0o660),
+            "group-writable admin folder": lambda: admin.chmod(0o770),
+            "world-writable common folder": lambda: ((self.repo / ".git").chmod(0o757),
+                                                     self.addCleanup((self.repo / ".git").chmod, 0o755)),
         }
         for name, spoil in cases.items():
             with self.subTest(case=name):
@@ -108,6 +114,7 @@ class AutoGateStateTest(unittest.TestCase):
                 self.assertIsNone(self.gate.bucket(wt, "x") if name != "detached" else None)
                 shutil.rmtree(wt)
                 shutil.rmtree(admin)
+                (self.repo / ".git").chmod(0o755)
                 admin = make_worktree(self.repo, wt, "ref: refs/heads/main\n")
         self.assertEqual(self.gate.bucket(wt), self.key)
 

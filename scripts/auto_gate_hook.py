@@ -412,7 +412,7 @@ def main():
         snapshot = settings.load(canonical_only=True)
         if not enabled(lambda **options: settings.delegation(snapshot, **options)):
             return 0
-        key = bucket(cwd, branch)
+        key = bucket(cwd, branch, symbolic=True)  # a detached HEAD is no decision, named branch or not
         if key and claim_denial(key):
             # Claude Code's documented PreToolUse JSON decision, with exit 0.
             os.write(1, b'{"hookSpecificOutput":{"hookEventName":"PreToolUse",'
