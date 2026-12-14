@@ -1081,6 +1081,50 @@ def review_brief(packet, t8_diff=None, t8_key=None):
     return f"{T8_BRIEF}Response:\n{packet}\nDiff:\n{t8_diff}\nAnswer key:\n{key}\n"
 
 
+RAW_NAMES = ("key.json", "runs", "attempts.jsonl", "approved.json", "plan.json", "packets", "reviews.jsonl",
+             "reviews", "identity.json", "t8")
+
+
+def review_input(folder, results, packet_id):
+    """The packet text from a folder that holds approved packet files only, apart from the results folder, with no
+    arm key or raw result in it or beside it."""
+    if not re.fullmatch(r"[0-9a-f]{12}", packet_id):
+        raise Refused("invalid packet id")
+    try:
+        info = os.lstat(folder)
+        real, private = os.path.realpath(folder), os.path.realpath(results)
+        names = os.listdir(folder)
+        beside = os.listdir(os.path.dirname(real))
+    except OSError:
+        raise Refused("the review folder is missing or unreadable") from None
+    if not folder.is_absolute() or not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid():
+        raise Refused("the review folder must be an absolute folder owned by this account, not a link")
+    if os.path.commonpath([real, private]) in (real, private) or os.path.dirname(real) == os.path.dirname(private):
+        raise Refused("the review folder overlaps or sits beside the results folder")
+    if any(not re.fullmatch(r"[0-9a-f]{12}\.txt", name) for name in names):
+        raise Refused("the review folder holds something other than approved packet files")
+    if any(name in RAW_NAMES for name in beside):
+        raise Refused("the arm key or raw results sit beside the review folder")
+    try:
+        handle = os.open(folder / f"{packet_id}.txt", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError:
+        raise Refused("the packet is not in the review folder") from None
+    with os.fdopen(handle, "rb") as stream:
+        if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+            raise Refused("the packet is not a regular file")
+        try:
+            return stream.read().decode("utf-8")
+        except UnicodeError:
+            raise Refused("the packet is not UTF-8 text") from None
+
+
+def review_argv(plugin_root, codex, model, dispatch_id, brief):
+    """The wrapper call: the recorded absolute Codex program and the routed model, as `delegate_env.py` checks them."""
+    delegate = Path(plugin_root) / "scripts" / "delegate_env.py"
+    return [sys.executable, "-I", str(delegate), "--family", "codex", "--dispatch-id", dispatch_id, "--",
+            codex, "exec", "-m", model, "-s", "read-only", "--skip-git-repo-check", brief]
+
+
 def cmd_review(args):
     results = results_folder(args.results)
     approved = read_approved(results)
@@ -1089,9 +1133,9 @@ def cmd_review(args):
                       "dollar-billed review needs a cost source of its own")
     if len(jsonl(results / "reviews.jsonl")) >= approved["packet_limit"]:
         raise Refused("the approved packet count is spent")
-    if not re.fullmatch(r"[0-9a-f]{12}", args.packet):
-        raise Refused("invalid packet id")
-    packet = (results / "packets" / "out" / f"{args.packet}.txt").read_text(encoding="utf-8")
+    if not Path(args.codex).is_absolute() or not args.model:
+        raise Refused("pass the recorded absolute Codex path (--codex) and the routed model (--model)")
+    packet = review_input(Path(args.inputs), results, args.packet)
     case = find_case(args.eval_dir, args.case, hidden=True)
     globs = lines_of(case / "sources")
     names = identity(results)
@@ -1107,9 +1151,7 @@ def cmd_review(args):
         brief = review_brief(packet)
     if problems or packet_problems(brief, names):  # right before the dispatch, on the whole brief
         raise Refused("the brief fails the packet check: " + "; ".join(problems or packet_problems(brief, names)))
-    delegate = Path(args.plugin_root) / "scripts" / "delegate_env.py"
-    argv = [sys.executable, "-I", str(delegate), "--family", "codex", "--dispatch-id", args.dispatch_id, "--",
-            "codex", "exec", "-s", "read-only", "--skip-git-repo-check", brief]
+    argv = review_argv(args.plugin_root, args.codex, args.model, args.dispatch_id, brief)
     print("run: " + shlex.join(argv[:-1]) + f" <brief: {len(brief)} characters>")
     if args.dry_run:
         print(brief)
@@ -1124,8 +1166,12 @@ def cmd_review(args):
     (results / "reviews").mkdir(exist_ok=True, mode=0o700)
     fd = os.open(results / "reviews" / f"{args.packet}-{slot:03d}.txt", os.O_WRONLY | os.O_CREAT | os.O_EXCL
                  | os.O_NOFOLLOW, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8") as out:
-        return run_command(argv, stdout=out)
+    empty = tempfile.mkdtemp(prefix="ab-review-")  # the reviewer's working folder holds nothing
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as out:
+            return run_command(argv, cwd=empty, stdout=out)
+    finally:
+        shutil.rmtree(empty, ignore_errors=True)
 
 
 # T8 scoring ----------------------------------------------------------------------------------------------------------
@@ -1552,8 +1598,8 @@ def parser():
     add("packets", cmd_packets, "--results", "--eval-dir", "--case", "--workspace", "--run-id")
     blind_cmd = add("blind", cmd_blind, "--results")
     blind_cmd.add_argument("--canary")
-    add("review", cmd_review, "--results", "--eval-dir", "--plugin-root", "--case", "--packet", "--dispatch-id",
-        "--dry-run")
+    add("review", cmd_review, "--results", "--eval-dir", "--plugin-root", "--case", "--inputs", "--packet",
+        "--dispatch-id", "--codex", "--model", "--dry-run")
     add("t8-check", cmd_t8_check, "--results", "--eval-dir", "--case")
     add("aggregate", cmd_aggregate, "--input", "--out")
     add("charts", cmd_charts, "--aggregate", "--out")

@@ -648,15 +648,71 @@ class PacketTest(Base):
         self.assertEqual(ab.packet_problems("--- /dev/null\n+++ b/src/x.py\n@@ -0,0 +1 @@\n+b\n", self.NAMES,
                                             ["src/*"]), [])
 
+    def inputs(self, text):
+        folder = self.tmp / "review" / "in"
+        folder.mkdir(parents=True)
+        (folder / "0123456789ab.txt").write_text(text)
+        return folder
+
+    def review_argv(self, *extra):
+        return ["review", "--results", str(self.results), "--eval-dir", str(self.evals), "--inputs",
+                str(self.tmp / "review" / "in"), "--packet", "0123456789ab", "--dispatch-id", "d1", "--codex",
+                "/opt/synthetic/bin/codex", "--model", "synthetic-model", *extra]
+
+    def test_review_folder_holds_approved_packets_only(self):
+        self.approve()
+        (self.results / "identity.json").write_text(json.dumps(self.NAMES))
+        folder = self.inputs("--- a/src/x.py\n+++ b/src/x.py\n")
+        argv = self.review_argv("--case", "t1-case", "--dry-run")
+        self.assertEqual(quiet(ab.main, argv)[0], 0)
+        for place in (folder / "key.json", folder.parent / "key.json", folder.parent / "runs"):
+            with self.subTest(place=place.name):
+                place.write_text("{}")
+                code, _, err = quiet(ab.main, argv)
+                place.unlink()
+                self.assertEqual(code, 2)
+                self.assertIn("review folder", err)
+        out = self.results / "packets" / "out"
+        out.mkdir(parents=True)
+        shutil.copy(folder / "0123456789ab.txt", out)
+        code, _, err = quiet(ab.main, [w if w != str(folder) else str(out) for w in argv])
+        self.assertEqual(code, 2)
+        self.assertIn("review folder", err)
+        code, _, err = quiet(ab.main, [w if w != "/opt/synthetic/bin/codex" else "codex" for w in argv])
+        self.assertEqual(code, 2)
+        self.assertIn("absolute", err)
+
+    def test_review_argv_meets_the_wrapper_checks(self):
+        import delegate_env
+        import quota_probe
+        import sandbox_policy
+        codex = self.tmp / "bin" / "codex"
+        codex.parent.mkdir()
+        codex.write_text("#!/bin/sh\n")
+        codex.chmod(0o700)
+        ident = "d20261215-000000-abcd"
+        argv = ab.review_argv(str(ROOT), str(codex), "synthetic-model", ident, "Review this.")
+        self.assertEqual(argv[:3], [sys.executable, "-I", str(ROOT / "scripts" / "delegate_env.py")])
+        self.assertEqual(argv[3:8], ["--family", "codex", "--dispatch-id", ident, "--"])
+        child = argv[8:]
+        self.assertNotIn("--", child)
+        self.assertFalse(any(w.partition("=")[0] in ("--family", "--dispatch-id", "--hard-cap-minutes",
+                                                      "--claude-config-dir", "--codex-home") for w in child))
+        command = sandbox_policy.agent_command(child)
+        self.assertRegex(Path(command[0]).name, r"codex[a-z0-9]*")
+        self.assertEqual(sandbox_policy.values(command, "-m", "--model"), ["synthetic-model"])
+        recorded = {"codex": {"executable": str(codex), "resolved": str(codex.resolve())}}
+        with mock.patch.object(quota_probe, "canonical_config", return_value=recorded):
+            delegate_env.check_dispatch_program("codex", child)  # raises on an unrecorded program
+            with self.assertRaises(ValueError):
+                delegate_env.check_dispatch_program("codex", ["codex", *child[1:]])
+
     def test_review_checks_the_whole_brief_with_the_task_files(self):
         self.approve()
         (self.results / "identity.json").write_text(json.dumps(self.NAMES))
-        inputs = self.results / "packets/out"
-        inputs.mkdir(parents=True)
-        (inputs / "0123456789ab.txt").write_text("--- a/src/x.py\n+++ b/src/x.py\n@@ -1 +1 @@\n-a\n+b\n")
+        inputs = self.inputs("--- a/src/x.py\n+++ b/src/x.py\n@@ -1 +1 @@\n-a\n+b\n")
         t8 = make_case(self.evals, "t8-review")
-        argv = ["review", "--results", str(self.results), "--eval-dir", str(self.evals),
-                "--packet", "0123456789ab", "--dispatch-id", "d1", "--dry-run"]
+        argv = self.review_argv("--dry-run")
         self.assertEqual(quiet(ab.main, argv + ["--case", "t1-case"])[0], 0)
         (self.evals / "t1-case/sources").write_text("lib/*\n")  # the canary or packet holds a file outside the task
         self.assertIn("a file outside", quiet(ab.main, argv + ["--case", "t1-case"])[2])
@@ -689,12 +745,10 @@ class PacketTest(Base):
     def test_brief_never_holds_the_arm(self):
         self.approve()
         (self.results / "identity.json").write_text(json.dumps(self.NAMES))
-        out = self.results / "packets/out"
-        out.mkdir(parents=True)
-        (out / "0123456789ab.txt").write_text("--- a/src/x.py\n+++ b/src/x.py\n")
+        self.inputs("--- a/src/x.py\n+++ b/src/x.py\n")
+        (self.results / "packets").mkdir()
         (self.results / "packets/key.json").write_text(json.dumps({"0123456789ab": {"run": "r007", "arm": "on"}}))
-        argv = ["review", "--results", str(self.results), "--eval-dir", str(self.evals), "--case", "t1-case",
-                "--packet", "0123456789ab", "--dispatch-id", "d1", "--dry-run"]
+        argv = self.review_argv("--case", "t1-case", "--dry-run")
         code, text, _ = quiet(ab.main, argv)
         self.assertEqual(code, 0)
         brief = ab.review_brief("PACKET")
@@ -707,14 +761,14 @@ class PacketTest(Base):
     def test_each_dispatch_reserves_a_slot_first(self):
         self.approve(packet_limit=2)
         (self.results / "identity.json").write_text(json.dumps(self.NAMES))
-        (self.results / "packets/out").mkdir(parents=True)
-        (self.results / "packets/out/0123456789ab.txt").write_text("--- a/src/x.py\n+++ b/src/x.py\n")
-        argv = ["review", "--results", str(self.results), "--eval-dir", str(self.evals), "--case", "t1-case",
-                "--packet", "0123456789ab", "--dispatch-id", "d1"]
+        self.inputs("--- a/src/x.py\n+++ b/src/x.py\n")
+        argv = self.review_argv("--case", "t1-case")
         seen = []
 
         def run(argv, extra=None, cwd=None, stdout=None):
             seen.append(len(ab.jsonl(self.results / "reviews.jsonl")))
+            self.assertEqual(os.listdir(cwd), [])  # the reviewer starts in an empty folder of its own
+            self.assertNotIn(str(self.tmp), os.path.realpath(cwd))
             return 0
 
         with mock.patch.object(ab, "run_command", run):
