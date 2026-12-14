@@ -497,8 +497,8 @@ def bindings(records):
     bound, doubtful = {}, set()
     for position, record in enumerate(records):
         oid = record.get("head")
-        if oid is None:
-            continue
+        if oid is None or record.get("event") == "keep":
+            continue  # a keep line names a route, not a family (docs/specs/route-evidence.md part C)
         if not isinstance(oid, str) or not OID.fullmatch(oid):
             raise ValueError("corrupt ledger")
         event, family = record.get("event"), ledger_family(record.get("agent"))
