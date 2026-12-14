@@ -408,6 +408,54 @@ class GateTest(unittest.TestCase):
         self.write(dict(self.record, task=7))
         self.assertIsNone(self.decide(command, "x"))  # malformed record of that id
 
+    def test_only_a_dispatch_the_wrapper_accepts_is_decided(self):
+        script = f'FNL_DISPATCH_ID={IDENT} python3 -I /p/delegate_env.py'
+        bare = 'python3 -I /p/delegate_env.py'
+        for command in [
+            f"{bare} --dispatch-id {IDENT} --family claude -- /bin/claude -p go",  # id before the family
+            f"{script} -- /bin/claude -p go",  # no family
+            f"{script} --family nobody -- /bin/claude -p go",  # unknown family
+            f"{bare} --family claude --dispatch-id {IDENT} --",  # no child word
+            f"{bare} --family claude --hard-cap-minutes 9 --dispatch-id {IDENT} -- /bin/claude -p go",  # order
+            f"{bare} --family claude --dispatch-id {IDENT} -- /bin/claude -- -p go",  # extra delimiter
+            f"{bare} --family claude --dispatch-id {IDENT} -- /bin/claude --family=x -p go",  # wrapper option
+            f"{script} --claude-config-dir /c --hard-cap-minutes 9 --family claude -- /bin/claude -p go",
+        ]:
+            with self.subTest(command=command):
+                self.assertIsNone(self.decide(command, "x"))
+        for command in [
+            f"{script} --claude-config-dir /c --family claude -- /bin/claude -p go",  # any order without a cap
+            f"{script} --hard-cap-minutes 9 --family claude --claude-config-dir /c -- /bin/claude -p go",  # legacy
+            f"{bare} --family claude --dispatch-id {IDENT} --hard-cap-minutes 9 --claude-config-dir /c -- /bin/claude",
+        ]:
+            with self.subTest(command=command):
+                self.assertIsNotNone(self.decide(command, "x"))
+
+    def test_a_repeated_key_in_a_record_of_that_id_makes_no_decision(self):
+        line = json.dumps(self.record)[:-1] + ', "task": "other"}'
+        self.ledger.write_text(line + "\n")
+        self.assertIsNone(self.decide(gate_command(), "x"))
+
+    def test_the_ledger_read_asks_for_its_size_and_refuses_a_change(self):
+        real, asked = os.read, []
+        size = self.ledger.stat().st_size
+
+        def bounded(fd, count):
+            asked.append(count)
+            return real(fd, count)
+        with mock.patch.object(run_name_gate.os, "read", side_effect=bounded):
+            self.assertIsNotNone(self.decide(gate_command(), "x"))
+        self.assertLessEqual(sum(asked), size)
+
+        def rewrite(fd, count):
+            data = real(fd, count)
+            text = self.ledger.read_text()
+            self.ledger.write_text(text.replace("demo", "dem0"))
+            os.utime(self.ledger, ns=(0, self.ledger.stat().st_mtime_ns + 5 * 10 ** 9))
+            return data
+        with mock.patch.object(run_name_gate.os, "read", side_effect=rewrite):
+            self.assertIsNone(self.decide(gate_command(), "x"))
+
     def test_label_is_bounded_in_the_denial(self):
         for task in ("t" * 130, "sửa lỗi"):
             self.write(dict(self.record, task=task))

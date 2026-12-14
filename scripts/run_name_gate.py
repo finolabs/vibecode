@@ -28,7 +28,8 @@ RESERVED = {'if', 'then', 'else', 'elif', 'fi', 'while', 'until', 'for', 'do', '
             'select', '{', '}', '[[', ']]', '!', 'time', 'coproc'}
 PYTHON = {'python', 'python3'}
 INTERPRETER_FLAGS = {'-I', '-B', '-E', '-s', '-S', '-u', '-IB', '-BI'}
-WRAPPER_OPTIONS = {'--family', '--dispatch-id', '--hard-cap-minutes', '--claude-config-dir', '--codex-home'}
+WRAPPER_OPTIONS = ('--family', '--dispatch-id', '--hard-cap-minutes', '--claude-config-dir', '--codex-home')  # in order
+FAMILIES = {'claude', 'codex', 'antigravity', 'zcode'}
 UNCERTAIN_TARGET = set('$`~*?[')
 
 
@@ -227,16 +228,29 @@ def dispatch(command):
         raise Uncertain()
     if any(word.raw not in INTERPRETER_FLAGS for word in words[position + 1:script]):
         raise Uncertain()
-    seen, position = set(), script + 1
+    names, position = [], script + 1
     while position < len(words) and words[position].raw != '--':
         option = words[position].raw
-        if option not in WRAPPER_OPTIONS or option in seen or position + 1 >= len(words):
+        if option not in WRAPPER_OPTIONS or option in names or position + 1 >= len(words):
             raise Uncertain()
-        seen.add(option)
+        names.append(option)
         if option == '--dispatch-id':
             ids.append(literal_id(words[position + 1]))
+        if option == '--family' and words[position + 1].raw not in FAMILIES:
+            raise Uncertain()
         position += 2
-    if position >= len(words) or not ids or len(set(ids)) != 1:
+    children = words[position + 1:]
+    if position >= len(words) or not children or not ids or len(set(ids)) != 1 or '--family' not in names:
+        raise Uncertain()
+    # The wrapper's own order rule (delegate_env.py main): with an id or a cap argument the options keep this order;
+    # older capped launches without an id argument may put the cap first.
+    if '--dispatch-id' in names or '--hard-cap-minutes' in names:
+        order = [option for option in WRAPPER_OPTIONS if option in names]
+        legacy = ['--hard-cap-minutes', '--family', *order[2:]] if '--dispatch-id' not in names else order
+        if names not in (order, legacy):
+            raise Uncertain()
+    if '--dispatch-id' in names and any(word.text == '--' or word.text.partition('=')[0] in WRAPPER_OPTIONS
+                                        for word in children):
         raise Uncertain()
     return ids[0], (Ellipsis if piped else stdout_target(redirects))
 
@@ -286,6 +300,16 @@ def log_ok(target, ident, slug):
     return parts[-3:-1] == ['.finolabs', 'logs'] and parts[-1] in (f'{ident}-{slug}.json', f'{ident}-{slug}.log')
 
 
+def unique_keys(pairs):
+    """`object_pairs_hook` refusing a repeated key: an ambiguous record is never read either way."""
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError('duplicate key')
+        result[key] = value
+    return result
+
+
 def ledger_record(ident):
     """The open start record of `ident`, kept to the six fields the gate reads; None for no decision."""
     import json
@@ -297,23 +321,25 @@ def ledger_record(ident):
             if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o022
                     or info.st_nlink != 1 or info.st_size > LEDGER_LIMIT):
                 return None
-            chunks, size = [], 0
-            while size <= LEDGER_LIMIT:
-                chunk = os.read(fd, 65536)
+            # Ask for no more than the size the descriptor names; a change during the read is no decision.
+            chunks, remaining = [], info.st_size
+            while remaining:
+                chunk = os.read(fd, min(65536, remaining))
                 if not chunk:
                     break
                 chunks.append(chunk)
-                size += len(chunk)
+                remaining -= len(chunk)
+            after = os.fstat(fd)
         finally:
             os.close(fd)
-    data = b''.join(chunks)
-    if len(data) != info.st_size:
+    if remaining or (after.st_size, after.st_mtime_ns) != (info.st_size, info.st_mtime_ns):
         return None
+    data = b''.join(chunks)
     needle, records = ident.encode(), []
     for line in data.split(b'\n'):
         if needle not in line:
             continue
-        record = json.loads(line)  # a malformed line of this id raises: no decision
+        record = json.loads(line, object_pairs_hook=unique_keys)  # a malformed or ambiguous line raises
         if not isinstance(record, dict):
             return None
         if record.get('id') == ident:
