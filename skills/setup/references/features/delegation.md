@@ -18,6 +18,13 @@ Undo: Restore the previous sections or edit them through setup.
 Choices: "Yes, save the helper settings" / "No, leave the file unchanged".
 Leave unknown commands as questions in the file rather than guesses.
 
+Run log names (`docs/specs/run-names.md` part D): run `python3 -I <this skill folder>/scripts/run_log_names.py check`. When it lists a form, run `run_log_names.py migrate` and show its preview, then ask: "Change only the stdout redirect of these saved helper commands, so each run logs under its ledger log stem?"
+Yes: Run `run_log_names.py migrate --apply`. It changes only the redirect, keeps the previous file as `host.md.bak-run-log-names` in the data root, and writes `- Run log names: migrated (YYYY-MM-DD)` under `## Dispatch marker` once no listed form remains. From then on the run-name gate also checks the log name of new runs.
+No: Leave the file unchanged; the gate checks the description alone. Ask later.
+Undo: Restore the backup, or delete the readiness line.
+Choices: "Yes, change the redirects" / "No, leave the file unchanged".
+A form it lists under `edit by hand` is never rewritten: show its section and line so the user can edit it.
+
 Offer [load guard](../load-guard.md), then [shared sandbox](../sandbox.md). On Claude Code, [heavy-job gate](../heavy-gate.md).
 Ask as free text, inside the repository being set up: "How many agent runs may work at the same time in this repository?"
 Recommend a small number such as 3 to start; accept an integer from 1 to 32; without an answer the repository keeps the default of 3. Explain that runs of the same family share quota pools, that the limit counts only this repository and that other repositories keep their own.

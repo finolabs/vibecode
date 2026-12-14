@@ -500,5 +500,76 @@ class GateManifestTest(unittest.TestCase):
         self.assertFalse(marker.exists())
 
 
+
+HOST = """## Dispatch marker
+
+Each headless command passes the id.
+
+## Claude Code
+
+- Headless command: python3 -I /d/scripts/delegate_env.py --family claude --dispatch-id <id> -- /bin/claudealt -p "$(cat "$B")" --allowedTools "<tools the brief needs>" --output-format json < /dev/null; add more.
+- Allowed models: <full model ids>.
+
+## Codex
+
+python3 -I /d/scripts/delegate_env.py --family codex --dispatch-id <id> -- <codex path> exec \\
+  -m <model> "$(cat "$B")" \\
+  < /dev/null > "$O/$T-codex.log" 2>&1; echo "$T=$?"
+- Reviews: `python3 -I /d/scripts/delegate_env.py --family codex --dispatch-id <id> -- <codex path> exec review --base <branch>`.
+
+## Antigravity
+
+- Fallback: python3 -I /d/scripts/delegate_env.py --family antigravity -- <agy path> -p x < /dev/null > "<log stem>.json" 2> "<log stem>.err".
+"""
+
+
+class SetupLogNamesTest(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.home = account(self, pathlib.Path(folder.name).resolve() / "home")
+        self.data = self.home / ".finolabs/vibecode"
+        self.data.mkdir(parents=True)
+        self.host = self.data / "host.md"
+        self.host.write_text(HOST)
+        sys.path.insert(0, str(ROOT / "skills/setup/scripts"))
+        self.addCleanup(sys.path.remove, str(ROOT / "skills/setup/scripts"))
+        import run_log_names
+        self.module = run_log_names
+
+    def run_script(self, *args):
+        out = io.StringIO()
+        with mock.patch.object(sys, "stdout", out):
+            self.assertEqual(self.module.main(list(args)), 0)
+        return out.getvalue()
+
+    def test_check_lists_unmigrated_forms_by_section_and_line_only(self):
+        self.assertEqual(self.run_script("check"), "Claude Code: line 7\nCodex: line 12\nCodex: line 15\n")
+
+    def test_migration_changes_only_the_redirect_and_keeps_a_backup(self):
+        preview = self.run_script("migrate")
+        self.assertEqual(self.host.read_text(), HOST)  # a preview writes nothing
+        self.assertIn("edit by hand: Codex: line 15", preview)
+        self.run_script("migrate", "--apply")
+        text = self.host.read_text()
+        self.assertEqual((self.data / "host.md.bak-run-log-names").read_text(), HOST)
+        self.assertIn('-- /bin/claudealt -p "$(cat "$B")" --allowedTools "<tools the brief needs>" --output-format json '
+                      '< /dev/null > "<log stem>.json"; add more.', text)
+        self.assertIn('< /dev/null > "<log stem>.log" 2>&1; echo "$T=$?"', text)
+        self.assertIn("exec review --base <branch>`.", text)  # unparsable: left for the user
+        self.assertNotIn("Run log names", text)  # one form remains
+        self.assertEqual(self.run_script("check"), "Codex: line 15\n")
+        self.host.write_text(text.replace("--base <branch>`.", '--base <branch> > "<log stem>.log"`.'))
+        self.run_script("migrate", "--apply")
+        text = self.host.read_text()
+        self.assertRegex(text, r"Each headless command passes the id.\n- Run log names: migrated \(\d{4}-\d{2}-\d{2}\)\n")
+        self.assertEqual(self.run_script("check"), "")
+        sys.path.append(str(LEDGER.parent))
+        self.addCleanup(sys.path.remove, str(LEDGER.parent))
+        import ledger  # the readiness line is what ledger.py start reads
+        with mock.patch.object(ledger.dr, "read_data", return_value=text.encode()):
+            self.assertTrue(ledger.run_log_names_migrated())
+
+
 if __name__ == "__main__":
     unittest.main()
