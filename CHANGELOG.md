@@ -4,6 +4,8 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 ## [Unreleased]
 
+- A/B evaluation helper `scripts/ab_eval.py` checks the case folders, gates launches on the approved budget, checks isolation, builds blind packets and renders the charts; no case or paid run exists yet ([spec](docs/specs/ab-eval.md)).
+
 ## [0.4.0] - 2026-12-12
 
 - Token-budget checks verify startup handler counts and matchers and measure hooks with a synthetic account.
