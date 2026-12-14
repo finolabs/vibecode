@@ -445,6 +445,171 @@ class MergeCheckTest(unittest.TestCase):
         self.assertEqual(result.returncode, 2)
 
 
+class RouteEvidenceNoteTest(unittest.TestCase):
+    """docs/specs/route-evidence.md part C, over a synthetic repository and a synthetic data root."""
+
+    def setUp(self):
+        import os
+        from tests.data_root_fixture import account
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name).resolve()
+        self.home = account(self, root / "home")
+        self.ledger = self.home / ".finolabs/vibecode/ledger.jsonl"
+        self.ledger.parent.mkdir(parents=True, mode=0o700)
+        self.repo = root / "repo"
+        self.repo.mkdir()
+        self.git_env = {**os.environ, "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull}
+        self.git("init", "-q")
+        self.git("config", "user.name", "Synthetic Author")
+        self.git("config", "user.email", "author@example.com")
+        trailer = "\n\nCo-Authored-By: Claude Opus 5.5 <noreply@example.com>"
+        self.root = self.commit("Root", "2026-11-30T00:00:00+00:00")
+        self.base = self.commit("Base", "2026-12-01T00:00:00+00:00")
+        self.first = self.commit("Agent one" + trailer, "2026-12-02T00:00:00+00:00")
+        self.owner = self.commit("Owner change", "2026-12-03T00:00:00+00:00")
+        self.last = self.commit("Agent two" + trailer, "2026-12-04T00:00:00+00:00")
+        cwd = os.getcwd()
+        os.chdir(self.repo)
+        self.addCleanup(os.chdir, cwd)
+        self.pr = {"baseRefOid": self.base, "headRefOid": self.last, "headRefName": "feature/synthetic"}
+
+    def git(self, *args, **env):
+        return subprocess.run(["git", *args], cwd=self.repo, check=True, capture_output=True, text=True,
+                              env={**self.git_env, **env}).stdout.strip()
+
+    def commit(self, message, when):
+        self.git("commit", "--allow-empty", "-qm", message, GIT_COMMITTER_DATE=when, GIT_AUTHOR_DATE=when)
+        return self.git("rev-parse", "HEAD")
+
+    def write(self, *records):
+        self.ledger.write_text("".join(json.dumps(record) + "\n" for record in records))
+        self.ledger.chmod(0o600)
+
+    def dispatch(self, ident, head0, end, started="2026-12-01T12:00:00+00:00"):
+        start = {"event": "start", "id": ident, "ts": started, "project": "repo", "task": "t", "kind": "implement",
+                 "grade": "easy", "agent": "codex", "model": "m", "reason": "routing"}
+        if head0 is not False:
+            start["head0"] = head0
+        return [start, {"event": "finish", "id": ident, "ts": "2026-12-05T00:00:00+00:00", "outcome": "accepted",
+                        "rework_rounds": 0, "head": end}]
+
+    def keep(self, head, branch=None):
+        return {"event": "keep", "ts": "2026-12-01T12:00:00+00:00", "project": "repo", "kind": "implement",
+                "level": 1, "tasks": 1, "reason": "brief-costs-more", "route_by": "table", "head": head,
+                "branch": branch, "checkout_id": None, "coord_session": None}
+
+    def named(self, *oids):
+        return ("note  route evidence: %d agent commits have neither a dispatch nor a keep: " % len(oids)
+                + " ".join(oid[:12] for oid in oids))
+
+    def test_untied_agent_commits_are_named_and_owner_commits_are_not(self):
+        self.write()
+        self.assertEqual(mc.route_evidence_note(self.pr), self.named(self.last, self.first))
+
+    def test_dispatch_range_ties_by_ancestry_from_head0(self):
+        self.write(*self.dispatch("d1", self.base, self.last))
+        self.assertIsNone(mc.route_evidence_note(self.pr))
+        self.write(*self.dispatch("d1", self.first, self.last))
+        self.assertEqual(mc.route_evidence_note(self.pr), self.named(self.first))
+        # An older start without head0 ties by committer time.
+        self.write(*self.dispatch("d1", False, self.last, started="2026-12-03T12:00:00+00:00"))
+        self.assertEqual(mc.route_evidence_note(self.pr), self.named(self.first))
+
+    def test_keep_ties_later_commits_on_its_branch(self):
+        self.write(self.keep(self.base))
+        self.assertIsNone(mc.route_evidence_note(self.pr))
+        self.write(self.keep(self.first))
+        self.assertEqual(mc.route_evidence_note(self.pr), self.named(self.first))
+        # A keep below the merge base ties only through the pull request's branch key; a binding ties nothing.
+        import hashlib
+        branch = hashlib.sha256(b"refs/heads/feature/synthetic").hexdigest()[:12]
+        bind = {"event": "bind", "ts": "2026-12-05T00:00:00+00:00", "head": self.last, "agent": "codex"}
+        self.write(bind, self.keep(self.root, "0" * 12))
+        self.assertEqual(mc.route_evidence_note(self.pr), self.named(self.last, self.first))
+        self.write(bind, self.keep(self.root, branch))
+        self.assertIsNone(mc.route_evidence_note(self.pr))
+
+    def test_not_checked_notes(self):
+        self.ledger.write_text("{\n")
+        self.ledger.chmod(0o600)
+        self.assertEqual(mc.route_evidence_note(self.pr), "note  route evidence: not checked (unreadable ledger)")
+        self.write()
+        missing = dict(self.pr, headRefOid="e" * 40)
+        self.assertEqual(mc.route_evidence_note(missing), "note  route evidence: not checked (missing object)")
+        with patch.object(mc, "ROUTE_COMMITS", 2):
+            self.assertEqual(mc.route_evidence_note(self.pr), "note  route evidence: not checked (more than 500 commits)")
+        with patch.object(mc, "ROUTE_RECORDS", 0):
+            self.write(self.keep(None))
+            self.assertEqual(mc.route_evidence_note(self.pr),
+                             "note  route evidence: not checked (more than 2,000 ledger records)")
+
+    def test_time_test_applies_only_without_head0(self):
+        early = self.dispatch("d1", self.base, self.last)
+        early[1]["ts"] = "2026-12-01T18:00:00+00:00"  # a finish before the range's oldest commit is no evidence with head0
+        self.write(*early)
+        self.assertIsNone(mc.route_evidence_note(self.pr))
+
+    def test_missing_dispatch_objects_and_cut_listings_are_not_checked(self):
+        missing = "note  route evidence: not checked (missing object)"
+        self.write(*self.dispatch("d1", "e" * 40, self.last))
+        self.assertEqual(mc.route_evidence_note(self.pr), missing)
+        self.write(*self.dispatch("d1", self.base, "e" * 40))
+        self.assertEqual(mc.route_evidence_note(self.pr), missing)
+        later = self.commit("Later outside", "2026-12-05T00:00:00+00:00")
+        self.write(*self.dispatch("d1", self.base, later))
+        with patch.object(mc, "ROUTE_COMMITS", 3):
+            self.assertEqual(mc.route_evidence_note(self.pr),
+                             "note  route evidence: not checked (more than 500 commits)")
+
+    def test_git_output_is_bounded(self):
+        self.write()
+        with patch.object(mc, "ROUTE_OUTPUT", 64):
+            self.assertEqual(mc.route_evidence_note(self.pr), "note  route evidence: not checked (git output too large)")
+
+    def test_a_parentless_agent_commit_is_named(self):
+        self.write()
+        tree = self.git("rev-parse", "HEAD^{tree}")
+        orphan = self.git("commit-tree", tree, "-m", "Orphan\n\nCo-Authored-By: Claude Opus 5.5 <noreply@example.com>")
+        merge = self.git("commit-tree", tree, "-p", self.last, "-p", orphan, "-m", "Merge")
+        note = mc.route_evidence_note(dict(self.pr, headRefOid=merge))
+        self.assertIn(orphan[:12], note)
+        self.assertNotIn(merge[:12], note)
+
+    def test_records_count_finishes_and_need_a_known_project(self):
+        self.write(*self.dispatch("d1", self.base, self.last))
+        with patch.object(mc, "ROUTE_RECORDS", 1):
+            self.assertEqual(mc.route_evidence_note(self.pr),
+                             "note  route evidence: not checked (more than 2,000 ledger records)")
+        with patch.object(mc, "ledger_project", return_value=None):
+            self.assertEqual(mc.route_evidence_note(self.pr), "note  route evidence: not checked (unknown project)")
+
+    def test_the_note_changes_no_verdict_exit_or_auto_merge_answer(self):
+        for verdict in ((True, ["ok    checks"]), (False, ["BLOCK checks: synthetic"])):
+            for flags in ([], ["--independent"], ["--auto-merge"]):
+                outputs = []
+                for note in (None, self.named(self.first), "note  route evidence: not checked (unreadable ledger)"):
+                    out = io.StringIO()
+                    with patch.object(mc, "read_pull_request", return_value=dict(pr(), baseRefOid=BASE)), \
+                         patch.object(mc, "writer_check", return_value=lambda who: True), \
+                         patch.object(mc, "adoption_at", return_value=(False, False)), \
+                         patch.object(mc, "compare", side_effect=mc.Unknown("unavailable")), \
+                         patch.object(mc, "independent_families"), \
+                         patch.object(mc, "host_text", return_value=""), \
+                         patch.object(mc, "evaluate", return_value=(verdict[0], list(verdict[1]))), \
+                         patch.object(mc, "route_evidence_note", return_value=note), \
+                         patch.object(mc, "auto_merge_setting", return_value=("on", "user")), \
+                         patch.object(mc, "merge_order_notes", return_value=[]), \
+                         patch.object(mc, "record_gate") as record, \
+                         patch.object(mc, "away_receipt", return_value=False), patch("sys.stdout", out):
+                        code = mc.main(["7", "--repo", "owner/demo", *flags])
+                    lines = [line for line in out.getvalue().splitlines() if not line.startswith("note  route")]
+                    outputs.append((code, lines, record.call_args.args[:6]))  # the gate's reasons and kinds
+                with self.subTest(verdict=verdict[0], flags=flags):
+                    self.assertEqual(outputs[1], outputs[0])
+                    self.assertEqual(outputs[2], outputs[0])
+
+
 class ReviewRoundsTest(unittest.TestCase):
     """docs/specs/review-rounds.md 5.3 and 6.2: the reader counts an APPROVE only when it rules exactly the open ids,
     and prints `stop due` in every deciding mode without changing the answer."""

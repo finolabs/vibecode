@@ -6,8 +6,8 @@ Yes: Save auto in the named target; helpers get tasks via providers.
 No: Keep the mode; ask later.
 Undo: /setup mode manual or suggest.
 Choices: "Yes, allow handoffs" / "No, keep the mode".
-3. In effective auto, preview `set --auto-gate on|off`. Ask G3: "Require a handoff decision before the first file edit or Bash branch/worktree start in a repository? Bash commands are read in memory to detect those starts."
-Yes: Save the canonical setting. Claude Code may deny that call once in eight hours. It stores or sends no command text. Elsewhere advisory.
+3. In effective auto, preview `set --auto-gate on|off`. Ask G3: "Require a handoff decision before the first file edit or Bash branch/worktree start on each branch? Bash commands are read in memory to detect those starts."
+Yes: Save it. Claude Code may deny that call once per branch in 14 days. It stores or sends no command text. Elsewhere advisory.
 No: Keep that setting; ask later.
 Undo: /setup mode auto-gate off.
 Choices: "Yes, require a decision" / "No, keep the setting".

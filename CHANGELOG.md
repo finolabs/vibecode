@@ -24,6 +24,14 @@ All notable changes to this plugin are documented here. The format follows [Keep
 ### Changed
 
 - Setup has three commands ([spec](docs/specs/setup-simple.md), owner decision 15/12/2026). `/setup` reads the machine, shows one table of recommended user settings, saves them after one yes and then asks each permission on its own question; `/setup project` does the same for the repository, where review posting and the Antigravity test commands are now asked; `/setup doctor` offers one fix per finding, including `convert` and `rollback`. One yes covers only the previews shown; each writer still checks its own token or digest. The scope question, the beginner path, Quick and Advanced, and the feature menu are gone. Every older word, such as `/setup quota` or `/setup mode auto`, still works and opens the matching rows or permissions. Auto-merge stays off until asked for and is never offered.
+- The opt-in auto gate on Claude Code decides per branch: the first file write on a branch, or the first Bash start of a branch it names with a literal word, may be denied once when that branch has no decision and no denial in the last 14 days. Linked worktrees on one branch share it. `ledger.py start --kind implement` and `record.py keep` record the decision for the branch of their checkout, or for `--branch <name>` before it exists. A detached `HEAD`, an unreadable Git file and worker mode make no decision. Older gate state files are no longer read ([spec](docs/specs/route-evidence.md), owner decision 15/12/2026).
+- `record.py keep --reason needs-context` needs `--missing live-state|user-turns|observed-only|too-large`; `--missing` with another reason is a usage error (exit 2).
+- `record.py keep` accepts `brief-costs-more` against any route for exactly one task at level 1.
+
+### Added
+
+- An allowed `record.py keep` appends one `keep` line to the local ledger, and `ledger.py start` records the checkout's head (`head0`). Neither stores a branch name or a path.
+- `merge_check.py` prints an advisory `note  route evidence:` line naming agent commits of the pull request that no dispatch range or keep ties. It changes no verdict, exit code or auto-merge answer.
 
 ## [0.4.0] - 2026-12-12
 

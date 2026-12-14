@@ -1195,6 +1195,52 @@ else:
         self.assertEqual(self.records()[-1]["pick_query"]["kind"], "advisor")
         self.assertTrue(self.records()[-1]["pick_query"]["retry"])
 
+    def test_start_records_head0_and_keep_lines_load_quietly(self):
+        # docs/specs/route-evidence.md part B: a start records the checkout's head; keep lines and older starts
+        # without head0 load without a malformed warning and change no summary.
+        repo = Path(self.dir.name).resolve() / "repo"
+        repo.mkdir()
+        env = {**os.environ, "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull}
+        git = lambda *args: subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True, text=True,
+                                           env=env).stdout.strip()
+        git("init", "-q")
+        git("config", "user.name", "Synthetic Author")
+        git("config", "user.email", "author@example.com")
+        git("commit", "--allow-empty", "-qm", "Base")
+        head = git("rev-parse", "HEAD")
+        self.run_ledger(*START, "--checkout", str(repo))
+        self.assertEqual(self.records()[-1]["head0"], head)
+        self.run_ledger(*START, "--checkout", str(Path(self.dir.name)))
+        self.assertIsNone(self.records()[-1]["head0"])
+        for branch in ("fix/\u00e4nderung", "fix/a+b"):  # names the gate accepts but refs/ ASCII paths do not
+            git("checkout", "-qb", branch)
+            git("commit", "--allow-empty", "-qm", branch)
+            self.run_ledger(*START, "--checkout", str(repo))
+            self.assertEqual(self.records()[-1]["head0"], git("rev-parse", "HEAD"))
+        git("pack-refs", "--all")
+        self.run_ledger(*START, "--checkout", str(repo))
+        self.assertEqual(self.records()[-1]["head0"], git("rev-parse", "HEAD"))
+        git("checkout", "-q", head)
+        before = self.run_ledger("open").stdout
+        with self.path.open("a") as stream:
+            stream.write(json.dumps({"event": "keep", "ts": "2026-12-15T00:00:00+00:00", "project": "demo",
+                                     "kind": "implement", "level": 1, "tasks": 1, "reason": "brief-costs-more",
+                                     "route_by": "table", "head": head, "branch": "0" * 12,
+                                     "checkout_id": None, "coord_session": None}) + "\n")
+            stream.write(json.dumps({"event": "start", "id": "d20261201-000000-0000", "ts": "2026-12-01T00:00:00+00:00",
+                                     "project": "demo", "task": "old", "kind": "implement", "grade": "easy",
+                                     "agent": "codex", "model": "m1", "reason": "routing"}) + "\n")
+        result = self.run_ledger("open")
+        self.assertNotIn("malformed", result.stderr)
+        self.assertIn("d20261201-000000-0000", result.stdout)
+        self.assertEqual(result.stdout.count("\n"), before.count("\n") + 1)
+
+    def test_start_branch_is_validated_and_never_stored(self):
+        result = self.run_ledger(*START, "--branch", "a..b", check=False)
+        self.assertEqual(result.returncode, 2)
+        self.run_ledger(*START, "--branch", "feature/synthetic")
+        self.assertNotIn("feature/synthetic", self.path.read_text())
+
     def test_bind_head_binds_the_current_head_for_review_routing(self):
         # AC4: a desktop or local session binds its head without hand-written implement records.
         repo = Path(self.dir.name).resolve() / "repo"

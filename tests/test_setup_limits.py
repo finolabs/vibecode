@@ -28,7 +28,7 @@ INVENTORY = [
     (1, "Move this plugin’s saved settings and records to another folder?", "core.md"),
     (1, "Copy the saved settings and records to the folder shown?", "core.md"),
     (3, "Let the lead AI keep or hand off each task to other AI helpers without asking each time?", "mode.md"),
-    (3, "Require a handoff decision before the first file edit or Bash branch/worktree start in a repository?", "mode.md"),
+    (3, "Require a handoff decision before the first file edit or Bash branch/worktree start on each branch?", "mode.md"),
     (5, "Let Antigravity run this exact test command again in this repository without asking?", "features/delegation.md"),
     (6, "Let this plugin check your AI usage limits before sharing work with helpers?", "features/quota.md"),
     (6, "Use the programs at the locations shown to check your AI usage limits?", "features/quota.md"),

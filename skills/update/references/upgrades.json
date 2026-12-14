@@ -273,7 +273,7 @@
         {
           "id": "0.2.6/afk-end",
           "kind": "info",
-          "text": "afk.py check answers exhausted when a lease's runs or runtime are spent (limit is now only the hourly cap) and adds an end line telling the agent to stop its loop once the lease ends."
+          "text": "afk.py check answers exhausted when a lease's runs are spent (limit is the hourly cap), with an end line telling the agent to stop its loop."
         },
         {
           "id": "0.2.6/setup-beginner",
@@ -288,7 +288,7 @@
         {
           "id": "0.2.6/afk-worktree-cleanup",
           "kind": "info",
-          "text": "With Merge allowed, an install read from the main checkout may remove the worktree of a pull request the lease merged; never the main or current checkout, a forced removal or the install's own."
+          "text": "With Merge allowed, an install read from the main checkout may remove the worktree of a pull request the lease merged."
         }
       ]
     },
@@ -713,7 +713,7 @@
         {
           "id": "0.3.5/dashboard-metrics",
           "kind": "info",
-          "text": "With metrics consent, open the plugin status. Overview shows model x effort, merge outcomes and quota per dispatch. Now shows 14 days of heavy jobs. Older runs can lack effort or quota readings."
+          "text": "Removed in 0.4.0: a status dashboard showed metrics per model and effort."
         },
         {
           "id": "0.3.5/load-guard",
@@ -925,6 +925,16 @@
     {
       "version": "0.4.1",
       "items": [
+        {
+          "id": "0.4.1/auto-gate-branch",
+          "kind": "info",
+          "text": "The opt-in auto gate decides once per branch for 14 days. Before creating a branch, pass --branch (name) to ledger.py start or record.py keep."
+        },
+        {
+          "id": "0.4.1/keep-missing",
+          "kind": "info",
+          "text": "record.py keep --reason needs-context needs --missing: live-state, user-turns, observed-only or too-large."
+        },
         {
           "id": "0.4.1/setup-three-commands",
           "kind": "info",
