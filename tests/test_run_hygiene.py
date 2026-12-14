@@ -42,6 +42,8 @@ MECHANICAL = {
     ('worktree_sweep.py', 'run_gh'): ("['gh', *args]", 'env'),
     # A fixed argv in an empty repository of its own, with an environment built from PATH alone (docs/specs/review-carry.md E).
     ('review_carry.py', 'run'): ("['git', f'--git-dir={self.folder}', '-c', 'core.commitGraph=false', *argv]", 'self.env'),
+    # The route note's bounded reads: the same empty repository and environment as review carry (docs/specs/route-evidence.md C).
+    ('merge_check.py', 'route_git'): ("['git', f'--git-dir={objects.folder}', '-c', 'core.commitGraph=false', *argv]", 'objects.env'),
     # Lightweight CI's fixed local Git query, with PATH and HOME only (2fd4d5d2).
     ('checks_list.py', 'git_query'): ("['git', '-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=" + '/' + "dev/null', '-C', str(root), *args]", 'env'),
     # The up-to-date doctor's read-only `gh api` GET (b78dcea7).
