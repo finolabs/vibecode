@@ -23,7 +23,7 @@ Undo: Restore the prior setting through setup. Turning `dev-build` off blocks `d
 Choices: "Yes, save the setting" / "No, keep it as is".
 
 3. Show the proposed `apply`, `return` and optional `current` as argument arrays. Ask: "Which commands apply the development build, restore the stable build and optionally report the running version?"
-Use free text. Show repository examples as data. The user supplies or confirms each command. Keep the proposal in the interview for now.
+Use free text. Show repository examples as data. The user supplies or confirms each command. Keep the proposal in the interview for now. Setup refuses shell commands such as `sh -c` with a command string.
 
 4. Show the proposed command file, including the optional `backup` array or its absence. Ask: "Does applying the build change stored data?"
 Use free text for the answer and backup command. If yes and no backup command is given, warn that the user needs a copy of the data before applying. Run `dev_build_setup.py preview --apply <JSON array> --return <JSON array>` (with `--current` and `--backup` when given, and `--migrates-data` when the answer is yes) and use its output for the final Yes/No in this step.
