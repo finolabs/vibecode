@@ -644,7 +644,9 @@ class SimpleSetupContractTests(unittest.TestCase):
         # Round 3, code B1: `onboard first` returns once host.md exists, so it runs before storage or any grant.
         core = (REFS / "core.md").read_text()
         approval = section(core, "## 3. One approval", "## 4. Grants")
-        self.assertIn("the first write after this answer, before storage or any grant, is `update_check.py onboard first`", approval)
+        # Round 4, code B1: No saves and records nothing; a later approved grant still records the first version.
+        self.assertIn("No: Save and record nothing;", approval)
+        self.assertIn("right before the first approved write, the table's or a later grant's, run `update_check.py onboard first`", approval)
         self.assertNotIn("onboard", section(core, "## 5. Report", "## Conversion"))
         # Round 3, code B2: with a separate mode file, the mode and Routing are two previews under the one approval.
         self.assertIn("preview the mode (that file) and Routing (canonical) as two commands; one approval binds both",

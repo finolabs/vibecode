@@ -10,7 +10,7 @@ Project: git root, default branch, `origin`, `.github/workflows` (names only), `
 
 ## 2. Table
 
-Columns: Setting, Recommended, Why or source, Saved in. A recorded value is shown and kept. Rows change by sentence; show the table again. A last row shows grant state, never a choice.
+Columns: Setting, Recommended, Why or source, Saved in. A recorded value is shown and kept. Rows change by sentence; reshow the table. A last row shows grant state, never a choice.
 
 | User row | Recommended from | Writer |
 | --- | --- | --- |
@@ -52,10 +52,10 @@ Preview with `instructions_write.py preview --target <file> --content-file <draf
 
 Show each changed row's exact value, with its dry run where one can run. Then ask once: "Save the settings shown?"
 Yes: Each shown row is saved by its own writer at the listed place, with backups; saving sends nothing and grants nothing.
-No: Write nothing; the grants below are still asked.
+No: Save and record nothing; the grants below are still asked.
 Undo: Each writer's backup or removal preview.
 Choices: "Yes, save these settings" / "No, keep current settings".
-User scope, fresh data root: the first write after this answer, before storage or any grant, is `update_check.py onboard first` (in `update`).
+User scope, fresh data root: right before the first approved write, the table's or a later grant's, run `update_check.py onboard first` (in `update`).
 One yes covers only the exact values shown; each writer still applies with its own token or digest. Save in table order. A row that depends on an earlier save (all after storage; matrix after scan; checks after hiding files, first previewed then; receipt and merge-tree after checks) previews again then and applies only an equal value; `project_progress.py settings` has no preview. One that differs, changes, expires or is refused needs a new yes for that row; others stand.
 
 ## 4. Grants
