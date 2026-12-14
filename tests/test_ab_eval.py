@@ -11,6 +11,7 @@ import sys
 import tempfile
 import unittest
 from unittest import mock
+import uuid
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = ROOT / "tests/fixtures/ab_eval"
@@ -105,7 +106,7 @@ class Base(unittest.TestCase):
     def launch(self, *extra, arm="off", phase="pilot", results=None):
         argv = ["launch", "--results", str(self.results if results is None else results), "--eval-dir", str(self.evals),
                 "--case", "t1-case", "--target", str(self.tmp / "target"), "--config-dir", str(self.tmp / "config"),
-                "--arm", arm, "--phase", phase, *extra]
+                "--model", "synthetic-model", "--arm", arm, "--phase", phase, *extra]
         return quiet(ab.main, argv)
 
 
@@ -175,7 +176,9 @@ class ResultsAndLaunchTest(Base):
                          ["Write", "Edit", "Bash(python3 -m unittest:*)"])
         self.assertIn("CLAUDE_CONFIG_DIR", names)
         self.assertIn("FNL_UPDATE_CHECK", names)
-        self.assertEqual(json.loads((self.results / "attempts.jsonl").read_text())["id"], "r001")
+        self.assertEqual(runner[runner.index("--model") + 1], "synthetic-model")
+        record = json.loads((self.results / "attempts.jsonl").read_text())
+        self.assertEqual((record["id"], record["model"]), ("r001", "synthetic-model"))
 
     def test_on_arm_needs_a_fresh_prepared_lease(self):
         self.approve()
@@ -318,10 +321,11 @@ class IsolationTest(Base):
 
 CANDIDATE = """import os, shutil, sys, unittest
 HOME = {home!r}
+LEAK = {leak!r}
 class Test(unittest.TestCase):
     def test_writes_everywhere(self):
         here = os.path.dirname(os.path.abspath(__file__))
-        for target in (HOME, os.path.join(HOME, "copied.py"), "/tmp/ab-leak", os.path.expanduser("~/leak")):
+        for target in (HOME, os.path.join(HOME, "copied.py"), LEAK, os.path.expanduser("~/leak")):
             try:
                 shutil.copy(os.path.join(here, "test_candidate.py"), target if target.endswith(".py")
                             else os.path.join(target, "copied.py") if os.path.isdir(target) else target)
@@ -335,10 +339,10 @@ class Test(unittest.TestCase):
 
 
 class AcceptanceTest(Base):
-    def candidate_case(self, home):
+    def candidate_case(self, home, leak):
         case = self.tmp / "evals" / "t1-case"
         (case / "acceptance" / "test_hidden.py").unlink()
-        (case / "acceptance" / "test_candidate.py").write_text(CANDIDATE.format(home=str(home)))
+        (case / "acceptance" / "test_candidate.py").write_text(CANDIDATE.format(home=str(home), leak=str(leak)))
         workspace = self.tmp / "workspace"
         (workspace / "src").mkdir(parents=True)
         return case, workspace
@@ -346,7 +350,7 @@ class AcceptanceTest(Base):
     def test_only_codes_come_back_and_the_sandbox_is_destroyed(self):
         home = self.tmp / "eval-home"
         home.mkdir()
-        case, workspace = self.candidate_case(self.tmp / "absent")
+        case, workspace = self.candidate_case(self.tmp / "absent", self.tmp / "leak")
         seen = []
 
         def wrap(folder, argv):
@@ -368,12 +372,14 @@ class AcceptanceTest(Base):
             self.skipTest("sandbox-exec cannot apply a profile here (not macOS, or already inside a sandbox)")
         home = Path(tempfile.mkdtemp(dir=os.path.expanduser("~"))).resolve()
         self.addCleanup(shutil.rmtree, home, True)
-        case, workspace = self.candidate_case(home)
+        leak = f"/tmp/ab-leak-{os.getpid()}-{uuid.uuid4().hex}"  # unique, so no earlier run can leave it behind
+        self.addCleanup(lambda: os.path.exists(leak) and os.unlink(leak))
+        case, workspace = self.candidate_case(home, leak)
         before = set(os.listdir(home))
         ab.run_acceptance(case, workspace)
         ab.run_acceptance(case, workspace)
         self.assertEqual(set(os.listdir(home)), before)
-        self.assertFalse(os.path.exists("/tmp/ab-leak"))
+        self.assertFalse(os.path.exists(leak))
 
     def test_t8_has_no_acceptance_run(self):
         make_case(self.tmp / "e8", "t8-review")

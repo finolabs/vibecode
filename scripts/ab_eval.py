@@ -41,7 +41,6 @@ import zlib
 
 sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parent.parent
-MODEL = "claude-opus-5-5"
 TASKS = tuple(f"T{n}" for n in range(1, 9))
 ARMS = ("off", "on")
 CASE_NAME = re.compile(r"t([1-8])-[a-z0-9][a-z0-9-]{0,40}")
@@ -413,7 +412,7 @@ def launch_plan(args, results, case, gate, run_id, lease):
     dest = destinations(results, run_id)
     grants = lines_of(case / "grants")
     runner = ["claude", "plugin", "eval", args.target, "--eval-dir", args.eval_dir, "--tag", "ab",
-              "--case", case.name, "--ablation", "none", "--model", MODEL, "--runs", "1", "--scaffold",
+              "--case", case.name, "--ablation", "none", "--model", args.model, "--runs", "1", "--scaffold",
               "--keep-temp", "--no-publish", "--concurrency", "1", "--max-cost-usd", f"{gate['ceiling']:.2f}",
               "--allow-tools", *grants, "--disallow-tools", "WebFetch", "WebSearch",
               "--output-dir", str(dest["aggregate"]), "--report", str(dest["report"]), "--json", str(dest["json"])]
@@ -423,7 +422,7 @@ def launch_plan(args, results, case, gate, run_id, lease):
     for name in sorted(env):
         argv += ["--pass-env", name]
     return argv + ["--", *runner], env, dest, {"id": run_id, "phase": args.phase, "case": case.name, "arm": args.arm,
-                                                "lease": lease}
+                                                "model": args.model, "lease": lease}
 
 
 def cmd_launch(args):
@@ -1329,7 +1328,7 @@ def parser():
     add("prepare", cmd_prepare, "--results", "--eval-dir", "--plugin-root", "--case", "--config-dir",
         "--owner-root", "--dry-run")
     launch = add("launch", cmd_launch, "--results", "--eval-dir", "--plugin-root", "--case", "--target",
-                 "--config-dir", "--dry-run")
+                 "--config-dir", "--model", "--dry-run")
     launch.add_argument("--arm", choices=ARMS, required=True)
     launch.add_argument("--phase", choices=PHASES, required=True)
     iso = add("isolation-check", cmd_isolation, "--results", "--transcript", "--data-root")
