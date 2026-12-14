@@ -4,7 +4,7 @@ Needs: the agent scan (`scan.md`), saved under the one approval; declining it en
 
 Use [interview.md](../interview.md) (advisory, agent judgment).
 
-Reuse this run's scan; if it is unavailable, leave the inventory unverified and point to `/setup scan`; never guess which families exist.
+Reuse this run's scan; if it is unavailable, leave the inventory unverified and point to `/setup scan`; never guess which families exist. `/setup project` runs no scan: it reads the saved inventory, and without one says "run /setup first".
 
 Use [matrix.md](../matrix.md) for helpers, roles, levels, types, model and judge. Say any `source=` in `matrix_setup.py show` first and respect existing assignments. Offer its "Decision matrix" procedure. For source states, migration or route refusal, read [Routing sources](../delegation-details.md#routing-sources).
 
@@ -36,7 +36,7 @@ underscore-delimited part, is sensitive: say so first. For each new name, show t
 "Let <agent family> receive the value of <VARIABLE_NAME> when it starts?"
 Yes: Save only this name and its approval in this machine's delegate environment. Later command-line helpers receive its value, which may authorize provider access; the plugin never copies or stores that value.
 No: Approve no new name and pass nothing for this request; ask later.
-Undo: Remove this name’s approval from that section before the next handoff.
+Undo: Remove this name's whole entry for that family, not only its approval; once the read-back no longer lists it, the next handoff omits it.
 Choices: "Yes, pass this named setting" / "No, do not pass it".
 Offer neutral Yes and No with none preselected; only an explicit Yes
 records that name's `; approved: yes`. No, skip or timeout passes nothing. After conversion use `settings_setup.py set delegate_environment` with `--approve delegate_environment.<family>.<NAME>` for that name only, preserving other names and families ([Write converted settings](../machine-settings.md#write-converted-settings)). On a legacy install store names only in canonical

@@ -598,6 +598,22 @@ class SimpleSetupContractTests(unittest.TestCase):
         release = (REFS / "features/release.md").read_text()
         self.assertIn("never read a workflow file or run `checks_setup.py detect` here", release)
 
+    def test_project_setup_runs_no_scan_and_undoing_g4_drops_the_name(self):
+        # Round 3, security B1 and B2: the scan starts helper programs and creates the data folder, so project
+        # setup reads only project files and a saved inventory; G4's undo removes the name, not only its approval.
+        detect = section((REFS / "core.md").read_text(), "## 1. Detect", "## 2. Table")
+        user, project = detect.split("\nUser:", 1)[1].split("\nProject:", 1)
+        self.assertIn("the scan read", user)
+        self.assertNotIn("the scan read", project)
+        self.assertIn("Never the scan: no helper program starts and no data folder is created before an answer", project)
+        self.assertIn('else rows that need helpers say "run /setup first"', project)
+        for name in ("delegation.md", "roles.md"):
+            self.assertIn('"run /setup first"', (REFS / "features" / name).read_text())
+        undo = next(line for line in (REFS / "features/delegation.md").read_text().splitlines()
+                    if line.startswith("Undo:") and "name" in line and "handoff" in line)
+        self.assertIn("whole entry for that family, not only its approval", undo)
+        self.assertIn("the next handoff omits it", undo)
+
 
 class DocumentedCommandTests(unittest.TestCase):
     """The command forms core.md and its files document parse and work in a temporary data root and repository."""

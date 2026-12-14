@@ -1,6 +1,6 @@
 # Feature: roles (user scope)
 
-Needs: the agent scan (`scan.md`), saved under the one approval; declining it ends the roles and posting steps. If `roles` is never run the judge is `host`. Roles, the judge and posting grant nothing by themselves; the section is never an access or posting right. Asking is advisory (agent judgment); `## Assignment matrix` and `## Review posting` are read strictly by their readers, and an unreadable section falls back to the routing rule.
+Needs: the agent scan (`scan.md`), saved under the one approval; declining it ends the roles and posting steps. `/setup project` reads only a saved one; without it, say "run /setup first". If `roles` is never run the judge is `host`. Roles, the judge and posting grant nothing by themselves; the section is never an access or posting right. Asking is advisory (agent judgment); `## Assignment matrix` and `## Review posting` are read strictly by their readers, and an unreadable section falls back to the routing rule.
 
 Every question follows [interview.md](../interview.md): native question tool, neutral approvals with none preselected, listed choices where given, explicit yes; fallback only as stated there (advisory, agent judgment).
 

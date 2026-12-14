@@ -4,7 +4,9 @@
 
 ## 1. Detect
 
-Read only. Resolve the data root and `host.md` with `data_root.py`; run `settings_setup.py check`, the scan read (`scan.md`), `mode.py show`, `matrix_setup.py show` and `recommend` (`--detected` while no scan is saved; `matrix.md`), the host's compaction setting, `command -v srt` and `setup_features.py show` (recorded answers and declines). Project: git root, default branch, `origin`, `.github/workflows` (file names only), `.git/info/exclude`, instruction files and their Agent skills block, `work-tracking.md`, `checks_setup.py show`, `project_progress.py settings --show release`, `parallel_slots.py check-config`; `checks_setup.py detect` only when the checks row is in play, never for `/setup release`. A fact that cannot be read shows "not detected" in its row; never guess it.
+Read only; a fact not read shows "not detected", never a guess.
+User: the data root and `host.md` (`data_root.py`), `settings_setup.py check`, the scan read (`scan.md`), `mode.py show`, `matrix_setup.py show` and `recommend` (`--detected` while no scan is saved; `matrix.md`), the host's compaction setting, `command -v srt`, `setup_features.py show` (recorded answers and declines).
+Project: git root, default branch, `origin`, `.github/workflows` (names only), `.git/info/exclude`, instruction files and their Agent skills block, `work-tracking.md`, `checks_setup.py show`, `project_progress.py settings --show release`, `parallel_slots.py check-config`; `checks_setup.py detect` only when the checks row is in play, never for `/setup release`; with a saved inventory, `matrix_setup.py show` and `setup_features.py show`, else rows that need helpers say "run /setup first". Never the scan: no helper program starts and no data folder is created before an answer.
 
 ## 2. Table
 
@@ -87,7 +89,7 @@ Yes: Copy locally, switch the pointer; source kept; nothing sent.
 No: Keep the files and location; ask later.
 Undo: Switch back to the retained source.
 Choices: "Yes, copy and switch" / "No, keep it here".
-After yes: `data_location.py apply --to <path> --yes --digest <full digest>`. It checks digest and target, copies privately without links and switches the pointer last. An invalid pointer blocks consent writes.
+After yes: `data_location.py apply --to <path> --yes --digest <full digest>` checks digest and target, copies privately without links, switches the pointer last. An invalid pointer blocks consent writes.
 
 ## 5. Report
 
@@ -95,4 +97,4 @@ Written, refused, skipped, open, next step. On a fresh root run `update_check.py
 
 ## Conversion and recovery
 
-On an unconverted install with records, writes use each feature's legacy preview; `/setup doctor` (or `convert`) offers moving `host.md` settings to `settings.json`: explain the backup; update every host first, as older plugins read moved sections as absent. On acceptance, before preview or apply, read [Convert](machine-settings.md#convert). For converted writes or rollback (`rollback`), use its matching section.
+On an unconverted install with records, writes use each feature's legacy preview. `/setup doctor` offers conversion (`convert`) and recovery (`rollback`); on acceptance, before preview or apply, read [Convert](machine-settings.md#convert) or its section for converted writes or rollback.
