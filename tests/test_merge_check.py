@@ -544,6 +544,46 @@ class RouteEvidenceNoteTest(unittest.TestCase):
             self.assertEqual(mc.route_evidence_note(self.pr),
                              "note  route evidence: not checked (more than 2,000 ledger records)")
 
+    def test_time_test_applies_only_without_head0(self):
+        early = self.dispatch("d1", self.base, self.last)
+        early[1]["ts"] = "2026-12-01T18:00:00+00:00"  # a finish before the range's oldest commit is no evidence with head0
+        self.write(*early)
+        self.assertIsNone(mc.route_evidence_note(self.pr))
+
+    def test_missing_dispatch_objects_and_cut_listings_are_not_checked(self):
+        missing = "note  route evidence: not checked (missing object)"
+        self.write(*self.dispatch("d1", "e" * 40, self.last))
+        self.assertEqual(mc.route_evidence_note(self.pr), missing)
+        self.write(*self.dispatch("d1", self.base, "e" * 40))
+        self.assertEqual(mc.route_evidence_note(self.pr), missing)
+        later = self.commit("Later outside", "2026-12-05T00:00:00+00:00")
+        self.write(*self.dispatch("d1", self.base, later))
+        with patch.object(mc, "ROUTE_COMMITS", 3):
+            self.assertEqual(mc.route_evidence_note(self.pr),
+                             "note  route evidence: not checked (more than 500 commits)")
+
+    def test_git_output_is_bounded(self):
+        self.write()
+        with patch.object(mc, "ROUTE_OUTPUT", 64):
+            self.assertEqual(mc.route_evidence_note(self.pr), "note  route evidence: not checked (git output too large)")
+
+    def test_a_parentless_agent_commit_is_named(self):
+        self.write()
+        tree = self.git("rev-parse", "HEAD^{tree}")
+        orphan = self.git("commit-tree", tree, "-m", "Orphan\n\nCo-Authored-By: Claude Opus 5.5 <noreply@example.com>")
+        merge = self.git("commit-tree", tree, "-p", self.last, "-p", orphan, "-m", "Merge")
+        note = mc.route_evidence_note(dict(self.pr, headRefOid=merge))
+        self.assertIn(orphan[:12], note)
+        self.assertNotIn(merge[:12], note)
+
+    def test_records_count_finishes_and_need_a_known_project(self):
+        self.write(*self.dispatch("d1", self.base, self.last))
+        with patch.object(mc, "ROUTE_RECORDS", 1):
+            self.assertEqual(mc.route_evidence_note(self.pr),
+                             "note  route evidence: not checked (more than 2,000 ledger records)")
+        with patch.object(mc, "ledger_project", return_value=None):
+            self.assertEqual(mc.route_evidence_note(self.pr), "note  route evidence: not checked (unknown project)")
+
     def test_the_note_changes_no_verdict_exit_or_auto_merge_answer(self):
         for verdict in ((True, ["ok    checks"]), (False, ["BLOCK checks: synthetic"])):
             for flags in ([], ["--independent"], ["--auto-merge"]):

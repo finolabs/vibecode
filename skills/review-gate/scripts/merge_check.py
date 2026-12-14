@@ -1828,7 +1828,12 @@ def main(argv=None):
 
 ROUTE_COMMITS = 500
 ROUTE_RECORDS = 2000
+ROUTE_OUTPUT = 8 * 1024 * 1024  # bytes one Git call of the note may return
 NOT_CHECKED = "note  route evidence: not checked (%s)"
+
+
+class RouteUnknown(Exception):
+    """The note cannot know; its argument is the fixed cause."""
 
 
 def route_evidence_note(pr):
@@ -1837,6 +1842,8 @@ def route_evidence_note(pr):
     ledger and local Git, sends nothing, never raises and changes no verdict, exit code or auto-merge answer."""
     try:
         return route_evidence(pr)
+    except RouteUnknown as cause:
+        return NOT_CHECKED % cause.args[0]
     except Exception:  # noqa: BLE001 - an unreadable input is reported, never a block
         return NOT_CHECKED % "missing object"
 
@@ -1851,28 +1858,63 @@ def route_evidence(pr):
         return tied_commits(pr, review_route, review_carry.Objects(Path(folder).resolve(), Path(common) / "objects"))
 
 
+def route_git(objects, argv, codes=(0,)):
+    """(exit code, text) of one Git call over review carry's isolated repository, reading at most ROUTE_OUTPUT bytes
+    incrementally; review carry's own calls are unchanged. Raises RouteUnknown."""
+    import select
+    import time
+    try:
+        process = subprocess.Popen(["git", f"--git-dir={objects.folder}", "-c", "core.commitGraph=false", *argv],
+                                   cwd=objects.folder, env=objects.env, stdin=subprocess.DEVNULL,
+                                   stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    except OSError:
+        raise RouteUnknown("missing object") from None
+    chunks, size = [], 0
+    try:
+        until = time.monotonic() + objects.left()
+        while True:
+            left = until - time.monotonic()
+            if left <= 0 or not select.select([process.stdout], [], [], left)[0]:
+                raise RouteUnknown("missing object")
+            chunk = os.read(process.stdout.fileno(), 65536)
+            if not chunk:
+                break
+            size += len(chunk)
+            if size > ROUTE_OUTPUT:
+                raise RouteUnknown("git output too large")
+            chunks.append(chunk)
+        code = process.wait(timeout=max(0.1, until - time.monotonic()))
+    except Exception as error:
+        process.kill()
+        process.wait()
+        if isinstance(error, RouteUnknown):
+            raise
+        raise RouteUnknown("missing object") from None
+    finally:
+        process.stdout.close()
+    if code not in codes:
+        raise RouteUnknown("missing object")
+    return code, b"".join(chunks).decode("utf-8", "replace")
+
+
 def tied_commits(pr, review_route, objects):
     """`route_evidence` over review carry's isolated Git: the clone's objects, none of its configuration."""
     import hashlib
-    import review_carry
     base, head = pr["baseRefOid"], pr["headRefOid"]
 
-    def git(*argv):
-        return objects.run(*argv)[1].decode("utf-8", "replace")
+    def git(*argv, codes=(0,)):
+        return route_git(objects, argv, codes)
 
-    try:
-        merge_base = git("merge-base", base, head).strip()
-        raw = git("log", "--format=%H%x1f%P%x1f%ct%x1f%B%x1e", "--max-count=%d" % (ROUTE_COMMITS + 1),
-                  f"{base}..{head}")
-    except review_carry.Unreadable:
-        return NOT_CHECKED % "missing object"
+    merge_base = git("merge-base", base, head)[1].strip()
+    raw = git("log", "--format=%H%x1f%P%x1f%ct%x1f%B%x1e", "--max-count=%d" % (ROUTE_COMMITS + 1),
+              f"{base}..{head}")[1]
     parents, times, agent = {}, {}, []
     for entry in raw.split("\x1e"):
         if not entry.strip():
             continue
         oid, listed, stamp, message = entry.lstrip("\n").split("\x1f", 3)
         parents[oid], times[oid] = listed.split(), int(stamp)
-        if len(parents[oid]) != 1:
+        if len(parents[oid]) >= 2:
             continue  # merge commits, base merges included, are not named
         try:
             block = review_route.trailer_block(message.replace("\r\n", "\n").rstrip())
@@ -1890,8 +1932,11 @@ def tied_commits(pr, review_route, objects):
     except Exception:  # noqa: BLE001
         return NOT_CHECKED % "unreadable ledger"
     project = ledger_project()
-    mine = [r for r in records if r.get("event") in ("start", "keep") and (project is None or r.get("project") == project)]
-    if len(mine) > ROUTE_RECORDS:
+    if project is None:
+        return NOT_CHECKED % "unknown project"  # never other projects' records
+    ours = {r.get("id") for r in records if r.get("event") == "start" and r.get("project") == project}
+    if sum(1 for r in records if r.get("project") == project
+           or (r.get("event") == "finish" and r.get("id") in ours)) > ROUTE_RECORDS:
         return NOT_CHECKED % "more than 2,000 ledger records"
 
     def below(oid):
@@ -1907,15 +1952,15 @@ def tied_commits(pr, review_route, objects):
     outside = {}
 
     def in_range(oid):
-        """The range commits `oid` reaches (itself included), or None when its object is missing."""
+        """The range commits `oid` reaches (itself included); RouteUnknown when its object is missing or the
+        listing is cut."""
         if oid in parents:
             return below(oid) & parents.keys()
         if oid not in outside:
-            try:
-                listed = git("rev-list", "--max-count=%d" % (ROUTE_COMMITS + 1), oid, "--not", base).split()
-                outside[oid] = set(listed) & parents.keys()
-            except review_carry.Unreadable:
-                outside[oid] = None
+            listed = git("rev-list", "--max-count=%d" % (ROUTE_COMMITS + 1), oid, "--not", base)[1].split()
+            if len(listed) > ROUTE_COMMITS:
+                raise RouteUnknown("more than 500 commits")
+            outside[oid] = set(listed) & parents.keys()
         return outside[oid]
 
     def epoch(value):
@@ -1930,38 +1975,47 @@ def tied_commits(pr, review_route, objects):
     for position, start in pairs.items():
         finish = records[position]
         end = finish.get("head")
-        if (start.get("kind") != "implement" or (project is not None and start.get("project") != project)
+        if (start.get("kind") != "implement" or start.get("project") != project
                 or not isinstance(end, str) or not re.fullmatch(r"[0-9a-f]{40}", end)):
-            continue
-        finished = epoch(finish.get("ts"))
-        if finished is not None and finished < oldest:
-            continue  # it ended before the range's oldest commit, so it ties none of them
-        covered = in_range(end)
-        if not covered:
             continue
         head0 = start.get("head0")
         if isinstance(head0, str) and re.fullmatch(r"[0-9a-f]{40}", head0):
-            before = in_range(head0)
-            tied |= covered - (before or set())
-        else:
-            began = epoch(start.get("ts"))
-            tied |= {oid for oid in covered if began is not None and times[oid] >= began}
+            covered = in_range(end)
+            if covered:
+                tied |= covered - in_range(head0)
+            continue
+        finished = epoch(finish.get("ts"))
+        if finished is not None and finished < oldest:
+            continue  # without head0, a dispatch that ended before the range's oldest commit ties none of them
+        began = epoch(start.get("ts"))
+        tied |= {oid for oid in in_range(end) if began is not None and times[oid] >= began}
     branch = pr.get("headRefName")
     branch = (hashlib.sha256(("refs/heads/" + branch).encode("utf-8")).hexdigest()[:12]
               if isinstance(branch, str) else None)
     reach = {oid: below(oid) - {oid} for oid in agent}
-    for keep in mine:
+    frontier = set().union(*reach.values()) - parents.keys()
+    ancestry = {}
+
+    def under(keep_head, commit):
+        """Whether `keep_head` is `commit` or one of its ancestors, for a commit outside the range."""
+        if keep_head == commit:
+            return True
+        if (keep_head, commit) not in ancestry:
+            ancestry[keep_head, commit] = git("merge-base", "--is-ancestor", keep_head, commit, codes=(0, 1))[0] == 0
+        return ancestry[keep_head, commit]
+
+    for keep in records:
         start = keep.get("head")
-        if keep.get("event") != "keep" or not isinstance(start, str) or not re.fullmatch(r"[0-9a-f]{40}", start):
+        if (keep.get("event") != "keep" or keep.get("project") != project
+                or not isinstance(start, str) or not re.fullmatch(r"[0-9a-f]{40}", start)):
             continue
-        if start in parents or start == merge_base:
+        if not (start in parents or start == merge_base or (branch is not None and keep.get("branch") == branch)):
+            continue
+        if start in parents:
             tied |= {oid for oid in agent if start in reach[oid]}
-        elif keep.get("branch") == branch and branch is not None:
-            try:
-                git("merge-base", "--is-ancestor", start, merge_base)
-            except review_carry.Unreadable:
-                continue
-            tied |= {oid for oid in agent if merge_base in reach[oid]}
+        else:  # a proper ancestor through a commit just outside the range
+            above = {commit for commit in frontier if under(start, commit)}
+            tied |= {oid for oid in agent if reach[oid] & above}
     untied = [oid for oid in agent if oid not in tied]
     if not untied:
         return None
@@ -1970,7 +2024,7 @@ def tied_commits(pr, review_route, objects):
 
 
 def ledger_project():
-    """This repository's ledger project as `ledger.py` resolves it, or None (then every project's records count)."""
+    """This repository's ledger project as `ledger.py` resolves it, or None (unknown or a broken setting)."""
     import os
     try:
         import project_store as store

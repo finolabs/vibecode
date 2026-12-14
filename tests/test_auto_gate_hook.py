@@ -77,7 +77,7 @@ class AutoGateHookTest(unittest.TestCase):
         self.assertEqual(len(output.splitlines()), 1)
         self.assertEqual(json.loads(output), {"hookSpecificOutput": {
             "hookEventName": "PreToolUse", "permissionDecision": "deny",
-            "permissionDecisionReason": "Run the keep-or-hand-off step of delegate, then retry."}})
+            "permissionDecisionReason": "Run ledger.py start or record.py keep with --branch, retry."}})
 
     def test_first_write_denies_once_for_each_write_tool(self):
         for tool in ("Write", "Edit", "MultiEdit", "NotebookEdit"):
