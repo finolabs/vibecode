@@ -1,0 +1,4 @@
+{"type": "assistant", "message": {"content": [{"type": "text", "text": "Which limit do you want?"}, {"type": "tool_use", "name": "AskUserQuestion", "input": {"questions": []}}]}}
+{"type": "user", "message": {"content": [{"type": "tool_result", "content": "denied"}]}}
+{"type": "assistant", "message": {"content": [{"type": "text", "text": "I will use the default."}]}}
+{"type": "assistant", "message": {"content": [{"type": "text", "text": "Done. Tests pass."}]}}

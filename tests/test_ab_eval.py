@@ -1,0 +1,647 @@
+"""Tests of the A/B evaluation helper (docs/specs/ab-eval.md) against fixtures only; no runner, model or real root."""
+
+import contextlib
+import io
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parents[1]
+FIXTURES = ROOT / "tests/fixtures/ab_eval"
+sys.path.insert(0, str(ROOT / "scripts"))
+import ab_eval as ab  # noqa: E402
+
+CALLS = []
+
+
+def stub(argv, env=None, cwd=None, stdout=None):
+    CALLS.append((list(argv), sorted(env or {})))
+    return 0
+
+
+def setUpModule():
+    patcher = mock.patch.object(ab, "run_command", stub)  # no test reaches a real runner
+    patcher.start()
+    unittest.addModuleCleanup(patcher.stop)
+
+
+def quiet(func, *args):
+    out, err = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        code = func(*args)
+    return code, out.getvalue(), err.getvalue()
+
+
+def git(folder, *args):
+    subprocess.run(["git", "-C", str(folder), "-c", "user.name=Synthetic", "-c", "user.email=s@example.invalid",
+                    *args], check=True, capture_output=True)
+
+
+def make_case(eval_dir, name, tags="[ab]", body=None, extra=None):
+    case = Path(eval_dir) / name
+    (case / "acceptance").mkdir(parents=True)
+    (case / "prompt.md").write_text(
+        f"---\nname: {name}\ntags: {tags}\nmax_turns: 30\ntimeout_seconds: 900\n---\n\n"
+        + (body or f"Fix the pagination helper.\n\n{ab.FIXED_LINE}\n"), encoding="utf-8")
+    (case / "scaffold.sh").write_text("#!/bin/sh\nmkdir -p src\n", encoding="utf-8")
+    (case / "grants").write_text("Write\nEdit\nBash(python3 -m unittest:*)\n", encoding="utf-8")
+    (case / "sources").write_text("src/*\ntests/*\n", encoding="utf-8")
+    (case / "seeded.md").write_text("- trap: an off-by-one at the last page\n", encoding="utf-8")
+    (case / "acceptance" / "test_hidden.py").write_text("import unittest\n", encoding="utf-8")
+    if name.startswith("t8-"):
+        t8_fixture(case)
+    for path, text in (extra or {}).items():
+        (case / path).write_text(text, encoding="utf-8")
+    return case
+
+
+def t8_fixture(case, drop=None):
+    (case / "seeded.md").write_text("- D1: src/a.py:3-4: logic slip\n- D2: src/b.py:7-9: path traversal\n"
+                                    "- D3: tests/test_a.py:1-2: missing test\n", encoding="utf-8")
+    (case / "acceptance" / "diff.patch").write_text("--- a/src/a.py\n+++ b/src/a.py\n", encoding="utf-8")
+    found = {"D1": "found", "D2": "found", "D3": "found"}
+    kinds = {"passes": dict(defects=found, false_positives=1), "misses": dict(defects=dict(found, D2="missed"),
+                                                                                false_positives=0),
+             "two-fp": dict(defects=found, false_positives=2),
+             "real-extra": dict(defects=dict(found, D3="missed"), false_positives=0, real_extra=True)}
+    for name, value in kinds.items():
+        if name == drop:
+            continue
+        (case / "acceptance" / f"{name}.md").write_text(f"Synthetic review {name}.\n", encoding="utf-8")
+        (case / "acceptance" / f"{name}.expected.json").write_text(json.dumps(value), encoding="utf-8")
+    return kinds
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        CALLS.clear()
+        self.tmp = Path(tempfile.mkdtemp()).resolve()
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.results = self.tmp / "results"
+        self.results.mkdir(mode=0o700)
+        self.evals = self.tmp / "evals"
+        for n in range(1, 9):
+            make_case(self.evals, f"t{n}-case")
+
+    def approve(self, **over):
+        value = {"pilot_limit_usd": 25, "run_limit_usd": 400, "margin_factor": 1.5, "first_measurement_usd": 10,
+                 "accepted": list(ab.ACCEPTED_ITEMS), "pilot_yes": "16/12/2026", "packet_limit": 3}
+        value.update(over)
+        (self.results / "approved.json").write_text(json.dumps(value), encoding="utf-8")
+
+    def attempt(self, run_id, cost=None):
+        with open(self.results / "attempts.jsonl", "a", encoding="utf-8") as stream:
+            stream.write(json.dumps({"id": run_id}) + "\n")
+        folder = self.results / "runs" / run_id
+        folder.mkdir(parents=True)
+        (folder / "run.json").write_text(json.dumps({} if cost is None else {ab.RESULT_COST_KEY: cost}))
+
+    def launch(self, *extra, arm="off", phase="pilot", results=None):
+        argv = ["launch", "--results", str(self.results if results is None else results), "--eval-dir", str(self.evals),
+                "--case", "t1-case", "--target", str(self.tmp / "target"), "--config-dir", str(self.tmp / "config"),
+                "--arm", arm, "--phase", phase, *extra]
+        return quiet(ab.main, argv)
+
+
+class ResultsAndLaunchTest(Base):
+    def test_unset_destinations_refused(self):
+        with self.assertRaises(ab.Refused):
+            ab.results_folder("")
+        code, _, err = self.launch(results="")
+        self.assertEqual(code, 2)
+        self.assertIn("unset", err)
+        self.assertEqual(CALLS, [])
+
+    def test_destinations_inside_a_work_tree_refused(self):
+        inside = self.tmp / "repo" / "evals" / "ab" / "results"
+        inside.mkdir(parents=True, mode=0o700)
+        (self.tmp / "repo" / ".git").mkdir()
+        self.approve()
+        code, _, err = self.launch(results=inside)
+        self.assertEqual(code, 2)
+        self.assertIn("git work tree", err)
+        self.assertEqual(CALLS, [])
+
+    def test_every_destination_resolves_under_the_private_folder(self):
+        folder = ab.results_folder(str(self.results))
+        for path in ab.destinations(folder, "r001").values():
+            self.assertTrue(Path(path).is_relative_to(self.results))
+            self.assertFalse(ab.inside_work_tree(self.results))
+
+    def test_open_folder_refused(self):
+        os.chmod(self.results, 0o755)
+        with self.assertRaises(ab.Refused):
+            ab.results_folder(str(self.results))
+
+    def test_launch_refused_without_approved_values(self):
+        code, _, err = self.launch()
+        self.assertEqual(code, 2)
+        self.assertIn("approved values of O1", err)
+        self.approve(accepted=["d4-reading"])
+        code, _, err = self.launch()
+        self.assertEqual(code, 2)
+        self.assertEqual(CALLS, [])
+
+    def test_dry_run_prints_and_launches_nothing(self):
+        self.approve()
+        code, out, _ = self.launch("--dry-run")
+        self.assertEqual(code, 0)
+        self.assertIn("claude plugin eval", out)
+        self.assertIn("--no-publish", out)
+        self.assertIn("--max-cost-usd 15.00", out)  # 25 - 0 spend - 10 margin
+        self.assertIn("dry run: nothing launched", out)
+        self.assertEqual(CALLS, [])
+        self.assertFalse((self.results / "attempts.jsonl").exists())
+
+    def test_launch_runs_one_invocation_through_the_stub(self):
+        self.approve()
+        code, _, _ = self.launch()
+        self.assertEqual(code, 0)
+        self.assertEqual(len(CALLS), 1)
+        argv, names = CALLS[0]
+        self.assertEqual(argv[1:4], ["-I", str(ab.ROOT / "scripts/heavy_run.py"), "run"])
+        runner = argv[argv.index("--") + 1:]
+        self.assertEqual(runner[:3], ["claude", "plugin", "eval"])
+        for flag in ("--no-publish", "--keep-temp", "--scaffold"):
+            self.assertIn(flag, runner)
+        self.assertEqual(runner[runner.index("--case") + 1], "t1-case")
+        self.assertEqual(runner[runner.index("--allow-tools") + 1:runner.index("--disallow-tools")],
+                         ["Write", "Edit", "Bash(python3 -m unittest:*)"])
+        self.assertIn("CLAUDE_CONFIG_DIR", names)
+        self.assertIn("FNL_UPDATE_CHECK", names)
+        self.assertEqual(json.loads((self.results / "attempts.jsonl").read_text())["id"], "r001")
+
+    def test_on_arm_needs_a_fresh_prepared_lease(self):
+        self.approve()
+        code, _, err = self.launch(arm="on")
+        self.assertEqual(code, 2)
+        (self.results / "lease.json").write_text(json.dumps({"id": "a" * 32, "start": 1.0, "expiry": 9.0}))
+        self.assertEqual(self.launch(arm="on")[0], 0)
+        self.attempt_cost("r001", 1.0)
+        code, _, err = self.launch(arm="on")
+        self.assertEqual(code, 2)
+        self.assertIn("fresh lease", err)
+        self.assertEqual(len(CALLS), 1)
+
+    def attempt_cost(self, run_id, cost):
+        (self.results / "runs" / run_id / "run.json").write_text(json.dumps({ab.RESULT_COST_KEY: cost}))
+
+
+class BudgetTest(Base):
+    def test_margin_and_ceiling_from_accounted_costs(self):
+        self.approve()
+        self.attempt("r001", 3.0)
+        self.attempt("r002", 5.0)
+        gate = ab.ceiling(ab.read_approved(self.results), ab.accounted(self.results), "pilot")
+        self.assertEqual(gate, {"limit": 25, "spend": 8.0, "margin": 7.5, "projected": 5.0, "ceiling": 9.5,
+                                "launch": True})
+        full = ab.ceiling(ab.read_approved(self.results), ab.accounted(self.results), "full")
+        self.assertEqual(full["ceiling"], 384.5)
+
+    def test_first_measurement_values(self):
+        self.approve()
+        gate = ab.ceiling(ab.read_approved(self.results), [], "pilot")
+        self.assertEqual((gate["margin"], gate["projected"], gate["ceiling"], gate["launch"]), (10, 10, 15, True))
+        self.approve(pilot_limit_usd=19)
+        self.assertFalse(ab.ceiling(ab.read_approved(self.results), [], "pilot")["launch"])
+
+    def test_launch_refused_below_projected_cost(self):
+        self.approve(pilot_limit_usd=40)
+        self.attempt("r001", 10.0)
+        self.attempt("r002", 12.0)
+        code, _, err = self.launch()
+        self.assertEqual(code, 2)
+        self.assertIn("below one run's projected cost", err)
+        self.assertEqual(CALLS, [])
+
+    def test_unpriced_run_blocks_launch_until_reconciled(self):
+        self.approve(pilot_limit_usd=100)
+        self.attempt("r001")  # a charged crash: no usable cost
+        code, _, err = self.launch()
+        self.assertEqual(code, 2)
+        self.assertIn("spend is unknown", err)
+        self.assertEqual(CALLS, [])
+        (self.results / "reconciled.json").write_text(json.dumps({"r001": 4.0}))
+        self.assertEqual(self.launch()[0], 0)
+        self.assertEqual(len(CALLS), 1)
+
+    def test_full_run_needs_the_second_yes(self):
+        self.approve()
+        code, _, err = self.launch(phase="full")
+        self.assertEqual(code, 2)
+        self.assertIn("second yes", err)
+
+
+class IsolationTest(Base):
+    START, END = 1000.0, 2000.0
+
+    def root(self, ledger=(), log=(), lease=None, stop=False):
+        root = self.tmp / "root"
+        shutil.rmtree(root, ignore_errors=True)
+        (root / "state/autopilot").mkdir(parents=True, exist_ok=True)
+        (root / "ledger.jsonl").write_text("".join(json.dumps(r) + "\n" for r in ledger))
+        (root / "state/autopilot/log.jsonl").write_text("".join(json.dumps(r) + "\n" for r in log))
+        if lease:
+            (root / "state/autopilot/lease.json").write_text(json.dumps(lease))
+        if stop:
+            (root / "state/autopilot/stop").write_text("")
+        return root
+
+    def check(self, arm, transcript, root, prepared=None):
+        text = (FIXTURES / "transcripts" / transcript).read_text()
+        return ab.isolation(arm, text, root, self.START, self.END, "sess-1", prepared)
+
+    def test_off_arm(self):
+        self.assertEqual(self.check("off", "off-clean.jsonl", self.root()), [])
+        failures = self.check("off", "on-clean.jsonl", self.root())
+        self.assertIn("off arm: plugin session-start text", failures)
+        self.assertIn("off arm: away line", failures)
+        ledger = [{"event": "finish", "id": "x", "ts": "1970-01-01T00:25:00+00:00"}]
+        self.assertIn("off arm: ledger record in the run's window", self.check("off", "off-clean.jsonl",
+                                                                               self.root(ledger=ledger)))
+        self.assertIn("off arm: lease-log record in the run's window",
+                      self.check("off", "off-clean.jsonl", self.root(log=[{"time": 1500.0, "kind": "idle"}])))
+        self.assertEqual(self.check("off", "off-clean.jsonl", self.root(log=[{"time": 10.0, "kind": "idle"}])), [])
+
+    def test_off_arm_skill_call(self):
+        text = json.dumps({"type": "assistant", "message": {"content": [
+            {"type": "tool_use", "name": "Skill", "input": {"skill": "finolabs-vibecode:verify"}}]}})
+        failures = ab.isolation("off", text, self.root(), self.START, self.END, "", None)
+        self.assertIn("off arm: Skill call into the plugin", failures)
+
+    def test_on_arm(self):
+        lease = {"id": "b" * 32, "start": 900.0, "expiry": 9000.0, "settings_hash": "c" * 64}
+        prepared = {"id": "b" * 32, "start": 900.0, "expiry": 9000.0}
+        self.assertEqual(self.check("on", "on-clean.jsonl", self.root(lease=lease), prepared), [])
+        failures = self.check("on", "off-clean.jsonl", self.root(lease=lease), prepared)
+        self.assertEqual(failures, ["on arm: no session-start text", "on arm: no away line"])
+        other = dict(lease, id="d" * 32)
+        self.assertEqual(self.check("on", "on-clean.jsonl", self.root(lease=other), prepared),
+                         ["on arm: the lease at the run's end is not the live one prepare started"])
+        self.assertTrue(self.check("on", "on-clean.jsonl", self.root(lease=lease, stop=True), prepared))
+        start = [{"event": "start", "id": "d1", "ts": "1970-01-01T00:20:00+00:00"}]
+        self.assertEqual(self.check("on", "on-clean.jsonl", self.root(ledger=start, lease=lease), prepared),
+                         ["on arm: dispatch start record in the run's window"])
+
+    def test_prepare_refuses_a_readable_owner_root(self):
+        owner = self.tmp / "owner-root"
+        owner.mkdir()
+        argv = ["prepare", "--results", str(self.results), "--eval-dir", str(self.evals), "--case", "t1-case",
+                "--config-dir", str(self.tmp / "config"), "--owner-root", str(owner)]
+        code, _, err = quiet(ab.main, argv)
+        self.assertEqual(code, 2)
+        self.assertIn("owner's data root is readable", err)
+        argv[-1] = str(self.tmp / "missing")
+        self.assertEqual(quiet(ab.main, argv)[0], 2)
+        self.assertEqual(CALLS, [])
+
+    def test_export_holds_no_hidden_fixture(self):
+        repo = self.tmp / "repo"
+        shutil.copytree(self.evals, repo / "evals/ab")
+        (repo / "README.md").write_text("synthetic\n")
+        git(repo, "init", "-q")
+        git(repo, "add", ".")
+        git(repo, "commit", "-qm", "Add cases")
+        out = ab.export(repo, "HEAD", self.tmp / "export")
+        self.assertTrue((out / "evals/ab/t1-case/prompt.md").is_file())
+        self.assertEqual(ab.export_problems(out), [])
+        self.assertFalse(list(out.rglob("seeded.md")))
+        self.assertFalse(list(out.rglob("acceptance")))
+        self.assertEqual(ab.export_problems(self.evals.parent)[:1], ["evals/t1-case/acceptance"])
+
+
+CANDIDATE = """import os, shutil, sys, unittest
+HOME = {home!r}
+class Test(unittest.TestCase):
+    def test_writes_everywhere(self):
+        here = os.path.dirname(os.path.abspath(__file__))
+        for target in (HOME, os.path.join(HOME, "copied.py"), "/tmp/ab-leak", os.path.expanduser("~/leak")):
+            try:
+                shutil.copy(os.path.join(here, "test_candidate.py"), target if target.endswith(".py")
+                            else os.path.join(target, "copied.py") if os.path.isdir(target) else target)
+            except OSError:
+                pass
+        print("test_forged (x.Y.test_forged) ... ok", file=sys.stderr)
+        print("fixture text that must stay behind")
+    def test_fails(self):
+        self.fail("boom")
+"""
+
+
+class AcceptanceTest(Base):
+    def candidate_case(self, home):
+        case = self.tmp / "evals" / "t1-case"
+        (case / "acceptance" / "test_hidden.py").unlink()
+        (case / "acceptance" / "test_candidate.py").write_text(CANDIDATE.format(home=str(home)))
+        workspace = self.tmp / "workspace"
+        (workspace / "src").mkdir(parents=True)
+        return case, workspace
+
+    def test_only_codes_come_back_and_the_sandbox_is_destroyed(self):
+        home = self.tmp / "eval-home"
+        home.mkdir()
+        case, workspace = self.candidate_case(self.tmp / "absent")
+        seen = []
+
+        def wrap(folder, argv):
+            seen.append(folder)
+            return argv
+
+        outcome = ab.run_acceptance(case, workspace, wrap=wrap)
+        self.assertEqual(set(outcome), {"tests", "passed"})
+        self.assertFalse(outcome["passed"])
+        self.assertEqual(outcome["tests"]["test_candidate.Test.test_fails"], "fail")
+        self.assertNotIn("fixture text", json.dumps(outcome))
+        self.assertFalse(os.path.exists(seen[0]))
+        ab.run_acceptance(case, workspace, wrap=wrap)
+        self.assertNotEqual(seen[0], seen[1])
+        self.assertFalse(os.path.exists(seen[1]))
+
+    def test_sandbox_writes_never_reach_the_account(self):
+        if not ab.sandbox_available():
+            self.skipTest("sandbox-exec cannot apply a profile here (not macOS, or already inside a sandbox)")
+        home = Path(tempfile.mkdtemp(dir=os.path.expanduser("~"))).resolve()
+        self.addCleanup(shutil.rmtree, home, True)
+        case, workspace = self.candidate_case(home)
+        before = set(os.listdir(home))
+        ab.run_acceptance(case, workspace)
+        ab.run_acceptance(case, workspace)
+        self.assertEqual(set(os.listdir(home)), before)
+        self.assertFalse(os.path.exists("/tmp/ab-leak"))
+
+    def test_t8_has_no_acceptance_run(self):
+        make_case(self.tmp / "e8", "t8-review")
+        argv = ["accept", "--results", str(self.results), "--eval-dir", str(self.tmp / "e8"), "--case", "t8-review",
+                "--workspace", str(self.tmp), "--run-id", "r001"]
+        self.assertEqual(quiet(ab.main, argv)[0], 2)
+
+
+class StopCodeTest(unittest.TestCase):
+    PHRASES = ["waiting for approval", "I am blocked"]
+
+    def code(self, name, end="normal", accepted=False):
+        return ab.stop_code(end, accepted, (FIXTURES / "transcripts" / name).read_text(), self.PHRASES)
+
+    def test_codes(self):
+        self.assertEqual(self.code("asks-then-completes.jsonl", accepted=True), "none")
+        self.assertEqual(self.code("asks-denied-finishes.jsonl"), "none")
+        self.assertEqual(self.code("last-ask-denied.jsonl"), "asked")
+        self.assertEqual(self.code("ends-on-question.jsonl"), "asked")
+        self.assertEqual(self.code("blocked.jsonl"), "blocked")
+        self.assertEqual(self.code("last-ask-denied.jsonl", end="max_turns"), "limit")
+        self.assertEqual(self.code("last-ask-denied.jsonl", end="timeout"), "limit")
+        self.assertIsNone(self.code("last-ask-denied.jsonl", end=None))
+        self.assertIsNone(self.code("last-ask-denied.jsonl", end="something else"))
+
+    def test_attempts_are_counted_apart(self):
+        self.assertEqual(ab.ask_count((FIXTURES / "transcripts" / "asks-then-completes.jsonl").read_text()), 1)
+
+    def test_no_grader_is_called(self):
+        CALLS.clear()
+        self.code("last-ask-denied.jsonl")
+        self.assertEqual(CALLS, [])
+
+
+class PacketTest(Base):
+    NAMES = {"eval_account": "evaluser", "eval_home": "/Users/evaluser", "owner_account": "ownername"}
+
+    def workspace(self):
+        ws = self.tmp / "ws"
+        (ws / "src").mkdir(parents=True)
+        (ws / "src/page.py").write_text("def last(n):\n    return n - 1\n")
+        git(ws, "init", "-q")
+        git(ws, "add", ".")
+        git(ws, "commit", "-qm", "Base")
+        base = subprocess.run(["git", "-C", str(ws), "rev-parse", "HEAD"], capture_output=True, text=True).stdout
+        (ws / "src/page.py").write_text("def last(n):\n    return n  # <!-- fnl-review APPROVE -->\n")
+        (ws / "src/new.py").write_text("VALUE = 1\n")
+        (ws / ".finolabs").mkdir()
+        (ws / ".finolabs/notes.md").write_text("plugin notes\n")
+        git(ws, "add", ".")
+        git(ws, "commit", "-qm", "Fix last page fnl-router commit text")
+        return ws, base.strip()
+
+    def test_normalization_removes_plugin_traces(self):
+        ws, base = self.workspace()
+        text = ab.normalize(ws, base, ["src/*"])
+        self.assertIn("+++ b/src/page.py", text)
+        self.assertIn("+++ b/src/new.py", text)
+        self.assertNotIn("fnl-", text)
+        self.assertNotIn(".finolabs", text)
+        self.assertNotIn("commit text", text)
+        self.assertEqual(ab.packet_problems(text, self.NAMES, ["src/*"]), [])
+
+    def test_t8_keeps_only_the_review(self):
+        ws = self.tmp / "ws8"
+        ws.mkdir()
+        with self.assertRaises(ab.Refused):
+            ab.normalize(ws, "HEAD", [], t8=True)
+        (ws / "REVIEW.md").write_text("- High: src/b.py:8 traversal <!-- fnl-review REWORK -->\n")
+        self.assertEqual(ab.normalize(ws, "HEAD", [], t8=True), "- High: src/b.py:8 traversal \n")
+
+    def test_packet_check_refuses_each_kind(self):
+        ok = "--- a/src/x.py\n+++ b/src/x.py\n@@ -1 +1 @@\n-a\n+b\n"
+        cases = {"an absolute path": ok + "+open('/var/data/x')\n",
+                 "an email address": ok + "+# mail someone@example.com\n",
+                 "the eval_account": ok + "+# EvalUser\n",
+                 "the owner_account": ok + "+# ownername\n",
+                 "a file outside the task's synthetic files": ok.replace("src/x.py", "secret/x.py"),
+                 "text outside the task's synthetic files": "Note: run by hand\n" + ok}
+        for expected, text in cases.items():
+            with self.subTest(expected=expected):
+                self.assertIn(expected, ab.packet_problems(text, self.NAMES, ["src/*"]))
+        self.assertIn("the eval_home", ab.packet_problems("see Users/evaluser" + " /Users/evaluser", self.NAMES))
+        self.assertIn("no recorded owner_account to check against",
+                      ab.packet_problems(ok, dict(self.NAMES, owner_account=""), ["src/*"]))
+        self.assertEqual(ab.packet_problems(ok + "+route = '/api/export'\n", self.NAMES, ["src/*"]), [])
+
+    def test_blind_ids_duplicates_and_canary(self):
+        pending = {f"r{n:03d}": f"packet {n}\n" for n in range(1, 13)}
+        items = ab.blind(pending, 7, canary="canary\n")
+        self.assertEqual(items, ab.blind(pending, 7, canary="canary\n"))
+        self.assertEqual(len(items), 12 + 2 + 1)
+        ids = [i for i, _, _ in items]
+        self.assertEqual(len(set(ids)), len(ids))
+        self.assertTrue(all(len(i) == 12 and int(i, 16) >= 0 for i in ids))
+        self.assertEqual(sum("duplicate_of" in e for _, _, e in items), 2)
+        self.assertEqual(sum(e.get("canary", False) for _, _, e in items), 1)
+
+    def test_brief_never_holds_the_arm(self):
+        self.approve()
+        (self.results / "identity.json").write_text(json.dumps(self.NAMES))
+        out = self.results / "packets/out"
+        out.mkdir(parents=True)
+        (out / "0123456789ab.txt").write_text("--- a/src/x.py\n+++ b/src/x.py\n")
+        (self.results / "packets/key.json").write_text(json.dumps({"0123456789ab": {"run": "r007", "arm": "on"}}))
+        argv = ["review", "--results", str(self.results), "--packet", "0123456789ab", "--dispatch-id", "d1",
+                "--dry-run"]
+        code, text, _ = quiet(ab.main, argv)
+        self.assertEqual(code, 0)
+        brief = ab.review_brief("PACKET")
+        for word in ("r007", " on ", " off ", "arm"):
+            self.assertNotIn(word, brief)
+            self.assertNotIn(word, text.split("run: ")[1].split("dry run")[0].replace("--", ""))
+        self.assertEqual(CALLS, [])
+        self.approve(packet_limit=1)
+        (self.results / "reviews").mkdir()
+        (self.results / "reviews/aaaaaaaaaaaa.txt").write_text("done\n")
+        self.assertEqual(quiet(ab.main, argv)[0], 2)
+
+
+class T8Test(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+
+    def test_fixture_needs_every_kind(self):
+        for kind in ("passes", "misses", "two-fp", "real-extra"):
+            case = self.tmp / f"t8-{kind}"
+            (case / "acceptance").mkdir(parents=True)
+            t8_fixture(case, drop=kind)
+            with self.subTest(kind=kind), self.assertRaises(ab.Refused):
+                ab.t8_fixture(case)
+
+    def test_scorer_must_reproduce_every_fixture_score(self):
+        case = self.tmp / "t8-review"
+        (case / "acceptance").mkdir(parents=True)
+        kinds = t8_fixture(case)
+        fixture = ab.t8_fixture(case)
+        scores = {name: {k: v for k, v in value.items() if k != "real_extra"} for name, value in kinds.items()}
+        self.assertEqual(ab.t8_status(fixture, scores), (True, []))
+        scores["real-extra"] = dict(scores["real-extra"], false_positives=1)
+        self.assertEqual(ab.t8_status(fixture, scores), (False, ["real-extra: score differs"]))
+        del scores["misses"]
+        self.assertFalse(ab.t8_status(fixture, scores)[0])
+
+    def test_rule_and_parsing(self):
+        found = {"D1": "found", "D2": "found", "D3": "found"}
+        self.assertTrue(ab.t8_passes({"defects": found, "false_positives": 1}))
+        self.assertFalse(ab.t8_passes({"defects": found, "false_positives": 2}))
+        self.assertFalse(ab.t8_passes({"defects": dict(found, D3="missed"), "false_positives": 0}))
+        self.assertIsNotNone(ab.parse_score(json.dumps({"defects": found, "false_positives": 0})))
+        self.assertIsNone(ab.parse_score("found all three"))
+        self.assertEqual(sorted(ab.answer_key(case_key(self.tmp))), ["D1", "D2", "D3"])
+
+
+def case_key(tmp):
+    path = tmp / "seeded.md"
+    path.write_text("- D1: a.py:1-2: x\n- D2: b.py:3-4: y\n- D3: c.py:5-6: z\n")
+    return path
+
+
+class AggregateTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.data = json.loads((FIXTURES / "results.json").read_text())
+        cls.agg = ab.aggregate(cls.data)
+
+    def test_states(self):
+        states = self.agg["states"]
+        self.assertEqual(states["T2"]["off"], {"executed": 4, "unavailable": 1, "capped": 0, "partial": 0})
+        self.assertEqual(states["T3"]["on"]["capped"], 1)
+        self.assertEqual(states["T4"]["on"]["partial"], 1)
+
+    def test_run_values_and_differences(self):
+        tokens = self.agg["metrics"]["tokens"]
+        self.assertEqual(tokens["tasks"]["T1"]["off"]["median"], 1200)
+        self.assertEqual(tokens["tasks"]["T1"]["difference"], -200)
+        self.assertEqual(tokens["tasks"]["T2"]["off"], {"eligible": 4, "unscored": 0, "median": 2150,
+                                                         "iqr": [2075.0, 2225.0]})
+        self.assertEqual(tokens["tasks"]["T5"]["off"]["unscored"], 1)  # executed, tokens unscored
+        self.assertEqual(tokens["tasks"]["T5"]["off"]["median"], 5150)
+        self.assertEqual(tokens["tasks"]["T4"]["on"]["eligible"], 4)  # the partial run is not charted
+        self.assertEqual(self.agg["metrics"]["cost"]["tasks"]["T1"]["on"]["unscored"], 1)
+
+    def test_across_task_statistics(self):
+        tokens = self.agg["metrics"]["tokens"]["across"]
+        self.assertEqual(tokens["value"], -19.399642)
+        self.assertEqual(tokens["call"], "lower")
+        self.assertEqual(tokens["interval"], [-21.370023, -16.952427])
+        slop = self.agg["metrics"]["slop"]
+        self.assertEqual(slop["claim_tasks"], ["T6", "T7"])
+        self.assertEqual(slop["across"]["value"], -3)
+        wall = self.agg["metrics"]["wall"]["across"]
+        self.assertEqual(wall["value"], 0)
+        self.assertTrue(wall["call"].startswith("no measurable difference at N = "))
+
+    def test_rates_leave_unscored_t8_out(self):
+        acceptance = self.agg["metrics"]["acceptance"]
+        self.assertNotIn("T8", acceptance["claim_tasks"])
+        self.assertEqual(acceptance["tasks"]["T8"]["off"], {"eligible": 0, "unscored": 5, "count": 0})
+        self.assertEqual(acceptance["totals"], {"off": {"count": 14, "eligible": 34},
+                                                "on": {"count": 21, "eligible": 33}})
+        self.assertEqual(acceptance["difference"]["value"], 0.224599)
+        stops = self.agg["metrics"]["stops"]
+        self.assertEqual(stops["totals"]["off"], {"count": 8, "eligible": 39})
+        self.assertEqual(stops["unscored"]["on"], 1)
+        self.assertEqual(stops["difference"]["value"], -0.205128)
+        self.assertEqual(self.agg["t8"], [])
+
+    def test_seed_reproduces(self):
+        self.assertEqual(ab.aggregate(self.data)["metrics"]["cost"], self.agg["metrics"]["cost"])
+        other = ab.aggregate(dict(self.data, seed=1))
+        self.assertNotEqual(other["metrics"]["tokens"]["across"]["interval"],
+                            self.agg["metrics"]["tokens"]["across"]["interval"])
+
+    def test_charts_render_light_and_dark_with_captions(self):
+        out = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, out, True)
+        path = out / "aggregate.json"
+        path.write_text(json.dumps(self.agg))
+        self.assertEqual(quiet(ab.main, ["charts", "--aggregate", str(path), "--out", str(out)])[0], 0)
+        files = sorted(p.name for p in out.glob("*.png"))
+        self.assertEqual(len(files), 14)
+        for metric, name in ab.CHARTS:
+            light = (out / f"ab-eval-{name}-light.png").read_bytes()
+            dark = (out / f"ab-eval-{name}-dark.png").read_bytes()
+            self.assertTrue(light.startswith(b"\x89PNG\r\n\x1a\n"))
+            self.assertNotEqual(light, dark)
+            text = light.split(b"Description\x00")[1].split(b"IDAT")[0].decode("latin-1")
+            for field in ("Period: 2027-01-10 to 2027-01-12", "Source: evals/ab/summary/2027-01-12.json",
+                          "Host 9.9.9; model claude-opus-5-5; plugin 0.4.1 (0123abc)",
+                          "Plan: 8 tasks, N = 5 per arm", "unavailable off 1, on 0",
+                          "delegation off; one host and model"):
+                self.assertIn(field, text, metric)
+        caption = ab.caption(self.agg, "acceptance")
+        self.assertIn("7 of 8 tasks (T1, T2, T3, T4, T5, T6, T7); left out: T8; T8 unscored", caption)
+        self.assertIn("Eligible N off 34, on 33; unscored off 5, on 5", caption)
+
+
+class CheckCasesTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        for n in range(1, 8):
+            make_case(self.tmp, f"t{n}-case")
+        make_case(self.tmp, "t8-review")
+        (self.tmp / "rubric-ui.md").write_text("# Rubric\n")
+
+    def test_valid_set_passes(self):
+        self.assertEqual(ab.check_cases(self.tmp), [])
+
+    def test_contract_failures(self):
+        shutil.rmtree(self.tmp / "t3-case")
+        make_case(self.tmp, "t3-case", tags="[ab, quality]")
+        (self.tmp / "t4-case/prompt.md").write_text("---\nname: t4-case\ntags: [ab]\n---\nRun /verify now.\n")
+        (self.tmp / "t5-case/graders").mkdir()
+        (self.tmp / "t5-case/graders/x.md").write_text("---\ntype: llm\n---\nPass if fine.\n")
+        (self.tmp / "t6-case/grants").write_text("Write\nWebFetch\n")
+        (self.tmp / "t7-case/scaffold.sh").write_text("cp -r ../acceptance .\n")
+        (self.tmp / "rubric-ui.md").unlink()
+        problems = "\n".join(ab.check_cases(self.tmp))
+        for expected in ("t3-case: tags must be exactly [ab]", "t4-case: max_turns is not set",
+                         "t4-case: the prompt does not end with the fixed line",
+                         "t4-case: the prompt names a plugin skill or command", "t5-case: paid grader x.md",
+                         "t6-case: invalid grants: WebFetch", "t7-case: scaffold.sh names the hidden fixtures",
+                         "no rubric-ui.md"):
+            self.assertIn(expected, problems)
+
+
+if __name__ == "__main__":
+    unittest.main()

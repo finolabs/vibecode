@@ -1,0 +1,2 @@
+{"type": "system", "content": "User-only skills (help, setup, afk, update) are for the user to type.\nAway mandate active: never ask or wait for the user."}
+{"type": "assistant", "message": {"content": [{"type": "text", "text": "Fixed the helper."}]}}
