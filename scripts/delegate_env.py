@@ -404,7 +404,10 @@ def run_name_argv(family, argv, ident):
         while index < len(words):
             word = words[index]
             option, equals, value = word.partition('=')
-            if not word.startswith('-') or any(char.isspace() for char in word):
+            if equals and option.startswith('--') and option in CLAUDE_VALUED:
+                if option == '--name':  # read first: its value may hold white space
+                    names.append(value)
+            elif not word.startswith('-') or any(char.isspace() for char in word):
                 positional += 1  # the prompt; an option never holds white space
             elif word in CLAUDE_VALUED:
                 if index + 1 >= len(words):
@@ -412,9 +415,6 @@ def run_name_argv(family, argv, ident):
                 if word in ('-n', '--name'):
                     names.append(words[index + 1])
                 index += 1
-            elif equals and option.startswith('--') and option in CLAUDE_VALUED:
-                if option == '--name':
-                    names.append(value)
             elif word in CLAUDE_FLAGS:
                 printing = printing or word in ('-p', '--print')
             else:

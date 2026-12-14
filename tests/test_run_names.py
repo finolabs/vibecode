@@ -256,7 +256,7 @@ class NameFlagTest(unittest.TestCase):
             child = self.claude("claude", "-p", "go", *name, "--model", "synthetic-model")
             code, argv, _ = self.run_wrapper(child)
             self.assertEqual((code, argv), (0, child), name)
-        for name in (["-n", "other"], ["--name=other"]):
+        for name in (["-n", "other"], ["--name=other"], ["--name=other name"]):
             code, argv, err = self.run_wrapper(self.claude("claude", "-p", "go", *name, "--model", "synthetic-model"))
             self.assertEqual((code, argv), (64, None))
             self.assertEqual(err.strip(), "delegate_env: refused: the run name differs from the ledger label")
