@@ -67,7 +67,7 @@ def command_end(text, start, statement=False):
             index = gate.skip_nested(text, index + 1, "`")
         elif char == "$" and text[index + 1:index + 2] in ("(", "{"):
             index = gate.skip_nested(text, index + 2, ")" if text[index + 1] == "(" else "}")
-        elif (char == ";" and not statement) or (char in ",."and text[index + 1:index + 2] in ("", " ", "\t", "\n")
+        elif (char == ";" and not statement) or (char in ",." and text[index + 1:index + 2] in ("", " ", "\t", "\n")
                              and text[index - 1] != "."):
             return index
         else:
