@@ -9,7 +9,7 @@ There is no exception by content: a pull request that changes the merge check or
 
 ## User scope
 
-On a converted install, preview the existing `reviews` area with only `auto_merge` changed to the requested value and today's ISO date, then follow the consent and apply procedure in [core.md](../core.md). On a legacy install, show the exact line the answer writes in `## Reviews` of local host.md, with today's date: `- Auto-merge: on (YYYY-MM-DD)` or `- Auto-merge: off (YYYY-MM-DD)`. Ask: "Merge your pull requests without asking you, whenever every review and check the merge check reads has passed, in every repository that has no setting of its own?"
+On a converted install, preview the existing `reviews` area with only `auto_merge` changed to the requested value and today's ISO date, then follow [Write converted settings](../machine-settings.md#write-converted-settings). On a legacy install, show the exact line the answer writes in `## Reviews` of local host.md, with today's date: `- Auto-merge: on (YYYY-MM-DD)` or `- Auto-merge: off (YYYY-MM-DD)`. Ask: "Merge your pull requests without asking you, whenever every review and check the merge check reads has passed, in every repository that has no setting of its own?"
 Yes: Save the on line. Every repository without a project setting merges without asking once its merge check passes. Nothing is sent.
 No: Save the off line; merges keep waiting for your go.
 Undo: Change the line to `off` through `/setup auto-merge`, or delete it.
