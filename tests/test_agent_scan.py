@@ -133,6 +133,15 @@ class AgentScanTest(unittest.TestCase):
         digest = re.search(r"Digest: ([0-9a-f]+)", preview)[1]
         self.assertIn("Updated Agents", self.run_scan(*args, "--yes", "--digest", digest))
 
+    def test_preview_without_a_data_root_creates_nothing(self):
+        root = self.config.parent
+        root.rmdir()
+        preview = self.run_scan("--host", "codex")
+        self.assertFalse(root.exists(), preview)
+        digest = re.search(r"Digest: ([0-9a-f]+)", preview)[1]
+        self.assertIn("Updated Agents", self.run_scan("--host", "codex", "--yes", "--digest", digest))
+        self.assertIn("| Codex | yes | fake 1.0 |", self.config.read_text())
+
     def test_path_output_bounds_and_os_errors(self):
         self.env["PATH"] = ":relative:" + str(self.bin)
         (self.bin / "codex").write_text("#!/bin/sh\nprintf '%05000d' 0\n")

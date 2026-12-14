@@ -5,8 +5,8 @@
 ## 1. Detect
 
 Read only; an unread fact shows "not detected", never a guess.
-User: the data root and `host.md` (`data_root.py`), `settings_setup.py check`, the scan read (`scan.md`), `mode.py show`, `matrix_setup.py show` and `recommend` (`--detected` while no scan is saved; `matrix.md`), the host's compaction setting, `command -v srt`, `setup_features.py show` (recorded answers and declines).
-Project: git root, default branch, `origin`, `.github/workflows` (names only), `.git/info/exclude`, instruction files and their Agent skills block, `work-tracking.md`, `checks_setup.py show`, `project_progress.py settings --show release`, `parallel_slots.py check-config`; `checks_setup.py detect` only when the checks row is in play, never for `/setup release`; with a saved inventory, `matrix_setup.py show` and `setup_features.py show`, else rows that need helpers say "run /setup first". Never the scan: no helper program starts and no data folder is created before an answer.
+User: the data root and `host.md` (`data_root.py`), `settings_setup.py check`, the scan preview (`scan.md`: runs each present program's `--version`, creates nothing), `mode.py show`, `matrix_setup.py show` and `recommend` (`--detected` while no scan is saved; `matrix.md`), the host's compaction setting, `command -v srt`, `setup_features.py show` (recorded answers and declines).
+Project: git root, default branch, `origin`, `.github/workflows` (names only), `.git/info/exclude`, instruction files and their Agent skills block, `work-tracking.md`, `checks_setup.py show`, `project_progress.py settings --show release`, `parallel_slots.py check-config`; `checks_setup.py detect` only when the checks row is in play, never for `/setup release` (its argv is the checks row); with a saved inventory, `matrix_setup.py show` and `setup_features.py show`, else rows that need helpers say "run /setup first". Never the scan: no helper program starts and no data folder is created before an answer.
 
 ## 2. Table
 
@@ -25,7 +25,7 @@ Columns: Setting, Recommended, Why or source, Saved in. A recorded value is show
 | Release branch default | off | `release-flow.md` |
 | Companions | missing ones (`companions.md`): install lines printed | nothing stored |
 | Instruction files | presence; "no draft now" | none; a sentence opens `instructions/procedure.md` |
-| Setup notes | inert facts, saved through the access the user's instructions approve (`tidy` "Remember or recall") | that store; report a failed write |
+| Setup notes | inert facts, through the access the user's instructions approve (`tidy`) | that store; report a failed write |
 
 | Project row | Recommended from | Writer |
 | --- | --- | --- |
@@ -56,7 +56,7 @@ No: Write nothing; the grants below are still asked.
 Undo: Each writer's backup or removal preview.
 Choices: "Yes, save these settings" / "No, keep current settings".
 User scope, fresh data root: the first write after this answer, before storage or any grant, is `update_check.py onboard first` (in `update`).
-One yes covers only the exact values shown; each writer still applies with its own token or digest. Save in table order. A row that depends on an earlier save (all after storage; matrix after scan; checks after hiding files; receipt and merge-tree after checks) previews again then and applies only an equal value; `project_progress.py settings` has no preview. One that differs, changes, expires or is refused needs a new yes for that row; others stand.
+One yes covers only the exact values shown; each writer still applies with its own token or digest. Save in table order. A row that depends on an earlier save (all after storage; matrix after scan; checks after hiding files, first previewed then; receipt and merge-tree after checks) previews again then and applies only an equal value; `project_progress.py settings` has no preview. One that differs, changes, expires or is refused needs a new yes for that row; others stand.
 
 ## 4. Grants
 
@@ -90,7 +90,7 @@ Yes: Copy locally, switch the pointer; source kept; nothing sent.
 No: Keep the files and location; ask later.
 Undo: Switch back to the retained source.
 Choices: "Yes, copy and switch" / "No, keep it here".
-After yes: `data_location.py apply --to <path> --yes --digest <full digest>` checks digest and target, copies privately without links, switches the pointer last. An invalid pointer blocks consent writes.
+After yes: `data_location.py apply --to <path> --yes --digest <full digest>`. An invalid pointer blocks consent writes.
 
 ## 5. Report
 

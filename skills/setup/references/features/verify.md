@@ -6,7 +6,7 @@ Every question follows [interview.md](../interview.md) (advisory, agent judgment
 
 ## Find the checks
 
-Run `python3 -I <this skill folder>/scripts/checks_setup.py detect` from inside the repository. It reads, and never runs, the lint, test, typecheck and build scripts in `package.json`, the Python test runner and the test, lint and check targets of the `Makefile`, and proposes checks only from those. With no test found, it proposes Go, Rust, Swift, Elixir, Dart or Maven's own.
+Run `python3 -I <this skill folder>/scripts/checks_setup.py detect`. It reads, and never runs, the lint, test, typecheck and build scripts in `package.json`, the Python test runner and the test, lint and check targets of the `Makefile`, and proposes checks only from those. With no test found, it proposes Go, Rust, Swift, Elixir, Dart or Maven's own.
 It chooses pytest only when declared: as a dependency in `pyproject.toml` (project, optional, dependency-group or Poetry tables), a `[tool.pytest]` table, a `pytest.ini` `[pytest]` or a `setup.cfg` `[tool:pytest]` section. It chooses unittest only when a test module in `tests/` imports `unittest`; with neither it lists the Python project as skipped with "test runner not declared".
 CI workflows in `.github/workflows` are evidence, not checks: under `found in CI, add with --check if you want it` it lists the first line of each job's `run:` keys (at most 120 characters, control characters replaced, with the job name when plainly readable) and converts none. One may be an action's input.
 It prints sources, ordered proposed names and JSON argv arrays, reasons for skips, and CI evidence. It never converts shell strings.
@@ -17,9 +17,9 @@ At detection, preview and read, the best-effort guard refuses shells, launchers 
 
 ## Save the list
 
-Run `checks_setup.py preview --check '<name>=<JSON array>'`, one `--check` per check in order, safely quoted. Named unittest modules save light (a mark; all take the heavy-job lock); `--heavy <name>` overrides. Show it as the checks row of the `/setup project` table, saved under the one approval (`core.md`): the list goes to this repository's .finolabs/vibecode/checks.json and its approval to your private state folder.
+Show the detected argv as the checks row of the `/setup project` table, saved under the one approval (`core.md`): the list goes to this repository's .finolabs/vibecode/checks.json and its approval to your private state folder. Only after that yes run `checks_setup.py preview --check '<name>=<JSON array>'`, one `--check` per check in order, safely quoted. Named unittest modules save light (a mark; all take the heavy-job lock); `--heavy <name>` overrides.
 The checks run this repository's own code on your computer, as cloud CI does, so use them only on code you are willing to run. Nothing runs now. Undo: `checks_setup.py remove` and approve its preview.
-After that yes run `checks_setup.py apply --yes --digest <Digest>`. It refuses a preview older than 60 minutes, a file changed since the preview, a link on the path and anything the limits above refuse.
+Run `checks_setup.py apply --yes --digest <Digest>` only when the preview's list equals the argv shown; else ask again. It refuses a preview older than 60 minutes, a file changed since the preview, a link on the path and anything the limits above refuse.
 
 Worktrees share the main checkout's file. Apply adds `.finolabs/` to `.git/info/exclude` once, never to `.gitignore`, and keeps a replaced file as `checks.json.bak-<date>`. A file edited or supplied by a branch no longer matches its approval: nothing runs and the receipt is off until setup runs again. An invalid file is unset for that repository only, never repaired. Resave any host.md `## Checks` list and delete that unread section manually.
 

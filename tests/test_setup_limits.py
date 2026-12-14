@@ -603,8 +603,14 @@ class SimpleSetupContractTests(unittest.TestCase):
         # setup reads only project files and a saved inventory; G4's undo removes the name, not only its approval.
         detect = section((REFS / "core.md").read_text(), "## 1. Detect", "## 2. Table")
         user, project = detect.split("\nUser:", 1)[1].split("\nProject:", 1)
-        self.assertIn("the scan read", user)
-        self.assertNotIn("the scan read", project)
+        self.assertIn("the scan preview (`scan.md`: runs each present program's `--version`, creates nothing)", user)
+        self.assertNotIn("the scan", project.split("Never the scan")[0])
+        # Round 4, security B2: the checks row shows detect's argv; its preview writes state, so it runs after the yes.
+        self.assertIn("never for `/setup release` (its argv is the checks row)", project)
+        self.assertIn("checks after hiding files, first previewed then", (REFS / "core.md").read_text())
+        verify = (REFS / "features/verify.md").read_text()
+        self.assertLess(verify.index("Show the detected argv"), verify.index("Only after that yes run `checks_setup.py preview"))
+        self.assertIn("only when the preview's list equals the argv shown", verify)
         self.assertIn("Never the scan: no helper program starts and no data folder is created before an answer", project)
         self.assertIn('else rows that need helpers say "run /setup first"', project)
         for name in ("delegation.md", "roles.md"):
