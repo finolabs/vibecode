@@ -1,0 +1,404 @@
+#!/usr/bin/env python3
+"""Claude Code PreToolUse run-name gate (docs/specs/run-names.md part C); every other path prints nothing, exit 0.
+
+It may deny one Bash call that dispatches `delegate_env.py` for an open ledger record when the call's description is
+not the record's label, or its stdout log is not named after the record's log stem. The command is read lexically in
+memory only: never expanded, run, stored, logged, printed or sent. It never prints an allow.
+"""
+
+import os
+import re
+import signal
+import stat
+import sys
+
+INPUT_LIMIT = 64 * 1024
+LEDGER_LIMIT = 4 * 1024 * 1024
+LABEL_LIMIT = 120
+DISPATCH_ID = re.compile(r'd[0-9]{8}-[0-9]{6}-[0-9a-f]{4}')
+SLUG = re.compile(r'[a-z0-9]+(?:-[a-z0-9]+)*')
+ASSIGNMENT = re.compile(r'[A-Za-z_][A-Za-z0-9_]*=')
+MESSAGE = ('Run-name gate: a delegated run must carry its ledger label as the Bash description and write its log '
+           'under the ledger log stem (delegate references/loop.md step 4).')
+OPERATORS = ('&&', '||', ';;', '|&', '&>>', '&>', '>>', '<<<', '<<-', '<<', '<>', '>|', '>&', '<&',
+             '>', '<', ';', '&', '|', '(', ')')
+SEPARATORS = {';', '&&', '||', '&', '|', '|&', '\n'}
+REDIRECTS = {'>', '>>', '<', '<<<', '<>', '>|', '>&', '<&', '&>', '&>>'}
+RESERVED = {'if', 'then', 'else', 'elif', 'fi', 'while', 'until', 'for', 'do', 'done', 'case', 'esac', 'function',
+            'select', '{', '}', '[[', ']]', '!', 'time', 'coproc'}
+PYTHON = {'python', 'python3'}
+INTERPRETER_FLAGS = {'-I', '-B', '-E', '-s', '-S', '-u', '-IB', '-BI'}
+WRAPPER_OPTIONS = {'--family', '--dispatch-id', '--hard-cap-minutes', '--claude-config-dir', '--codex-home'}
+UNCERTAIN_TARGET = set('$`~*?[')
+
+
+class Uncertain(Exception):
+    """The command cannot be classified with certainty: no decision."""
+
+
+class Word:
+    def __init__(self, raw, text):
+        self.raw = raw  # as written
+        self.text = text  # quotes and escapes removed; expansions kept as written
+
+    def base(self):
+        return self.text.rsplit('/', 1)[-1]
+
+
+def skip_nested(command, index, closer):
+    """Index after the `closer` that ends a `$(`, `${` or backtick unit started before `index`; quotes nest."""
+    depth = 1
+    while index < len(command):
+        char = command[index]
+        if char == '\\':
+            index += 2
+            continue
+        if closer == '`':
+            if char == '`':
+                return index + 1
+            index += 1
+            continue
+        if char == "'":
+            end = command.find("'", index + 1)
+            if end < 0:
+                raise Uncertain()
+            index = end + 1
+            continue
+        if char == '"':
+            index = read_double(command, index + 1)[0]
+            continue
+        if char == '`':
+            index = skip_nested(command, index + 1, '`')
+            continue
+        if char == '$' and command[index + 1:index + 2] in ('(', '{'):
+            index = skip_nested(command, index + 2, ')' if command[index + 1] == '(' else '}')
+            continue
+        opener = '(' if closer == ')' else '{'
+        if char == opener:
+            depth += 1
+        elif char == closer:
+            depth -= 1
+            if depth == 0:
+                return index + 1
+        index += 1
+    raise Uncertain()
+
+
+def read_double(command, index):
+    """(index after the closing quote, text) of a double-quoted string whose opening quote is before `index`."""
+    text = []
+    while index < len(command):
+        char = command[index]
+        if char == '"':
+            return index + 1, ''.join(text)
+        if char == '\\' and index + 1 < len(command):
+            following = command[index + 1]
+            text.append(following if following in '$`"\\\n' else char + following)
+            index += 2
+        elif char == '`' or (char == '$' and command[index + 1:index + 2] in ('(', '{')):
+            end = skip_nested(command, index + 1 if char == '`' else index + 2,
+                              '`' if char == '`' else (')' if command[index + 1] == '(' else '}'))
+            text.append(command[index:end])
+            index = end
+        else:
+            text.append(char)
+            index += 1
+    raise Uncertain()
+
+
+def tokens(command):
+    """Words, IO numbers and operators of the command; Uncertain on anything it cannot read lexically."""
+    out, index, size = [], 0, len(command)
+    while index < size:
+        char = command[index]
+        if char in ' \t':
+            index += 1
+        elif command.startswith('\\\n', index):
+            index += 2
+        elif char == '#':
+            end = command.find('\n', index)
+            index = size if end < 0 else end
+        elif char == '\n':
+            out.append(('op', '\n'))
+            index += 1
+        elif char in ';&|<>()':
+            op = next(op for op in OPERATORS if command.startswith(op, index))
+            if op in ('<', '>') and command[index + 1:index + 2] == '(':
+                raise Uncertain()  # process substitution
+            out.append(('op', op))
+            index += len(op)
+        else:
+            start, text = index, []
+            while index < size and command[index] not in ' \t\n;&|<>()':
+                char = command[index]
+                if char == '\\':
+                    if index + 1 >= size:
+                        raise Uncertain()
+                    if command[index + 1] != '\n':
+                        text.append(command[index + 1])
+                    index += 2
+                elif char == "'":
+                    end = command.find("'", index + 1)
+                    if end < 0:
+                        raise Uncertain()
+                    text.append(command[index + 1:end])
+                    index = end + 1
+                elif char == '"':
+                    index, part = read_double(command, index + 1)
+                    text.append(part)
+                elif char == '`' or (char == '$' and command[index + 1:index + 2] in ('(', '{')):
+                    end = skip_nested(command, index + 1 if char == '`' else index + 2,
+                                      '`' if char == '`' else (')' if command[index + 1] == '(' else '}'))
+                    text.append(command[index:end])
+                    index = end
+                else:
+                    text.append(char)
+                    index += 1
+            raw = command[start:index]
+            if raw.isdigit() and index < size and command[index] in '<>':
+                out.append(('io', raw))
+            else:
+                out.append(('word', Word(raw, ''.join(text))))
+    return out
+
+
+def simple_commands(items):
+    """[(words, redirects, piped)] at the top level; a redirect is (fd or None, operator, target Word)."""
+    commands, words, redirects, io = [], [], [], None
+    index = 0
+    while index < len(items):
+        kind, value = items[index]
+        if kind == 'io':
+            io = value
+        elif kind == 'op' and value in REDIRECTS:
+            if index + 1 >= len(items) or items[index + 1][0] != 'word':
+                raise Uncertain()
+            redirects.append((io, value, items[index + 1][1]))
+            io = None
+            index += 1
+        elif kind == 'op' and value in SEPARATORS:
+            if words or redirects:
+                commands.append((words, redirects, value in ('|', '|&')))
+            elif value != '\n':
+                raise Uncertain()
+            words, redirects = [], []
+        elif kind == 'op':
+            raise Uncertain()  # a subshell, a case arm, a here-document or a function definition
+        else:
+            if not words and value.raw in RESERVED:
+                raise Uncertain()  # a compound statement or brace group
+            words.append(value)
+        index += 1
+    if io is not None:
+        raise Uncertain()
+    if words or redirects:
+        commands.append((words, redirects, False))
+    return commands
+
+
+def literal_id(word):
+    """The id a word spells literally, bare or in one pair of quotes; Uncertain for any other value."""
+    raw = word.raw
+    if len(raw) >= 2 and raw[0] == raw[-1] and raw[0] in '\'"':
+        raw = raw[1:-1]
+    if not DISPATCH_ID.fullmatch(raw):
+        raise Uncertain()
+    return raw
+
+
+def dispatch(command):
+    """(id, stdout) of the one dispatch in the command. stdout is a target Word, None for no redirect, or
+    Ellipsis when the log check cannot decide. Uncertain when the command holds no single readable dispatch."""
+    commands = simple_commands(tokens(command))
+    found = [(words, redirects, piped, index) for words, redirects, piped in commands
+             for index, word in enumerate(words) if word.base() == 'delegate_env.py']
+    if len(found) != 1:
+        raise Uncertain()
+    words, redirects, piped, script = found[0]
+    position, ids = 0, []
+    while position < script and ASSIGNMENT.match(words[position].raw):
+        name, _, value = words[position].raw.partition('=')
+        if name == 'FNL_DISPATCH_ID':
+            if ids:
+                raise Uncertain()  # a repeated prefix
+            ids.append(literal_id(Word(value, '')))
+        position += 1
+    if position >= script or words[position].base() not in PYTHON:
+        raise Uncertain()
+    if any(word.raw not in INTERPRETER_FLAGS for word in words[position + 1:script]):
+        raise Uncertain()
+    seen, position = set(), script + 1
+    while position < len(words) and words[position].raw != '--':
+        option = words[position].raw
+        if option not in WRAPPER_OPTIONS or option in seen or position + 1 >= len(words):
+            raise Uncertain()
+        seen.add(option)
+        if option == '--dispatch-id':
+            ids.append(literal_id(words[position + 1]))
+        position += 2
+    if position >= len(words) or not ids or len(set(ids)) != 1:
+        raise Uncertain()
+    return ids[0], (Ellipsis if piped else stdout_target(redirects))
+
+
+def stdout_target(redirects):
+    """The dispatch's own stdout target, applied left to right as the shell does."""
+    inherit = None
+    targets = {'1': inherit, '2': inherit}
+    for io, op, target in redirects:
+        if op in ('<', '<<<'):
+            if io in ('1', '2'):
+                return Ellipsis
+            continue
+        fd = io or ('0' if op == '<&' else '1')
+        if op in ('&>', '&>>'):
+            if io is not None:
+                return Ellipsis
+            targets['1'] = targets['2'] = target
+        elif op in ('>&', '<&'):
+            name = target.raw
+            if name in ('1', '2') and fd in ('1', '2'):
+                targets[fd] = targets[name]
+            elif fd in ('1', '2') and op == '>&' and io is None and not name.isdigit() and name != '-':
+                targets['1'] = targets['2'] = target
+            elif fd in ('1', '2'):
+                return Ellipsis
+        elif op in ('<>', '>|'):
+            if fd in ('1', '2'):
+                return Ellipsis
+        elif fd in ('1', '2'):
+            targets[fd] = target
+    return targets['1']
+
+
+def log_ok(target, ident, slug):
+    """True when the stdout target names `<id>-<slug>.json` or `.log` in a `.finolabs/logs` folder."""
+    if target is Ellipsis:
+        return True  # cannot compare: only the description is enforced
+    if target is None:
+        return False
+    raw = target.raw
+    if any(char in UNCERTAIN_TARGET for char in raw):
+        return True
+    if len(raw) >= 2 and raw[0] == raw[-1] and raw[0] in '\'"':
+        raw = raw[1:-1]
+    parts = raw.split('/')
+    return parts[-3:-1] == ['.finolabs', 'logs'] and parts[-1] in (f'{ident}-{slug}.json', f'{ident}-{slug}.log')
+
+
+def ledger_record(ident):
+    """The open start record of `ident`, kept to the six fields the gate reads; None for no decision."""
+    import json
+    import data_root as dr
+    with dr.root_folder() as folder:
+        fd = os.open('ledger.jsonl', os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=folder)
+        try:
+            info = os.fstat(fd)
+            if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o022
+                    or info.st_nlink != 1 or info.st_size > LEDGER_LIMIT):
+                return None
+            chunks, size = [], 0
+            while size <= LEDGER_LIMIT:
+                chunk = os.read(fd, 65536)
+                if not chunk:
+                    break
+                chunks.append(chunk)
+                size += len(chunk)
+        finally:
+            os.close(fd)
+    data = b''.join(chunks)
+    if len(data) != info.st_size:
+        return None
+    needle, records = ident.encode(), []
+    for line in data.split(b'\n'):
+        if needle not in line:
+            continue
+        record = json.loads(line)  # a malformed line of this id raises: no decision
+        if not isinstance(record, dict):
+            return None
+        if record.get('id') == ident:
+            records.append(record)
+    starts = [record for record in records if record.get('event') == 'start']
+    if len(starts) != 1 or any(record.get('event') in ('finish', 'ended') for record in records):
+        return None
+    start = {key: starts[0].get(key) for key in ('agent', 'model', 'project', 'task', 'slug', 'log')}
+    if not all(isinstance(start[key], str) for key in ('agent', 'model', 'project', 'task')):
+        return None
+    if start['slug'] is not None and not (isinstance(start['slug'], str) and len(start['slug']) <= 40
+                                          and SLUG.fullmatch(start['slug'])):
+        return None
+    if start['log'] is not None and not isinstance(start['log'], bool):
+        return None
+    return start
+
+
+def decide(event):
+    """The deny reason for this hook input, or None for no decision."""
+    if not isinstance(event, dict) or event.get('tool_name') != 'Bash':
+        return None
+    tool_input = event.get('tool_input')
+    if not isinstance(tool_input, dict):
+        return None
+    command, description = tool_input.get('command'), tool_input.get('description')
+    if not isinstance(command, str) or not isinstance(description, str):
+        return None
+    try:
+        ident, stdout = dispatch(command)
+    except (Uncertain, IndexError, StopIteration):
+        return None
+    try:
+        record = ledger_record(ident)
+    except Exception:
+        return None
+    if record is None:
+        return None
+    from run_names import run_label
+    label = run_label(record['agent'], record['model'], record['project'], record['task'])
+    checks_log = record['slug'] is not None and record['log'] is True
+    if description == label and (not checks_log or log_ok(stdout, ident, record['slug'])):
+        return None
+    reason = MESSAGE
+    if len(label) <= LABEL_LIMIT and all(' ' <= char <= '~' for char in label):
+        reason += f' Expected description: {label}.'
+    if checks_log:
+        reason += f' Expected log: .finolabs/logs/{ident}-{record["slug"]}.json or .log.'
+    return reason
+
+
+def main():
+    try:
+        signal.signal(signal.SIGALRM, lambda *_: os._exit(0))
+        signal.setitimer(signal.ITIMER_REAL, 1.0)
+        if os.environ.get('FNL_RUN_NAME_GATE', '').lower() in {'off', '0', 'false', 'no'}:
+            return 0
+        # Decide nothing unless this file is the plugin's own script (docs/specs/run-names.md, Launch).
+        root = os.environ.get('CLAUDE_PLUGIN_ROOT')
+        if not root or not os.path.isabs(root):
+            return 0
+        root = os.path.realpath(root)
+        if os.path.commonpath([root, os.path.realpath(__file__)]) != root:
+            return 0
+        import json
+        raw = sys.stdin.buffer.read(INPUT_LIMIT)
+        if len(raw) == INPUT_LIMIT:
+            return 0
+        sys.dont_write_bytecode = True
+        sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+        reason = decide(json.loads(raw))
+        if reason is not None:
+            # Claude Code's documented PreToolUse JSON decision, with exit 0, written after every check.
+            os.write(1, (json.dumps({'hookSpecificOutput': {
+                'hookEventName': 'PreToolUse', 'permissionDecision': 'deny',
+                'permissionDecisionReason': reason}}) + '\n').encode())
+    except BaseException:
+        pass
+    finally:
+        try:
+            signal.setitimer(signal.ITIMER_REAL, 0)
+        except Exception:
+            pass
+    return 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())
