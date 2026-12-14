@@ -564,7 +564,7 @@ class RouteEvidenceNoteTest(unittest.TestCase):
                          patch.object(mc, "away_receipt", return_value=False), patch("sys.stdout", out):
                         code = mc.main(["7", "--repo", "owner/demo", *flags])
                     lines = [line for line in out.getvalue().splitlines() if not line.startswith("note  route")]
-                    outputs.append((code, lines, record.call_args))
+                    outputs.append((code, lines, record.call_args.args[:6]))  # the gate's reasons and kinds
                 with self.subTest(verdict=verdict[0], flags=flags):
                     self.assertEqual(outputs[1], outputs[0])
                     self.assertEqual(outputs[2], outputs[0])
