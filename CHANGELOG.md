@@ -5,6 +5,8 @@ All notable changes to this plugin are documented here. The format follows [Keep
 ## [Unreleased]
 
 - A handover save or take keeps the recorded coordinator when the session ID cannot be matched.
+- Single-repository and all-repository handovers share an advisory stop procedure. The replacement reuses the outgoing coordinator's recorded confirmation.
+
 - Setup checks ignore polling intervals when comparing load limits.
 - Session startup shows the repository holder’s age and marks old records as stale.
 - Cleanup archives worktrees with the same folder name separately.

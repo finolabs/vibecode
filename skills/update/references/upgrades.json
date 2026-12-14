@@ -921,6 +921,16 @@
           "text": "Update scripts and kept briefs: ledger.py start needs --level and the routed install; finish reviews with --actual-model <id>; briefs need the worker and foreground rules."
         }
       ]
+    },
+    {
+      "version": "0.4.1",
+      "items": [
+        {
+          "id": "0.4.1/handover-coordinator",
+          "kind": "info",
+          "text": "Use the outgoing coordinator's safe-to-take-over record when switching sessions. Update an earlier registry entry with afk.py repos coordinator and the replacement's verified session ID."
+        }
+      ]
     }
   ]
 }
