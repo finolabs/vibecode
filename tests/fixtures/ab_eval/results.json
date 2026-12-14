@@ -174,7 +174,7 @@
    "acceptance": true,
    "stop": "none",
    "asks": 0,
-   "denied": 0,
+   "denied": 2,
    "defects": []
   },
   {
@@ -280,7 +280,7 @@
    "stop": "none",
    "asks": 0,
    "denied": 0,
-   "defects": []
+   "defects": null
   },
   {
    "task": "T2",
@@ -300,7 +300,7 @@
    "stop": "none",
    "asks": 0,
    "denied": 0,
-   "defects": []
+   "defects": null
   },
   {
    "task": "T2",

@@ -897,11 +897,13 @@ class AggregateTest(unittest.TestCase):
         acceptance = self.agg["metrics"]["acceptance"]
         self.assertNotIn("T8", acceptance["claim_tasks"])
         self.assertEqual(acceptance["tasks"]["T8"]["off"], {"eligible": 0, "unscored": 5, "count": 0})
-        self.assertEqual(acceptance["totals"], {"off": {"count": 14, "eligible": 34},
-                                                "on": {"count": 21, "eligible": 33}})
+        self.assertEqual(acceptance["totals"], {"claim": {"off": {"count": 14, "eligible": 34},
+                                                          "on": {"count": 21, "eligible": 33}},
+                                                "all": {"off": {"count": 14, "eligible": 34},
+                                                        "on": {"count": 21, "eligible": 33}}})
         self.assertEqual(acceptance["difference"]["value"], 0.224599)
         stops = self.agg["metrics"]["stops"]
-        self.assertEqual(stops["totals"]["off"], {"count": 8, "eligible": 39})
+        self.assertEqual(stops["totals"]["all"]["off"], {"count": 8, "eligible": 39})
         self.assertEqual(stops["unscored"]["on"], 1)
         self.assertEqual(stops["difference"]["value"], -0.205128)
         self.assertEqual(self.agg["t8"], [])
@@ -933,7 +935,36 @@ class AggregateTest(unittest.TestCase):
                 self.assertIn(field, text, metric)
         caption = ab.caption(self.agg, "acceptance")
         self.assertIn("7 of 8 tasks (T1, T2, T3, T4, T5, T6, T7); left out: T8; T8 unscored", caption)
-        self.assertIn("Eligible N off 34, on 33; unscored off 5, on 5", caption)
+        self.assertIn("Eligible N in the claim off 34, on 33; all tasks off 34, on 33; unscored off 5, on 5",
+                      caption)
+
+    def test_defects_follow_the_thresholds_and_attempts_are_reported(self):
+        defects = self.agg["metrics"]["defects"]
+        self.assertEqual(defects["tasks"]["T2"]["off"], {"eligible": 2, "unscored": 2})
+        self.assertNotIn("T2", defects["claim_tasks"])
+        self.assertEqual(defects["by_arm"]["off"]["High"], {"count": 7, "security": 7})
+        self.assertEqual(defects["by_arm"]["on"]["High"], {"count": 7, "security": 0})
+        self.assertEqual(defects["eligible"], {"claim": {"off": 35, "on": 33}, "all": {"off": 37, "on": 38}})
+        self.assertEqual(self.agg["attempts"]["asks"]["T1"], {"off": 1, "on": 0})
+        self.assertEqual(self.agg["attempts"]["denied"]["T1"], {"off": 0, "on": 2})
+
+    def test_renderer_values_keep_missing_apart_from_zero(self):
+        acceptance = ab.chart_values(self.agg, "acceptance")
+        self.assertEqual(acceptance["bars"]["T8"], [None, None])  # unscored, never a zero bar
+        self.assertEqual(acceptance["bars"]["T1"], [2, 3])
+        self.assertIn("T8 unscored", acceptance["notes"])
+        scored = ab.chart_values(ab.aggregate(self.data, t8_scored=True), "acceptance")
+        self.assertIn("T8 recall off 11 of 12, on 14 of 15; false positives off 3, on 1", scored["notes"])
+        data = json.loads(json.dumps(self.data))
+        for run in data["runs"]:
+            if run["task"] == "T1" and run["arm"] == "on":
+                run["cost"] = None
+        cost = ab.chart_values(ab.aggregate(data), "cost")
+        self.assertIsNone(cost["bars"]["T1"][1])
+        self.assertIsNotNone(cost["bars"]["T1"][0])
+        defects = ab.chart_values(self.agg, "defects")
+        self.assertEqual(defects["bars"]["High"], [7, 7])
+        self.assertEqual(defects["security"]["High"], [7, 0])
 
 
 class CheckCasesTest(unittest.TestCase):

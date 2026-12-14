@@ -1267,6 +1267,8 @@ def observation(run, metric, t8_scored):
         if run["task"] == "T8":  # its own rule, from a valid score under a passing calibration only
             return t8_passes(run["t8"]) if t8_scored and valid_score(run.get("t8")) else None
         return run.get("acceptance") if isinstance(run.get("acceptance"), bool) else None
+    if metric == "defects":  # a reviewed packet: its list of findings, possibly empty
+        return run["defects"] if isinstance(run.get("defects"), list) else None
     if metric == "stops":
         return run.get("stop") in ("asked", "blocked") if run.get("stop") in ("none", "limit", "asked",
                                                                                 "blocked") else None
@@ -1310,7 +1312,7 @@ def aggregate(data, t8_scored=False):
                                             and r["state"] == s)
                                      for s in ("executed", "unavailable", "capped", "partial")} for arm in ARMS}
     executed = [r for r in runs if r["state"] == "executed"]
-    for metric in (*CONTINUOUS, "acceptance", "stops"):
+    for metric in (*CONTINUOUS, "acceptance", "stops", "defects"):
         values = {t: {a: [] for a in ARMS} for t in plan_tasks}
         unscored = {t: {a: 0 for a in ARMS} for t in plan_tasks}
         for run in executed:
@@ -1338,7 +1340,7 @@ def aggregate(data, t8_scored=False):
                     draws[t].append(on - off)
                 if claim:
                     across_draws.append(across([medians[t] for t in claim], metric))
-        else:
+        elif metric != "defects":
             pooled = []
             for _ in range(RESAMPLES if claim else 0):
                 rate = {}
@@ -1354,7 +1356,7 @@ def aggregate(data, t8_scored=False):
                 if vals and metric in CONTINUOUS:
                     q = [quantile(vals, 0.25), quantile(vals, 0.75)]
                     row[arm].update(median=r6(statistics.median(vals)), iqr=[r6(q[0]), r6(q[1])])
-                elif metric not in CONTINUOUS:
+                elif metric not in CONTINUOUS and metric != "defects":
                     row[arm]["count"] = sum(vals)
             if metric in CONTINUOUS and t in draws:
                 diff = statistics.median(values[t]["on"]) - statistics.median(values[t]["off"])
@@ -1374,6 +1376,15 @@ def aggregate(data, t8_scored=False):
                     [float(r["tokens"][p]) for r in executed if r["task"] == t and r["arm"] == a
                      and observation(r, "tokens", t8_scored) is not None]))
                     for p in TOKEN_PARTS} for a in ARMS if values[t][a]} for t in tasks}
+        elif metric == "defects":  # counts by severity over the claim's reviewed runs only
+            entry["by_arm"] = {a: {s: {"count": 0, "security": 0} for s in SEVERITIES} for a in ARMS}
+            for a in ARMS:
+                for finding in (f for t in claim for found in values[t][a] for f in found):
+                    if isinstance(finding, dict) and finding.get("severity") in SEVERITIES:
+                        cell = entry["by_arm"][a][finding["severity"]]
+                        cell["count"] += 1
+                        cell["security"] += bool(finding.get("security"))
+            entry["reliable"] = isinstance(data.get("canary_recall"), int) and data["canary_recall"] >= 2
         else:
             rates = {a: (sum(sum(values[t][a]) for t in claim) / sum(len(values[t][a]) for t in claim)
                          if claim else None) for a in ARMS}
@@ -1381,21 +1392,21 @@ def aggregate(data, t8_scored=False):
             entry["rate"] = {a: r6(v) for a, v in rates.items()}
             entry["difference"] = {"value": r6(rates["on"] - rates["off"]) if claim else None, "interval": bounds,
                                    "call": call(bounds, n_off, n_on)}
-            entry["totals"] = {a: {"count": sum(sum(values[t][a]) for t in tasks),
-                                   "eligible": sum(len(values[t][a]) for t in tasks)} for a in ARMS}
-        entry["eligible"] = {a: sum(len(values[t][a]) for t in tasks) for a in ARMS}
+            entry["totals"] = {label: {a: {"count": sum(sum(values[t][a]) for t in group),
+                                           "eligible": sum(len(values[t][a]) for t in group)} for a in ARMS}
+                               for label, group in (("claim", claim), ("all", tasks))}
+        entry["eligible"] = {label: {a: sum(len(values[t][a]) for t in group) for a in ARMS}
+                             for label, group in (("claim", claim), ("all", tasks))}
         entry["unscored"] = {a: sum(unscored[t][a] for t in tasks) for a in ARMS}
         out["metrics"][metric] = entry
-    defects = {a: {s: {"count": 0, "security": 0} for s in SEVERITIES} for a in ARMS}
-    for run in executed:
-        for finding in run.get("defects") or []:
-            if finding.get("severity") in SEVERITIES:
-                cell = defects[run["arm"]][finding["severity"]]
-                cell["count"] += 1
-                cell["security"] += bool(finding.get("security"))
-    reliable = isinstance(data.get("canary_recall"), int) and data["canary_recall"] >= 2
-    out["metrics"]["defects"] = {"by_arm": defects, "reliable": reliable,
-                                 "tasks": sorted({r["task"] for r in executed if r.get("defects") is not None})}
+    # Attempts, reported apart and never as stops: AskUserQuestion calls and denied tool calls per task and arm;
+    # None when a run did not record its count.
+    def attempts_of(kind, task, arm):
+        counts = [r.get(kind) for r in executed if r["task"] == task and r["arm"] == arm]
+        return sum(counts) if all(type(c) is int and c >= 0 for c in counts) else None
+
+    out["attempts"] = {kind: {t: {a: attempts_of(kind, t, a) for a in ARMS} for t in plan_tasks}
+                       for kind in ("asks", "denied")}
     out["t8"] = [{"arm": r["arm"], "recall": sum(v == "found" for v in r["t8"]["defects"].values()),
                   "false_positives": r["t8"]["false_positives"]}
                  for r in executed if t8_scored and r["task"] == "T8" and valid_score(r.get("t8"))]
@@ -1470,8 +1481,10 @@ class Canvas:
                 + meta + chunk(b"IDAT", zlib.compress(raw, 9)) + chunk(b"IEND", b""))
 
 
-THEMES = {"light": {"bg": (255, 255, 255), "fg": (30, 30, 30), "off": (140, 144, 152), "on": (47, 111, 222)},
-          "dark": {"bg": (24, 24, 27), "fg": (230, 230, 230), "off": (120, 124, 132), "on": (110, 160, 255)}}
+THEMES = {"light": {"bg": (255, 255, 255), "fg": (30, 30, 30), "off": (140, 144, 152), "on": (47, 111, 222),
+                    "security": (196, 58, 49)},
+          "dark": {"bg": (24, 24, 27), "fg": (230, 230, 230), "off": (120, 124, 132), "on": (110, 160, 255),
+                   "security": (240, 110, 100)}}
 CHARTS = (("tokens", "tokens"), ("cost", "cost"), ("acceptance", "acceptance"), ("defects", "defects"),
           ("slop", "ui-slop"), ("wall", "wall-time"), ("stops", "human-stops"))
 TITLES = {"tokens": "Tokens per task (median, off vs on)", "cost": "Cost per task in US$ (median, off vs on)",
@@ -1483,19 +1496,20 @@ def caption(agg, metric):
     """The caption fields every chart and its README caption state."""
     plan = agg["plan"]["tasks"]
     entry = agg["metrics"][metric]
-    contributing = entry["tasks"] if metric == "defects" else entry["claim_tasks"]
+    contributing = entry["claim_tasks"]
     left = [t for t in plan if t not in contributing]
     unavailable = {a: sum(agg["states"][t][a]["unavailable"] for t in plan) for a in ARMS}
     executed = {a: sum(agg["states"][t][a]["executed"] for t in plan) for a in ARMS}
+    eligible = entry["eligible"]
     lines = [f"Period: {agg['period'][0]} to {agg['period'][-1]}",
              f"Source: evals/ab/summary/{agg['period'][-1]}.json",
              f"Host {agg['host_version']}; model {agg['model']}; plugin {agg['plugin_version']} "
              f"({agg['plugin_commit']})",
              f"Plan: {len(plan)} tasks, N = {agg['plan']['n']} per arm; executed off {executed['off']}, on "
-             f"{executed['on']}; unavailable off {unavailable['off']}, on {unavailable['on']}"]
-    if metric != "defects":
-        lines.append(f"Eligible N off {entry['eligible']['off']}, on {entry['eligible']['on']}; unscored off "
-                     f"{entry['unscored']['off']}, on {entry['unscored']['on']}")
+             f"{executed['on']}; unavailable off {unavailable['off']}, on {unavailable['on']}",
+             f"Eligible N in the claim off {eligible['claim']['off']}, on {eligible['claim']['on']}; all tasks off "
+             f"{eligible['all']['off']}, on {eligible['all']['on']}; unscored off {entry['unscored']['off']}, on "
+             f"{entry['unscored']['on']}"]
     note = f"{len(contributing)} of {len(plan)} tasks ({', '.join(contributing) or 'none'})"
     if left:
         note += "; left out: " + ", ".join(left)
@@ -1507,42 +1521,77 @@ def caption(agg, metric):
     return lines
 
 
+def chart_values(agg, metric):
+    """What the renderer draws: {"bars": {label: [off, on]}, "intervals", "security", "notes"}. A missing median or
+    an arm with no eligible run is None, drawn as missing, never as zero."""
+    entry = agg["metrics"][metric]
+    bars, intervals, security, notes = {}, {}, {}, []
+    if metric == "defects":
+        if entry["reliable"]:
+            for severity in SEVERITIES:
+                bars[severity] = [entry["by_arm"][a][severity]["count"] for a in ARMS]
+                security[severity] = [entry["by_arm"][a][severity]["security"] for a in ARMS]
+        else:
+            notes.append("Unreliable: canary recall below 2 of 3; not charted")
+    else:
+        for task, row in sorted(entry["tasks"].items()):
+            if metric in CONTINUOUS:
+                bars[task] = [row[a].get("median") for a in ARMS]
+                intervals[task] = row.get("interval")
+            else:
+                bars[task] = [row[a]["count"] if row[a]["eligible"] else None for a in ARMS]
+    if metric == "acceptance":
+        if not agg["t8_scored"]:
+            notes.append("T8 unscored")
+        else:
+            found = {a: [r for r in agg["t8"] if r["arm"] == a] for a in ARMS}
+            notes.append(f"T8 recall off {sum(r['recall'] for r in found['off'])} of {3 * len(found['off'])}, on "
+                         f"{sum(r['recall'] for r in found['on'])} of {3 * len(found['on'])}; false positives off "
+                         f"{sum(r['false_positives'] for r in found['off'])}, on "
+                         f"{sum(r['false_positives'] for r in found['on'])}")
+    return {"bars": bars, "intervals": intervals, "security": security, "notes": notes}
+
+
 def render(agg, metric, theme):
     colors = THEMES[theme]
     canvas = Canvas(1280, 720, colors["bg"])
     canvas.text(40, 30, TITLES[metric], colors["fg"], 3)
-    entry = agg["metrics"][metric]
-    bars = []
-    if metric == "defects":
-        if entry["reliable"]:
-            for severity in SEVERITIES:
-                bars.append((severity[:4], [entry["by_arm"][a][severity]["count"] for a in ARMS], None))
-        else:
-            canvas.text(40, 120, "Unreliable: canary recall below 2 of 3; not charted", colors["fg"])
-    elif metric in CONTINUOUS:
-        for task, row in sorted(entry["tasks"].items()):
-            bars.append((task, [row[a].get("median") or 0 for a in ARMS], row.get("interval")))
-    else:
-        for task, row in sorted(entry["tasks"].items()):
-            bars.append((task, [row[a]["count"] for a in ARMS], None))
-    top = max([v for _, values, _ in bars for v in values] + [1])
+    values = chart_values(agg, metric)
+    top = max([v for pair in values["bars"].values() for v in pair if v is not None] + [1])
     base, height = 470, 360
-    for index, (label, values, bounds) in enumerate(bars):
+    for index, (label, pair) in enumerate(values["bars"].items()):
         x = 80 + index * 140
-        for offset, (arm, value) in enumerate(zip(ARMS, values)):
+        for offset, (arm, value) in enumerate(zip(ARMS, pair)):
+            left = x + offset * 50
+            if value is None:  # missing: an outline and "n/a", never a zero-height bar
+                for edge in ((left, base - 40, 44, 2), (left, base - 2, 44, 2), (left, base - 40, 2, 40),
+                             (left + 42, base - 40, 2, 40)):
+                    canvas.rect(*edge, colors["fg"])
+                canvas.text(left + 6, base - 26, "n/a", colors["fg"], 1)
+                continue
             h = height * value / top
-            canvas.rect(x + offset * 50, base - h, 44, h, colors[arm])
-        canvas.text(x, base + 10, label, colors["fg"])
+            canvas.rect(left, base - h, 44, h, colors[arm])
+            secure = values["security"].get(label)
+            if secure:
+                s = height * secure[offset] / top
+                canvas.rect(left, base - s, 44, s, colors["security"])
+        canvas.text(x, base + 10, label[:4], colors["fg"])
+        bounds = values["intervals"].get(label)
         if bounds:
             canvas.text(x, base + 30, f"{bounds[0]:.4g}..{bounds[1]:.4g}", colors["fg"], 1)
+    for index, note in enumerate(values["notes"]):
+        canvas.text(40, 90 + index * 24, note[:105], colors["fg"])
     canvas.rect(1060, 100, 20, 20, colors["off"])
     canvas.text(1090, 104, "off", colors["fg"])
     canvas.rect(1060, 130, 20, 20, colors["on"])
     canvas.text(1090, 134, "on", colors["fg"])
+    if metric == "defects":
+        canvas.rect(1060, 160, 20, 20, colors["security"])
+        canvas.text(1090, 164, "security", colors["fg"])
     lines = caption(agg, metric)
     for index, line in enumerate(lines):
         canvas.text(40, 530 + index * 24, line[:105], colors["fg"])
-    return canvas.png({"Title": TITLES[metric], "Description": "\n".join(lines)})
+    return canvas.png({"Title": TITLES[metric], "Description": "\n".join(lines + values["notes"])})
 
 
 def cmd_charts(args):
