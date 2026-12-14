@@ -12,6 +12,7 @@ All notable changes to this plugin are documented here. The format follows [Keep
 - Merge check omits release and unit notes in kinds, lane and CI modes.
 - Away lease answers files follow the queue input path rule.
 - Away leases resume 0.3.x queues whose answers field is missing.
+- Dispatch launches explain wrapper argument order and extra child delimiters.
 
 ## [0.4.0] - 2026-12-12
 
