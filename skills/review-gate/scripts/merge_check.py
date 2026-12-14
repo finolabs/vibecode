@@ -1842,23 +1842,29 @@ def route_evidence_note(pr):
 
 
 def route_evidence(pr):
-    import hashlib
-    import os
     from pathlib import Path
     sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import review_carry
     import review_route
+    _, common = review_route.git_dirs(Path.cwd())
+    with review_route.private_folder() as folder:
+        return tied_commits(pr, review_route, review_carry.Objects(Path(folder).resolve(), Path(common) / "objects"))
+
+
+def tied_commits(pr, review_route, objects):
+    """`route_evidence` over review carry's isolated Git: the clone's objects, none of its configuration."""
+    import hashlib
+    import review_carry
     base, head = pr["baseRefOid"], pr["headRefOid"]
 
     def git(*argv):
-        return subprocess.run(["git", "--no-optional-locks", "-c", "core.fsmonitor=false", "-c",
-                               "core.hooksPath=/dev/null", *argv], capture_output=True, check=True, timeout=60,
-                              stdin=subprocess.DEVNULL).stdout.decode("utf-8", "replace")
+        return objects.run(*argv)[1].decode("utf-8", "replace")
 
     try:
         merge_base = git("merge-base", base, head).strip()
         raw = git("log", "--format=%H%x1f%P%x1f%ct%x1f%B%x1e", "--max-count=%d" % (ROUTE_COMMITS + 1),
                   f"{base}..{head}")
-    except (OSError, subprocess.SubprocessError):
+    except review_carry.Unreadable:
         return NOT_CHECKED % "missing object"
     parents, times, agent = {}, {}, []
     for entry in raw.split("\x1e"):
@@ -1908,7 +1914,7 @@ def route_evidence(pr):
             try:
                 listed = git("rev-list", "--max-count=%d" % (ROUTE_COMMITS + 1), oid, "--not", base).split()
                 outside[oid] = set(listed) & parents.keys()
-            except (OSError, subprocess.SubprocessError):
+            except review_carry.Unreadable:
                 outside[oid] = None
         return outside[oid]
 
@@ -1953,7 +1959,7 @@ def route_evidence(pr):
         elif keep.get("branch") == branch and branch is not None:
             try:
                 git("merge-base", "--is-ancestor", start, merge_base)
-            except (OSError, subprocess.SubprocessError):
+            except review_carry.Unreadable:
                 continue
             tied |= {oid for oid in agent if merge_base in reach[oid]}
     untied = [oid for oid in agent if oid not in tied]
