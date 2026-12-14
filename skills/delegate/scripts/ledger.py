@@ -59,6 +59,8 @@ ENDED = {"id", "ts", "exit"}
 # A `bind-head` line: a session bound the head it committed to its family (docs/specs/routing-resolver.md decision 7).
 # It is no dispatch: load() skips it, and review_route.author_families reads it.
 BIND = {"ts", "head", "agent"}
+# A `keep` line: an allowed `record.py keep` (docs/specs/route-evidence.md part B). It is no dispatch: load() skips it.
+KEEP = {"ts", "project", "kind", "level", "tasks", "reason", "route_by", "head", "branch"}
 # The routing kinds `--pick-kind` names (route_pick.py `--kind`), and the defaults per ledger kind.
 PICK_KINDS = ["implement", "code-review", "security-review", "docs-review", "ui-review", "advisor", "plan",
               "mechanical", "base-merge", "advisor.choose"]
@@ -181,6 +183,8 @@ def load(ended=None):
             continue  # away lines are read by load_away(), never reported as malformed
         if isinstance(rec, dict) and rec.get("event") == "bind" and BIND <= rec.keys():
             continue  # a head binding, read by review routing; it opens and closes nothing
+        if isinstance(rec, dict) and rec.get("event") == "keep" and KEEP <= rec.keys():
+            continue  # a keep line, read by the merge check's route evidence note; it opens and closes nothing
         if isinstance(rec, dict) and rec.get("event") == "ended" and valid_ended(rec):
             if ended is not None:
                 ended[rec["id"]] = rec
@@ -622,6 +626,7 @@ def cmd_start(args):
         stem = run_log_stem(args.checkout, dispatch_id, slug)
         if args.details:
             stem = prepared_log_stem(stem)  # the shell opens this folder before the wrapper checks it
+        head0 = checkout_head(args.checkout)
         append({
             "checkout_id": checkout_id,
             "checkout_instance": instance,
@@ -630,7 +635,7 @@ def cmd_start(args):
             "project": args.project, "task": args.task, "kind": args.kind,
             "grade": args.grade, "coordinator": args.coordinator or "claude", "agent": args.agent,
             "model": args.model, "reason": args.reason, "route_by": args.route_by,
-            "budget_min": args.budget, "slug": slug,
+            "budget_min": args.budget, "slug": slug, "head0": head0,
             "log": stem is not None and run_log_names_migrated(), **picked,
             **({"effort": args.effort} if args.effort is not None else {}),
             **({"quota_start": snapshot} if snapshot is not None else {}),
@@ -640,9 +645,9 @@ def cmd_start(args):
             sys.dont_write_bytecode = True
             sys.path.insert(0, str(Path(__file__).resolve().parent))  # support python -I
             from mode import effective
-            from auto_gate import enabled, repository_key, write_decision
+            from auto_gate import enabled, bucket, write_decision
             if enabled(effective):
-                key = repository_key(os.getcwd())
+                key = bucket(args.checkout, args.branch)
                 if key:
                     write_decision(key, "handoff")
         except Exception:
@@ -665,6 +670,59 @@ def cmd_start(args):
         print(f"Coordinator quota is low. Save the handover now: python3 -I {script} "
               f"write --repo . --session '<session-id>' --host {coordinator} < '<handover-file>'", file=sys.stderr)
     spawn_cleanup(args.checkout)
+
+
+def checkout_head(checkout):
+    """The checkout's 40-hex head commit, read with the bounded readers `bind-head` uses, or None. Never raises."""
+    try:
+        import git_metadata
+        import review_route
+        _root, git_dir, common = git_metadata.checkout_dirs(checkout)
+        try:
+            head = review_route.resolve_ref(git_dir, common, "HEAD")
+        except ValueError:
+            head = branch_head(review_route, git_dir, common)
+        return head if isinstance(head, str) and re.fullmatch(r"[0-9a-f]{40}", head) else None
+    except Exception:
+        return None
+
+
+def branch_head(review_route, git_dir, common):
+    """The commit of the branch `HEAD` names when the branch is one the auto gate accepts but `resolve_ref` does not
+    (non-ASCII and other characters), read with the same bounded, owner-checked readers. Raises otherwise."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from auto_gate import BRANCH
+    text = review_route.bounded(git_dir / "HEAD", 4096).decode("utf-8").strip()
+    if not text.startswith("ref: refs/heads/") or not BRANCH.fullmatch(text[len("ref: refs/heads/"):]):
+        raise ValueError("not a branch the gate accepts")
+    ref = text[len("ref: "):]
+    for directory in (git_dir, common):
+        try:
+            value = review_route.bounded(directory / ref, 4096).decode("ascii").strip()
+        except FileNotFoundError:
+            continue
+        if re.fullmatch(r"[0-9a-f]{40}", value):
+            return value
+        raise ValueError("invalid ref")
+    try:
+        for line in review_route.bounded(common / "packed-refs").decode("utf-8").splitlines():
+            if line.endswith(" " + ref) and re.fullmatch(r"[0-9a-f]{40}", line[:40]):
+                return line[:40]
+    except FileNotFoundError:
+        pass
+    raise ValueError("unknown ref")
+
+
+def branch_name(value):
+    """A branch name git could store, checked as the auto gate checks it; only its digest is ever stored."""
+    try:
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        from auto_gate import BRANCH
+    except ImportError:
+        raise argparse.ArgumentTypeError("--branch needs auto_gate.py beside this script")
+    if not BRANCH.fullmatch(value):
+        raise argparse.ArgumentTypeError("--branch must be a branch name")
+    return value
 
 
 def cmd_bind_head(args):
@@ -1514,7 +1572,8 @@ def reader_load():
             event = rec.get("event") if isinstance(rec, dict) else None
             if not isinstance(event, str):
                 unreadable += 1
-            elif event == "ended" or event in AWAY_EVENTS or (event == "bind" and BIND <= rec.keys()):
+            elif (event == "ended" or event in AWAY_EVENTS or (event == "bind" and BIND <= rec.keys())
+                  or (event == "keep" and KEEP <= rec.keys())):
                 continue
             elif event not in ("start", "finish") or not isinstance(rec.get("id"), str):
                 unreadable += 1
@@ -2791,6 +2850,9 @@ def build_parser():
     s.add_argument("--checkout", default=".", help="delegated checkout; only its hash is stored")
     s.add_argument("--details", action="store_true",
                    help="after the id, print the run's label:, slug: and log: (stem of its log files) lines")
+    s.add_argument("--branch", type=branch_name,
+                   help="with --kind implement: the branch the dispatch will create, so the auto gate records the "
+                        "decision for it before it exists; default: the branch of --checkout; never stored")
     s.add_argument("--install", type=install_name, help="install compared with the matrix in place of --agent")
     s.add_argument("--work-type", choices=WORK_TYPES)
     s.add_argument("--level", required=True, type=int, choices=range(1, 6), help="numeric level of the grade, 1 to 5")

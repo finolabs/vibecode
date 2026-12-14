@@ -235,16 +235,20 @@ class ParsersTest(unittest.TestCase):
                 qp.parse("claude", json.dumps(data), measured)
 
     def test_an_unused_agy_window_without_reset_is_skipped(self):
-        # agy 1.5.29 gives an unused 5-hour window no reset_time: it records no pool, the weekly one still parses.
         data = self.fixture("agy")
-        buckets = data["command"]["data"]["groups"][0]["buckets"]
-        kept = len([b for g in data["command"]["data"]["groups"] for b in g["buckets"]])
-        buckets.append({"id": "3p-5h", "window": "5h", "remaining_fraction": 1})
-        self.assertEqual(len(qp.parse("agy", json.dumps(data), MEASURED)), kept)
-        for change in ({"remaining_fraction": .9}, {"window": "weekly"}, {"remaining_fraction": True}):
-            buckets[-1] = {"id": "3p-5h", "window": "5h", "remaining_fraction": 1, **change}
-            with self.subTest(change=change), self.assertRaises(qp.ShapeError):
-                qp.parse("agy", json.dumps(data), MEASURED)
+        groups = data["command"]["data"]["groups"]
+        groups[:] = [pool for pool in groups if pool["name"] == "Gemini Models"]
+        expected = qp.parse("agy", json.dumps(data), MEASURED)
+        unused = [{"window": window, "remaining_fraction": 1} for window in ("5h", "weekly")]
+        groups.append({"name": "Claude and GPT models", "buckets": unused})
+        self.assertEqual(qp.parse("agy", json.dumps(data), MEASURED), expected)
+        for bucket in unused:
+            for fraction in (.9, True):
+                with self.subTest(window=bucket["window"], fraction=fraction):
+                    bucket["remaining_fraction"] = fraction
+                    with self.assertRaises(qp.ShapeError):
+                        qp.parse("agy", json.dumps(data), MEASURED)
+                    bucket["remaining_fraction"] = 1
 
     def test_unresolvable_zone_is_unverified(self):
         bad = self.fixture("claude")

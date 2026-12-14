@@ -12,7 +12,7 @@ To change a preference, show the requested headings and values and write only wh
 
 | Mode | Enforcer and limits |
 | --- | --- |
-| `auto` | On Claude Code, the opt-in auto gate can deny the first file write or Bash branch/worktree start per repository in eight hours. An implementation ledger start or keep receipt records the decision. A decision or prior denial lets later calls through until expiry. The hook reads Bash commands in memory and allows on errors. Elsewhere, agent judgment is advisory. |
+| `auto` | On Claude Code, the opt-in auto gate can deny the first file write or Bash branch/worktree start once per branch in 14 days. An implementation ledger start or keep receipt records the decision for the branch of its checkout or the one `--branch` names. A decision or prior denial lets later calls on that branch through until expiry. The hook reads Bash commands in memory and allows on errors. Elsewhere, agent judgment is advisory. |
 
 The gate requires opt-in and Delegation mode `auto` in canonical machine settings. It reads `delegation.auto_gate` and `delegation.mode` in converted `settings.json`, or the corresponding headings in canonical `host.md`. The environment may only turn the gate off.
 

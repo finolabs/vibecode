@@ -926,9 +926,19 @@
       "version": "0.4.1",
       "items": [
         {
+          "id": "0.4.1/auto-gate-branch",
+          "kind": "info",
+          "text": "The opt-in auto gate decides once per branch for 14 days. Before creating a branch, pass --branch (name) to ledger.py start or record.py keep."
+        },
+        {
+          "id": "0.4.1/keep-missing",
+          "kind": "info",
+          "text": "record.py keep --reason needs-context needs --missing: live-state, user-turns, observed-only or too-large."
+        },
+        {
           "id": "0.4.1/run-log-names",
           "kind": "setup",
-          "text": "On Claude Code the run-name gate checks delegated runs. /setup delegation moves saved headless forms to the log stem; until then only the description is checked.",
+          "text": "/setup delegation moves saved run commands to the new log file names.",
           "setup": "/setup delegation"
         }
       ]

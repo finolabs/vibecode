@@ -116,12 +116,6 @@ def bounded_resets(groups, measured):
     return groups
 
 
-def unused_session(window, fraction, has_reset):
-    """A 5-hour window nothing was spent in yet has no reset to report (agy 1.5.29, Claude Code 2.1.346): its
-    pool is skipped. Any other window without a reset stays an unexpected shape."""
-    return window == "5h" and not has_reset and type(fraction) in (int, float) and fraction == 1
-
-
 def parse_agy(data, measured=None):
     groups = data["command"]["data"]["groups"]
     if data.get("status") != "SUCCESS" or not isinstance(groups, list) or not groups:
@@ -140,10 +134,12 @@ def parse_agy(data, measured=None):
                 if bucket["disabled"] is not True:
                     raise ShapeError("disabled")
                 continue
-            if unused_session(bucket["window"], bucket["remaining_fraction"], "reset_time" in bucket):
+            fraction = bucket["remaining_fraction"]
+            # Antigravity omits the reset for unused windows of either length.
+            if "reset_time" not in bucket and type(fraction) in (int, float) and fraction == 1:
                 continue
             result.append(group(names.get(pool["name"], "other"), bucket["window"],
-                                bucket["remaining_fraction"], bucket["reset_time"]))
+                                fraction, bucket["reset_time"]))
     if not result:
         raise ShapeError("groups")
     return bounded_resets(result, measured)
