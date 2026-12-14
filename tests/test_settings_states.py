@@ -778,11 +778,20 @@ class ConvertedConsentStates(E2aRoot):
 
                 self.path.unlink()
                 self.assertEqual(self.consent_answers(), off)
-                for word, raw in BAD_DOCUMENTS.items():
+                for word, raw in {**BAD_DOCUMENTS, "unsupported": {**document(), "schema": 2}}.items():
                     with self.subTest(refused=word):
                         self.install(raw, mode=0o644 if word == "file" else 0o600)
-                        self.assertEqual(settings.load(canonical_only=True).word, word)
+                        refused = settings.load(canonical_only=True)
+                        if word == "unsupported":
+                            self.assertEqual(refused.source, word)
+                        else:
+                            self.assertEqual(refused.word, word)
                         self.assertEqual(self.consent_answers(), off)
+                        self.host(stale)
+                        self.assertEqual(self.consent_answers(), off)
+                        self.host_path.unlink()
+                        self.assertEqual(self.consent_answers(), off)
+                        self.host(marker + stale)
                 for area in areas:
                     with self.subTest(absent=area):
                         remaining = json.loads(revoked)
@@ -790,9 +799,11 @@ class ConvertedConsentStates(E2aRoot):
                         self.install(remaining)
                         self.assertEqual(settings.state(area), "missing")
                         self.assertEqual(self.consent_answers(), off)
-                self.install({**document(), "schema": 2})
-                self.assertEqual(settings.load(canonical_only=True).source, "unsupported")
-                self.assertEqual(self.consent_answers(), off)
+                        self.host(stale)
+                        self.assertEqual(self.consent_answers(), off)
+                        self.host_path.unlink()
+                        self.assertEqual(self.consent_answers(), off)
+                        self.host(marker + stale)
 
         self.host(marker)
         self.install(revoked)

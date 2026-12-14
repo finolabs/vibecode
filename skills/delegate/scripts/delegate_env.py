@@ -418,10 +418,14 @@ def main():
                 options[:3] = [cap, family]
             expected = [word for option, value in options if value is not None for word in (option, value)]
             if sys.argv[1:] != [*expected, '--', *argv]:
-                raise ValueError('invalid wrapper arguments')
+                print('delegate_env: refused: invalid wrapper argument order or format', file=sys.stderr)
+                return REFUSED
             if args.dispatch_id is not None:
+                if '--' in argv:
+                    print('delegate_env: refused: extra -- inside the child command', file=sys.stderr)
+                    return REFUSED
                 reserved = {option for option, _ in options}
-                if '--' in argv or any(word.partition('=')[0] in reserved for word in argv):
+                if any(word.partition('=')[0] in reserved for word in argv):
                     raise ValueError('repeated wrapper argument')
         ident = os.environ.get('FNL_DISPATCH_ID')
         if args.dispatch_id is not None:

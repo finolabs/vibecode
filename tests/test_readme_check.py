@@ -195,6 +195,19 @@ class ReadmeCheckTest(unittest.TestCase):
         self.assertTrue(any("2 skills; 3 ship" in l for l in self.fails("C1")))
         self.assertIn("FAIL C2 skill gamma has no table row", self.fails("C2"))
 
+    def test_skill_and_typed_command_split_counts_toward_shipped_skills(self):
+        for model_count in (1, 2):
+            with self.subTest(model_count=model_count):
+                data = manifest(".claude-plugin")
+                skills = "skill" if model_count == 1 else "skills"
+                data["description"] = f"{model_count} {skills} the model calls, 1 command you type."
+                self.write(".claude-plugin/plugin.json", json.dumps(data))
+                if model_count == 1:
+                    _, lines = self.run_check()
+                    self.assertIn("PASS C1", lines)
+                else:
+                    self.assertTrue(any("3 skills" in line and "2 ship" in line for line in self.fails("C1")))
+
     def test_excluded_aliases_are_not_counted(self):
         self.write("skills/old-alpha/SKILL.md", "---\nname: old-alpha\n---\n")
         self.write(".github/readme-standard.json", json.dumps({"exclude_skills": ["old-*"]}))

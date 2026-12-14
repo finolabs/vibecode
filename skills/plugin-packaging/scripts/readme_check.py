@@ -59,6 +59,7 @@ LICENSES = (  # first-line pattern, SPDX id, word the README's License line must
 PLACEHOLDERS = re.compile(r"\b(?:TODO|TBD|FIXME|XXX)\b|lorem ipsum|coming soon|\{\{[^}]*\}\}|<your-[^>]*>", re.I)
 PLACEHOLDER_CASE = re.compile(r"\b(?:todo|tbd|fixme|xxx)\b")  # lower-case words are prose, not markers
 COUNT = re.compile(r"\b(\d+) (skill folders|skills?|agents?|commands?)\b")
+SKILL_SPLIT = re.compile(r"\b(\d+) skills? the model calls, (\d+) commands? you type\b")
 ROW = re.compile(r"^\|\s*((?:`[^`|]+`[\s,/]*)+)\|")  # one or more backticked names in the first cell
 HEADING = re.compile(r"^(#{1,6})\s+(.*)$")  # the closing #s are cut in headings(), without backtracking
 LINK = re.compile(r"(?<!!)\[[^\]]*\]\(\s*(?:<([^>]+)>|([^)\s]+))(?:\s+\"[^\"]*\")?\s*\)")
@@ -441,6 +442,7 @@ class Check:
         sources = [("README", "\n".join(self.lines))]
         sources += [(f"{h} manifest", str(m.get("description", ""))) for h, m in self.manifests.items()]
         for where, text in sources:
+            text = SKILL_SPLIT.sub(lambda m: f"{int(m[1]) + int(m[2])} skills", text)
             for number, word in COUNT.findall(text):
                 kind = kinds[word]
                 if int(number) != len(shipped[kind]):

@@ -2,11 +2,13 @@
 
 import hashlib
 import importlib.util
+import os
 import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -73,12 +75,18 @@ class CheckReferencesTest(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.TemporaryDirectory()
         self.root = Path(self.dir.name)
-        for name in ["skills", "agents", "rules", "scripts", "docs", ".codex-plugin", ".antigravity-plugin"]:
-            if (ROOT / name).exists():
-                shutil.copytree(ROOT / name, self.root / name, ignore=shutil.ignore_patterns("__pycache__"))
-        for path in ROOT.iterdir():
-            if path.is_file() and (path.suffix == ".md" or path.name == "LICENSE"):
-                shutil.copy(path, self.root / path.name)
+        tracked = subprocess.run(
+            ["git", "ls-files", "-z", "--", "skills", "agents", "rules", "scripts", "docs",
+             ".codex-plugin", ".antigravity-plugin", ":(top,glob)*.md", "LICENSE"],
+            cwd=ROOT, check=True, capture_output=True,
+        ).stdout
+        for name in os.fsdecode(tracked).split("\0"):
+            source = ROOT / name
+            if not source.is_file():
+                continue
+            target = self.root / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy(source, target)
         subprocess.run(["git", "init", "-q", str(self.root)], check=True, capture_output=True)
         subprocess.run(["git", "add", "."], cwd=self.root, check=True, capture_output=True)
 
@@ -153,6 +161,20 @@ class CheckReferencesTest(unittest.TestCase):
                         path.write_text(original)
                     self.assertEqual(result.returncode, 1, result.stdout)
                     self.assertIn("retired skill name " + old, result.stdout)
+
+    def test_fixture_copies_tracked_working_tree_files_only(self):
+        ignored = ("scratch.md", "skills/scratch.md")
+        (self.root / ".git/info/exclude").write_text("\n".join(ignored) + "\n")
+        for name in ignored:
+            (self.root / name).write_text("Local notes\n")
+        (self.root / "README.md").write_text("Tracked edit\n")
+        fixture = CheckReferencesTest()
+        with mock.patch(__name__ + ".ROOT", self.root):
+            fixture.setUp()
+        self.addCleanup(fixture.tearDown)
+        self.assertEqual((fixture.root / "README.md").read_text(), "Tracked edit\n")
+        for name in ignored:
+            self.assertFalse((fixture.root / name).exists(), name)
 
     def test_clean_tree_passes(self):
         result = self.check()
