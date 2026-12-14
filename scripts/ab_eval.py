@@ -27,6 +27,7 @@ import struct
 import subprocess
 import sys
 import tarfile
+import textwrap
 import zlib
 
 sys.dont_write_bytecode = True
@@ -730,6 +731,7 @@ THEMES = {"light": {"bg": (255, 255, 255), "fg": (30, 30, 30), "off": (140, 144,
                     "security": (196, 58, 49)},
           "dark": {"bg": (24, 24, 27), "fg": (230, 230, 230), "off": (120, 124, 132), "on": (110, 160, 255),
                    "security": (240, 110, 100)}}
+TEXT_WIDTH = 103  # characters of 12 pixels from x = 40 on a 1280-pixel chart
 CHARTS = (("tokens", "tokens"), ("cost", "cost"), ("acceptance", "acceptance"), ("defects", "defects"),
           ("slop", "ui-slop"), ("wall", "wall-time"), ("stops", "human-stops"))
 TITLES = {"tokens": "Tokens per task (median, off vs on)", "cost": "Cost per task in US$ (median, off vs on)",
@@ -797,6 +799,14 @@ def chart_values(agg, metric):
     return {"bars": bars, "intervals": intervals, "security": security, "notes": notes}
 
 
+def wrapped(lines, rows):
+    """The lines wrapped to the chart's width, never cut; a text that needs more than `rows` lines is refused."""
+    out = [part for line in lines for part in textwrap.wrap(line, TEXT_WIDTH) or [""]]
+    if len(out) > rows:
+        raise Refused("a chart caption or note does not fit the chart")
+    return out
+
+
 def render(agg, metric, theme):
     colors = THEMES[theme]
     canvas = Canvas(1280, 720, colors["bg"])
@@ -824,8 +834,8 @@ def render(agg, metric, theme):
         bounds = values["intervals"].get(label)
         if bounds:
             canvas.text(x, base + 30, f"{bounds[0]:.4g}..{bounds[1]:.4g}", colors["fg"], 1)
-    for index, note in enumerate(values["notes"]):
-        canvas.text(40, 90 + index * 24, note[:105], colors["fg"])
+    for index, note in enumerate(wrapped(values["notes"], 15)):
+        canvas.text(40, 90 + index * 24, note, colors["fg"])
     canvas.rect(1060, 100, 20, 20, colors["off"])
     canvas.text(1090, 104, "off", colors["fg"])
     canvas.rect(1060, 130, 20, 20, colors["on"])
@@ -834,8 +844,8 @@ def render(agg, metric, theme):
         canvas.rect(1060, 160, 20, 20, colors["security"])
         canvas.text(1090, 164, "security", colors["fg"])
     lines = caption(agg, metric)
-    for index, line in enumerate(lines):
-        canvas.text(40, 530 + index * 24, line[:105], colors["fg"])
+    for index, line in enumerate(wrapped(lines, 8)):
+        canvas.text(40, 530 + index * 24, line, colors["fg"])
     return canvas.png({"Title": TITLES[metric], "Description": "\n".join(lines + values["notes"])})
 
 

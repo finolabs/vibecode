@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = ROOT / "tests/fixtures/ab_eval"
@@ -350,6 +351,16 @@ class AggregateTest(unittest.TestCase):
         self.assertFalse(defects["reliable"])
         self.assertEqual(defects["eligible"]["all"], {"off": 0, "on": 0})
         self.assertEqual(defects["claim_tasks"], [])
+
+    def test_captions_wrap_and_never_cut(self):
+        drawn = []
+        agg = dict(self.agg, model="m" * 150)
+        with mock.patch.object(ab.Canvas, "text", lambda canvas, x, y, value, *rest: drawn.append(value)):
+            ab.render(agg, "acceptance", "light")
+        self.assertTrue(all(len(line) <= ab.TEXT_WIDTH for line in drawn))
+        self.assertIn("m" * 150, "".join(drawn))
+        with self.assertRaises(ab.Refused):
+            ab.render(dict(self.agg, model="m" * 1000), "acceptance", "light")
 
     def test_renderer_values_keep_missing_apart_from_zero(self):
         acceptance = ab.chart_values(self.agg, "acceptance")
