@@ -9,6 +9,7 @@ All notable changes to this plugin are documented here. The format follows [Keep
 - Cleanup archives worktrees with the same folder name separately.
 - Cleanup keeps worktrees in use by a local process or when the check is inconclusive.
 - Away leases refuse GitHub GraphQL, organization and out-of-repository targets.
+- Merge check omits release and unit notes in kinds, lane and CI modes.
 
 ## [0.4.0] - 2026-12-12
 
