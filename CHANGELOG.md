@@ -4,6 +4,17 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 ## [Unreleased]
 
+- Setup checks ignore polling intervals when comparing load limits.
+- Session startup shows the repository holder’s age and marks old records as stale.
+- Cleanup archives worktrees with the same folder name separately.
+- Cleanup keeps worktrees in use by a local process or when the check is inconclusive.
+- Away leases refuse GitHub GraphQL, organization and out-of-repository targets.
+- Merge check omits release and unit notes in kinds, lane and CI modes.
+- Away lease answers files follow the queue input path rule.
+- Away leases resume 0.3.x queues whose answers field is missing.
+- Dispatch launches explain wrapper argument order and extra child delimiters.
+- Cleanup help explains when the cleaner runs and how to copy local files without printing them.
+
 ### Changed
 
 - The opt-in auto gate on Claude Code decides per branch: the first file write on a branch, or the first Bash start of a branch it names with a literal word, may be denied once when that branch has no decision and no denial in the last 14 days. Linked worktrees on one branch share it. `ledger.py start --kind implement` and `record.py keep` record the decision for the branch of their checkout, or for `--branch <name>` before it exists. A detached `HEAD`, an unreadable Git file and worker mode make no decision. Older gate state files are no longer read ([spec](docs/specs/route-evidence.md), owner decision 15/12/2026).

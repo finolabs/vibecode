@@ -4,7 +4,7 @@ Read the shared rules in [map.md](map.md#rules). Match the user's problem to one
 
 | Problem | Fix |
 | --- | --- |
-| A merged worktree is still in use or holds ignored local files you need | Preview with `ledger.py clean-worktrees --dry-run`. Copy out needed files outside `.finolabs/` and `evals/results/`, or run `git worktree lock <path>` to keep the checkout. Keep it locked while a process still uses it. |
+| A merged worktree is still in use or holds ignored local files you need | Preview with `ledger.py clean-worktrees --dry-run`. Copy out needed files outside `.finolabs/` and `evals/results/`, or run `git worktree lock <path>` to keep the checkout. Keep it locked while a process still uses it. Never print the contents of a copied `.env` or similar file. |
 | A script stops on Windows with a message about the platform | Native Windows is not supported: the scripts rely on POSIX file APIs. Run Claude Code, Codex or Antigravity with the plugin under WSL. The hooks never block a session on Windows. |
 | The plugin's skills or hooks do not show up after installing | Plugins load when a session starts: open a new session. |
 | Claude Code plugin hooks stop running after the 0.4.0 update | The hooks now use exec form and a fixed launcher, not the Python on `PATH`. If none of the supported interpreters is available, the hooks do nothing and Claude Code continues. Check for Python 3 at `/opt/homebrew/bin/python3`, `/usr/local/bin/python3` or `/usr/bin/python3` (the macOS system path requires Command Line Tools). |
@@ -41,6 +41,7 @@ Read the shared rules in [map.md](map.md#rules). Match the user's problem to one
 | `/afk start` says `strict` was removed, or that the limits were removed | The old mode and limit lines are ignored. `/setup afk` rewrites them. Use host deny rules for restrictions outside afk's guards. |
 | After upgrading, the lease is absent | Start again with `/afk start` and tick its repositories. If a pre-0.3.3 file is invalid, stop it first. |
 | `check` returns `not-covered` | Check `afk.py effective` in the matching checkout. Tick it at the next start if it needs coverage. |
+| `check` returns `floor` for `gh secret` with `--org` or `-o` | The credential floor applies before repository coverage. |
 | The registry is unreadable or a checkout went missing | Use `/setup doctor`. Remove a missing entry by name after the lease ends. |
 | Under a lease an `afk.py` command is denied with a request digest, or the agent cannot end its turn | The afk permission hook (Claude Code) allows a lease command only alone and plain: `python3 -I <absolute afk.py path> <command> [args]`, as the `End a turn:` line of `/afk start` prints it, with no shell variable, `;`, quote or other shell syntax. Retry it in that form. |
 | Under a lease the agent keeps going after it tried to stop | The afk stop hook (Claude Code) sends a turn back once until the session records `afk.py log --kind idle --session <id>` for its repository's current queue; a `parked` record closes one item, not the turn. `FNL_AFK_STOP=off` turns it off. |

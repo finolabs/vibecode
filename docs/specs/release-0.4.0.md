@@ -255,18 +255,20 @@ Must be completely satisfied on the exact default-branch release commit before t
 
 Executed after creating and pushing the tag `v0.4.0` on the default branch (`skills/versioning/SKILL.md:39–40, 56`):
 
-- [ ] **Tag creation and signing:** Annotated tag `v0.4.0` created and pushed on the exact release commit with message `Release v0.4.0` and short summary; signed where signing is configured (`skills/versioning/SKILL.md:39, 56`).
-  - Open: The signed or annotated tag and its remote ref have yet to be verified.
-- [ ] **Authorized GitHub release:** With explicit owner authority, publish the GitHub release for `v0.4.0` with release body taken from the dated `[0.4.0]` changelog section (`skills/versioning/SKILL.md:49, 56`).
-  - Open: Owner authorization and the published release are still missing.
-- [ ] **Three-host tag install verification:** Clean direct install from the published `v0.4.0` tag on Claude Code, Codex, and Antigravity, verifying each host loads the tagged release; direct tag installs run separately from the catalog upgrade.
-  - Open: A published tag and all three observed installs are still missing.
-- [ ] **Catalog follow-up and metadata sync:** With explicit owner authority, open the follow-up pull request in the catalog repository (`finolabs/plugins`), updating pinned tag `ref` to `v0.4.0` and syncing name, description, and keywords with default-branch manifests (`skills/versioning/SKILL.md:51`). Open separate follow-up PR on main bumping manifests to `0.4.1-dev` (`skills/versioning/SKILL.md:27`).
-  - Open: The catalog update and separate development version bump have yet to land.
+- [x] **Tag creation and signing:** Annotated tag `v0.4.0` created and pushed on the exact release commit with message `Release v0.4.0` and short summary; signed where signing is configured (`skills/versioning/SKILL.md:39, 56`).
+  - Evidence (15/12/2026): `v0.4.0` is an annotated tag on `c64460b4`, the head of `main`, with the message `Release v0.4.0` and a one-sentence summary. It is not signed, because no signing is configured.
+- [x] **Authorized GitHub release:** With explicit owner authority, publish the GitHub release for `v0.4.0` with release body taken from the dated `[0.4.0]` changelog section (`skills/versioning/SKILL.md:49, 56`).
+  - Evidence (15/12/2026): the [v0.4.0 release](https://github.com/finolabs/vibecode/releases/tag/v0.4.0) was published on 13/12/2026, not as a draft or pre-release. Its body equals the dated `[0.4.0]` changelog section, with relative links made absolute. The hosted Validate run passed on that exact commit.
+- [x] **Three-host tag install verification:** Clean direct install from the published `v0.4.0` tag on Claude Code, Codex, and Antigravity, verifying each host loads the tagged release; direct tag installs run separately from the catalog upgrade.
+  - Evidence: on 13/12/2026, clean installs from the tag in throwaway homes on Claude Code, Codex and Antigravity each listed 20 skills. On 15/12/2026 the plugin listings of the upgraded installs of the three hosts show 0.4.0. Not tried, deferred to 0.4.1: a live session on each upgraded agent, hooks running on Codex and Antigravity, and `/help` on Antigravity.
+- [x] **Catalog follow-up and metadata sync:** With explicit owner authority, open the follow-up pull request in the catalog repository (`finolabs/plugins`), updating pinned tag `ref` to `v0.4.0` and syncing name, description, and keywords with default-branch manifests (`skills/versioning/SKILL.md:51`).
+  - Evidence: finolabs/plugins#66 merged on 13/12/2026 (`bf337d74`) after a docs review. Both catalog files pin `v0.4.0`, and name, description and keywords equal the manifest at the tag.
+- [ ] **Development version bump:** Open separate follow-up PR on main bumping manifests to `0.4.1-dev` (`skills/versioning/SKILL.md:27`).
+  - Open: no such pull request was opened. Commit `c833d4da` moved the three manifests to `0.4.1-dev` on `dev/v0.4.1`, because the release branch setting was on; `main` still carries the 0.4.0 manifests. Whether the release branch replaces this step is for the owner.
 - [ ] **Real upgrade verification:** Verified real upgrade from `v0.3.7` to `v0.4.0` via `/update`. The real upgrade proof runs only after the GitHub release (`skills/update/references/onboarding.md:28–32` and `hosts.md:9, 22`). Antigravity's official upgrade proof may run once the GitHub release is published, without waiting for the catalog pull request, and on Claude Code and Codex the proof stays pending until the owner-authorized catalog pull request lands. Verifies that `skills/update/references/upgrades.json` entry is presented and applied.
-  - Open: A published release and observed upgrade results are still missing.
-- [ ] **Session wrap:** Invoke `tidy` to record release decisions and lessons (`skills/versioning/SKILL.md:52`).
-  - Open: Release decisions and lessons have yet to be recorded at wrap-up.
+  - Open: Claude Code passed on 13/12/2026, in a throwaway config folder with the plan script that 0.3.7 ships: `ready`, `installed` and `done` passed, and one copy at 0.4.0 with 20 skills was left. The 0.3.7 to 0.4.0 upgrade on Codex and Antigravity was not tried. Deferred to 0.4.1.
+- [x] **Session wrap:** Invoke `tidy` to record release decisions and lessons (`skills/versioning/SKILL.md:52`).
+  - Evidence: the handover, the owner decisions and the lessons were recorded with `tidy` on 13/12 and 15/12/2026.
 
 ## Drift review
 
