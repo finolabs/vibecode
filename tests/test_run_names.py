@@ -42,7 +42,10 @@ class RunNamesTest(unittest.TestCase):
         text = " ".join(read("skills", "tidy", "SKILL.md").split())
         self.assertIn("**Background runs and agents.**", text)
         self.assertIn(FORMAT, text)
-        self.assertIn("The enforcer is agent judgment", text)
+        self.assertIn("On Claude Code the run-name gate checks a dispatch's description and log name, "
+                      "`delegate_env.py` refuses a different `-n` for a covered `claude -p` run, and everything "
+                      "else stays agent judgment, advisory.", text)
+        self.assertNotIn("no hook renames a tool call", text)
         self.assertIn("never copied from an issue or pull request title", text)
 
     def test_dispatching_skills_point_to_it(self):
