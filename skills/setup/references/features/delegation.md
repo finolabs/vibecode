@@ -18,16 +18,11 @@ Undo: Restore the previous sections or edit them through setup.
 Choices: "Yes, save the helper settings" / "No, leave the file unchanged".
 Leave unknown commands as questions in the file rather than guesses.
 
-Run log names (`docs/specs/run-names.md` part D): run `python3 -I <this skill folder>/scripts/run_log_names.py check`. When it lists a form, run `run_log_names.py migrate` and show its preview, then ask: "Change only the stdout redirect of these saved helper commands, so each run logs under its ledger log stem?"
-Yes: Run `run_log_names.py migrate --apply`. It changes only the redirect, keeps the previous file as `host.md.bak-run-log-names` in the data root, and writes `- Run log names: migrated (YYYY-MM-DD)` under `## Dispatch marker` once no listed form remains. From then on the run-name gate also checks the log name of new runs.
-No: Leave the file unchanged; the gate checks the description alone. Ask later.
-Undo: Restore the backup, or delete the readiness line.
-Choices: "Yes, change the redirects" / "No, leave the file unchanged".
-A form it lists under `edit by hand` is never rewritten: show its section and line so the user can edit it.
+When saved helper commands log under other names, follow [Run log names](../run-log-names.md).
 
 Offer [load guard](../load-guard.md), then [shared sandbox](../sandbox.md). On Claude Code, [heavy-job gate](../heavy-gate.md).
 Ask as free text, inside the repository being set up: "How many agent runs may work at the same time in this repository?"
-Recommend a small number such as 3 to start; accept an integer from 1 to 32; without an answer the repository keeps the default of 3. Explain that runs of the same family share quota pools, that the limit counts only this repository and that other repositories keep their own.
+Recommend a small number such as 3; accept an integer from 1 to 32; without an answer the repository keeps the default of 3. Runs of one family share quota pools; the limit counts only this repository.
 Then ask as optional free text: "Any per-family caps for claude, codex or antigravity in this repository? Leave blank for the total limit only."
 Accept any subset as `claude=<n>, codex=<n>, antigravity=<n>`, each n from 1 to the total. A blank answer means the total only: if caps already exist, show them and clear them with `--clear parallel-caps` after the same yes, so an old cap never outlives a smaller total.
 Preview each entry and write only after yes via `python3 -I <this skill folder>/scripts/project_progress.py settings --set parallel=<n>` and `--set parallel-caps=<list>` (clear with `--clear`); never infer a number from silence. They are saved in the repository's own settings file (`.finolabs/vibecode/settings.json` of the main checkout, approved in the data root); the old user-scope `## Limits` lines and the `## Project settings` section of `host.md` are no longer read.
