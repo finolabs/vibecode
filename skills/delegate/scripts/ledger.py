@@ -31,6 +31,7 @@ from pathlib import Path
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import data_root as dr
+from run_names import run_label, run_slug
 
 KINDS = ["implement", "review", "advise", "committee"]
 GRADES = ["easy", "medium", "hard", "very-hard", "ultra-hard"]
@@ -193,12 +194,30 @@ def load(ended=None):
     return starts, finishes
 
 
-def run_label(agent, model, project, task):
-    """`<runner>: <project> <task>` for the host's name field; the runner is the family plus a short model name."""
-    family = {"claude-session": "claude", "subagent": "claude", "antigravity": "agy"}.get(agent, agent)
-    words = [w for w in (model or "").split("-") if w and not any(c.isdigit() for c in w) and w not in ("claude", "gpt", "gemini", "default", "low", "medium", "high", "xhigh", "max", "ultra")]
-    runner = f"{family} {words[-1]}" if words else family
-    return " ".join(f"{runner}: {project} {task}".split())
+def run_log_stem(checkout, dispatch_id, slug):
+    """`<main checkout>/.finolabs/logs/<id>-<slug>`, or None when no main checkout resolves."""
+    try:
+        from log_scan import main_checkout
+        main = main_checkout(Path(os.path.abspath(checkout)))
+    except Exception:
+        return None
+    return None if main is None else main / ".finolabs" / "logs" / f"{dispatch_id}-{slug}"
+
+
+def run_log_names_migrated():
+    """True when the canonical host config records `- Run log names: migrated (YYYY-MM-DD)` under `## Dispatch marker`."""
+    try:
+        text = dr.read_data("host.md").decode("utf-8")
+    except Exception:
+        return False
+    section = None
+    for line in text.splitlines():
+        if line.startswith("## "):
+            section = line[3:].strip()
+        elif section == "Dispatch marker" and re.fullmatch(
+                r"- Run log names: migrated \([0-9]{4}-[0-9]{2}-[0-9]{2}\)", line.strip()):
+            return True
+    return False
 
 
 def install_name(value):
@@ -586,6 +605,8 @@ def cmd_start(args):
             instance = checkout_instance(top) if top else None
         starts, _ = load()
         dispatch_id = new_id(starts)
+        slug = run_slug(args.task)
+        stem = run_log_stem(args.checkout, dispatch_id, slug)
         append({
             "checkout_id": checkout_id,
             "checkout_instance": instance,
@@ -594,7 +615,8 @@ def cmd_start(args):
             "project": args.project, "task": args.task, "kind": args.kind,
             "grade": args.grade, "coordinator": args.coordinator or "claude", "agent": args.agent,
             "model": args.model, "reason": args.reason, "route_by": args.route_by,
-            "budget_min": args.budget, **picked,
+            "budget_min": args.budget, "slug": slug,
+            "log": stem is not None and run_log_names_migrated(), **picked,
             **({"effort": args.effort} if args.effort is not None else {}),
             **({"quota_start": snapshot} if snapshot is not None else {}),
         })
@@ -611,6 +633,11 @@ def cmd_start(args):
         except Exception:
             pass  # gate state must never change this command's output or exit code
     print(dispatch_id)
+    if args.details:
+        print("label: " + run_label(args.agent, args.model, args.project, args.task))
+        print("slug: " + slug)
+        if stem is not None:
+            print(f"log: {stem}")
     if notice:
         print(notice, file=sys.stderr)
     print("label: " + run_label(args.agent, args.model, args.project, args.task), file=sys.stderr)
@@ -2747,6 +2774,8 @@ def build_parser():
     s.add_argument("--route-by", default="table", choices=ROUTE_BY)
     s.add_argument("--budget", type=int, required=True, help="time budget in minutes")
     s.add_argument("--checkout", default=".", help="delegated checkout; only its hash is stored")
+    s.add_argument("--details", action="store_true",
+                   help="after the id, print the run's label:, slug: and log: (stem of its log files) lines")
     s.add_argument("--install", type=install_name, help="install compared with the matrix in place of --agent")
     s.add_argument("--work-type", choices=WORK_TYPES)
     s.add_argument("--level", required=True, type=int, choices=range(1, 6), help="numeric level of the grade, 1 to 5")
