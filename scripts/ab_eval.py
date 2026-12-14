@@ -73,6 +73,7 @@ ABSOLUTE_PATH = re.compile(r"(?:^|[^\w.~-])(?:/(?:Users|home|private|var|tmp|opt
                            r"/|~/|[A-Za-z]:\\)")
 EMAIL = re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+")
 MARKER = re.compile(r"<!--\s*fnl-[^>]*-->")
+IMAGES = (".png", ".jpg", ".jpeg", ".gif", ".webp")
 PLUGIN_FILES = (".finolabs/", ".claude/", ".codex/", ".agents/", "AGENTS.afk.md")
 KEY_LINE = re.compile(r"- (D[1-3]): ([^\s:]+):([0-9]+)-([0-9]+): (.+)")
 RESULT_PREFIX = "AB-RESULT "
@@ -943,10 +944,20 @@ def normalize(workspace, scaffold, globs, t8=False):
             raise Refused("the run left no REVIEW.md")
         return MARKER.sub("", texts["REVIEW.md"])
 
+    images = []
+
     def keep(path):
-        return not path.startswith(PLUGIN_FILES) and matches(path, globs)
+        if path.startswith(PLUGIN_FILES) or not matches(path, globs):
+            return False
+        if path.lower().endswith(IMAGES):
+            images.append(path)
+            return False
+        return True
 
     present, links = tree_files(workspace, keep)
+    if images:
+        raise Refused("image packets (screenshot pairs and the UI rubric) are not built yet; they land with the UI "
+                      "cases T6 and T7")
     if any(not link.startswith(PLUGIN_FILES) for link in links):  # a link could carry outside files into a packet
         raise Refused("a file or folder in the workspace is a link")
     base = scaffold_base(scaffold, keep)

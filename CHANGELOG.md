@@ -14,7 +14,7 @@ All notable changes to this plugin are documented here. The format follows [Keep
 - Away leases resume 0.3.x queues whose answers field is missing.
 - Dispatch launches explain wrapper argument order and extra child delimiters.
 - Cleanup help explains when the cleaner runs and how to copy local files without printing them.
-- A/B evaluation helper `scripts/ab_eval.py` checks the case folders, gates launches on the approved budget, checks isolation, builds blind packets and renders the charts; no case or paid run exists yet ([spec](docs/specs/ab-eval.md)).
+- A/B evaluation helper `scripts/ab_eval.py` checks the case folders, gates launches on the approved budget, checks isolation, builds blind text packets and renders the charts; screenshot packets and the UI rubric dispatch are not built yet (they land with the UI cases T6 and T7), and no case or paid run exists yet ([spec](docs/specs/ab-eval.md)).
 
 ## [0.4.0] - 2026-12-12
 

@@ -578,6 +578,11 @@ class UntrustedWorkspaceTest(unittest.TestCase):
         with self.assertRaises(ab.Refused):
             ab.normalize(self.ws, self.scaffold, [], t8=True)
 
+    def test_an_image_packet_is_refused_until_the_ui_cases_land(self):
+        (self.ws / "shot.png").write_bytes(b"\x89PNG\r\n\x1a\n\xff")
+        with self.assertRaisesRegex(ab.Refused, "screenshot"):
+            ab.normalize(self.ws, self.scaffold, ["*.png", "*.txt"])
+
     def test_a_linked_parent_folder_is_refused(self):
         (self.root / "elsewhere").mkdir()
         (self.root / "elsewhere" / "c.txt").write_text("outside\n", encoding="utf-8")
