@@ -102,7 +102,10 @@ def dispatch(text):
     # One known start (part D): the first word after a list marker and after the last `: ` lead before the dispatch.
     start = LIST_MARKER.match(clean).end()
     lead = clean.rfind(": ", start, script)
-    start = start if lead < 0 else lead + 2
+    if lead >= 0:
+        if not re.search(r"(?:^|\s)[A-Za-z]+$", clean[:lead]):
+            return None  # `PATH=/a: ...` is shell text, not a lead
+        start = lead + 2
     found = parsed(start, command_end(clean, start, statement=True))
     cut = command_end(clean, start)
     if found is None and cut is not None and clean[cut:cut + 1] == ";":  # prose may follow a `;`

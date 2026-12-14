@@ -728,6 +728,7 @@ class SetupLogNamesTest(unittest.TestCase):
                      f"- A: while true; do {done}; done", f"- A: {{ cd /w; {done}; }}", f"- A: ( cd /w; {done}; )",
                      f"- A: ( {done} )", f"- A: `if true; then {done}; fi` in prose.", f"- A: `( {done} )`.",
                      f"- A: if {done}; then echo ok; fi", f"- A: nice {done}",
+                     f"- A: PATH=/a: {done}",  # `: ` inside a shell word is no lead
                      f'- A: {script} 2> "$ERR" >&2'):  # stdout only follows stderr: keep the stderr target
             with self.subTest(form=form):
                 self.host.write_text(f"## Dispatch marker\n\nx\n\n## Claude Code\n\n{form}\n")
