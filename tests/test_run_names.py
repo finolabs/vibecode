@@ -481,6 +481,12 @@ class GateTest(unittest.TestCase):
             with self.subTest(bad=bad):
                 self.ledger.write_text(bad + "\n" + json.dumps(self.record) + "\n")
                 self.assertIsNone(self.decide(gate_command(), "x"))
+        for constant in ("NaN", "Infinity", "-Infinity"):
+            with self.subTest(constant=constant):
+                self.ledger.write_text(other[:-1] + f', "n": {constant}}}\n' + json.dumps(self.record) + "\n")
+                self.assertIsNone(self.decide(gate_command(), "x"))
+        self.ledger.write_bytes(b'{"id": "x", "t": "\xed\xa0\x80"}\n' + json.dumps(self.record).encode() + b"\n")
+        self.assertIsNone(self.decide(gate_command(), "x"))  # an encoded surrogate is not strict UTF-8
         self.ledger.write_text("\n" + json.dumps(self.record) + "\n\n")
         self.assertIsNotNone(self.decide(gate_command(), "x"))  # empty lines are skipped
 

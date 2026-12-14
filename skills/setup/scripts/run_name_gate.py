@@ -337,6 +337,11 @@ def unique_keys(pairs):
     return result
 
 
+def refuse_constant(name):
+    """`parse_constant` refusing NaN, Infinity and -Infinity, which strict JSON does not have."""
+    raise ValueError('not strict JSON')
+
+
 def ledger_record(ident):
     """The open start record of `ident`, kept to the six fields the gate reads; None for no decision."""
     import json
@@ -361,12 +366,13 @@ def ledger_record(ident):
             os.close(fd)
     if remaining or (after.st_size, after.st_mtime_ns) != (info.st_size, info.st_mtime_ns):
         return None
-    data = b''.join(chunks)
+    text = b''.join(chunks).decode('utf-8')  # strict, once: a byte that is not UTF-8 raises
     records = []
-    for line in data.split(b'\n'):
+    for line in text.split('\n'):
         if not line.strip():
             continue
-        record = json.loads(line, object_pairs_hook=unique_keys)  # any malformed or ambiguous line raises
+        # Any malformed or ambiguous line raises, and so does NaN, Infinity or -Infinity.
+        record = json.loads(line, object_pairs_hook=unique_keys, parse_constant=refuse_constant)
         if not isinstance(record, dict):
             return None
         if record.get('id') == ident:
