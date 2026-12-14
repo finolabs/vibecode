@@ -371,6 +371,11 @@ class CheckupTest(unittest.TestCase):
         self.write(self.home / ".codex/AGENTS.md", "Run tests when the one-minute load average is at or below 25.\n")
         self.assertEqual([r["file"] for r in self.instruction_rows("I21")], ["~/.codex/AGENTS.md"])
 
+    def test_a_load_average_poll_interval_is_not_a_limit(self):
+        self.write(self.home / ".claude/CLAUDE.md",
+                   "It reads the one-minute load average every 15 seconds.\n")
+        self.assertEqual(self.instruction_rows("I21"), [])
+
     def test_other_claude_homes_row_absent_without_any_extra_home(self):
         self.assertFalse(any(r["check"] == "other claude homes" for r in self.data()["setup"]))
 

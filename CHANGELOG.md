@@ -10,6 +10,16 @@ All notable changes to this plugin are documented here. The format follows [Keep
 - The README check adds model-invoked skills and user commands when a description lists them as parts of the shipped skills.
 - Antigravity quota readings skip unused weekly windows that have no reset.
 - Reference-check tests copy tracked working-tree files so ignored local files do not affect the fixture.
+- Setup checks ignore polling intervals when comparing load limits.
+- Session startup shows the repository holder’s age and marks old records as stale.
+- Cleanup archives worktrees with the same folder name separately.
+- Cleanup keeps worktrees in use by a local process or when the check is inconclusive.
+- Away leases refuse GitHub GraphQL, organization and out-of-repository targets.
+- Merge check omits release and unit notes in kinds, lane and CI modes.
+- Away lease answers files follow the queue input path rule.
+- Away leases resume 0.3.x queues whose answers field is missing.
+- Dispatch launches explain wrapper argument order and extra child delimiters.
+- Cleanup help explains when the cleaner runs and how to copy local files without printing them.
 
 ## [0.4.0] - 2026-12-12
 
