@@ -1,6 +1,5 @@
 """The shared local repository registry for afk and handoff. It grants no lease authority."""
 from contextlib import contextmanager
-import hashlib
 try:
     import fcntl
 except ImportError:
@@ -53,7 +52,7 @@ def resolved_install(host):
     return install if install_valid(host, install) else None
 
 
-def coordinator_record(host, session, current, previous, *, install=None, previous_holder=None):
+def coordinator_record(host, session, current, previous, *, install=None):
     if install is None:
         install = resolved_install(host)
     if host == 'claude-code' and CLI_ID.fullmatch(session):
@@ -62,11 +61,7 @@ def coordinator_record(host, session, current, previous, *, install=None, previo
             session = desktop
         elif previous and previous['host'] == host and previous['session'].startswith('local_'):
             other_install = install is not None and previous['install'] not in (None, install)
-            # A holder recorded with the desktop ID could be this CLI session's other ID.
-            other_holder = previous_holder is not None and previous_holder not in {
-                hashlib.sha256(value.encode()).hexdigest() for value in (session, previous['session'])
-            }
-            if not (other_install or other_holder):
+            if not other_install:
                 return previous
     return dict(host=host, install=install, session=session, updated=current)
 
@@ -182,8 +177,8 @@ def write(folder, entries):
     dr.atomic_write(folder, NAME, raw)
 
 
-def record_coordinator(main, key, host, session, current, *, previous_holder=None):
-    """Record a repository save or takeover without consulting or modifying lease coverage."""
+def record_coordinator(main, key, host, session, current):
+    """Register a first coordinator or refresh the same verified session."""
     checkout = str(main)
     with locked_state(), dr.data_folder() as root:
         entries = read(root)
@@ -193,14 +188,17 @@ def record_coordinator(main, key, host, session, current, *, previous_holder=Non
         if key not in entries and len(entries) >= away_lease.MAX_REPOSITORIES:
             raise ValueError('registry is full')
         entry = dict(name=main.name, checkout=checkout, coordinator=None)
+        previous = entries[key]['coordinator'] if key in entries else None
         if session_valid(host, session):
-            previous = entries[key]['coordinator'] if key in entries else None
-            entry['coordinator'] = coordinator_record(host, session, current, previous, previous_holder=previous_holder)
-            if entry['coordinator'] is previous:
-                return
+            candidate = coordinator_record(host, session, current, None)
+            if previous is not None and (previous['host'] != host
+                    or previous['session'] not in (session, candidate['session'])):
+                return False
+            entry['coordinator'] = candidate
         elif key in entries:
-            return  # a session-only identifier cannot replace an observed coordinator
+            return previous is None
         if not valid_entry(entry):
             raise ValueError('invalid registry entry')
         entries[key] = entry
         write(root, entries)
+        return True
