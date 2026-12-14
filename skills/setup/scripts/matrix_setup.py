@@ -577,11 +577,12 @@ def choices(snap=None):
 
 def detected_choices(spec):
     """`choices()` from the scan preview, before it is saved: `<host>:<family>,<family>` names the coordinator's
-    family and the present families. Reads no file beyond the folder names `choices()` lists; refuses unknown names."""
+    family and the present families. Reads no file beyond the folder names `choices()` lists; refuses unknown names.
+    The coordinator need not be present: a scan records the running host apart from the programs on PATH."""
     host, separator, names = spec.partition(':')
     present = [name.strip() for name in names.split(',')]
     known = set(FAMILIES.values())
-    if not separator or host not in present or len(set(present)) != len(present) or not set(present) <= known:
+    if not separator or host not in known or len(set(present)) != len(present) or not set(present) <= known:
         raise ValueError('detected families')
     return helpers_of('detected', host, {family: (family in present, None) for family in known})
 
