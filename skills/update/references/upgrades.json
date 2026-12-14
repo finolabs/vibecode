@@ -273,7 +273,7 @@
         {
           "id": "0.2.6/afk-end",
           "kind": "info",
-          "text": "afk.py check answers exhausted when a lease's runs are spent, with an end line telling the agent to stop its loop."
+          "text": "afk.py check answers exhausted when a lease's runs are spent (limit is the hourly cap), with an end line telling the agent to stop its loop."
         },
         {
           "id": "0.2.6/setup-beginner",
