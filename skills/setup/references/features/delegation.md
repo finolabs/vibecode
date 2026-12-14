@@ -23,23 +23,23 @@ Exit 3 means default or unknown: a never configured repository (no approval reco
 Choosing and honoring caps are advisory (agent judgment); `parallel_slots.py` enforces parsing only, not dispatch admission.
 For multiple coordinators, recommend host config and ledger paths writable and readable by each sandbox.
 
-The runtime settings row recommends none for each family. When the user names settings in a sentence, it saves those names under the one approval; saving names sends nothing, and later command-line helpers receive the values.
+The runtime settings row lists the names recorded for each family and the names the user gives in a sentence; it saves nothing under the one approval, because the writer treats every new name as a consent key. Each new name gets its own writer preview and question among the grants, as G4.
 
 Take names only, never values or source files.
 Validate each name against `^[A-Z][A-Z0-9_]{0,63}$`; refuse duplicates and loader/interpreter/proxy controls
 (`LD_*`, `DYLD_*`, `BASH_ENV`, `ENV`, `NODE_OPTIONS`, `PYTHON*`, `PERL5*`, `RUBY*`, `GIT_*`, `*_PROXY`, `SSL_CERT_*`,
 `NODE_EXTRA_CA_CERTS`, `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE`, `NODE_TLS_REJECT_UNAUTHORIZED`,
 `NODE_PATH`, `PERLLIB`, `SHELLOPTS`, `PS4`, `PROMPT_COMMAND`, `JAVA_TOOL_OPTIONS`).
-For each name containing KEY, TOKEN, SECRET, PASSWORD, CREDENTIAL, SESSIONID or SESSID anywhere, or
+A name containing KEY, TOKEN, SECRET, PASSWORD, CREDENTIAL, SESSIONID or SESSID anywhere, or
 PASS, PASSWD, PASSPHRASE, AUTH, COOKIE, COOKIES, SESSION or PRIVATE as a complete
-underscore-delimited part, ask G4 separately:
+underscore-delimited part, is sensitive: say so first. For each new name, show the writer preview for that name alone, then ask G4 separately:
 "Let <agent family> receive the value of <VARIABLE_NAME> when it starts?"
 Yes: Save only this name and its approval in this machine's delegate environment. Later command-line helpers receive its value, which may authorize provider access; the plugin never copies or stores that value.
 No: Approve no new name and pass nothing for this request; ask later.
 Undo: Remove this name’s approval from that section before the next handoff.
 Choices: "Yes, pass this named setting" / "No, do not pass it".
 Offer neutral Yes and No with none preselected; only an explicit Yes
-records that name's `; approved: yes`. No, skip or timeout passes nothing. After conversion use `settings_setup.py set delegate_environment` and its approvals, preserving other names and families as [core.md](../core.md) describes. On a legacy install store names only in canonical
+records that name's `; approved: yes`. No, skip or timeout passes nothing. After conversion use `settings_setup.py set delegate_environment` with `--approve delegate_environment.<family>.<NAME>` for that name only, preserving other names and families ([Write converted settings](../machine-settings.md#write-converted-settings)). On a legacy install store names only in canonical
 `## Delegate environment`: `- <family>: none` or one `- <family>: <NAME>` per line; sensitive names require
 the approval suffix. Never copy a value. `delegate_env.py` strictly checks this section at dispatch.
 Explain and report: protection is environment-only; HOME stays and credential files under it, the plugin data

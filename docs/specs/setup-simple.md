@@ -83,7 +83,7 @@ macOS, 12 cores, Claude Code 2.1.400 (coordinator) and Codex present, Antigravit
 | Cost against quality | balanced | product default | decision matrix |
 | Delegation mode | suggest | product default; `auto` is a grant below | mode |
 | Coding guide at session start | on | product default | routing |
-| Runtime settings passed to helpers | none | product default | `delegate_environment` |
+| Runtime settings passed to helpers | none | product default | listed only; each new name is G4 |
 | Compaction threshold | leave Claude Code's own (`auto`) | no value set in Claude Code settings | none written |
 | Save reminder bands | 85% and 95% | `CLAUDE.md` defaults | `compaction_stop.nudge_bands` |
 | Companions | `vietnamizer`, `agybird` not installed: print install lines | `references/companions.md` | nothing stored |
@@ -159,7 +159,7 @@ New place: **D** detected, **A** the one approval, **G** own question (rule in "
 | `matrix.md` | convert to decision matrix; four preferences | Dr (legacy only); A rows |
 | `delegation.md` | save host config | A |
 | `delegation.md` | parallel runs; family caps | A (project table) |
-| `delegation.md` | named runtime settings per family | A row "none"; G4 per sensitive name |
+| `delegation.md` | named runtime settings per family | A row that lists names; G4 per new name, never the one approval |
 | `delegation.md` | each Antigravity test command | G5 (project) |
 | `load-guard.md`, `heavy-gate.md` | turn on | G6, G7 |
 | `sandbox.md` | extra folders and hosts (text); sandbox; Claude Code dispatch permissions | G8 (text inside its preview), G9 |
@@ -193,7 +193,7 @@ New place: **D** detected, **A** the one approval, **G** own question (rule in "
 | --- | --- | --- |
 | G1 | Move data root and copy records | moves the user's records; copy approval bound to a digest |
 | G2, G3 | Auto mode; auto gate | `CLAUDE.md` auto gate exception: opt-in in setup |
-| G4 | Pass a sensitive variable's value | hands a credential-bearing value to a helper |
+| G4 | Pass a new variable's value | hands a possibly credential-bearing value to a helper; the writer treats each new name as a consent key |
 | G5 | Antigravity test command | writes a permission into Antigravity's settings |
 | G6 | Load guard | `CLAUDE.md` thirteenth exception: own consent question and preview |
 | G7 | Heavy-job gate | `CLAUDE.md` fifth exception |

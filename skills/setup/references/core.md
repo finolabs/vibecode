@@ -18,7 +18,7 @@ Columns: Setting, Recommended, Why or where detected, Saved in. A recorded value
 | Assignment, review roles, plan, advisor; cost against quality | `matrix_setup.py recommend`; `balanced`. Helpers later receive task briefs and repository files through their providers | `matrix_setup.py` (`matrix.md`) |
 | Delegation mode, coding guide | recorded, else `suggest`, on | `mode.py set` (`mode.md`) |
 | Host config: how helpers start and reach | scan; unknown commands stay open | `features/delegation.md` |
-| Runtime settings passed to helpers | none | `delegate_environment` |
+| Runtime settings passed to helpers | as recorded; names the user gives are listed, not saved | none; each new name is G4 |
 | Compaction threshold; reminder bands | the host's own (`auto`) when none is set; 85% and 95% | `compaction-details.md` |
 | Companions | missing ones (`companions.md`): install lines printed | nothing stored |
 | Instruction files | presence; "no draft now" | none; a sentence opens `instructions/procedure.md` |
@@ -62,7 +62,7 @@ One neutral question each, in this order, only when it can work here and no answ
 | --- | --- | --- | --- |
 | G1 | Move the data root; copy records | the user changes that row | below |
 | G2, G3 | `auto` mode; auto gate | `auto` requested; effective `auto` | `mode.md` |
-| G4 | A sensitive variable's value | the user names one | `features/delegation.md` |
+| G4 | Each new runtime variable's value | the user names one | `features/delegation.md` |
 | G6, G7 | Load guard; heavy-job gate | macOS or Linux; Claude Code | `load-guard.md`, `heavy-gate.md` |
 | G8, G9 | Shared sandbox; dispatch permissions | macOS with `srt` | `sandbox.md` |
 | G10 | Instruction check | always | `features/roles.md` |
