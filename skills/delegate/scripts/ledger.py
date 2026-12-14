@@ -6,7 +6,8 @@ in the resolved data root. Environment variables cannot redirect the ledger.
 """
 
 import argparse
-from contextlib import contextmanager
+import codecs
+from contextlib import ExitStack, contextmanager
 try:
     import fcntl
 except ImportError:
@@ -2325,7 +2326,7 @@ def copy_result(source, dest, name, dry_run):
             raise ValueError("result changed during retirement")
 
 
-def preserve_results(sweep, path, main_checkout, archive_name, *, dry_run=False):
+def preserve_results(sweep, path, main_checkout, archive_name, instance, *, dry_run=False):
     """Save only Git-ignored regular files in the two result folders, without following links."""
     from git_metadata import opened
     excludes = sweep.excludes_file()
@@ -2337,19 +2338,33 @@ def preserve_results(sweep, path, main_checkout, archive_name, *, dry_run=False)
     files = result.stdout.split("\0")[:-1]
     if not files:
         return False
-    with opened(path, directory=True) as src, opened(main_checkout, directory=True) as main:
+    with ExitStack() as stack, opened(path, directory=True) as src, opened(main_checkout, directory=True) as main:
+        archive = None
         for file in files:
             *parts, name = file.split("/")
             with result_folder(src, parts) as source:
                 if not stat.S_ISREG(os.stat(name, dir_fd=source, follow_symlinks=False).st_mode):
                     continue
                 # A pre-upgrade claim cannot tell us where to archive these results.
-                if not archive_name:
-                    raise ValueError("original worktree name is unavailable")
+                if not archive_name or archive_name in {".", ".."} or "/" in archive_name or not instance:
+                    raise ValueError("original worktree name or instance is unavailable")
                 try:
-                    with result_folder(main, [".finolabs"], create=not dry_run, private=False) as storage, \
-                            result_folder(storage, ["retired", archive_name, *parts],
-                                          create=not dry_run, private=True) as dest:
+                    if archive is None:
+                        storage = stack.enter_context(result_folder(main, [".finolabs"], create=not dry_run,
+                                                                    private=False))
+                        retired = stack.enter_context(result_folder(storage, ["retired"], create=not dry_run,
+                                                                    private=True))
+                        try:
+                            os.stat(archive_name, dir_fd=retired, follow_symlinks=False)
+                        except FileNotFoundError:
+                            folder = archive_name
+                        else:
+                            # The cleanup lock serializes archive selection. A stable suffix also lets a retry
+                            # reuse its own private copies.
+                            folder = "worktree-" + instance
+                        archive = stack.enter_context(result_folder(retired, [folder], create=not dry_run,
+                                                                    private=True))
+                    with result_folder(archive, parts, create=not dry_run, private=True) as dest:
                         copy_result(source, dest, name, dry_run)
                 except FileNotFoundError:
                     if not dry_run:
@@ -2461,13 +2476,17 @@ def clean_worktrees(checkout=".", forge=True, deadline=CLEAN_DEADLINE, *, worktr
             if time.monotonic() > end:
                 lines.append(f"ledger: kept worktree {shown} (cleanup reached its time limit)")
                 continue
+            reason = process_cwd_reason(sweep, info["path"], end)
+            if reason:
+                lines.append(f"ledger: kept worktree {shown} ({reason})")
+                continue
             if dry_run:
                 path = info["path"]
                 reason = holds_checkout(path)
                 if reason is None:
                     name = read_claim(path)[1] if retiring_name(path) else os.path.basename(path)
                     try:
-                        preserve_results(sweep, path, main_checkout, name, dry_run=True)
+                        preserve_results(sweep, path, main_checkout, name, info["instance"], dry_run=True)
                     except (OSError, ValueError, subprocess.SubprocessError, UnicodeError):
                         reason = "could not preserve ignored results"
                 if reason is None:
@@ -2499,7 +2518,7 @@ def clean_worktrees(checkout=".", forge=True, deadline=CLEAN_DEADLINE, *, worktr
                 reason = replaced if checkout_instance(moved) != info.get("instance") else inner
                 if reason is None:
                     try:
-                        if preserve_results(sweep, moved, main_checkout, info["archive_name"]):
+                        if preserve_results(sweep, moved, main_checkout, info["archive_name"], info["instance"]):
                             reason = holds_checkout(moved)  # the copy may have taken time
                     except (OSError, ValueError, subprocess.SubprocessError, UnicodeError):
                         reason = "could not preserve ignored results"
@@ -2507,10 +2526,14 @@ def clean_worktrees(checkout=".", forge=True, deadline=CLEAN_DEADLINE, *, worktr
                     reason = unchanged(sweep, info, moved, main_checkout, cwd)
                 if reason is None and checkout_instance(moved) != info["instance"]:
                     reason = replaced
+                failed = failed or reason is not None
+                if reason is None:
+                    reason = process_cwd_reason(sweep, moved, end)
                 if reason is None:
                     done = sweep.git(main_checkout, "worktree", "remove", "--", moved)
-                    reason = None if done.returncode == 0 else "git refused the removal"
-                failed = failed or reason is not None
+                    if done.returncode != 0:
+                        reason = "git refused the removal"
+                        failed = True
             except Exception as error:
                 failed = True
                 reason = "the removal failed: " + type(error).__name__
@@ -2577,6 +2600,32 @@ def put_back(sweep, main_checkout, original, moved, shown, reason, instance):
             return f"ledger: kept worktree {shown} ({reason}); it is back at {escaped} but git could not record it", False
     escaped = moved.encode("unicode_escape").decode("ascii")
     return f"ledger: kept worktree {shown} ({reason}); it could not be moved back and stays at {escaped}", False
+
+
+def process_cwd_reason(sweep, path, end):
+    """Read only working directories. Keep the worktree if lsof cannot give a reliable reading."""
+    unknown = "process working folders could not be checked"
+    lsof = shutil.which("lsof", path="/usr/bin:/usr/sbin:/bin:/sbin")
+    remaining = min(2, end - time.monotonic())
+    roots = sweep.spellings(path)
+    if not lsof or remaining <= 0 or any(re.search(r"[\x00-\x1f\x7f]", str(root)) for root in roots):
+        return unknown
+    try:
+        done = subprocess.run([lsof, "-nP", "-d", "cwd", "-F0n"], env={"LC_ALL": "C"},
+                              capture_output=True, timeout=remaining)
+        if done.returncode != 0 or done.stderr:
+            return unknown
+        folders = [codecs.escape_decode(field[1:])[0] for field in done.stdout.split(b"\0")
+                   if field.startswith(b"n")]
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return unknown
+    if not folders or any(not folder.startswith(b"/") for folder in folders):
+        return unknown
+    for folder in folders:
+        cwd = os.fsdecode(folder)
+        if sweep.within({Path(cwd), Path(cwd.casefold())}, roots):
+            return "a live process has its working folder inside it"
+    return None
 
 
 def holds_checkout(root):

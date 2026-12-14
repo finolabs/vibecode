@@ -887,6 +887,15 @@ class GoalTest(AfkBase):
     def records(self):
         return [json.loads(line) for line in (self.state / 'log.jsonl').read_text().splitlines()]
 
+    def test_answers_items_file_has_the_same_location_rule_as_goal(self):
+        self.start()
+        outside = self.repo / 'items.json'
+        outside.write_text('[]')
+        denied = self.invoke('goal', '--items-file', str(outside))
+        self.assertEqual(denied, (3, 'afk refused: --items-file names a file under .finolabs/briefs/\n'))
+        self.assertEqual(self.invoke('answers', '--items-file', str(outside)), denied)
+        self.assertEqual(self.invoke('answers', '--items-file', self.items([])), (0, 'afk answers saved: 0\n'))
+
     def test_goal_prints_the_goal_line_the_queue_and_appends(self):
         ap = self.load()
         self.start()
@@ -1025,6 +1034,18 @@ class GoalTest(AfkBase):
         self.cwd = self.home  # no repository
         status, output = self.invoke('effective')
         self.assertEqual((status, output.splitlines()[1]), (0, 'Project settings: none'))
+
+    def test_goal_reads_a_legacy_queue_without_answers(self):
+        self.start()
+        self.goal([item()])
+        queue, key = self.queue()
+        saved = self.state / f'queue-{key}.json'
+        del queue['answers']
+        saved.write_text(json.dumps(queue))
+        self.assertIn('1. [open] fix login', self.goal([]))
+        queue['answers'] = None
+        saved.write_text(json.dumps(queue))
+        self.assertIn('answers must be a JSON list', self.goal([], status=3))
 
     def test_goal_is_a_lease_command(self):
         self.assertIn('goal', self.load().LEASE_COMMANDS)

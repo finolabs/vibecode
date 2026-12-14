@@ -186,7 +186,7 @@ macOS, `srt` 0.0.83, 04/12/2026, with the code this part describes, on a scratch
 
 The launch forms, behind `delegate_env.py --family <family> --`:
 
-- Claude Code: `claude -p --model <id> --effort <effort> --settings '{"sandbox":{"enabled":false}}' --allowedTools <tools> --output-format json -- "<brief>"`.
+- Claude Code: `claude -p "<brief>" --model <id> --effort <effort> --settings '{"sandbox":{"enabled":false}}' --allowedTools <tools> --output-format json`.
 - Codex: `codex exec -m <model> -c model_reasoning_effort=<effort> --dangerously-bypass-approvals-and-sandbox -c features.network_proxy=false -C <worktree> -o <file> "<brief>"`, where the file lies in the data root's `logs/` or the worktree. No `-s`, no `--add-dir`, no proxy override.
 - Antigravity CLI (recorded form before the 07/12/2026 decision): `agy -p "<brief>" --settings '{"enableTerminalSandbox": false}' --model <id> --mode accept-edits --output-format json --print-timeout <n>m`.
 

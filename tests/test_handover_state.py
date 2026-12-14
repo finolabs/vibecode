@@ -366,6 +366,19 @@ class HandoverStateTest(HandoverFixture):
         self.assertIn("host=codex", self.cli("take", "--repo", repo, *first, "--host", "claude")[1])
         self.assertEqual(self.cli("holder", "--repo", worktree, *first), (0, "mine\n", ""))
 
+    def test_session_advisory_marks_old_holder_without_changing_it(self):
+        repo = self.repository()
+        stamp = int(time.time())
+        with mock.patch.object(hs.time, "time", return_value=stamp):
+            hs.take(repo, "old-session", "codex")
+        saved, = self.folder.glob("holder-*.json")
+        before = saved.read_bytes()
+        with mock.patch.object(hs.time, "time", return_value=stamp + hs.REPOSITORY_LIFETIME + 1):
+            self.assertRegex(hs.holder(repo, "new-session", advisory=True),
+                             r"^stale host=codex since=.* age=10080m$")
+            self.assertEqual(hs.holder(repo, "old-session"), "mine")
+        self.assertEqual(saved.read_bytes(), before)
+
     def test_repository_retention_and_unsafe_storage(self):
         repo = self.repository()
         self.assertEqual(self.cli("write", "--repo", repo, "--session", "synthetic", raw=b"Milestone\n"), (0, "", ""))

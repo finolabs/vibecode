@@ -127,9 +127,7 @@ class AfkRepositoriesTest(AfkBase):
     def test_answers_validate_both_fields_and_clear_on_replacing_an_expired_lease(self):
         self.ok('start')
         pair = {'question': 'Which task?', 'answer': 'Preserve\nits priority'}
-        temporary = self.home / 'answers.json'
-        temporary.write_text(json.dumps([pair]))
-        self.ok('answers', '--items-file', str(temporary))
+        self.ok('answers', '--items-file', self.items([pair]))
         for invalid in ({'question': 'Which task?'}, dict(pair, extra=True), dict(pair, question='x' * 201),
                         dict(pair, answer='x' * 301), dict(pair, question='$GITHUB_TOKEN'),
                         dict(pair, answer=17)):
