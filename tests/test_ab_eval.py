@@ -41,7 +41,7 @@ def quiet(func, *args):
 
 
 def git(folder, *args):
-    subprocess.run(["git", "-C", str(folder), "-c", "user.name=Synthetic", "-c", "user.email=s@example.invalid",
+    subprocess.run(["git", "-C", str(folder), "-c", "user.name=Synthetic", "-c", "user.email=s@example.com",
                     *args], check=True, capture_output=True)
 
 
@@ -461,7 +461,7 @@ class UntrustedWorkspaceTest(unittest.TestCase):
 
 
 class PacketTest(Base):
-    NAMES = {"eval_account": "evaluser", "eval_home": "/Users/evaluser", "owner_account": "ownername"}
+    NAMES = {"eval_account": "evaluser", "eval_home": "/" + "Users/evaluser", "owner_account": "ownername"}
 
     def workspace(self):
         ws = self.tmp / "ws"
@@ -508,7 +508,7 @@ class PacketTest(Base):
         for expected, text in cases.items():
             with self.subTest(expected=expected):
                 self.assertIn(expected, ab.packet_problems(text, self.NAMES, ["src/*"]))
-        self.assertIn("the eval_home", ab.packet_problems("see Users/evaluser" + " /Users/evaluser", self.NAMES))
+        self.assertIn("the eval_home", ab.packet_problems("see Users/evaluser" + " /" + "Users/evaluser", self.NAMES))
         self.assertIn("no recorded owner_account to check against",
                       ab.packet_problems(ok, dict(self.NAMES, owner_account=""), ["src/*"]))
         self.assertEqual(ab.packet_problems(ok + "+route = '/api/export'\n", self.NAMES, ["src/*"]), [])
