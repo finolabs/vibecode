@@ -132,6 +132,31 @@ class LedgerStartDetailsTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             log_scan.log_root(str(unrelated), checkout=str(self.linked))
 
+    def test_details_prepare_the_main_checkout_log_folder_the_wrapper_checks(self):
+        (self.data / "host.md").write_text("## Dispatch marker\n- Run log names: migrated (2026-12-15)\n")
+        logs = self.main / ".finolabs/logs"
+        log = self.start("--details").stdout.splitlines()[-1]
+        self.assertEqual(log.partition(" ")[2].rpartition("/")[0], str(logs.resolve()))
+        self.assertEqual(logs.stat().st_mode & 0o777, 0o700)  # created as a private folder
+        self.assertIs(self.records()[-1]["log"], True)
+
+        def prepare(target):  # the wrapper's check, with stdout opened by the shell before it starts
+            code = (f"import sys; sys.path.insert(0, {str(ROOT / 'scripts')!r}); import delegate_env\n"
+                    "try:\n    delegate_env.prepare_logs()\nexcept Exception:\n    sys.exit(3)\n")
+            with open(target, "w") as out:
+                return subprocess.run([sys.executable, "-I", "-c", code], stdout=out, env=self.env,
+                                      cwd=self.linked).returncode
+        self.assertEqual(prepare(logs / "run.json"), 0)
+        logs.chmod(0o755)
+        self.assertEqual(prepare(logs / "run.json"), 3)  # the folder its stdout goes to is checked
+        own = self.linked / ".finolabs/logs"
+        self.assertEqual(prepare(self.base / "elsewhere.log"), 0)  # older forms: this worktree's folder
+        self.assertEqual(own.stat().st_mode & 0o777, 0o700)
+        self.assertEqual(prepare(own / "run.log"), 0)
+        lines = self.start("--details").stdout.splitlines()
+        self.assertEqual([line.split(":")[0] for line in lines[1:]], ["label", "slug"])  # unsafe: no log line
+        self.assertIs(self.records()[-1]["log"], False)
+
     def test_log_is_true_only_with_the_migration_line(self):
         (self.data / "host.md").write_text("## Dispatch marker\n- Run log names: migrated (2026-12-15)\n")
         self.start()

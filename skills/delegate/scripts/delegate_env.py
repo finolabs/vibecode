@@ -87,9 +87,26 @@ def environment(family, source=None, host_text=None, config_dir=None, codex_home
     return run_env.environment(source, names, explicit)
 
 
+def stdout_log_folder(log_scan):
+    """The run-log folder (this checkout's, or the main checkout's) that holds the file stdout writes to, or None."""
+    try:
+        if not stat.S_ISREG(os.fstat(1).st_mode):
+            return None
+        if sys.platform == 'darwin':
+            import fcntl
+            path = fcntl.fcntl(1, fcntl.F_GETPATH, bytes(1024)).split(b'\0', 1)[0].decode()
+        else:
+            path = os.readlink('/proc/self/fd/1')
+        parent = os.path.dirname(path)
+        return next((root for root in log_scan.run_log_folders() if os.path.realpath(root) == parent), None)
+    except Exception:
+        return None
+
+
 def prepare_logs():
+    """Check the private log folder the shell opened for stdout, else this checkout's (created when absent)."""
     import log_scan
-    with log_scan.folder_descriptor():
+    with log_scan.folder_descriptor(stdout_log_folder(log_scan)):
         pass
 
 

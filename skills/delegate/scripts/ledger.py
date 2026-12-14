@@ -204,6 +204,19 @@ def run_log_stem(checkout, dispatch_id, slug):
     return None if main is None else main / ".finolabs" / "logs" / f"{dispatch_id}-{slug}"
 
 
+def prepared_log_stem(stem):
+    """`stem` once its folder exists as a private folder that passes the wrapper's checks (created when absent, as
+    the common procedure in `agents.md` does), else None."""
+    if stem is None:
+        return None
+    try:
+        from log_scan import folder_descriptor
+        with folder_descriptor(stem.parent):
+            return stem
+    except Exception:
+        return None
+
+
 def run_log_names_migrated():
     """True when the canonical host config records `- Run log names: migrated (YYYY-MM-DD)` under `## Dispatch marker`."""
     try:
@@ -607,6 +620,8 @@ def cmd_start(args):
         dispatch_id = new_id(starts)
         slug = run_slug(args.task)
         stem = run_log_stem(args.checkout, dispatch_id, slug)
+        if args.details:
+            stem = prepared_log_stem(stem)  # the shell opens this folder before the wrapper checks it
         append({
             "checkout_id": checkout_id,
             "checkout_instance": instance,
