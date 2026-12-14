@@ -146,6 +146,48 @@ class WorktreeCleanTest(unittest.TestCase):
         self.assertEqual(len(kept), 1)
         self.assertIn("a live process has its working folder inside it", kept[0])
 
+    def test_clean_worktrees_keeps_a_worktree_when_process_folders_are_unknown(self):
+        path = self.worktree("feat-unknown-cwd")
+        self.dispatch(path)
+        ledger, _ = self.load_ledger()
+        lsof = "lsof"
+        reading = b"n/\0"
+        real_run = subprocess.run
+        for label, executable, result in (
+                ("missing", None, None),
+                ("nonzero exit", lsof, subprocess.CompletedProcess([lsof], 1, reading, b"")),
+                ("stderr", lsof, subprocess.CompletedProcess([lsof], 0, reading, b"warning")),
+                ("timeout", lsof, subprocess.TimeoutExpired(lsof, 2)),
+                ("empty", lsof, subprocess.CompletedProcess([lsof], 0, b"", b""))):
+            with self.subTest(label=label):
+                def read_cwd(argv, **kwargs):
+                    if argv[0] != lsof:
+                        return real_run(argv, **kwargs)
+                    if isinstance(result, subprocess.TimeoutExpired):
+                        raise result
+                    return result
+
+                with mock.patch.object(ledger.shutil, "which", return_value=executable), \
+                        mock.patch.object(ledger.subprocess, "run", side_effect=read_cwd):
+                    lines, _ = ledger.clean_worktrees(str(self.main), forge=False)
+                self.assertTrue(path.exists(), lines)
+                self.assertTrue(any("kept worktree" in line and "process working folders could not be checked" in line
+                                    for line in lines), lines)
+
+    def test_clean_worktrees_keeps_a_worktree_when_the_final_process_check_finds_a_process(self):
+        path = self.worktree("feat-late-cwd")
+        self.dispatch(path)
+        ledger, _ = self.load_ledger()
+        with mock.patch.object(ledger, "process_cwd_reason",
+                               side_effect=[None, "a live process has its working folder inside it"]) as check:
+            lines, _ = ledger.clean_worktrees(str(self.main), forge=False)
+        self.assertEqual(check.call_count, 2)
+        self.assertEqual(Path(check.call_args_list[0].args[1]), path)
+        self.assertTrue(ledger.retiring_name(check.call_args_list[1].args[1]))
+        self.assertTrue(path.exists(), lines)
+        self.assertTrue(any("kept worktree" in line and "a live process has its working folder inside it" in line
+                            for line in lines), lines)
+
     def test_unmerged_dirty_open_and_foreign_worktrees_stay(self):
         unmerged = self.worktree("feat-c", merge=False)
         self.dispatch(unmerged)
