@@ -157,12 +157,15 @@ class LedgerStartDetailsTest(unittest.TestCase):
         self.assertEqual([line.split(":")[0] for line in lines[1:]], ["label", "slug"])  # unsafe: no log line
         self.assertIs(self.records()[-1]["log"], False)
 
-    def test_log_is_true_only_with_the_migration_line(self):
+    def test_log_is_true_only_with_the_migration_line_and_a_checked_details_stem(self):
         (self.data / "host.md").write_text("## Dispatch marker\n- Run log names: migrated (2026-12-15)\n")
-        self.start()
+        self.start("--details")
         self.assertIs(self.records()[-1]["log"], True)
+        result = self.start()  # no folder check without --details
+        self.assertRegex(result.stdout, r"^d[0-9]{8}-[0-9]{6}-[0-9a-f]{4}\n$")
+        self.assertIs(self.records()[-1]["log"], False)
         (self.data / "host.md").write_text("## Claude Code\n- Run log names: migrated (2026-12-15)\n")
-        self.start()
+        self.start("--details")
         self.assertIs(self.records()[-1]["log"], False)
 
     def test_no_log_line_outside_a_checkout(self):

@@ -636,7 +636,8 @@ def cmd_start(args):
             "grade": args.grade, "coordinator": args.coordinator or "claude", "agent": args.agent,
             "model": args.model, "reason": args.reason, "route_by": args.route_by,
             "budget_min": args.budget, "slug": slug, "head0": head0,
-            "log": stem is not None and run_log_names_migrated(), **picked,
+            # True only for a --details stem that passed the folder check: the gate then names that folder.
+            "log": bool(args.details) and stem is not None and run_log_names_migrated(), **picked,
             **({"effort": args.effort} if args.effort is not None else {}),
             **({"quota_start": snapshot} if snapshot is not None else {}),
         })
