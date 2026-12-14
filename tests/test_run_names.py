@@ -704,6 +704,14 @@ class SetupLogNamesTest(unittest.TestCase):
                 ident, stdout = run_name_gate.dispatch(text[start:self.module.command_end(text, start)])
                 self.assertEqual(ident, IDENT)
                 self.assertTrue(run_name_gate.log_ok(stdout, IDENT, "run"))
+        for old in ("", ' > "$O/$T.log"'):  # an older saved config: no stdout redirect, or one of its own
+            for section, first, last in found:
+                with self.subTest(section=section, line=first + 1, old=old):
+                    saved = [line.replace(' > "<log stem>.json"', old).replace(' > "<log stem>.log"', old)
+                             for line in lines]
+                    self.assertFalse(self.module.migrated(saved, first, last))
+                    new = self.module.rewrite(saved, section, first, last)
+                    self.assertTrue(self.module.migrated(new, 0, len(new) - 1))
 
     def test_a_form_outside_the_gate_grammar_is_edited_by_hand(self):
         script = "python3 -I /d/scripts/delegate_env.py --family claude -- /bin/claude -p x"
@@ -711,7 +719,7 @@ class SetupLogNamesTest(unittest.TestCase):
         for form in (f"- A: if true; then {script}; fi", f"- A: if true; then {done}; fi",
                      f"- A: while true; do {done}; done", f"- A: {{ cd /w; {done}; }}", f"- A: ( cd /w; {done}; )",
                      f"- A: ( {done} )", f"- A: `if true; then {done}; fi` in prose.", f"- A: `( {done} )`.",
-                     f"- A: if {done}; then echo ok; fi"):
+                     f"- A: if {done}; then echo ok; fi", f"- A: nice {done}"):
             with self.subTest(form=form):
                 self.host.write_text(f"## Dispatch marker\n\nx\n\n## Claude Code\n\n{form}\n")
                 self.assertFalse(self.module.migrated(form.split("\n"), 0, 0))

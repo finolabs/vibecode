@@ -25,6 +25,7 @@ import run_name_gate as gate  # the gate's own tokenizer, so both read a dispatc
 SECTIONS = ("Claude Code", "Codex", "Antigravity", "ZCode")
 # A `<placeholder>` becomes a word of the same length, so offsets in the read text match the saved text.
 PLACEHOLDER = re.compile(r"<[A-Za-z][^<>\n]*>")
+LIST_MARKER = re.compile(r"\s*(?:(?:[-*+]|[0-9]+[.)])\s+)?")
 STEMS = ("<log stem>.json", "<log stem>.log")
 READINESS = re.compile(r"- Run log names: migrated \([0-9]{4}-[0-9]{2}-[0-9]{2}\)")
 BACKUP = "host.md.bak-run-log-names"
@@ -85,40 +86,25 @@ def dispatch(text):
     ticks = [index for index, char in enumerate(clean) if char == "`"]
     if len(ticks) % 2:
         return None
-    spans = list(zip(ticks[::2], ticks[1::2]))  # inline code spans; the prose around them is not shell text
-    for opening, closing in spans:
-        if opening < script < closing:  # a form inside backticks is the whole span
-            try:
-                words, redirects, piped, _ = gate.dispatch_command(clean[opening + 1:closing])
-            except (gate.Uncertain, IndexError, StopIteration):
-                return None
-            return opening + 1, words, redirects, piped
-    for start in range(script):
-        if start and clean[start - 1] not in " \t\n":
-            continue
-        before = clean[:start].split()
-        if before and (before[-1] in gate.RESERVED or before[-1][-1] in ";&|(){}"):
-            continue  # a conditional, loop, group or subshell may open before the dispatch
+    def parsed(start, end):
         try:
-            end = command_end(clean, start, statement=True)
             if end is None or end <= script:
-                continue
-            words, redirects, piped, _ = gate.dispatch_command(clean[start:end])
+                return None
+            return (start, *gate.dispatch_command(clean[start:end])[:3])
         except (gate.Uncertain, IndexError, StopIteration):
-            # Prose may follow a `;`: read up to it, and only when nothing after it closes a compound command.
-            try:
-                cut = command_end(clean, start)
-                if cut is None or cut <= script or clean[cut:cut + 1] != ";":
-                    continue
-                rest = clean[cut + 1:end if end is not None else len(clean)].split()
-                if rest and (rest[0] in gate.RESERVED or any(word in ("fi", "done", "esac", "}") or ")" in word
-                                                             for word in rest)):
-                    continue
-                words, redirects, piped, _ = gate.dispatch_command(clean[start:cut])
-            except (gate.Uncertain, IndexError, StopIteration):
-                continue
-        return start, words, redirects, piped
-    return None
+            return None
+    for opening, closing in zip(ticks[::2], ticks[1::2]):  # inline code spans; the prose around them is not shell
+        if opening < script < closing:  # a form inside backticks is the whole span
+            return parsed(opening + 1, closing)
+    # One known start (part D): the first word after a list marker and after the last `: ` lead before the dispatch.
+    start = LIST_MARKER.match(clean).end()
+    lead = clean.rfind(": ", start, script)
+    start = start if lead < 0 else lead + 2
+    found = parsed(start, command_end(clean, start, statement=True))
+    cut = command_end(clean, start)
+    if found is None and cut is not None and clean[cut:cut + 1] == ";":  # prose may follow a `;`
+        found = parsed(start, cut)
+    return found
 
 
 def stdout(text):
