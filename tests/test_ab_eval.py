@@ -337,6 +337,20 @@ class AggregateTest(unittest.TestCase):
         self.assertEqual(self.agg["attempts"]["asks"]["T1"], {"off": 1, "on": 0})
         self.assertEqual(self.agg["attempts"]["denied"]["T1"], {"off": 0, "on": 2})
 
+    def test_a_malformed_defect_list_unscores_its_observation(self):
+        data = json.loads(json.dumps(self.data))
+        run = next(r for r in data["runs"] if r["task"] == "T1" and r["arm"] == "off" and r.get("defects"))
+        run["defects"].append({"severity": "Severe", "security": False})
+        defects = ab.aggregate(data)["metrics"]["defects"]
+        self.assertEqual(defects["unscored"]["off"], self.agg["metrics"]["defects"]["unscored"]["off"] + 1)
+        self.assertLess(defects["by_arm"]["off"]["High"]["count"], 7)  # its valid entries are not counted either
+
+    def test_low_canary_recall_unscores_the_defect_metric(self):
+        defects = ab.aggregate(dict(self.data, canary_recall=1))["metrics"]["defects"]
+        self.assertFalse(defects["reliable"])
+        self.assertEqual(defects["eligible"]["all"], {"off": 0, "on": 0})
+        self.assertEqual(defects["claim_tasks"], [])
+
     def test_renderer_values_keep_missing_apart_from_zero(self):
         acceptance = ab.chart_values(self.agg, "acceptance")
         self.assertEqual(acceptance["bars"]["T8"], [None, None])  # unscored, never a zero bar

@@ -509,8 +509,11 @@ def observation(run, metric, t8_scored):
         if run["task"] == "T8":  # its own rule, from a valid score under a passing calibration only
             return t8_passes(run["t8"]) if t8_scored and valid_score(run.get("t8")) else None
         return run.get("acceptance") if isinstance(run.get("acceptance"), bool) else None
-    if metric == "defects":  # a reviewed packet: its list of findings, possibly empty
-        return run["defects"] if isinstance(run.get("defects"), list) else None
+    if metric == "defects":  # a reviewed packet: its list of findings, possibly empty; one malformed entry unscores it
+        found = run.get("defects")
+        return found if isinstance(found, list) and all(
+            isinstance(f, dict) and f.get("severity") in SEVERITIES and isinstance(f.get("security"), bool)
+            for f in found) else None
     if metric == "stops":
         return run.get("stop") in ("asked", "blocked") if run.get("stop") in ("none", "limit", "asked",
                                                                                 "blocked") else None
@@ -554,13 +557,14 @@ def aggregate(data, t8_scored=False):
                                             and r["state"] == s)
                                      for s in ("executed", "unavailable", "capped", "partial")} for arm in ARMS}
     executed = [r for r in runs if r["state"] == "executed"]
+    reliable = isinstance(data.get("canary_recall"), int) and data["canary_recall"] >= 2  # section 3, "Canary"
     for metric in (*CONTINUOUS, "acceptance", "stops", "defects"):
         values = {t: {a: [] for a in ARMS} for t in plan_tasks}
         unscored = {t: {a: 0 for a in ARMS} for t in plan_tasks}
         for run in executed:
             if metric == "slop" and run["task"] not in SLOP_TASKS:
                 continue
-            value = observation(run, metric, t8_scored)
+            value = observation(run, metric, t8_scored) if metric != "defects" or reliable else None
             if value is None:
                 unscored[run["task"]][run["arm"]] += 1
             else:
@@ -622,11 +626,10 @@ def aggregate(data, t8_scored=False):
             entry["by_arm"] = {a: {s: {"count": 0, "security": 0} for s in SEVERITIES} for a in ARMS}
             for a in ARMS:
                 for finding in (f for t in claim for found in values[t][a] for f in found):
-                    if isinstance(finding, dict) and finding.get("severity") in SEVERITIES:
-                        cell = entry["by_arm"][a][finding["severity"]]
-                        cell["count"] += 1
-                        cell["security"] += bool(finding.get("security"))
-            entry["reliable"] = isinstance(data.get("canary_recall"), int) and data["canary_recall"] >= 2
+                    cell = entry["by_arm"][a][finding["severity"]]
+                    cell["count"] += 1
+                    cell["security"] += finding["security"]
+            entry["reliable"] = reliable
         else:
             rates = {a: (sum(sum(values[t][a]) for t in claim) / sum(len(values[t][a]) for t in claim)
                          if claim else None) for a in ARMS}
