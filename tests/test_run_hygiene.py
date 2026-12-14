@@ -203,7 +203,7 @@ class RunHygieneTest(unittest.TestCase):
 
     def test_setup_individual_neutral_consent_names_only(self):
         text = (ROOT / 'skills/setup/references/features/delegation.md').read_text()
-        for expected in ('recommends none for each family', 'names only, never values',
+        for expected in ('it saves nothing under the one approval', 'names only, never values',
                          'KEY, TOKEN, SECRET, PASSWORD, CREDENTIAL, SESSIONID or SESSID anywhere',
                          'PASS, PASSWD, PASSPHRASE, AUTH, COOKIE, COOKIES, SESSION or PRIVATE as a complete',
                          'underscore-delimited part', 'ask G4 separately',
