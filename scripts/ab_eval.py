@@ -482,6 +482,28 @@ def launch_plan(args, results, case, gate, run_id, lease):
                                                 "model": args.model, "lease": lease}
 
 
+LEASE_UNCOVERABLE = ("the on arm cannot launch: a lease covers a repository by its checkout identity, and the runner "
+                     "creates the scaffold's repository in a new temporary folder at launch, so no lease can cover it "
+                     "beforehand (open point P5, for the preflight)")
+
+
+def on_arm_lease(results, case, previous):
+    """The recorded lease id when it is live, unused and outlasts the case's timeout; then the coverage refusal."""
+    import time
+    prepared = read_json(results / "lease.json", "the lease prepare recorded (lease.json)")
+    lease = prepared.get("id") if isinstance(prepared, dict) else None
+    if not isinstance(lease, str) or any(a.get("lease") == lease for a in previous if isinstance(a, dict)):
+        raise Refused("the on arm needs a fresh lease from prepare for this invocation")
+    expiry = prepared.get("expiry")
+    left = expiry - time.time() if number(expiry) else None
+    if left is None or left <= 0:
+        raise Refused("the recorded lease is not live")
+    timeout = int(frontmatter((case / "prompt.md").read_text(encoding="utf-8"))[0]["timeout_seconds"])
+    if left <= timeout:
+        raise Refused(f"the recorded lease ends before the case's timeout_seconds ({timeout})")
+    raise Refused(LEASE_UNCOVERABLE)
+
+
 def cmd_launch(args):
     results = results_folder(args.results)
     if not os.path.isabs(args.target):
@@ -493,10 +515,7 @@ def cmd_launch(args):
         previous = attempts(results)
         lease = None
         if args.arm == "on":
-            prepared = read_json(results / "lease.json", "the lease prepare recorded (lease.json)")
-            lease = prepared.get("id") if isinstance(prepared, dict) else None
-            if not isinstance(lease, str) or any(a.get("lease") == lease for a in previous):
-                raise Refused("the on arm needs a fresh lease from prepare for this invocation")
+            lease = on_arm_lease(results, case, previous)
         run_id = f"r{len(previous) + 1:03d}"
         argv, env, dest, record = launch_plan(args, results, case, gate, run_id, lease)
         print(f"budget: limit {gate['limit']:.2f}, spend {gate['spend']:.2f}, margin {gate['margin']:.2f}, "

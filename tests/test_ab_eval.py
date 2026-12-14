@@ -183,17 +183,29 @@ class ResultsAndLaunchTest(Base):
         record = json.loads((self.results / "attempts.jsonl").read_text())
         self.assertEqual((record["id"], record["model"]), ("r001", "synthetic-model"))
 
-    def test_on_arm_needs_a_fresh_prepared_lease(self):
+    def test_on_arm_needs_a_live_unused_lease_that_outlasts_the_case(self):
+        import time
         self.approve()
-        code, _, err = self.launch(arm="on")
-        self.assertEqual(code, 2)
-        (self.results / "lease.json").write_text(json.dumps({"id": "a" * 32, "start": 1.0, "expiry": 9.0}))
-        self.assertEqual(self.launch(arm="on")[0], 0)
+        lease = self.results / "lease.json"
+
+        def refusal(**over):
+            value = dict({"id": "a" * 32, "start": time.time() - 60, "expiry": time.time() + 7200}, **over)
+            lease.write_text(json.dumps(value))
+            code, _, err = self.launch(arm="on")
+            self.assertEqual(code, 2)
+            return err
+
+        lease.unlink(missing_ok=True)
+        self.assertEqual(self.launch(arm="on")[0], 2)
+        self.assertIn("not live", refusal(expiry=9.0))
+        self.assertIn("timeout_seconds", refusal(expiry=time.time() + 600))  # the case's timeout is 900 seconds
+        self.assertIn("open point P5", refusal())
+        with open(self.results / "attempts.jsonl", "a", encoding="utf-8") as stream:
+            stream.write(json.dumps({"id": "r001", "lease": "a" * 32}) + "\n")
+        (self.results / "runs/r001").mkdir(parents=True)
         self.attempt_cost("r001", 1.0)
-        code, _, err = self.launch(arm="on")
-        self.assertEqual(code, 2)
-        self.assertIn("fresh lease", err)
-        self.assertEqual(len(CALLS), 1)
+        self.assertIn("fresh lease", refusal())
+        self.assertEqual(CALLS, [])
 
     def test_launch_checks_the_config_folder_in_both_arms(self):
         self.approve()
