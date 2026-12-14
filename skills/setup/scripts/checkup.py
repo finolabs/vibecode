@@ -480,10 +480,10 @@ def decision_matrix_evidence(status, text, root=None):
         return item("decision matrix", "ok", "source=none; no matrix file and no assignment matrix; defaults route")
     if source.state == "legacy":
         return item("decision matrix", "ok", "source=legacy; routing reads the assignment matrix as before; "
-                                              "/setup delegation converts it (matrix_setup.py convert)")
+                                              "/setup doctor offers the conversion (matrix_setup.py convert)")
     if source.state == "legacy-newer":
         return item("decision matrix", "missing", "source=legacy-newer; " + source.note +
-                    "; routing reads the assignment matrix; /setup delegation converts again")
+                    "; routing reads the assignment matrix; /setup doctor offers to convert again")
     if source.state == "unsupported":
         return item("decision matrix", "missing", "source=unsupported; matrix written by a newer version; "
                     + ("routing reads the assignment matrix; " if source.legacy else "no route; ") + "update the plugin")

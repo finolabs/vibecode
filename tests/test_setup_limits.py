@@ -614,6 +614,26 @@ class SimpleSetupContractTests(unittest.TestCase):
         self.assertIn("whole entry for that family, not only its approval", undo)
         self.assertIn("the next handoff omits it", undo)
 
+    def test_help_doctor_and_flow_lead_to_the_promised_procedure(self):
+        # Round 3, code B4: the assignment-matrix conversion has one advertised path, a doctor fix held in matrix.md.
+        self.assertIn("a `/setup doctor` fix", (REFS / "matrix.md").read_text())
+        self.assertIn("for `legacy` or `legacy-newer` the fix offered here is the assignment-matrix conversion",
+                      (REFS / "check.md").read_text())
+        help_ = ROOT / "skills/help/references"
+        stale = next(line for line in (help_ / "troubleshooting.md").read_text().splitlines() if "source=legacy-newer" in line)
+        self.assertIn("Run `/setup doctor` and accept its conversion fix", stale)
+        self.assertNotIn("/setup delegation", stale)
+        self.assertIn("`/setup doctor` offers to convert your assignment matrix", (help_ / "skills/setup.md").read_text())
+        # Code B5: G24 has the same eligibility in the flow and in its home.
+        project = (REFS / "core.md").read_text().split("`/setup project` asks:", 1)[1].split("\n", 1)[0]
+        self.assertIn("G24 on GitHub with checks and no workflow (`features/verify.md`)", project)
+        self.assertIn("G24, asked in `/setup project` on GitHub with checks and no workflow, else on request",
+                      (REFS / "features/verify.md").read_text())
+        # Code B6: an explicit request, the word or a sentence, opens G27 at either scope; it is never offered.
+        self.assertIn("G27", project)
+        self.assertIn("Asked only on an explicit request, `/setup auto-merge` or a sentence asking for auto-merge, at either scope",
+                      (REFS / "features/auto-merge.md").read_text())
+
     def test_fresh_install_records_its_version_before_the_first_write(self):
         # Round 3, code B1: `onboard first` returns once host.md exists, so it runs before storage or any grant.
         core = (REFS / "core.md").read_text()

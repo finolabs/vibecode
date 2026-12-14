@@ -1,6 +1,6 @@
 # Feature: auto-merge (user and project scope)
 
-Needs: nothing. Optional; off at both scopes until a yes here. Asked only through `/setup auto-merge`, never offered in a setup table or grant list (advisory, agent judgment). Run it from inside the repository for the project question.
+Needs: nothing. Optional; off at both scopes until a yes here. Asked only on an explicit request, `/setup auto-merge` or a sentence asking for auto-merge, at either scope; never offered in a setup table or grant list (advisory, agent judgment). Run it from inside the repository for the project question.
 
 Every question follows [interview.md](../interview.md): native question tool, neutral Yes and No with none preselected or marked recommended, explicit yes; fallback only as stated there (advisory, agent judgment). A default, timeout or auto-selected option never counts as the yes, and a yes at one scope grants nothing at the other.
 

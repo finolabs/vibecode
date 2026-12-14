@@ -4,13 +4,13 @@
 
 ## 1. Detect
 
-Read only; a fact not read shows "not detected", never a guess.
+Read only; an unread fact shows "not detected", never a guess.
 User: the data root and `host.md` (`data_root.py`), `settings_setup.py check`, the scan read (`scan.md`), `mode.py show`, `matrix_setup.py show` and `recommend` (`--detected` while no scan is saved; `matrix.md`), the host's compaction setting, `command -v srt`, `setup_features.py show` (recorded answers and declines).
 Project: git root, default branch, `origin`, `.github/workflows` (names only), `.git/info/exclude`, instruction files and their Agent skills block, `work-tracking.md`, `checks_setup.py show`, `project_progress.py settings --show release`, `parallel_slots.py check-config`; `checks_setup.py detect` only when the checks row is in play, never for `/setup release`; with a saved inventory, `matrix_setup.py show` and `setup_features.py show`, else rows that need helpers say "run /setup first". Never the scan: no helper program starts and no data folder is created before an answer.
 
 ## 2. Table
 
-Columns: Setting, Recommended, Why or where detected, Saved in. A recorded value is shown and kept. The user edits rows in a sentence; show the table again. A last row shows the grants' state, never a choice.
+Columns: Setting, Recommended, Why or source, Saved in. A recorded value is shown and kept. Rows change by sentence; show the table again. A last row shows grant state, never a choice.
 
 | User row | Recommended from | Writer |
 | --- | --- | --- |
@@ -50,7 +50,7 @@ Preview with `instructions_write.py preview --target <file> --content-file <draf
 
 ## 3. One approval
 
-Show each changed row's exact value, with its dry run where one can run now. Then ask once: "Save the settings shown?"
+Show each changed row's exact value, with its dry run where one can run. Then ask once: "Save the settings shown?"
 Yes: Each shown row is saved by its own writer at the listed place, with backups; saving sends nothing and grants nothing.
 No: Write nothing; the grants below are still asked.
 Undo: Each writer's backup or removal preview.
@@ -78,7 +78,7 @@ One neutral question each, in this order, only when it can work here and no answ
 | G22 | Each instruction file write | after a requested draft | `instructions/procedure.md` |
 | G27 | Auto-merge | request only; never offered | `features/auto-merge.md` |
 
-`/setup project` asks: G5 Antigravity test command (per detected command; `features/delegation.md`), G11 review posting (per family with a review role; `features/roles.md`), then G12 same-family fallback (`security-fallback.md`), and on request G21 (`afk-project.md`), G23, G24 (`features/verify.md`), G25 (`features/release.md`) and G26 for this repository.
+`/setup project` asks: G5 Antigravity test command (per detected command; `features/delegation.md`), G11 review posting (per family with a review role; `features/roles.md`), then G12 same-family fallback (`security-fallback.md`), G24 on GitHub with checks and no workflow (`features/verify.md`), and on request G21 (`afk-project.md`), G23, G24, G25 (`features/release.md`), G26 and G27 for this repository.
 
 **G1.** Ask: "Move this plugin’s saved settings and records to another folder?"
 Yes: Choose a folder; a second approval precedes any copy. Nothing is sent.
@@ -94,7 +94,7 @@ After yes: `data_location.py apply --to <path> --yes --digest <full digest>` che
 
 ## 5. Report
 
-Written, refused, skipped, open, next step. Print missing companions' install lines, offer `/setup doctor`, and in user scope say: "To adopt the review gate in a repository, run `/setup project` there." Ask what to build.
+Written, refused, skipped, open, next. Print missing companions' install lines, offer `/setup doctor`, and in user scope say: "To adopt the review gate in a repository, run `/setup project` there." Ask what to build.
 
 ## Conversion and recovery
 

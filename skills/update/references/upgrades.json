@@ -842,8 +842,8 @@
         {
           "id": "0.4.0/decision-matrix",
           "kind": "setup",
-          "text": "/setup delegation converts the assignment matrix to decision-matrix.json. Routing reads the current matrix until conversion.",
-          "setup": "/setup delegation",
+          "text": "/setup doctor offers to convert the assignment matrix to decision-matrix.json. Routing reads the current matrix until conversion.",
+          "setup": "/setup doctor",
           "check": ["skills/setup/scripts/upgrade_state.py", "decision-matrix"]
         },
         {

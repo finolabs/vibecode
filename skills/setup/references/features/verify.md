@@ -2,7 +2,7 @@
 
 Needs: a git repository; run it from inside the repository whose checks you set. Optional; nothing is stored before a yes.
 
-Every question follows [interview.md](../interview.md): native question tool, neutral approvals, explicit yes; fallback only as stated there (advisory, agent judgment).
+Every question follows [interview.md](../interview.md) (advisory, agent judgment).
 
 ## Find the checks
 
@@ -52,6 +52,6 @@ On yes run `checks_setup.py hook apply --yes --digest <Digest>`. A different exi
 
 New hooks use a hard link and refuse a hook that appeared since preview. Replace and remove re-read it and refuse changes. A read-to-write race remains.
 
-G24, on request or for a GitHub repository with no workflow: for an optional cloud workflow after saving the list, follow [Cloud workflow](../verify-cloud.md#cloud-workflow-optional-its-own-question).
+G24, asked in `/setup project` on GitHub with checks and no workflow, else on request: for an optional cloud workflow after saving the list, follow [Cloud workflow](../verify-cloud.md#cloud-workflow-optional-its-own-question).
 
 `checks_setup.py` enforces argv, limits, preview and approval digests, mode, merge-tree marks, hook resolution and `core.hooksPath` refusal, plus backups and overwrite consent for hooks and workflows. Only hook operations run commands (fixed git queries). No network calls. Check selection is advisory (agent judgment).
