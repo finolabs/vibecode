@@ -4,6 +4,8 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 ## [Unreleased]
 
+- Setup checks ignore polling intervals when comparing load limits.
+
 ## [0.4.0] - 2026-12-12
 
 - Token-budget checks verify startup handler counts and matchers and measure hooks with a synthetic account.
