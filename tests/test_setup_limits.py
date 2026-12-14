@@ -252,7 +252,7 @@ class ConsentInventoryTests(unittest.TestCase):
             self.assertNotIn(sentence, approval)
         self.assertNotRegex(tables, r"\| G\d")  # grants are never row choices
         texts = [path.read_text() for path in MARKDOWN]
-        rule = "One yes covers only the previews shown."
+        rule = "One yes covers only the exact values shown"
         self.assertEqual(sum(text.count(rule) for text in texts), 1)
         self.assertIn(rule, approval)
         for words in ("own token or digest", "changes, expires or is refused needs a new yes"):

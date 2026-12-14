@@ -25,7 +25,7 @@ Worktrees share the main checkout's file. Apply adds `.finolabs/` to `.git/info/
 
 ## Local receipt (a table row)
 
-For a saved list in a repository without working cloud CI, run `checks_setup.py receipt on`, show the printed preview, and explain it under the table; it is saved under the one approval (`core.md`).
+Without working cloud CI the row shows the mode on, explained below, saved under the one approval (`core.md`). Preview `checks_setup.py receipt on` once a list is saved (after its `apply` for a new list) and apply it only when it matches the row.
 Effect: When the whole list passes with `verify`'s `checks.py run` (never `--changed`) on a clean tree whose head did not move, a receipt is written; `merge_check.py` accepts it in place of missing or failing cloud checks for that head and list only. What could go wrong: the receipt is self-reported. It proves only that this computer ran the list at that head, and it gives a reviewer nothing they can check. It suits a repository one person works on.
 Without it: Leave the mode off; a missing cloud check keeps blocking the merge.
 Undo: Run `checks_setup.py receipt off` and approve its preview. Removing the list also turns the mode off.
@@ -33,11 +33,13 @@ After that yes run `checks_setup.py apply --yes --digest <Digest>`. The mode is 
 
 ## Merge-tree budget check (a table row)
 
-Off by default. For a saved list, offer only when the user names an additive budget check (tokens, size or count) that PRs can break together. Run `checks_setup.py merge-tree on --check <name>` (one `--check` per stored check to mark), show the printed preview (which check runs, its command, the rerun cost, that missing proof blocks the merge), and explain it under the table; it is saved under the one approval (`core.md`).
+Off by default. For a saved list, offer only when the user names an additive budget check (tokens, size or count) that PRs can break together. The row names the checks to mark, with each command, the rerun cost and that missing proof blocks the merge; saved under the one approval. Preview `checks_setup.py merge-tree on --check <name>` (one per check) once the list and receipt are applied; apply it only when it matches the row.
 Effect: The check is also run on the clean merge of the current base and a pull request head, with `checks.py merge-tree --base <sha> --head <sha>`. What could go wrong: it reruns that check for every head and every base change, and `merge_check.py` blocks the merge until its receipt matches, whatever hosted checks or the local receipt say. It needs git 2.38 or later; with older git it can never pass.
 Without it: Mark no check; the merge check ignores the merge-tree.
 Undo: Run `checks_setup.py merge-tree off` and approve its preview. Saving a new list keeps the marks of checks that stay in it; removing the list drops them.
 After that yes run `checks_setup.py apply --yes --digest <Digest>`. The mark is `"merge_tree": true` on the check in the check file, written only by this script; it names no new command.
+
+Order, fresh or existing repository: list `preview`, `apply`; `receipt`, `apply`; `merge-tree`, `apply`. Each preview replaces the last.
 
 ## Pre-push hook (G23, on request)
 
