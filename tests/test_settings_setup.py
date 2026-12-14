@@ -176,6 +176,9 @@ class SettingsTransactions(E2aRoot):
         self.save('rollback', approvals=['reviews.auto_merge'], target='host')
         self.assertEqual(self.host_path.read_text().count('## Reviews'), 1)
         self.assertTrue(self.host_path.read_text().startswith('Current prose.'))
+        self.assertFalse(self.path.exists())
+        for path in self.backups('settings.json') + self.backups('host.md'):
+            self.assertEqual(path.stat().st_mode & 0o777, 0o600)
 
     def test_rollback_without_a_backup_does_not_write(self):
         self.host('## Machine settings\n')
@@ -186,9 +189,6 @@ class SettingsTransactions(E2aRoot):
         self.assertFalse(self.path.exists())
         self.assertEqual(self.backups('host.md'), [])
         self.assertEqual(self.backups('settings.json'), [])
-        self.assertFalse(self.path.exists())
-        for path in self.backups('settings.json') + self.backups('host.md'):
-            self.assertEqual(path.stat().st_mode & 0o777, 0o600)
 
     def test_rollback_preview_starts_with_revived_consents_and_shows_defaults_for_every_area(self):
         self.save('convert')
