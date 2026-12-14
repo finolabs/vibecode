@@ -36,7 +36,7 @@ Columns: Setting, Recommended, Why or source, Saved in. A recorded value is show
 | Parallel runs; family caps | 3; none | `project_progress.py settings` (`features/delegation.md`) |
 | Ledger link; task file | newest tasks file; pending without metrics consent | `features/project.md` |
 | Deferred tests; release branch | on; off unless one is found | `features/release.md`, `release-flow.md` |
-| Auto-merge | `auto_merge.py state`, shown only when on | none |
+| Auto-merge | read-only, shown only when on | none |
 
 Agent skills block, with only the confirmed workflow line, neither when none:
 

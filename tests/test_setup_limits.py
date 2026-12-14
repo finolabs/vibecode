@@ -649,9 +649,9 @@ class SimpleSetupContractTests(unittest.TestCase):
         self.assertIn("right before the first approved write, the table's or a later grant's, run `update_check.py onboard first`", approval)
         self.assertNotIn("onboard", section(core, "## 5. Report", "## Conversion"))
         # Round 4, code B4 and B5: the exclude row states it gates every project row; auto-merge is read, not asked.
-        rows = section(core, "| Project row |", "Agent skills block")
+        rows = section(core, "| Project row |", "\n\nAgent skills block")
         self.assertIn("saving any project row needs it; declined, those rows stay unsaved", rows)
-        self.assertIn("| Auto-merge | `auto_merge.py state`, shown only when on | none |", rows)
+        self.assertIn("| Auto-merge | read-only, shown only when on | none |", rows)
         self.assertIn("`auto_merge.py state --repo <owner/name>`", section(core, "## 1. Detect", "## 2. Table").split("\nProject:", 1)[1])
         # Round 3, code B2: with a separate mode file, the mode and Routing are two previews under the one approval.
         self.assertIn("preview the mode (that file) and Routing (canonical) as two commands; one approval binds both",
