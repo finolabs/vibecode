@@ -202,7 +202,9 @@ The two agent definitions in `agents/` apply the skills above in a fresh context
 
 For multi-unit mechanical batches marked `Batch: mechanical`, `brief_check.py` requires a recorded plan acknowledgment and pilot result with a scale decision before fan-out. The plan, timing, pilot quality and scale decision are advisory (agent judgment). Ordinary handoffs are unchanged.
 
-Review and rework briefs require `## Proportion`. Rework briefs also need `## Dispositions` and can list up to five immediate fixes by default. [Brief template](skills/handoff/references/brief-template.md)
+Delegated briefs tell the run to leave knowledge stores untouched and put decisions and lessons in its report. The host config template gives optional launch flags for supported hosts. [Brief template](skills/handoff/references/brief-template.md), [host recipe](skills/delegate/references/host-template.md#deny-knowledge-tools-at-launch)
+
+Review and rework briefs require `## Proportion`. Rework briefs also need `## Dispositions` and can list up to five immediate fixes by default.
 
 Configure roles through `/setup roles`, or through the assignment matrix in `/setup delegation`, which decides when it is valid and consented: `review_route.py` chooses the review family before the run, prefers independence and discloses same-family fallbacks; `post_review.py` is the guarded posting path, and posting is marked verified only after observing the expected author and marker. On Claude Code and Codex, SessionStart prints fixed roles, judge and posting words alongside delegation, cached quota, open dispatch counts and parallel capacity; failures never block startup. A relayed review posted with `post_review.py`'s relay options leaves a relay receipt (reviewer and relaying family, kind and the authorizing record, metadata only, with metrics consent). See [roles and posting](docs/specs/agent-roles.md) and [verification receipts](skills/verify/SKILL.md#accepting-someone-elses-work).
 

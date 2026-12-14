@@ -109,6 +109,8 @@ Cleanup is your own action on the exact refs you choose; the plugin runs nothing
 
 `delegate_env.py` sets two variables in every child it launches: `FNL_DISPATCH_ID` (the run's dispatch id) and `FNL_RUN_ROLE=worker`. When both are present and the id is valid, the plugin's own scripts treat the run as a worker: the session-start hook prints one fixed line and nothing else (no state, quota, ledger, session id, context or handover text), the compaction nudge and the update notice print nothing, and the update notice starts no release check. The signal is metadata the plugin's scripts read, not a security boundary. Design: `docs/specs/worker-mode.md`.
 
+The brief directs delegates to leave knowledge stores untouched and report decisions and lessons to the coordinator. The optional launch recipe uses host-level tool denial for the named knowledge tools. File-backed stores still depend on the brief and any existing host restrictions.
+
 ## Update check
 
 The update check is **on by default**, separate from usage metrics and their consent. At startup on Claude Code and Codex, except in a delegated run (worker mode), a detached worker makes one HTTPS GET to `https://api.github.com/repos/finolabs/vibecode/releases/latest` when the cache is missing or at least 24 hours old. It uses only the generic User-Agent `finolabs-vibecode-update-check`: no request body, credentials, cookies, username, machine, repository, session, installed version, prompts, code, paths or usage events. It sends nothing about the user. GitHub necessarily sees your connection's source IP. There are no redirects, proxies or retries.

@@ -929,6 +929,11 @@
           "id": "0.4.1/handover-coordinator",
           "kind": "info",
           "text": "Use the outgoing coordinator's safe-to-take-over record when switching sessions. Update an earlier registry entry with afk.py repos coordinator and the replacement's verified session ID."
+        },
+        {
+          "id": "0.4.1/delegate-knowledge",
+          "kind": "info",
+          "text": "Update kept delegate briefs to put decisions and lessons in the report and leave knowledge stores untouched. The host template gives optional launch flags for supported installs."
         }
       ]
     }
