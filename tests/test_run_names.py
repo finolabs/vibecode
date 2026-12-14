@@ -715,6 +715,23 @@ class SetupLogNamesTest(unittest.TestCase):
             with self.subTest(form=form):
                 self.assertTrue(self.module.migrated(form.split("\n"), 0, 0))
 
+    def test_apply_refuses_while_another_setup_writer_holds_the_root_lock(self):
+        import fcntl
+        digest = self.run_script("migrate").splitlines()[0].removeprefix("preview digest: ")
+        holder = os.open(self.data, os.O_RDONLY)
+        self.addCleanup(os.close, holder)
+        fcntl.flock(holder, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        err = io.StringIO()
+        with mock.patch.object(sys, "stderr", err):
+            self.run_script("migrate", "--apply", "--expect", digest, code=1)
+        self.assertEqual(err.getvalue().count("\n"), 1)
+        self.assertIn("refused", err.getvalue())
+        self.assertEqual(self.host.read_text(), HOST)
+        self.assertFalse((self.data / "host.md.bak-run-log-names").exists())
+        fcntl.flock(holder, fcntl.LOCK_UN)
+        self.run_script("migrate", "--apply", "--expect", digest)
+        self.assertNotEqual(self.host.read_text(), HOST)
+
     def test_apply_refuses_a_file_that_changed_after_its_preview(self):
         digest = self.run_script("migrate").splitlines()[0].removeprefix("preview digest: ")
         self.host.write_text(HOST + "\n")

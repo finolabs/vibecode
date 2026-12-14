@@ -11,6 +11,7 @@ migrate --apply --expect <hex>   write the previewed changes after a backup, the
 """
 import argparse
 from datetime import date
+import fcntl
 import hashlib
 import re
 import sys
@@ -235,8 +236,14 @@ def main(argv=None):
     if not args.apply or changed == lines:
         return 0
     data = "\n".join(changed).encode("utf-8")
-    with dr.data_folder() as folder:
-        if hashlib.sha256(read_host()).hexdigest() != args.expect:  # right before the replacement
+    with dr.root_folder() as folder:
+        try:  # the lock the other setup writers hold across their check, backup and replacement
+            fcntl.flock(folder, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            print("run_log_names: refused: another setup writer is changing the data root; try again",
+                  file=sys.stderr)
+            return 1
+        if hashlib.sha256(dr.read_file(folder, "host.md", 262144)).hexdigest() != args.expect:
             print("run_log_names: refused: the host config changed during the migration", file=sys.stderr)
             return 1
         dr.atomic_write(folder, BACKUP, raw)
