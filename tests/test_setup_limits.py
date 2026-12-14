@@ -544,6 +544,19 @@ class SimpleSetupContractTests(unittest.TestCase):
                 self.assertNotIn(question, tables)
                 self.assertNotRegex(approval, r"\bG%d\b" % number)
         self.assertIn("One yes covers only the exact values shown", approval)
+        self.assertNotRegex(tables, r"(?i)development build")  # G26 is a grant, never an editable row
+
+    def test_dependent_rows_preview_again_in_table_order(self):
+        # Round 2: initializing storage or hiding files makes a later preview stale, so the order is written down.
+        core = (REFS / "core.md").read_text()
+        tables = section(core, "## 2. Table", "## 3. One approval")
+        approval = section(core, "## 3. One approval", "## 4. Grants")
+        for rows in (("| Settings storage ", "| Helpers and models ", "| Assignment, "), ("| Hide `.finolabs/`", "| Checks; ")):
+            places = [tables.index(row) for row in rows]
+            self.assertEqual(places, sorted(places))
+        self.assertIn("all after storage; matrix after scan; checks after hiding files", approval)
+        self.assertIn("the hide-files row first", (REFS / "features/verify.md").read_text())
+        self.assertIn("ask G2 for each", (REFS / "mode.md").read_text())
         # A new runtime variable name is a consent key of the writer: listed in the table, asked as G4.
         row = next(line for line in tables.splitlines() if line.startswith("| Runtime settings"))
         self.assertIn("not saved", row)
@@ -645,6 +658,14 @@ class DocumentedCommandTests(unittest.TestCase):
         stored = json.loads((self.repo / ".finolabs/vibecode/checks.json").read_text())
         self.assertIn("local_receipt", json.dumps(stored))
         self.assertIn('"merge_tree": true', json.dumps(stored))
+
+    def test_hiding_files_after_the_list_preview_makes_it_stale(self):
+        listed = ("preview", "--check", 'test=["make","test"]')
+        digest = self.digest(*listed)
+        (self.repo / ".git/info").mkdir(exist_ok=True)
+        (self.repo / ".git/info/exclude").write_text(".finolabs/\n.orchestration/\n")
+        self.assertEqual(self.run_script("checks_setup.py", "apply", "--yes", "--digest", digest)[0], 1)
+        self.assertEqual(self.run_script("checks_setup.py", "apply", "--yes", "--digest", self.digest(*listed))[0], 0)
 
     def test_project_settings_reads_and_setters_parse_as_documented(self):
         code, out, err = self.run_script("project_progress.py", "settings", "--show", "release")

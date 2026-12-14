@@ -4,7 +4,7 @@
 
 ## 1. Detect
 
-Read only. Resolve the data root and `host.md` with `data_root.py`; run `settings_setup.py check`, the scan read (`scan.md`), `mode.py show`, `matrix_setup.py show` and `recommend` (`--detected` while no scan is saved; `matrix.md`), `host_limits.py`, `sandbox_setup.py` (`srt`) and `setup_features.py show` (recorded answers and declines). Project: git root, default branch, `origin`, `.github/workflows` (file names only), `.git/info/exclude`, instruction files and their Agent skills block, `work-tracking.md`, `checks_setup.py show`, `project_progress.py settings --show release`, `parallel_slots.py check-config`; `checks_setup.py detect` only when the checks row is in play, never for `/setup release`. A fact that cannot be read shows "not detected" in its row; never guess it.
+Read only. Resolve the data root and `host.md` with `data_root.py`; run `settings_setup.py check`, the scan read (`scan.md`), `mode.py show`, `matrix_setup.py show` and `recommend` (`--detected` while no scan is saved; `matrix.md`), the host's compaction setting, `command -v srt` and `setup_features.py show` (recorded answers and declines). Project: git root, default branch, `origin`, `.github/workflows` (file names only), `.git/info/exclude`, instruction files and their Agent skills block, `work-tracking.md`, `checks_setup.py show`, `project_progress.py settings --show release`, `parallel_slots.py check-config`; `checks_setup.py detect` only when the checks row is in play, never for `/setup release`. A fact that cannot be read shows "not detected" in its row; never guess it.
 
 ## 2. Table
 
@@ -20,7 +20,7 @@ Columns: Setting, Recommended, Why or where detected, Saved in. A recorded value
 | Host config: how helpers start and reach | scan; unknown commands stay open | `features/delegation.md` |
 | Runtime settings passed to helpers | as recorded; names the user gives are listed, not saved | none; each new name is G4 |
 | Compaction threshold; reminder bands | the host's own (`auto`) when none is set; 85% and 95% | `compaction-details.md` |
-| Release branch default; development build | off; off | `release-flow.md`; the build is G26 |
+| Release branch default | off | `release-flow.md` |
 | Companions | missing ones (`companions.md`): install lines printed | nothing stored |
 | Instruction files | presence; "no draft now" | none; a sentence opens `instructions/procedure.md` |
 | Setup notes | inert facts, saved through the access the user's instructions approve (`tidy` "Remember or recall") | that store; report a failed write |
@@ -53,7 +53,7 @@ Yes: Each shown row is saved by its own writer at the listed place, with backups
 No: Write nothing; the grants below are still asked.
 Undo: Each writer's backup or removal preview.
 Choices: "Yes, save these settings" / "No, keep current settings".
-One yes covers only the exact values shown; each writer still applies with its own token or digest. A writer that can preview only after an earlier row is saved (matrix after scan; receipt and merge-tree after the check list) previews then and applies only an equal value; `project_progress.py settings` has no preview. A preview that differs, changes, expires or is refused needs a new yes for that row. A refused writer is reported; others stand.
+One yes covers only the exact values shown; each writer still applies with its own token or digest. Save in table order. A row that depends on an earlier save (all after storage; matrix after scan; checks after hiding files; receipt and merge-tree after checks) previews again then and applies only an equal value; `project_progress.py settings` has no preview. One that differs, changes, expires or is refused needs a new yes for that row; others stand.
 
 ## 4. Grants
 

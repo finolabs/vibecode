@@ -3,8 +3,8 @@
 Offer neutral Yes and No choices with none preselected or marked recommended; a default, a timeout or an auto-selected option never counts as the yes.
 
 1. Run `python3 -I <this skill folder>/scripts/mode.py show`; report values and sources. `FNL_DELEGATION_MODE`/`FNL_ROUTING` override host config. Unset or invalid values default to suggest/on.
-2. The mode (manual or suggest) and coding-guide rows are saved under the one approval (`core.md`): preview `mode.py set --delegation-mode <m> --routing <on|off>` (requested flags only). Routing off removes the session-start reminder. `auto` is never a row value. On request, preview `set --delegation-mode auto` alone for each target, overrides included, then ask G2: "Let the lead AI keep or hand off each task to other AI helpers without asking each time?"
-Yes: Save auto in each previewed target; helpers get tasks via providers.
+2. The mode (manual or suggest) and coding-guide rows are saved under the one approval (`core.md`): preview `mode.py set --delegation-mode <m> --routing <on|off>` (requested flags only). Routing off removes the session-start reminder. `auto` is never a row value. On request, preview `set --delegation-mode auto` alone for each target, naming its file (an override shows no token), and ask G2 for each: "Let the lead AI keep or hand off each task to other AI helpers without asking each time?"
+Yes: Save auto in the named target; helpers get tasks via providers.
 No: Keep the mode; ask later.
 Undo: /setup mode manual or suggest.
 Choices: "Yes, allow handoffs" / "No, keep the mode".

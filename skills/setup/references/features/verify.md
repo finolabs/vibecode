@@ -13,7 +13,7 @@ It prints sources, ordered proposed names and JSON argv arrays, reasons for skip
 
 Show this in plain language. The user may drop, reorder or add checks in any language. For a CI step use `--check "<name>=<JSON array>"` item, never a shell string. Each check is a name of lowercase letters, digits and dashes (at most 32 characters) and an argument array of at most 1 KB, at most 20 per repository. A check CI runs through an action or a service container is not listed.
 
-At detection, preview and read, the best-effort guard refuses shells, launchers (env, xargs, sudo, timeout) and interpreters with inline code. One such entry unsets the list. Explain that checks run repository code and can start shells (npm run, find -exec). Only the exact arrays the user approved count.
+At detection, preview and read, the best-effort guard refuses shells, launchers (env, xargs, sudo, timeout) and interpreters with inline code. One such entry unsets the list. Checks run repository code and can start shells (npm run, find -exec). Only the exact arrays the user approved count.
 
 ## Save the list
 
@@ -39,7 +39,7 @@ Without it: Mark no check; the merge check ignores the merge-tree.
 Undo: Run `checks_setup.py merge-tree off` and approve its preview. Saving a new list keeps the marks of checks that stay in it; removing the list drops them.
 After that yes run `checks_setup.py apply --yes --digest <Digest>`. The mark is `"merge_tree": true` on the check in the check file, written only by this script; it names no new command.
 
-Order, fresh or existing repository: list `preview`, `apply`; `receipt`, `apply`; `merge-tree`, `apply`. Each preview replaces the last.
+Order, fresh or existing repository: the hide-files row first, then list `preview`, `apply`; `receipt`, `apply`; `merge-tree`, `apply`. Each preview replaces the last.
 
 ## Pre-push hook (G23, on request)
 
