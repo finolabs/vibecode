@@ -232,9 +232,11 @@ def in_lifetime(state, now=None):
 
 
 def retire(folder, key):
-    """Under the lock: remove this repository's expired files and, beyond CAP, its oldest. Unsafe files stay."""
+    """Under the lock: remove this repository's expired files and, beyond CAP - 1 other files, its oldest, so `key`
+    has room. Returns how many other files of this repository remain; unsafe files stay and count."""
     now = datetime.now(timezone.utc)
     repository = key.split("-")[0]
+    own = filename(key)
     kept = []
     for name in os.listdir(folder):
         match = KEY.fullmatch(name)
@@ -245,15 +247,17 @@ def retire(folder, key):
             if not state:
                 continue
             if in_lifetime(state, now):
-                kept.append((newest(state), name))
+                if name != own:
+                    kept.append((newest(state), name))
             else:
                 os.unlink(name, dir_fd=folder)
         except (OSError, ValueError, TypeError):
             continue
     kept.sort()
-    for _, name in kept[:max(0, len(kept) - CAP)]:
-        if name != filename(key):
-            os.unlink(name, dir_fd=folder)
+    for _, name in kept[:max(0, len(kept) - (CAP - 1))]:
+        os.unlink(name, dir_fd=folder)
+    return sum(1 for name in os.listdir(folder)
+               if name != own and (match := KEY.fullmatch(name)) and match.group(1) == repository)
 
 
 def write_state(folder, key, state, exclusive=False):
@@ -287,26 +291,26 @@ def write_decision(key, decision):
     if decision not in ("handoff", "keep"):
         raise ValueError("invalid decision")
     with state_folder(writer=True) as folder:
+        try:
+            retire(folder, key)
+        except Exception:
+            pass  # a decision is written even when retirement fails
         state = read_state(folder, key)
         state.update(decision=decision, decided=datetime.now(timezone.utc).isoformat())
         write_state(folder, key, state)
-        retire(folder, key)
 
 
 def claim_denial(key):
-    """True only for a durable, exclusively claimed and read-back first denial."""
+    """True only for a durable, exclusively claimed and read-back first denial, after retirement proved room."""
     with state_folder() as folder:
         state = read_state(folder, key)
         if in_lifetime(state):
             return False
-        if state:
-            # Only validated, expired state is retired, under the merge lock.
-            os.unlink(filename(key), dir_fd=folder)
-        state["denied"] = datetime.now(timezone.utc).isoformat()
-        claimed = write_state(folder, key, state, exclusive=True) and read_state(folder, key) == state
-        if claimed:
-            try:
-                retire(folder, key)
-            except Exception:
-                pass  # the denial is claimed; retirement never changes the answer
-        return claimed
+        try:
+            others = retire(folder, key)  # also removes this key's expired, validated state
+        except Exception:
+            return False
+        if others >= CAP or read_state(folder, key):
+            return False  # no proven room within CAP files, or state retirement left in place
+        state["denied"] = datetime.now(timezone.utc).isoformat()  # expired fields are kept, as before
+        return write_state(folder, key, state, exclusive=True) and read_state(folder, key) == state

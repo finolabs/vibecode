@@ -144,6 +144,19 @@ class AutoGateStateTest(unittest.TestCase):
         self.gate.write_decision(self.key, "keep")
         self.assertEqual(len([n for n in os.listdir(self.folder) if n.startswith(repository + "-")]), self.gate.CAP)
 
+    def test_denial_needs_retirement_and_proven_room(self):
+        self.folder.mkdir(parents=True, mode=0o700)
+        with mock.patch.object(self.gate, "retire", side_effect=OSError("synthetic")):
+            self.assertFalse(self.gate.claim_denial(self.key))
+        self.assertFalse(self.path.exists())
+        repository = self.key.split("-")[0]
+        for i in range(self.gate.CAP):  # unsafe files stay, so no room can be proved
+            (self.folder / ("%s-%012x.json" % (repository, i))).write_text("{")
+        self.assertFalse(self.gate.claim_denial(self.key))
+        self.assertFalse(self.path.exists())
+        self.gate.write_decision(self.key, "keep")  # a decision is still written
+        self.assertTrue(self.path.exists())
+
     def test_decision_and_denied_merge_and_expiry(self):
         self.assertTrue(self.gate.claim_denial(self.key))
         denied = self.read()["denied"]
