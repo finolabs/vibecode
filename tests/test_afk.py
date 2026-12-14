@@ -1035,6 +1035,18 @@ class GoalTest(AfkBase):
         status, output = self.invoke('effective')
         self.assertEqual((status, output.splitlines()[1]), (0, 'Project settings: none'))
 
+    def test_goal_reads_a_legacy_queue_without_answers(self):
+        self.start()
+        self.goal([item()])
+        queue, key = self.queue()
+        saved = self.state / f'queue-{key}.json'
+        del queue['answers']
+        saved.write_text(json.dumps(queue))
+        self.assertIn('1. [open] fix login', self.goal([]))
+        queue['answers'] = None
+        saved.write_text(json.dumps(queue))
+        self.assertIn('answers must be a JSON list', self.goal([], status=3))
+
     def test_goal_is_a_lease_command(self):
         self.assertIn('goal', self.load().LEASE_COMMANDS)
 

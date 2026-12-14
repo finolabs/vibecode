@@ -359,11 +359,11 @@ def read_queue(folder, key, lease):
     if raw is None:
         return None
     queue = json.loads(raw)
-    if (not isinstance(queue, dict) or set(queue) != {'lease', 'revision', 'items', 'answers'}
+    if (not isinstance(queue, dict) or set(queue) - {'answers'} != {'lease', 'revision', 'items'}
             or not isinstance(queue['lease'], str) or type(queue['revision']) is not int or queue['revision'] < 1
             or not isinstance(queue['items'], list) or len(queue['items']) > MAX_QUEUE):
         raise ValueError('afk queue is invalid')
-    validate_answers(queue['answers'])
+    validate_answers(queue.setdefault('answers', []))
     for number, item in enumerate(queue['items'], 1):
         if (not isinstance(item, dict) or set(item) != {'n', 'label', 'kind', 'minutes', 'state'} or item['n'] != number
                 or item['kind'] not in QUEUE_KINDS or item['state'] not in ITEM_STATES
