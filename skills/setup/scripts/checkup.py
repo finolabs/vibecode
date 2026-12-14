@@ -1599,8 +1599,8 @@ def posting_rule_evidence(home):
     """Antigravity allow-rules naming `post_review.py`, as counts only: no rule text, path or other rule is shown.
 
     Reads `permissions.allow` of the Antigravity CLI settings and never writes it; a rule counts as current only
-    when its absolute script path resolves to a `post_review.py` of this install. The fix is the Review posting step
-    of `/setup roles`, with its preview and yes."""
+    when its absolute script path resolves to a `post_review.py` of this install. The fix is the review posting step
+    of `/setup project`, with its preview and yes."""
     status, data = read_json(home / ".gemini/antigravity-cli/settings.json")
     if status == "missing":
         return []
@@ -1619,7 +1619,7 @@ def posting_rule_evidence(home):
     if stale:
         return [item("antigravity posting rule", "warn",
                      f"{stale} post_review.py {'rule points' if stale == 1 else 'rules point'} to no script of this "
-                     f"install; /setup roles, Review posting, replaces {'it' if stale == 1 else 'them'}")]
+                     f"install; /setup project, review posting, replaces {'it' if stale == 1 else 'them'}")]
     count = len(rules)
     return [item("antigravity posting rule", "ok",
                  f"{count} post_review.py {'rule points' if count == 1 else 'rules point'} to this install")]

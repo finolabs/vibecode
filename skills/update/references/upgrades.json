@@ -675,8 +675,8 @@
         {
           "id": "0.3.5/antigravity-posting-rule",
           "kind": "setup",
-          "text": "If /setup doctor reports antigravity posting rule: warn, rerun the Review posting step to preview and replace stale allow-rules.",
-          "setup": "/setup roles"
+          "text": "If /setup doctor reports antigravity posting rule: warn, rerun the review posting step to preview and replace stale allow-rules.",
+          "setup": "/setup project"
         },
         {
           "id": "0.3.5/brief-review",
