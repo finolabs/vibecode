@@ -466,7 +466,8 @@ class GateManifestTest(unittest.TestCase):
         for name in ("launch_hook.sh", "run_name_gate.py", "run_names.py"):
             shutil.copy2(ROOT / "scripts" / name, plugin / "scripts" / name)
         # A synthetic data root stands in for the account's, so no real ledger is read.
-        stub = ("import contextlib, os, time\n@contextlib.contextmanager\ndef root_folder(create=False):\n"
+        stub = ("import contextlib, os, time\n"
+                "@contextlib.contextmanager\ndef root_folder(create=False):\n"
                 "    os.environ.get('SLOW') and time.sleep(5)\n"
                 f"    fd = os.open({str(data)!r}, os.O_RDONLY | os.O_DIRECTORY)\n"
                 "    try:\n        yield fd\n    finally:\n        os.close(fd)\n")
