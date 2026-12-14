@@ -517,6 +517,11 @@ class StopCodeTest(unittest.TestCase):
 
     def test_attempts_are_counted_apart(self):
         self.assertEqual(ab.ask_count((FIXTURES / "transcripts" / "asks-then-completes.jsonl").read_text()), 1)
+        ask = {"type": "tool_use", "name": "AskUserQuestion", "input": {}}
+        two = json.dumps({"type": "assistant", "message": {"content": [ask, dict(ask, id="b")]}})
+        quoted = json.dumps({"type": "user", "message": {"content": [{"type": "tool_result", "content":
+                                                                      '"AskUserQuestion" "tool_use"'}]}})
+        self.assertEqual(ab.ask_count(two + "\n" + quoted + "\n"), 2)  # calls, not lines or quoted text
 
     def test_no_grader_is_called(self):
         CALLS.clear()

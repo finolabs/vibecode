@@ -846,7 +846,18 @@ def last_assistant(transcript):
 
 
 def ask_count(transcript):
-    return sum(1 for line in transcript.splitlines() if '"AskUserQuestion"' in line and '"tool_use"' in line)
+    """The AskUserQuestion calls: tool_use blocks of assistant entries, several in one message counted apart."""
+    count = 0
+    for line in transcript.splitlines():
+        try:
+            entry = json.loads(line)
+        except ValueError:
+            continue
+        content = entry.get("message", {}).get("content") if isinstance(entry, dict) and entry.get(
+            "type") == "assistant" and isinstance(entry.get("message"), dict) else None
+        count += sum(1 for block in content if isinstance(block, dict) and block.get("type") == "tool_use"
+                     and block.get("name") == "AskUserQuestion") if isinstance(content, list) else 0
+    return count
 
 
 def stop_code(end_reason, accepted, transcript, phrases):
