@@ -17,7 +17,7 @@ No: Keep the sections; answer later.
 Undo: /setup mode.
 Choices: "Yes, save preferences" / "No, keep preferences".
 3. In effective auto, preview `set --auto-gate on|off`. Ask: "Require a handoff decision before the first file edit or Bash branch/worktree start on each branch? Bash commands are read in memory to detect those starts."
-Yes: Save the canonical setting. Claude Code may deny that call once per branch in 14 days. It stores or sends no command text. Elsewhere advisory.
+Yes: Save it. Claude Code may deny that call once per branch in 14 days. It stores or sends no command text; elsewhere advisory.
 No: Keep that setting; ask later.
 Undo: /setup mode auto-gate off.
 Choices: "Yes, require a decision" / "No, keep the setting".
