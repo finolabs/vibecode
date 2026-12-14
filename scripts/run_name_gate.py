@@ -227,6 +227,14 @@ def dispatch_command(command):
     return words, redirects, piped, script
 
 
+def valid_cap(word):
+    """True when the cap is what the wrapper accepts: ASCII digits, 1 to 1440, bare or in one pair of quotes."""
+    raw = word.raw
+    if len(raw) >= 2 and raw[0] == raw[-1] and raw[0] in '\'"':
+        raw = raw[1:-1]
+    return re.fullmatch(r'0*[0-9]{1,4}', raw) is not None and 1 <= int(raw) <= 1440
+
+
 def dispatch(command):
     """(id, stdout) of the one dispatch in the command. stdout is a target Word, None for no redirect, or
     Ellipsis when the log check cannot decide. Uncertain when the command holds no single readable dispatch."""
@@ -250,6 +258,8 @@ def dispatch(command):
             ids.append(literal_id(words[position + 1]))
         if option == '--family' and words[position + 1].raw not in FAMILIES:
             raise Uncertain()
+        if option == '--hard-cap-minutes' and not valid_cap(words[position + 1]):
+            raise Uncertain()  # delegate_env.py main refuses it
         position += 2
     children = words[position + 1:]
     if position >= len(words) or not children or not ids or len(set(ids)) != 1 or '--family' not in names:
@@ -347,11 +357,11 @@ def ledger_record(ident):
     if remaining or (after.st_size, after.st_mtime_ns) != (info.st_size, info.st_mtime_ns):
         return None
     data = b''.join(chunks)
-    needle, records = ident.encode(), []
+    records = []
     for line in data.split(b'\n'):
-        if needle not in line:
+        if not line.strip():
             continue
-        record = json.loads(line, object_pairs_hook=unique_keys)  # a malformed or ambiguous line raises
+        record = json.loads(line, object_pairs_hook=unique_keys)  # any malformed or ambiguous line raises
         if not isinstance(record, dict):
             return None
         if record.get('id') == ident:

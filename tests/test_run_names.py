@@ -456,6 +456,36 @@ class GateTest(unittest.TestCase):
             with self.subTest(command=command):
                 self.assertIsNotNone(self.decide(command, "x"))
 
+    def test_a_cap_the_wrapper_refuses_makes_no_decision(self):
+        bare = 'python3 -I /p/delegate_env.py'
+        for value in ("0", "1441", "9x", "-1", "' 9'", "'٣'", '"$CAP"', "1e3"):
+            with self.subTest(value=value):
+                command = f"{bare} --family claude --dispatch-id {IDENT} --hard-cap-minutes {value} -- /bin/claude"
+                self.assertIsNone(self.decide(command, "x"))
+        for value in ("1", "1440", "'90'"):
+            with self.subTest(value=value):
+                command = f"{bare} --family claude --dispatch-id {IDENT} --hard-cap-minutes {value} -- /bin/claude"
+                self.assertIsNotNone(self.decide(command, "x"))
+
+    def test_any_malformed_ledger_line_makes_no_decision(self):
+        other = json.dumps(dict(self.record, id=OTHER))
+        for bad in (other[:40], other[:-1] + ', "task": "x"}', "[1, 2]", '"text"', "null"):
+            with self.subTest(bad=bad):
+                self.ledger.write_text(bad + "\n" + json.dumps(self.record) + "\n")
+                self.assertIsNone(self.decide(gate_command(), "x"))
+        self.ledger.write_text("\n" + json.dumps(self.record) + "\n\n")
+        self.assertIsNotNone(self.decide(gate_command(), "x"))  # empty lines are skipped
+
+    def test_a_full_ledger_is_read_well_inside_the_limit(self):
+        row = json.dumps(dict(self.record, id=OTHER)) + "\n"
+        filler = row * ((run_name_gate.LEDGER_LIMIT - 400) // len(row))
+        self.ledger.write_text(filler + json.dumps(self.record) + "\n")
+        started = time.monotonic()
+        self.assertIsNotNone(self.decide(gate_command(), "x"))
+        elapsed = time.monotonic() - started
+        print(f"\nledger parse at {self.ledger.stat().st_size} bytes: {elapsed:.3f} s", file=sys.stderr)
+        self.assertLess(elapsed, 0.5)
+
     def test_a_repeated_key_in_a_record_of_that_id_makes_no_decision(self):
         line = json.dumps(self.record)[:-1] + ', "task": "other"}'
         self.ledger.write_text(line + "\n")
