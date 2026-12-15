@@ -363,7 +363,7 @@
         {
           "id": "0.3.0/afk-account-lists",
           "kind": "setup",
-          "text": "Production, release and test command lists and top-level files in ## afk are now every repository's default; a repository's own list replaces it whole.",
+          "text": "Production, release and test command lists and top-level files in ## afk are now every repository's default; a repository's own list replaces it whole. A changed list ends a live lease.",
           "setup": "/setup afk"
         },
         {
@@ -597,7 +597,7 @@
         {
           "id": "0.3.5/review-kinds",
           "kind": "info",
-          "text": "Use the review kinds required by the changed files. Optionally assign ui-review and docs-review. Update all installs sharing your host config first; older installs reject matrices with unknown roles.",
+          "text": "Use the review kinds required by the changed files. Update all installs sharing your host config first; older installs reject matrices with unknown roles.",
           "setup": "/setup roles"
         },
         {
