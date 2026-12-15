@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Shorten eligible Claude Code Bash and Read results. Every failure leaves the original."""
+"""Shorten eligible Claude Code text results. Every failure leaves the original."""
 import os
 import sys
 
@@ -7,37 +7,23 @@ if __name__ == "__main__":
     sys.dont_write_bytecode = True
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-import fcntl
-import hashlib
 import json
 import re
 import shlex
 import signal
 import stat
-import time
 from collections import deque
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from itertools import groupby
 from pathlib import Path
 
 import data_root as dr
+from output_store import COUNTERS, MAX_BYTES, THRESHOLD
+from secret_patterns import ANSI
 
-THRESHOLD = 4096
-MAX_OUTPUT = 8 * 1024 * 1024
-MAX_STORE = 256 * 1024 * 1024
-MAX_INPUT = 6 * MAX_OUTPUT + 65536
-MAX_AGE = 7 * 86400
-COUNTERS = "output-cut-health.json"
+MAX_INPUT = 6 * MAX_BYTES + 65536
 WARNING = "Output cutting unavailable ({error}).\n"
 
-PROTECTED_NAMES = (
-    "skills", "skill.md", "references", "reference.md", "rules", "rule.md", "agents", "agent.md",
-    "instructions.md", "instructions_write.py", "claude.md", "claude.local.md", "gemini.md",
-    "host.md", "host-template.md", "settings.json", "config.toml", "constitution", "brief",
-    "notes", "note.md", "handover", "memory", "memories", "state/output", "session_start.py", "precompact.py",
-)
-PROTECTED = re.compile("|".join(map(re.escape, PROTECTED_NAMES)), re.I)
-EXPANSION = re.compile(r"[$`*?\[\]{}~]|[<>]\(")
 FAILURE_WORDS = (
     "fail", "failed", "fails", "failing", "failure", "failures", "error", "errors", "fatal", "panic",
     "traceback", "exception", "assert", "assertion", "assertionerror", "runtimeerror", "valueerror", "typeerror",
@@ -47,8 +33,8 @@ FAILURE_WORDS = (
 )
 FAILURE = re.compile(r"(?<![a-z0-9])(?:" + "|".join(FAILURE_WORDS) + r")(?![a-z0-9])", re.I)
 TEST_COMMAND = re.compile(
-    r"(?:^|[ /])(?:pytest|unittest|jest|vitest|mocha|ctest|(?:go|cargo|uv) test|"
-    r"(?:npm|pnpm|yarn) (?:run )?test)(?: |$)")
+    r"(?:^|[ /\n])(?:pytest|unittest|jest|vitest|mocha|ctest|(?:go|cargo|uv) test|"
+    r"(?:npm|pnpm|yarn) (?:run )?test)(?:[ \n]|$)")
 TEST_TOTAL = re.compile(
     r"^\s*(?:Ran \d+ tests?\b|OK(?: \(|$)|FAILED(?: \(|$)|(?:PASS|FAIL)$|(?:ok|FAIL)\s+\S|"
     r"(?:Test (?:Files|Suites)|Tests|Snapshots|Time):?\s|# (?:tests|suites|pass|fail|cancelled|skipped|todo|duration_ms)\b|"
@@ -58,32 +44,29 @@ TEST_BANNER = re.compile(r"^={3,} (.+?) ={3,}$")
 TEST_FAILURE = re.compile(r"^\s*(?:FAIL[: ]|ERROR[: ]|--- FAIL:|not ok\b|● )")
 COMMIT = re.compile(r"^commit [0-9a-f]{7,64}(?: |$)")
 ONELINE = re.compile(r"^[0-9a-f]{4,64} .*")
-LOG_COMMAND = re.compile(r"(?:^|[ /])(?:journalctl|dmesg|log show|kubectl logs|docker logs)(?: |$)")
+LOG_COMMAND = re.compile(r"(?:^|[ /\n])(?:journalctl|dmesg|log show|kubectl logs|docker logs)(?:[ \n]|$)")
 LOG_LINE = re.compile(r"^(?:\[)?(?:\d{4}-\d\d-\d\d[T ]|\d\d:\d\d:\d\d|TRACE\b|DEBUG\b|INFO\b|WARN\b|ERROR\b|FATAL\b)")
-SESSION_DIR = re.compile(r"[0-9a-f]{64}")
-OUTPUT_FILE = re.compile(r"[0-9]+-(?:test|diff|git-log|json|log|other)\.txt")
 ERROR_CLASSES = (TimeoutError, PermissionError, OSError, ValueError, RuntimeError, TypeError)
 COUNT_KEYS = ("judged", "cut", "errors", "consecutive_errors")
 
 
-def enabled():
+def configuration():
     if os.environ.get("FNL_OUTPUT_CUT", "").lower() == "off":
-        return False
-    from run_env import worker_mode
-    if worker_mode():
-        return False
+        return None
     import settings
     if settings.LEGACY_ONLY:
-        return False
+        return None
     try:
-        # This area has no legacy section. A missing file is off even if host.md has a conversion marker.
         root = dr.consent_root()
         raw, info = dr.read_settings_file(settings.MAX_BYTES)
         data = settings.check(raw, info)
-        return (data.get("output_cut", {}).get("enabled") is True and root is not None
-                and settings.collision(root) == settings.NO_COLLISION and root == dr.consent_root())
+        area = data.get("output_cut", {})
+        if (area.get("enabled") is True and root is not None
+                and settings.collision(root) == settings.NO_COLLISION and root == dr.consent_root()):
+            return area
     except (OSError, ValueError):
-        return False
+        pass
+    return None
 
 
 def bytes_used(text):
@@ -94,41 +77,21 @@ def lines_of(text):
     return text.removesuffix("\n").split("\n") if text else []
 
 
-def protected(path, cwd):
-    return bool(PROTECTED.search(path) or PROTECTED.search(str((cwd / path).resolve())))
-
-
-def bash_words(command, cwd):
-    # Never expand or run shell text. When an operand could expand, its file is unknown.
-    if PROTECTED.search(command) or EXPANSION.search(command) or "\\\n" in command or protected(".", cwd):
-        return None
-    lexer = shlex.shlex(command, posix=True, punctuation_chars=True)
-    lexer.whitespace_split = True
-    lexer.commenters = ""
-    words = list(lexer)
-    for word in words:
-        if (word in ("cd", "pushd", "popd", "-C") or word.startswith("file:")
-                or Path(word).name in ("sh", "bash", "dash", "zsh", "ksh", "fish", "eval", "source")
-                or protected(word, cwd)):
-            return None
-        if "=" in word and protected(word.split("=", 1)[1], cwd):
-            return None
-    return " ".join(words)
-
-
-def candidate(event):
+def candidate(event, protected_servers=()):
     if not isinstance(event, dict) or event.get("hook_event_name") != "PostToolUse":
         return None
     tool = event.get("tool_name")
     inputs, response = event.get("tool_input"), event.get("tool_response")
     session, cwd = event.get("session_id"), event.get("cwd")
-    if (tool not in ("Bash", "Read") or not isinstance(inputs, dict) or not isinstance(response, dict)
-            or not isinstance(session, str) or not session or not isinstance(cwd, str)
-            or not os.path.isabs(cwd)):
+    if (not isinstance(tool, str) or not isinstance(inputs, dict)
+            or not isinstance(session, str) or not 0 < len(session) <= 256
+            or any(ord(c) < 32 or ord(c) == 127 for c in session)
+            or not isinstance(cwd, str) or not os.path.isabs(cwd)):
         return None
-    if tool == "Read":
-        file = response.get("file")
-        path = inputs.get("file_path")
+    cwd = Path(cwd)
+    words, paths = "", ()
+    if tool == "Read" and isinstance(response, dict):
+        file, path = response.get("file"), inputs.get("file_path")
         if (response.get("type") != "text" or not isinstance(file, dict) or not isinstance(path, str)
                 or not path or not isinstance(file.get("filePath"), str) or not file["filePath"]
                 or not isinstance(file.get("content"), str)
@@ -136,37 +99,81 @@ def candidate(event):
                 or any(type(file.get(key)) is not int for key in ("numLines", "startLine", "totalLines"))
                 or file["startLine"] != 1 or file["numLines"] != file["totalLines"] or file["totalLines"] < 1):
             return None
+        paths = path, file["filePath"]
         content = file["content"]
-        if (THRESHOLD < bytes_used(content) and "\0" not in content
-                and not protected(path, Path(cwd)) and not protected(file["filePath"], Path(cwd))):
-            return tool, response, content, "", session
+    elif tool == "Bash" and isinstance(response, dict):
+        command = inputs.get("command")
+        out, err = response.get("stdout"), response.get("stderr")
+        if (not isinstance(command, str) or not command or len(command) > 65536 or "\0" in command
+                or response.get("interrupted") is not False or response.get("isImage") is not False
+                or response.get("exitCode", 0) != 0 or inputs.get("run_in_background", False) is not False
+                or "backgroundTaskId" in response or "persistedOutputPath" in response
+                or not isinstance(out, str) or not isinstance(err, str)):
+            return None
+        content = out + err
+    elif tool == "WebFetch" and isinstance(response, dict):
+        if (any(not isinstance(response.get(key), str) for key in ("result", "codeText", "url"))
+                or any(type(response.get(key)) is not int for key in ("bytes", "code", "durationMs"))):
+            return None
+        content = response["result"]
+    elif tool.startswith("mcp__") and isinstance(response, list):
+        server, _, name = tool[5:].partition("__")
+        if (not server or not name or any(tool.startswith(f"mcp__{entry}__") for entry in protected_servers)
+                or not response
+                or any(not isinstance(part, dict) or part.get("type") != "text"
+                       or not isinstance(part.get("text"), str) for part in response)):
+            return None
+        content = "".join(part["text"] for part in response)
+    else:
         return None
-    command = inputs.get("command")
-    out, err = response.get("stdout"), response.get("stderr")
-    if (not isinstance(command, str) or not command or len(command) > 65536
-            or response.get("interrupted") is not False or response.get("isImage") is not False
-            or inputs.get("run_in_background", False) is not False
-            or "backgroundTaskId" in response or "persistedOutputPath" in response
-            or not isinstance(out, str) or not isinstance(err, str)):
+    if len(content) > MAX_BYTES or not THRESHOLD < bytes_used(content) <= MAX_BYTES or "\0" in content:
         return None
-    content = out + err
-    if THRESHOLD < bytes_used(content) <= MAX_OUTPUT and "\0" not in content:
-        words = bash_words(command, Path(cwd))
-        if words:
-            return tool, response, content, words, session
-    return None
+    from output_bash import bash_words, protected
+    if any(protected(path, cwd) for path in paths):
+        return None
+    if tool == "Bash":
+        try:
+            words = bash_words(command, cwd)
+        except (OSError, ValueError, RuntimeError):
+            return None
+        if words is None:
+            return None
+    return tool, response, content, words, session, cwd
 
 
-def failure_lines(lines, boundary=None):
-    from secret_patterns import ANSI
-    hits = {i for i, line in enumerate(lines) if FAILURE.search(ANSI.sub("", line) if "\x1b" in line else line)}
-    if boundary is not None:
-        # stdout and stderr are stored without inserting bytes at their join.
-        index, left, right = boundary
-        for part in (left, right):
-            if FAILURE.search(ANSI.sub("", part) if "\x1b" in part else part):
-                hits.add(index)
+def unstyled(line):
+    return ANSI.sub("", line) if "\x1b" in line else line
+
+
+def failure_lines(lines, fragments):
+    def failed(line):
+        return FAILURE.search(unstyled(line))
+
+    hits = {line for line, _, _, text in fragments if failed(text)}
+    index = 0
+    for line, group in groupby(lines):
+        end = index + sum(1 for _ in group)
+        if failed(line):
+            hits.update(range(index, end))
+        index = end
     return hits
+
+
+def join_fragments(parts):
+    """Scan both sides of a join where two text streams share a stored line."""
+    offset = line = 0
+    left = ""
+    for part in parts:
+        if not part:
+            continue
+        if left:
+            right = part.split("\n", 1)[0]
+            yield line, offset - len(left), offset, left
+            if right:
+                yield line, offset, offset + len(right), right
+        left = part.rsplit("\n", 1)[-1]
+        offset += len(part)
+        line += part.count("\n")
 
 
 def numbered(lines, indexes):
@@ -176,7 +183,8 @@ def numbered(lines, indexes):
 def test_summary(lines, failures):
     block = False
     kept = set(failures)
-    for i, line in enumerate(lines):
+    for i, source in enumerate(lines):
+        line = unstyled(source)
         banner = TEST_BANNER.fullmatch(line)
         if banner:
             heading = banner[1].lower()
@@ -219,8 +227,7 @@ def json_type(value):
             bool: "boolean", type(None): "null"}[type(value)]
 
 
-def json_summary(lines, failures):
-    value = json.loads("\n".join(lines))
+def json_summary(lines, failures, value):
     if isinstance(value, dict):
         shape = "Keys: " + ", ".join(f"{json.dumps(key)} ({json_type(item)})" for key, item in value.items())
         sample = dict([next(iter(value.items()))]) if value else {}
@@ -228,7 +235,19 @@ def json_summary(lines, failures):
         types = ", ".join(sorted({json_type(item) for item in value}))
         shape = f"Array length: {len(value)}, element types: {types}"
         sample = value[0] if value else []
-    return [shape, "Example: " + json.dumps(sample, ensure_ascii=False)] + numbered(lines, failures)
+    return [shape, "Example: " + json.dumps(sample)] + numbered(lines, failures)
+
+
+PAGE_HEADING = re.compile(r"^\s{0,3}(?:#{1,6}\s|<h[1-6](?:\s|>))", re.I)
+PAGE_UNDERLINE = re.compile(r"^ {0,3}(?:=+|-+)\s*$")
+
+
+def page_summary(lines, failures):
+    headings = {i for i, line in enumerate(lines) if PAGE_HEADING.match(line)
+                or line.strip() and i + 1 < len(lines) and PAGE_UNDERLINE.fullmatch(lines[i + 1])}
+    return (fitting(numbered(lines, headings - failures), THRESHOLD // 2)
+            + fitting(numbered(lines, set(range(min(len(lines), 8))) - headings - failures), THRESHOLD // 2)
+            + numbered(lines, failures))
 
 
 def edge_summary(lines, failures):
@@ -247,25 +266,28 @@ def edge_summary(lines, failures):
 
 
 SUMMARIES = {"test": test_summary, "diff": diff_summary, "git-log": git_log_summary,
-             "json": json_summary, "log": edge_summary, "other": edge_summary}
+             "page": page_summary, "log": edge_summary, "other": edge_summary}
 
 
-def output_kind(words, lines, content):
+def output_kind(tool, words, lines, content):
+    if tool == "WebFetch":
+        return "page", None
     if TEST_COMMAND.search(words):
-        return "test" if any(TEST_TOTAL.match(line) or TEST_FAILURE.match(line) for line in lines) else "other"
-    if re.search(r"(?:^|[ /])git (?:--no-pager )?diff(?: |$)", words):
-        return "diff" if any(line.startswith("diff --git ") for line in lines) else "other"
-    if re.search(r"(?:^|[ /])git (?:--no-pager )?log(?: |$)", words):
-        return "git-log" if COMMIT.match(lines[0]) or all(ONELINE.fullmatch(line) for line in lines) else "other"
+        return ("test" if any(TEST_TOTAL.match(line) or TEST_FAILURE.match(line) for line in map(unstyled, lines))
+                else "other"), None
+    if re.search(r"(?:^|[ /\n])git diff(?:[ \n]|$)", words):
+        return ("diff" if any(line.startswith("diff --git ") for line in lines) else "other"), None
+    if re.search(r"(?:^|[ /\n])git log(?:[ \n]|$)", words):
+        return ("git-log" if COMMIT.match(lines[0]) or all(ONELINE.fullmatch(line) for line in lines)
+                else "other"), None
     if content.lstrip().startswith(("{", "[")):
         try:
-            json.loads(content)
-            return "json"
-        except ValueError:
+            return "json", json.loads(content)
+        except (ValueError, RecursionError):
             pass
     if LOG_LINE.match(lines[0]) or (LOG_COMMAND.search(words) and any(LOG_LINE.match(line) for line in lines)):
-        return "log"
-    return "other"
+        return "log", None
+    return "other", None
 
 
 def fitting(rows, budget=THRESHOLD):
@@ -282,22 +304,25 @@ def short_enough(text, size):
     return bytes_used(text) * 4 <= size * 3
 
 
-def cut(item):
-    from secret_patterns import findings
-    tool, response, content, words, session = item
-    if findings(content):
-        return None
-    lines = lines_of(content)
+def cut(item, directory=None, number=1):
+    from output_secrets import scan, mask
+    from output_store import STORE, parent_path, record_name, session_name
+    tool, response, content, words, session, cwd = item
     size = bytes_used(content)
-    boundary = None
-    if tool == "Bash" and response["stdout"] and response["stderr"] and not response["stdout"].endswith("\n"):
-        out, err = response["stdout"], response["stderr"]
-        boundary = out.count("\n"), out.rsplit("\n", 1)[-1], err.split("\n", 1)[0]
-        if findings(boundary[1]) or findings(boundary[2]):
-            return None
-    failures = failure_lines(lines, boundary)
+    raw_lines = lines_of(content)
+    parts = ()
+    if tool == "Bash":
+        parts = (response["stdout"], response["stderr"])
+    elif tool.startswith("mcp__"):
+        parts = (part["text"] for part in response)
+    fragments = list(join_fragments(parts))
+    masked, masked_count = mask(content, scan(content, ((start, end) for _, start, end, _ in fragments)))
+    lines = lines_of(masked) if content.endswith("\n") else masked.split("\n")
+    failures = failure_lines(raw_lines, fragments)
     if tool == "Read":
-        note = f"Output: {size} bytes, {len(lines)} lines. Continue reading with offset and limit."
+        note = f"Output: {size} bytes, {len(raw_lines)} lines. Continue reading with offset and limit."
+        if masked_count:
+            note += f" Masked values: {masked_count}."
         budget = THRESHOLD - bytes_used(note) - 1
         budget -= sum(bytes_used(row) + 1 for row in numbered(lines, failures))
         head = []
@@ -315,76 +340,37 @@ def cut(item):
             return dict(response, file=dict(response["file"], content=text)), None
         return None
 
-    kind = output_kind(words, lines, content)
-    digest = hashlib.sha256(session.encode()).hexdigest()
-    name = f"{time.time_ns()}-{kind}.txt"
-    root = dr.consent_root()
-    if root is None:
-        raise ValueError("invalid data root")
-    path = root / "state" / "output" / digest / name
-    if any(ord(char) < 32 for char in str(path)):
-        raise ValueError("unprintable output path")
-    header = f"Output: {size} bytes, {len(lines)} lines. Full output: {path}"
-    text = "\n".join([header, *SUMMARIES[kind](lines, failures)])
-    if not short_enough(text, size) or (kind == "json" and findings(text)):
+    kind, value = output_kind(tool, words, raw_lines, content)
+    if kind == "json":
+        rows = json_summary(lines, failures, value)
+        summary = "\n".join(rows)
+        if not short_enough(summary, size):
+            return None
+        summary, extra = mask(summary, scan(summary))
+        masked_count = max(masked_count, extra)
+    else:
+        summary = "\n".join(SUMMARIES[kind](lines, failures))
+    if not short_enough(summary, size):
         return None
-    return dict(response, stdout=text, stderr=""), (root, digest, name, content.encode())
-
-
-def save_output(state, stored, counts=None):
-    root, digest, name, data = stored
-    if len(data) > min(MAX_OUTPUT, MAX_STORE):
-        raise ValueError("output store full")
-    if not os.path.samestat(os.fstat(state), os.stat(root / "state", follow_symlinks=False)):
-        raise ValueError("data root changed")
-    with dr.descend(state, "output", create=True, private=True) as output:
-        files = []
-        for session in os.listdir(output):
-            if not SESSION_DIR.fullmatch(session):
-                raise ValueError("unknown output folder")
-            with dr.descend(output, session, private=True) as folder:
-                for entry in os.listdir(folder):
-                    info = os.stat(entry, dir_fd=folder, follow_symlinks=False)
-                    if (not OUTPUT_FILE.fullmatch(entry) or not stat.S_ISREG(info.st_mode)
-                            or info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) != 0o600
-                            or info.st_nlink != 1 or info.st_size > MAX_OUTPUT):
-                        raise ValueError("unsafe stored output")
-                    files.append((info.st_mtime_ns, session, entry, info.st_size))
-        total = sum(info[3] for info in files)
-        oldest = time.time_ns() - MAX_AGE * 10**9
-        for modified, session, entry, size in sorted(files):
-            if modified >= oldest and total + len(data) <= MAX_STORE:
-                break
-            with dr.descend(output, session, private=True) as folder:
-                os.unlink(entry, dir_fd=folder)
-                empty = not os.listdir(folder)
-            if empty:
-                os.rmdir(session, dir_fd=output)
-            total -= size
-        with dr.descend(output, digest, create=True, private=True) as folder:
-            fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=folder)
-            try:
-                with os.fdopen(fd, "wb") as stream:
-                    os.fchmod(stream.fileno(), 0o600)
-                    stream.write(data)
-                    stream.flush()
-                    os.fsync(stream.fileno())
-                if counts is not None:
-                    count(state, counts, changed=True)
-            except BaseException:
-                os.unlink(name, dir_fd=folder)
-                raise
-            if counts is None:
-                os.unlink(name, dir_fd=folder)
-                if not os.listdir(folder):
-                    os.rmdir(digest, dir_fd=output)
-
-
-@contextmanager
-def locked_state():
-    with dr.data_folder("state", create=True) as state:
-        fcntl.flock(state, fcntl.LOCK_EX)
-        yield state
+    if directory is None:
+        directory = parent_path() / STORE / session_name(cwd, session)
+    path = directory / record_name(number, kind)
+    if any(ord(char) < 32 or ord(char) == 127 for char in str(path)):
+        raise ValueError("unprintable output path")
+    script = shlex.quote(str(Path(__file__).absolute().with_name("output.py")))
+    search = f"python3 -I {script} find --session {shlex.quote(session)} WORDS"
+    header = f"Output: {size} bytes, {len(raw_lines)} lines. Full output: {path}"
+    header += f" | Search: {search} | Masked values: {masked_count}."
+    text = header + "\n" + summary
+    if not short_enough(text, size):
+        return None
+    if tool == "Bash":
+        updated = dict(response, stdout=text, stderr="")
+    elif tool == "WebFetch":
+        updated = dict(response, result=text)
+    else:
+        updated = [dict(part, text=text if i == 0 else "") for i, part in enumerate(response)]
+    return updated, (path, masked.encode())
 
 
 def read_counters(state):
@@ -434,21 +420,69 @@ def deadline(seconds):
         signal.signal(signal.SIGALRM, old)
 
 
+def process(item, *, sample=False):
+    import output_store as store
+    with store.open_parent(create=True, lock=True) as (path, parent), ExitStack() as stack:
+        scoped = store.run_scoped()
+        output, files, directory, number = None, [], None, 1
+        if scoped or item[0] != "Read":
+            try:
+                output = stack.enter_context(store.open_store(path, parent, create=scoped))
+            except FileNotFoundError:
+                if scoped:
+                    raise
+        counters = store.counter_folder(parent, output)
+        counts = read_counters(counters)
+        if item[0] != "Read":
+            if output is not None:
+                files = store.inventory(output)
+                if sample:
+                    store.trim(output, files, expire_only=True)
+                    files = store.inventory(output)
+            session = store.session_name(item[5], item[4])
+            directory = path / store.STORE / session
+            number += max((n for folder, _, n, _ in files if folder == session), default=0)
+        result = cut(item, directory, number)
+        if result is None:
+            if sample:
+                raise RuntimeError("sample did not cut")
+            count(counters, counts)
+            return None, counts
+        updated, stored = result
+        message = json.dumps({"hookSpecificOutput": {"hookEventName": "PostToolUse", "updatedToolOutput": updated}})
+        if stored is None:
+            count(counters, counts, changed=True)
+        else:
+            record, data = stored
+            if output is None:
+                output = stack.enter_context(store.open_store(path, parent, create=True))
+            store.trim(output, files, len(data))
+            with store.new_record(output, session, record.name, data, sample=sample):
+                if not sample:
+                    count(counters, counts, changed=True)
+        return message, counts
+
+
 def health_line():
+    import output_store as store
     active = False
     try:
-        with deadline(0.25):
-            if not enabled():
+        with deadline(0.75):
+            if store.run_scoped():
+                try:
+                    with store.open_parent():
+                        pass
+                except (OSError, ValueError):
+                    return ""
+            active = configuration() is not None
+            if not active:
+                with store.open_parent(lock=True) as (path, parent), store.open_store(path, parent) as output:
+                    store.trim(output, store.inventory(output), expire_only=True)
                 return ""
-            active = True
             sample = "Output cutting sample.\n" * 240
-            item = ("Bash", {"stdout": sample, "stderr": ""}, sample, "printf sample", "output-cut-self-test")
-            result = cut(item)
-            if result is None:
-                raise RuntimeError("sample did not cut")
-            with locked_state() as state:
-                save_output(state, result[1])
-                counts = read_counters(state)
+            item = ("Bash", {"stdout": sample, "stderr": ""}, sample, "printf sample",
+                    "output-cut-self-test", Path.cwd())
+            _, counts = process(item, sample=True)
             if counts["consecutive_errors"] >= 5:
                 return WARNING.format(error=counts["last_error"])
     except Exception as error:
@@ -458,32 +492,33 @@ def health_line():
 
 
 def main():
+    import output_store as store
     judged = False
     try:
         with deadline(4):
-            if not enabled():
+            area = configuration()
+            if area is None:
                 return 0
+            if store.run_scoped():
+                with store.open_parent():
+                    pass  # Validate the wrapper's directory before reading input.
             raw = sys.stdin.buffer.read(MAX_INPUT + 1)
             if len(raw) > MAX_INPUT:
                 return 0
-            item = candidate(json.loads(raw))
+            item = candidate(json.loads(raw), area.get("protected_servers", ()))
             if item is None:
                 return 0
             judged = True
-            updated, stored = cut(item) or (None, None)
-            with locked_state() as state:
-                counts = read_counters(state)
-                if stored is not None:
-                    save_output(state, stored, counts)
-                else:
-                    count(state, counts, changed=updated is not None)
-            if updated is not None:
-                print(json.dumps({"hookSpecificOutput": {"hookEventName": "PostToolUse", "updatedToolOutput": updated}}))
+            message, _ = process(item)
+            if message is not None:
+                print(message)
     except Exception as error:
         if judged:
             try:
-                with deadline(0.15), locked_state() as state:
-                    count(state, read_counters(state), error=error_class(error))
+                with deadline(0.15), store.open_parent(create=True, lock=True) as (path, parent), ExitStack() as stack:
+                    output = stack.enter_context(store.open_store(path, parent, create=True)) if store.run_scoped() else None
+                    counters = store.counter_folder(parent, output)
+                    count(counters, read_counters(counters), error=error_class(error))
             except Exception:
                 pass
     return 0

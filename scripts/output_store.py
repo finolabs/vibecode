@@ -1,0 +1,196 @@
+"""Private output records shared by the hook, reader and purge."""
+from contextlib import contextmanager
+import fcntl
+import hashlib
+import os
+from pathlib import Path
+import re
+import stat
+import sys
+import time
+
+import data_root as dr
+from git_metadata import opened
+from run_env import worker_mode
+from secret_patterns import MAX_BYTES
+
+THRESHOLD = 4096
+STORE_LIMIT = 256 * 1024 * 1024
+MAX_AGE = 24 * 3600
+STORE = "output"
+STATE = "state"
+COUNTERS = "output-cut-health.json"
+KINDS = ("test", "diff", "git-log", "json", "page", "log", "other")
+SESSION = re.compile(r"[0-9a-f]{16}-[0-9a-f]{16}")
+RECORD = re.compile(r"([1-9][0-9]*)-(" + "|".join(KINDS) + r")\.txt")
+RUN = re.compile(r"fnl-run-[0-9a-f]{16}")
+
+
+def project_digest(cwd):
+    from project_store import identity, identity_digest
+    _, repo = identity(cwd)
+    return identity_digest(repo.main)[:16] if repo else "0" * 16
+
+
+def session_digest(session):
+    return hashlib.sha256(session.encode()).hexdigest()[:16]
+
+
+def session_name(cwd, session):
+    return f"{project_digest(cwd)}-{session_digest(session)}"
+
+
+def run_scoped():
+    return worker_mode() or "FNL_SHARED_SANDBOX_RUN" in os.environ
+
+
+def counter_folder(parent, store):
+    return store if run_scoped() else parent
+
+
+def parent_path():
+    if run_scoped():
+        run = Path(os.environ.get("TMPDIR", ""))
+        if not run.is_absolute() or ".." in run.parts or not RUN.fullmatch(run.name):
+            raise ValueError("invalid run folder")
+        return run
+    root = dr.consent_root()
+    if root is None:
+        raise ValueError("invalid data root")
+    return root / STATE
+
+
+@contextmanager
+def open_parent(*, create=False, lock=False):
+    path = parent_path()
+    if run_scoped():
+        parent = opened(path, directory=True)
+    else:
+        parent = dr.data_folder(STATE, create=create)
+    with parent as fd:
+        info = os.fstat(fd)
+        if run_scoped() and stat.S_IMODE(info.st_mode) != 0o700:
+            raise ValueError("unsafe run folder")
+        if lock:
+            fcntl.flock(fd, fcntl.LOCK_EX)
+        if not os.path.samestat(info, path.stat(follow_symlinks=False)):
+            raise ValueError("output parent changed")
+        yield path, fd
+
+
+@contextmanager
+def open_store(path, parent, *, create=False):
+    created = False
+    if create:
+        try:
+            os.mkdir(STORE, 0o700, dir_fd=parent)
+            created = True
+        except FileExistsError:
+            pass
+    with dr.descend(parent, STORE, private=True) as store:
+        if created and sys.platform == "darwin":
+            import subprocess
+            try:
+                if os.path.samestat(os.fstat(store), (path / STORE).stat(follow_symlinks=False)):
+                    subprocess.run(["/usr/bin/tmutil", "addexclusion", str(path / STORE)],
+                                   env={}, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                   stderr=subprocess.DEVNULL, timeout=0.1, check=False)
+            except (OSError, subprocess.TimeoutExpired):
+                pass
+        yield store
+
+
+def check_record(info):
+    if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
+            or stat.S_IMODE(info.st_mode) != 0o600 or info.st_nlink != 1 or info.st_size > MAX_BYTES):
+        raise ValueError("unsafe output file")
+
+
+def remove_record(folder, name, info):
+    current = os.stat(name, dir_fd=folder, follow_symlinks=False)
+    check_record(current)
+    if (current.st_dev, current.st_ino, current.st_ctime_ns) != (info.st_dev, info.st_ino, info.st_ctime_ns):
+        raise ValueError("output file changed")
+    os.unlink(name, dir_fd=folder)
+
+
+def inventory(store):
+    files = []
+    for session in os.listdir(store):
+        if session == COUNTERS and run_scoped():
+            continue
+        if not SESSION.fullmatch(session):
+            raise ValueError("unknown output folder")
+        with dr.descend(store, session, private=True) as folder:
+            for name in os.listdir(folder):
+                match = RECORD.fullmatch(name)
+                if not match:
+                    raise ValueError("unknown output file")
+                info = os.stat(name, dir_fd=folder, follow_symlinks=False)
+                check_record(info)
+                files.append((session, name, int(match[1]), info))
+    return files
+
+
+def trim(store, files, incoming=0, *, expire_only=False):
+    if incoming > min(MAX_BYTES, STORE_LIMIT):
+        raise ValueError("output store full")
+    total = sum(info.st_size for _, _, _, info in files)
+    oldest = time.time_ns() - MAX_AGE * 10**9
+    for session, name, _, info in sorted(files, key=lambda row: row[3].st_mtime_ns):
+        if info.st_mtime_ns >= oldest and (expire_only or total + incoming <= STORE_LIMIT):
+            break
+        with dr.descend(store, session, private=True) as folder:
+            remove_record(folder, name, info)
+            if not os.listdir(folder):
+                os.rmdir(session, dir_fd=store)
+        total -= info.st_size
+
+
+def record_name(number, kind):
+    return f"{number}-{kind}.txt"
+
+
+@contextmanager
+def new_record(store, session, name, data, *, sample=False):
+    with dr.descend(store, session, create=True, private=True) as folder:
+        fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=folder)
+        saved = False
+        try:
+            with os.fdopen(fd, "wb") as stream:
+                os.fchmod(stream.fileno(), 0o600)
+                stream.write(data)
+                stream.flush()
+                os.fsync(stream.fileno())
+            yield
+            saved = not sample
+        finally:
+            if not saved:
+                os.unlink(name, dir_fd=folder)
+                if not os.listdir(folder):
+                    os.rmdir(session, dir_fd=store)
+
+
+def purge(store):
+    """Remove records and empty session folders, keeping entries this store does not own."""
+    from contextlib import ExitStack
+    removed = 0
+    for session in os.listdir(store) if store is not None else ():
+        if not SESSION.fullmatch(session):
+            continue
+        with ExitStack() as stack:
+            try:
+                folder = stack.enter_context(dr.descend(store, session, private=True))
+            except FileNotFoundError:
+                continue
+            for name in os.listdir(folder):
+                if RECORD.fullmatch(name):
+                    try:
+                        info = os.stat(name, dir_fd=folder, follow_symlinks=False)
+                        remove_record(folder, name, info)
+                    except FileNotFoundError:
+                        continue
+                    removed += 1
+            if not os.listdir(folder):
+                os.rmdir(session, dir_fd=store)
+    return removed

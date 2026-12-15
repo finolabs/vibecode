@@ -3,59 +3,38 @@
 
 import argparse
 from contextlib import ExitStack, closing, contextmanager
-import hashlib
 import json
 import os
 from pathlib import Path
 import re
 import sqlite3
-import stat
 import sys
 import time
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import data_root
-from git_metadata import opened
-from project_store import identity, identity_digest
-from run_env import worker_mode
-from secret_patterns import MAX_BYTES, findings
-
-OUTPUT_LIMIT = 4096
-STORE_LIMIT = 256 * 1024 * 1024
-SESSION = re.compile(r'[0-9a-f]{16}-[0-9a-f]{16}')
-RECORD = re.compile(r'([1-9][0-9]*)-([a-z][a-z0-9]*(?:[-_][a-z0-9]+)*)\.txt')
-RUN = re.compile(r'fnl-run-[0-9a-f]{16}')
+import output_store
+from output_secrets import scan
+from output_store import MAX_BYTES, RECORD, SESSION, STORE_LIMIT, THRESHOLD as OUTPUT_LIMIT
 
 
 @contextmanager
-def open_store():
+def open_store(*, lock=False):
     with ExitStack() as stack:
-        sandboxed = 'FNL_SHARED_SANDBOX_RUN' in os.environ
-        temporary = Path(os.environ.get('TMPDIR', '')) if sandboxed or worker_mode() else Path()
-        if sandboxed or temporary.name.startswith('fnl-run-'):
-            if not temporary.is_absolute() or '..' in temporary.parts or not RUN.fullmatch(temporary.name):
-                raise ValueError('invalid run folder')
-            run = stack.enter_context(opened(temporary, directory=True))
-            if stat.S_IMODE(os.fstat(run).st_mode) != 0o700:
-                raise ValueError('unsafe run folder')
-            folder = data_root.descend(run, 'output', private=True)
-        else:
-            folder = data_root.data_folder('state/output', private=True)
         try:
-            store = stack.enter_context(folder)
+            path, parent = stack.enter_context(output_store.open_parent(lock=lock))
+            store = stack.enter_context(output_store.open_store(path, parent))
         except FileNotFoundError:
             store = None
         yield store
 
 
 def sessions(store, args):
-    _, repo = identity(Path.cwd())
-    project = identity_digest(repo.main)[:16] if repo else '0' * 16
     if args.session is not None:
-        digest = hashlib.sha256(args.session.encode()).hexdigest()[:16]
-        name = f'{project}-{digest}'
-        return f'Session: {digest}', [name] if store is not None else []
+        name = output_store.session_name(Path.cwd(), args.session)
+        return f'Session: {output_store.session_digest(args.session)}', [name] if store is not None else []
+    project = output_store.project_digest(Path.cwd())
 
     choices = []
     for name in os.listdir(store) if store is not None else ():
@@ -78,22 +57,8 @@ def open_record(folder, name):
     fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=folder)
     with os.fdopen(fd, 'rb') as stream:
         info = os.fstat(stream.fileno())
-        check_record(info)
+        output_store.check_record(info)
         yield stream, info
-
-
-def check_record(info):
-    if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
-            or stat.S_IMODE(info.st_mode) != 0o600 or info.st_nlink != 1 or info.st_size > MAX_BYTES):
-        raise ValueError('unsafe output file')
-
-
-def remove_record(folder, name, info):
-    current = os.stat(name, dir_fd=folder, follow_symlinks=False)
-    check_record(current)
-    if (current.st_dev, current.st_ino, current.st_ctime_ns) != (info.st_dev, info.st_ino, info.st_ctime_ns):
-        raise ValueError('output file changed')
-    os.unlink(name, dir_fd=folder)
 
 
 def records(store, names):
@@ -116,23 +81,6 @@ def records(store, names):
                         if total > STORE_LIMIT:
                             raise ValueError('output store too large')
                         yield folder, session, name, match, stream, info
-
-
-def purge(store):
-    if store is None:
-        return
-    for session in os.listdir(store):
-        if not SESSION.fullmatch(session):
-            continue
-        for folder, _, name, _, _, info in records(store, [session]):
-            try:
-                remove_record(folder, name, info)
-            except FileNotFoundError:
-                continue
-        # A foreign entry keeps its containing folder in place.
-        with data_root.descend(store, session, private=True) as folder:
-            if not os.listdir(folder):
-                os.rmdir(session, dir_fd=store)
 
 
 def list_rows(store, names):
@@ -190,12 +138,9 @@ def find(store, names, words, heading, full):
                 if len(raw) != info.st_size:
                     raise ValueError('output file changed')
                 content = raw.decode('utf-8')
-                hits = findings(content)
-                if hits:
-                    if hits[0]['kind'] == 'match_limit':
-                        raise ValueError('secret scan limit')
+                if scan(content):
                     try:
-                        remove_record(folder, name, info)
+                        output_store.remove_record(folder, name, info)
                     except FileNotFoundError:
                         continue
                     removed += 1
@@ -354,9 +299,9 @@ def main(argv=None):
             return 2
         return 0
     try:
-        with open_store() as store:
+        with open_store(lock=args.command == 'purge') as store:
             if args.command == 'purge':
-                purge(store)
+                output_store.purge(store)
             else:
                 heading, names = sessions(store, args)
                 if args.command == 'list':

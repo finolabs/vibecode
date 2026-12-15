@@ -12,8 +12,8 @@ One scoped exception: while an away lease is live, the afk overlay the owner app
 must match the recorded digest; see `afk_overlay.py`).
 The one exception is the host's own session id, printed only when it is a lowercase UUID, so the agent can run the
 context probe for its own session. It
-starts no process and makes no network call. Claude Code's opt-in output cut
-check can write and remove a built-in sample in its private store.
+makes no network call. Claude Code's opt-in output check can trim expired records and
+write and remove a built-in sample. On macOS, creating the store can call tmutil.
 """
 
 import json

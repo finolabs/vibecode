@@ -1,8 +1,11 @@
 """Output cutting with synthetic Claude Code records and an isolated account."""
+import base64
 import contextlib
+import hashlib
 import io
 import json
 import os
+import random
 import signal
 import stat
 import subprocess
@@ -87,7 +90,8 @@ class OutputCutTest(unittest.TestCase):
 
     def stored(self, replacement):
         header = replacement["stdout"].splitlines()[0]
-        return Path(header.split("Full output: ", 1)[1])
+        self.assertIn("output.py find --session", header)
+        return Path(header.split("Full output: ", 1)[1].split(" | ", 1)[0])
 
     def test_off_invalid_absent_and_worker_skip_stdin_and_writes(self):
         def silent():
@@ -120,7 +124,7 @@ class OutputCutTest(unittest.TestCase):
             "skills/work/SKILL.md", "references/detail.md", "rules/local.md", "agents/reviewer.md",
             "SKILL.md", "CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", "AGENTS.afk.md", "AGENTS.override.md",
             "GEMINI.md", "host.md", "host-template.md", "settings.json", "project-constitution.md",
-            "dispatch-brief.md", "notes/context.md", "last-handover.md", "MEMORY.md", "memories/record.md",
+            "dispatch-brief.md", "notes/context.md", "notes.md", "last-handover.md", "MEMORY.md", "memories/record.md",
             str(self.store / "sample" / "1-log.txt"),
         )
         for name in names:
@@ -135,12 +139,37 @@ class OutputCutTest(unittest.TestCase):
         self.assertEqual(self.run_hook(self.read(link.name)), "")
         self.assertEqual(self.run_hook(self.bash(command=f"cat {link.name}")), "")
         for command in ('cat "$file"', 'tail "$(printf ordinary.txt)"', "cat *.txt", "cat 'AG'ENTS.md",
+                        'B=skills/work/SKILL.md; sed -n 1,200p "$B"', 'cat "${UNKNOWN}"', "cat *",
+                        'cat "${UNKNOWN:-plain}/ordinary.txt"', "command -p cat skills/work/SKILL.md",
+                        "B=skills/work/SKILL.md; B=ordinary.txt cat \"$B\"",
+                        "cat < ordinary.txt", "git show HEAD:skills/work/SKILL.md",
                         "python3 handover_state.py read", "python3 review_brief.py", "python3 instructions_write.py",
                         "python3 -I scripts/session_start.py", "python3 -I scripts/precompact.py",
-                        "grep pattern < ordinary.txt", "cat a=b", "sh -c 'cat ordinary.txt'"):
+                        "cat a=b", "sh -c 'cat ordinary.txt'"):
             with self.subTest(command=command):
                 self.assertEqual(self.run_hook(self.bash(command=command)), "")
         self.assertFalse(self.store.exists())
+
+    def test_protected_words_outside_reader_operands_allow_cuts(self):
+        commands = (
+            "python3 -m unittest tests.skills.test_case",
+            "rg pattern skills/ agents/ notes/",
+            "git diff -- skills/task/SKILL.md", "git log -- notes/old.md",
+            "set -o pipefail; rg pattern < notes/sample.md",
+            "cat scripts/agents_table.py", 'FILE=ordinary.txt; cat "${FILE}"',
+            "printf example # cat skills/work/SKILL.md",
+            "printf example <<'END'\ncat notes/example.md | unbalanced ' text\nEND\n",
+            """python3 -c 'print("cat skills/work/SKILL.md")'""",
+            """awk '{ print "cat skills/work/SKILL.md", $1 }' ordinary.txt""",
+        )
+        for command in commands:
+            with self.subTest(command=command):
+                self.replacement(self.bash(command=command))
+        result = self.replacement(self.read("scripts/agents_table.py"))
+        self.assertIn("Continue reading with offset and limit.", result["file"]["content"])
+        for command in ("cat 'ordinary.txt", "printf sample <<END\nunterminated\n", "printf sample |"):
+            with self.subTest(command=command):
+                self.assertEqual(self.run_hook(self.bash(command=command)), "")
 
     def test_kinds_preserve_failure_lines_and_show_their_summary(self):
         filler = ["neutral row " + "x" * 32] * 230
@@ -155,8 +184,9 @@ class OutputCutTest(unittest.TestCase):
             ("test", "pytest tests", [*filler, "====== FAILURES ======", "item", failure,
                                       "plain traceback detail", "====== 1 failed, 229 passed in 1s ======"],
              "229 passed"),
-            ("test", "npm run test", [*filler, " FAIL  example.test.js", "plain assertion detail", failure,
-                                      " Test Files  1 failed", " Tests  1 failed, 229 passed"], "plain assertion detail"),
+            ("test", "npm run test", [*filler, "\x1b[31m FAIL  example.test.js\x1b[0m", "plain assertion detail",
+                                      failure, "\x1b[31m Test Files  1 failed\x1b[0m",
+                                      "\x1b[31m Tests  1 failed, 229 passed\x1b[0m"], "plain assertion detail"),
             ("diff", "git diff", diff, "a/example b/example (+230 -1)"),
             ("git-log", "git log --oneline", [*commits[:-1], commits[-1] + " " + failure], "230 commits"),
             ("json", "jq . data.json", ["[", '"example",', *(json.dumps(line) + "," for line in filler),
@@ -204,7 +234,8 @@ class OutputCutTest(unittest.TestCase):
         self.assertIn(f"{out.count(chr(10)) + 1}: endError: keep this", result["stdout"])
         path = self.stored(result)
         self.assertTrue(path.is_relative_to(self.store))
-        self.assertRegex(path.parent.name, r"^[a-f0-9]{64}$")
+        self.assertEqual(path.parent.name, "0" * 16 + "-" + hashlib.sha256(b"synthetic-session").hexdigest()[:16])
+        self.assertEqual(path.name, "1-other.txt")
         self.assertEqual(path.read_bytes(), original.encode())
         self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
         for folder in (path.parent, self.store):
@@ -215,26 +246,107 @@ class OutputCutTest(unittest.TestCase):
         self.assertEqual(list(self.store.glob("*/*.txt")), [path])
 
     def test_store_expires_old_files_and_evicts_oldest_across_sessions(self):
+        import output_store
         one = self.stored(self.replacement(self.bash()))
         second_event = dict(self.bash(), session_id="another-session")
         two = self.stored(self.replacement(second_event))
         now = time.time()
-        os.utime(one, (now - 8 * 86400, now - 8 * 86400))
-        os.utime(two, (now - 60, now - 60))
+        os.utime(one, (now - 86401, now - 86401))
+        os.utime(two, (now - 86398, now - 86398))
         three = self.stored(self.replacement(self.bash()))
         self.assertFalse(one.exists())
         self.assertTrue(two.exists())
-        with mock.patch.object(self.hook, "MAX_STORE", 2 * len(PADDING.encode())):
+        self.assertEqual(three.name, "2-other.txt")
+        with mock.patch.object(output_store, "STORE_LIMIT", 2 * len(PADDING.encode())):
             four = self.stored(self.replacement(dict(self.bash(), session_id="third-session")))
         self.assertEqual(set(self.store.glob("*/*.txt")), {three, four})
-        self.assertEqual(self.hook.MAX_STORE, 256 * 1024 * 1024)
+        self.assertEqual(output_store.STORE_LIMIT, 256 * 1024 * 1024)
+        os.utime(three, (now - 86401, now - 86401))
+        self.startup("--output-cut-health")
+        self.assertEqual(list(self.store.glob("*/*.txt")), [four])
 
-    def test_secret_and_insufficient_reduction_leave_no_stored_output(self):
-        synthetic = "".join(("gh", "p_", "z" * 32))
-        for original in (PADDING + synthetic, "failure must stay whole\n" * 320):
+    def test_mask_credentials_but_keep_commit_ids_and_integrity_hashes(self):
+        known = "".join(("gh", "p_", "z" * 32))
+        random_value = "".join(random.Random(120).sample("abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ", 40))
+        commit = hashlib.sha1(b"synthetic commit").hexdigest()
+        digest = hashlib.sha256(b"synthetic digest").hexdigest()
+        integrity = "sha512-" + base64.b64encode(hashlib.sha512(b"synthetic package").digest()).decode()
+        lead = [f"ERROR known: {known}", f"random value: {random_value}", f"commit {commit}",
+                f"IMAGE_DIGEST=sha256:{digest}", f"integrity {integrity}"]
+        original = "\n".join([*lead, PADDING])
+        result = self.replacement(self.bash(original))
+        saved = self.stored(result).read_text()
+        self.assertIn("Masked values: 2.", result["stdout"].splitlines()[0])
+        self.assertTrue(saved == original.replace(known, "[REDACTED]").replace(random_value, "[REDACTED]"))
+        for text in (saved, result["stdout"]):
+            self.assertFalse(known in text or random_value in text)
+            for value in (commit, digest, integrity):
+                self.assertIn(value, text)
+        self.assertIn("1: ERROR known: [REDACTED]", result["stdout"])
+
+    def test_credential_commands_files_and_scan_refusals_never_store(self):
+        for command in ("printenv", "env", "export -p", "gh auth token", "security find-generic-password",
+                        "git credential fill", "op read demo", "aws secretsmanager get-secret-value",
+                        "cat .env.local", "rg value .aws/credentials", "cat certs/private.pem"):
+            with self.subTest(command=command):
+                self.assertEqual(self.run_hook(self.bash(command=command)), "")
+        for path in (".env", ".env.local", ".aws/credentials", "certs/private.pem"):
+            with self.subTest(path=path):
+                self.assertEqual(self.run_hook(self.read(path)), "")
+        for original in ("failure must stay whole\n" * 320, PADDING + "\x1b(",
+                         ("".join(("gh", "p_", "z" * 32)) + "\n") * 1000):
             self.assertEqual(self.run_hook(self.bash(original)), "")
             self.assertEqual(self.run_hook(self.read(content=original)), "")
         self.assertFalse(self.store.exists())
+
+    def test_worker_uses_only_private_wrapper_folder(self):
+        run = self.cwd / ("fnl-run-" + "1" * 16)
+        run.mkdir(mode=0o700)
+        env = {"PATH": os.defpath, "FNL_RUN_ROLE": "worker", "FNL_DISPATCH_ID": "d20261215-100956-0000",
+               "TMPDIR": str(run)}
+        with mock.patch.dict(os.environ, env, clear=True):
+            result = self.replacement(self.bash("needle\n" + PADDING))
+            record = self.stored(result)
+            self.assertEqual(record.parent.parent, run / "output")
+            self.assertTrue((run / "output" / self.hook.COUNTERS).exists())
+            proc = subprocess.run([sys.executable, "-I", str(SCRIPTS / "output.py"),
+                                   "find", "needle", "--session", "synthetic-session"], env=env, cwd=self.cwd,
+                                  capture_output=True, text=True)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertIn(":1: needle", proc.stdout)
+            before = sorted(p.relative_to(run) for p in run.rglob("*"))
+            run.chmod(0o755)
+            self.assertEqual(self.run_hook(self.bash()), "")
+            run.chmod(0o700)
+            wrong = run.with_name("fnl-run-unverified")
+            wrong.mkdir(mode=0o700)
+            with mock.patch.dict(os.environ, {"TMPDIR": str(wrong)}):
+                self.assertEqual(self.run_hook(self.bash()), "")
+                self.assertEqual(list(wrong.iterdir()), [])
+            real_fstat, run_info = os.fstat, run.stat()
+
+            def other_owner(fd):
+                info = real_fstat(fd)
+                if os.path.samestat(run_info, info):
+                    fields = list(info)
+                    fields[4] = os.getuid() + 1
+                    return os.stat_result(fields)
+                return info
+
+            with mock.patch.object(os, "fstat", side_effect=other_owner):
+                self.assertEqual(self.run_hook(self.bash()), "")
+            self.assertEqual(sorted(p.relative_to(run) for p in run.rglob("*")), before)
+        self.assertFalse(self.state.exists())
+
+    def test_time_machine_attempt_once_even_on_failure(self):
+        with mock.patch.object(sys, "platform", "darwin"), mock.patch.object(
+                subprocess, "run", side_effect=subprocess.TimeoutExpired("tmutil", 0.1)) as run:
+            self.replacement(self.bash())
+            self.replacement(self.bash())
+        run.assert_called_once()
+        self.assertEqual(run.call_args.args[0], ["/usr/bin/tmutil", "addexclusion", str(self.store)])
+        self.assertEqual(set(run.call_args.kwargs["env"]), set())
+        self.assertLessEqual(run.call_args.kwargs["timeout"], 0.25)
 
     def test_unsupported_shapes_and_host_retained_results_pass(self):
         cases = (
@@ -252,6 +364,37 @@ class OutputCutTest(unittest.TestCase):
             with self.subTest(case=index):
                 self.assertEqual(self.run_hook(event), "")
         self.assertFalse(self.state.exists())
+
+    def test_webfetch_keeps_page_headings_and_failure_and_preserves_metadata(self):
+        content = "# Overview\nFirst paragraph.\n" + PADDING + "## Later heading\nFailure marker.\n"
+        response = {"bytes": len(content.encode()), "code": 200, "codeText": "OK",
+                    "result": content, "durationMs": 50, "url": "https://example.test/page"}
+        event = dict(self.bash(), tool_name="WebFetch", tool_input={"url": response["url"]}, tool_response=response)
+        result = self.replacement(event)
+        summary = result["result"]
+        self.assertEqual(result, dict(response, result=summary))
+        self.assertIn("1: # Overview", summary)
+        self.assertIn("2: First paragraph.", summary)
+        self.assertIn("323: ## Later heading", summary)
+        self.assertIn("324: Failure marker.", summary)
+        self.assertEqual(self.stored({"stdout": summary}).name, "1-page.txt")
+        self.assertEqual(self.run_hook(dict(event, tool_response=dict(response, result=[]))), "")
+
+    def test_mcp_cuts_text_and_json_and_exempts_mixed_results(self):
+        content = "\n".join(["[", *(json.dumps("synthetic item") + "," for _ in range(400)), '"Failure marker"', "]"])
+        response = [{"type": "text", "text": content[:2], "annotations": {"priority": 0.8}},
+                    {"type": "text", "text": content[2:]}]
+        event = dict(self.bash(), tool_name="mcp__demo-notes__search", tool_input={}, tool_response=response)
+        result = self.replacement(event)
+        summary = result[0]["text"]
+        self.assertEqual(result, [dict(response[0], text=summary), dict(response[1], text="")])
+        self.assertIn("Array length: 401, element types: string", summary)
+        self.assertIn('402: "Failure marker"', summary)
+        self.assertEqual(self.stored({"stdout": summary}).read_text(), content)
+        plain = self.replacement(dict(event, tool_response=[{"type": "text", "text": PADDING}]))
+        self.assertEqual(self.stored({"stdout": plain[0]["text"]}).name, "2-other.txt")
+        for part in ({"type": "image", "data": "sample"}, {"type": "file"}, {"type": "unknown"}, {"type": "text"}):
+            self.assertEqual(self.run_hook(dict(event, tool_response=[*response, part])), "")
 
     def test_unsafe_store_permission_failure_and_timeout_pass(self):
         outside = self.home / "outside"
@@ -271,7 +414,7 @@ class OutputCutTest(unittest.TestCase):
 
         with mock.patch.object(os, "open", side_effect=unwritable):
             self.assertEqual(self.run_hook(self.bash()), "")
-        with mock.patch.object(self.hook, "cut", side_effect=lambda _: signal.raise_signal(signal.SIGALRM)):
+        with mock.patch.object(self.hook, "cut", side_effect=lambda *_: signal.raise_signal(signal.SIGALRM)):
             self.assertEqual(self.run_hook(self.bash()), "")
         self.assertEqual(list(self.store.glob("*/*.txt")), [])
         health = json.loads((self.state / self.hook.COUNTERS).read_bytes())

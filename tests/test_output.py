@@ -18,6 +18,7 @@ from tests.data_root_fixture import account
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 import heavy_gate_hook
 import output
+import output_store
 
 
 class OutputTest(unittest.TestCase):
@@ -33,7 +34,7 @@ class OutputTest(unittest.TestCase):
         old = Path.cwd()
         os.chdir(self.project)
         self.addCleanup(os.chdir, old)
-        self.repository = output.identity_digest(self.project)[:16]
+        self.repository = output_store.project_digest(self.project)
         self.session = 'synthetic-session'
         self.digest = hashlib.sha256(self.session.encode()).hexdigest()[:16]
         self.folder = self.store / f'{self.repository}-{self.digest}'
@@ -150,7 +151,7 @@ class OutputTest(unittest.TestCase):
         outside.chmod(0o600)
         for path in (linked, wrong, twin):
             with self.subTest(name=path.name):
-                with mock.patch.object(output, 'findings', wraps=output.findings) as scan:
+                with mock.patch.object(output, 'scan', wraps=output.scan) as scan:
                     self.assertEqual(self.invoke('find', 'needle')[0], 2)
                     scan.assert_called_once_with('needle\n')
                 self.assertEqual(self.invoke('list')[0], 2)
@@ -199,7 +200,7 @@ class OutputTest(unittest.TestCase):
 
     def test_find_removes_file_before_showing_any_text(self):
         private = self.saved('needle safe-looking line\n' + 'sk' + '-' + 'Z9' * 14 + '\n')
-        safe = self.saved('needle visible\n' * 200, '2-log.txt')
+        safe = self.saved('needle visible [REDACTED]\n' * 200, '2-log.txt')
         text = self.ok('find', 'needle')
         self.assertNotIn('safe-looking', text)
         self.assertIn('Removed 1 stored file(s) after finding secrets.\n', text)

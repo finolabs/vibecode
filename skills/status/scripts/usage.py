@@ -11,6 +11,7 @@ import os
 import shlex
 import shutil
 import sys
+from contextlib import ExitStack
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -44,25 +45,37 @@ def cmd_consent(args):
 
 
 def purge_output_cut():
+    sys.path.insert(0, str(HERE.parents[2] / "scripts"))
+    try:
+        import output_store
+    finally:
+        sys.path.pop(0)
+
     removed, complete = 0, True
     try:
-        with fm.dr.data_folder("state") as state:
-            fcntl.flock(state, fcntl.LOCK_EX)
+        with output_store.open_parent(lock=True) as (path, parent), ExitStack() as stack:
+            store = None
             try:
-                with fm.dr.descend(state, "output", private=True) as output:
-                    removed += fm._remove_entries(output)
-                os.rmdir("output", dir_fd=state)
+                store = stack.enter_context(output_store.open_store(path, parent))
+                removed += output_store.purge(store)
             except FileNotFoundError:
                 pass
             except (OSError, ValueError):
                 complete = False
-            try:
-                os.unlink("output-cut-health.json", dir_fd=state)
-                removed += 1
-            except FileNotFoundError:
-                pass
-            except OSError:
-                complete = False
+            counters = output_store.counter_folder(parent, store)
+            if counters is not None:
+                try:
+                    os.unlink(output_store.COUNTERS, dir_fd=counters)
+                    removed += 1
+                except FileNotFoundError:
+                    pass
+                except OSError:
+                    complete = False
+            if store is not None:
+                try:
+                    os.rmdir(output_store.STORE, dir_fd=parent)
+                except OSError:
+                    complete = False
     except FileNotFoundError:
         pass
     except (OSError, ValueError):
