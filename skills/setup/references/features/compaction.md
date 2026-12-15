@@ -12,7 +12,7 @@ Explain when shortening occurs. Show the "Recommended threshold" row and reason 
 Claude Code allows 100000 to 1000000; Codex 1000 to 10000000. Explain that `auto` is 400K on current 1M models from 2.1.334 (rolling out); lower compacts earlier; the user picks the number (advisory, agent judgment). Antigravity docs through 1.5.3 (07/11/2026) show no threshold or off switch, and `/compact` may not exist: skip this, offer the stop below and `/new` or `/fork` (advisory, agent judgment).
 Bands: two whole numbers from 50 through 99, lower first; both hosts share them across repositories.
 
-Preview the limit and bands using [compaction-details.md](../compaction-details.md); after the one approval, apply as described there.
+After the one approval, preview the limit and bands and apply as [compaction-details.md](../compaction-details.md) describes.
 
 ## Context reading
 

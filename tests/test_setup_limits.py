@@ -825,3 +825,60 @@ class ParityBuildTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ReadOnlyTableDisplayTests(unittest.TestCase):
+    """Round 5, code B1: before the table's yes every row is a read-only display; writer previews wait for the yes."""
+
+    DISPLAYS = [  # one reader per table row that has one; the other rows show text only
+        ("settings_setup.py", "check"),                      # data folder, settings storage
+        ("mode.py", "show"),                                 # delegation mode, coding guide
+        ("matrix_setup.py", "show"),                         # assignment and roles
+        ("matrix_setup.py", "recommend", "--detected", "claude:claude,codex"),
+        ("setup_features.py", "show"),                       # host config, runtime, bands, release default
+        ("checks_setup.py", "show"),                         # checks, receipt, merge-tree
+        ("project_progress.py", "settings", "--show", "release"),  # parallel runs, ledger, deferred tests
+        ("parallel_slots.py", "check-config"),
+    ]
+
+    def test_core_runs_no_writer_preview_before_the_yes(self):
+        core = (REFS / "core.md").read_text()
+        before = section(core, "## 1. Detect", "## 3. One approval")
+        prose = "\n".join(line for line in before.splitlines() if not line.startswith("|"))  # the Writer column names writers
+        self.assertNotRegex(prose, r"\.py (preview|convert|apply|set)\b")
+        approval = section(core, "## 3. One approval", "## 4. Grants")
+        self.assertIn("no writer preview runs before the yes", approval)
+        self.assertIn("previews, compares with the value shown", approval)
+        for name, phrase in (("compaction-details.md", "before the one approval"),
+                             ("scan.md", "rerun the accepted preview's arguments")):
+            self.assertNotIn(phrase, (REFS / name).read_text(), name)
+
+    def test_every_row_display_creates_nothing_and_starts_no_program(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        base = Path(temp.name).resolve()
+        home = account(self, base / "home")
+        repo = base / "repo"
+        (repo / ".git").mkdir(parents=True)
+        patch = mock.patch.dict(os.environ, {"HOME": str(home), "PATH": "/nonexistent"}, clear=True)
+        patch.start()
+        self.addCleanup(patch.stop)
+        cwd = os.getcwd()
+        os.chdir(repo)
+        self.addCleanup(os.chdir, cwd)
+        before = sorted(p.relative_to(base) for p in base.rglob("*"))
+        for name, *args in self.DISPLAYS:
+            with self.subTest(command=" ".join([name, *args])):
+                spec = importlib.util.spec_from_file_location("display_" + name.replace(".", "_"), SKILL / "scripts" / name)
+                module = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(module)
+                with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()), \
+                        mock.patch("sys.argv", [name, *args]), \
+                        mock.patch("subprocess.run", side_effect=AssertionError("program started")), \
+                        mock.patch("subprocess.Popen", side_effect=AssertionError("program started")):
+                    try:
+                        module.main(list(args)) if name != "mode.py" else module.main()
+                    except SystemExit:
+                        pass
+                self.assertEqual(sorted(p.relative_to(base) for p in base.rglob("*")), before)
+                self.assertFalse((home / ".finolabs").exists())

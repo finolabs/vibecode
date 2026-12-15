@@ -39,7 +39,7 @@ To change one thing the user writes a sentence after `/setup` ("use Codex for re
 1. **Detect** (reads only, writes nothing, sends nothing, starts no program: agent programs are looked up on PATH with `command -v`). See "What is detected".
 2. **Show the table**: setting, recommended value, why or where detected, scope saved in. Recorded values are shown as they are. Grants appear as rows with their current state, never as a choice inside the table.
 3. **One approval** for every row that grants nothing: "Save the settings shown?" (neutral Yes and No, none preselected). The user may edit rows in a sentence first; the table is shown again after an edit.
-4. **Apply**: the agent runs each existing writer's dry run, binds the shown previews to that one yes and applies with each writer's token or digest. A writer that refuses is reported; the rest stand.
+4. **Apply**: before the yes every row is a read-only display, so no writer preview runs and no plan, lock, preview state or data folder is created. After the yes the agent runs each existing writer's dry run in table order, compares it with the value shown, and applies only an equal value with each writer's token or digest; a difference needs a new yes for that row. A writer that refuses is reported; the rest stand.
 5. **Grants**: one neutral question each, in the order listed below, only when the feature can work on this machine and no answer is recorded (a recorded decline counts as an answer). Each keeps today's preview and wording.
 6. **Report**: written, refused, skipped, still open, and the next step.
 

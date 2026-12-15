@@ -11,7 +11,7 @@ Use [matrix.md](../matrix.md) for helpers, roles, levels, types, model and judge
 Only on request in the target repository, follow [Project routing override](../delegation-details.md#project-routing-override).
 
 Preview using [converted](../delegation-details.md#converted-host-configuration) or [legacy](../delegation-details.md#legacy-host-configuration) instructions.
-This preview is the host config row of the setup table, saved under the one approval (`core.md`); saving sends nothing.
+The host config row shows the values as text; this preview runs only after the one approval (`core.md`) and must match them; saving sends nothing.
 Leave unknown commands as questions in the file rather than guesses.
 
 Grants G6 to G9 follow in the order of `core.md`: [load guard](../load-guard.md), [shared sandbox](../sandbox.md), and on Claude Code [heavy-job gate](../heavy-gate.md).

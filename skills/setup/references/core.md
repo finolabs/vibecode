@@ -30,7 +30,7 @@ Columns: Setting, Recommended, Why or source, Saved in. A recorded value is show
 | Project row | Recommended from | Writer |
 | --- | --- | --- |
 | Hide `.finolabs/` and `.orchestration/` from Git | yes when absent from `.git/info/exclude`; saving any project row needs it; declined, those rows stay unsaved | that file; `.gitignore` only on request |
-| Agent skills block | add or refresh in `AGENTS.md` or `CLAUDE.md` (skip importers); diff and digest shown | `instructions_write.py` (below) |
+| Agent skills block | add or refresh in `AGENTS.md` or `CLAUDE.md` (skip importers); block and current text shown | `instructions_write.py` (below) |
 | Workflow | detected; ask "How does this repository keep its building plan and task progress?" only when two fit | the block's line |
 | Checks; local receipt; merge-tree budget | `checks_setup.py detect`; on without hosted CI; off unless the user names a budget check | `features/verify.md` |
 | Parallel runs; family caps | 3; none | `project_progress.py settings` (`features/delegation.md`) |
@@ -46,17 +46,17 @@ Agent skills block, with only the confirmed workflow line, neither when none:
 This repository uses the finolabs-vibecode skills. Routing on: use `coding-router`. In mode `auto`, use `delegate` "Keep or hand off" per task before writes, branches or worktrees. One PR per unit (`commit-messages` "Branches"). <Spec Kit line, when present: use Spec Kit.> <Work-record line, when adopted: use work records.> Pull requests follow `review-gate` "Pull requests". Help: `/finolabs-vibecode:help` (Codex `$help`).
 ```
 
-Preview with `instructions_write.py preview --target <file> --content-file <draft> --block "Agent skills"`; apply with `apply --digest <full digest> --yes` and read back.
+Writer: `instructions_write.py` with `--target <file> --content-file <draft> --block "Agent skills"`: preview, then `apply --digest <full digest> --yes`; read back.
 
 ## 3. One approval
 
-Show each changed row's exact value, with its dry run where one can run. Then ask once: "Save the settings shown?"
+Show each changed row's exact value read-only: no writer preview runs before the yes. Then ask once: "Save the settings shown?"
 Yes: The scan reads each present helper's `--version`; each row's own writer saves it at the listed place, with backups; nothing is sent or granted.
 No: Save and record nothing; the grants below are still asked.
 Undo: Each writer's backup or removal preview.
 Choices: "Yes, save these settings" / "No, keep current settings".
 User scope, fresh data root: right before the first approved write, the table's or a later grant's, run `update_check.py onboard first` (in `update`).
-One yes covers only the exact values shown; each writer still applies with its own token or digest. Save in table order. A row that depends on an earlier save (all after storage; matrix after scan; checks after hiding files, first previewed then; receipt and merge-tree after checks) previews again then and applies only an equal value; `project_progress.py settings` has no preview. One that differs, changes, expires or is refused needs a new yes for that row; others stand.
+One yes covers only the exact values shown. Then, in table order (all after storage; matrix after scan; checks after hiding files, first previewed then; receipt and merge-tree after checks), each row's writer previews, compares with the value shown and applies only an equal one with its own token or digest; `project_progress.py settings` has no preview. One that differs, changes, expires or is refused needs a new yes for that row; others stand.
 
 ## 4. Grants
 
@@ -98,4 +98,4 @@ Written, refused, skipped, open, next. Print missing companions' install lines, 
 
 ## Conversion and recovery
 
-On an unconverted install with records, writes use each feature's legacy preview. `/setup doctor` offers conversion (`convert`) and recovery (`rollback`); on acceptance, before preview or apply, read the matching section of [Convert](machine-settings.md#convert).
+On an unconverted install with records, writes use each feature's legacy preview. `/setup doctor` offers conversion (`convert`) and recovery (`rollback`); on acceptance, first read the matching section of [Convert](machine-settings.md#convert).
