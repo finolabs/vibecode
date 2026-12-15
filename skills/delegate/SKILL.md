@@ -10,7 +10,6 @@ Read [references/entry.md](references/entry.md) before dispatch: canonical host 
 ## Delegation mode
 
 Read [references/delegation-mode.md](references/delegation-mode.md) for this step.
-
 Offer neutral Yes and No choices with none preselected or marked recommended; a default, a timeout or an auto-selected option never counts as the yes.
 
 ## The loop

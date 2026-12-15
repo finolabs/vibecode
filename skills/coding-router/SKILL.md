@@ -13,8 +13,7 @@ Start coding work here. For comparable non-code risks (live queries, infrastruct
 - In Delegation mode `auto`, every coordinator runs `delegate` "Keep or hand off" for each implementation task, including a single or new task, before any write (shell writes count) or creating its branch or worktree. In `suggest` or `manual`, run it for multiple independent tasks with clear tests or any coordinator-opened task (advisory).
 - Before branching or opening a pull request, identify the unit (spec phase or workflow equivalent). Join its open integration branch or create one integration branch and open one draft pull request for the unit. Follow `commit-messages` "Branches" (advisory).
 
-Read goal, criteria, scoped instructions (`AGENTS.md`, `CLAUDE.md`, constitution), ownership, diff, accepted artifacts and decisions, failures, findings and proof. Expose conflicts without preferring recency. Missing sources pause dependent work only.
-Follow [Tool choice](references/tool-choice.md) for reads, large output and shell commands.
+Read goal, criteria, scoped instructions (`AGENTS.md`, `CLAUDE.md`, constitution), ownership, diff, accepted artifacts and decisions, failures, findings and proof. Flag conflicts without preferring recency. Missing sources pause dependent work only. See [Tool choice](references/tool-choice.md) for reads, large output and shell.
 Keep a short receipt: source, task, workflow path, depth, gaps, evidence limits. Receipts prove no behavior.
 Once the task is known, name or rename the session in the title format the session-start rules give (`tidy` "Titles" if absent), and again when the phase changes (advisory, agent judgment).
 
