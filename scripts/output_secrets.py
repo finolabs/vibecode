@@ -1,12 +1,15 @@
 """One scan for saved output, its excerpt and the output reader."""
-from collections import Counter
-from math import log2
 import re
 
 from secret_patterns import MAX_BYTES, MAX_MATCHES, findings, normalized, redacted, redaction_spans
 
 RANDOM = re.compile(r"(?<![A-Za-z0-9+/_-])[A-Za-z0-9+/_-]{24,}")
 HEX = re.compile(r"[a-fA-F0-9]{7,128}")
+GROUPED_HEX = re.compile(r"[a-fA-F0-9]+(?:[_-][a-fA-F0-9]+)+")
+RECORD_ID = re.compile(r"(?:toolu|msg)_[A-Za-z0-9]+")
+ALNUM = re.compile(r"[A-Za-z0-9]+")
+DIGIT = re.compile(r"[0-9]")
+CLASS_CHANGE = re.compile(r"(?<=[a-z])[A-Z0-9]|(?<=[A-Z])[a-z0-9]|(?<=[0-9])[A-Za-z]")
 HASH_NAME = re.compile(r"(?:^|_)(?:DIGEST|HASH|SHA[0-9]*|COMMIT)(?:_|$)")
 INTEGRITY = re.compile(r"(sha1|sha256|sha384|sha512)-([A-Za-z0-9+/]+)")
 INTEGRITY_LENGTH = {"sha1": 27, "sha256": 43, "sha384": 64, "sha512": 86}
@@ -26,14 +29,12 @@ def digest(text, start, end, name=""):
 
 def random_spans(text):
     for match in RANDOM.finditer(text):
-        if digest(text, *match.span()):
-            continue
         value = match[0]
-        if value.islower() and not any(c.isdigit() for c in value):
+        if (not DIGIT.search(value) or digest(text, *match.span())
+                or GROUPED_HEX.fullmatch(value) or RECORD_ID.fullmatch(value)):
             continue
-        counts = Counter(value)
-        length = len(value)
-        if len(counts) >= 12 and log2(length) - sum(n * log2(n) for n in counts.values()) / length >= 3.7:
+        pairs = sum(len(run[0]) - 1 for run in ALNUM.finditer(value))
+        if pairs >= 18 and sum(1 for _ in CLASS_CHANGE.finditer(value)) * 10 >= pairs * 3:
             yield match.span()
 
 

@@ -314,6 +314,36 @@ class OutputCutTest(unittest.TestCase):
                 self.assertIn(value, text)
         self.assertIn("1: ERROR known: [REDACTED]", result["stdout"])
 
+    def test_random_scan_spares_ordinary_text(self):
+        from output_secrets import mask, scan
+
+        values = (
+            "/Users/example/Projects/demo/service/handlers.py",
+            "d20261215-104044-2797-output-hook-second-pass.log",
+            "test_merge_check_accepts_2_reviews_AtHead",
+            "https://github.com/example/demo/blob/main/Docs/Guide-To-Setup1",
+            "CamelCaseLongFunctionNameForTesting",
+            "04A9e21c-889d-34A1-904C-c7E54f10BC81",
+            "04A9e21c_889d_34A1_904C_c7E54f10BC81",
+            "toolu_" + "".join(random.Random(31).sample("abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ", 40)),
+            "msg_" + "".join(random.Random(32).sample("abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ", 40)),
+        )
+        ordinary = "\n".join(values)
+        self.assertEqual(mask(ordinary, scan(ordinary)), (ordinary, 0))
+        payload = random.Random(42).randbytes(48)
+        for token in (base64.b64encode(payload), base64.urlsafe_b64encode(payload)):
+            source = "Value: " + token.decode()
+            self.assertEqual(mask(source, scan(source)), ("Value: [REDACTED]", 1))
+
+    def test_unsupported_control_is_a_pass_without_an_error(self):
+        original = PADDING + chr(0x9b) + "31m"
+        self.assertEqual(self.run_hook(self.bash(original)), "")
+        self.assertEqual(self.run_hook(self.read(content=original)), "")
+        self.assertFalse(self.store.exists())
+        counts = json.loads((self.state / self.hook.COUNTERS).read_bytes())
+        self.assertEqual(counts, {"judged": 2, "cut": 0, "errors": 0, "consecutive_errors": 0,
+                                  "last_error": ""})
+
     def test_credential_commands_files_and_scan_refusals_never_store(self):
         for command in ("printenv", "env", "export -p", "gh auth token", "security find-generic-password",
                         "git credential fill", "op read demo", "aws secretsmanager get-secret-value",

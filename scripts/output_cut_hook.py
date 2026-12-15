@@ -316,7 +316,13 @@ def cut(item, directory=None, number=1):
     elif tool.startswith("mcp__"):
         parts = (part["text"] for part in response)
     fragments = list(join_fragments(parts))
-    masked, masked_count = mask(content, scan(content, ((start, end) for _, start, end, _ in fragments)))
+    try:
+        hits = scan(content, ((start, end) for _, start, end, _ in fragments))
+    except ValueError as error:
+        if str(error) == "unsupported control":
+            return None
+        raise
+    masked, masked_count = mask(content, hits)
     lines = lines_of(masked) if content.endswith("\n") else masked.split("\n")
     failures = failure_lines(raw_lines, fragments)
     if tool == "Read":
