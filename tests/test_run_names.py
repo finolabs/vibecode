@@ -467,6 +467,12 @@ class GateTest(unittest.TestCase):
             pad = " " * (room - 41) + "\n"
             self.ledger.write_text(head + pad + tail + record, encoding="utf-8")
             self.assertIsNotNone(self.decide(command, "x"))
+        # A line that starts exactly at the edge is left out, broken or not; one newline earlier it counts.
+        room = " " * (run_name_gate.LEDGER_LIMIT - len(record) - 1) + "\n"
+        self.ledger.write_text("{}\n" + record + room)
+        self.assertIsNone(self.decide(command, "x"))
+        self.ledger.write_text("{}\n" + record + room[1:])
+        self.assertIsNotNone(self.decide(command, "x"))
         self.ledger.write_text(filler + "{broken\n" + record, encoding="utf-8")
         self.assertIsNone(self.decide(command, "x"))  # a malformed whole line still makes no decision
         self.ledger.write_text(filler + record, encoding="utf-8")

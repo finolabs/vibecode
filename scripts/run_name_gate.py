@@ -372,7 +372,9 @@ def ledger_record(ident):
     if remaining or (after.st_size, after.st_mtime_ns) != (info.st_size, info.st_mtime_ns):
         return None
     data = b''.join(chunks)
-    if start_at:  # the tail of a larger ledger: the line it cuts is left out, before any decoding
+    # In a larger ledger a line counts as whole only when the newline before it is in the part read, so the first
+    # line goes before any decoding, also when the part happens to start at that line: nothing earlier is read to tell.
+    if start_at:
         data = data.partition(b'\n')[2]
     text = data.decode('utf-8')  # strict, once: a byte that is not UTF-8 raises
     records = []
