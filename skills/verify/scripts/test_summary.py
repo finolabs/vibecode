@@ -27,6 +27,7 @@ import time
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # support python -I
 import data_root
+from report_output import LIMIT as REPORT_LIMIT, bounded_lines
 
 BATCHES = 'state/test-batches'
 BASELINES = 'state/test-baselines'
@@ -183,7 +184,12 @@ def plural(count, word):
 
 
 def summary_lines(reports):
-    """The compact summary agents read: new failures, modules without details, clusters, baseline ids."""
+    """The complete summary used by batch runners and other machine readers."""
+    return [line for item, _ in summary_items(reports) for line in item.split('\n')]
+
+
+def summary_items(reports):
+    """Mark primary failure evidence separately from repeated cluster detail."""
     failures, seen = [], set()
     for report in reports:
         for failure in report['failures']:
@@ -193,24 +199,24 @@ def summary_lines(reports):
                 failures.append(failure)
     groups = clusters(failures)
     known = sorted({test for report in reports for test in report['known_ids']})
-    lines = ['new failures: %d in %s; baseline failures: %d'
-             % (len({f['id'] for f in failures}), plural(len(groups), 'cluster'), len(known))]
+    lines = [('new failures: %d in %s; baseline failures: %d'
+              % (len({f['id'] for f in failures}), plural(len(groups), 'cluster'), len(known)), True)]
     for failure in failures:
-        lines.append('%s %s %s %s' % (failure['id'], failure['exception'], failure['frame'] or '-',
-                                      failure['message']))
+        lines.append(('%s %s %s %s' % (failure['id'], failure['exception'], failure['frame'] or '-',
+                                       failure['message']), True))
     for report in reports:
         if report['result'] in ('timeout', 'stopped') or (report['result'] == 'failed' and not report['failures']
                                                           and not report['complete']):
-            lines.append('%s %s: no failure details' % (report['name'], report['result']))
+            lines.append(('%s %s: no failure details' % (report['name'], report['result']), True))
         elif report['result'] == 'failed' and not report['complete']:
-            lines.append('%s failed: failure details incomplete' % report['name'])
+            lines.append(('%s failed: failure details incomplete' % report['name'], True))
     for number, group in enumerate(groups, 1):
-        lines.append('cluster %d: %s at %s: %s' % (number, plural(len(group['tests']), 'test'), group['frame'],
-                                                   group['message']))
-        lines.append('  tests: ' + ' '.join(group['tests']))
-        lines.append('  rerun: ' + ' '.join(group['modules']))
+        cluster = ['cluster %d: %s at %s: %s' % (number, plural(len(group['tests']), 'test'), group['frame'],
+                                                group['message']),
+                   '  tests: ' + ' '.join(group['tests']), '  rerun: ' + ' '.join(group['modules'])]
+        lines.append(('\n'.join(cluster), False))
     if known:
-        lines.append('baseline: ' + ' '.join(known))
+        lines.append(('baseline: ' + ' '.join(known), True))
     return lines
 
 
@@ -493,11 +499,13 @@ def summarize(code, batch, root):
 
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
+    full = '--full' in argv
+    argv = [word for word in argv if word != '--full']
     if argv in (['-h'], ['--help']):
-        print('usage: test_summary.py <batch id>')
+        print('usage: test_summary.py <batch id> [--full]')
         return 0
     if len(argv) != 1 or not BATCH_ID.fullmatch(argv[0]):
-        print('usage: test_summary.py <batch id>', file=sys.stderr)
+        print('usage: test_summary.py <batch id> [--full]', file=sys.stderr)
         return 2
     code = checkout_code(os.getcwd())
     if code is None:
@@ -512,8 +520,13 @@ def main(argv=None):
     except (OSError, ValueError, KeyError, TypeError, UnicodeError):
         print('test_summary: no kept batch %s for this repository' % argv[0], file=sys.stderr)
         return 2
-    print('batch %s' % argv[0])
-    for line in summary_lines(reports):
+    items = summary_items(reports)
+    batch = ('batch %s' % argv[0], True)
+    if full or sum(len(line.encode()) + 1 for line, _ in [batch, *items]) <= REPORT_LIMIT:
+        items.insert(0, batch)
+    else:
+        items.insert(1, batch)
+    for line in bounded_lines(items, full=full):
         print(line)
     return 0
 
