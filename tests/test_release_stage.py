@@ -1,8 +1,10 @@
 """Release stages from a local commit graph, private receipts and synthetic pull requests."""
 from contextlib import redirect_stdout
+import importlib.util
 import io
 import json
 from pathlib import Path
+import sys
 import unittest
 from unittest.mock import patch
 
@@ -105,3 +107,22 @@ class ReleaseStageTest(unittest.TestCase):
         with stage.data_root.data_folder(path, private=True, create=True) as folder:
             stage.data_root.atomic_write(folder, "batch.json", b"{")
         self.assert_stage("unknown", "the full test result could not be read")
+
+    def test_full_checks_run_with_hosted_ci_off_opens_security_in_stage_and_router(self):
+        import review_route
+
+        self.repo.land(self.repo.unit(2, {"code.py": "unit\n"}))
+        release = self.repo.release([])
+        code, approved = self.repo.approved_checks()
+        script = Path(__file__).resolve().parents[1] / "skills/verify/scripts/checks.py"
+        spec = importlib.util.spec_from_file_location("version_fixture_checks", script)
+        checks = importlib.util.module_from_spec(spec)
+        with patch.object(sys, "path", sys.path[:]):
+            spec.loader.exec_module(checks)
+        with (patch.object(checks, "repository", return_value=(self.repo.root, code)),
+              patch.object(checks, "run_one", return_value=0) as run):
+            self.assertEqual(checks.run(False, None, report=[]), 0)
+        self.assertEqual([call.args[:2] for call in run.call_args_list], [(name, argv) for name, argv in approved])
+        self.assert_stage("version-security")
+        context = mc.release_context(self.repo.slug)
+        self.assertEqual(review_route.version_route(mc, self.repo.slug, context, release, {"security"}), (None, []))
