@@ -37,11 +37,14 @@ BUILTINS = set("""
 UNWRITABLE = {errno.EACCES, errno.EPERM, errno.EROFS, errno.ENOSPC, errno.EDQUOT}
 WINDOW = 5
 # The cutter cannot see the exit code, and a checker that fails may print only places (`src/a.py:3:1: F401 unused`) or
-# its own words for a finding. So the output of a command that names a checker stays whole, and so does one with a place.
+# its own words for a finding. A comparison says with its exit code alone that two files differ. So the output of a
+# command that names a checker, compares files or is asked for such an exit code stays whole, and so does one with a place.
 CHECKER = re.compile(
     r"(?:^|[ /:_-])(?:\w*lint(?:er|s|-?ci)?|\w*check|\w*check-?style|ruff|flake8|bandit|semgrep|mypy|pyright|pytype|tsc|"
     r"biome|prettier|black|isort|clippy|vet|rubocop|sorbet|phpstan|psalm|detekt|typos|codespell|audit|fmt|format|verify|"
-    r"validate)(?=$|[ :_=-])", re.I)
+    r"validate)(?=$|[ :_=-])|^(?:\S*/)?(?:\w*diff[34]?|cmp|comm)(?=$| )|^(?:kubectl|helm) (?:\S+ )*?diff(?=$| )|"
+    r" --?(?:(?:detailed-)?exit-?(?:code|status)|no-index|quiet|brief|strict|fail\S*|error-on\S*|max-warnings)(?=$|[ =])",
+    re.I)
 # A name needs a suffix, a folder, the form `Makefile` or a second colon, so a time or `localhost:3000` is no place.
 PLACE = re.compile(
     r"^\s*(?:-->\s*)?(?:(?:[^\s:]*(?:\.[A-Za-z][^\s:/]*|/[^\s:/]+)|[A-Z][a-z]+file):[0-9]+(?::|\s|$)|"

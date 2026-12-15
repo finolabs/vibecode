@@ -65,11 +65,19 @@ FAILURE_WORDS = (
     r"(?:http(?:/[0-9.]+)?|status(?: code)?)[ :=]+[45][0-9]{2}",
 )
 # A class name ends in the word (`KeyError`, `java.lang.IllegalStateException`), so these two need no start. A shell
-# names itself and the line (`zsh: line 3: `, `(eval):1: `).
+# names itself and the line (`zsh: line 3: `, `(eval):1: `), and a command line tool its name, some with a number
+# (`curl: (52) Empty reply from server`, `make: *** [all] Stop`).
+DIAGNOSTIC = (
+    r"(?:ba|z|da|k|fi)?sh|awk|cat|chmod|chown|cp|curl|cut|date|dd|df|diff|docker|du|find|g?awk|gh|git|grep|head|jq|kill|"
+    r"kubectl|ld|ln|ls|lsof|make|mkdir|mktemp|mv|node|npm|open|perl|pip3?|pnpm|ps|psql|python3?|readlink|realpath|rg|rm|"
+    r"rmdir|rsync|ruby|scp|sed|sftp|sort|ssh|stat|sudo|tail|tar|tee|terraform|touch|tr|ugrep|uniq|unzip|uv|wc|wget|"
+    r"xargs|xcrun|yarn|zip"
+)
 FAILURE = re.compile(
     r"(?:(?<![a-z0-9])(?:" + "|".join(FAILURE_WORDS) + r")|error|exception)(?![a-z0-9])|unhandled|vulnerabilit|"
     r"[1-9][0-9]* problems?(?![a-z0-9])|[\u2716\u2717\u2718\u274c\u2a2f]|^\s*(?:\u00d7|usage:|received:)|"
-    r"^(?:\(eval\)|[\w./+-]+): ?(?:line )?[0-9]+: ", re.I)
+    r"^(?:\(eval\)|[\w./+-]+): ?(?:line )?[0-9]+: |^[\w.+-]+: (?:\([0-9]+\)|\*\*\*) |"
+    r"^(?:\S*/)?(?:" + DIAGNOSTIC + r")(?:\[[0-9]+\])?: \S", re.I)
 TEST_COMMAND = re.compile(
     r"(?:^|[ /\n])(?:pytest|unittest|jest|vitest|mocha|ctest|(?:go|cargo|uv) test|"
     r"(?:npm|pnpm|yarn) (?:run )?test)(?:[ \n]|$)")

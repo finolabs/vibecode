@@ -119,7 +119,9 @@ class CodexOutputTest(unittest.TestCase):
             updated = self.rewrite(command)
             self.assertEqual(re.findall(r"--cut ([a-z-]+) synthetic-session", updated), [kind])
         for checker in ("npx eslint src", "npm run lint", "ruff check .", "shellcheck a.sh", "go vet ./...",
-                        "pnpm run typecheck", "cargo fmt --check", "make verify"):
+                        "pnpm run typecheck", "cargo fmt --check", "make verify", "diff -u left.txt right.txt",
+                        "cmp a b", "git diff --exit-code", "git diff --no-index a b", "kubectl diff -f a.yaml",
+                        "terraform plan -detailed-exitcode"):
             with self.subTest(checker=checker):
                 self.assertEqual(self.invoke(self.event(checker)), "")
         self.assertTrue(self.invoke(self.event("cat alias.txt")))

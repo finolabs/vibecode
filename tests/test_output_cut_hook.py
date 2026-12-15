@@ -235,7 +235,9 @@ class OutputCutTest(unittest.TestCase):
                        "Your branch and 'origin/main' have diverged", "The job was canceled", "CrashLoopBackOff",
                        "OOMKilled"),
         "network": ("HTTP 401 Unauthorized", "HTTP/1.1 503 Service Unavailable", "status code: 404",
-                    "curl: (7) Failed to connect", "Connection reset by peer", "Address already in use",
+                    "curl: (7) Failed to connect",
+                    "curl: (52) Empty reply from server", "curl: (56) Recv problem", "make: *** [all] Halt",
+                    "rsync: link_stat a gone", "ssh: Could not resolve hostname a", "wget: server returned nothing", "Connection reset by peer", "Address already in use",
                     "ssh: connect to host a port 22: Operation timed out", "Network is unreachable"),
         "checkers and logs": ("CRITICAL: no database", "3:1  warning  Unexpected console statement",
                               "SC2086 (info): Double quote to prevent globbing", "WARN deprecated config",
@@ -248,7 +250,7 @@ class OutputCutTest(unittest.TestCase):
             for line in lines:
                 with self.subTest(family=family, line=line):
                     self.assertTrue(self.hook.FAILURE.search(line))
-        for line in ("Process exited with code 0", "12 files changed", "mirrors: 3", "exit 0", "status code: 200",
+        for line in ("Process exited with code 0", "name: web", "12 files changed", "mirrors: 3", "exit 0", "status code: 200",
                      "4 \u00d7 3 = 12", "terrorist cell count: 3"):
             with self.subTest(line=line):
                 self.assertIsNone(self.hook.FAILURE.search(line))
