@@ -62,6 +62,14 @@ class BriefTest(unittest.TestCase):
             code = rb.main(["7", "--repo", "acme/demo", "--kind", kinds, "--head", head])
         return code, out.getvalue()
 
+    def test_brief_tells_the_reviewer_to_read_whole_rules(self):
+        code, text = self.run_brief([CODE_FILE], "code")
+        self.assertEqual(code, 0)
+        self.assertIn(
+            "Read skills, references, briefs, handovers and host or scoped instructions to the last line "
+            "with the file-read tool in line ranges, never through a shell command or search excerpt.", text
+        )
+
     def test_kind_not_required(self):
         code, text = self.run_brief([CODE_FILE], "ui")
         self.assertIn("- ui: not needed: not in the required set", text)

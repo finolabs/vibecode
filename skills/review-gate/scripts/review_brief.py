@@ -340,6 +340,8 @@ def brief(pr, kinds, entries, files, commits, can_write, text):
             "- Write and post the comments before any optional checking."]
 
     out += ["", "## Fixed rules",
+            "- Read skills, references, briefs, handovers and host or scoped instructions to the last line "
+            "with the file-read tool in line ranges, never through a shell command or search excerpt.",
             "- Read only; never print the environment or any credential; no CI logs."]
     for kind in kinds:
         out.append(f"- {kind}: first line `<!-- fnl-review kind={kind} head={head} verdict=APPROVE|REWORK -->` "

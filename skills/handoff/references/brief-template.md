@@ -2,6 +2,8 @@
 
 Use every heading that applies and write "none" where one is empty. Use `## Dispositions` for rework briefs and `## Proportion` and `## Out of scope` for review and rework briefs. Put `review` or `rework` in the file name or in a title above `## Task`. Drafting and checking the contents are advisory (agent judgment). Brief lint: `brief_check.py`.
 
+For other subagents, copy the whole-file read rule into the prompt.
+
 ```
 ## Task
 [Imperative description. Task IDs if the project tracks them. When the result is prose, its language and tone.]
@@ -51,6 +53,7 @@ Last step, once, after your final commit: `python3 -I <verify skill folder>/scri
 [Review and rework only. Name the production hardening and deferred items outside this run.]
 
 ## Constraints
+Read skills, references, briefs, handovers and host or scoped instructions to the last line with the file-read tool in line ranges, never through a shell command or search excerpt.
 - [Project rules that bind this task, quoted or pointed at by path]
 - [Files the agent must leave alone, e.g. the coordinator's task list or plan]
 - The smallest change that meets the acceptance criteria: no extra abstraction, options, tests or scale work, and tests run only as the Tests to run says, at checkpoints (`coding-router` "Proportion").
