@@ -1542,7 +1542,7 @@ class CheckupTest(unittest.TestCase):
         [row] = self.instruction_rows("I8", "missing-claude-companion")
         self.assertEqual((row["file"], row["status"]), ("CLAUDE.md", "warn"))
         self.assertIn("/setup instructions", row["reason"])
-        target = self.write(self.repo / "CLAUDE.md", "```markdown\n@AGENTS.md\n```\n")
+        target = self.write(self.repo / "CLAUDE.md", "```markdown\n" "@AGENTS.md\n```\n")
         [row] = self.instruction_rows("I8", "missing-claude-import")
         self.assertIn("@AGENTS.md", row["reason"])
         target.write_text("@AGENTS.md\n")

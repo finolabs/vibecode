@@ -18,6 +18,7 @@ from tests.data_root_fixture import account
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts/instructions_write.py"
 COPY = ROOT / "skills/setup/scripts/instructions_write.py"
+AGENTS_IMPORT = "@AGENTS.md\n"
 spec = importlib.util.spec_from_file_location("instructions_write", SCRIPT)
 iw = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(iw)
@@ -107,13 +108,13 @@ class InstructionsWriteTest(unittest.TestCase):
         draft = self.content.with_name("companion.md")
         draft.write_text("")
         digest, out = self.preview(target, draft)
-        self.assertIn("+@AGENTS.md\n", out)
+        self.assertIn("+" + AGENTS_IMPORT, out)
         self.assertFalse(target.exists())
         self.assertEqual(self.apply(source_digest, "--yes")[0], 0)
         self.assertFalse(target.exists())
         self.assertNotEqual(self.apply(digest)[0], 0)
         self.assertEqual(self.apply(digest, "--yes")[0], 0)
-        self.assertEqual(target.read_text(), "@AGENTS.md\n")
+        self.assertEqual(target.read_text(), AGENTS_IMPORT)
         self.assertFalse((self.repo / "GEMINI.md").exists())
 
     def test_project_companion_offers_import_in_existing_file(self):
@@ -123,10 +124,10 @@ class InstructionsWriteTest(unittest.TestCase):
         target.write_text(existing)
         self.content.write_text(existing)
         digest, out = self.preview(target)
-        self.assertIn("+@AGENTS.md\n", out)
+        self.assertIn("+" + AGENTS_IMPORT, out)
         self.assertEqual(target.read_text(), existing)
         self.assertEqual(self.apply(digest, "--yes")[0], 0)
-        self.assertEqual(target.read_text(), "@AGENTS.md\n\n" + existing)
+        self.assertEqual(target.read_text(), AGENTS_IMPORT + "\n" + existing)
         self.content.write_text(target.read_text())
         code, out, err = self.run_cli("preview", "--target", str(target), "--content-file", str(self.content))
         self.assertEqual((code, out, err), (0, "No difference.\n", ""))
@@ -134,8 +135,8 @@ class InstructionsWriteTest(unittest.TestCase):
     def test_project_companion_refuses_import_inside_code_or_comment(self):
         (self.repo / "AGENTS.md").write_text("Run tests.\n")
         target = self.repo / "CLAUDE.md"
-        for draft in ("```markdown\n@AGENTS.md\n```\n", "~~~~markdown\n~~~\n@AGENTS.md\n~~~~\n",
-                      "    @AGENTS.md\n", "\t@AGENTS.md\n", "<!--\n@AGENTS.md\n-->\n"):
+        for draft in (f"```markdown\n{AGENTS_IMPORT}```\n", f"~~~~markdown\n~~~\n{AGENTS_IMPORT}~~~~\n",
+                      f"    {AGENTS_IMPORT}", f"\t{AGENTS_IMPORT}", f"<!--\n{AGENTS_IMPORT}-->\n"):
             with self.subTest(draft=draft):
                 self.content.write_text(draft)
                 err = self.refused("preview", "--target", str(target), "--content-file", str(self.content))
@@ -146,7 +147,7 @@ class InstructionsWriteTest(unittest.TestCase):
         source = self.repo / "AGENTS.md"
         first_copied = "Run the targeted tests before updating the review notes and recording the result."
         source.write_text(f"# Project\n\n- Keep review notes.\n- {first_copied}\n")
-        self.content.write_text(f"@AGENTS.md\n\n{first_copied}\nKeep review notes.\n")
+        self.content.write_text(f"{AGENTS_IMPORT}\n{first_copied}\nKeep review notes.\n")
         target = self.repo / "CLAUDE.md"
         err = self.refused("preview", "--target", str(target), "--content-file", str(self.content))
         self.assertEqual(err, "Instructions write refused: the CLAUDE.md companion copies a rule from "
@@ -170,7 +171,7 @@ class InstructionsWriteTest(unittest.TestCase):
         source = self.repo / "AGENTS.md"
         source.write_text("Run tests.\n")
         target = self.repo / "CLAUDE.md"
-        self.content.write_text("@AGENTS.md\n\nClaude Code: enable the configured hooks.\n")
+        self.content.write_text(AGENTS_IMPORT + "\nClaude Code: enable the configured hooks.\n")
         digest, _ = self.preview(target)
         source.write_text(source.read_text() + "Claude Code: enable the configured hooks.\n")
         err = self.refused("apply", "--digest", digest, "--yes")
@@ -179,7 +180,7 @@ class InstructionsWriteTest(unittest.TestCase):
 
     def test_user_claude_preview_keeps_existing_behavior(self):
         (self.repo / "AGENTS.md").write_text(self.content.read_text())
-        self.content.write_text("```markdown\n@AGENTS.md\n```\n" + self.content.read_text())
+        self.content.write_text(f"```markdown\n{AGENTS_IMPORT}```\n" + self.content.read_text())
         target = self.home / ".claude/CLAUDE.md"
         digest, _ = self.preview(target)
         self.assertEqual(self.apply(digest, "--yes")[0], 0)
@@ -264,7 +265,7 @@ class InstructionsWriteTest(unittest.TestCase):
         self.assertFalse(self.plans.exists())
 
     def test_relative_project_targets_still_work(self):
-        for target, draft in (("AGENTS.md", "Run tests.\n"), ("./CLAUDE.md", "@AGENTS.md\n"),
+        for target, draft in (("AGENTS.md", "Run tests.\n"), ("./CLAUDE.md", AGENTS_IMPORT),
                               ("CLAUDE.local.md", "Use local hooks.\n")):
             self.content.write_text(draft)
             digest, _ = self.preview(target)
