@@ -80,6 +80,7 @@ One plugin with a skill set that gives AI coding agents a single engineering pra
   - **Coverage.** It does not cover Codex or Antigravity coordinators.
   - **Privacy.** `PRIVACY.md` (section "Run-name gate") carries this text.
   - No code for it lands before this rule is merged.
+- Sixteenth scoped exception (owner decision, pending; design in `docs/specs/output-cut.md`): the output hook.
 
 ## Reviews
 
