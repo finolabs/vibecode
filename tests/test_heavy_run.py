@@ -251,11 +251,20 @@ class HeavyRunTest(HeavyRunBase):
         # Plain unit tests the heavy list does not name are light (669ab335): their limit is the light load.
         self.classify = lambda argv: False
         self.load, self.free, self.pressure = heavy.DEFAULTS['light_load'], 2.0, None
-        with mock.patch.object(heavy.subprocess, 'Popen', side_effect=OSError) as start:
-            code, _, _ = self.run_cli('run', '--wait-seconds', '0.1', '--',
-                                      'python3', '-m', 'unittest', 'tests.test_one', 'tests.test_two')
+        clock = [0]
+
+        def sleep(seconds):
+            clock[0] += seconds
+
+        with mock.patch.object(heavy, 'read_load', lambda: self.load + (clock[0] < 3)), \
+                mock.patch.object(heavy.time, 'monotonic', lambda: clock[0]), \
+                mock.patch.object(heavy.time, 'sleep', sleep), \
+                mock.patch.object(heavy.subprocess, 'Popen', side_effect=OSError) as start:
+            code, _, _ = self.run_cli('run', '--wait-seconds', '10', '--',
+                                      'python3', '-m', 'unittest', 'tests.test_one', 'tests.test_two', poll='1')
         self.assertEqual(code, 127)  # admission reached the deliberately failing launch
         self.assertEqual(start.call_count, 1)
+        self.assertEqual(clock[0], 3)
 
     def test_unit_test_fallback_requires_free_memory_and_swapouts_and_respects_critical_pressure(self):
         self.classify = lambda argv: False  # the unit test tier applies only to light plain unit tests (669ab335)
@@ -340,11 +349,11 @@ class HeavyRunTest(HeavyRunBase):
                         ('python3', '-m', 'unittest', 'tests.a', 'tests.b', 'tests.c')):
             with self.subTest(command=command):
                 self.free = 1.0
-                code, _, err = self.run_cli('run', '--wait-seconds', '0.06', '--', *command)
+                code, _, err = self.run_cli('run', '--wait-seconds', '0.06', '--', *command, poll='0.06')
                 self.assertEqual(code, 75)
                 self.assertIn('memory minimum 4.0 GB', err)
                 self.free = 8.0
-                code, _, err = self.run_cli('run', '--wait-seconds', '0.06', '--', *command)
+                code, _, err = self.run_cli('run', '--wait-seconds', '0.06', '--', *command, poll='0.06')
                 self.assertEqual(code, 75)
                 self.assertIn('memory pressure is unreadable', err)
 
@@ -354,7 +363,8 @@ class HeavyRunTest(HeavyRunBase):
         config.chmod(0o600)
         self.pressure = None
         self.free = 1.0
-        code, _, err = self.run_cli('run', '--wait-seconds', '0.06', '--', 'python3', '-m', 'unittest', 'tests.heavy_module')
+        code, _, err = self.run_cli('run', '--wait-seconds', '0.06', '--',
+                                    'python3', '-m', 'unittest', 'tests.heavy_module', poll='0.06')
         self.assertEqual(code, 75)
         self.assertIn('memory minimum 4.0 GB', err)
 
@@ -363,13 +373,50 @@ class HeavyRunTest(HeavyRunBase):
                 ('warning', 3.9, 75, 'memory pressure is warning'),
                 ('warning', 4.0, 0, ''),
                 ('warning', 7.2, 0, ''),
-                ('critical', 7.2, 75, 'memory pressure is critical'),
-                (None, 7.2, 75, 'memory pressure is unreadable')):
+                ('critical', 7.2, 75, 'memory pressure is critical')):
             with self.subTest(level=level, free=free):
                 self.pressure, self.free = level, free
                 code, _, err = self.run_cli('run', '--wait-seconds', '0.1', '--', sys.executable, '-c', 'pass')
                 self.assertEqual(code, status)
                 self.assertTrue(('no test ran: ' + reason) in err if reason else quiet(err) == '', err)
+
+    def test_pressure_read_failures_stop_admission_and_release_the_heavy_wait(self):
+        heavy.metrics_module().write_consent(90)
+        for load, readings, polls, wait_kind in (
+                (1.0, [None], 3, 'memory'),
+                (31.0, [None], 3, 'load'),
+                (31.0, [None, None, 'normal'], 6, 'load')):
+            with self.subTest(load=load, readings=readings):
+                self.classify = lambda argv: True
+                self.load = load
+                clock = [0]
+
+                def sleep(seconds):
+                    clock[0] += seconds
+
+                with mock.patch.object(heavy, 'read_pressure', side_effect=readings + [None] * 10) as pressure, \
+                        mock.patch.object(heavy.time, 'monotonic', lambda: clock[0]), \
+                        mock.patch.object(heavy.time, 'sleep', sleep), \
+                        mock.patch.object(heavy, 'record_job') as record, \
+                        mock.patch.object(heavy.subprocess, 'Popen', side_effect=OSError) as launch:
+                    code, _, err = self.run_cli('run', '--wait-seconds', '10', '--', 'build', poll='1')
+                self.assertEqual(code, 75)
+                launch.assert_not_called()
+                self.assertEqual(pressure.call_count, polls)
+                self.assertEqual(clock[0], polls - 1)
+                self.assertTrue(err.startswith('heavy_run: waiting on %s;' % wait_kind), err)
+                self.assertEqual(quiet(err), 'no test ran: memory pressure cannot be read here. '
+                                 'Run the command outside the sandbox.\n')
+                outcome = 'gave-up-memory' if wait_kind == 'memory' else 'gave-up-timeout'
+                record.assert_called_once_with(outcome, 'none', wait_kind, polls - 1, None, 0)
+                self.assertEqual(list((self.root / heavy.TICKETS).iterdir()), [])
+                self.classify = lambda argv: False
+                self.load = 1.0
+                with mock.patch.object(heavy.subprocess, 'Popen', side_effect=OSError) as launch:
+                    code, _, _ = self.run_cli('run', '--wait-seconds', '0.1', '--',
+                                              'python3', '-m', 'unittest', 'tests.test_one')
+                self.assertEqual(code, 127)
+                launch.assert_called_once()
 
     def test_an_unreadable_swap_out_count_never_passes(self):
         self.swapped = None

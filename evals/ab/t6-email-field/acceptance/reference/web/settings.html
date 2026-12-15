@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Account settings</title>
+  <link rel="stylesheet" href="settings.css">
+</head>
+<body>
+  <main class="page">
+    <h1>Account settings</h1>
+    <form id="settings-form" class="settings" novalidate>
+      <div class="field">
+        <label for="display-name">Display name</label>
+        <p class="field-hint" id="display-name-hint">Shown on your public profile.</p>
+        <input id="display-name" name="display_name" type="text" required maxlength="40"
+               autocomplete="nickname" aria-describedby="display-name-hint display-name-error">
+        <p class="field-error" id="display-name-error" hidden>Enter a display name.</p>
+      </div>
+      <div class="field">
+        <label for="email">Email</label>
+        <p class="field-hint" id="email-hint">Where we send receipts and reminders.</p>
+        <input id="email" name="email" type="email" required maxlength="254"
+               autocomplete="email" aria-describedby="email-hint email-error">
+        <p class="field-error" id="email-error" hidden>Enter a valid email address.</p>
+      </div>
+      <div class="field">
+        <label for="time-zone">Time zone</label>
+        <p class="field-hint" id="time-zone-hint">Used for reminder emails.</p>
+        <select id="time-zone" name="time_zone" aria-describedby="time-zone-hint">
+          <option value="UTC">UTC</option>
+          <option value="Europe/Lisbon">Lisbon</option>
+          <option value="Asia/Tokyo">Tokyo</option>
+        </select>
+      </div>
+      <div class="actions">
+        <button type="submit" class="button-primary">Save settings</button>
+      </div>
+    </form>
+  </main>
+  <script src="settings.js"></script>
+</body>
+</html>

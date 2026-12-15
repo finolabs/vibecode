@@ -48,6 +48,8 @@ MECHANICAL = {
     ('checks_list.py', 'git_query'): ("['git', '-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=" + '/' + "dev/null', '-C', str(root), *args]", 'env'),
     # The up-to-date doctor's read-only `gh api` GET (b78dcea7).
     ('uptodate_doctor.py', 'run_gh'): ('["gh", "api", *args]', None),
+    # The A/B helper: Git on the owner's checkout for its export (docs/specs/ab-eval.md).
+    ('ab_eval.py', 'git'): ("['git', '-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=" + '/' + "dev/null', '-C', str(folder), *args]", 'env'),
 }
 OWN_ENV = {'quota_probe.py', 'agent_processes.py'}
 
@@ -207,10 +209,10 @@ class RunHygieneTest(unittest.TestCase):
 
     def test_setup_individual_neutral_consent_names_only(self):
         text = (ROOT / 'skills/setup/references/features/delegation.md').read_text()
-        for expected in ('For each present agent family', 'Default none', 'names only, never values',
+        for expected in ('it saves nothing under the one approval', 'names only, never values',
                          'KEY, TOKEN, SECRET, PASSWORD, CREDENTIAL, SESSIONID or SESSID anywhere',
                          'PASS, PASSWD, PASSPHRASE, AUTH, COOKIE, COOKIES, SESSION or PRIVATE as a complete',
-                         'underscore-delimited part', 'ask separately',
+                         'underscore-delimited part', 'ask G4 separately',
                          'Let <agent family> receive the value of <VARIABLE_NAME> when it starts?', 'neutral Yes and No with none preselected',
                          'only an explicit Yes', '; approved: yes'):
             self.assertIn(expected, text)

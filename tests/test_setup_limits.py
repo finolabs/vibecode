@@ -1,10 +1,18 @@
 """Setup restructure oracle: size limits, the consent inventory, prerequisites and entry forms."""
+import contextlib
+import importlib.util
+import io
+import json
+import os
 import re
 import shutil
 import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
+
+from tests.data_root_fixture import account
 
 # select-tests: reads skills/setup/
 
@@ -15,63 +23,59 @@ FEATURES = sorted((REFS / "features").glob("*.md"))
 MARKDOWN = [SKILL / "SKILL.md", *sorted(REFS.rglob("*.md"))]
 
 # (inventory row, consent sentence, home file under references/ or SKILL.md). Each sentence appears exactly once
-# in the whole skill, in its home. Core step 4 (knowledge-base write-back) has no row: it asks nothing new.
+# in the whole skill, in its home. Settings that grant nothing are rows under the one approval (docs/specs/setup-simple.md).
 INVENTORY = [
     (1, "Move this plugin’s saved settings and records to another folder?", "core.md"),
     (1, "Copy the saved settings and records to the folder shown?", "core.md"),
-    (2, "When should other AI helpers join, and should the coding guide start with each session?", "mode.md"),
     (3, "Let the lead AI keep or hand off each task to other AI helpers without asking each time?", "mode.md"),
     (3, "Require a handoff decision before the first file edit or Bash branch/worktree start on each branch?", "mode.md"),
-    (4, "Save this list of AI helpers and models for future tasks?", "scan.md"),
-    (5, "Save how this computer starts and shares work with other AI helpers?", "features/delegation.md"),
     (5, "Let Antigravity run this exact test command again in this repository without asking?", "features/delegation.md"),
     (6, "Let this plugin check your AI usage limits before sharing work with helpers?", "features/quota.md"),
     (6, "Use the programs at the locations shown to check your AI usage limits?", "features/quota.md"),
     (8, "Let your AI provider review your saved instructions during setup checks?", "features/roles.md"),
-    (9, "Save which AI helpers review changes, give advice and plan work?", "features/roles.md"),
     (9, "Set up this AI helper to post its own review comments on this repository’s pull requests?", "features/roles.md"),
     (10, "Let this plugin keep a private record of how its skills and helpers are used on this computer?", "features/metrics.md"),
-    (14, "Choose when Claude Code or Codex shortens a long conversation to make room?", "features/compaction.md"),
-    (14, "Where should this limit apply?", "features/compaction.md"),
-    (14, "How many tokens should the conversation reach before it is shortened?", "features/compaction.md"),
-    (14, "At what two percentages should the reminder to save your work appear?", "features/compaction.md"),
-    (14, "Save the shown limit and both reminder percentages?", "features/compaction.md"),
     (15, "Set up Antigravity to ask for a fresh session when a saved conversation grows too large?", "features/compaction.md"),
     (15, "Save the shown Antigravity session stop and its size limit?", "features/compaction.md"),
-    (16, "Hide this plugin’s local working files from Git’s untracked-file list?", "core.md"),
-    (17, "Save these plugin rules for AI sessions in this repository?", "core.md"),
     (18, "How does this repository keep its building plan and task progress?", "core.md"),
     (21, "Save these instructions for future AI sessions in the scope shown?", "instructions/procedure.md"),
-    (22, "Which kinds of work would you like optional helpers for?", "features/companions.md"),
-    (23, "Show how you can install this optional helper yourself?", "features/companions.md"),
-    (24, "Show how you can install or update this optional review helper yourself?", "features/companions.md"),
 ]
 # Approvals found outside the numbered design inventory. Same home/shape contract.
 EXTRA_APPROVALS = [
+    ("Save the settings shown?", REFS / "core.md"),
     ('Save the shown away-session settings?', REFS / "features" / "afk.md"),
     ('Save these away settings for this repository?', REFS / "afk-project.md"),
     ('Let these afk overlay entries replace the named rules while an away lease covers this repository?', REFS / "afk-project.md"),
-    ('Save this change to the away repository list?', REFS / "features" / "afk.md"),
     ('Let excerpts of your past decisions go to the judge or another AI provider when agents decide for you?',
      REFS / "afk-decisions.md"),
-    ("Start with only the essential setup questions?", SKILL / "SKILL.md"),
-    ("Save only the notes shown about this setup?", REFS / "core.md"),
-    ("Save the shown helper preferences and coding-guide setting?", REFS / "mode.md"),
     ("Show how the plugin would plan a one-line documentation correction?", REFS / "check.md"),
-    ("Explore <the plain-language goal of this feature>?", REFS / "menu.md"),
-    ("Draft instructions for how AI helpers should work with you?", REFS / "menu.md"),
     ("Show how much conversation space Claude Code or Antigravity is using?", REFS / "features" / "compaction.md"),
     ("Save the shown command to display and record conversation-space usage?", REFS / "context-reading.md"),
-    ("Let <agent family> receive any named runtime settings when it starts?", REFS / "features" / "delegation.md"),
     ("Let <agent family> receive the value of <VARIABLE_NAME> when it starts?", REFS / "features" / "delegation.md"),
-    ("Save this list of checks for this repository?", REFS / "features" / "verify.md"),
-    ("Run each task's own tests in this repository instead of deferring them to the test points?",
-     REFS / "features" / "release.md"),
     ("Use this repository's hosted CI as a runner at its test points?", REFS / "features" / "release.md"),
     ("Stop using this repository's hosted CI as a runner at its test points?", REFS / "features" / "release.md"),
     ("Turn on the heavy-job gate, which stops a heavy command in Claude Code unless it runs through heavy_run.py?",
      REFS / "heavy-gate.md"),
 ]
+# Questions the one approval replaced (docs/specs/setup-simple.md); none may come back as its own question.
+RETIRED = [
+    "Start with only the essential setup questions?", "Save only the notes shown about this setup?",
+    "When should other AI helpers join, and should the coding guide start with each session?",
+    "Save the shown helper preferences and coding-guide setting?", "Save this list of AI helpers and models for future tasks?",
+    "Save how this computer starts and shares work with other AI helpers?", "Save which AI helpers review changes, give advice and plan work?",
+    "Let <agent family> receive any named runtime settings when it starts?", "How many agent runs may work at the same time in this repository?",
+    "Choose when Claude Code or Codex shortens a long conversation to make room?", "Save the shown limit and both reminder percentages?",
+    "At what two percentages should the reminder to save your work appear?", "Hide this plugin’s local working files from Git’s untracked-file list?",
+    "Save these plugin rules for AI sessions in this repository?", "Which kinds of work would you like optional helpers for?",
+    "Show how you can install this optional helper yourself?", "Explore <the plain-language goal of this feature>?",
+    "Draft instructions for how AI helpers should work with you?", "Save this change to the away repository list?",
+    "Link this repository’s report to the work-run records named here?", "Use this checkbox file to count this repository’s tasks in the status report?",
+    "Save this list of checks for this repository?", "Turn on the local receipt for this repository?",
+    "Run each task's own tests in this repository instead of deferring them to the test points?",
+    "Gather a version's pull requests on one release branch?", "Save this assignment matrix", "Save this decision matrix?",
+]
+OLD_WORDS = ["afk", "auto-merge", "companions", "compaction", "delegation", "metrics", "project", "quota", "release", "roles",
+             "verify", "instructions", "convert", "rollback", "doctor", "scan", "mode [args]"]
 PREREQUISITES = {
     "delegation": "the agent scan", "quota": "the agent scan", "roles": "the agent scan",
     "metrics": "the plugin's hooks installed", "project": "metrics consent",
@@ -105,58 +109,33 @@ class SizeLimitTests(unittest.TestCase):
 
     def test_delegation_asks_project_limit_and_optional_family_caps_with_validator(self):
         text = (REFS / 'features/delegation.md').read_text()
-        for sentence in ('How many agent runs may work at the same time in this repository?',
-                         'Any per-family caps for claude, codex or antigravity in this repository?',
-                         'free text', 'such as 3', '1 to 32', 'share quota pools', 'default of 3',
-                         'settings --set parallel=<n>', '--set parallel-caps=<list>',
+        for sentence in ('parallel runs row recommends 3', '1 to 32', 'share quota pools', 'default of 3',
+                         'settings --set parallel=<n>', '--set parallel-caps=<list>', 'under the one approval',
                          'parallel_slots.py check-config', 'advisory (agent judgment)'):
             self.assertIn(sentence, text)
         self.assertNotIn('5 or fewer', text)
         self.assertNotIn('on this computer?', text)
 
     def test_bare_run_static_budget(self):
-        # Follow the literal references from the bare entry, including conditional beginner
-        # and closing material. Companion tables load only in the post-core feature,
-        # along with the other command/feature dispatch targets; they are not core loads.
+        # A bare run reads the entry, the flow, the scan and mode readers and the question contract. Writers and
+        # grant homes are named in tables (or the project grant line) and load only when a row changes or a grant is asked.
         skill = (SKILL / "SKILL.md").read_text()
-        # Before Menu, table rows dispatch explicit commands; prose runs for bare setup.
-        entry = "\n".join(line for line in skill.split("## Menu\n", 1)[0].splitlines()
-                          if not line.startswith("|"))
-        def references(text, base):
-            names = re.findall(r"references/[\w/.-]+\.md", text)
-            paths = [SKILL / name for name in names]
-            paths += [base / name for name in re.findall(r"\]\(([^)#]+\.md)(?:#[^)]*)?\)", text)]
-            # Relative code pointers (e.g. instructions/procedure.md) also load text.
-            paths += [base / name for name in re.findall(r"`((?:[\w.-]+/)+[\w.-]+\.md)`", text)
-                      if not name.startswith("references/")]
-            return paths
-
-        pending = references(entry, SKILL)
-        loaded = {SKILL / "SKILL.md"}
-        while pending:
-            path = pending.pop().resolve()
-            if path in loaded:
-                continue
-            self.assertTrue(path.is_relative_to(SKILL), str(path))
-            loaded.add(path)
-            text = path.read_text()
-            if path == REFS / "core.md":
-                # Count the offer. Only an accepted conversion, a settings write or rollback loads the procedure.
-                text = re.sub(r"^On acceptance, before preview or apply, read .*machine-settings\.md.*$",
-                              "", text, flags=re.MULTILINE)
-            pending += references(text, path.parent)
-        for name in ("core.md", "scan.md", "mode.md", "work-tracking.md", "interview.md", "plain-language.md"):
-            self.assertIn(REFS / name, loaded)
+        entry = "\n".join(line for line in skill.splitlines() if not line.startswith("|"))
+        named = {SKILL / name for name in re.findall(r"references/[\w/.-]+\.md", entry)}
+        loaded = {SKILL / "SKILL.md", REFS / "core.md", REFS / "scan.md", REFS / "mode.md", REFS / "interview.md"}
+        self.assertLessEqual(named, loaded)
+        core = (REFS / "core.md").read_text()
+        prose = [line for line in core.splitlines() if not line.startswith("|") and not line.startswith("`/setup project` asks")]
+        links = re.findall(r"\]\(([^)#]+\.md)(?:#[^)]*)?\)", "\n".join(prose))
+        self.assertEqual(links, ["machine-settings.md"])  # read only on an accepted conversion
         total = sum(len(p.read_bytes()) for p in loaded)
-        # 0.4.0: machine settings source check and conversion offer, measured 16172 bytes.
+        # 0.4.1: one flow; kept at the 0.4.0 limit (16172 bytes measured then, with the beginner path).
         self.assertLessEqual(total, 16200, {str(p.relative_to(SKILL)): p.stat().st_size for p in loaded})
 
-
-    def test_beginner_threshold_step_budget(self):
-        # Review of PR 339: the beginner and Quick threshold step loads the menu, the compaction feature and its
-        # details on top of the bare run; measure that step on its own so its growth stays visible.
-        step = ("references/menu.md", "references/features/compaction.md", "references/compaction-details.md")
-        self.assertIn("the menu's threshold", (SKILL / "SKILL.md").read_text())
+    def test_threshold_row_budget(self):
+        # The threshold and band rows load the compaction feature and its details on top of the bare run; this
+        # step once also loaded the menu, under the same limit.
+        step = ("references/features/compaction.md", "references/compaction-details.md")
         total = sum(len((SKILL / name).read_bytes()) for name in step)
         self.assertLessEqual(total, 16000, total)
 
@@ -195,10 +174,11 @@ class ConsentInventoryTests(unittest.TestCase):
                     self.assertNotIn(word, extra_choices)
 
     def test_setup_offers_afk_and_no_longer_add_autopilot(self):
-        for path in (SKILL / "SKILL.md", REFS / "menu.md", REFS / "features" / "afk.md"):
+        for path in (SKILL / "SKILL.md", REFS / "core.md", REFS / "features" / "afk.md"):
             text = path.read_text()
             self.assertNotIn("add autopilot", text, path.name)
             self.assertNotIn("autopilot_setup.py", text, path.name)
+        self.assertFalse((REFS / "menu.md").exists())
         feature = (REFS / "features" / "afk.md").read_text()
         self.assertIn("/setup afk", feature)
         # Since 579dd023 a converted install writes the `afk` area of machine settings; a legacy one the section only.
@@ -266,37 +246,61 @@ class ConsentInventoryTests(unittest.TestCase):
 
     def test_inventory_covers_every_row(self):
         # This inventory pins verbatim wording for the questions outside the status-report change.
-        self.assertEqual({row for row, _, _ in INVENTORY}, set(range(1, 25)) - {7, 11, 12, 13, 19, 20})
+        self.assertEqual({row for row, _, _ in INVENTORY}, {1, 3, 5, 6, 8, 9, 10, 15, 18, 21})
 
-    def test_core_read_back_holds_inert_facts_only(self):
+    def test_one_approval_holds_no_grant(self):
         core = (REFS / "core.md").read_text()
-        for part in re.findall(r"\*\*Read-back[^\n]*", core):
-            for row, sentence, _ in INVENTORY:
-                self.assertNotIn(sentence, part, "row %d is in a read-back" % row)
-        self.assertIn("Nothing that grants something is in it", core)
+        approval = core.split("## 3. One approval", 1)[1].split("## 4. Grants", 1)[0]
+        tables = core.split("## 2. Table", 1)[1].split("## 3. One approval", 1)[0]
+        for row, sentence, _ in INVENTORY:
+            self.assertNotIn(sentence, approval, "row %d is in the one approval" % row)
+            if row != 18:  # the workflow question is asked inside its row only when two workflows fit
+                self.assertNotIn(sentence, tables, "row %d is a table row" % row)
+        for sentence, _ in EXTRA_APPROVALS[1:]:
+            self.assertNotIn(sentence, approval)
+        self.assertNotRegex(tables, r"\| G\d")  # grants are never row choices
+        texts = [path.read_text() for path in MARKDOWN]
+        rule = "One yes covers only the exact values shown"
+        self.assertEqual(sum(text.count(rule) for text in texts), 1)
+        self.assertIn(rule, approval)
+        for words in ("own token or digest", "changes, expires or is refused needs a new yes"):
+            self.assertIn(words, approval)
         skill = (SKILL / "SKILL.md").read_text()
         for row, sentence, _ in INVENTORY:
             self.assertNotIn(sentence, skill)
-        self.assertIn("inert facts only", skill)
+        self.assertIn("grant nothing", skill)
 
-    def test_quick_and_beginner_still_ask_the_own_question_rows(self):
-        skill = (SKILL / "SKILL.md").read_text()
-        sentence = skill.split("In every mode these keep their own question:", 1)[1].split(". In Quick mode", 1)[0]
-        for words in ("moving the data root and its copy", "arming `auto` and the auto gate", "filling host config",
-                      "each Antigravity test-command grant", "roles and review posting",
-                      "the Antigravity hook write", "the compaction threshold", "each instruction-file write"):
-            self.assertIn(words, sentence)
-        self.assertIn("beginner and Quick included, with no default", skill)
+    def test_retired_questions_are_gone(self):
+        texts = {path: path.read_text() for path in MARKDOWN}
+        for sentence in RETIRED:
+            self.assertEqual([path.name for path, text in texts.items() if sentence in text], [], sentence)
+        for path, text in texts.items():
+            for word in ("**Quick**", "**Advanced**", "beginner path", "Quick mode", "Quick setup", "one scope question, user, project or both"):
+                self.assertNotIn(word, text, path.name)
 
-    def test_beginner_and_quick_offer_the_threshold_with_one_advisory_recommendation(self):
-        self.assertIn("project steps 3, 2 and the menu's threshold", (SKILL / "SKILL.md").read_text())
-        menu = (REFS / "menu.md").read_text()
-        self.assertIn("The beginner and Quick open the `## Native threshold` section of `compaction` directly", menu)
+    def test_every_grant_keeps_its_own_question(self):
+        core = (REFS / "core.md").read_text()
+        grants = core.split("## 4. Grants", 1)[1].split("## 5. Report", 1)[0]
+        numbers = set()
+        for first, last in re.findall(r"\bG(\d+)(?: to G(\d+))?", grants):
+            numbers.update(range(int(first), int(last or first) + 1))
+        self.assertEqual(numbers, set(range(1, 28)))
+        for home in set(re.findall(r"`((?:features/|instructions/)?[\w-]+\.md)`", grants)):
+            self.assertTrue((REFS / home).is_file(), home)
+        self.assertIn("only when it can work here and no answer is recorded", grants)
+        self.assertIn("a recorded decline counts", grants)
+        self.assertIn("request only; never offered", grants)
+        project = grants.split("`/setup project` asks:", 1)[1]
+        for number in ("G5", "G11"):
+            self.assertIn(number, project)
+        self.assertIn("| Auto-merge | read-only, shown only when on |", core)
+        self.assertIn("no default", (SKILL / "SKILL.md").read_text())
+
+    def test_threshold_row_keeps_one_advisory_recommendation(self):
         feature = (REFS / "features/compaction.md").read_text().split("## Native threshold", 1)[1].split("## Context", 1)[0]
-        self.assertIn("assumes 400K", feature.split('Ask: "Choose when', 1)[0])
-        self.assertIn("assumes 400,000 tokens", feature.split('No: ', 1)[1].split("\n", 1)[0])
-        self.assertLess(feature.index("Recommended threshold"),
-                        feature.index("How many tokens should the conversation reach before it is shortened?"))
+        self.assertIn("assumes 400K (400,000 tokens)", feature)
+        self.assertIn("under the one approval", feature)
+        self.assertLess(feature.index("assumes 400K"), feature.index("Recommended threshold"))
         self.assertIn("never preselected or prefilled", feature)
         # The suggested numbers live in one place, marked advisory.
         details = (REFS / "compaction-details.md").read_text()
@@ -304,12 +308,11 @@ class ConsentInventoryTests(unittest.TestCase):
         tree = [path for path in (ROOT / "skills").rglob("*.md") if "300000 to 500000" in path.read_text()]
         self.assertEqual(tree, [REFS / "compaction-details.md"])
 
-    def test_knowledge_base_step_follows_the_users_access_and_asks_nothing_new(self):
+    def test_knowledge_base_row_follows_the_users_access_and_asks_nothing_new(self):
         core = (REFS / "core.md").read_text()
-        step = core.split("4. **Knowledge base.**", 1)[1].split("5. **Read-back.**", 1)[0]
-        for words in ("through the access those instructions approve", "asks nothing new", "no consent row",
-                      "report any write that failed"):
-            self.assertIn(words, step)
+        row = next(line for line in core.splitlines() if line.startswith("| Setup notes |"))
+        for words in ("through the access the user's instructions approve", "report a failed write"):
+            self.assertIn(words, row)
 
 
 class PrerequisiteTests(unittest.TestCase):
@@ -322,16 +325,14 @@ class PrerequisiteTests(unittest.TestCase):
     def test_declining_a_prerequisite_ends_the_dependent_without_recording_consent(self):
         for name in ("delegation", "quota", "roles"):
             self.assertIn("declining it ends", (REFS / "features" / (name + ".md")).read_text())
-        self.assertIn("declining it ends the dependent feature and never records consent as given",
-                      (REFS / "menu.md").read_text())
         self.assertIn("declining it ends that step without recording any", (REFS / "features/metrics.md").read_text())
         self.assertIn("leaves this feature pending", (REFS / "features/project.md").read_text())
 
-    def test_declined_is_recorded_distinctly_and_add_asks_again(self):
-        skill = (REFS / "menu.md").read_text()
-        for words in ("setup_features.py decline <feature> --dry-run", "`--yes --token <full token>`", "a bare run does not offer it again",
-                      "that record is not a consent", "`/setup <feature>` always asks again"):
-            self.assertIn(words, skill)
+    def test_recorded_declines_count_and_a_named_grant_asks_again(self):
+        core = (REFS / "core.md").read_text()
+        for words in ("`setup_features.py show` (recorded answers and declines)", "a recorded decline counts",
+                      "An old word or a sentence that names a grant opens it even when answered"):
+            self.assertIn(words, core)
 
     def test_judge_defaults_to_host_when_roles_is_never_run(self):
         self.assertIn("If `roles` is never run the judge is `host`", (REFS / "features/roles.md").read_text())
@@ -344,31 +345,38 @@ class EntryAndVocabularyTests(unittest.TestCase):
         description = meta["description"].lower()
         for group in ("host configuration", "instruction files"):
             self.assertIn(group, description)
-        hint = meta["argument-hint"].strip('"')[1:-1]
-        words = [part.strip() for part in hint.split("|")]
-        self.assertEqual(words, ["afk", "auto-merge", "companions", "compaction", "delegation", "metrics",
-                                 "project", "quota", "release", "roles", "verify", "instructions", "convert", "rollback", "doctor",
-                                 "scan", "mode [args]"])
-        self.assertEqual(sorted(words[:11]), sorted(path.stem for path in FEATURES))
-        self.assertNotIn("add", hint.split())
+        self.assertEqual(meta["argument-hint"], '"[project | doctor | <what to change>]"')
         self.assertNotRegex(meta["description"], r"\badd\b|\bcheck\b")
         self.assertIn("doctor", meta["description"])
         policy = (SKILL / "agents/openai.yaml").read_text()
         self.assertEqual(policy, "policy:\n  allow_implicit_invocation: false\n")
 
+    def test_each_old_word_still_selects_its_procedure(self):
+        skill = (SKILL / "SKILL.md").read_text()
+        table = skill.split("## Old words", 1)[1]
+        rows = {}
+        for line in table.splitlines():
+            match = re.match(r"\| `([^`]+)` \| [^|]+ \| `([\w/.-]+\.md)` \|$", line)
+            if match:
+                rows[match.group(1)] = match.group(2)
+        self.assertEqual(sorted(rows), sorted(OLD_WORDS))
+        for word, procedure in rows.items():
+            self.assertTrue((REFS / procedure).is_file(), word)
+        for path in FEATURES:  # `project` is now its own command, the flow of core.md
+            self.assertEqual(rows[path.stem], "core.md" if path.stem == "project" else "features/" + path.name)
+        self.assertIn("with no notice", table)
+
     def test_three_entry_forms_and_sentence_rules(self):
         skill = (SKILL / "SKILL.md").read_text()
-        for words in ("Codex: `$setup <word>`", "| none |", "A plain sentence", "never answers a consent question",
-                      "one clarifying question", "never several features at once", "is unverified",
-                      "`<feature>`", "`instructions`", "`doctor`", "`scan` / `mode [args]`"):
+        for words in ("Codex: `$setup <word>`", "| none |", "| `project` |", "| `doctor` |", "| `<what to change>` |",
+                      "A plain sentence", "never answers a consent question", "one clarifying question",
+                      "never several features at once", "is unverified", "grants nothing"):
             self.assertIn(words, skill)
         for old in ("`add <feature>`", "| `check` |", "`/setup check`"):
             self.assertNotIn(old, skill)
 
     def test_stray_add_gets_one_line_and_stops(self):
         skill = (SKILL / "SKILL.md").read_text()
-        other = next(line for line in skill.splitlines() if line.startswith("| `<feature>`"))
-        self.assertIn("another word: list these words, stop", other)
         row = next(line for line in skill.splitlines() if line.startswith("| `add <x>`"))
         self.assertIn("say: \"The syntax is now `/setup <x>`.\"", row)
         self.assertIn("; stop", row)
@@ -455,6 +463,340 @@ class EntryAndVocabularyTests(unittest.TestCase):
             self.assertIn(word, check)
 
 
+# Each grant (docs/specs/setup-simple.md): its home and the start of its own question there.
+GRANTS = {
+    1: ("core.md", "Move this plugin’s saved settings and records to another folder?"),
+    2: ("mode.md", "Let the lead AI keep or hand off each task to other AI helpers without asking each time?"),
+    3: ("mode.md", "Require a handoff decision before the first file edit or Bash branch/worktree start"),
+    4: ("features/delegation.md", "Let <agent family> receive the value of <VARIABLE_NAME> when it starts?"),
+    5: ("features/delegation.md", "Let Antigravity run this exact test command again in this repository without asking?"),
+    6: ("load-guard.md", "Turn on the load guard for delegated runs?"),
+    7: ("heavy-gate.md", "Turn on the heavy-job gate, which stops a heavy command in Claude Code"),
+    8: ("sandbox.md", "Run every delegated agent inside one shared sandbox"),
+    9: ("sandbox.md", "Allow dispatches for <families> through the wrapper shown"),
+    10: ("features/roles.md", "Let your AI provider review your saved instructions during setup checks?"),
+    11: ("features/roles.md", "Set up this AI helper to post its own review comments"),
+    12: ("security-fallback.md", "When every other AI helper that could review is out of quota"),
+    13: ("features/quota.md", "Let this plugin check your AI usage limits before sharing work with helpers?"),
+    14: ("features/metrics.md", "Let this plugin keep a private record of how its skills and helpers are used"),
+    15: ("features/metrics.md", "Let Antigravity record plugin usage on this computer?"),
+    16: ("features/compaction.md", "Show how much conversation space Claude Code or Antigravity is using?"),
+    17: ("features/compaction.md", "Set up Antigravity to ask for a fresh session when a saved conversation grows too large?"),
+    18: ("features/afk.md", "Save the shown away-session settings?"),
+    19: ("afk-native-rules.md", "Add these deny rules to Claude Code"),
+    20: ("afk-decisions.md", "Let excerpts of your past decisions go to the judge or another AI provider"),
+    21: ("afk-project.md", "Save these away settings for this repository?"),
+    22: ("instructions/procedure.md", "Save these instructions for future AI sessions in the scope shown?"),
+    23: ("features/verify.md", "Install this pre-push hook?"),
+    24: ("verify-cloud.md", "Write this workflow file to the repository?"),
+    25: ("features/release.md", "Use this repository's hosted CI as a runner at its test points?"),
+    26: ("release-flow.md", "Run the development build on this machine while a version is being built?"),
+    27: ("features/auto-merge.md", "Merge your pull requests without asking you"),
+}
+# What each old word must reach: a phrase in its procedure, or in the file that procedure links for it.
+OLD_WORD_CONTENT = {
+    "delegation": "project_progress.py settings --set parallel=", "roles": GRANTS[11][1], "quota": GRANTS[13][1],
+    "afk": "Which AI apps may run while you are away?", "metrics": GRANTS[14][1], "compaction": GRANTS[16][1],
+    "companions": "companions.md", "instructions": GRANTS[22][1], "mode [args]": "--delegation-mode auto",
+    "scan": "agent_scan.py", "project": "| Project row |", "verify": "checks_setup.py receipt on",
+    "release": "settings_setup.py set release_flow", "auto-merge": GRANTS[27][1], "doctor": "/setup doctor",
+    "convert": "settings_setup.py convert", "rollback": "settings_setup.py rollback --to host",
+}
+
+
+def section(text, start, end):
+    return text.split(start, 1)[1].split(end, 1)[0]
+
+
+class SimpleSetupContractTests(unittest.TestCase):
+    """PR 599 round 1: the documented sequence runs with the real commands, and no grant joins the one approval."""
+
+    def test_each_grant_has_its_own_question_in_its_home_and_stays_out_of_the_one_approval(self):
+        core = (REFS / "core.md").read_text()
+        approval = section(core, "## 3. One approval", "## 4. Grants")
+        tables = section(core, "## 2. Table", "## 3. One approval")
+        grants = section(core, "## 4. Grants", "## 5. Report")
+        homes = {}
+        for line in grants.splitlines():
+            cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
+            if line.startswith("| G"):
+                for first, last in re.findall(r"G(\d+)(?: to G(\d+))?", cells[0]):
+                    for number in range(int(first), int(last or first) + 1):
+                        homes.setdefault(number, set()).update(re.findall(r"`([\w/.-]+\.md)`", cells[-1]) or ["core.md"])
+        project = grants.split("`/setup project` asks:", 1)[1].split("\n", 1)[0]
+        for number, (home, question) in GRANTS.items():
+            with self.subTest(grant=number):
+                self.assertTrue(number in homes or "G%d" % number in project, number)
+                listed = homes.get(number) or set(re.findall(r"`([\w/.-]+\.md)`", project))
+                reached = set(listed)
+                for name in listed:  # the listed home, or a file it links for that grant
+                    text = (REFS / name).read_text()
+                    reached.update(str((Path(name).parent / link)).replace("features/../", "")
+                                   for link in re.findall(r"\]\(([\w./-]+\.md)(?:#[^)]*)?\)", text))
+                self.assertIn(home, reached)
+                text = (REFS / home).read_text()
+                self.assertEqual(text.count(question), 1)
+                after = text[text.index(question):]
+                self.assertRegex(after[:1500], r"\bYes\b")
+                self.assertRegex(after[:1500], r"\bNo\b")
+                self.assertRegex(after[:2500], r"(?i)\bundo\b")
+                self.assertNotIn(question, approval)
+                self.assertNotIn(question, tables)
+                self.assertNotRegex(approval, r"\bG%d\b" % number)
+        self.assertIn("One yes covers only the exact values shown", approval)
+        self.assertNotRegex(tables, r"(?i)development build")  # G26 is a grant, never an editable row
+
+    def test_dependent_rows_preview_again_in_table_order(self):
+        # Round 2: initializing storage or hiding files makes a later preview stale, so the order is written down.
+        core = (REFS / "core.md").read_text()
+        tables = section(core, "## 2. Table", "## 3. One approval")
+        approval = section(core, "## 3. One approval", "## 4. Grants")
+        for rows in (("| Settings storage ", "| Helpers and models ", "| Assignment, "), ("| Hide `.finolabs/`", "| Checks; ")):
+            places = [tables.index(row) for row in rows]
+            self.assertEqual(places, sorted(places))
+        self.assertIn("all after storage; matrix after scan; checks after hiding files", approval)
+        self.assertIn("the hide-files row first", (REFS / "features/verify.md").read_text())
+        self.assertIn("ask G2 for each", (REFS / "mode.md").read_text())
+        # A new runtime variable name is a consent key of the writer: listed in the table, asked as G4.
+        row = next(line for line in tables.splitlines() if line.startswith("| Runtime settings"))
+        self.assertIn("not saved", row)
+        self.assertIn("G4", row)
+        delegation = (REFS / "features/delegation.md").read_text()
+        self.assertNotIn("saves those names under the one approval", delegation)
+        self.assertIn("it saves nothing under the one approval", delegation)
+
+    def test_auto_mode_preview_comes_before_its_question(self):
+        mode = (REFS / "mode.md").read_text()
+        preview = mode.index("--delegation-mode auto")
+        self.assertLess(preview, mode.index(GRANTS[2][1]))
+        self.assertIn("for each target", mode[preview - 200:mode.index(GRANTS[2][1])])
+        self.assertIn("repeat exactly the previewed command", mode)
+
+    def test_each_old_word_opens_the_place_that_holds_its_content(self):
+        skill = (SKILL / "SKILL.md").read_text()
+        rows = dict(re.findall(r"\| `([^`]+)` \| [^|]+ \| `([\w/.-]+\.md)` \|", skill.split("## Old words", 1)[1]))
+        self.assertEqual(sorted(rows), sorted(OLD_WORD_CONTENT))
+        for word, phrase in OLD_WORD_CONTENT.items():
+            with self.subTest(word=word):
+                text = (REFS / rows[word]).read_text()
+                linked = [REFS / Path(rows[word]).parent / name
+                          for name in re.findall(r"\]\(([\w./-]+\.md)(?:#[^)]*)?\)", text)]
+                if word not in ("release", "companions"):  # these two reach their content through one link
+                    linked = []
+                self.assertTrue(phrase in text or any(phrase in path.read_text() for path in linked), word)
+        # `/setup release` reaches the user-scope switches as well as the project rows.
+        core = (REFS / "core.md").read_text()
+        user = section(core, "| User row |", "| Project row |")
+        self.assertIn("`release-flow.md`", user)
+        self.assertIn("both scopes", next(line for line in skill.splitlines() if line.startswith("| `release` |")))
+
+    def test_detection_keeps_workflow_commands_out_of_release(self):
+        core = (REFS / "core.md").read_text()
+        detect = section(core, "## 1. Detect", "## 2. Table")
+        self.assertIn("`checks_setup.py detect` only when the checks row is in play, never for `/setup release`", detect)
+        self.assertNotRegex(detect, r"`project_progress\.py settings --show`")
+        release = (REFS / "features/release.md").read_text()
+        self.assertIn("never read a workflow file or run `checks_setup.py detect` here", release)
+
+    def test_project_setup_runs_no_scan_and_undoing_g4_drops_the_name(self):
+        # Round 3, security B1 and B2: the scan starts helper programs and creates the data folder, so project
+        # setup reads only project files and a saved inventory; G4's undo removes the name, not only its approval.
+        detect = section((REFS / "core.md").read_text(), "## 1. Detect", "## 2. Table")
+        user, project = detect.split("\nUser:", 1)[1].split("\nProject:", 1)
+        # Round 5, security B2: before an answer, detection only looks programs up; versions wait for the yes.
+        self.assertIn("`command -v claude codex agy zcode`", user)
+        self.assertNotIn("--version", user)
+        self.assertIn("`--version`", section((REFS / "core.md").read_text(), "## 3. One approval", "## 4. Grants").split("Yes:", 1)[1].split("\n", 1)[0])
+        self.assertIn("after the table's yes", (REFS / "scan.md").read_text())
+        self.assertNotIn("the scan", project.split("Never the scan")[0])
+        # Round 4, security B2: the checks row shows detect's argv; its preview writes state, so it runs after the yes.
+        self.assertIn("never for `/setup release` (its argv is the checks row)", project)
+        self.assertIn("checks after hiding files, first previewed then", (REFS / "core.md").read_text())
+        verify = (REFS / "features/verify.md").read_text()
+        self.assertLess(verify.index("Show the detected argv"), verify.index("Only after that yes run `checks_setup.py preview"))
+        self.assertIn("only when the preview's list equals the argv shown", verify)
+        self.assertIn("Never the scan: no helper program starts and no data folder is created before an answer", project)
+        self.assertIn('else rows that need helpers say "run /setup first"', project)
+        for name in ("delegation.md", "roles.md"):
+            self.assertIn('"run /setup first"', (REFS / "features" / name).read_text())
+        undo = next(line for line in (REFS / "features/delegation.md").read_text().splitlines()
+                    if line.startswith("Undo:") and "name" in line and "handoff" in line)
+        self.assertIn("whole entry for that family, not only its approval", undo)
+        self.assertIn("the next handoff omits it", undo)
+
+    def test_help_doctor_and_flow_lead_to_the_promised_procedure(self):
+        # Round 3, code B4: the assignment-matrix conversion has one advertised path, a doctor fix held in matrix.md.
+        self.assertIn("a `/setup doctor` fix", (REFS / "matrix.md").read_text())
+        self.assertIn("for `legacy` or `legacy-newer` the fix offered here is the assignment-matrix conversion",
+                      (REFS / "check.md").read_text())
+        help_ = ROOT / "skills/help/references"
+        stale = next(line for line in (help_ / "troubleshooting.md").read_text().splitlines() if "source=legacy-newer" in line)
+        self.assertIn("Run `/setup doctor` and accept its conversion fix", stale)
+        self.assertNotIn("/setup delegation", stale)
+        self.assertIn("`/setup doctor` offers to convert your assignment matrix", (help_ / "skills/setup.md").read_text())
+        # Code B5: G24 has the same eligibility in the flow and in its home.
+        project = (REFS / "core.md").read_text().split("`/setup project` asks:", 1)[1].split("\n", 1)[0]
+        self.assertIn("G24 on GitHub with checks and no workflow (`features/verify.md`)", project)
+        self.assertIn("G24, asked in `/setup project` on GitHub with checks and no workflow, else on request",
+                      (REFS / "features/verify.md").read_text())
+        # Code B6: an explicit request, the word or a sentence, opens G27 at either scope; it is never offered.
+        self.assertIn("G27", project)
+        self.assertIn("Asked only on an explicit request, `/setup auto-merge` or a sentence asking for auto-merge, at either scope",
+                      (REFS / "features/auto-merge.md").read_text())
+
+    def test_table_block_holds_no_posting_authority(self):
+        # Round 5, security B1: the review gate reads the posting line as standing authority, so only G11 writes it.
+        core = (REFS / "core.md").read_text()
+        block = section(core, "```markdown\n## Agent skills", "```")
+        self.assertNotIn("may post", block)
+        posting = (REFS / "features/roles.md").read_text().split("## Review posting", 1)[1]
+        question = GRANTS[11][1]
+        step = posting[:posting.index(question)]
+        self.assertIn("`instructions_write.py preview", step)
+        self.assertIn("reviewers may post code, security, docs and UI reviews", step)
+        self.assertIn("A No writes no posting line; an existing one is kept", posting)
+
+    def test_posting_and_fallback_guides_point_to_project_setup(self):
+        # Round 5, code B2: Antigravity posting rules and the same-family fallback moved to `/setup project`.
+        for name in ("PRIVACY.md", "skills/delegate/references/agents/antigravity.md",
+                     "skills/review-gate/references/reviewers.md", "skills/help/references/skills/review-gate.md"):
+            text = (ROOT / name).read_text()
+            self.assertNotIn("/setup roles", text, name)
+            self.assertIn("/setup project", text, name)
+
+    def test_fresh_install_records_its_version_before_the_first_write(self):
+        # Round 3, code B1: `onboard first` returns once host.md exists, so it runs before storage or any grant.
+        core = (REFS / "core.md").read_text()
+        approval = section(core, "## 3. One approval", "## 4. Grants")
+        # Round 4, code B1: No saves and records nothing; a later approved grant still records the first version.
+        self.assertIn("No: Save and record nothing;", approval)
+        self.assertIn("right before the first approved write, the table's or a later grant's, run `update_check.py onboard first`", approval)
+        self.assertNotIn("onboard", section(core, "## 5. Report", "## Conversion"))
+        # Round 4, code B4 and B5: the exclude row states it gates every project row; auto-merge is read, not asked.
+        rows = section(core, "| Project row |", "\n\nAgent skills block")
+        self.assertIn("saving any project row needs it; declined, those rows stay unsaved", rows)
+        self.assertIn("| Auto-merge | read-only, shown only when on | none |", rows)
+        self.assertIn("`auto_merge.py state --repo <owner/name>`", section(core, "## 1. Detect", "## 2. Table").split("\nProject:", 1)[1])
+        # Round 3, code B2: with a separate mode file, the mode and Routing are two previews under the one approval.
+        self.assertIn("preview the mode (that file) and Routing (canonical) as two commands; one approval binds both",
+                      (REFS / "mode.md").read_text())
+
+
+class DocumentedCommandTests(unittest.TestCase):
+    """The command forms core.md and its files document parse and work in a temporary data root and repository."""
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        base = Path(temp.name).resolve()
+        self.home = account(self, base / "home")
+        patch = mock.patch.dict(os.environ, {"HOME": str(self.home)}, clear=True)
+        patch.start()
+        self.addCleanup(patch.stop)
+        (self.home / ".finolabs/vibecode").mkdir(parents=True)
+        (self.home / ".finolabs/vibecode/host.md").write_text("# Host\n")
+        self.repo = base / "repo"
+        (self.repo / ".git").mkdir(parents=True)
+        cwd = os.getcwd()
+        os.chdir(self.repo)
+        self.addCleanup(os.chdir, cwd)
+
+    def run_script(self, name, *args):
+        spec = importlib.util.spec_from_file_location("documented_" + name.replace(".", "_"), SKILL / "scripts" / name)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err), \
+                mock.patch("subprocess.run", side_effect=AssertionError("command run")), \
+                mock.patch("subprocess.Popen", side_effect=AssertionError("command run")):
+            try:
+                code = module.main(list(args))
+            except SystemExit as stop:
+                code = stop.code
+        return code, out.getvalue(), err.getvalue()
+
+    def digest(self, *args):
+        code, out, err = self.run_script("checks_setup.py", *args)
+        self.assertEqual(code, 0, err)
+        return out.split("Digest: ")[1].splitlines()[0]
+
+    def test_checks_order_works_on_a_fresh_and_an_existing_repository(self):
+        # Fresh: the receipt and merge-tree previews exist only after the list is saved.
+        self.assertEqual(self.run_script("checks_setup.py", "receipt", "on")[0], 1)
+        for round_ in ("fresh", "existing"):
+            with self.subTest(repository=round_):
+                lists = ['test=["make","test"]'] + (['lint=["make","lint"]'] if round_ == "existing" else [])
+                digest = self.digest("preview", *[a for item in lists for a in ("--check", item)])
+                self.assertEqual(self.run_script("checks_setup.py", "apply", "--yes", "--digest", digest)[0], 0)
+                receipt = self.digest("receipt", "on")
+                mark = self.digest("merge-tree", "on", "--check", "test")
+                # Each preview replaces the last: only the latest digest applies.
+                self.assertEqual(self.run_script("checks_setup.py", "apply", "--yes", "--digest", receipt)[0], 1)
+                self.assertEqual(self.run_script("checks_setup.py", "apply", "--yes", "--digest", mark)[0], 0)
+                receipt = self.digest("receipt", "on")
+                self.assertEqual(self.run_script("checks_setup.py", "apply", "--yes", "--digest", receipt)[0], 0)
+        verify = (REFS / "features/verify.md").read_text()
+        self.assertIn("Each preview replaces the last", verify)
+        self.assertIn("once a list is saved", verify)
+        stored = json.loads((self.repo / ".finolabs/vibecode/checks.json").read_text())
+        self.assertIn("local_receipt", json.dumps(stored))
+        self.assertIn('"merge_tree": true', json.dumps(stored))
+
+    def test_hiding_files_after_the_list_preview_makes_it_stale(self):
+        listed = ("preview", "--check", 'test=["make","test"]')
+        digest = self.digest(*listed)
+        (self.repo / ".git/info").mkdir(exist_ok=True)
+        (self.repo / ".git/info/exclude").write_text(".finolabs/\n.orchestration/\n")
+        self.assertEqual(self.run_script("checks_setup.py", "apply", "--yes", "--digest", digest)[0], 1)
+        self.assertEqual(self.run_script("checks_setup.py", "apply", "--yes", "--digest", self.digest(*listed))[0], 0)
+
+    def test_project_settings_reads_and_setters_parse_as_documented(self):
+        code, out, err = self.run_script("project_progress.py", "settings", "--show", "release")
+        self.assertEqual(code, 0, err)
+        self.assertIn("deferred-tests: on (default)", out)
+        self.assertEqual(self.run_script("project_progress.py", "settings", "--show")[0], 2)
+        self.assertEqual(self.run_script("project_progress.py", "settings", "--set", "parallel=3", "--dry-run")[0], 1)
+        for args in (("--set", "parallel=3"), ("--set", "deferred-tests=off"), ("--clear", "parallel-caps")):
+            code, out, err = self.run_script("project_progress.py", "settings", *args)
+            self.assertEqual(code, 0, err)
+        code, out, err = self.run_script("parallel_slots.py", "check-config")
+        self.assertEqual(json.loads(out)["limit"], 3)
+        # Ledger and task file need metrics consent; without it the setter refuses and changes nothing.
+        self.assertEqual(self.run_script("project_progress.py", "settings", "--set", "ledger=demo")[0], 1)
+        documented = (REFS / "project-settings.md").read_text() + (REFS / "features/delegation.md").read_text()
+        self.assertNotIn("ledger approval in", documented)
+        self.assertNotIn("Preview each entry", documented)
+
+    def test_separate_mode_file_takes_the_mode_and_routing_as_two_commands(self):
+        other = self.home / "other-host.md"
+        other.write_text("# Host\n\n## Delegation mode\n\nsuggest\n")
+
+        def mode(*args):
+            spec = importlib.util.spec_from_file_location("documented_mode", SKILL / "scripts/mode.py")
+            module = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(module)
+            out = io.StringIO()
+            with mock.patch.dict(os.environ, {"ORCHESTRATION_HOST_CONFIG": str(other)}), \
+                    mock.patch("sys.argv", ["mode.py", *args]), contextlib.redirect_stdout(out):
+                self.assertEqual(module.main(), 0)
+            return out.getvalue()
+
+        self.assertIn("set Delegation mode separately; nothing written",
+                      mode("set", "--delegation-mode", "manual", "--routing", "off"))
+        self.assertIn("Preview only", mode("set", "--delegation-mode", "manual"))
+        self.assertNotIn("separately", mode("set", "--routing", "off"))
+
+    def test_recommend_shows_the_detected_assignment_on_a_fresh_machine(self):
+        code, out, err = self.run_script("matrix_setup.py", "recommend", "--detected", "claude:claude,codex")
+        self.assertEqual(code, 0, err)
+        result = json.loads(out)
+        self.assertTrue(result["recommend"])
+        self.assertIn("plan", result["lines"][0])
+        self.assertIn("code-review", result["lines"][1])
+        self.assertIn("`--detected`", (REFS / "core.md").read_text())
+        self.assertIn("--detected <host>:<family>,<family>", (REFS / "matrix.md").read_text())
+
+
 class ParityBuildTests(unittest.TestCase):
     def test_parity_builder_packages_the_surviving_setup_skill(self):
         # Execute a copied builder in a synthetic checkout; never rewrite real eval plugins.
@@ -483,3 +825,60 @@ class ParityBuildTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ReadOnlyTableDisplayTests(unittest.TestCase):
+    """Round 5, code B1: before the table's yes every row is a read-only display; writer previews wait for the yes."""
+
+    DISPLAYS = [  # one reader per table row that has one; the other rows show text only
+        ("settings_setup.py", "check"),                      # data folder, settings storage
+        ("mode.py", "show"),                                 # delegation mode, coding guide
+        ("matrix_setup.py", "show"),                         # assignment and roles
+        ("matrix_setup.py", "recommend", "--detected", "claude:claude,codex"),
+        ("setup_features.py", "show"),                       # host config, runtime, bands, release default
+        ("checks_setup.py", "show"),                         # checks, receipt, merge-tree
+        ("project_progress.py", "settings", "--show", "release"),  # parallel runs, ledger, deferred tests
+        ("parallel_slots.py", "check-config"),
+    ]
+
+    def test_core_runs_no_writer_preview_before_the_yes(self):
+        core = (REFS / "core.md").read_text()
+        before = section(core, "## 1. Detect", "## 3. One approval")
+        prose = "\n".join(line for line in before.splitlines() if not line.startswith("|"))  # the Writer column names writers
+        self.assertNotRegex(prose, r"\.py (preview|convert|apply|set)\b")
+        approval = section(core, "## 3. One approval", "## 4. Grants")
+        self.assertIn("no writer preview runs before the yes", approval)
+        self.assertIn("previews, compares with the value shown", approval)
+        for name, phrase in (("compaction-details.md", "before the one approval"),
+                             ("scan.md", "rerun the accepted preview's arguments")):
+            self.assertNotIn(phrase, (REFS / name).read_text(), name)
+
+    def test_every_row_display_creates_nothing_and_starts_no_program(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        base = Path(temp.name).resolve()
+        home = account(self, base / "home")
+        repo = base / "repo"
+        (repo / ".git").mkdir(parents=True)
+        patch = mock.patch.dict(os.environ, {"HOME": str(home), "PATH": "/nonexistent"}, clear=True)
+        patch.start()
+        self.addCleanup(patch.stop)
+        cwd = os.getcwd()
+        os.chdir(repo)
+        self.addCleanup(os.chdir, cwd)
+        before = sorted(p.relative_to(base) for p in base.rglob("*"))
+        for name, *args in self.DISPLAYS:
+            with self.subTest(command=" ".join([name, *args])):
+                spec = importlib.util.spec_from_file_location("display_" + name.replace(".", "_"), SKILL / "scripts" / name)
+                module = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(module)
+                with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()), \
+                        mock.patch("sys.argv", [name, *args]), \
+                        mock.patch("subprocess.run", side_effect=AssertionError("program started")), \
+                        mock.patch("subprocess.Popen", side_effect=AssertionError("program started")):
+                    try:
+                        module.main(list(args)) if name != "mode.py" else module.main()
+                    except SystemExit:
+                        pass
+                self.assertEqual(sorted(p.relative_to(base) for p in base.rglob("*")), before)
+                self.assertFalse((home / ".finolabs").exists())

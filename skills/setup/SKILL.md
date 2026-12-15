@@ -1,44 +1,46 @@
 ---
 name: setup
-description: User-run finolabs-vibecode host configuration and instruction files for Claude Code, Codex and Antigravity; a feature by name, instructions, doctor, scan, mode.
+description: User-run finolabs-vibecode host configuration and instruction files for Claude Code, Codex and Antigravity; one table of recommended settings under one approval, each grant its own question; project scope; doctor.
 disable-model-invocation: true
-argument-hint: "[afk | auto-merge | companions | compaction | delegation | metrics | project | quota | release | roles | verify | instructions | convert | rollback | doctor | scan | mode [args]]"
+argument-hint: "[project | doctor | <what to change>]"
 ---
 
 # Set up finolabs-vibecode
 
-Show the data root before approvals. In user setup, including named features, follow the `references/core.md` conversion offer before the first machine settings write. Its recovery step covers rollback.
-
-| Command (Codex: `$setup <word>`) | Loads |
+| Command (Codex: `$setup <word>`) | Does |
 | --- | --- |
-| none | the core path below, then the menu |
-| `<feature>` | `references/features/<feature>.md` (menu below); another word: list these words, stop |
+| none | User scope: the flow in `references/core.md` |
+| `project` | The same flow for the repository holding the working folder |
+| `doctor` | `references/check.md`: the checks, then one fix per finding, each with its own approval; stop |
+| `<what to change>` | A sentence: selects rows or grants; the flow runs over those |
 | `add <x>` / `check` | no alias; say: "The syntax is now `/setup <x>`." (`check`: `/setup doctor`); stop |
-| `instructions` | `references/instructions/procedure.md` |
-| `convert` | Check and offer conversion in `references/core.md`. For a refused area or already converted install, follow `references/machine-settings.md`; then stop |
-| `rollback` | Recovery in `references/core.md` |
-| `doctor` | `references/check.md`, then stop |
-| `scan` / `mode [args]` | `references/scan.md` / `references/mode.md` |
 
-A plain sentence selects, never answers a consent question. "Install everything" grants nothing. If ambiguous: one clarifying question, then core, never several features at once. Codex forwarding is unverified; use sentences. User invocation is enforced on Claude Code, advisory elsewhere.
+A plain sentence selects rows or grants; it never answers a consent question. "Turn everything on" grants nothing. If ambiguous: one clarifying question, never several features at once. Codex forwarding is unverified; use sentences. User invocation is enforced on Claude Code, advisory elsewhere.
 
-**Advisory (agent judgment):** Talk to the user in the language they are using, including questions and option labels; keep command names, flags, file paths, skill names and other technical names unchanged. All questions: native question tool/shape in `references/interview.md`.
+**Advisory (agent judgment):** Talk to the user in the language they are using, including questions and option labels; keep command names, flags, file paths, skill names and other technical names unchanged. All questions: native question tool/shape in `references/interview.md`. Plain words on request: `plain-language.md`.
 
-## Core path
+Show the data root before any approval. The table holds only settings that grant nothing; each grant is asked on its own, with no default.
 
-A bare run says: "Check: `/setup doctor` (changes no setting)." Show config/scan date; ask one scope question, user, project or both, recommendation first (user on a new computer, project in a repository that is not set up). Follow `references/core.md`.
+## Old words
 
-Read-back: inert facts only. Ask grants separately, beginner and Quick included, with no default.
+Earlier words still work, read as the sentence they name, with no notice.
 
-Offer the beginner path: "Start with only the essential setup questions?"
-Yes: Ask only essentials; writes ask first.
-No: Choose Advanced or Quick; switch later.
-Undo: Switch paths; prior approvals stand.
-Choices: "Yes, start with essentials" / "No, choose another path".
-If yes: `references/plain-language.md`; run step 1's `onboard first` and steps without questions. Ask only `mode.md` (user), project steps 3, 2 and the menu's threshold; Defer the rest to a later run, feature, `scan` or `instructions`. User scope closes: "To adopt the review gate in a repository, run `/setup` there (project scope)." (advisory).
-Otherwise **Advanced** asks each inert item; **Quick** confirms inert defaults once. Ask which.
-In every mode these keep their own question: moving the data root and its copy; arming `auto` and the auto gate; filling host config; each Antigravity test-command grant; roles and review posting; the Antigravity hook write; the compaction threshold; each instruction-file write. In Quick mode unknowns stay open.
-
-## Menu
-
-After core, load [references/menu.md](references/menu.md) (`afk`, `compaction`).
+| Word | Opens | Procedure |
+| --- | --- | --- |
+| `delegation` | helper, assignment, host config and runtime rows; parallel runs in `/setup project` | `features/delegation.md` |
+| `roles` | assignment and review-role rows; review posting in `/setup project` | `features/roles.md` |
+| `quota` | grant G13 | `features/quota.md` |
+| `afk` | grants G18 to G21 | `features/afk.md` |
+| `metrics` | grants G14, G15 | `features/metrics.md` |
+| `compaction` | threshold and band rows, then G16, G17 | `features/compaction.md` |
+| `companions` | the companions row | `features/companions.md` |
+| `instructions` | a draft, then G22 per file | `instructions/procedure.md` |
+| `mode [args]` | the mode row, then G2, G3 | `mode.md` |
+| `scan` | detect again; the helper rows | `scan.md` |
+| `project` | `/setup project` | `core.md` |
+| `verify` | check, receipt and merge-tree rows, then G23, G24 | `features/verify.md` |
+| `release` | the release rows of both scopes, then G25, G26 | `features/release.md` |
+| `auto-merge` | G27 (request only) | `features/auto-merge.md` |
+| `doctor` | `/setup doctor` | `check.md` |
+| `convert` | the doctor's conversion fix | `machine-settings.md` |
+| `rollback` | the doctor's recovery fix | `machine-settings.md` |

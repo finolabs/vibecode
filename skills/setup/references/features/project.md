@@ -6,14 +6,5 @@ Every question follows [interview.md](../interview.md): native question tool, ne
 
 ## Work tracking settings
 
-Follow [project-settings.md](../project-settings.md) for the implementation and validation. Show each exact line first, then ask separately: "Link this repository’s report to the work-run records named here?"
-Yes: Save the shown ledger value, the name joining local work-run records to this repository, in this repository's own settings file. Nothing is sent.
-No: Leave that key unchanged; ask later.
-Undo: Restore its previous value through project settings.
-Choices: "Yes, save this work-run name" / "No, keep the current setting".
-Ask: "Use this checkbox file to count this repository’s tasks in the status report?"
-Yes: Save the shown task-file value in this repository's own settings file. The report reads that local file.
-No: Leave that key unchanged; ask later.
-Undo: Restore its previous value through project settings.
-Choices: "Yes, save this task file" / "No, keep the current setting".
+Follow [project-settings.md](../project-settings.md) for the implementation and validation. Show each exact line as the ledger link and task file rows of the `/setup project` table: the ledger value is the name joining local work-run records to this repository; the task file is the checkbox file the status report counts. Both are saved in this repository's own settings file under the one approval (`core.md`); nothing is sent. Undo: restore a previous value through project settings.
 Settings in `host.md` (`## Project settings`, global `Ledger project:` and `Task file:` lines) are no longer read since 0.2.5; set them again here per repository. Enforcers: `project_progress.py` for writes and validation; agent judgment (advisory) for the interview.
