@@ -58,7 +58,14 @@ def protected(path, cwd, *, reader=True):
     direct = path_flags(path)
     if direct[1] or (reader and direct[0]):
         return True
-    resolved = path_flags((cwd / path).resolve())
+    literal_path = Path(path)
+    if cwd is None and not literal_path.is_absolute():
+        return False
+    joined = literal_path if cwd is None else cwd / literal_path
+    joined_flags = path_flags(joined)
+    if joined_flags[1] or (reader and joined_flags[0]):
+        return True
+    resolved = path_flags(joined.resolve())
     return resolved[1] or (reader and resolved[0])
 
 
@@ -178,12 +185,19 @@ def script_operands(words):
     return operands
 
 
+def directory_at(cwd, name):
+    if name is None or DYNAMIC.search(name):
+        return None
+    target = Path(name)
+    return target if target.is_absolute() else cwd / target if cwd is not None else None
+
+
 def bash_words(command, cwd):
     """Return the program links for classification, or None for an exempt command."""
     assignments, commands = {}, []
-    cwd_known = True
+    previous_cwd = cwd
     for words, redirects in links(command):
-        git_cwd, program, wrapper = None, "", False
+        git_bases, program, wrapper = [], "", False
         while words:
             word, raw = words[0]
             assignment = ASSIGNMENT.fullmatch(word)
@@ -217,15 +231,24 @@ def bash_words(command, cwd):
             if program in ("source", ".", "eval", "sh", "bash", "dash", "zsh", "ksh", "fish"):
                 return None
             if program in ("cd", "pushd", "popd"):
-                cwd_known = False  # A conditional or failed directory change leaves the base uncertain.
+                previous_cwd = cwd
+                target = words[1:]
+                while target and target[0][0] in ("-L", "-P", "-e", "--"):
+                    option, _ = target.pop(0)
+                    if option == "--":
+                        break
+                name = literal(*target[0], assignments) if program == "cd" and len(target) == 1 else None
+                cwd = directory_at(cwd, name) if name and name != "-" else None
             if program == "git":
                 index = 1
                 git_cwd = cwd
                 while index < len(words):
                     flag = words[index][0]
                     if flag == "-C" and index + 1 < len(words):
-                        directory = literal(*words[index + 1], assignments)
-                        git_cwd = git_cwd / directory if git_cwd is not None and directory is not None else None
+                        name = literal(*words[index + 1], assignments)
+                        if name != "":
+                            git_cwd = directory_at(git_cwd, name)
+                            git_bases.append(git_cwd)
                         index += 2
                     elif flag in ("-c", "--git-dir", "--work-tree") and index + 1 < len(words):
                         index += 2
@@ -248,10 +271,14 @@ def bash_words(command, cwd):
             if program in RULE_SCRIPTS or program == "output.py" and ("find" in args or "list" in args):
                 return None
             read = program in FILE_READERS or program == "git" and args[:1] == ["show"]
-            if OPAQUE in program or BRACE in program or read and (not cwd_known or program == "git" and git_cwd is None):
+            if OPAQUE in program or BRACE in program:
                 return None
             commands.append(" ".join(word for word, _ in words))
         operands = script_operands(words[1:]) if program in ("sed", "awk") else words[1:]
+        if program in ("cd", "pushd", "popd"):
+            operands = []
+        bases = ((None,) if (git_bases or [cwd])[-1] is None
+                 else dict.fromkeys((cwd, previous_cwd, *git_bases)))
         for word, raw, incoming in [*((word, raw, False) for word, raw in operands), *redirects]:
             examine_as_reader = read or incoming and not words
             if word.startswith("-") and "=" not in word:
@@ -271,6 +298,7 @@ def bash_words(command, cwd):
                 basename = value.rsplit("/", 1)[-1]
                 if basename == value or not basename or DYNAMIC.search(basename):
                     return None
-            if protected(value.replace(OPAQUE, "_").replace(BRACE, "_"), git_cwd or cwd, reader=examine_as_reader):
+            path = value.replace(OPAQUE, "_").replace(BRACE, "_")
+            if any(protected(path, base, reader=examine_as_reader) for base in bases):
                 return None
     return "\n".join(commands)

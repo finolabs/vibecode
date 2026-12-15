@@ -171,6 +171,36 @@ class OutputCutTest(unittest.TestCase):
             with self.subTest(command=command):
                 self.assertEqual(self.run_hook(self.bash(command=command)), "")
 
+    def test_bash_reader_directory_changes_use_literal_operands(self):
+        demo = self.cwd / "demo"
+        demo.mkdir()
+        (demo / "new.txt").symlink_to("CLAUDE.md")
+        (self.cwd / "old.txt").symlink_to("CLAUDE.md")
+        for command in (
+            "cd /tmp/demo && git log --stat | head -400",
+            'W=/tmp/demo; cd "$W" && sed -n 1,200p src/app.py',
+            "cd /tmp/demo && cat build.log",
+            'cd "$UNKNOWN" && sed -n 1,200p src/app.py',
+            'git -C "$UNKNOWN" show HEAD:src/app.py',
+            "cd skills/demo && printf synthetic",
+        ):
+            with self.subTest(command=command):
+                self.replacement(self.bash(command=command))
+        for command in (
+            "cd skills/demo && cat SKILL.md",
+            "cd notes && cat a.txt",
+            'W=demo; cd "$W" && cat CLAUDE.md',
+            'W=demo; cd "$W" && cat .env',
+            'cd "$UNKNOWN" && cat CLAUDE.md',
+            "cd demo && cat old.txt",
+            "cd demo && cat new.txt",
+            "git -C demo show HEAD:old.txt",
+            'W=demo; git -C "$W" show HEAD:new.txt',
+            'git -C "$UNKNOWN" show HEAD:.env',
+        ):
+            with self.subTest(command=command):
+                self.assertEqual(self.run_hook(self.bash(command=command)), "")
+
     def test_kinds_preserve_failure_lines_and_show_their_summary(self):
         filler = ["neutral row " + "x" * 32] * 230
         failure = "ErRoR synthetic marker"
