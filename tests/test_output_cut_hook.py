@@ -207,15 +207,51 @@ class OutputCutTest(unittest.TestCase):
             self.assertTrue(path_flags(path)[0], path)
         self.assertFalse(path_flags("src/commands/release.py")[0])
 
-    def test_a_named_error_stays_in_a_passing_command(self):
-        for line in ("KeyError: 'user_id'", "ModuleNotFoundError: No module named 'yaml'", "E       KeyError: 'a'",
-                     "Caused by: java.lang.IllegalStateException: pool closed", "java.lang.NullPointerException",
-                     "UnhandledPromiseRejectionWarning: boom", "npm ERR! code ELIFECYCLE", "CRITICAL: no database",
-                     "CONFLICT (content): Merge conflict in a.py", " ! [rejected] main -> main", "HTTP 401 Unauthorized",
-                     "Process exited with code 1", "undefined reference to `f'", "\u2717 login spec"):
-            with self.subTest(line=line):
-                self.assertTrue(self.hook.FAILURE.search(line))
-        for line in ("Process exited with code 0", "12 files changed", "mirrors: 3"):
+    FAILURE_FORMS = {
+        "python": ("KeyError: 'user_id'", "ModuleNotFoundError: No module named 'yaml'", "E       KeyError: 'a'",
+                   "KeyboardInterrupt", "subprocess.CalledProcessError: returned non-zero exit status 2",
+                   "Command 'x' returned non-zero exit status 2.", "AssertionError: 3 != 4"),
+        "jvm and node": ("Caused by: java.lang.IllegalStateException: pool closed", "java.lang.NullPointerException",
+                         "UnhandledPromiseRejectionWarning: boom", "connect ECONNREFUSED 127.0.0.1:5432",
+                         "Error: ETIMEDOUT", "code: 'ERR_MODULE_NOT_FOUND'", "Expected: 3", "Received: 4"),
+        "rust and go": ("thread 'main' panicked at src/main.rs:3:5", "error[E0308]: mismatched types",
+                        "--- FAIL: TestA (0.00s)", "exit status 1", "panic: runtime error: index out of range"),
+        "c and the os": ("undefined reference to `f'", "Segmentation fault (core dumped)", "Abort trap: 6",
+                         "Killed", "out of memory", "Illegal instruction", "Bus error: 10", "mkdir: a: File exists",
+                         "sed: 1: \"x\": undefined label 'y'", "head: illegal line count -- 0",
+                         "write error: Broken pipe", "OSError: [Errno 28] No space left on device"),
+        "shells": ("zsh: command not found: foo", "(eval):1: bad substitution", "(eval):1: no matches found: a*",
+                   "bash: line 3: x: unbound variable", "usage: sed [-n] script [file]", "a.sh: line 2: [: missing `]'",
+                   "zsh:1: can't create temp file"),
+        "package managers": ("npm ERR! code ELIFECYCLE", "npm error code ERESOLVE", "ERROR: No matching distribution",
+                             "error: could not compile `app`", "found 3 vulnerabilities", "BUILD UNSUCCESSFUL in 3s",
+                             "Unsatisfied dependency", "1 unmet peer dependency"),
+        "test runners": ("not ok 3 - parses", "\u2717 login spec", "\u2718 login spec", "\u2716 3 problems",
+                         "  \u00d7 adds (5 ms)", "\u274c case", "Tests: 1 failed, 4 passed", "FAILED (errors=1)",
+                         "Ran 0 tests", "no tests ran in 0.01s"),
+        "git and ci": ("CONFLICT (content): Merge conflict in a.py", " ! [rejected] main -> main",
+                       "fatal: not a git repository", "error: Your local changes would be overwritten",
+                       "Process exited with code 1", "##[error]Process completed with exit code 1.",
+                       "Your branch and 'origin/main' have diverged", "The job was canceled", "CrashLoopBackOff",
+                       "OOMKilled"),
+        "network": ("HTTP 401 Unauthorized", "HTTP/1.1 503 Service Unavailable", "status code: 404",
+                    "curl: (7) Failed to connect",
+                    "curl: (52) Empty reply from server", "curl: (56) Recv problem", "make: *** [all] Halt",
+                    "rsync: link_stat a gone", "ssh: Could not resolve hostname a", "wget: server returned nothing", "Connection reset by peer", "Address already in use",
+                    "ssh: connect to host a port 22: Operation timed out", "Network is unreachable"),
+        "checkers and logs": ("CRITICAL: no database", "3:1  warning  Unexpected console statement",
+                              "SC2086 (info): Double quote to prevent globbing", "WARN deprecated config",
+                              "invalid argument", "permission denied", "Operation not permitted",
+                              "x is not defined", "Unknown option --x", "duplicate key 'a'", "Ambiguous column"),
+    }
+
+    def test_every_failure_form_is_a_failure_line(self):
+        for family, lines in self.FAILURE_FORMS.items():
+            for line in lines:
+                with self.subTest(family=family, line=line):
+                    self.assertTrue(self.hook.FAILURE.search(line))
+        for line in ("Process exited with code 0", "name: web", "12 files changed", "mirrors: 3", "exit 0", "status code: 200",
+                     "4 \u00d7 3 = 12", "terrorist cell count: 3"):
             with self.subTest(line=line):
                 self.assertIsNone(self.hook.FAILURE.search(line))
         trace = "Traceback (most recent call last):\n  File \"job.py\", line 3, in run\nKeyError: 'user_id'\n"
