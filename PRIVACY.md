@@ -236,6 +236,8 @@ The data root's `settings.json` holds the user defaults on converted installs. T
 
 The private record in `state/dev-build/<repository code>.json` holds the commit, branch, time, outcome word and previous good commit. The record is written atomically and omits command text, output and paths.
 
+`release_stage.py` writes the latest result atomically to `state/release-stage/<repository code>.json` in the private data folder. It holds the stage, release head commit, version, time and counts of units and uncovered commits. It contains no pull request titles, paths, finding text or other branch names. The release reminders read this record and local Git metadata. They send nothing.
+
 ## What the plugin stores on your machine
 
 - With the auto gate enabled, `<data root>/state/auto-gate/<repository key>-<branch key>.json`: the first 12 hex characters of SHA-256 of the real path of the repository's common Git folder, and of the full name of the checked-out branch, in the filename; `decision` (`handoff` or `keep`) with `decided`, and optionally `denied`, both ISO timestamps. To find them, the hook reads only the `.git` file of a linked worktree, `commondir` and `HEAD`, each at most 1 KiB, and keeps neither path nor branch name. State counts for 14 days, at most 256 files per repository. It stores no task label or session id and sends nothing.
