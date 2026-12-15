@@ -394,7 +394,12 @@ class SessionStartTest(SyntheticStateTest):
 
     def test_codex_declarations_keep_their_trusted_bytes(self):
         raw = (ROOT / ".codex-plugin/hooks.json").read_bytes()
-        self.assertEqual(hashlib.sha256(raw).hexdigest(),
+        group, = json.loads(raw)["hooks"]["PreToolUse"]
+        hook, = group["hooks"]
+        self.assertEqual(group["matcher"], "Bash")
+        self.assertIn("/scripts/output_codex.py", hook["command"])
+        start, end = raw.index(b'    "PreToolUse": [\n'), raw.index(b'    "PostToolUse": [\n')
+        self.assertEqual(hashlib.sha256(raw[:start] + raw[end:]).hexdigest(),
                          "09f1cd8c000f8de4853ff1c1fc5e9c7067d3eb14a6a975fd800260dcb6f1ca60")
 
 

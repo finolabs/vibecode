@@ -9,6 +9,7 @@ if __name__ == "__main__":
 
 import json
 import re
+import shlex
 import signal
 from collections import deque
 from contextlib import ExitStack, contextmanager
@@ -273,15 +274,25 @@ SUMMARIES = {"test": test_summary, "diff": diff_summary, "git-log": git_log_summ
              "page": page_summary, "log": edge_summary, "other": edge_summary}
 
 
-def output_kind(tool, words, lines, content):
+def command_kind(words):
+    if TEST_COMMAND.search(words):
+        return "test"
+    if re.search(r"(?:^|[ /\n])git diff(?:[ \n]|$)", words):
+        return "diff"
+    if re.search(r"(?:^|[ /\n])git log(?:[ \n]|$)", words):
+        return "git-log"
+    return "log" if LOG_COMMAND.search(words) else "other"
+
+
+def output_kind(tool, hint, lines, content):
     if tool == "WebFetch":
         return "page", None
-    if TEST_COMMAND.search(words):
+    if hint == "test":
         return ("test" if any(TEST_TOTAL.match(line) or TEST_FAILURE.match(line) for line in map(unstyled, lines))
                 else "other"), None
-    if re.search(r"(?:^|[ /\n])git diff(?:[ \n]|$)", words):
+    if hint == "diff":
         return ("diff" if any(line.startswith("diff --git ") for line in lines) else "other"), None
-    if re.search(r"(?:^|[ /\n])git log(?:[ \n]|$)", words):
+    if hint == "git-log":
         return ("git-log" if COMMIT.match(lines[0]) or all(ONELINE.fullmatch(line) for line in lines)
                 else "other"), None
     if content.lstrip().startswith(("{", "[")):
@@ -289,7 +300,7 @@ def output_kind(tool, words, lines, content):
             return "json", json.loads(content)
         except (ValueError, RecursionError):
             pass
-    if LOG_LINE.match(lines[0]) or (LOG_COMMAND.search(words) and any(LOG_LINE.match(line) for line in lines)):
+    if LOG_LINE.match(lines[0]) or (hint == "log" and any(LOG_LINE.match(line) for line in lines)):
         return "log", None
     return "other", None
 
@@ -308,7 +319,7 @@ def short_enough(text, size):
     return bytes_used(text) * 4 <= size * 3
 
 
-def cut(item, directory=None, number=1):
+def cut(item, directory=None, number=1, *, hint=None, temporary=False):
     from output_secrets import scan, mask
     from output_store import STORE, find_command, parent_path, record_name, session_name
     tool, response, content, words, session, cwd = item
@@ -362,7 +373,7 @@ def cut(item, directory=None, number=1):
                     (size - bytes_used(excerpt), 0, bytes_used(text) - bytes_used(excerpt)))
         return None
 
-    kind, value = output_kind(tool, words, raw_lines, content)
+    kind, value = output_kind(tool, hint if hint is not None else command_kind(words), raw_lines, content)
     if kind == "json":
         rows = json_summary(lines, failures, value)
         summary = "\n".join(rows)
@@ -392,6 +403,9 @@ def cut(item, directory=None, number=1):
     if any(ord(char) < 32 or ord(char) == 127 for char in str(path)):
         raise ValueError("unprintable output path")
     search = find_command(session)
+    if temporary:
+        script = shlex.quote(str(Path(__file__).absolute().with_name("output.py")))
+        search = f"python3 -I {script} show --match WORDS < {shlex.quote(str(path))}"
     header = f"Output: {size} bytes, {len(raw_lines)} lines. Full output: {path}"
     header += f" | Search: {search} | Masked values: {masked_count}."
     text = header + "\n" + summary
@@ -456,9 +470,9 @@ def deadline(seconds):
         signal.signal(signal.SIGALRM, old)
 
 
-def process(item, *, sample=False):
+def process(item, *, sample=False, hint=None, temporary=False):
     import output_store as store
-    with store.open_parent(create=True, lock=True) as (path, parent), ExitStack() as stack:
+    with store.open_parent(create=True, lock=True, temporary=temporary) as (path, parent), ExitStack() as stack:
         scoped = store.run_scoped()
         output, files, directory, number = None, [], None, 1
         if scoped or item[0] != "Read":
@@ -483,7 +497,7 @@ def process(item, *, sample=False):
             session = store.session_name(item[5], item[4])
             directory = path / store.STORE / session
             number += max((n for folder, _, n, _ in files if folder == session), default=0)
-        result = cut(item, directory, number)
+        result = cut(item, directory, number, hint=hint, temporary=temporary)
         if result is None:
             if sample:
                 raise RuntimeError("sample did not cut")
@@ -491,7 +505,6 @@ def process(item, *, sample=False):
             store.add_savings(counters, {store.session_digest(item[4]): store.ZERO_SAVINGS})
             return None, counts
         updated, stored, saving = result
-        message = json.dumps({"hookSpecificOutput": {"hookEventName": "PostToolUse", "updatedToolOutput": updated}})
         if stored is not None:
             record, data = stored
             if output is None:
@@ -502,7 +515,7 @@ def process(item, *, sample=False):
         if not sample:
             count(counters, counts, changed=True)
             store.add_savings(counters, {store.session_digest(item[4]): saving})
-        return message, counts
+        return updated, counts
 
 
 def health_line():
@@ -551,9 +564,9 @@ def main():
             if item is None:
                 return 0
             judged = True
-            message, _ = process(item)
-            if message is not None:
-                print(message)
+            updated, _ = process(item)
+            if updated is not None:
+                print(json.dumps({"hookSpecificOutput": {"hookEventName": "PostToolUse", "updatedToolOutput": updated}}))
     except Exception as error:
         if judged:
             try:

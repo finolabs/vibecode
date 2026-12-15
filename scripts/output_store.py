@@ -31,6 +31,7 @@ KINDS = ("test", "diff", "git-log", "json", "page", "log", "other")
 SESSION = re.compile(r"[0-9a-f]{16}-[0-9a-f]{16}")
 RECORD = re.compile(r"([1-9][0-9]*)-(" + "|".join(KINDS) + r")\.txt")
 RUN = re.compile(r"fnl-run-[0-9a-f]{16}")
+TEMP_PARENT = f"output-cut-{os.getuid()}"
 
 
 def project_digest(cwd):
@@ -54,6 +55,10 @@ def find_command(session):
 
 def run_scoped():
     return worker_mode() or "FNL_SHARED_SANDBOX_RUN" in os.environ
+
+
+def output_scopes():
+    return (False,) if run_scoped() else (False, True)  # canonical, then Codex's temporary fallback
 
 
 def counter_folder(parent, store):
@@ -134,7 +139,22 @@ def parent_path():
 
 
 @contextmanager
-def open_parent(*, create=False, lock=False):
+def open_parent(*, create=False, lock=False, temporary=False):
+    if temporary:
+        base = Path(os.environ.get("TMPDIR", ""))
+        if not base.is_absolute() or ".." in base.parts:
+            raise FileNotFoundError("no temporary output folder")
+        # macOS may spell its system temporary path through /var or /tmp.
+        base = base.resolve(strict=True)
+        with opened(base, directory=True, search=True) as root:
+            with dr.descend(root, TEMP_PARENT, create=create, private=True) as fd:
+                if lock:
+                    fcntl.flock(fd, fcntl.LOCK_EX)
+                path = base / TEMP_PARENT
+                if not os.path.samestat(os.fstat(fd), path.stat(follow_symlinks=False)):
+                    raise ValueError("output parent changed")
+                yield path, fd
+        return
     path = parent_path()
     if run_scoped():
         parent = opened(path, directory=True)

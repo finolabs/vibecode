@@ -5,7 +5,7 @@ import shlex
 from pathlib import Path
 
 from auto_gate_hook import BRACE, OPAQUE, REDIRECTIONS, ShellReader
-from output_store import RUN, STATE, STORE
+from output_store import RUN, STATE, STORE, TEMP_PARENT
 
 PROTECTED_NAMES = re.compile(
     r"skills|references|rules|agents|instructions|notes|memories|memory|briefs?|handovers?|constitution|"
@@ -43,7 +43,7 @@ PREFIX_WORDS = {"if", "then", "elif", "else", "while", "until", "do", "{", "!", 
 def path_flags(path):
     """Words in a path are matched as complete components."""
     parts = Path(path).parts
-    stored = any(next_part == STORE and (part == STATE or RUN.fullmatch(part))
+    stored = any(next_part == STORE and (part in (STATE, TEMP_PARENT) or RUN.fullmatch(part))
                  for part, next_part in zip(parts, parts[1:]))
     return (stored or any(PROTECTED_NAMES.fullmatch(part) for part in parts),
             stored or any(CREDENTIAL_FILES.fullmatch(part) for part in parts))
@@ -192,7 +192,7 @@ def directory_at(cwd, name):
     return target if target.is_absolute() else cwd / target if cwd is not None else None
 
 
-def bash_words(command, cwd):
+def bash_words(command, cwd, *, plain_exit=False):
     """Return the program links for classification, or None for an exempt command."""
     assignments, commands = {}, []
     previous_cwd = cwd
@@ -229,7 +229,9 @@ def bash_words(command, cwd):
                 words = words[args_start:]
                 program, args = Path(words[0][0]).name, [word for word, _ in words[1:]]
             if program in ("source", ".", "eval", "sh", "bash", "dash", "zsh", "ksh", "fish"):
-                return None
+                if not (plain_exit and program in ("sh", "bash", "dash", "zsh", "ksh")
+                        and len(args) == 2 and args[0] == "-c" and re.fullmatch(r"exit [0-9]{1,3}", args[1])):
+                    return None
             if program in ("cd", "pushd", "popd"):
                 previous_cwd = cwd
                 target = words[1:]

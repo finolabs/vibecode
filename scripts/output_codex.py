@@ -1,0 +1,186 @@
+#!/usr/bin/env python3
+"""Cut stdout from plain Codex shell pipelines."""
+import sys
+from pathlib import Path
+
+if __name__ == "__main__":
+    sys.dont_write_bytecode = True
+    sys.path.insert(0, str(Path(__file__).absolute().parent))
+
+import errno
+import json
+import os
+import re
+import select
+import time
+
+PLAIN = re.compile(r"[a-zA-Z0-9_./,:=@%+\-]+")
+COMMAND = re.compile(r"[a-zA-Z0-9_./,:=@%+'\"&|; \t-]+")
+SESSION = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_-]{0,255}")
+OPERATORS = {"&&", "||", ";", "|"}
+ZSH_KEYWORDS = {"end", "foreach", "repeat", "nocorrect", "noglob"}
+BUILTINS = set("""
+    . : alias autoload bg bind bindkey break builtin bye caller cd chdir command compadd comparguments
+    compcall compctl compdescribe compfiles compgroups compquote comptags comptry compvalues continue
+    declare dirs disable disown echo echotc echoti emulate enable eval exec exit export false fc fg float
+    functions getcap getln getopts hash help history integer jobs kill let limit local log logout mapfile
+    popd print printf pushd pushln pwd read readarray readonly rehash return sched set setcap setopt
+    shift source stat suspend test times trap true ttyctl type typeset ulimit umask unalias unfunction
+    unhash unlimit unset unsetopt vared wait whence where which zcompile zformat zftp zle zmodload
+    zparseopts zprof zpty zregexparse zsocket zstyle ztcp
+""".split())
+UNWRITABLE = {errno.EACCES, errno.EPERM, errno.EROFS, errno.ENOSPC, errno.EDQUOT}
+WINDOW = 5
+CHUNK = 65536
+
+
+def insertions(command, cwd):
+    """Find end offsets and kind hints of eligible pipelines without rebuilding any words."""
+    from output_bash import bash_words
+    from output_cut_hook import command_kind
+    from run_name_gate import ASSIGNMENT, RESERVED, tokens
+
+    if not 0 < len(command) <= CHUNK or not COMMAND.fullmatch(command):
+        return None
+    items = tokens(command)
+    words, pipeline, places = [], [], []
+    for kind, value in [*items, ("op", "")]:
+        if kind == "word":
+            if re.search(r"[;&|]", value.raw) or value.raw.startswith("="):
+                return None
+            words.append(value)
+            continue
+        if kind != "op" or value and value not in OPERATORS:
+            return None
+        if not words:
+            if value == "" and items and items[-1] == ("op", ";"):
+                break
+            return None
+        program = words[0]
+        if (not PLAIN.fullmatch(program.text) or program.text.startswith(("-", "=", "%"))
+                or ASSIGNMENT.match(program.raw) or program.raw in RESERVED or program.raw in ZSH_KEYWORDS):
+            return None
+        pipeline.append(" ".join(word.text for word in words))
+        if value != "|":
+            if program.text not in BUILTINS:
+                end = words[-1].start + len(words[-1].raw)
+                places.append((end, command_kind("\n".join(pipeline))))
+            pipeline = []
+        words = []
+    if not places or bash_words(command, cwd, plain_exit=True) is None:
+        return None
+    return places
+
+
+def decide(event):
+    if (not isinstance(event, dict) or event.get("hook_event_name") != "PreToolUse"
+            or event.get("tool_name") != "Bash"):
+        return None
+    inputs, session, cwd = event.get("tool_input"), event.get("session_id"), event.get("cwd")
+    if (not isinstance(inputs, dict) or inputs.keys() != {"command"}
+            or not isinstance(inputs["command"], str)
+            or not isinstance(session, str) or not SESSION.fullmatch(session)
+            or not isinstance(cwd, str) or not os.path.isabs(cwd) or "\0" in cwd):
+        return None
+    python, script = sys.executable, str(Path(__file__).absolute())
+    if any(not os.path.isabs(path) or not PLAIN.fullmatch(path) for path in (python, script)):
+        return None
+    command = inputs["command"]
+    places = insertions(command, Path(cwd))
+    if not places:
+        return None
+    updated, start = ["set -o pipefail; "], 0
+    for end, hint in places:
+        updated += [command[start:end], f" | {python} -I {script} --cut {hint} {session}"]
+        start = end
+    updated.append(command[start:])
+    return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "allow",
+                                   "updatedInput": {"command": "".join(updated)}}}
+
+
+def hook():
+    try:
+        from output_cut_hook import configuration, deadline
+
+        with deadline(4):
+            if configuration() is not None:
+                raw = sys.stdin.buffer.read(CHUNK * 6 + 1)
+                if len(raw) <= CHUNK * 6:
+                    answer = decide(json.loads(raw))
+                    if answer is not None:
+                        print(json.dumps(answer))
+    except Exception:
+        pass
+    return 0
+
+
+def excerpt(data, hint, session):
+    from output_cut_hook import process
+    from output_store import KINDS, run_scoped
+
+    if (os.environ.get("FNL_OUTPUT_CUT", "").lower() == "off"
+            or hint not in KINDS or not SESSION.fullmatch(session)):
+        return data
+    content = data.decode("utf-8")
+    if "\0" in content:
+        return data
+    item = ("Bash", {"stdout": content, "stderr": ""}, content, "", session, Path.cwd())
+    try:
+        updated, _ = process(item, hint=hint)
+    except OSError as error:
+        if error.errno not in UNWRITABLE or run_scoped():
+            raise
+        updated, _ = process(item, hint=hint, temporary=True)
+    return updated["stdout"].encode() + b"\n" if updated is not None else data
+
+
+def write_bytes(fd, data):
+    pending = memoryview(data)
+    while pending:
+        pending = pending[os.write(fd, pending):]
+
+
+def stream(source, target, render, *, clock=time.monotonic):
+    until = clock() + WINDOW
+    held, overflow, complete = bytearray(), b"", False
+    try:
+        from output_cut_hook import deadline
+        from output_store import MAX_BYTES, THRESHOLD
+
+        while len(held) <= MAX_BYTES:
+            remaining = until - clock()
+            if remaining <= 0 or not select.select([source], [], [], remaining)[0]:
+                break
+            data = os.read(source, min(CHUNK, MAX_BYTES + 1 - len(held)))
+            if data:
+                if len(held) + len(data) > MAX_BYTES:
+                    overflow = data
+                    break
+                held.extend(data)
+                continue
+            complete = True
+            remaining = until - clock()
+            if len(held) > THRESHOLD and remaining > 0:
+                with deadline(remaining):
+                    rendered = render(bytes(held))
+                if clock() < until:
+                    held = rendered
+            break
+    except Exception:
+        pass
+    try:
+        write_bytes(target, held)
+        write_bytes(target, overflow)
+        while not complete and (data := os.read(source, CHUNK)):
+            write_bytes(target, data)
+    except OSError:
+        pass  # A closed pipe must never report an error or fail the pipeline.
+
+
+if __name__ == "__main__":
+    args = sys.argv[1:]
+    if not args:
+        raise SystemExit(hook())
+    if len(args) == 3 and args[0] == "--cut":
+        _, hint, session = args
+        stream(0, 1, lambda data: excerpt(data, hint, session))

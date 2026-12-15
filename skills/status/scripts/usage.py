@@ -44,16 +44,10 @@ def cmd_consent(args):
     print("consent recorded: events kept %d days" % args.retention)
 
 
-def purge_output_cut():
-    sys.path.insert(0, str(HERE.parents[2] / "scripts"))
-    try:
-        import output_store
-    finally:
-        sys.path.pop(0)
-
+def purge_output_scope(output_store, temporary):
     removed, complete = 0, True
     try:
-        with output_store.open_parent(lock=True) as (path, parent), ExitStack() as stack:
+        with output_store.open_parent(lock=True, temporary=temporary) as (path, parent), ExitStack() as stack:
             store = None
             try:
                 store = stack.enter_context(output_store.open_store(path, parent))
@@ -82,6 +76,16 @@ def purge_output_cut():
     except (OSError, ValueError):
         complete = False
     return removed, complete
+
+
+def purge_output_cut():
+    sys.path.insert(0, str(HERE.parents[2] / "scripts"))
+    try:
+        import output_store
+    finally:
+        sys.path.pop(0)
+    results = [purge_output_scope(output_store, temporary) for temporary in output_store.output_scopes()]
+    return sum(removed for removed, _ in results), all(complete for _, complete in results)
 
 
 def cmd_purge(args):

@@ -529,7 +529,7 @@ class OutputCutTest(unittest.TestCase):
 
         with mock.patch.object(os, "open", side_effect=unwritable):
             self.assertEqual(self.run_hook(self.bash()), "")
-        with mock.patch.object(self.hook, "cut", side_effect=lambda *_: signal.raise_signal(signal.SIGALRM)):
+        with mock.patch.object(self.hook, "cut", side_effect=lambda *_, **__: signal.raise_signal(signal.SIGALRM)):
             self.assertEqual(self.run_hook(self.bash()), "")
         self.assertEqual(list(self.store.glob("*/*.txt")), [])
         health = json.loads((self.state / self.hook.COUNTERS).read_bytes())

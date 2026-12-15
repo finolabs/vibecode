@@ -401,6 +401,15 @@ def main(argv=()):
             health = health_line()
         except Exception:
             pass
+    try:
+        from output_cut_hook import deadline
+        import output_store as store
+        if not store.run_scoped():
+            with deadline(0.25), store.open_parent(lock=True, temporary=True) as (path, parent):
+                with store.open_store(path, parent) as output:
+                    store.trim(output, store.inventory(output), expire_only=True)
+    except Exception:
+        pass
     identity = f"Session id: {session}\n" if valid_session and SESSION_ID.fullmatch(session) else ""
     advisory = ""
     if valid_session:

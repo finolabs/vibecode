@@ -22,11 +22,11 @@ from output_store import MAX_BYTES, RECORD, SESSION, STORE_LIMIT, THRESHOLD as O
 
 
 @contextmanager
-def open_store(*, lock=False):
+def open_store(*, lock=False, temporary=False):
     with ExitStack() as stack:
         parent = None
         try:
-            path, parent = stack.enter_context(output_store.open_parent(lock=lock))
+            path, parent = stack.enter_context(output_store.open_parent(lock=lock, temporary=temporary))
             store = stack.enter_context(output_store.open_store(path, parent))
         except FileNotFoundError:
             store = None
@@ -290,25 +290,39 @@ def show_input(args):
     except (OSError, ValueError):
         info = None
     if info is not None and stat.S_ISREG(info.st_mode):
-        with open_store(lock=True) as (store, counters):
-            for session, name, _, entry in output_store.inventory(store) if store is not None else ():
-                if not os.path.samestat(info, entry):
+        error = None
+        for temporary in output_store.output_scopes():
+            with ExitStack() as stack:
+                try:
+                    store, counters = stack.enter_context(open_store(lock=True, temporary=temporary))
+                    files = output_store.inventory(store) if store is not None else ()
+                except (OSError, ValueError) as problem:
+                    error = problem
                     continue
-                with data_root.descend(store, session, private=True) as folder:
-                    content = read_saved(folder, name, stream, entry)
-                if content is None:
-                    raise ValueError('stored output removed')
-                reopened = 0
-
-                def emit(data):
-                    nonlocal reopened
-                    write(data)
-                    reopened += len(data)
-
-                show(args, io.BytesIO(content.encode()), emit=emit)
-                output_store.add_savings(counters, {session[17:]: (0, reopened, 0)})
-                return
+                for session, name, _, entry in files:
+                    if not os.path.samestat(info, entry):
+                        continue
+                    show_saved(args, stream, store, counters, session, name, entry)
+                    return
+        if error is not None:
+            raise error
     show(args, stream)
+
+
+def show_saved(args, stream, store, counters, session, name, entry):
+    with data_root.descend(store, session, private=True) as folder:
+        content = read_saved(folder, name, stream, entry)
+    if content is None:
+        raise ValueError('stored output removed')
+    reopened = 0
+
+    def emit(data):
+        nonlocal reopened
+        write(data)
+        reopened += len(data)
+
+    show(args, io.BytesIO(content.encode()), emit=emit)
+    output_store.add_savings(counters, {session[17:]: (0, reopened, 0)})
 
 
 def build_parser():
@@ -347,10 +361,18 @@ def main(argv=None):
             return 2
         return 0
     try:
-        with open_store(lock=args.command != 'list') as (store, counters):
-            if args.command == 'purge':
-                output_store.purge(store)
-            else:
+        if args.command == 'purge':
+            failure = None
+            for temporary in output_store.output_scopes():
+                try:
+                    with open_store(lock=True, temporary=temporary) as (store, _):
+                        output_store.purge(store)
+                except (OSError, ValueError) as error:
+                    failure = error
+            if failure is not None:
+                raise failure
+        else:
+            with open_store(lock=args.command != 'list') as (store, counters):
                 heading, names = sessions(store, args)
                 if args.command == 'list':
                     prefix = (heading + '\n').encode()
