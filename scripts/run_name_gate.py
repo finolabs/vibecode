@@ -18,6 +18,7 @@ LABEL_LIMIT = 120
 DISPATCH_ID = re.compile(r'd[0-9]{8}-[0-9]{6}-[0-9a-f]{4}')
 SLUG = re.compile(r'[a-z0-9]+(?:-[a-z0-9]+)*')
 ASSIGNMENT = re.compile(r'[A-Za-z_][A-Za-z0-9_]*=')
+VARIABLE_FD = re.compile(r'\{[A-Za-z_][A-Za-z0-9_]*\}')
 MESSAGE = ('Run-name gate: a delegated run must carry its ledger label as the Bash description and write its log '
            'under the ledger log stem (delegate references/loop.md step 4).')
 OPERATORS = ('&&', '||', ';;', '|&', '&>>', '&>', '>>', '<<<', '<<-', '<<', '<>', '>|', '>&', '<&',
@@ -157,7 +158,7 @@ def tokens(command):
                     text.append(char)
                     index += 1
             raw = command[start:index]
-            if raw.isdigit() and index < size and command[index] in '<>':
+            if (raw.isdigit() or VARIABLE_FD.fullmatch(raw)) and index < size and command[index] in '<>':
                 out.append(('io', raw))
             else:
                 out.append(('word', Word(raw, ''.join(text), start)))
@@ -287,6 +288,8 @@ def stdout_target(redirects):
     inherit = None
     targets = {'1': inherit, '2': inherit}
     for io, op, target in redirects:
+        if io is not None and io.startswith('{'):
+            return Ellipsis  # `{fd}>f` opens another descriptor and names it in a variable
         if op in ('<', '<<<'):
             if io in ('1', '2'):
                 return Ellipsis

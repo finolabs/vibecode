@@ -381,6 +381,16 @@ class GateTest(unittest.TestCase):
                         self.assertNotIn("$B", reason)
                         self.assertNotIn("/r/", reason)
 
+    def test_a_variable_descriptor_leaves_only_the_description_check(self):
+        good = f'"/r/.finolabs/logs/{IDENT}-pr-7-code-review.json"'
+        for opened in ("{fd}>/tmp/x", "{fd}>>/tmp/x", "{fd}</tmp/x", "{fd}>&1"):
+            for redirect in (f"{opened} > {good}", f"> {good} {opened}", f"> /tmp/x.json {opened}"):
+                with self.subTest(redirect=redirect):
+                    command = gate_command(redirect=redirect)
+                    self.assertIs(run_name_gate.dispatch(command)[1], Ellipsis)
+                    self.assertIsNone(self.decide(command))
+                    self.assertTrue(self.decide(command, "x").startswith(run_name_gate.MESSAGE))
+
     def test_no_decision_cases(self):
         good = gate_command(redirect=self.good)
         for command, description in [
