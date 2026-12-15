@@ -52,6 +52,15 @@ class History:
 
 
 class StructureTest(unittest.TestCase):
+    def test_only_approve_is_dropped_for_a_malformed_part(self):
+        h = History()
+        h.add(report("security", "APPROVE"))
+        blocked = h.add(report("security", "REWORK").replace("model=synthetic", "part=2/1"))
+        h.add(report("security", "APPROVE").replace("model=synthetic", "part=0/2"))
+        reports = rp.reports(h.comments, can_write, "security")
+        self.assertEqual([item["verdict"] for item in reports], ["APPROVE", "REWORK"])
+        self.assertEqual(rp.decide(h.comments, can_write, "security", [HEAD])["cid"], blocked)
+
     def test_the_marker_first_line_is_unchanged(self):
         body = report("code", "REWORK", blockers=2)
         self.assertTrue(rp.MARKER.fullmatch(body.split("\n", 1)[0]))

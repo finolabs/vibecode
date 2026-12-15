@@ -497,7 +497,9 @@ def reports(comments, can_write, kind):
         try:
             part = review_part((body_lines(body) + [""])[1], kind)
         except ValueError:
-            continue
+            if match[3] == "APPROVE":
+                continue
+            part = None
         found.append({"index": index, "kind": kind, "cid": comment_id(comment), "head": match[2], "verdict": match[3],
                       "created": comment.get("createdAt") or "", "body": body,
                       "count": blocking_count(match[3], body), **({"part": part} if part else {})})
