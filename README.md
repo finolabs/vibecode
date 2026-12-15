@@ -19,7 +19,7 @@ Depth routing, cross-agent delegation and review gates for Claude Code, Codex an
   <a href="#antigravity"><img src="https://img.shields.io/badge/Antigravity-plugin-7FE2CE" alt="Antigravity plugin"></a>
 </p>
 
-<p align="center">vibecode by FINOLABS (plugin <code>finolabs-vibecode</code>) is a set of Agent Skills for AI code review, security review and task delegation in Claude Code, Codex and Antigravity. On Claude Code, at session start it loads about 2,400 tokens from model-invoked skill descriptions, two agent descriptions and a short status note. Four of the skills are user-invoked only.</p>
+<p align="center">vibecode by FINOLABS (plugin <code>finolabs-vibecode</code>) is a set of Agent Skills for AI code review, security review and task delegation in Claude Code, Codex and Antigravity. On Claude Code, at session start it loads about 2,300 tokens from model-invoked skill descriptions, two agent descriptions and a short status note. Four of the skills are user-invoked only.</p>
 
 <p align="center"><strong><a href="https://finolabs.io/finolabs/vibecode/">vibecode on finolabs.io</a></strong> · more from <a href="https://finolabs.io/">FINOLABS</a></p>
 
@@ -198,7 +198,7 @@ The two agent definitions in `agents/` apply the skills above in a fresh context
 | `reviewer` | Is the change good? | A pull request or story is ready: it reads changed hunks and their impact set, or identifies coverage supplied by a native review engine, under `review-gate`. |
 | `security-reviewer` | Is the change safe? | The change crosses a sensitive boundary: it reads the changed files, then every trust path that reaches them, under `security-review-gate`. |
 
-`ledger.py start` checks the routed install and model before writing. A review start also requires the author and the family assigned by `review_route.py`. `delegate_env.py` requires an unused dispatch id for the routed family and install, and checks the model for every family that takes a model flag. Headless dispatch forms use `delegate_env.py` and `run_env.py` for an environment allowlist and `brief_check.py` to lint the brief; finished logs are scanned locally and read through `log_scan.py show`. HOME remains reachable: protection is environment-only, excluding interactive, desktop-app sessions and in-session subagents; private HOME is deferred. See [run hygiene and its limits](docs/specs/run-hygiene.md).
+`ledger.py start` checks the routed install and model before writing. A review start also requires the author and the family assigned by `review_route.py`. `delegate_env.py` requires an unused dispatch id for the routed family and install, and checks the model for every family that takes a model flag. Headless dispatch forms use `delegate_env.py` and `run_env.py` for an environment allowlist and `brief_check.py` to lint the brief; finished logs are scanned locally and read through `log_scan.py show`. Add `--full` for the complete redacted log. HOME remains reachable: protection is environment-only, excluding interactive, desktop-app sessions and in-session subagents; private HOME is deferred. See [run hygiene and its limits](docs/specs/run-hygiene.md).
 
 For multi-unit mechanical batches marked `Batch: mechanical`, `brief_check.py` requires a recorded plan acknowledgment and pilot result with a scale decision before fan-out. The plan, timing, pilot quality and scale decision are advisory (agent judgment). Ordinary handoffs are unchanged.
 

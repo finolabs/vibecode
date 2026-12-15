@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """List the test modules that read a file changed since a base, grouped two per command.
 
-Usage, from the repository root: select_tests.py [--base <ref>]   (default origin/main)
+Usage, from the repository root: select_tests.py [--base <ref>] [--full]   (default origin/main)
 
 A module reads a changed file when its text names the file's path, its file name (Python
 files) or its module name in an import or a quoted string. A changed file counts as changing
@@ -36,6 +36,7 @@ from pathlib import Path, PurePosixPath
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import run_env
+from report_output import LIMIT as REPORT_LIMIT, bounded_lines
 
 COPY_FOLDERS = ('scripts', 'references')
 SKIP_FOLDERS = {'node_modules', '__pycache__'}
@@ -380,6 +381,7 @@ def groups(modules):
 def main(argv=None):
     parser = argparse.ArgumentParser(description='List test modules that read files changed since a base.')
     parser.add_argument('--base', default='origin/main')
+    parser.add_argument('--full', action='store_true', help='print every module and suggested command')
     args = parser.parse_args(argv)
     if not REF.fullmatch(args.base) or '..' in args.base:
         print('select_tests: refused base', file=sys.stderr)
@@ -395,23 +397,24 @@ def main(argv=None):
         return 0
     reasons, unnamed = selected(root, changed)
     modules = sorted(reasons)
-    for name in modules:
-        print(name)
-    for path in unnamed:
-        print(f'no test names: {path}')
+    items = [(name, False) for name in modules]
+    items.extend((f'no test names: {path}', True) for path in unnamed)
     if modules:
-        print()
-        for group in groups(modules):
-            print('python3 -m unittest ' + ' '.join(group))
+        items.append(('', False))
+        items.extend(('python3 -m unittest ' + ' '.join(group), False) for group in groups(modules))
     try:
         hints = class_hints(args.base, root, reasons)
     except Exception:  # noqa: BLE001 - the suggestion is optional: whatever stops it leaves the module list as the answer
         hints = []
     if hints:
-        print()
-        print('While fixing, rerun only the classes that name the changed functions; run the modules once at the end:')
-        for names in hints:
-            print('python3 -m unittest ' + ' '.join(names))
+        items.append(('', False))
+        items.append(('While fixing, rerun only the classes that name the changed functions; '
+                      'run the modules once at the end:', False))
+        items.extend(('python3 -m unittest ' + ' '.join(names), False) for names in hints)
+    if not args.full and sum(len(line.encode()) + 1 for line, _ in items) > REPORT_LIMIT:
+        items.insert(0, (f'selected: {len(modules)} test modules; {len(unnamed)} paths without named tests', True))
+    for line in bounded_lines(items, full=args.full):
+        print(line)
     return 0
 
 

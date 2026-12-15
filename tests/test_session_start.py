@@ -97,6 +97,20 @@ class SessionStartTest(SyntheticStateTest):
         self.assertEqual(out, baseline + b"Repository holder is stale (host=codex "
                                         b"since=2026-12-12T01:00:00Z age=10081m). Ask the user before writing.\n")
 
+    def test_reads_whole_rules_on_startup_and_after_compaction(self):
+        rule = (
+            "Read skills, references, briefs, handovers, host config and scoped instructions to the last line "
+            "with the file-read tool in line ranges, never through a shell command or search excerpt."
+        )
+        for source in ("startup", "compact"):
+            with self.subTest(source=source):
+                raw = json.dumps({"source": source, "session_id": "synthetic"}).encode()
+                self.assertIn(rule.encode(), self.run_hook(raw)[0])
+        for path in ("rules/AGENTS.md", "agents/reviewer.md", "agents/security-reviewer.md",
+                     "skills/handoff/references/brief-template.md"):
+            with self.subTest(path=path):
+                self.assertIn(rule, (ROOT / path).read_text(encoding="utf-8"))
+
     def after_compact(self):
         return self.baseline("on") + hook.COMPACT_TITLE.encode() + hook.COMPACT_DELEGATION.encode()
 

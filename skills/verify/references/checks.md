@@ -4,6 +4,9 @@
 Apply records the SHA-256 of the exact file in the private state folder; a file that differs from it (edited, or committed or checked out on a branch) or has none runs nothing, turns the local receipt off, and says to run `/setup verify` again, so a repository cannot change which commands run.
 The project file is the only store: a missing file runs nothing, and a list saved with 0.2.4 in `## Checks` of the canonical host config is never read, so run `/setup verify` again and delete that section by hand. Undo is `checks_setup.py remove` for this repository. `scripts/checks.py` in this skill runs the list.
 
+
+Large reports may omit passing output and routine detail. Use `--full` on `run`, `show`, `merge-tree` or `usage` to see every line. A full run streams check output as it arrives.
+
 ## Commands
 
 Run from inside the repository:

@@ -288,8 +288,9 @@ def main():
         reader = commands.add_parser("read")
         reader.add_argument("--session", required=True)
         commands.add_parser("latest").add_argument("--repo", required=True)
-        commands.add_parser("survey", help="Show local evidence for registered repositories").add_argument(
-            "--json", action="store_true")
+        survey_parser = commands.add_parser("survey", help="Show local evidence for registered repositories")
+        survey_parser.add_argument("--json", action="store_true")
+        survey_parser.add_argument("--full", action="store_true", help="show every repository")
         for action in ("take", "holder"):
             command = commands.add_parser(action)
             command.add_argument("--repo", required=True)
@@ -318,7 +319,8 @@ def main():
             use_delegate_scripts()
             from handover_survey import render, survey
             try:
-                print_readback(render(survey(handovers, read_holder, REPOSITORY_LIFETIME), args.json))
+                rows = survey(handovers, read_holder, REPOSITORY_LIFETIME)
+                print_readback(render(rows, args.json, full=args.full))
             except (OSError, ValueError):
                 print("Handover survey refused: repository registry unreadable.", file=sys.stderr)
                 return 2

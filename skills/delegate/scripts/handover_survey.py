@@ -14,6 +14,7 @@ import ledger
 import project_store as store
 from record import child_environment
 import repo_registry
+from report_output import LIMIT as REPORT_LIMIT, bounded_lines
 import run_env
 from run_env import DISPATCH_ID
 
@@ -267,14 +268,14 @@ def survey(handovers, read_holder, lifetime):
     return sorted(rows, key=priority)
 
 
-def render(rows, as_json):
+def render(rows, as_json, *, full=False):
     if as_json:
         return json.dumps(rows, ensure_ascii=False) + "\n"
 
     def count(value):
         return "unknown" if value is None else str(value)
 
-    lines = []
+    items = []
     for row in rows:
         holder = row["holder"] or {}
         holder_text = holder.get("host", "unknown" if holder else "none")
@@ -289,11 +290,18 @@ def render(rows, as_json):
         runs = row["open_runs"]
         run_text = "unknown" if runs is None else (", ".join(runs) or "none")
         trees = row["worktrees"] or {}
-        lines.append(f"{row['checkout']} | {row['checkout_state']} | holder {holder_text} | "
-                     f"coordinator {coord_text} | handover {saved} | "
-                     f"later commits {count(row['commits_after_handover'])} | "
-                     f"later ledger records {count(row['ledger_records_after_handover'])} | "
-                     f"open runs {run_text} | "
-                     f"worktrees {count(trees.get('total'))}, dirty {count(trees.get('dirty'))}, "
-                     f"unpushed {count(trees.get('unpushed'))}, incomplete {count(trees.get('unknown'))}")
-    return "\n".join(lines) + ("\n" if lines else "")
+        line = (f"{row['checkout']} | {row['checkout_state']} | holder {holder_text} | "
+                f"coordinator {coord_text} | handover {saved} | "
+                f"later commits {count(row['commits_after_handover'])} | "
+                f"later ledger records {count(row['ledger_records_after_handover'])} | "
+                f"open runs {run_text} | "
+                f"worktrees {count(trees.get('total'))}, dirty {count(trees.get('dirty'))}, "
+                f"unpushed {count(trees.get('unpushed'))}, incomplete {count(trees.get('unknown'))}")
+        blocked = (row["checkout_state"] != "ready" or holder.get("unknown") or not handover.get("available")
+                   or runs is None or row["commits_after_handover"] is None
+                   or row["ledger_records_after_handover"] is None
+                   or any(trees.get(key) != 0 for key in ("dirty", "unpushed", "unknown")))
+        items.append((line, bool(blocked)))
+    if not full and sum(len(line.encode()) + 1 for line, _ in items) > REPORT_LIMIT:
+        items.insert(0, (f"handover survey: {len(rows)} repositories", True))
+    return "".join(line + "\n" for line in bounded_lines(items, full=full))

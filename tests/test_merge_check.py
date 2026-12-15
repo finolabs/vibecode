@@ -15,6 +15,54 @@ from tests.merge_check_fixture import (
 
 
 class MergeCheckTest(unittest.TestCase):
+    def test_large_auto_merge_report_keeps_verdict_and_has_full_advisories(self):
+        from contextlib import redirect_stdout
+
+        shared = "skills/demo/scripts/" + "component/" * 15 + "feature.py"
+        numbers = range(8, 28)
+        current = dict(pr(), baseRefOid=BASE, baseRefName="main")
+        others = {str(i): dict(pr(), baseRefName="main", files=[{"path": shared}]) for i in numbers}
+
+        def fake(*args):
+            if args[:2] == ("pr", "list"):
+                return json.dumps([{"number": i} for i in numbers])
+            if args[:2] == ("pr", "view"):
+                return json.dumps(others.get(args[2], current))
+            raise AssertionError(args)
+
+        def invoke(*args):
+            out = io.StringIO()
+            families = dict(authors=("claude",), posted={"codex"}, reviews={})
+            with patch.multiple(mc, gh=fake, adoption_at=lambda *_: (False, False), permission=lambda *_: True,
+                                auto_merge_setting=lambda *_: ("on", "project"),
+                                compare=lambda *_: ([{"filename": shared, "status": "modified"}], BASE),
+                                required_kinds=lambda *_: ({"code", "security"}, []),
+                                independent_families=lambda *_, **__: families, record_gate=lambda *_: None,
+                                away_receipt=lambda *_: False, route_evidence_note=lambda *_: None), \
+                    patch.object(mc, "tied", return_value=("fixture", None)), redirect_stdout(out):
+                code = mc.main(["7", "--repo", "demo/repo", "--auto-merge", *args])
+            return code, out.getvalue()
+
+        code, short = invoke()
+        self.assertEqual(code, 0, short)
+        self.assertLessEqual(len(short.encode()), 4096)
+        self.assertTrue(short.startswith("AUTO-MERGE OK"))
+        self.assertTrue(short.rstrip().endswith("use --full."))
+        full_code, full = invoke("--full")
+        self.assertEqual(code, full_code)
+        self.assertEqual(full.count("both change"), len(numbers))
+
+    def test_large_blocked_merge_keeps_every_check_and_exit_status(self):
+        checks = [dict(name=f"synthetic-build-check-{i:03d}", status="COMPLETED", conclusion="FAILURE")
+                  for i in range(160)]
+        short = run_cli(pr(checks=checks))
+        full = run_cli(pr(checks=checks), "--full")
+        self.assertEqual((short.returncode, full.returncode), (1, 1))
+        self.assertGreater(len(short.stdout.encode()), 4096)
+        line = next(line for line in full.stdout.splitlines() if line.startswith("BLOCK checks:"))
+        self.assertEqual(line.count("=FAILURE"), 160)
+        self.assertIn(line, short.stdout.splitlines())
+
     def assertBlocked(self, data, reason):
         ok, lines = run(data)
         self.assertFalse(ok, lines)

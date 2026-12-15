@@ -35,7 +35,7 @@ Trunk-based: the default branch stays releasable, and every change reaches it th
 - **Sync**: rebase a branch you have not pushed onto `origin/<base>`; merge the base into a pushed one. For a pull request's branch, route that base merge to its latest implementation head's author family with `delegate`'s `base-merge` pick, even for level 1 work. Rebasing a pushed branch needs authority ("Authority" below).
 - **Default branch**: changes arrive by pull request; an agent never uses a branch-protection bypass, even when its login holds one, and a rejected direct push means: open a pull request.
 - **Merge** through the pull request after the merge check (`review-gate` "Pull requests"), pinned to the reviewed head: `gh pr merge <number> --merge --match-head-commit <sha>` on GitHub.
-- **Worktree sweep**: right after a successful merge, run `python3 -I <this skill's folder>/scripts/worktree_sweep.py list` (read-only); only for the worktree of the pull request just merged, when it is a candidate this agent or its runs created, run exactly the two git commands it prints, and tell the user the rest of the list with sizes (advisory, agent judgment; git enforces its own checks).
+- **Worktree sweep**: right after merging, run `python3 -I <this skill's folder>/scripts/worktree_sweep.py list --full` (read-only); only for the worktree of the pull request just merged, when it is a candidate this agent or its runs created, run exactly the two git commands it prints, and tell the user the rest of the list with sizes (advisory, agent judgment; git enforces its own checks).
 
 ## Authority
 

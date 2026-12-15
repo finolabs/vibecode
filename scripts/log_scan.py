@@ -4,6 +4,7 @@ import argparse
 from contextlib import contextmanager
 import hashlib
 import os
+import re
 from pathlib import Path
 import stat
 import sys
@@ -11,6 +12,7 @@ import time
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from report_output import LIMIT as REPORT_LIMIT, bounded_lines
 import secret_patterns as sp
 
 STATUSES = ('no_findings', 'findings', 'not_scanned')
@@ -209,11 +211,17 @@ def redact(path, *, yes=False, digest=None, root=None):
         return result
 
 
-def emit(result, index=1):
-    print(f"{result['status']} file={index}")
+def scan_lines(result, index=1):
+    yield f"{result['status']} file={index}"
     for hit in result['hits']:
         name = f" name={hit['name']}" if hit['name'] else ''
-        print(f"{hit['kind']} file={index} line={hit['line']}{name}")
+        yield f"{hit['kind']} file={index} line={hit['line']}{name}"
+
+
+LOG_DIAGNOSTIC = re.compile(
+    r"\b(fail(?:ed|ure|ures|s)?|refus(?:al|ed)|block(?:ed|er|ers)?|stop(?:ped)?|missing|error(?:s)?|"
+    r"not_scanned|redacted|no tests? ran|timed out|timeout|wait)\b", re.IGNORECASE)
+
 
 
 def main():
@@ -221,8 +229,10 @@ def main():
     sub = parser.add_subparsers(dest='command', required=True)
     scan_parser = sub.add_parser('scan')
     scan_parser.add_argument('logs', nargs='+')
+    scan_parser.add_argument('--full', action='store_true', help='print every scan result')
     show_parser = sub.add_parser('show')
     show_parser.add_argument('log')
+    show_parser.add_argument('--full', action='store_true', help='print the complete redacted log')
     redact_parser = sub.add_parser('redact')
     redact_parser.add_argument('log')
     redact_parser.add_argument('--yes', action='store_true')
@@ -231,16 +241,26 @@ def main():
     try:
         if args.command == 'scan':
             status = 0
+            items, refusals = [], 0
             for index, path in enumerate(args.logs, 1):
                 try:
                     result = scan(path)
                 except FolderRefused:
-                    print(FOLDER_REFUSED, file=sys.stderr)
+                    refusals += 1
                     result = dict(status='not_scanned', hits=[])
                 except (OSError, ValueError):
                     result = dict(status='not_scanned', hits=[])
-                emit(result, index)
-                status |= result['status'] != 'no_findings'
+                blocked = result['status'] != 'no_findings'
+                items.extend((line, blocked) for line in scan_lines(result, index))
+                status |= blocked
+            reserved = refusals * (len(FOLDER_REFUSED.encode()) + 1)
+            if not args.full and reserved + sum(len(line.encode()) + 1 for line, _ in items) > REPORT_LIMIT:
+                verdict = 'findings or unreadable logs' if status else 'no_findings'
+                items.insert(0, (f'{verdict}: {len(args.logs)} logs', True))
+            for _ in range(refusals):
+                print(FOLDER_REFUSED, file=sys.stderr)
+            for line in bounded_lines(items, full=args.full, reserved=reserved):
+                print(line)
             return int(status)
         if args.command == 'show':
             result = scan(args.log)
@@ -249,10 +269,18 @@ def main():
             except ValueError:
                 print('not_scanned')
                 return 2
-            print(view, end='')
+            if args.full or len(view.encode()) <= REPORT_LIMIT:
+                print(view, end='')
+            else:
+                items = [(result['status'], True)]
+                items.extend((line, bool(LOG_DIAGNOSTIC.search(sp.ANSI.sub('', line))))
+                             for line in view.removesuffix('\n').split('\n'))
+                for line in bounded_lines(items):
+                    print(line)
         else:
             result = redact(args.log, yes=args.yes, digest=args.digest)
-            emit(result)
+            for line in scan_lines(result):
+                print(line)
             if not args.yes:
                 print('digest=' + result['digest'])
                 print('transcript_stores: ~/.codex/sessions ~/.claude/projects')

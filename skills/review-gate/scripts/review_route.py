@@ -32,6 +32,7 @@ from functools import cache
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from report_output import LIMIT as REPORT_LIMIT, bounded_lines
 import data_root as dr
 import assignments as am
 import quota_probe
@@ -1608,20 +1609,33 @@ def show_rounds(args, kinds):
         ledger, complete = None, False
     urls = {review_pr.comment_id(comment): comment.get("url") for comment in comments}
     urls.pop(None, None)
-    views = {}
+    views, lines, deltas = {}, [], []
     try:
         for kind in kinds:
             views[kind] = kind_round(comments, can_write, kind, pr["headRefOid"], pr["baseRefOid"], Path.cwd(), ledger)
             complete = complete and views[kind]["scope"] != "whole:error" and not views[kind].get("unreadable")
-            print("\n".join(round_lines(kind, views[kind], urls)))
+            lines.extend(round_lines(kind, views[kind], urls))
     except (OSError, ValueError, KeyError, TypeError, AttributeError, review_pr.Unknown):
+        for line in lines:
+            print(line)
         print("cannot read the pull request's review rounds", file=sys.stderr)
         return 2
     if args.diff:
         for kind, view in views.items():
             if view["scope"] == "narrowed":
-                print(f"delta {kind}: {view['baseline']}..{pr['headRefOid']}")
-                sys.stdout.write(view["diff"].decode("utf-8", "replace"))
+                deltas.append((f"delta {kind}: {view['baseline']}..{pr['headRefOid']}",
+                               view["diff"].decode("utf-8", "replace")))
+    report = "".join(line + "\n" for line in lines)
+    report += "".join(header + "\n" + diff for header, diff in deltas)
+    if args.full or len(report.encode()) <= REPORT_LIMIT:
+        sys.stdout.write(report)
+    else:
+        items = [(line, True) for line in lines]
+        for header, diff in deltas:
+            items.append((header, True))
+            items.extend((line, False) for line in diff.removesuffix("\n").split("\n") if diff)
+        for line in bounded_lines(items):
+            print(line)
     return 0 if complete else 2
 
 
@@ -1697,6 +1711,7 @@ def main(argv=None):
     parser.add_argument("--rounds", action="store_true",
                         help="with --pr: print each kind's round, baseline, scope and open earlier findings; routes nothing")
     parser.add_argument("--diff", action="store_true", help="with --rounds: print the delta of each narrowed kind")
+    parser.add_argument("--full", action="store_true", help="print the complete review delta with --rounds --diff")
     args = parser.parse_args(argv)
     if args.lane and args.security_trigger:
         return 2
