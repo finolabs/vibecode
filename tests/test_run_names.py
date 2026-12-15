@@ -245,7 +245,7 @@ class NameFlagTest(unittest.TestCase):
         return [str(self.bin / name), *args]
 
     def test_label_is_inserted_for_each_covered_form(self):
-        tail = ["-p", "-n x", "--model", "synthetic-model", "--output-format", "json"]
+        tail = ["-p", "say -n x", "--model", "synthetic-model", "--output-format", "json"]
         code, argv, _ = self.run_wrapper(self.claude("claude", *tail))
         self.assertEqual((code, argv), (0, [str(self.bin / "claude"), "-n", self.label, *tail]))
         code, argv, _ = self.run_wrapper(self.claude("claude", *tail), wrapper=["--hard-cap-minutes", "90"])
@@ -272,6 +272,10 @@ class NameFlagTest(unittest.TestCase):
         alt = dict(self.record, install="claudealt")
         cases = [
             (self.claude("claude", "-p", "go", "--unknown", "--model", "synthetic-model"), {}),
+            (self.claude("claude", "-p", "go", "--unknown=value with spaces", "--model", "synthetic-model"), {}),
+            (self.claude("claude", "-p", "go", "--unknown=value", "--model", "synthetic-model"), {}),
+            (self.claude("claude", "-p", "--unknown=value with spaces", "--model", "synthetic-model"), {}),
+            (self.claude("claude", "-p", "-n x", "--model", "synthetic-model"), {}),  # a prompt that starts with -
             (self.claude("claude", "go", "--model", "synthetic-model"), {}),  # no -p
             (self.claude("claudeother", "-p", "go", "--model", "synthetic-model"),
              {"record": dict(self.record, install="claudeother")}),
@@ -284,7 +288,7 @@ class NameFlagTest(unittest.TestCase):
              {"family": "codex", "record": dict(self.record, agent="codex", install="codexalt")}),
         ]
         for child, options in cases:
-            with self.subTest(child=child[:3]):
+            with self.subTest(child=child[:4]):
                 code, argv, _ = self.run_wrapper(child, **options)
                 self.assertIn(code, (0, 125))
                 if code == 0:

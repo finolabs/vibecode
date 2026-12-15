@@ -407,8 +407,8 @@ def run_name_argv(family, argv, ident):
             if equals and option.startswith('--') and option in CLAUDE_VALUED:
                 if option == '--name':  # read first: its value may hold white space
                     names.append(value)
-            elif not word.startswith('-') or any(char.isspace() for char in word):
-                positional += 1  # the prompt; an option never holds white space
+            elif not word.startswith('-'):
+                positional += 1  # the prompt; one that starts with `-` is an unknown option below
             elif word in CLAUDE_VALUED:
                 if index + 1 >= len(words):
                     return argv
