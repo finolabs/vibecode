@@ -113,6 +113,36 @@ class HandoverRepositoriesTest(HandoverFixture):
         self.assertNotIn("Private next action", output)
         return json.loads(output)
 
+    def large_survey(self, blocked, *args):
+        import handover_survey
+
+        rows = [dict(checkout=f"/synthetic/demos/checkout-{i:03d}",
+                     checkout_state="missing" if blocked else "ready", holder=None,
+                     coordinator=dict(host="codex", install="codexdemo"),
+                     handover=dict(saved_at="2026-01-01T00:00:00Z", available=True),
+                     commits_after_handover=0, ledger_records_after_handover=0, open_runs=[],
+                     worktrees=dict(total=1, dirty=0, unpushed=0, unknown=0))
+                for i in range(80)]
+        with mock.patch.object(handover_survey, "survey", return_value=rows):
+            return self.cli("survey", *args)
+
+    def test_survey_limits_large_report_and_keeps_full_and_json(self):
+        code, out, err = self.large_survey(False)
+        self.assertEqual((code, err), (0, ""))
+        self.assertLessEqual(len(out.encode()), 4096)
+        self.assertTrue(out.startswith("handover survey: 80 repositories"))
+        self.assertTrue(out.rstrip().endswith("use --full."))
+        _, full, _ = self.large_survey(False, "--full")
+        self.assertEqual(len(full.splitlines()), 80)
+        self.assertEqual(self.large_survey(False, "--json"), self.large_survey(False, "--json", "--full"))
+
+    def test_survey_keeps_all_blocked_repositories_and_exit_status(self):
+        code, out, err = self.large_survey(True)
+        self.assertEqual((code, err), (0, ""))
+        self.assertGreater(len(out.encode()), 4096)
+        self.assertEqual(out.splitlines()[1:], self.large_survey(True, "--full")[1].splitlines())
+        self.assertEqual(out.count("| missing |"), 80)
+
     def test_desktop_save_and_take_keep_the_holder_id_and_reachable_coordinator(self):
         repo = self.repository()
         key = hs.repository_key(repo)
