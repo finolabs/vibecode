@@ -640,6 +640,14 @@ class SimpleSetupContractTests(unittest.TestCase):
         self.assertIn("Asked only on an explicit request, `/setup auto-merge` or a sentence asking for auto-merge, at either scope",
                       (REFS / "features/auto-merge.md").read_text())
 
+    def test_posting_and_fallback_guides_point_to_project_setup(self):
+        # Round 5, code B2: Antigravity posting rules and the same-family fallback moved to `/setup project`.
+        for name in ("PRIVACY.md", "skills/delegate/references/agents/antigravity.md",
+                     "skills/review-gate/references/reviewers.md", "skills/help/references/skills/review-gate.md"):
+            text = (ROOT / name).read_text()
+            self.assertNotIn("/setup roles", text, name)
+            self.assertIn("/setup project", text, name)
+
     def test_fresh_install_records_its_version_before_the_first_write(self):
         # Round 3, code B1: `onboard first` returns once host.md exists, so it runs before storage or any grant.
         core = (REFS / "core.md").read_text()
