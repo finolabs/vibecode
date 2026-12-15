@@ -288,20 +288,27 @@ def checkout_line():
         return ""
 
 
-def release_flow_line():
-    """Read settings only, and print fixed words when either release preference is on."""
+def release_flow_line(cwd=None):
+    """Print the effective preferences and the saved stage's fixed next action."""
     try:
-        from project_progress import find_root, release_flow
-        flow = release_flow(find_root(os.getcwd()))
+        from project_progress import RELEASE_STAGE_NEXT, find_root, release_flow, saved_release_stage
+        cwd = cwd or os.getcwd()
+        flow = release_flow(find_root(cwd))
         release, build = flow['release-branch'][0], flow['dev-build'][0]
         if 'on' in (release, build):
-            return f"Release flow: release branch {release}, dev build {build}\n"
+            line = f"Release flow: release branch {release}, dev build {build}"
+            if release == 'on':
+                saved, age = saved_release_stage(cwd, flow)
+                if saved is not None:
+                    stage = saved['stage']
+                    line += f"; {stage}{age}. {RELEASE_STAGE_NEXT[stage]}"
+            return line + '\n'
     except (OSError, ValueError, ImportError):
         pass
     return ""
 
 
-def state_block():
+def state_block(cwd=None):
     # Read the host text once; when the reader is unavailable each line falls back to its own fixed words.
     try:
         import review_config
@@ -318,7 +325,7 @@ def state_block():
             f"Parallel slots: {parallel_words(families)}\n"
             f"{away_line()}"
             f"{overlay_lines()}"
-            f"{release_flow_line()}"
+            f"{release_flow_line(cwd)}"
             f"{checkout_line()}")
 
 
@@ -392,7 +399,8 @@ def main(argv=()):
     text += user_only_line(routing)
     state, health = "", ""
     try:
-        state = state_block()
+        cwd = event.get("cwd")
+        state = state_block(cwd if isinstance(cwd, str) and os.path.isabs(cwd) else None)
     except Exception:
         pass
     if "--output-cut-health" in argv:

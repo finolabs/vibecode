@@ -18,6 +18,38 @@ LINE = ("This session committed the current head and no checks or verify_claim r
 
 
 class ProofNudgeTest(unittest.TestCase):
+    def test_version_test_nudge_asks_for_the_full_suite_only_on_the_release_branch(self):
+        self.start_session(at=int(time.time()) - 5)
+        self.deferred("off")  # Release flow separately defers test proof on a unit branch.
+        import project_store
+
+        project_store.write_setting(self.repo, "release-branch", "on")
+        self.git("switch", "-qc", "dev/v1.2.3")
+        head = self.commit("version")
+        name = project_store.repository_code(self.repo) + ".json"
+        stage = {"version": "v1.2.3", "head": head, "time": int(time.time()),
+                 "counts": {"units": 0, "uncovered": 0}, "stage": "version-test"}
+        path = self.private("state/release-stage") / name
+        path.write_text(json.dumps(stage))
+        path.chmod(0o600)
+        self.git("switch", "-qc", "unit", "refs/heads/dev/v1.2.3")
+        self.commit("unit")
+        self.assertEqual(self.run_hook(), "")
+        self.git("switch", "-q", "dev/v1.2.3")
+        printed = json.loads(self.run_hook())["hookSpecificOutput"]["additionalContext"]
+        self.assertIn("Run the full suite on this release branch.", printed)
+        self.assertEqual(self.run_hook(), "")
+        for record, setting in ((None, "on"), (b"{}", "on"), (b"x" * 4097, "on"),
+                                (json.dumps(stage).encode(), "off")):
+            with self.subTest(setting=setting, present=record is not None):
+                if record is None:
+                    path.unlink()
+                else:
+                    path.write_bytes(record)
+                project_store.write_setting(self.repo, "release-branch", setting)
+                self.commit("new head")
+                self.assert_nudged(self.run_hook())
+
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
