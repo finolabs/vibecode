@@ -1,5 +1,6 @@
 """Tests for skills/review-gate/scripts/merge_check.py: the same-family fallback."""
 
+import json
 import sys
 import tempfile
 import unittest
@@ -542,7 +543,17 @@ class SameFamilyFallbackTest(unittest.TestCase):
         self.assertFalse(self.evaluate()[0])
 
     def test_the_fallback_runs_whatever_routing_picks(self):
-        # Routing picks codex because codex has no reading: the fallback still runs and refuses.
+        from datetime import timedelta
+        import data_root
+        from decision_matrix import recorded_quota_drop, with_recorded_quota
+
+        # Codex has a recorded quota failure but no live quota evidence.
+        stamp = self.iso(timedelta(minutes=-1))
+        data_root.write_data("ledger.jsonl", "\n".join(map(json.dumps, (
+            {"event": "start", "id": "synthetic", "agent": "codex", "model": "gpt-6.2-sol", "ts": stamp},
+            {"event": "finish", "id": "synthetic", "outcome": "quota", "ts": stamp},
+        ))).encode())
+        self.assertIsNotNone(recorded_quota_drop(with_recorded_quota([]), "codex", "gpt-6.2-sol"))
         self.out = [self.out[1]]
         ok, lines = self.evaluate(families=fam("claude", posted={"codex"}))
         self.assertFalse(ok)
