@@ -1,6 +1,6 @@
 # Cutting large tool output
 
-Status: draft; for 0.4.1; scope, the rule text (I1) and the default (I2) are owner decisions of 15/12/2026. Nothing is built yet.
+Status: draft; for 0.4.1; scope and the default (I2) are owner decisions of 15/12/2026. The owner approved a first rule text the same day and then asked for delegated runs, secrets and the other hosts to be covered; the revised text (I1) waits for the owner. Nothing is merged yet.
 
 Most of what enters a coding agent's context is tool output that the agent reads once. This spec keeps the useful part in the context and the rest in a local file, while rules are always read whole.
 
@@ -10,7 +10,8 @@ Most of what enters a coding agent's context is tool output that the agent reads
 - An automatic hook is part of 0.4.1. The threshold is 4,096 bytes.
 - The result must offer every advantage of that plugin, do better, and have none of its weaknesses. No text claims this until part H is measured.
 
-- The rule text of part I is approved, and the hook is off until the user turns it on.
+- The hook is off until the user turns it on.
+- Delegated runs must be covered, the chance that a secret stays on disk must be reduced, and Codex and Antigravity must get the best form their hosts allow.
 
 ## What it must do better
 
@@ -45,7 +46,10 @@ Host facts:
 - Claude Code documents `hookSpecificOutput.updatedToolOutput` for `PostToolUse`. It replaces what the model sees, works for built-in tools and must match the tool's output shape. With a wrong shape the original can be used. Matching hooks run in parallel, and which replacement wins is not documented.
 - A failed Bash call was recorded as plain text, and its output was never replaced in the sample. The documented control for `PostToolUseFailure` only adds context. Failed commands therefore keep their whole output.
 - Observed shapes on 2.1.346 (transcript records, to be confirmed against the live hook input): Bash has `stdout`, `stderr`, `interrupted`, `isImage` and optional keys; a text Read has `type` and `file` with `content`, `filePath`, `numLines`, `startLine`, `totalLines`. Some large Bash outputs already carry `persistedOutputPath`.
-- Codex has `PostToolUse`, but a hook can replace a result only by blocking with feedback. Antigravity is unverified. The hook covers Claude Code only.
+- Codex documents `PostToolUse` for shell commands, failed ones included. `continue: false` replaces the result with the hook's text and the model goes on, also inside code mode; `decision: "block"` does the same but rejects the call inside code mode. Hook text is limited to about 2,500 tokens. The input is normally the output the model would see, so it may already be shortened. A hook runs only after the user trusted it, again after each change. Not tried live.
+- Antigravity documents `overwriteResult` for `PostToolUse`; the last hook that sets it wins. Tried live on CLI 1.5.31 in a headless run with a workspace hook: the agent saw only the replacement, for a command that worked and for one that exited 3. The exit code is in the first line of the result text. The host had already cut a 2,000-line output to about 10 KB and named the file with the rest.
+- In 6,723 Bash outputs above 4,096 bytes, the secret scan found something in 802 (12%), and 33 (0.5%) held a random-looking value that the scan does not know. Values were counted, never read. Leaving every such output whole would lose much of the saving.
+- On macOS, Spotlight showed nothing under the data root, whose name starts with a dot, and `tmutil addexclusion` takes a folder out of Time Machine without extra rights.
 
 ## A. Whole rule files
 
@@ -108,8 +112,7 @@ Enforcer: a test per listed script with a synthetic large case.
 - This plugin's commands that print rules, a brief or a handover.
 - Any read of a stored output.
 - MCP servers the user lists as protected, for example a knowledge base that holds rules.
-- An output in which `secret_patterns.py` finds a secret: it is neither cut nor stored.
-- Delegated runs (worker mode), until gap J1 is settled: most of them run in the shared sandbox, where the store is not writable. The sandbox policy does not change.
+- Output of a command that commonly prints credentials, or that names a file which commonly holds them (D9).
 
 **D3. Rules per kind.** The kind comes from the command's own words and the shape of the text. When they disagree, the kind is "other".
 
@@ -126,13 +129,23 @@ For every kind, the first line gives the original size, the line count, the stor
 
 **D4. Read.** The agent gets the first lines up to the threshold and one line with the total size, the line count and the instruction to read on with a range. Nothing is stored, because the file itself is there.
 
-**D5. The store.** `state/output/` under the canonical data root, one folder per session named by a digest. Folder mode 0700, files 0600, created new, no link followed. The name holds a number and the kind, never the command. At most 8 MiB per output and 256 MiB in all. A file older than 7 days is removed at the next write, and the oldest go first when the total is full. `/status purge` empties it. Nothing is sent anywhere.
+**D5. The store.** `state/output/` under the canonical data root, one folder per session named by a digest. Folder mode 0700, files 0600, created new, no link followed. The name holds a number and the kind, never the command. At most 8 MiB per output and 256 MiB in all. A file older than 24 hours is removed at the next write and at the next session start, and the oldest go first when the total is full. `/status purge` empties it. On macOS the folder is taken out of Time Machine once, when it is created. Nothing is sent anywhere.
+
+In a run that `delegate_env.py` started in the shared sandbox, the store is the folder `output/` in that run's own temporary folder. That folder exists today, has mode 0700, is writable under the current policy and is removed when the run ends, so the sandbox policy does not change. The hook uses it only when the folder's name, owner and mode are the ones the wrapper gives. What must outlive the run belongs in its report.
 
 **D6. Doubt.** Any error, a timeout, an unknown shape, a full or unsafe store: the hook prints nothing and the original output stays. It never denies a tool, always exits 0 and records no metrics event.
 
 **D7. Switches.** Off until the user turns it on in `/setup` with a question of its own (`output_cut` in the canonical machine settings). `FNL_OUTPUT_CUT=off` disables it.
 
 **D8. With context-mode active** both plugins may replace the same output, and the result is undefined. `/setup doctor` names the conflict. The plugin never disables or removes another plugin.
+
+**D9. Secrets.** No scan finds every secret, so both the chance and the time are kept small:
+
+- One list in the script names commands that commonly print credentials (environment dumps, token and keychain commands, secret managers) and files that commonly hold them (`.env` files, key files, credential files). Their output is neither cut nor stored.
+- Before anything is stored, the known patterns and a check for long random-looking values run over the text. Found values are masked in the stored copy and in the replacement, whose first line says how many. Commit ids, digests and lock file hashes are not masked.
+- When the scan itself fails or meets its limits, the output is neither cut nor stored.
+- `output.py` scans again before it prints stored text, and removes a file in which a newer scan finds something. A direct `grep` on the file does not pass through that check.
+- `PRIVACY.md` and the setup question say plainly that a secret can still be missed.
 
 ## E. Health and numbers
 
@@ -178,30 +191,32 @@ Measured offline, by replaying the same recorded tool outputs through both progr
 
 A replay cannot show how an agent reacts to a cut. The return rate therefore comes from a trial on real sessions. If the Read cut fails that row, it is turned off and the owner is told.
 
-## I. Approved rule text
+## I. For the owner
 
-**I1.** (owner, 15/12/2026; a new scoped exception in `CLAUDE.md`; `PRIVACY.md` gains the section "Output cutting" with the same text):
+**I1. Revised rule text** (replaces the text approved on 15/12/2026; a new scoped exception in `CLAUDE.md`; `PRIVACY.md` gains the section "Output cutting" with the same text):
 
-> Sixteenth scoped exception (owner decision, 15/12/2026; design in `docs/specs/output-cut.md`): the output hook on Claude Code. It is one `PostToolUse` hook for `Bash` and `Read`, and for `WebFetch` and MCP tools once their result shape is proven, in its own group, never in the metrics group, launched as the run-name gate is. It is off unless the user turned it on in `setup` with a consent question of its own, recorded as on in the `output_cut` area of the canonical machine settings; if that cannot be resolved it is off. It reads the hook input's `tool_name`, `tool_input`, `tool_response`, `session_id` and `cwd`. When a successful text output is above 4,096 bytes and no exemption of the spec applies, it replaces what the model sees with a shorter form that follows the spec's rules for that kind of output and keeps every line that shows a failure. Instruction files, skills, references, briefs, notes, handovers, memory files, ranged reads, stored outputs, MCP servers the user protects and any output in which a secret is found are never replaced. Except for `Read`, it stores the whole original output in `state/output/` of the data root's private state folder: owner-only, under digests and a kind word, at most 8 MiB per output and 256 MiB in all, removed after 7 days at the next write. This is the one place where the plugin stores tool output. Beside it, it stores integer counters and the last error class. The session-start hook may test the cut on a built-in sample and print one fixed line when it does not work, and after a compaction may list at most five stored outputs by number, kind and size. It never changes a command or a file, never denies or blocks anything, always exits 0, records no metrics event and sends nothing anywhere. On any error or doubt the original output stays. `FNL_OUTPUT_CUT=off` disables it. It does not cover Codex or Antigravity. No code for it lands before this rule is merged or approved by the owner with its pull request.
+> Sixteenth scoped exception (owner decision, pending; design in `docs/specs/output-cut.md`): the output hook.
+>
+> - **Hook.** One `PostToolUse` hook in its own group, never in the metrics group. On Claude Code it is launched as the run-name gate is and covers `Bash` and `Read`, and `WebFetch` and MCP tools once their result shape is proven. On Codex and Antigravity it covers shell commands, in each host's documented form, only after a recorded live run proved it there in an interactive and in a headless session.
+> - **Opt-in.** It is off unless the user turned it on in `setup` with a consent question of its own, recorded as on in the `output_cut` area of the canonical machine settings. If that cannot be resolved it is off.
+> - **What it does.** It reads the tool's name, input and output, the session id, the working folder and, in a delegated run, the name of the run's temporary folder. When a text output is above 4,096 bytes and no exemption of the spec applies, it replaces what the model sees with a shorter form that follows the spec's rules for that kind of output and keeps every line that shows a failure.
+> - **Never replaced.** Instruction files, skills, references, briefs, notes, handovers, memory files, ranged reads, stored outputs, MCP servers the user protects, and commands and files that commonly show credentials.
+> - **What it stores.** Except for `Read`, the original output, with found secrets masked, in `state/output/` of the data root's private state folder: owner-only, under digests and a kind word, at most 8 MiB per output and 256 MiB in all, removed after 24 hours at the next write or session start. In a run that `delegate_env.py` started in the shared sandbox, the store is a folder in that run's own temporary folder, which is removed with it. This is the one place where the plugin stores tool output. A secret that the scan does not know can stay there until its file is removed. Beside it, the hook stores integer counters and the last error class.
+> - **Other programs.** On macOS it runs the system's `/usr/bin/tmutil addexclusion` once on the store it created, and nothing else.
+> - **Session start.** The session-start hook may remove expired files, test the cut on a built-in sample and print one fixed line when it does not work, and after a compaction may list at most five stored outputs by number, kind and size.
+> - **What it never does.** It never changes a command, a file or the sandbox policy. On Codex it uses the host's field that replaces a finished command's result, and never to stop the turn. It denies nothing, always exits 0, records no metrics event and sends nothing anywhere. On any error or doubt the original output stays.
+> - **Off switch.** `FNL_OUTPUT_CUT=off`.
+> - No code for it lands before this rule is merged or approved by the owner with its pull request.
 
-**I2. Default.** Off until the user turns it on (owner, 15/12/2026). The sentence about the setup question is part of I1 above.
+**I2. Default.** Off until the user turns it on (owner, 15/12/2026). The consent question is part of I1.
 
-A change of substance to this text goes back to the owner.
+## J. Other hosts
 
-## J. Open gaps
+**J1. Codex.** The hook answers with `continue: false` and the shorter form as its text, at most 4,096 bytes. The first line says that the command finished and how. It never uses the flag that skips hook trust; the user trusts the hook once per change, and `/setup doctor` says when that is missing. Open until tried live: the field that carries the text, the shape of the input, `codex exec`, and whether the agent goes on as after a normal result.
 
-| Gap | State | Proposal |
-| --- | --- | --- |
-| Delegated Claude Code runs are never cut | the store is not writable there, and I1 names one store | J1, needs the owner's yes because it changes I1 |
-| Codex | a hook can replace a result only by blocking with feedback | J2, a live check first |
-| Antigravity | unverified | a live check first; no promise |
-| A secret the scan misses is stored | remains for up to 7 days in an owner-only file | J3 |
+**J2. Antigravity.** The hook answers with `overwriteResult`, for `run_command` only. It keeps the first line, which holds the exit code, and the host's own line that names the full output. It is installed with the plugin's other Antigravity hooks, after its own yes. The saving per output is smaller, because the host cuts at about 10 KB. Open until tried live: an interactive session and the hook file of the user scope.
 
-**J1. Runs in the shared sandbox.** Each such run already has its own temporary folder, created with mode 0700, writable under the current policy and removed when the run ends. The hook would store there, under `output/`, with the limits of D5. The sandbox policy stays as it is. `find` and `list` work inside the run only; nothing of it reaches the later search across sessions. The cost: the coordinator cannot open a run's stored outputs after the run. The text to add to I1: "In a run that `delegate_env.py` started in the shared sandbox, the store is a folder in that run's own temporary folder, which is removed with it."
-
-**J2. Codex.** The Codex documentation says that a blocking `PostToolUse` hook replaces the result with its feedback while the command stays done. Whether the agent then treats a good command as failed is not known. A trial on a throwaway repository answers it. Extending the rule to Codex is a change of I1 and goes to the owner with that result.
-
-**J3. Missed secrets.** The scan knows token prefixes, bearer headers and sensitive names, not every secret. The limits are the file mode, the 7 days and `/status purge`. The setup question says this in plain words. A shorter time limit is possible at the cost of search across sessions.
+**J3. Claude Code in a delegated run.** To be proven live: the hook runs in a wrapped headless run and sees the run's temporary folder.
 
 ## Units and order
 
@@ -209,9 +224,11 @@ A change of substance to this text goes back to the owner.
 | --- | --- | --- | --- |
 | Spec | this file and its index row | one, docs only | nothing |
 | U1 | A, B, C | one | nothing |
-| U2 | D for Bash and Read, E1, the rule and privacy text | one | nothing |
+| U2 | D for Bash and Read with delegated runs and secrets, E1, the rule and privacy text | one | I1 before it is marked ready |
 | U3 | E2, E3, F, G and the setup question | one | U2 and the 0.4.1 setup redesign |
 | U4 | D for WebFetch and MCP | one | U2 and a live check of both result shapes |
+| U5 | J1, Codex | one | U2 and a live check, for which the user trusts a test hook once |
+| U6 | J2, Antigravity | one | U2 |
 | Proof | H | a report, no product change | U2 and U3; U4 for its own rows |
 
 Until U3 lands nobody can turn the hook on through `/setup`, so U2 ships switched off. The trial starts after U3, through that question. Whether U4 stays in 0.4.1 is not decided.
@@ -225,16 +242,16 @@ Until U3 lands nobody can turn the hook on through `/setup`, so U2 ships switche
 5. Existing parsers of those scripts pass their tests with no changed format.
 6. No protected file is cut: a test runs every name class of D2 through Read and through Bash, including a symlink and a variable path.
 7. Each kind of D3 has a synthetic case, and every failure line of it is in the replacement.
-8. The stored file equals the original output byte for byte, with mode 0600. The size, total and age limits hold, and a link in the store's place means no change.
-9. A secret in the output means no cut and no stored file.
+8. The stored file equals the original output byte for byte, masked values aside, with mode 0600. The size, total and age limits hold, and a link in the store's place means no change.
+9. A known secret and a random-looking value are masked in the stored file and in the replacement; commit ids, digests and lock file hashes are not. Output of a credential command or file is neither cut nor stored.
 10. Malformed input, an unknown shape, an unwritable store and a timeout leave the original output.
 11. A broken store and a broken cut are each reported once at the next session start, and a healthy one prints nothing.
 12. `find` returns the line that holds a known word from a stored output, with and without FTS5, and never reads another repository's outputs.
 13. The existing gates judge `<heavy command> | output.py show` as they judge the heavy command alone.
 14. The added time per call is measured on small and large outputs and reported in the pull request.
-15. One live Claude Code session, with context-mode disabled only in that test setup, shows the replacement in the main session and in a subagent.
+15. One live Claude Code session, with context-mode disabled only in that test setup, shows the replacement in the main session, in a subagent and in a delegated run in the shared sandbox, whose store is gone after the run.
 16. Every row of part H has a measured value before any text compares the two.
 
 ## Not here
 
-Paid evaluation runs, removing context-mode from any install, cutting output on Codex or Antigravity, and any text added to prompts.
+Paid evaluation runs, removing context-mode from any install, and any text added to prompts.
