@@ -1,0 +1,121 @@
+# Version flow: one order from unit to release
+
+Status: settled by owner decision, 15/12/2026 (the table and the four points below). It replaces, for a repository that uses a release branch, the ready point of `review-scope.md` I1, the rule that a unit pull request needs a security review, and the review of the release pull request's whole diff. R2 of the same spec (coverage by unit reviews) is built here.
+
+## Goal
+
+A version is built from several unit pull requests. Each is reviewed for code at once, so faults are fixed while the change is small and branches do not drift apart. Tests run after every unit is merged. Security is reviewed once, on the tested version. Then the version goes to the default branch.
+
+The order is a routing rule, so `coding-router` owns it. Text alone does not hold an order, so scripts decide the stage and refuse a step that comes too early, and hooks remind.
+
+## When it applies
+
+The repository's approved project settings have `release-branch` on, and an open release branch `dev/v<MAJOR>.<MINOR>.<PATCH>` exists. Everywhere else the rules stand as they were:
+
+- A **hotfix**, a release of one unit and a repository without a release branch: the pull request into the default branch carries the code review, the tests and the security review itself.
+- A **stricter repository rule** stays until its owner changes it. A repository that wants a security review on every unit writes it in its scoped instructions, and the agent adds `add=security` to the router marker (adding it is advisory, agent judgment; once added, `merge_check.py` requires it).
+
+## Stages
+
+`coding-router` `references/version-flow.md` holds this table. Other skills keep how to do their own step and do not restate the order.
+
+| Stage | Recognised by | Next action | Not done here |
+| --- | --- | --- | --- |
+| `build` | a unit of the version is still a draft or unmerged work | finish it; its delegate runs its own targeted tests once | full suite, security review |
+| `unit-review` | a ready pull request into the release branch has no counted `APPROVE` for code (docs or UI by content) | one review of each kind its content needs | full suite, security review |
+| `unit-merge` | it has them | merge on the owner's go or under auto-merge | another review or test round |
+| `version-test` | every unit is merged; no clean full run at the release branch head | open the release pull request as a draft; run the full suite once | security review |
+| `test-fix` | the last run at the head has new failures, or a fix pull request is open | one fix pull request per cause; its code review covers the fix only; after the merge rerun the failed and affected modules | security review, review of the rest |
+| `version-security` | the full suite is clean at the head; no counted security verdict | mark the release pull request ready; one security review of the whole version | code review of covered commits |
+| `security-fix` | the security review has open findings | a fix pull request as in `test-fix`; the next security round covers only the fix and the open finding ids | a new whole review |
+| `release` | coverage, full suite and security review all hold at the head | merge the release pull request on the owner's go; tag per `versioning` | |
+| `unknown` | evidence is missing, unreadable or contradicts itself | the reason is printed; settle it first | any step that depends on it |
+
+**Reruns.** Inside a fix loop only the failed and affected modules run. When the code changed after the last full run, the full suite runs once more at the last head, before the release.
+
+## Scripts
+
+### `release_stage.py` (new, `review-gate`)
+
+`release_stage.py [--repo <owner/name>] [--json]` prints the stage, the next action and what is missing, one line each. It reads the release branch, the open pull requests into it and the release pull request through the same host CLI calls `merge_check.py` uses, the posted review markers, the batch receipts of `heavy_run.py run --batch` and, where `hosted-ci` is on, the hosted checks of the release pull request. It decides nothing new: which reviews count is `merge_check.py`'s answer, which tests count is its batch or hosted check answer.
+
+It saves the last answer in the private state folder, `state/release-stage/<repository code>.json`: stage, head, version, time, counts. No title, path, finding text or branch name other than the version. Hooks read only that file.
+
+Two release branches open at once, a missing object, an unreadable setting or a failed read gives `unknown` with its reason.
+
+### `review_route.py`
+
+With `--pr` it reads the base branch.
+
+- A pull request into the release branch: `security` is refused unless the router marker adds it. The refusal names the stage and the next action.
+- The release pull request: `security` is refused until the full suite is clean at its head. `code` is refused while the unit reviews cover every commit; uncovered commits are listed and only they are routed.
+
+### `merge_check.py`
+
+Both modes hold only when the checkout's `origin` is the repository named and its approved settings have `release-branch` on. Otherwise today's rules apply.
+
+- **Unit mode** (base is a release branch): needs the code review, and the docs or UI review its content needs. It asks for no security review and no test receipt. Hosted checks that exist must pass. The line `security: at the version` says where that review is.
+- **Version mode** (head is a release branch, base is the default branch):
+  1. **Coverage.** Every non-merge commit in `base..head` lies in the reviewed range of a merged pull request into that release branch with a counted review of each kind its files need, security excepted. A merge commit counts when its tree is the one `git merge-tree` computes, or differs only in `CHANGELOG.md` with both sides' entries kept. What is left is listed by commit and needs a code review on the release pull request.
+  2. **Tests.** A full run at the head with no new failure: the batch receipt over every test module, or passing hosted checks where `hosted-ci` is on.
+  3. **Security.** A counted security review at the head.
+
+  Changed files come from local Git, not from the host's comparison, which stops at 300 files. `--independent` and `--auto-merge` apply to each unit review that coverage counts, so one same-family review in the version turns auto-merge off for it.
+- **Changelog.** `review_carry.py` reads an `Unreleased` section whose entries stand outside a `###` group, so a base merge that only joins changelog entries keeps its reviews.
+
+### Security review in parts
+
+A version is larger than one reviewer can read. The coordinator splits it by pillar on one head. Each part's marker has `part=<i>/<n>` on its second line. The kind counts when every part of one `n` has an `APPROVE` at that head; one `REWORK` blocks. Findings keep the comment id and number they have today. The last part also reads what crosses the parts.
+
+### Tests, briefs and continuous integration
+
+- `select_tests.py --all` prints every test module for the release branch.
+- `heavy_run.py run --batch` over the full list on any branch other than the release branch prints one note that the full suite belongs to the version test stage (advisory). It still runs.
+- `review_brief.py` writes `Stage: <stage>`, and for a fix pull request limits the scope to the fix. `brief_check.py` refuses a review brief whose kinds do not fit its stage.
+- Hosted CI of this repository: a pull request into a release branch runs the light checks; the test shards run on a pull request into the default branch. The required check passes without shards only when the base is a release branch.
+
+## Hooks
+
+Hooks remind and never deny. They make no network call. They read the saved stage, and print its age when it is older than an hour or its head is no longer the local release branch head.
+
+| Hook | What it adds |
+| --- | --- |
+| `session_start.py` (Claude Code, Codex), after a compaction too | the stage and next action on the `Release flow:` line |
+| `merge_notice_hook.py` (Claude Code) | after `gh pr merge`: run `release_stage.py` for what comes next |
+| `proof_nudge.py` (Claude Code) | stays quiet about tests on a unit branch; asks for the full run on the release branch in `version-test` |
+
+Codex has only the session-start line. Antigravity has no plugin hooks, so `rules/AGENTS.md` sends it to `release_stage.py`. The script refusals hold on all three hosts.
+
+## Enforcers
+
+| Rule | Enforcer |
+| --- | --- |
+| The order of the stages | agent judgment, advisory; the refusals below catch a step taken too early |
+| Which stage it is | `release_stage.py` |
+| Code review only on a unit pull request | `review_route.py`, `merge_check.py` |
+| Full suite after the last unit merges | hosted CI, `merge_check.py` version mode |
+| A fix review covers only the fix | `review_route.py`, `review_brief.py` |
+| One security review after clean tests | `review_route.py`, `merge_check.py` version mode |
+| Coverage before the default branch | `merge_check.py` version mode |
+| Merges wait for the owner | unchanged: auto-merge rule, agent judgment |
+
+## Acceptance
+
+1. Asked to "review this PR", "run the tests" or "is it ready to release", an agent takes the table's next action at each stage. The same three requests in a repository without a release branch, and in one whose rules ask for a security review per pull request, follow that repository's rules.
+2. `release_stage.py` names each stage from fixtures, and gives `unknown` for two release branches, a missing receipt folder and an unreadable setting.
+3. `review_route.py` refuses a security review on a unit pull request and an early one on the release pull request, and allows both with `add=security` and after a clean run.
+4. `merge_check.py` unit mode passes with a code review alone and still blocks on a missing docs or UI review, a `REWORK` and a failed hosted check. A pull request into a branch that only looks like a release branch, or without the approved setting, gets today's rules.
+5. Version mode blocks on one uncovered commit, a conflict resolution outside the changelog, a missing full run, a run at an older head and a missing security part. It passes above 300 changed files.
+6. A hotfix and a pull request into the default branch from any other branch need code, security and tests as today.
+7. Each hook prints nothing on a missing or malformed stage file.
+8. No skill other than `coding-router` states the order. Size limits hold: the table is a reference that the router loads only for release branch work.
+
+## Pull requests
+
+| Unit | Content |
+| --- | --- |
+| A | this spec, the `CLAUDE.md` rule, the router reference and the trimmed skill texts, help, setup text, upgrade note |
+| B | `release_stage.py`, unit and version mode in `merge_check.py`, the changelog fix, `review_route.py`, security parts |
+| C | `select_tests.py --all`, the `heavy_run.py` note, briefs, hooks, CI |
+
+B lands before C. Version 0.4.1 itself is released through this flow.

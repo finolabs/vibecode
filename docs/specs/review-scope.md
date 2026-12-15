@@ -210,6 +210,8 @@ In "Reviews", after "Independence":
 
 Status: settled by owner decision, 10/12/2026 ("Duyệt cả gói": the whole package below, with R1 to R4 as recommended). The code lands in later pull requests: `heavy_run.py run --batch` in one dispatched separately, the rest after it. Line numbers are those of `dev/v0.4.0` at `2f28f1c9`.
 
+Replaced in part (owner decision, 15/12/2026): in a repository that uses a release branch, `version-flow.md` replaces the ready point of I1 and the review kinds of unit and release pull requests, and builds R2.
+
 ### I1. What changes
 
 Part C lands each spec as one unit; worker mode (`docs/specs/worker-mode.md`) makes the delegate's single `verify_claim.py` run the task layer's test evidence. 0.4.0 showed that most of the test time went to many small runs, each paying admission, and to tests repeated on every review round. Part I keeps part C's unit and moves the tests to three **test points**:
