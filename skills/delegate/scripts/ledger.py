@@ -7,12 +7,13 @@ in the resolved data root. Environment variables cannot redirect the ledger.
 
 import argparse
 import codecs
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, contextmanager, redirect_stderr
 try:
     import fcntl
 except ImportError:
     raise ImportError("finolabs-vibecode needs POSIX file APIs (pwd, fcntl) and supports macOS and Linux; on Windows run it under WSL.") from None
 import hashlib
+import io
 import json
 import math
 import os
@@ -933,18 +934,37 @@ def minutes(start, finish):
     return delta.total_seconds() / 60
 
 
+def print_report(items, verdict, full, errors=""):
+    from report_output import LIMIT as REPORT_LIMIT, bounded_lines
+
+    reserved = len(errors.encode())
+    if (not full and (not items or items[0][0] != verdict)
+            and reserved + sum(len(line.encode()) + 1 for line, _ in items) > REPORT_LIMIT):
+        items.insert(0, (verdict, True))
+    if errors:
+        sys.stderr.write(errors)
+    for line in bounded_lines(items, full=full, reserved=reserved):
+        print(line)
+
+
 def cmd_open(args):
     ended = {}
-    starts, finishes = load(ended)
+    errors = io.StringIO()
+    with redirect_stderr(errors):
+        starts, finishes = load(ended)
     current = datetime.now(timezone.utc)
+    items = []
     for dispatch_id, s in starts.items():
         if args.project is not None and s["project"] != args.project:
             continue
         if dispatch_id not in finishes:
             age = (current - datetime.fromisoformat(s["ts"])).total_seconds() / 60
             mark = f"  ended exit={ended[dispatch_id]['exit']}" if dispatch_id in ended else ""
-            print(f"{dispatch_id}  {s['ts']}  age {age:.0f}/{s.get('budget_min', '?')} min  "
-                  f"{s['agent']}/{s['model']}  {s['project']}: {s['task']}{mark}")
+            budget = s.get("budget_min")
+            line = (f"{dispatch_id}  {s['ts']}  age {age:.0f}/{s.get('budget_min', '?')} min  "
+                    f"{s['agent']}/{s['model']}  {s['project']}: {s['task']}{mark}")
+            items.append((line, bool(mark) or (type(budget) is int and age > budget)))
+    print_report(items, f"ledger: {len(items)} open dispatches", args.full, errors.getvalue())
 
 
 STALE_STATE = "state/ledger-stale"
@@ -1402,14 +1422,14 @@ def pick_rows(since=None, project=None):
     return [counts[name] for name in sorted(counts)]
 
 
-def print_pick_rows(rows):
-    print()
-    print("preferred order (shares over dispatches with a pick rank)")
-    print(f"{'agent':<16}{'ranked':>8}{'rank 1':>8}{'lower':>8}{'outside':>9}{'left out':>10}")
+def print_pick_rows(rows, emit):
+    emit("")
+    emit("preferred order (shares over dispatches with a pick rank)")
+    emit(f"{'agent':<16}{'ranked':>8}{'rank 1':>8}{'lower':>8}{'outside':>9}{'left out':>10}")
     for r in rows:
         n = r["ranked"]
         shares = [f"{r[k] / n:.0%}" if n else "-" for k in ("first", "lower", "outside")]
-        print(f"{r['agent']:<16}{n:>8}{shares[0]:>8}{shares[1]:>8}{shares[2]:>9}{r['left_out']:>10}")
+        emit(f"{r['agent']:<16}{n:>8}{shares[0]:>8}{shares[1]:>8}{shares[2]:>9}{r['left_out']:>10}")
 
 
 def away_rows(since=None, project=None):
@@ -1459,9 +1479,9 @@ def away_rows(since=None, project=None):
     return rows
 
 
-def print_away_rows(rows):
-    print()
-    print("away decisions per lease (no question or option text is kept)")
+def print_away_rows(rows, emit):
+    emit("")
+    emit("away decisions per lease (no question or option text is kept)")
     for r in rows:
         started = datetime.fromtimestamp(r["lease_start"], timezone.utc).isoformat(timespec="minutes")
         rungs = ", ".join(f"{k} {v}" for k, v in r["by_rung"].items()) or "none settled"
@@ -1469,8 +1489,9 @@ def print_away_rows(rows):
         p = r["table_p"]
         spread = f"n {p['n']}, min {p['min']:.2f}, median {p['median']:.2f}, max {p['max']:.2f}" if p["n"] else "n 0"
         share = f"reversed {r['reversed']} of {r['reviewed']} reviewed" if r["reviewed"] else "none reviewed yet"
-        print(f"lease {started}: {r['decisions']} decisions ({r['no_precedent']} without precedent); by rung: {rungs}; "
-              f"advisors: {advisors}; table top p: {spread}; parked {r['parked']}; denied questions {r['denied']}; {share}")
+        emit(f"lease {started}: {r['decisions']} decisions ({r['no_precedent']} without precedent); by rung: {rungs}; "
+              f"advisors: {advisors}; table top p: {spread}; parked {r['parked']}; denied questions {r['denied']}; {share}",
+             required=bool(r["denied"]))
 
 
 # Metrics 1 and 2 of docs/specs/dashboard-metrics.md: the effort scorecard and the quota a dispatch spent. The two
@@ -1931,82 +1952,99 @@ def quota_rows(since=None, project=None, model_key=None):
             "unreadable": unreadable}
 
 
-def print_scorecard_rows(rows):
+def print_scorecard_rows(rows, emit):
     if not rows:
-        print("ledger: no finished dispatches match")
+        emit("ledger: no finished dispatches match")
         return
-    print(f"{'kind':<10}{'level':>6}  {'row':<22}{'runner':<16}{'model':<28}{'family':<12}{'effort':<9}{'runs':>5}"
+    emit(f"{'kind':<10}{'level':>6}  {'row':<22}{'runner':<16}{'model':<28}{'family':<12}{'effort':<9}{'runs':>5}"
           f"{'1st-pass':>10}{'rework':>8}{'escalated':>11}")
     for r in rows:
         rate = "n<5" if r["small"] else f"{r['first_pass']:.0%}"
-        print(f"{r['kind']:<10}{r['level']:>6}  {r.get('row', '-'):<22}{r['runner']:<16}{r['model']:<28}"
+        emit(f"{r['kind']:<10}{r['level']:>6}  {r.get('row', '-'):<22}{r['runner']:<16}{r['model']:<28}"
               f"{r.get('family', '-'):<12}{r['effort']:<9}{r['runs']:>5}{rate:>10}{r['rework']:>8.1f}"
               f"{r['escalations']:>11}")
-    print("escalated: a later run of the same project, task and kind within 7 days at more effort or another model")
+    emit("escalated: a later run of the same project, task and kind within 7 days at more effort or another model")
 
 
-def print_quota_rows(result):
+def print_quota_rows(result, emit):
     total = result["measured"] + sum(result["unmeasured"].values())
-    print(f"measured {result['measured']} of {total} finished runs")
+    emit(f"measured {result['measured']} of {total} finished runs")
     if result["rows"]:
-        print(f"{'family':<8}{'pool':<18}{'model':<28}{'effort':<9}{'pairs':>6}{'median pp':>11}")
+        emit(f"{'family':<8}{'pool':<18}{'model':<28}{'effort':<9}{'pairs':>6}{'median pp':>11}")
         for r in result["rows"]:
             median = f"{r['median_pp']:.1f}" + (" n<5" if r["small"] else "")
-            print(f"{r['family']:<8}{r['pool']:<18}{r['model']:<28}{r['effort']:<9}{r['pairs']:>6}{median:>11}")
-    print("unmeasured: " + ", ".join(f"{k} {v}" for k, v in result["unmeasured"].items()))
+            emit(f"{r['family']:<8}{r['pool']:<18}{r['model']:<28}{r['effort']:<9}{r['pairs']:>6}{median:>11}")
+    emit("unmeasured: " + ", ".join(f"{k} {v}" for k, v in result["unmeasured"].items()))
     if result["unreadable"]:
-        print(f"{result['unreadable']} unreadable ledger lines: no run measured")
-    print("a drop includes any interactive use of that install during the run")
+        emit(f"{result['unreadable']} unreadable ledger lines: no run measured", required=True)
+    emit("a drop includes any interactive use of that install during the run")
 
 
 def cmd_summary(args):
+    items = []
+
+    def emit(line, *, required=False):
+        items.append((line, required))
+
     if args.scorecard or args.quota:
         reader, printer = (scorecard_rows, print_scorecard_rows) if args.scorecard else (quota_rows, print_quota_rows)
         result = reader(since=args.since, project=args.project, **({"by_row": True} if args.scorecard else {}))
         if args.json:
             print(json.dumps(result))
         else:
-            printer(result)
+            printer(result, emit)
+            if args.quota:
+                verdict = items[0][0]
+                items[0] = (verdict, True)
+            else:
+                count = sum(row["runs"] for row in result)
+                verdict = f"ledger: {count} finished dispatches" if count else items[0][0]
+            print_report(items, verdict, args.full)
         return
-    rows = summary_rows(since=args.since, project=args.project)
     if args.json:
-        print(json.dumps(rows))
+        print(json.dumps(summary_rows(since=args.since, project=args.project)))
         return
-    picks = pick_rows(since=args.since, project=args.project)
-    away = away_rows(since=args.since, project=args.project)
-    late = late_count(since=args.since, project=args.project)
+    errors = io.StringIO()
+    with redirect_stderr(errors):
+        rows = summary_rows(since=args.since, project=args.project)
+        picks = pick_rows(since=args.since, project=args.project)
+        away = away_rows(since=args.since, project=args.project)
+        late = late_count(since=args.since, project=args.project)
+    verdict = f"ledger: {sum(row['n'] for row in rows)} finished dispatches"
     if not rows:
-        print("ledger: no finished dispatches match")
+        emit("ledger: no finished dispatches match", required=True)
         if late:
-            print(f"closed late as cancelled, left out of the rates and medians: {late}")
+            emit(f"closed late as cancelled, left out of the rates and medians: {late}", required=True)
         if picks:
-            print_pick_rows(picks)
+            print_pick_rows(picks, emit)
         if away:
-            print_away_rows(away)
+            print_away_rows(away, emit)
+        print_report(items, items[0][0], args.full, errors.getvalue())
         return
     header = (f"{'agent':<16}{'model':<24}{'kind':<10}{'grade':<10}{'n':>4}{'1st-pass':>10}{'accepted':>10}"
               f"{'timeout':>9}{'fallback':>10}{'median min':>12}{'unverified':>12}{'quota':>7}{'error':>7}{'cancelled':>11}")
-    print(header)
+    emit(header, required=True)
     for r in rows:
         median = "-" if r["median_min"] is None else f"{r['median_min']:.0f}"
-        print(f"{r['agent']:<16}{r['model']:<24}{r['kind']:<10}{r['grade']:<10}{r['n']:>4}{r['first_pass']:>10.0%}{r['accepted']:>10.0%}"
+        emit(f"{r['agent']:<16}{r['model']:<24}{r['kind']:<10}{r['grade']:<10}{r['n']:>4}{r['first_pass']:>10.0%}{r['accepted']:>10.0%}"
               f"{r['timeout']:>9}{r['fallback']:>10}{median:>12}{r['accepted_unverified']:>12}"
-              f"{r['quota']:>7}{r['error']:>7}{r['cancelled']:>11}")
+              f"{r['quota']:>7}{r['error']:>7}{r['cancelled']:>11}", required=r["accepted"] < 1.0)
     if late:
-        print(f"closed late as cancelled, left out of the rates and medians: {late}")
+        emit(f"closed late as cancelled, left out of the rates and medians: {late}", required=True)
     retro = sum(r["retro"] for r in rows)
     if retro:
-        print(f"retroactive records, left out of the medians: {retro}")
+        emit(f"retroactive records, left out of the medians: {retro}")
     findings = sum(r["accepted_findings"] for r in rows)
     if findings:
-        print(f"flag: {findings} accepted runs had log scan findings; check them for leaked secrets or false positives")
+        emit(f"flag: {findings} accepted runs had log scan findings; check them for leaked secrets or false positives", required=True)
     unposted = sum(r["review_unposted"] for r in rows)
     if unposted:
-        print(f"flag: {unposted} review acceptances have no --review-url; the posted review is unrecorded")
+        emit(f"flag: {unposted} review acceptances have no --review-url; the posted review is unrecorded", required=True)
     if picks:
-        print_pick_rows(picks)
+        print_pick_rows(picks, emit)
     if away:
-        print_away_rows(away)
+        print_away_rows(away, emit)
+    print_report(items, verdict, args.full, errors.getvalue())
 
 
 CLEAN_DEADLINE = 300  # seconds for one cleanup run
@@ -2785,7 +2823,7 @@ def cmd_clean_worktrees(args):
         sys.exit(1)
 
 
-def build_parser():
+def build_parser(*, full_start_help=False):
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = p.add_subparsers(dest="cmd", required=True)
 
@@ -2843,6 +2881,18 @@ def build_parser():
                         "only the number is stored")
     s.add_argument("--pr", type=comment_number, help="with --exception: the pull request number")
     s.add_argument("--repo", type=repository_name, help="with --exception: owner/name of the pull request's repository")
+    s.add_argument("--full", action="store_true", help="show the full start help with --help")
+    if not full_start_help:
+        omitted = 0
+        for action in s._actions:
+            if "--help" not in action.option_strings and "--full" not in action.option_strings:
+                if action.help:
+                    action.help = None
+                    omitted += 1
+                if action.choices:
+                    action.metavar = action.dest.upper()
+        s.description = "Record a dispatch. See the delegate skill's ledger reference."
+        s.epilog = f"{omitted} option descriptions omitted; use --full."
     s.set_defaults(func=cmd_start)
 
     b = sub.add_parser("bind-head", help="bind the checkout's current head to the agent that committed it")
@@ -2882,6 +2932,7 @@ def build_parser():
 
     o = sub.add_parser("open", help="list dispatches with no finish line")
     o.add_argument("--project", help="only dispatches of this exact project name")
+    o.add_argument("--full", action="store_true", help="print every dispatch")
     o.set_defaults(func=cmd_open)
 
     st = sub.add_parser("stale", help="preview this repository's open records past twice their budget and 24 "
@@ -2898,6 +2949,7 @@ def build_parser():
     m.add_argument("--since", help="YYYY-MM-DD")
     m.add_argument("--project")
     m.add_argument("--json", action="store_true", help="print the rows as JSON")
+    m.add_argument("--full", action="store_true", help="print every summary row")
     view = m.add_mutually_exclusive_group()
     view.add_argument("--scorecard", action="store_true",
                       help="first-pass rate, rework and escalations per kind, level, runner, model and effort")
@@ -2922,7 +2974,8 @@ def build_parser():
 
 
 def main():
-    args = build_parser().parse_args()
+    argv = sys.argv[1:]
+    args = build_parser(full_start_help=argv[:1] == ["start"] and "--full" in argv[1:]).parse_args(argv)
     if args.func in (cmd_start, cmd_finish, cmd_bind_head):
         from run_env import refuse_in_worker_mode  # docs/specs/worker-mode.md B1
         refuse_in_worker_mode()

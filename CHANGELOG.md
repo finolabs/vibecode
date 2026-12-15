@@ -4,6 +4,7 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 ## [Unreleased]
 
+- Large ledger reports and start help fit a short read by default. Use `--full` for all details.
 - Coding router gives one tool table for reading files, reducing large output and running shell commands.
 - Session start, handoff briefs and reviewers ask for whole instruction files through ranged file reads.
 - Release setup explains that commands such as `sh -c` with a command string are refused.
