@@ -1627,6 +1627,9 @@ def evaluate(pr, can_write, lane_ok=None, *, adopted, independent=False, familie
     elif mode == "version":
         state, detail = full_run
         passed = state == "clean"
+        found = local_receipt(head, repo) if passed and local_receipt is not None else None
+        if found is not None and found[0] is not True:
+            passed, detail = False, detail + f"; local receipt: {found[1]}"
     else:
         evidence = deferred(pr) if deferred is not None else None
         if evidence is not None:
@@ -2190,11 +2193,11 @@ def run_gate(args):
 
         ok, lines = evaluate(pr, can_write, adopted=adopted, required=required, reasons=reasons,
                              independent=args.independent, families=families,
-                             local_receipt=None if mode or args.ci_context is not None else local_receipt,
+                             local_receipt=None if mode == "unit" or args.ci_context is not None else local_receipt,
                              repo=args.repo, fallback_family=args.fallback_family, changed_files=changed_files,
                              blocked_ok=args.ci_context is not None, need_success=args.auto_merge,
                              carry=None if mode == "version" else carry,
-                             merge_tree=None if mode or args.ci_context is not None else merge_tree_receipt,
+                             merge_tree=None if mode == "unit" or args.ci_context is not None else merge_tree_receipt,
                              deferred=None if mode or args.ci_context is not None else deferred,
                              history=None if args.independent or args.ci_context is not None else
                              history if mode else ledger_walk(args.repo), mode=mode, full_run=full_run,

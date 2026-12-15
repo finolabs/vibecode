@@ -21,8 +21,7 @@ class VersionFlowTest(unittest.TestCase):
         self.enterContext(patch.object(Path, "cwd", return_value=self.repo.root))
         self.enterContext(patch.multiple(mc, gh=self.repo.gh, permission=lambda *_: True,
                                         adoption_at=lambda *_: (False, False), ledger_walk=lambda *_: None,
-                                        deferred_receipt=lambda *_: None, local_receipt=lambda *_: None,
-                                        merge_tree_receipt=lambda *_: None, route_evidence_note=lambda *_: None,
+                                        deferred_receipt=lambda *_: None, route_evidence_note=lambda *_: None,
                                         record_gate=lambda *_: None, away_receipt=lambda *_: False))
 
     def gate(self, number, *options):
@@ -38,6 +37,7 @@ class VersionFlowTest(unittest.TestCase):
 
     def test_unit_checks_code_docs_ui_and_hosted_checks_without_receipts(self):
         self.repo.settings()
+        self.repo.approved_checks(merge_tree={"first"})
         unit = self.repo.unit(2, {"code.py": "unit\n"})
         cases = (("code.py", True, "security: at the version"),
                  ("guide.md", False, "BLOCK docs review"), ("widget.tsx", False, "BLOCK ui review"))
@@ -75,7 +75,7 @@ class VersionFlowTest(unittest.TestCase):
                                           "ok    author has write access\nBLOCK checks: none reported\n"
                                           "MERGE BLOCKED\n")
             self.repo.settings()
-            self.assert_gate(1, "BLOCK security review", 2)  # The hotfix stays on the ordinary gate.
+            self.assertEqual(self.gate(2), (1, out))  # The hotfix stays on the ordinary gate.
             unit.update(headRefName=self.repo.branch, isCrossRepository=True)
             self.assert_gate(1, "BLOCK security review", 2)
             unit.update(headRefName="unit-2", baseRefName=self.repo.branch)
@@ -251,6 +251,31 @@ class VersionFlowTest(unittest.TestCase):
             for option in ("--independent", "--auto-merge"):
                 with self.subTest(option=option):
                     self.assert_gate(1, "BLOCK independent unit reviews: #2", options=(option,))
+
+    def test_version_requires_the_configured_local_head_receipt_with_a_clean_batch(self):
+        import checks_list
+
+        self.repo.settings()
+        head = self.repo.land(self.repo.unit(2, {"code.py": "unit\n"}))
+        self.repo.release()
+        self.repo.receipt()
+        code, checks = self.repo.approved_checks()
+        self.assert_gate(1, "; local receipt: no local receipt")
+        checks_list.write_receipt(code, head, checks_list.list_digest(checks))
+        self.assert_gate(0, "MERGE OK")
+
+    def test_version_requires_the_configured_merge_tree_receipt_with_a_clean_batch(self):
+        import checks_list
+
+        self.repo.settings()
+        head = self.repo.land(self.repo.unit(2, {"code.py": "unit\n"}))
+        self.repo.release()
+        self.repo.receipt()
+        code, checks = self.repo.approved_checks(receipt=False, merge_tree={"first"})
+        self.assert_gate(1, "BLOCK checks: merge-tree: no merge-tree receipt")
+        tree = self.repo.git("rev-parse", f"{head}^{{tree}}")
+        checks_list.write_merge_receipt(code, self.repo.base, head, tree, checks_list.list_digest(checks[:1]))
+        self.assert_gate(0, "ok    checks: merge-tree: first passed")
 
 
 class MergeCheckTest(unittest.TestCase):
