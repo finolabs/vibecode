@@ -277,6 +277,10 @@ class BriefCheckTest(unittest.TestCase):
         text = (ROOT / 'skills/handoff/references/brief-template.md').read_text().split('```\n', 1)[1].split('\n```', 1)[0]
         self.assertEqual({rule for rule, _ in brief_check.lint(text)}, {'rule_1_placeholder'})
         self.assertIn('never read env or credential files; ' + brief_check.ENV_RULE, text)
+        self.assertIn('Write to no knowledge store, including native memory and file-backed stores.', text)
+        self.assertIn('Put decisions and lessons in your report for the coordinator.', text)
+        loop = (ROOT / 'skills/delegate/references/loop.md').read_text()
+        self.assertIn('even when writing the brief by hand', loop)
 
     def test_the_worker_rule_is_required_in_constraints(self):
         # docs/specs/worker-mode.md A3: the template's line, case, backticks and wrapping aside.

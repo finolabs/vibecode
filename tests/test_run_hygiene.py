@@ -48,6 +48,8 @@ MECHANICAL = {
     ('checks_list.py', 'git_query'): ("['git', '-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=" + '/' + "dev/null', '-C', str(root), *args]", 'env'),
     # The up-to-date doctor's read-only `gh api` GET (b78dcea7).
     ('uptodate_doctor.py', 'run_gh'): ('["gh", "api", *args]', None),
+    # The A/B helper: Git on the owner's checkout for its export (docs/specs/ab-eval.md).
+    ('ab_eval.py', 'git'): ("['git', '-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=" + '/' + "dev/null', '-C', str(folder), *args]", 'env'),
 }
 OWN_ENV = {'quota_probe.py', 'agent_processes.py'}
 

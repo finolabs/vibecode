@@ -241,7 +241,7 @@
         {
           "id": "0.2.5/dispatch-nudge",
           "kind": "info",
-          "text": "On Claude Code a hook reminds a session, at most every 30 minutes, of its own delegated runs that ended or ran past their budget with no outcome. FNL_DISPATCH_NUDGE=off turns it off."
+          "text": "On Claude Code a hook reminds a session of its own delegated runs that ended or ran past their budget with no outcome. FNL_DISPATCH_NUDGE=off turns it off."
         },
         {
           "id": "0.2.5/afk-check",
@@ -324,13 +324,13 @@
         {
           "id": "0.3.0/matrix-models",
           "kind": "setup",
-          "text": "An agent line in the assignment matrix may now choose a model per kind of work and level (models rules, with a then fallback when a pool is out of quota); add rules only if you want them.",
+          "text": "An agent line in the assignment matrix may now choose a model per kind of work and level (models rules); add rules only if you want them.",
           "setup": "/setup delegation"
         },
         {
           "id": "0.3.0/afk-new-branch",
           "kind": "info",
-          "text": "Under a lease, git switch -c <branch> or git checkout -b <branch> with no start point creates an own work branch when Push and pull requests or Merge is yes; never a default-branch name."
+          "text": "Under a lease, git switch -c <branch> or git checkout -b <branch> with no start point creates an own work branch when Push and pull requests or Merge is yes."
         },
         {
           "id": "0.3.0/afk-test-commands",
@@ -363,7 +363,7 @@
         {
           "id": "0.3.0/afk-account-lists",
           "kind": "setup",
-          "text": "Production, release and test command lists and top-level files in ## afk are now every repository's default; a repository's own list replaces it whole. A changed list ends a live lease.",
+          "text": "Production, release and test command lists and top-level files in ## afk are now every repository's default; a repository's own list replaces it whole.",
           "setup": "/setup afk"
         },
         {
@@ -664,7 +664,7 @@
         {
           "id": "0.3.5/codex-installs",
           "kind": "setup",
-          "text": "Add an extra Codex home as a codex<suffix> helper, for example codexwork. Register its home in /setup quota for a separate reading. Each of Claude Code and Codex can probe four installs.",
+          "text": "Add an extra Codex home as a codex<suffix> helper. Register its home in /setup quota for a separate reading. Each of Claude Code and Codex can probe four installs.",
           "setup": "/setup delegation"
         },
         {
@@ -691,13 +691,13 @@
         {
           "id": "0.3.5/command-metrics",
           "kind": "setup",
-          "text": "Existing metrics consent covers merge checks, merges and heavy jobs. FNL_METRICS=off stops recording. FNL_STATE_DIR suppresses command events. Use status purge to remove events and queue tickets.",
+          "text": "Existing metrics consent covers merge checks, merges and heavy jobs. FNL_METRICS=off stops recording; status purge removes events.",
           "setup": "/setup metrics"
         },
         {
           "id": "0.3.5/dispatch-metrics",
           "kind": "info",
-          "text": "Pass the routed effort to ledger.py start --effort. The ledger copies cached quota at start and finish when available. View it with ledger.py summary --scorecard or --quota. No metrics consent needed."
+          "text": "Pass the routed effort to ledger.py start --effort. ledger.py summary --scorecard or --quota shows it; no metrics consent needed."
         },
         {
           "id": "0.3.5/merge-metrics",
@@ -707,7 +707,7 @@
         {
           "id": "0.3.5/heavy-job-metrics",
           "kind": "setup",
-          "text": "Run heavy commands through heavy_run.py for wait, outcome and queue figures. With metrics consent the optional Claude Code gate records denials too. Rerun /setup delegation if you use the gate.",
+          "text": "Run heavy commands through heavy_run.py for wait, outcome and queue figures.",
           "setup": "/setup delegation"
         },
         {
@@ -939,6 +939,16 @@
           "id": "0.4.1/setup-three-commands",
           "kind": "info",
           "text": "Setup has three commands: /setup, /setup project and /setup doctor. One table under one yes; each permission keeps its own question. Older words still work."
+        },
+        {
+          "id": "0.4.1/handover-coordinator",
+          "kind": "info",
+          "text": "After switching coordinators, run afk.py repos coordinator with the new session's verified ID if the registry still names the old one."
+        },
+        {
+          "id": "0.4.1/delegate-knowledge",
+          "kind": "info",
+          "text": "Add to kept delegate briefs: write to no knowledge store; put decisions and lessons in the report."
         }
       ]
     }

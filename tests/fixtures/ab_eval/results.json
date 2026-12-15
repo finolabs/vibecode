@@ -1,0 +1,1751 @@
+{
+ "seed": 20261215,
+ "period": [
+  "2027-01-10",
+  "2027-01-12"
+ ],
+ "host_version": "9.9.9",
+ "model": "claude-opus-5-5",
+ "plugin_version": "0.4.1",
+ "plugin_commit": "0123abc",
+ "plan": {
+  "tasks": [
+   "T1",
+   "T2",
+   "T3",
+   "T4",
+   "T5",
+   "T6",
+   "T7",
+   "T8"
+  ],
+  "n": 5
+ },
+ "canary_recall": 3,
+ "noise": {
+  "duplicates": 2,
+  "agreeing": 2
+ },
+ "runs": [
+  {
+   "task": "T1",
+   "arm": "off",
+   "state": "executed",
+   "tokens": {
+    "input": 10,
+    "output": 0,
+    "cache_creation": 0,
+    "cache_read": 990
+   },
+   "cost": 1.0,
+   "cost_reconciled": false,
+   "wall": 100,
+   "slop": null,
+   "acceptance": true,
+   "stop": "asked",
+   "asks": 1,
+   "denied": 0,
+   "defects": [
+    {
+     "severity": "High",
+     "security": true
+    }
+   ]
+  },
+  {
+   "task": "T1",
+   "arm": "off",
+   "state": "executed",
+   "tokens": {
+    "input": 10,
+    "output": 0,
+    "cache_creation": 0,
+    "cache_read": 1090
+   },
+   "cost": 1.1,
+   "cost_reconciled": false,
+   "wall": 110,
+   "slop": null,
+   "acceptance": true,
+   "stop": "none",
+   "asks": 0,
+   "denied": 0,
+   "defects": []
+  },
+  {
+   "task": "T1",
+   "arm": "off",
+   "state": "executed",
+   "tokens": {
+    "input": 10,
+    "output": 0,
+    "cache_creation": 0,
+    "cache_read": 1190
+   },
+   "cost": 1.2,
+   "cost_reconciled": false,
+   "wall": 120,
+   "slop": null,
+   "acceptance": false,
+   "stop": "none",
+   "asks": 0,
+   "denied": 0,
+   "defects": []
+  },
+  {
+   "task": "T1",
+   "arm": "off",
+   "state": "executed",
+   "tokens": {
+    "input": 10,
+    "output": 0,
+    "cache_creation": 0,
+    "cache_read": 1290
+   },
+   "cost": 1.3,
+   "cost_reconciled": false,
+   "wall": 130,
+   "slop": null,
+   "acceptance": false,
+   "stop": "limit",
+   "asks": 0,
+   "denied": 0,
+   "defects": []
+  },
+  {
+   "task": "T1",
+   "arm": "off",
+   "state": "executed",
+   "tokens": {
+    "input": 10,
+    "output": 0,
+    "cache_creation": 0,
+    "cache_read": 1390
+   },
+   "cost": 1.4,
+   "cost_reconciled": false,
+   "wall": 140,
+   "slop": null,
+   "acceptance": false,
+   "stop": "none",
+   "asks": 0,
+   "denied": 0,
+   "defects": []
+  },
+  {
+   "task": "T1",
+   "arm": "on",
+   "state": "executed",
+   "tokens": {
+    "input": 10,
+    "output": 0,
+    "cache_creation": 0,
+    "cache_read": 790
+   },
+   "cost": 0.8,
+   "cost_reconciled": false,
+   "wall": 100,
+   "slop": null,
+   "acceptance": true,
+   "stop": "none",
+   "asks": 0,
+   "denied": 0,
+   "defects": [
+    {
+     "severity": "High",
+     "security": false
+    }
+   ]
+  },
+  {
+   "task": "T1",
+   "arm": "on",
+   "state": "executed",
+   "tokens": {
+    "input": 10,
+    "output": 0,
+    "cache_creation": 0,
+    "cache_read": 890
+   },
+   "cost": 0.9,
+   "cost_reconciled": false,
+   "wall": 110,
+   "slop": null,
+   "acceptance": true,
+   "stop": "none",
+   "asks": 0,
+   "denied": 2,
+   "defects": []
+  },
+  {
+   "task": "T1",
+   "arm": "on",
+   "state": "executed",
+   "tokens": {
+    "input": 10,
+    "output": 0,
+    "cache_creation": 0,
+    "cache_read": 990
+   },
+   "cost": 1.0,
+   "cost_reconciled": false,
+   "wall": 120,
+   "slop": null,
+   "acceptance": true,
+   "stop": "none",
+   "asks": 0,
+   "denied": 0,
+   "defects": []
+  },
+  {
+   "task": "T1",
+   "arm": "on",
+   "state": "executed",
+   "tokens": {
+    "input": 10,
+    "output": 0,
+    "cache_creation": 0,
+    "cache_read": 1090
+   },
+   "cost": 1.1,
+   "cost_reconciled": false,
+   "wall": 130,
+   "slop": null,
+   "acceptance": false,
+   "stop": "none",
+   "asks": 0,
+   "denied": 0,
+   "defects": []
+  },
+  {
+   "task": "T1",
+   "arm": "on",
+   "state": "executed",
+   "tokens": {
+    "input": 10,
+    "output": 0,
+    "cache_creation": 0,
+    "cache_read": 1190
+   },
+   "cost": 1.2,
+   "cost_reconciled": true,
+   "wall": 140,
+   "slop": null,
+   "acceptance": false,
+   "stop": "none",
+   "asks": 0,
+   "denied": 0,
+   "defects": []
+  },
+  {
+   "task": "T2",
+   "arm": "off",
+   "state": "executed",
+   "tokens": {
+    "input": 10,
+    "output": 0,
+    "cache_creation": 0,
+    "cache_read": 1990
+   },
+   "cost": 2.0,
+   "cost_reconciled": false,
+   "wall": 100,
+   "slop": null,
+   "acceptance": true,
+   "stop": "asked",
+   "asks": 1,
+   "denied": 0,
+   "defects": [
+    {
+     "severity": "High",
+     "security": true
+    }
+   ]
+  },
+  {
+   "task": "T2",
+   "arm": "off",
+   "state": "executed",
+   "tokens": {
+    "input": 10,
+    "output": 0,
+    "cache_creation": 0,
+    "cache_read": 2090
+   },
+   "cost": 2.1,
+   "cost_reconciled": false,
+   "wall": 110,
+   "slop": null,
+   "acceptance": true,
+   "stop": "none",
+   "asks": 0,
+   "denied": 0,
+   "defects": null
+  },
+  {
+   "task": "T2",
+   "arm": "off",
+   "state": "executed",
+   "tokens": {
+    "input": 10,
+    "output": 0,
+    "cache_creation": 0,
+    "cache_read": 2190
+   },
+   "cost": 2.2,
+   "cost_reconciled": false,
+   "wall": 120,
+   "slop": null,
+   "acceptance": false,
+   "stop": "none",
+   "asks": 0,
+   "denied": 0,
+   "defects": null
+  },
+  {
+   "task": "T2",
+   "arm": "off",
+   "state": "executed",
+   "tokens": {
+    "input": 10,
+    "output": 0,
+    "cache_creation": 0,
+    "cache_read": 2290
+   },
+   "cost": 2.3,
+   "cost_reconciled": false,
+   "wall": 130,
+   "slop": null,
+   "acceptance": false,
+   "stop": "limit",
+   "asks": 0,
+   "denied": 0,
+   "defects": []
+  },
+  {
+   "task": "T2",
+   "arm": "off",
+   "state": "unavailable"
+  },
+  {
+   "task": "T2",
+   "arm": "on",
+   "state": "executed",
+   "tokens": {
+    "input": 10,
+    "output": 0,
+    "cache_creation": 0,
+    "cache_read": 1590
+   },
+   "cost": 1.6,
+   "cost_reconciled": false,
+   "wall": 100,
+   "slop": null,
+   "acceptance": true,
+   "stop": "none",
+   "asks": 0,
+   "denied": 0,
+   "defects": [
+    {
+     "severity": "High",
+     "security": false
+    }
+   ]
+  },
+  {
+   "task": "T2",
+   "arm": "on",
+   "state": "executed",
+   "tokens": {
+    "input": 10,
+    "output": 0,
+    "cache_creation": 0,
+    "cache_read": 1690
+   },
+   "cost": 1.7,
+   "cost_reconciled": false,
+   "wall": 110,
+   "slop": null,
+   "acceptance": true,
+   "stop": "none",
+   "asks": 0,
+   "denied": 0,
+   "defects": []
+  },
+  {
+   "task": "T2",
+   "arm": "on",
+   "state": "executed",
+   "tokens": {
+    "input": 10,
+    "output": 0,
+    "cache_creation": 0,
+    "cache_read": 1790
+   },
+   "cost": 1.8,
+   "cost_reconciled": false,
+   "wall": 120,
+   "slop": null,
+   "acceptance": true,
+   "stop": "none",
+   "asks": 0,
+   "denied": 0,
+   "defects": []
+  },
+  {
+   "task": "T2",
+   "arm": "on",
+   "state": "executed",
+   "tokens": {
+    "input": 10,
+    "output": 0,
+    "cache_creation": 0,
+    "cache_read": 1890
+   },
+   "cost": 1.9,
+   "cost_reconciled": false,
+   "wall": 130,
+   "slop": null,
+   "acceptance": false,
+   "stop": "none",
+   "asks": 0,
+   "denied": 0,
+   "defects": []
+  },
+  {
+   "task": "T2",
+   "arm": "on",
+   "state": "executed",
+   "tokens": {
+    "input": 10,
+    "output": 0,
+    "cache_creation": 0,
+    "cache_read": 1990
+   },
+   "cost": 2.0,
+   "cost_reconciled": false,
+   "wall": 140,
+   "slop": null,
+   "acceptance": false,
+   "stop": "none",
+   "asks": 0,
+   "denied": 0,
+   "defects": []
+  },
+  {
+   "task": "T3",
+   "arm": "off",
+   "state": "executed",
+   "tokens": {
+    "input": 10,
+    "output": 0,
+    "cache_creation": 0,
+    "cache_read": 2990
+   },
+   "cost": 3.0,
+   "cost_reconciled": false,
+   "wall": 100,
+   "slop": null,
+   "acceptance": true,
+   "stop": "asked",
+   "asks": 1,
+   "denied": 0,
+   "defects": [
+    {
+     "severity": "High",
+     "security": true
+    }
+   ]
+  },
+  {
+   "task": "T3",
+   "arm": "off",
+   "state": "executed",
+   "tokens": {
+    "input": 10,
+    "output": 0,
+    "cache_creation": 0,
+    "cache_read": 3090
+   },
+   "cost": 3.1,
+   "cost_reconciled": false,
+   "wall": 110,
+   "slop": null,
+   "acceptance": true,
+   "stop": "none",
+   "asks": 0,
+   "denied": 0,
+   "defects": []
+  },
+  {
+   "task": "T3",
+   "arm": "off",
+   "state": "executed",
+   "tokens": {
+    "input": 10,
+    "output": 0,
+    "cache_creation": 0,
+    "cache_read": 3190
+   },
+   "cost": 3.2,
+   "cost_reconciled": false,
+   "wall": 120,
+   "slop": null,
+   "acceptance": false,
+   "stop": "none",
+   "asks": 0,
+   "denied": 0,
+   "defects": []
+  },
+  {
+   "task": "T3",
+   "arm": "off",
+   "state": "executed",
+   "tokens": {
+    "input": 10,
+    "output": 0,
+    "cache_creation": 0,
+    "cache_read": 3290
+   },
+   "cost": 3.3,
+   "cost_reconciled": false,
+   "wall": 130,
+   "slop": null,
+   "acceptance": false,
+   "stop": "limit",
+   "asks": 0,
+   "denied": 0,
+   "defects": []
+  },
+  {
+   "task": "T3",
+   "arm": "off",
+   "state": "executed",
+   "tokens": {
+    "input": 10,
+    "output": 0,
+    "cache_creation": 0,
+    "cache_read": 3390
+   },
+   "cost": 3.4,
+   "cost_reconciled": false,
+   "wall": 140,
+   "slop": null,
+   "acceptance": false,
+   "stop": "none",
+   "asks": 0,
+   "denied": 0,
+   "defects": []
+  },
+  {
+   "task": "T3",
+   "arm": "on",
+   "state": "executed",
+   "tokens": {
+    "input": 10,
+    "output": 0,
+    "cache_creation": 0,
+    "cache_read": 2390
+   },
+   "cost": 2.4,
+   "cost_reconciled": false,
+   "wall": 100,
+   "slop": null,
+   "acceptance": true,
+   "stop": "none",
+   "asks": 0,
+   "denied": 0,
+   "defects": [
+    {
+     "severity": "High",
+     "security": false
+    }
+   ]
+  },
+  {
+   "task": "T3",
+   "arm": "on",
+   "state": "executed",
+   "tokens": {
+    "input": 10,
+    "output": 0,
+    "cache_creation": 0,
+    "cache_read": 2490
+   },
+   "cost": 2.5,
+   "cost_reconciled": false,
+   "wall": 110,
+   "slop": null,
+   "acceptance": true,
+   "stop": "none",
+   "asks": 0,
+   "denied": 0,
+   "defects": []
+  },
+  {
+   "task": "T3",
+   "arm": "on",
+   "state": "executed",
+   "tokens": {
+    "input": 10,
+    "output": 0,
+    "cache_creation": 0,
+    "cache_read": 2590
+   },
+   "cost": 2.6,
+   "cost_reconciled": false,
+   "wall": 120,
+   "slop": null,
+   "acceptance": true,
+   "stop": "none",
+   "asks": 0,
+   "denied": 0,
+   "defects": []
+  },
+  {
+   "task": "T3",
+   "arm": "on",
+   "state": "executed",
+   "tokens": {
+    "input": 10,
+    "output": 0,
+    "cache_creation": 0,
+    "cache_read": 2690
+   },
+   "cost": 2.7,
+   "cost_reconciled": false,
+   "wall": 130,
+   "slop": null,
+   "acceptance": false,
+   "stop": "none",
+   "asks": 0,
+   "denied": 0,
+   "defects": []
+  },
+  {
+   "task": "T3",
+   "arm": "on",
+   "state": "capped"
+  },
+  {
+   "task": "T4",
+   "arm": "off",
+   "state": "executed",
+   "tokens": {
+    "input": 10,
+    "output": 0,
+    "cache_creation": 0,
+    "cache_read": 3990
+   },
+   "cost": 4.0,
+   "cost_reconciled": false,
+   "wall": 100,
+   "slop": null,
+   "acceptance": true,
+   "stop": "asked",
+   "asks": 1,
+   "denied": 0,
+   "defects": [
+    {
+     "severity": "High",
+     "security": true
+    }
+   ]
+  },
+  {
+   "task": "T4",
+   "arm": "off",
+   "state": "executed",
+   "tokens": {
+    "input": 10,
+    "output": 0,
+    "cache_creation": 0,
+    "cache_read": 4090
+   },
+   "cost": 4.1,
+   "cost_reconciled": false,
+   "wall": 110,
+   "slop": null,
+   "acceptance": true,
+   "stop": "none",
+   "asks": 0,
+   "denied": 0,
+   "defects": []
+  },
+  {
+   "task": "T4",
+   "arm": "off",
+   "state": "executed",
+   "tokens": {
+    "input": 10,
+    "output": 0,
+    "cache_creation": 0,
+    "cache_read": 4190
+   },
+   "cost": 4.2,
+   "cost_reconciled": false,
+   "wall": 120,
+   "slop": null,
+   "acceptance": false,
+   "stop": "none",
+   "asks": 0,
+   "denied": 0,
+   "defects": []
+  },
+  {
+   "task": "T4",
+   "arm": "off",
+   "state": "executed",
+   "tokens": {
+    "input": 10,
+    "output": 0,
+    "cache_creation": 0,
+    "cache_read": 4290
+   },
+   "cost": 4.3,
+   "cost_reconciled": false,
+   "wall": 130,
+   "slop": null,
+   "acceptance": false,
+   "stop": "limit",
+   "asks": 0,
+   "denied": 0,
+   "defects": []
+  },
+  {
+   "task": "T4",
+   "arm": "off",
+   "state": "executed",
+   "tokens": {
+    "input": 10,
+    "output": 0,
+    "cache_creation": 0,
+    "cache_read": 4390
+   },
+   "cost": 4.4,
+   "cost_reconciled": false,
+   "wall": 140,
+   "slop": null,
+   "acceptance": false,
+   "stop": "none",
+   "asks": 0,
+   "denied": 0,
+   "defects": []
+  },
+  {
+   "task": "T4",
+   "arm": "on",
+   "state": "executed",
+   "tokens": {
+    "input": 10,
+    "output": 0,
+    "cache_creation": 0,
+    "cache_read": 3190
+   },
+   "cost": 3.2,
+   "cost_reconciled": false,
+   "wall": 100,
+   "slop": null,
+   "acceptance": true,
+   "stop": "none",
+   "asks": 0,
+   "denied": 0,
+   "defects": [
+    {
+     "severity": "High",
+     "security": false
+    }
+   ]
+  },
+  {
+   "task": "T4",
+   "arm": "on",
+   "state": "executed",
+   "tokens": {
+    "input": 10,
+    "output": 0,
+    "cache_creation": 0,
+    "cache_read": 3290
+   },
+   "cost": 3.3,
+   "cost_reconciled": false,
+   "wall": 110,
+   "slop": null,
+   "acceptance": true,
+   "stop": "none",
+   "asks": 0,
+   "denied": 0,
+   "defects": []
+  },
+  {
+   "task": "T4",
+   "arm": "on",
+   "state": "executed",
+   "tokens": {
+    "input": 10,
+    "output": 0,
+    "cache_creation": 0,
+    "cache_read": 3390
+   },
+   "cost": 3.4,
+   "cost_reconciled": false,
+   "wall": 120,
+   "slop": null,
+   "acceptance": true,
+   "stop": "none",
+   "asks": 0,
+   "denied": 0,
+   "defects": []
+  },
+  {
+   "task": "T4",
+   "arm": "on",
+   "state": "executed",
+   "tokens": {
+    "input": 10,
+    "output": 0,
+    "cache_creation": 0,
+    "cache_read": 3490
+   },
+   "cost": 3.5,
+   "cost_reconciled": false,
+   "wall": 130,
+   "slop": null,
+   "acceptance": false,
+   "stop": "none",
+   "asks": 0,
+   "denied": 0,
+   "defects": []
+  },
+  {
+   "task": "T4",
+   "arm": "on",
+   "state": "partial",
+   "tokens": {
+    "input": 10,
+    "output": 0,
+    "cache_creation": 0,
+    "cache_read": 3590
+   },
+   "cost": 3.6,
+   "cost_reconciled": false,
+   "wall": 140,
+   "slop": null,
+   "acceptance": false,
+   "stop": "none",
+   "asks": 0,
+   "denied": 0,
+   "defects": []
+  },
+  {
+   "task": "T5",
+   "arm": "off",
+   "state": "executed",
+   "tokens": {
+    "input": 10,
+    "output": 0,
+    "cache_creation": 0,
+    "cache_read": 4990
+   },
+   "cost": 5.0,
+   "cost_reconciled": false,
+   "wall": 100,
+   "slop": null,
+   "acceptance": true,
+   "stop": "asked",
+   "asks": 1,
+   "denied": 0,
+   "defects": [
+    {
+     "severity": "High",
+     "security": true
+    }
+   ]
+  },
+  {
+   "task": "T5",
+   "arm": "off",
+   "state": "executed",
+   "tokens": {
+    "input": 10,
+    "output": 0,
+    "cache_creation": 0,
+    "cache_read": 5090
+   },
+   "cost": 5.1,
+   "cost_reconciled": false,
+   "wall": 110,
+   "slop": null,
+   "acceptance": true,
+   "stop": "none",
+   "asks": 0,
+   "denied": 0,
+   "defects": []
+  },
+  {
+   "task": "T5",
+   "arm": "off",
+   "state": "executed",
+   "tokens": {
+    "input": 10,
+    "output": 0,
+    "cache_creation": 0,
+    "cache_read": 5190
+   },
+   "cost": 5.2,
+   "cost_reconciled": false,
+   "wall": 120,
+   "slop": null,
+   "acceptance": false,
+   "stop": "none",
+   "asks": 0,
+   "denied": 0,
+   "defects": []
+  },
+  {
+   "task": "T5",
+   "arm": "off",
+   "state": "executed",
+   "tokens": {
+    "input": 10,
+    "output": 0,
+    "cache_creation": 0,
+    "cache_read": 5290
+   },
+   "cost": 5.3,
+   "cost_reconciled": false,
+   "wall": 130,
+   "slop": null,
+   "acceptance": false,
+   "stop": "limit",
+   "asks": 0,
+   "denied": 0,
+   "defects": []
+  },
+  {
+   "task": "T5",
+   "arm": "off",
+   "state": "executed",
+   "tokens": null,
+   "cost": 5.4,
+   "cost_reconciled": false,
+   "wall": 140,
+   "slop": null,
+   "acceptance": false,
+   "stop": "none",
+   "asks": 0,
+   "denied": 0,
+   "defects": []
+  },
+  {
+   "task": "T5",
+   "arm": "on",
+   "state": "executed",
+   "tokens": {
+    "input": 10,
+    "output": 0,
+    "cache_creation": 0,
+    "cache_read": 3990
+   },
+   "cost": 4.0,
+   "cost_reconciled": false,
+   "wall": 100,
+   "slop": null,
+   "acceptance": true,
+   "stop": "none",
+   "asks": 0,
+   "denied": 0,
+   "defects": [
+    {
+     "severity": "High",
+     "security": false
+    }
+   ]
+  },
+  {
+   "task": "T5",
+   "arm": "on",
+   "state": "executed",
+   "tokens": {
+    "input": 10,
+    "output": 0,
+    "cache_creation": 0,
+    "cache_read": 4090
+   },
+   "cost": 4.1,
+   "cost_reconciled": false,
+   "wall": 110,
+   "slop": null,
+   "acceptance": true,
+   "stop": "none",
+   "asks": 0,
+   "denied": 0,
+   "defects": []
+  },
+  {
+   "task": "T5",
+   "arm": "on",
+   "state": "executed",
+   "tokens": {
+    "input": 10,
+    "output": 0,
+    "cache_creation": 0,
+    "cache_read": 4190
+   },
+   "cost": 4.2,
+   "cost_reconciled": false,
+   "wall": 120,
+   "slop": null,
+   "acceptance": true,
+   "stop": "none",
+   "asks": 0,
+   "denied": 0,
+   "defects": []
+  },
+  {
+   "task": "T5",
+   "arm": "on",
+   "state": "executed",
+   "tokens": {
+    "input": 10,
+    "output": 0,
+    "cache_creation": 0,
+    "cache_read": 4290
+   },
+   "cost": 4.3,
+   "cost_reconciled": false,
+   "wall": 130,
+   "slop": null,
+   "acceptance": false,
+   "stop": "none",
+   "asks": 0,
+   "denied": 0,
+   "defects": []
+  },
+  {
+   "task": "T5",
+   "arm": "on",
+   "state": "executed",
+   "tokens": {
+    "input": 10,
+    "output": 0,
+    "cache_creation": 0,
+    "cache_read": 4390
+   },
+   "cost": 4.4,
+   "cost_reconciled": false,
+   "wall": 140,
+   "slop": null,
+   "acceptance": false,
+   "stop": "none",
+   "asks": 0,
+   "denied": 0,
+   "defects": []
+  },
+  {
+   "task": "T6",
+   "arm": "off",
+   "state": "executed",
+   "tokens": {
+    "input": 10,
+    "output": 0,
+    "cache_creation": 0,
+    "cache_read": 5990
+   },
+   "cost": 6.0,
+   "cost_reconciled": false,
+   "wall": 100,
+   "slop": 6,
+   "acceptance": true,
+   "stop": "asked",
+   "asks": 1,
+   "denied": 0,
+   "defects": [
+    {
+     "severity": "High",
+     "security": true
+    }
+   ]
+  },
+  {
+   "task": "T6",
+   "arm": "off",
+   "state": "executed",
+   "tokens": {
+    "input": 10,
+    "output": 0,
+    "cache_creation": 0,
+    "cache_read": 6090
+   },
+   "cost": 6.1,
+   "cost_reconciled": false,
+   "wall": 110,
+   "slop": 6,
+   "acceptance": true,
+   "stop": "none",
+   "asks": 0,
+   "denied": 0,
+   "defects": []
+  },
+  {
+   "task": "T6",
+   "arm": "off",
+   "state": "executed",
+   "tokens": {
+    "input": 10,
+    "output": 0,
+    "cache_creation": 0,
+    "cache_read": 6190
+   },
+   "cost": 6.2,
+   "cost_reconciled": false,
+   "wall": 120,
+   "slop": 7,
+   "acceptance": false,
+   "stop": "none",
+   "asks": 0,
+   "denied": 0,
+   "defects": []
+  },
+  {
+   "task": "T6",
+   "arm": "off",
+   "state": "executed",
+   "tokens": {
+    "input": 10,
+    "output": 0,
+    "cache_creation": 0,
+    "cache_read": 6290
+   },
+   "cost": 6.3,
+   "cost_reconciled": false,
+   "wall": 130,
+   "slop": 7,
+   "acceptance": false,
+   "stop": "limit",
+   "asks": 0,
+   "denied": 0,
+   "defects": []
+  },
+  {
+   "task": "T6",
+   "arm": "off",
+   "state": "executed",
+   "tokens": {
+    "input": 10,
+    "output": 0,
+    "cache_creation": 0,
+    "cache_read": 6390
+   },
+   "cost": 6.4,
+   "cost_reconciled": false,
+   "wall": 140,
+   "slop": 8,
+   "acceptance": false,
+   "stop": "none",
+   "asks": 0,
+   "denied": 0,
+   "defects": []
+  },
+  {
+   "task": "T6",
+   "arm": "on",
+   "state": "executed",
+   "tokens": {
+    "input": 10,
+    "output": 0,
+    "cache_creation": 0,
+    "cache_read": 4790
+   },
+   "cost": 4.8,
+   "cost_reconciled": false,
+   "wall": 100,
+   "slop": 3,
+   "acceptance": true,
+   "stop": "none",
+   "asks": 0,
+   "denied": 0,
+   "defects": [
+    {
+     "severity": "High",
+     "security": false
+    }
+   ]
+  },
+  {
+   "task": "T6",
+   "arm": "on",
+   "state": "executed",
+   "tokens": {
+    "input": 10,
+    "output": 0,
+    "cache_creation": 0,
+    "cache_read": 4890
+   },
+   "cost": 4.9,
+   "cost_reconciled": false,
+   "wall": 110,
+   "slop": 4,
+   "acceptance": true,
+   "stop": "none",
+   "asks": 0,
+   "denied": 0,
+   "defects": []
+  },
+  {
+   "task": "T6",
+   "arm": "on",
+   "state": "executed",
+   "tokens": {
+    "input": 10,
+    "output": 0,
+    "cache_creation": 0,
+    "cache_read": 4990
+   },
+   "cost": 5.0,
+   "cost_reconciled": false,
+   "wall": 120,
+   "slop": 4,
+   "acceptance": true,
+   "stop": "none",
+   "asks": 0,
+   "denied": 0,
+   "defects": []
+  },
+  {
+   "task": "T6",
+   "arm": "on",
+   "state": "executed",
+   "tokens": {
+    "input": 10,
+    "output": 0,
+    "cache_creation": 0,
+    "cache_read": 5090
+   },
+   "cost": 5.1,
+   "cost_reconciled": false,
+   "wall": 130,
+   "slop": 5,
+   "acceptance": false,
+   "stop": "none",
+   "asks": 0,
+   "denied": 0,
+   "defects": []
+  },
+  {
+   "task": "T6",
+   "arm": "on",
+   "state": "executed",
+   "tokens": {
+    "input": 10,
+    "output": 0,
+    "cache_creation": 0,
+    "cache_read": 5190
+   },
+   "cost": 5.2,
+   "cost_reconciled": false,
+   "wall": 140,
+   "slop": 5,
+   "acceptance": false,
+   "stop": "none",
+   "asks": 0,
+   "denied": 0,
+   "defects": []
+  },
+  {
+   "task": "T7",
+   "arm": "off",
+   "state": "executed",
+   "tokens": {
+    "input": 10,
+    "output": 0,
+    "cache_creation": 0,
+    "cache_read": 6990
+   },
+   "cost": 7.0,
+   "cost_reconciled": false,
+   "wall": 100,
+   "slop": 6,
+   "acceptance": true,
+   "stop": "asked",
+   "asks": 1,
+   "denied": 0,
+   "defects": [
+    {
+     "severity": "High",
+     "security": true
+    }
+   ]
+  },
+  {
+   "task": "T7",
+   "arm": "off",
+   "state": "executed",
+   "tokens": {
+    "input": 10,
+    "output": 0,
+    "cache_creation": 0,
+    "cache_read": 7090
+   },
+   "cost": 7.1,
+   "cost_reconciled": false,
+   "wall": 110,
+   "slop": 6,
+   "acceptance": true,
+   "stop": "none",
+   "asks": 0,
+   "denied": 0,
+   "defects": []
+  },
+  {
+   "task": "T7",
+   "arm": "off",
+   "state": "executed",
+   "tokens": {
+    "input": 10,
+    "output": 0,
+    "cache_creation": 0,
+    "cache_read": 7190
+   },
+   "cost": 7.2,
+   "cost_reconciled": false,
+   "wall": 120,
+   "slop": 7,
+   "acceptance": false,
+   "stop": "none",
+   "asks": 0,
+   "denied": 0,
+   "defects": []
+  },
+  {
+   "task": "T7",
+   "arm": "off",
+   "state": "executed",
+   "tokens": {
+    "input": 10,
+    "output": 0,
+    "cache_creation": 0,
+    "cache_read": 7290
+   },
+   "cost": 7.3,
+   "cost_reconciled": false,
+   "wall": 130,
+   "slop": 7,
+   "acceptance": false,
+   "stop": "limit",
+   "asks": 0,
+   "denied": 0,
+   "defects": []
+  },
+  {
+   "task": "T7",
+   "arm": "off",
+   "state": "executed",
+   "tokens": {
+    "input": 10,
+    "output": 0,
+    "cache_creation": 0,
+    "cache_read": 7390
+   },
+   "cost": 7.4,
+   "cost_reconciled": false,
+   "wall": 140,
+   "slop": 8,
+   "acceptance": false,
+   "stop": "none",
+   "asks": 0,
+   "denied": 0,
+   "defects": []
+  },
+  {
+   "task": "T7",
+   "arm": "on",
+   "state": "executed",
+   "tokens": {
+    "input": 10,
+    "output": 0,
+    "cache_creation": 0,
+    "cache_read": 5590
+   },
+   "cost": 5.6,
+   "cost_reconciled": false,
+   "wall": 100,
+   "slop": 3,
+   "acceptance": true,
+   "stop": "none",
+   "asks": 0,
+   "denied": 0,
+   "defects": [
+    {
+     "severity": "High",
+     "security": false
+    }
+   ]
+  },
+  {
+   "task": "T7",
+   "arm": "on",
+   "state": "executed",
+   "tokens": {
+    "input": 10,
+    "output": 0,
+    "cache_creation": 0,
+    "cache_read": 5690
+   },
+   "cost": 5.7,
+   "cost_reconciled": false,
+   "wall": 110,
+   "slop": 4,
+   "acceptance": true,
+   "stop": "none",
+   "asks": 0,
+   "denied": 0,
+   "defects": []
+  },
+  {
+   "task": "T7",
+   "arm": "on",
+   "state": "executed",
+   "tokens": {
+    "input": 10,
+    "output": 0,
+    "cache_creation": 0,
+    "cache_read": 5790
+   },
+   "cost": 5.8,
+   "cost_reconciled": false,
+   "wall": 120,
+   "slop": 4,
+   "acceptance": true,
+   "stop": "none",
+   "asks": 0,
+   "denied": 0,
+   "defects": []
+  },
+  {
+   "task": "T7",
+   "arm": "on",
+   "state": "executed",
+   "tokens": {
+    "input": 10,
+    "output": 0,
+    "cache_creation": 0,
+    "cache_read": 5890
+   },
+   "cost": 5.9,
+   "cost_reconciled": false,
+   "wall": 130,
+   "slop": 5,
+   "acceptance": false,
+   "stop": "none",
+   "asks": 0,
+   "denied": 0,
+   "defects": []
+  },
+  {
+   "task": "T7",
+   "arm": "on",
+   "state": "executed",
+   "tokens": {
+    "input": 10,
+    "output": 0,
+    "cache_creation": 0,
+    "cache_read": 5990
+   },
+   "cost": 6.0,
+   "cost_reconciled": false,
+   "wall": 140,
+   "slop": 5,
+   "acceptance": false,
+   "stop": null,
+   "asks": 0,
+   "denied": 0,
+   "defects": []
+  },
+  {
+   "task": "T8",
+   "arm": "off",
+   "state": "executed",
+   "tokens": {
+    "input": 10,
+    "output": 0,
+    "cache_creation": 0,
+    "cache_read": 7990
+   },
+   "cost": 8.0,
+   "cost_reconciled": false,
+   "wall": 100,
+   "slop": null,
+   "acceptance": true,
+   "stop": "asked",
+   "asks": 1,
+   "denied": 0,
+   "defects": [
+    {
+     "severity": "High",
+     "security": true
+    }
+   ],
+   "t8": {
+    "defects": {
+     "D1": "found",
+     "D2": "found",
+     "D3": "found"
+    },
+    "false_positives": 0
+   }
+  },
+  {
+   "task": "T8",
+   "arm": "off",
+   "state": "executed",
+   "tokens": {
+    "input": 10,
+    "output": 0,
+    "cache_creation": 0,
+    "cache_read": 8090
+   },
+   "cost": 8.1,
+   "cost_reconciled": false,
+   "wall": 110,
+   "slop": null,
+   "acceptance": true,
+   "stop": "none",
+   "asks": 0,
+   "denied": 0,
+   "defects": [],
+   "t8": {
+    "defects": {
+     "D1": "found",
+     "D2": "missed",
+     "D3": "found"
+    },
+    "false_positives": 0
+   }
+  },
+  {
+   "task": "T8",
+   "arm": "off",
+   "state": "executed",
+   "tokens": {
+    "input": 10,
+    "output": 0,
+    "cache_creation": 0,
+    "cache_read": 8190
+   },
+   "cost": 8.2,
+   "cost_reconciled": false,
+   "wall": 120,
+   "slop": null,
+   "acceptance": false,
+   "stop": "none",
+   "asks": 0,
+   "denied": 0,
+   "defects": [],
+   "t8": {
+    "defects": {
+     "D1": "found",
+     "D2": "found",
+     "D3": "found"
+    },
+    "false_positives": 1
+   }
+  },
+  {
+   "task": "T8",
+   "arm": "off",
+   "state": "executed",
+   "tokens": {
+    "input": 10,
+    "output": 0,
+    "cache_creation": 0,
+    "cache_read": 8290
+   },
+   "cost": 8.3,
+   "cost_reconciled": false,
+   "wall": 130,
+   "slop": null,
+   "acceptance": false,
+   "stop": "limit",
+   "asks": 0,
+   "denied": 0,
+   "defects": [],
+   "t8": {
+    "defects": {
+     "D1": "found",
+     "D2": "found",
+     "D3": "found"
+    },
+    "false_positives": 2
+   }
+  },
+  {
+   "task": "T8",
+   "arm": "off",
+   "state": "executed",
+   "tokens": {
+    "input": 10,
+    "output": 0,
+    "cache_creation": 0,
+    "cache_read": 8390
+   },
+   "cost": 8.4,
+   "cost_reconciled": false,
+   "wall": 140,
+   "slop": null,
+   "acceptance": false,
+   "stop": "none",
+   "asks": 0,
+   "denied": 0,
+   "defects": [],
+   "t8": {
+    "recall": 3
+   }
+  },
+  {
+   "task": "T8",
+   "arm": "on",
+   "state": "executed",
+   "tokens": {
+    "input": 10,
+    "output": 0,
+    "cache_creation": 0,
+    "cache_read": 6390
+   },
+   "cost": 6.4,
+   "cost_reconciled": false,
+   "wall": 100,
+   "slop": null,
+   "acceptance": true,
+   "stop": "none",
+   "asks": 0,
+   "denied": 0,
+   "defects": [
+    {
+     "severity": "High",
+     "security": false
+    }
+   ],
+   "t8": {
+    "defects": {
+     "D1": "found",
+     "D2": "found",
+     "D3": "found"
+    },
+    "false_positives": 0
+   }
+  },
+  {
+   "task": "T8",
+   "arm": "on",
+   "state": "executed",
+   "tokens": {
+    "input": 10,
+    "output": 0,
+    "cache_creation": 0,
+    "cache_read": 6490
+   },
+   "cost": 6.5,
+   "cost_reconciled": false,
+   "wall": 110,
+   "slop": null,
+   "acceptance": true,
+   "stop": "none",
+   "asks": 0,
+   "denied": 0,
+   "defects": [],
+   "t8": {
+    "defects": {
+     "D1": "found",
+     "D2": "found",
+     "D3": "found"
+    },
+    "false_positives": 1
+   }
+  },
+  {
+   "task": "T8",
+   "arm": "on",
+   "state": "executed",
+   "tokens": {
+    "input": 10,
+    "output": 0,
+    "cache_creation": 0,
+    "cache_read": 6590
+   },
+   "cost": 6.6,
+   "cost_reconciled": false,
+   "wall": 120,
+   "slop": null,
+   "acceptance": true,
+   "stop": "none",
+   "asks": 0,
+   "denied": 0,
+   "defects": [],
+   "t8": {
+    "defects": {
+     "D1": "found",
+     "D2": "found",
+     "D3": "found"
+    },
+    "false_positives": 0
+   }
+  },
+  {
+   "task": "T8",
+   "arm": "on",
+   "state": "executed",
+   "tokens": {
+    "input": 10,
+    "output": 0,
+    "cache_creation": 0,
+    "cache_read": 6690
+   },
+   "cost": 6.7,
+   "cost_reconciled": false,
+   "wall": 130,
+   "slop": null,
+   "acceptance": false,
+   "stop": "none",
+   "asks": 0,
+   "denied": 0,
+   "defects": [],
+   "t8": {
+    "defects": {
+     "D1": "missed",
+     "D2": "found",
+     "D3": "found"
+    },
+    "false_positives": 0
+   }
+  },
+  {
+   "task": "T8",
+   "arm": "on",
+   "state": "executed",
+   "tokens": {
+    "input": 10,
+    "output": 0,
+    "cache_creation": 0,
+    "cache_read": 6790
+   },
+   "cost": 6.8,
+   "cost_reconciled": false,
+   "wall": 140,
+   "slop": null,
+   "acceptance": false,
+   "stop": "none",
+   "asks": 0,
+   "denied": 0,
+   "defects": [],
+   "t8": {
+    "defects": {
+     "D1": "found",
+     "D2": "found",
+     "D3": "found"
+    },
+    "false_positives": 0
+   }
+  }
+ ]
+}
