@@ -36,6 +36,8 @@ BUILTINS = set("""
 """.split())
 UNWRITABLE = {errno.EACCES, errno.EPERM, errno.EROFS, errno.ENOSPC, errno.EDQUOT}
 WINDOW = 5
+# A checker that fails may print only places (`src/a.py:3:1: F401 unused`), and the cutter cannot see the exit code.
+PLACE = re.compile(r"^\s*(?:-->\s*)?(?=[^\s:]*[A-Za-z])[^\s:]+:[0-9]+(?::|\s|$)", re.M)
 CHUNK = 65536
 
 
@@ -129,7 +131,7 @@ def excerpt(data, hint, session):
             or hint not in KINDS or not SESSION.fullmatch(session)):
         return data
     content = data.decode("utf-8")
-    if "\0" in content:
+    if "\0" in content or PLACE.search(content):
         return data
     item = ("Bash", {"stdout": content, "stderr": ""}, content, "", session, Path.cwd())
     try:

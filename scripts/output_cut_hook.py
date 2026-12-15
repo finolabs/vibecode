@@ -24,7 +24,7 @@ MAX_INPUT = 6 * MAX_BYTES + 65536
 HOST_PREVIEW_BYTES = 2048
 EDGE_LINE, EDGE_BYTES = 160, 512
 WARNING = "Output cutting unavailable ({error}).\n"
-AGY_STATUS = re.compile(r"Command exited with code -?[0-9]{1,3}\.\r?\n"
+AGY_STATUS = re.compile(r"Command exited with code (-?[0-9]{1,3})\.\r?\n"
                         r"(?:[ \t]*\r?\n|(?:There were sandbox errors [^\r\n]*?)?"
                         r"If you think the failure is because of running in the sandbox, [^\r\n]+\r?\n)*"
                         r"[ \t]*Command output:\r?\n")
@@ -183,8 +183,8 @@ def antigravity_candidate(event):
             return None
         start = preview.end()
     status = AGY_STATUS.match(result, start)
-    if status is None:
-        return None
+    if status is None or int(status[1]):
+        return None  # as on Claude Code, the output of a failed command stays whole
     end = len(result)
     if saved and saved.start() >= status.end():
         if result[saved.end():].strip():

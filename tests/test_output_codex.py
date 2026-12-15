@@ -216,6 +216,14 @@ class CodexOutputTest(unittest.TestCase):
             self.assertEqual(session_start.main(), 0)
         self.assertFalse(record.exists())
 
+    def test_output_that_names_places_stays_whole(self):
+        filler = b"12:30:45 synthetic line\n" * 300
+        render = lambda raw: codex.excerpt(raw, "other", "synthetic-session")
+        self.assertLess(len(self.streamed(filler, render)), 4096)
+        for place in (b"src/a.py:3:1: F401 unused\n", b"  --> src/a.py:3:1\n", b"a.txt:7: trailing whitespace.\n"):
+            with self.subTest(place=place):
+                self.assertEqual(self.streamed(filler + place + filler, render), filler + place + filler)
+
     def test_stream_passthrough_for_errors_size_deadline_and_closed_pipe(self):
         data = self.payload()
         render = mock.Mock(side_effect=OSError("synthetic failure"))
