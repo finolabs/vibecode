@@ -469,8 +469,8 @@
         {
           "id": "0.3.2/security-fallback",
           "kind": "setup",
-          "text": "Outside a lease you can record a same-family security fallback for when no other family can review; setup asks it with the review roles.",
-          "setup": "/setup roles"
+          "text": "Outside a lease you can record a same-family security fallback for when no other family can review. /setup project asks separately after review posting.",
+          "setup": "/setup delegation"
         },
         {
           "id": "0.3.2/codex-hook-trust",
@@ -598,7 +598,7 @@
           "id": "0.3.5/review-kinds",
           "kind": "info",
           "text": "Use the review kinds required by the changed files. Update all installs sharing your host config first; older installs reject matrices with unknown roles.",
-          "setup": "/setup roles"
+          "setup": "/setup delegation"
         },
         {
           "id": "0.3.5/codex-hook-trust",
@@ -624,13 +624,13 @@
           "id": "0.3.5/antigravity-desktop",
           "kind": "setup",
           "text": "Antigravity can work and review again through the agybird 0.4.8 desktop app (macOS). To use it, add it back to your helpers in setup; agy -p is only the fallback.",
-          "setup": "/setup roles"
+          "setup": "/setup delegation"
         },
         {
           "id": "0.3.5/plan-role",
           "kind": "setup",
           "text": "Assign plan for Spec Kit specify, clarify, plan, tasks, analyze and checklist. Update all installs sharing your host config first; older installs reject matrices with unknown roles.",
-          "setup": "/setup roles"
+          "setup": "/setup delegation"
         },
         {
           "id": "0.3.5/auto-merge",
@@ -642,19 +642,19 @@
           "id": "0.3.5/setup-defaults",
           "kind": "info",
           "text": "Setup proposes the plugin's model ids for you to confirm and one recommended assignment.",
-          "setup": "/setup roles"
+          "setup": "/setup delegation"
         },
         {
           "id": "0.3.5/work-types",
           "kind": "setup",
           "text": "A work preference written as prose in host.md (for example design goes to claudealt first) is not read by routing. Record it as the helper's work types in setup.",
-          "setup": "/setup roles"
+          "setup": "/setup delegation"
         },
         {
           "id": "0.3.5/effort-medium-default",
           "kind": "info",
           "text": "Use the model and effort from route_pick.py for each dispatch. First runs are capped at medium through level 3 and high at levels 4 and 5. Use --retry after a run falls short.",
-          "setup": "/setup roles"
+          "setup": "/setup delegation"
         },
         {
           "id": "0.3.5/review-independence",
@@ -864,7 +864,7 @@
         {
           "id": "0.4.0/removed-navigator",
           "kind": "removed",
-          "text": "The navigator agent and role were removed: use /advisor goal. A matrix line naming navigator reads as advisor until you save /setup roles again; /setup doctor lists files that name it."
+          "text": "The navigator agent and role were removed: use /advisor goal. A matrix line naming navigator reads as advisor until you save /setup delegation again; /setup doctor lists files that name it."
         },
         {
           "id": "0.4.0/restore-point-cleanup",
