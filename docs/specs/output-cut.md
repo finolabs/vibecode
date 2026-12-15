@@ -192,7 +192,7 @@ Measured offline, by replaying the same recorded tool outputs through both progr
 | Return to the same file within five calls | no higher than for uncut outputs; earlier figures, cut against uncut: Bash 93% and 72%, Read 92% and 64% |
 | Hook time per call | reported beside context-mode's |
 
-A first replay (15/12/2026, four days of sessions, 6,196 Bash outputs above 4,096 bytes, 65 MB) set the D2 rule for Bash. Leaving every command alone that names a protected word or holds an expansion kept out 4% of the bytes. The rule above kept out about 46%.
+A first replay (15/12/2026, four days of sessions, 6,196 Bash outputs above 4,096 bytes, 65 MB) set the D2 rule for Bash. Leaving every command alone that names a protected word or holds an expansion kept out 4% of the bytes. The finished hook, with the rule above, kept out 40% on the same days (26.3 of 65.6 MB; 3,589 of 6,223 outputs cut, no error).
 
 A replay cannot show how an agent reacts to a cut. The return rate therefore comes from a trial on real sessions. If the Read cut fails that row, it is turned off and the owner is told.
 
