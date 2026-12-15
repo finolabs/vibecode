@@ -1,6 +1,7 @@
 """Exercise actual hook stdout and exits, using only a synthetic account home."""
 
 import fcntl
+import hashlib
 import json
 import os
 import subprocess
@@ -11,6 +12,8 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from time import monotonic
+
+from tests.test_auto_gate import make_worktree
 
 ROOT = Path(__file__).resolve().parents[1]
 HOOK = ROOT / "scripts/auto_gate_hook.py"
@@ -42,19 +45,22 @@ class AutoGateHookTest(unittest.TestCase):
         self.config.parent.mkdir(parents=True)
         self.config.write_text("## Delegation mode\nauto\n## Auto gate\non\n")
         self.folder = self.home / ".finolabs/vibecode/state/auto-gate"
-        import hashlib
         self.common = hashlib.sha256(os.fsencode(self.repo / ".git")).hexdigest()[:12]
         self.key = self.branch_key("x")
         self.state = self.folder / (self.key + ".json")
         self.env = {"HOME": str(self.home / "decoy"), "ORCHESTRATION_HOST_CONFIG": str(self.config),
                     "FNL_STATE_DIR": str(self.home / "decoy"), "XDG_STATE_HOME": str(self.home / "decoy"),
                     "CLAUDE_PLUGIN_ROOT": str(ROOT)}
-        self.payload = json.dumps({"hook_event_name": "PreToolUse", "tool_name": "Write", "cwd": str(self.repo),
-                                   "tool_input": {"file_path": "synthetic.txt"}})
+        self.payload = self.file_call(self.repo / "synthetic.txt")
         self.setup = 'sys.path.insert(0, ' + repr(str(ROOT / 'scripts')) + ')'
 
+    def file_call(self, path, tool="Write", cwd=None, **event):
+        field = "notebook_path" if tool == "NotebookEdit" else "file_path"
+        tool_input = {} if path is None else {field: str(path) if isinstance(path, Path) else path}
+        return json.dumps({"hook_event_name": "PreToolUse", "tool_name": tool, "cwd": str(cwd or self.repo),
+                           "tool_input": tool_input, **event})
+
     def branch_key(self, name):
-        import hashlib
         return self.common + "-" + hashlib.sha256(("refs/heads/" + name).encode()).hexdigest()[:12]
 
     def clear(self):
@@ -86,11 +92,26 @@ class AutoGateHookTest(unittest.TestCase):
             "hookEventName": "PreToolUse",
             "additionalContext": "Auto gate: No keep or handoff decision recorded for this branch after three denials."}})
 
+    def assert_handoff_deny(self, output):
+        self.assert_deny(output)
+        reason = json.loads(output)["hookSpecificOutput"]["permissionDecisionReason"]
+        self.assertIn("handed off", reason)
+        self.assertIn("record.py keep --branch <name>", reason)
+        self.assertIn("reason", reason)
+        self.assertIn("repeat the same call", reason.lower())
+        self.assertIn("retry without", reason.lower())
+
+    def assert_handoff_exhausted(self, output):
+        self.assertEqual(len(output.splitlines()), 1)
+        self.assertEqual(json.loads(output), {"hookSpecificOutput": {
+            "hookEventName": "PreToolUse",
+            "additionalContext": "Auto gate: Three denials. No keep recorded after the handoff for this branch."}})
+
     def test_each_write_tool_denies_three_times_then_adds_context(self):
         for tool in ("Write", "Edit", "MultiEdit", "NotebookEdit"):
             with self.subTest(tool=tool):
                 self.state.unlink(missing_ok=True)
-                payload = json.dumps({"hook_event_name": "PreToolUse", "tool_name": tool, "cwd": str(self.repo), "tool_input": {"ignored": True}})
+                payload = self.file_call(self.repo / "synthetic.txt", tool)
                 for _ in range(3):
                     self.assert_deny(self.run_hook(payload))
                 capped = self.state.read_bytes()
@@ -103,7 +124,7 @@ class AutoGateHookTest(unittest.TestCase):
         decision = json.loads(self.run_hook())["hookSpecificOutput"]
         reason = decision["permissionDecisionReason"]
         self.assertTrue(reason.startswith("A retry without a recorded decision is denied. "), reason)
-        self.assertIn("ledger.py start --kind implement --branch <name>", reason)
+        self.assertIn("ledger.py start --kind implement --branch <name> --checkout <path>", reason)
         self.assertIn("record.py keep --branch <name>", reason)
         self.assertIn("Repeat the same call after recording the decision.", reason)
 
@@ -328,7 +349,7 @@ auto_gate.fcntl.flock = contend
                 self.state.unlink(missing_ok=True)
                 self.run_writer(kind, setup)
                 self.assertTrue(self.state.exists())
-                self.assertEqual(self.run_hook(), "")
+                self.assertEqual(self.run_hook(self.bash("git switch -c x")), "")
 
     def test_alarm_api_failure_allows(self):
         self.assertEqual(self.run_hook(setup="import signal\ndef fail(*a): raise OSError()\nsignal.alarm = fail"), "")
@@ -354,13 +375,106 @@ auto_gate.fcntl.flock = contend
 
     def test_legacy_state_honors_decision_or_counts_one_denial(self):
         recent = datetime.now(timezone.utc).isoformat()
-        self.seed(json.dumps({"decision": "handoff", "decided": recent, "denied": recent}))
+        self.seed(json.dumps({"decision": "keep", "decided": recent}))
         self.assertEqual(self.run_hook(), "")
-        self.seed(json.dumps({"denied": recent}))
+        self.seed(json.dumps({"decision": "handoff", "decided": recent}))
+        self.assertEqual(self.run_hook(self.bash("git switch -c x")), "")
+        self.assert_handoff_deny(self.run_hook())
+        for count in ({}, {"denial_count": 1}):
+            with self.subTest(count=count):
+                self.seed(json.dumps({"denied": recent, **count}))
+                self.assert_deny(self.run_hook())
+                self.assertEqual(json.loads(self.state.read_text()), {"denied": recent, "denial_count": 2})
+                self.assert_deny(self.run_hook())
+                self.assert_exhausted(self.run_hook())
+
+    def test_file_calls_use_the_enclosing_checkout_of_the_target(self):
+        worktree = self.repo / ".finolabs/worktrees/fixture"
+        worktree.parent.mkdir(parents=True)
+        make_worktree(self.repo, worktree, "ref: refs/heads/fixture-worktree\n")
+        self.run_writer("keep")
+        target = worktree / "new/folders/fixture.txt"
+        self.assert_deny(self.run_hook(self.file_call(target)))
+        self.assertNotIn("denial_count", json.loads(self.state.read_text()))
+        branch_state = self.folder / (self.branch_key("fixture-worktree") + ".json")
+        self.assertEqual(json.loads(branch_state.read_text())["denial_count"], 1)
+        self.assertEqual(self.run_hook(self.file_call(self.repo / "fixture.txt", cwd=worktree)), "")
+
+        link = self.repo / "fixture-link"
+        link.symlink_to(target)
+        self.assert_deny(self.run_hook(self.file_call(link)))
+        folder_link = self.repo / "fixture-folder-link"
+        folder_link.symlink_to(worktree, target_is_directory=True)
+        self.assert_deny(self.run_hook(self.file_call(folder_link / "new/fixture.txt")))
+        self.assert_exhausted(self.run_hook(self.file_call(target)))
+
+    def test_file_calls_without_a_valid_checkout_target_allow(self):
+        for target in (self.home / "outside.txt", "relative.txt", None, 42, str(self.repo / "x") + "\0", "/" * 4097):
+            with self.subTest(target=target):
+                self.assertEqual(self.run_hook(self.file_call(target)), "")
+        notebook = json.loads(self.file_call(self.repo / "fixture.txt"))
+        notebook["tool_name"] = "NotebookEdit"
+        self.assertEqual(self.run_hook(json.dumps(notebook)), "")
+        self.assertFalse(self.folder.exists())
+
+    def test_file_exemptions_use_resolved_target_under_its_checkout_root(self):
+        for folder in ("briefs", "notes", "logs"):
+            (self.repo / ".finolabs" / folder).mkdir(parents=True)
+        source = self.repo / "fixture.py"
+        source.touch()
+        link = self.repo / ".finolabs/briefs/link.py"
+        link.symlink_to(source)
+        for after_handoff in (False, True):
+            with self.subTest(after_handoff=after_handoff):
+                if after_handoff:
+                    self.run_writer("implement")
+                for folder in ("briefs", "notes", "logs"):
+                    self.assertEqual(self.run_hook(self.file_call(self.repo / ".finolabs" / folder / "new/x.md")), "")
+                deny = self.assert_handoff_deny if after_handoff else self.assert_deny
+                for target in (self.repo / ".finolabs/other/x", link):
+                    deny(self.run_hook(self.file_call(target)))
+                self.assertEqual(json.loads(self.state.read_text())["denial_count"], 2)
+
+    def test_file_target_branch_and_content_stay_out_of_gate_state_and_output(self):
+        branch = "synthetic-private-branch"
+        target = self.repo / "synthetic-private-file"
+        content = "synthetic-private-content"
+        (self.repo / ".git/HEAD").write_text("ref: refs/heads/" + branch + "\n")
+        target.write_text(content)
+        payload = self.file_call(target)
+        event = json.loads(payload)
+        event["tool_input"]["content"] = content
+        payload = json.dumps(event)
+        setup = self.setup + f"""
+import os, sys
+def check_open(event, args):
+    if event == "open" and args[0] == {str(target)!r}:
+        os._exit(99)
+sys.addaudithook(check_open)
+"""
+        self.run_writer("implement")
+        outputs = [self.run_hook(payload, setup=setup) for _ in range(4)]
+        for output in outputs[:3]:
+            self.assert_handoff_deny(output)
+        self.assert_handoff_exhausted(outputs[3])
+        [state] = self.folder.iterdir()
+        for value in (str(target), target.name, branch, content):
+            self.assertNotIn(value, state.name + state.read_text() + "".join(outputs))
+
+    def test_subagent_bypasses_handoff_only_and_shares_the_undecided_count(self):
+        target = self.repo / "fixture.txt"
+        subagent = self.file_call(target, agent_id="synthetic-agent")
+        desktop = self.file_call(target, agent_type="synthetic-profile")
+        self.assert_deny(self.run_hook(subagent))
+        self.assert_deny(self.run_hook(desktop))
         self.assert_deny(self.run_hook())
-        self.assertEqual(json.loads(self.state.read_text()), {"denied": recent, "denial_count": 2})
-        self.assert_deny(self.run_hook())
-        self.assert_exhausted(self.run_hook())
+        self.assert_exhausted(self.run_hook(subagent))
+        self.run_writer("implement")
+        self.assertEqual(self.run_hook(subagent), "")
+        self.assert_handoff_deny(self.run_hook(desktop))
+        for invalid in ("", 42):
+            self.assert_handoff_deny(self.run_hook(self.file_call(target, agent_id=invalid)))
+        self.assertEqual(self.run_hook(subagent), "")
 
     def test_malformed_and_oversized_state_allow(self):
         recent = datetime.now(timezone.utc).isoformat()
@@ -527,7 +641,7 @@ os.fstat = foreign_state
                 self.assertFalse(self.folder.exists())
 
     def test_bash_claim_for_a_new_branch_then_writes_in_its_worktree(self):
-        # Acceptance criterion 2: a dispatch records its branch first; the start and the writes in it then allow.
+        # A dispatch records the branch first. The start passes and a host write needs a keep.
         admin = self.repo / ".git/worktrees/p"
         admin.mkdir(parents=True)
         (admin / "commondir").write_text("../..\n")
@@ -537,8 +651,9 @@ os.fstat = foreign_state
         (worktree / ".git").write_text("gitdir: %s\n" % admin)
         self.run_writer("implement", extra=["--branch", "y"])
         self.assertEqual(self.run_hook(self.bash("git worktree add -b y p")), "")
-        write = json.dumps({"hook_event_name": "PreToolUse", "tool_name": "Write", "cwd": str(worktree),
-                            "tool_input": {"file_path": "synthetic.txt"}})
+        write = self.file_call(worktree / "synthetic.txt", cwd=worktree)
+        self.assert_handoff_deny(self.run_hook(write))
+        self.run_writer("keep", extra=["--branch", "y"])
         self.assertEqual(self.run_hook(write), "")
         # Another branch gets its own count; linked worktrees share a branch's count.
         for _ in range(3):
@@ -1078,7 +1193,8 @@ os.fstat = foreign_state
         setup = 'sys.path.insert(0, ' + repr(str(folder)) + ')\n' + setup
         result = subprocess.run([sys.executable, "-I", "-c", BOOT.format(setup=setup),
                                  str(self.home), str(script), *args, *extra], cwd=self.repo,
-                                env={**self.env, "ORCHESTRATION_LEDGER": str(self.home / "ledger.jsonl")},
+                                env={**self.env, "ORCHESTRATION_LEDGER": str(self.home / "ledger.jsonl"),
+                                     "FNL_WORKTREE_CLEAN": "manual"},
                                 capture_output=True, text=True, timeout=5)
         if rejected:
             self.assertNotEqual(result.returncode, 0)
@@ -1094,20 +1210,97 @@ os.fstat = foreign_state
             self.assertRegex(result.stdout, r"^d\d{8}-\d{6}-[0-9a-f]{4}\n$")
         return result.stdout
 
-    def test_writers_record_decisions_and_allow_hook(self):
-        for kind, decision in (("implement", "handoff"), ("keep", "keep")):
-            for count in range(4):
-                with self.subTest(kind=kind, count=count):
-                    self.state.unlink(missing_ok=True)
-                    for _ in range(count):
-                        self.assert_deny(self.run_hook())
-                    self.run_writer(kind, extra=["--branch", "x"])
-                    state = json.loads(self.state.read_text())
-                    self.assertEqual(state["decision"], decision)
-                    self.assertIn("decided", state)
-                    self.assertEqual(state.get("denial_count", 0), count)
-                    self.assertEqual(self.run_hook(), "")
-                    self.assertEqual(self.run_hook(self.bash("git switch -c x")), "")
+    def test_handoff_opens_start_and_level_one_keep_opens_host_write(self):
+        self.run_writer("implement", extra=["--branch", "x"])
+        self.assertEqual(self.run_hook(self.bash("git switch -c x")), "")
+        self.assert_handoff_deny(self.run_hook())
+        self.routed_config("codex")
+        result = self.keep_raw("--branch", "x", "--tasks", "1", "--level", "1", "--reason", "brief-costs-more")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertRegex(result.stdout, r"\Akeep route: codex \S+\nkeep receipt: tasks=1 reason=brief-costs-more "
+                                        r"route_by=table\n\Z")
+        self.assertEqual(self.run_hook(), "")
+        self.assertEqual(self.run_hook(self.bash("git switch -c x")), "")
+
+    def test_latest_decision_resets_the_denial_count(self):
+        self.assert_deny(self.run_hook())
+        self.run_writer("keep")
+        self.assertEqual(self.run_hook(), "")
+        self.run_writer("implement")
+        for count in (1, 2):
+            self.assert_handoff_deny(self.run_hook())
+            self.assertEqual(json.loads(self.state.read_text())["denial_count"], count)
+        self.run_writer("implement")
+        state = json.loads(self.state.read_text())
+        self.assertEqual(state.keys(), {"decision", "decided"})
+        for count in (1, 2, 3):
+            self.assert_handoff_deny(self.run_hook())
+            after = json.loads(self.state.read_text())
+            if count == 1:
+                denied = after["denied"]
+            self.assertEqual(after, {**state, "denied": denied, "denial_count": count})
+        self.assert_handoff_exhausted(self.run_hook())
+
+    def test_handoff_before_worktree_creation_binds_the_receipt_to_that_checkout(self):
+        def git(*args):
+            result = subprocess.run(["git", "-C", str(self.repo), *args], capture_output=True, text=True,
+                                    env=self.env, check=True, timeout=5)
+            return result.stdout.strip()
+
+        def script(name, *args):
+            folder = ROOT / "skills/delegate/scripts"
+            setup = f"sys.path.insert(0, {str(folder)!r})"
+            return subprocess.run([sys.executable, "-I", "-c", BOOT.format(setup=setup), str(self.home),
+                                   str(folder / name), *args], cwd=self.repo, capture_output=True, text=True,
+                                  env={**self.env, "ORCHESTRATION_LEDGER": str(ledger), "FNL_WORKTREE_CLEAN": "manual"},
+                                  timeout=5)
+
+        git("init", "-q")
+        git("-c", "user.name=Synthetic Author", "-c", "user.email=author@example.com",
+            "-c", "core.hooksPath=/dev/null", "commit", "--allow-empty", "-qm", "Create fixture")
+        head = git("rev-parse", "HEAD")
+        ledger = self.home / ".finolabs/vibecode/ledger.jsonl"
+        criteria = self.home / "criteria.json"
+        criteria.write_text("[]")
+        for parent_exists in (True, False):
+            with self.subTest(parent_exists=parent_exists):
+                branch = "existing-parent" if parent_exists else "missing-parent"
+                target = (self.home if parent_exists else self.home / "missing") / branch
+                dispatch = self.run_writer("implement", extra=["--branch", branch, "--checkout", str(target)]).strip()
+                start = json.loads(ledger.read_text().splitlines()[-1])
+                self.assertIsNone(start["checkout_instance"])
+                self.assertIsNone(start["head0"])
+                if parent_exists:
+                    self.assertEqual(start["checkout_id"], hashlib.sha256(os.fsencode(target.resolve())).hexdigest())
+                    self.assertEqual(self.run_hook(self.bash(f"git worktree add -b {branch} '{target}'")), "")
+                target.parent.mkdir(exist_ok=True)
+                git("worktree", "add", "-b", branch, str(target))
+
+                def receipt(checkout):
+                    result = script("record.py", "verify", "--id", dispatch, "--head", head, "--tests", "passed",
+                                    "--mechanical", "passed", "--criteria-file", str(criteria),
+                                    "--checkout", str(checkout))
+                    self.assertEqual(result.returncode, 0, result.stderr)
+
+                def finish(checkout=target):
+                    return script("ledger.py", "finish", dispatch, "--outcome", "accepted", "--head", head,
+                                  "--checkout", str(checkout))
+
+                receipt(self.repo)
+                for checkout in (target, self.repo):
+                    rejected = finish(checkout)
+                    self.assertNotEqual(rejected.returncode, 0)
+                    self.assertIn("passing verify receipt", rejected.stderr)
+                receipt(target)
+                result = finish()
+                if parent_exists:
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    final = json.loads(ledger.read_text().splitlines()[-1])
+                    self.assertEqual((final["outcome"], final["verified_head"]), ("accepted", head))
+                else:
+                    self.assertIsNone(start["checkout_id"])
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn("passing verify receipt", result.stderr)
 
     def test_review_dispatch_writes_no_decision(self):
         self.run_writer("review")
@@ -1141,7 +1334,12 @@ os.fstat = foreign_state
         (self.repo / ".git/refs/heads").mkdir(parents=True)
 
         def calls():
+            self.run_writer("implement", extra=["--branch", "x"])
+            decision = json.loads(self.state.read_text())
             outputs = [self.run_hook() for _ in range(4)]
+            capped = json.loads(self.state.read_text())
+            self.assertEqual({k: capped[k] for k in decision}, decision)
+            self.assertEqual(capped["denial_count"], 3)
             self.run_writer("keep", extra=["--branch", "x"])
             return outputs + [self.run_hook()]
 
@@ -1155,8 +1353,8 @@ os.fstat = foreign_state
         self.assertIn("Covered by this lease: yes\n", result.stdout)
         self.assertEqual(calls(), without)
         for output in without[:3]:
-            self.assert_deny(output)
-        self.assert_exhausted(without[3])
+            self.assert_handoff_deny(output)
+        self.assert_handoff_exhausted(without[3])
         self.assertEqual(without[4], "")
 
     def test_writers_only_write_when_gate_enabled(self):

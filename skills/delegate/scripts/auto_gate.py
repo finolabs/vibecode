@@ -76,27 +76,51 @@ def folder_fd(path):
     return fd
 
 
-def locate(cwd):
+def locate(cwd, *, file_target=False):
     """(real path of the common Git folder, the ref `HEAD` names or None), or None when no decision can be made.
 
     It walks up to the nearest `.git` entry and reads only the `.git` file of a linked worktree, that folder's
     `commondir` and `HEAD`, each no-follow, regular and at most 1 KiB; every entry, folder and file it uses must be
     owned by the user and not writable by group or others. Never raises.
+    For a file target, use the resolved path's nearest enclosing checkout and skip the fixed local folders.
     The reciprocal `gitdir` file is not read: the approved rule names three reads."""
     try:
-        root = Path(os.path.realpath(cwd))
-        while not os.path.lexists(root / ".git"):
-            if root == root.parent:
+        if file_target:
+            if not isinstance(cwd, str) or len(cwd) > 4096 or "\0" in cwd or not os.path.isabs(cwd):
                 return None
+            # Allow a new file or missing parents. Other errors, including a symlink loop, allow silently.
+            try:
+                os.stat(cwd)
+            except FileNotFoundError:
+                pass
+        root = Path(os.path.realpath(cwd))
+        target = root if file_target else None
+        if target is not None:
             root = root.parent
-        entry = os.lstat(root / ".git")
+        while True:
+            dot_git = root / ".git"
+            try:
+                entry = os.lstat(dot_git)
+                break
+            except FileNotFoundError:
+                if root == root.parent:
+                    return None
+                root = root.parent
+        if target is not None:
+            parts = target.relative_to(root).parts
+            if len(parts) > 2 and parts[0] == ".finolabs" and parts[1] in ("briefs", "notes", "logs"):
+                return None
+            if target == dot_git:
+                return None  # never open the edited file, even when it is Git metadata
         if stat.S_ISDIR(entry.st_mode):
-            git_dir = common = os.path.realpath(root / ".git")
+            git_dir = common = os.path.realpath(dot_git)
         elif stat.S_ISREG(entry.st_mode):
-            line = small_text(str(root / ".git"))
+            line = small_text(str(dot_git))
             if not line.startswith("gitdir: "):
                 return None
             git_dir = os.path.realpath(root / line[len("gitdir: "):])
+            if target == Path(git_dir) / "commondir":
+                return None
             folder = folder_fd(git_dir)
             try:
                 common = os.path.realpath(os.path.join(git_dir, small_text("commondir", folder)))
@@ -106,6 +130,8 @@ def locate(cwd):
             if Path(git_dir).parent.name != "worktrees" or str(Path(git_dir).parent.parent) != common:
                 return None
         else:
+            return None
+        if target == Path(git_dir) / "HEAD":
             return None
         os.close(folder_fd(common))
         folder = folder_fd(git_dir)
@@ -134,11 +160,12 @@ def branch_key(name):
     return hashlib.sha256(("refs/heads/" + name).encode("utf-8")).hexdigest()[:12]
 
 
-def bucket(cwd, branch=None, symbolic=False):
+def bucket(cwd, branch=None, symbolic=False, *, file_target=False):
     """`<repository key>-<branch key>` for the branch `HEAD` names, or for `branch` when given; None when no decision
     can be made (no repository, a detached or unreadable `HEAD`, an invalid name). With `symbolic` (the hook), a
-    detached `HEAD` is no decision also when `branch` is given. Never raises."""
-    found = locate(cwd)
+    detached `HEAD` is no decision also when `branch` is given. With `file_target`, `cwd` is the edited file.
+    Never raises."""
+    found = locate(cwd, file_target=file_target)
     if not found:
         return None
     common, ref = found
@@ -233,8 +260,11 @@ def newest(state):
 
 def in_lifetime(state, now=None):
     now = now or datetime.now(timezone.utc)
-    return any(timedelta(0) <= now - timestamp(state[field]) < LIFETIME
-               for field in ("decided", "denied") if field in state)
+    return any(current(state, field, now) for field in ("decided", "denied"))
+
+
+def current(state, field, now):
+    return field in state and timedelta(0) <= now - timestamp(state[field]) < LIFETIME
 
 
 def retire(folder, key):
@@ -301,32 +331,35 @@ def write_decision(key, decision):
             retire(folder, key)
         except Exception:
             pass  # a decision is written even when retirement fails
-        state = read_state(folder, key)
-        state.update(decision=decision, decided=datetime.now(timezone.utc).isoformat())
-        write_state(folder, key, state)
+        read_state(folder, key)  # refuse to replace unsafe state
+        write_state(folder, key, {"decision": decision, "decided": datetime.now(timezone.utc).isoformat()})
 
 
-def claim_denial(key):
-    """Return 'deny' for a durable denial, 'exhausted' for a branch at the cap, or None to pass silently."""
+def claim_denial(key, *, host_write=False):
+    """Return 'deny' or 'exhausted', with a '-handoff' suffix for a host write after handoff. None passes silently."""
     with state_folder() as folder:
         state = read_state(folder, key)
         now = datetime.now(timezone.utc)
-        if "decided" in state and timedelta(0) <= now - timestamp(state["decided"]) < LIFETIME:
+        decided = current(state, "decided", now)
+        after_handoff = decided and state["decision"] == "handoff" and host_write
+        if decided and not after_handoff:
             return None
-        current_denials = in_lifetime(state, now)  # only the denial timestamp can still be in range
+        current_denials = current(state, "denied", now)
+        new_bucket = not (decided or current_denials)
         if current_denials:
             count = state.get("denial_count", 1)  # the old format stored only the first denial's timestamp
             if count == MAX_DENIALS:
-                return "exhausted"
+                return "exhausted-handoff" if after_handoff else "exhausted"
             state["denial_count"] = count + 1
         else:
-            try:
-                others = retire(folder, key)  # also removes this key's expired, validated state
-            except Exception:
-                return None
-            if others >= CAP or read_state(folder, key):
-                return None  # no proven room within CAP files, or state retirement left in place
+            if new_bucket:
+                try:
+                    others = retire(folder, key)  # also removes this key's expired, validated state
+                except Exception:
+                    return None
+                if others >= CAP or read_state(folder, key):
+                    return None  # no proven room within CAP files, or state retirement left in place
             state.update(denied=now.isoformat(), denial_count=1)
-        if write_state(folder, key, state, exclusive=not current_denials) and read_state(folder, key) == state:
-            return "deny"
+        if write_state(folder, key, state, exclusive=new_bucket) and read_state(folder, key) == state:
+            return "deny-handoff" if after_handoff else "deny"
         return None

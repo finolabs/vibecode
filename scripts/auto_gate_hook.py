@@ -4,7 +4,7 @@
 It reads the file tools and the Bash calls that, read lexically, start a branch or a worktree
 (docs/specs/auto-gate-start-of-work.md). A file write is claimed for the branch its checkout's `HEAD` names; a Bash
 start of work for the new branch the command names with a literal word, else it is no decision
-(docs/specs/route-evidence.md part A). The command is matched in memory and never stored.
+(docs/specs/route-evidence.md part A). The command and file path are used only in memory.
 """
 
 import os
@@ -12,7 +12,7 @@ import re
 import signal
 import sys
 
-FILE_TOOLS = ("Write", "Edit", "MultiEdit", "NotebookEdit")
+FILE_TOOLS = {"Write": "file_path", "Edit": "file_path", "MultiEdit": "file_path", "NotebookEdit": "notebook_path"}
 BASH_KEYS = {"command", "description", "timeout", "run_in_background"}
 
 
@@ -395,7 +395,7 @@ def main():
         tool = event.get("tool_name")
         tool_input = event.get("tool_input")
         if not isinstance(tool_input, dict):
-            return 0  # an incomplete event spends no denial; a file tool's target and content are never read
+            return 0  # an incomplete event spends no denial
         # Decide nothing unless this file is the plugin's own script (docs/specs/auto-gate-start-of-work.md, launch).
         root = os.environ.get("CLAUDE_PLUGIN_ROOT")
         if not root or not os.path.isabs(root):
@@ -407,6 +407,8 @@ def main():
         sys.dont_write_bytecode = True
         sys.path.insert(0, str(Path(__file__).resolve().parent))  # the reader checks names with auto_gate.py
         branch = None
+        file_target = tool in FILE_TOOLS
+        host_write = False
         if tool == "Bash":
             # Monitor has its own matcher and tool name; unexpected Bash keys also allow.
             if not set(tool_input) <= BASH_KEYS:
@@ -414,10 +416,14 @@ def main():
             branch = starts_work(tool_input.get("command"))
             if branch is None:
                 return 0
-        elif tool not in FILE_TOOLS:
-            return 0
-        cwd = event.get("cwd")
-        if not isinstance(cwd, str) or not os.path.isabs(cwd):
+            location = event.get("cwd")
+            if not isinstance(location, str) or not os.path.isabs(location):
+                return 0
+        elif file_target:
+            location = tool_input.get(FILE_TOOLS[tool])
+            agent = event.get("agent_id")
+            host_write = not (isinstance(agent, str) and agent)
+        else:
             return 0
 
         import settings
@@ -426,20 +432,29 @@ def main():
         snapshot = settings.load(canonical_only=True)
         if not enabled(lambda **options: settings.delegation(snapshot, **options)):
             return 0
-        key = bucket(cwd, branch, symbolic=True)  # a detached HEAD is no decision, named branch or not
+        key = bucket(location, branch, symbolic=True, file_target=file_target)
         if key is None:
             return 0
-        result = claim_denial(key)
+        result = claim_denial(key, host_write=host_write)
         if result == "deny":
             # Claude Code's documented PreToolUse JSON decision, with exit 0.
             os.write(1, b'{"hookSpecificOutput":{"hookEventName":"PreToolUse",'
                      b'"permissionDecision":"deny","permissionDecisionReason":'
                      b'"A retry without a recorded decision is denied. '
-                     b'Record a handoff with ledger.py start --kind implement --branch <name> '
+                     b'Record a handoff with ledger.py start --kind implement --branch <name> --checkout <path> '
                      b'or a keep with record.py keep --branch <name>. Repeat the same call after recording the decision."}}\n')
+        elif result == "deny-handoff":
+            os.write(1, b'{"hookSpecificOutput":{"hookEventName":"PreToolUse",'
+                     b'"permissionDecision":"deny","permissionDecisionReason":'
+                     b'"Work on this branch was handed off. The host needs a keep to write here. '
+                     b'Run record.py keep --branch <name> with a reason, then repeat the same call. '
+                     b'A retry without a keep is denied."}}\n')
         elif result == "exhausted":
             os.write(1, b'{"hookSpecificOutput":{"hookEventName":"PreToolUse",'
                      b'"additionalContext":"Auto gate: No keep or handoff decision recorded for this branch after three denials."}}\n')
+        elif result == "exhausted-handoff":
+            os.write(1, b'{"hookSpecificOutput":{"hookEventName":"PreToolUse",'
+                     b'"additionalContext":"Auto gate: Three denials. No keep recorded after the handoff for this branch."}}\n')
     except Exception:
         pass
     finally:

@@ -157,12 +157,10 @@ class AutoGateStateTest(unittest.TestCase):
         self.gate.write_decision(self.key, "keep")  # a decision is still written
         self.assertTrue(self.path.exists())
 
-    def test_decision_and_denied_merge_and_expiry(self):
+    def test_new_decision_clears_denials_and_expired_state_denies_again(self):
         self.assertEqual(self.gate.claim_denial(self.key), "deny")
-        denied = self.read()["denied"]
         self.gate.write_decision(self.key, "keep")
-        self.assertEqual(self.read()["denied"], denied)
-        self.assertEqual(self.read()["denial_count"], 1)
+        self.assertEqual(self.read().keys(), {"decision", "decided"})
         self.assertEqual(self.read()["decision"], "keep")
         self.assertIsNone(self.gate.claim_denial(self.key))
         self.assertTrue(self.gate.in_lifetime(
@@ -177,6 +175,20 @@ class AutoGateStateTest(unittest.TestCase):
         self.assertEqual(state["denial_count"], 1)
         self.assertEqual(self.folder.stat().st_mode & 0o777, 0o700)
         self.assertEqual(self.path.stat().st_mode & 0o777, 0o600)
+
+    def test_handoff_expires_independently_of_its_denials(self):
+        self.gate.write_decision(self.key, "handoff")
+        state = self.read()
+        decided = datetime.fromisoformat(state["decided"])
+        near_expiry = decided + timedelta(days=13)
+        with mock.patch.object(self.gate, "datetime", wraps=datetime) as clock:
+            clock.now.return_value = near_expiry
+            self.assertIsNone(self.gate.claim_denial(self.key))
+            self.assertEqual(self.gate.claim_denial(self.key, host_write=True), "deny-handoff")
+            self.assertEqual(self.read(), {**state, "denied": near_expiry.isoformat(), "denial_count": 1})
+            clock.now.return_value = decided + timedelta(days=14)
+            self.assertEqual(self.gate.claim_denial(self.key), "deny")
+            self.assertEqual(self.read(), {**state, "denied": near_expiry.isoformat(), "denial_count": 2})
 
     def test_decoy_home_and_state_environment_ignored(self):
         with mock.patch.dict(os.environ, {"HOME": str(self.repo), "FNL_STATE_DIR": str(self.repo),
