@@ -30,6 +30,7 @@ import data_root as dr
 
 OFF_VALUES = {"off", "0", "false", "no"}
 LIFETIME = timedelta(days=14)
+MAX_DENIALS = 3
 CAP = 256  # state files per repository key
 MAX_BYTES = 4096
 SMALL = 1024  # each of `.git`, `commondir` and `HEAD`
@@ -172,10 +173,11 @@ def enabled(effective):
 def state_folder(*, writer=False):
     with dr.data_folder("state/auto-gate", create=True, private=True) as fd:
         # Serialize merges and stale-file retirement without another state file.
-        # Only writers retry contention; the hook always allows immediately.
+        # The hook waits for the count under its alarm; decision writers keep their bounded retries.
+        flags = fcntl.LOCK_EX | (fcntl.LOCK_NB if writer else 0)
         for attempt in range(3 if writer else 1):
             try:
-                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                fcntl.flock(fd, flags)
                 break
             except BlockingIOError:
                 if not writer or attempt == 2:
@@ -208,7 +210,7 @@ def read_state(folder, key):
             raise ValueError("unsafe state file")
         data = os.read(fd, MAX_BYTES)
         state = json.loads(data)
-        if not isinstance(state, dict) or not state or state.keys() - {"decision", "decided", "denied"}:
+        if not isinstance(state, dict) or not state or state.keys() - {"decision", "decided", "denied", "denial_count"}:
             raise ValueError("invalid state")
         if "decision" in state or "decided" in state:
             if state.get("decision") not in ("keep", "handoff") or "decided" not in state:
@@ -216,6 +218,10 @@ def read_state(folder, key):
             timestamp(state["decided"])
         if "denied" in state:
             timestamp(state["denied"])
+        if "denial_count" in state:
+            count = state["denial_count"]
+            if "denied" not in state or type(count) is not int or not 1 <= count <= MAX_DENIALS:
+                raise ValueError("invalid denial count")
         return state
     finally:
         os.close(fd)
@@ -261,7 +267,7 @@ def retire(folder, key):
 
 
 def write_state(folder, key, state, exclusive=False):
-    """Publish a complete merged state, with an exclusive link for a denial."""
+    """Publish a complete merged state, with an exclusive link when the key must be absent."""
     temporary = ".auto-gate-" + os.urandom(12).hex()
     fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
                  0o600, dir_fd=folder)
@@ -301,16 +307,26 @@ def write_decision(key, decision):
 
 
 def claim_denial(key):
-    """True only for a durable, exclusively claimed and read-back first denial, after retirement proved room."""
+    """Return 'deny' for a durable denial, 'exhausted' for a branch at the cap, or None to pass silently."""
     with state_folder() as folder:
         state = read_state(folder, key)
-        if in_lifetime(state):
-            return False
-        try:
-            others = retire(folder, key)  # also removes this key's expired, validated state
-        except Exception:
-            return False
-        if others >= CAP or read_state(folder, key):
-            return False  # no proven room within CAP files, or state retirement left in place
-        state["denied"] = datetime.now(timezone.utc).isoformat()  # expired fields are kept, as before
-        return write_state(folder, key, state, exclusive=True) and read_state(folder, key) == state
+        now = datetime.now(timezone.utc)
+        if "decided" in state and timedelta(0) <= now - timestamp(state["decided"]) < LIFETIME:
+            return None
+        current_denials = in_lifetime(state, now)  # only the denial timestamp can still be in range
+        if current_denials:
+            count = state.get("denial_count", 1)  # the old format stored only the first denial's timestamp
+            if count == MAX_DENIALS:
+                return "exhausted"
+            state["denial_count"] = count + 1
+        else:
+            try:
+                others = retire(folder, key)  # also removes this key's expired, validated state
+            except Exception:
+                return None
+            if others >= CAP or read_state(folder, key):
+                return None  # no proven room within CAP files, or state retirement left in place
+            state.update(denied=now.isoformat(), denial_count=1)
+        if write_state(folder, key, state, exclusive=not current_denials) and read_state(folder, key) == state:
+            return "deny"
+        return None

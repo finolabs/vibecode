@@ -427,11 +427,19 @@ def main():
         if not enabled(lambda **options: settings.delegation(snapshot, **options)):
             return 0
         key = bucket(cwd, branch, symbolic=True)  # a detached HEAD is no decision, named branch or not
-        if key and claim_denial(key):
+        if key is None:
+            return 0
+        result = claim_denial(key)
+        if result == "deny":
             # Claude Code's documented PreToolUse JSON decision, with exit 0.
             os.write(1, b'{"hookSpecificOutput":{"hookEventName":"PreToolUse",'
                      b'"permissionDecision":"deny","permissionDecisionReason":'
-                     b'"Run ledger.py start or record.py keep with --branch, retry."}}\n')
+                     b'"Retrying without a recorded decision will not pass while denials remain. '
+                     b'Record a handoff with ledger.py start --kind implement --branch <name> '
+                     b'or a keep with record.py keep --branch <name>. Repeat the same call after recording the decision."}}\n')
+        elif result == "exhausted":
+            os.write(1, b'{"hookSpecificOutput":{"hookEventName":"PreToolUse",'
+                     b'"additionalContext":"Auto gate: No keep or handoff decision recorded for this branch after three denials."}}\n')
     except Exception:
         pass
     finally:

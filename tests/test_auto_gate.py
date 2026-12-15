@@ -132,7 +132,7 @@ class AutoGateStateTest(unittest.TestCase):
         for i in range(self.gate.CAP):
             (self.folder / ("%s-%012x.json" % (repository, i))).write_text(
                 json.dumps({"denied": (recent + timedelta(seconds=i)).isoformat()}))
-        self.assertTrue(self.gate.claim_denial(self.key))
+        self.assertEqual(self.gate.claim_denial(self.key), "deny")
         names = {p.name for p in self.folder.iterdir()}
         ours = [n for n in names if n.startswith(repository + "-")]
         self.assertEqual(len(ours), self.gate.CAP)
@@ -147,38 +147,40 @@ class AutoGateStateTest(unittest.TestCase):
     def test_denial_needs_retirement_and_proven_room(self):
         self.folder.mkdir(parents=True, mode=0o700)
         with mock.patch.object(self.gate, "retire", side_effect=OSError("synthetic")):
-            self.assertFalse(self.gate.claim_denial(self.key))
+            self.assertIsNone(self.gate.claim_denial(self.key))
         self.assertFalse(self.path.exists())
         repository = self.key.split("-")[0]
         for i in range(self.gate.CAP):  # unsafe files stay, so no room can be proved
             (self.folder / ("%s-%012x.json" % (repository, i))).write_text("{")
-        self.assertFalse(self.gate.claim_denial(self.key))
+        self.assertIsNone(self.gate.claim_denial(self.key))
         self.assertFalse(self.path.exists())
         self.gate.write_decision(self.key, "keep")  # a decision is still written
         self.assertTrue(self.path.exists())
 
     def test_decision_and_denied_merge_and_expiry(self):
-        self.assertTrue(self.gate.claim_denial(self.key))
+        self.assertEqual(self.gate.claim_denial(self.key), "deny")
         denied = self.read()["denied"]
         self.gate.write_decision(self.key, "keep")
         self.assertEqual(self.read()["denied"], denied)
+        self.assertEqual(self.read()["denial_count"], 1)
         self.assertEqual(self.read()["decision"], "keep")
-        self.assertFalse(self.gate.claim_denial(self.key))
+        self.assertIsNone(self.gate.claim_denial(self.key))
         self.assertTrue(self.gate.in_lifetime(
             {"denied": (datetime.now(timezone.utc) - timedelta(days=13)).isoformat()}))
         old = (datetime.now(timezone.utc) - timedelta(days=15)).isoformat()
         self.path.write_text(json.dumps({"decision": "handoff", "decided": old, "denied": old}))
-        self.assertTrue(self.gate.claim_denial(self.key))
+        self.assertEqual(self.gate.claim_denial(self.key), "deny")
         state = self.read()
         self.assertEqual(state["decision"], "handoff")
         self.assertEqual(state["decided"], old)
         self.assertNotEqual(state["denied"], old)
+        self.assertEqual(state["denial_count"], 1)
         self.assertEqual(self.folder.stat().st_mode & 0o777, 0o700)
         self.assertEqual(self.path.stat().st_mode & 0o777, 0o600)
 
     def test_decoy_home_and_state_environment_ignored(self):
         with mock.patch.dict(os.environ, {"HOME": str(self.repo), "FNL_STATE_DIR": str(self.repo),
-                                          "XDG_STATE_HOME": str(self.repo)}):
+                                          "XDG_STATE_HOME": str(self.repo)}, clear=True):
             self.gate.write_decision(self.key, "handoff")
         self.assertTrue(self.path.is_file())
         self.assertFalse((self.repo / ".finolabs").exists())
@@ -191,18 +193,21 @@ class AutoGateStateTest(unittest.TestCase):
         self.assertEqual(sleep.call_args_list, [mock.call(0.05), mock.call(0.05)])
         self.assertEqual(self.read()["decision"], "keep")
 
-    def test_lock_retry_is_bounded_and_hook_never_retries(self):
-        for writer, attempts in ((True, 3), (False, 1)):
-            with self.subTest(writer=writer), mock.patch.object(self.gate.time, "sleep") as sleep, mock.patch.object(
-                    self.gate.fcntl, "flock", side_effect=BlockingIOError()) as lock:
-                with self.assertRaises(BlockingIOError):
-                    if writer:
-                        self.gate.write_decision(self.key, "keep")
-                    else:
-                        self.gate.claim_denial(self.key)
-                self.assertEqual(lock.call_count, attempts)
-                self.assertEqual(sleep.call_args_list, [mock.call(0.05)] * (attempts - 1))
-                self.assertFalse(self.path.exists())
+    def test_writer_lock_retry_is_bounded(self):
+        with mock.patch.object(self.gate.time, "sleep") as sleep, mock.patch.object(
+                self.gate.fcntl, "flock", side_effect=BlockingIOError()) as lock:
+            with self.assertRaises(BlockingIOError):
+                self.gate.write_decision(self.key, "keep")
+        self.assertEqual(lock.call_count, 3)
+        self.assertEqual(sleep.call_args_list, [mock.call(0.05)] * 2)
+        self.assertFalse(self.path.exists())
+
+    def test_hook_takes_blocking_lock_and_propagates_failure(self):
+        with mock.patch.object(self.gate.fcntl, "flock", side_effect=OSError()) as lock:
+            with self.assertRaises(OSError):
+                self.gate.claim_denial(self.key)
+        lock.assert_called_once_with(mock.ANY, self.gate.fcntl.LOCK_EX)
+        self.assertFalse(self.path.exists())
 
     def test_exclusive_publish_loser_preserves_winner(self):
         with self.gate.state_folder() as folder:
@@ -231,6 +236,22 @@ class AutoGateStateTest(unittest.TestCase):
         os.mkfifo(self.path)
         with self.assertRaises(ValueError):
             self.gate.claim_denial(self.key)
+
+    def test_denial_count_must_be_bounded_integer_with_timestamp(self):
+        with self.gate.state_folder():
+            pass
+        denied = datetime.now(timezone.utc).isoformat()
+        for state in [{"denied": denied, "denial_count": value} for value in (-1, 0, 4, True, 1.0, "2", None)] + [
+                {"decision": "keep", "decided": denied, "denial_count": 1}]:
+            with self.subTest(state=state):
+                self.path.write_text(json.dumps(state))
+                with self.assertRaises(ValueError):
+                    self.read()
+                self.assertEqual(json.loads(self.path.read_text()), state)
+        for count in (1, 2, 3):
+            state = {"denied": denied, "denial_count": count}
+            self.path.write_text(json.dumps(state))
+            self.assertEqual(self.read(), state)
 
     def test_symlinked_folder_refused(self):
         self.folder.parent.mkdir(parents=True)
