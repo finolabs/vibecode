@@ -21,12 +21,11 @@ No: Record off; the agent assesses those items itself. Ask later.
 Undo: Set Instruction check to off through setup.
 Choices: "Yes, allow instruction-line checks" / "No, keep those checks off".
 
-Judge grading is optional. Without it the agent grades those items itself.
 A yes does not follow from any other answer. After conversion use `settings_setup.py set instruction_check` with `enabled` and today's ISO date, following [Write converted settings](../machine-settings.md#write-converted-settings). On a legacy install record `- Instruction check: on (<DD/MM/YYYY>)` under `## Instruction check`; no records `off`. An old `## Route judgment` is not read; `matrix_setup.py migrate` moves it (matrix.md).
 
 ## Roles
 
-Show the exact matrix lines as the assignment rows of the setup table; they are saved under the one approval (`core.md`) through matrix.md's preview and apply. This grants no access or posting rights.
+Show the exact matrix lines as the assignment rows of the setup table; they are saved under the one approval (`core.md`) through matrix.md's preview and apply.
 When no matrix is set, the rows show the recommended assignment (`matrix_setup.py recommend`, as matrix.md says).
 
 When the user edits them, or it has nothing to recommend, ask the roles as matrix.md's per-role multiple-choice questions among the chosen helpers plus "None" (`code-review`, `security-review`, `advisor` and `ui-review`, then `docs-review` and `plan` in a second call; one helper per role), recommending a family other than the coordinator's from `matrix_setup.py choices` (for `plan`, the strongest planning model, any family).
@@ -35,11 +34,13 @@ Show one line per helper with roles, then preview, ask and apply via [matrix.md]
 
 ## Review posting
 
-Asked in `/setup project` (G11). Explain pull requests as proposals to add code changes. Per family, one at a time, show the exact setup step before any write and ask: "Set up this AI helper to post its own review comments on this repository’s pull requests?"
-Yes: Apply the exact shown permission or approved credential injection, and record the posting state as unverified. A posting check sends the review to GitHub; permission alone proves no successful post.
+Asked in `/setup project` (G11). Explain pull requests as proposals to add code changes. Per family, one at a time, show the exact setup step before any write.
+When the Agent skills block lacks the posting line (the review gate's standing authority), the first step adds it: its review sentence gains "; reviewers may post code, security, docs and UI reviews", previewed with `instructions_write.py preview --target <file> --content-file <draft> --block "Agent skills"`, applied after the yes with `apply --digest <full digest> --yes`. Ask: "Set up this AI helper to post its own review comments on this repository’s pull requests?"
+Yes: Apply the exact shown permission or approved credential injection and posting line, and record the posting state as unverified. A posting check sends the review to GitHub; permission alone proves no successful post.
 No: Leave posting setup unchanged; ask later.
 Undo: Revoke the injected permission or remembered rule and update the posting record.
 Choices: "Yes, set up review posting" / "No, leave posting unchanged".
+A No writes no posting line; an existing one is kept and shown, and removing it needs its own preview and yes.
 Reviewers post directly or return `cannot-post: <reason>` for one counted coordinator relay. `post_review.py` is the one posting path (the repository comes from the checkout's remote, only `gh pr comment` and `gh pr view` run).
 - Codex: a fine-grained GitHub token limited to this one repository with an expiry, supplied through the credential injection the user approves; the plugin never reads, stores or searches for it. State the residual risk: a token with pull-request write can also approve, dismiss, close and edit the body, and a reviewer reads attacker-controlled text, so the wrapper is the only intended path. If the sandbox already reads the user's `gh` login, that is used instead.
 - Antigravity: allow-rules in its own `~/.gemini/antigravity-cli/settings.json`, written only by `python3 -I <this skill folder>/scripts/agy_rules_setup.py`. No shell, no write command, no wildcard.

@@ -640,6 +640,18 @@ class SimpleSetupContractTests(unittest.TestCase):
         self.assertIn("Asked only on an explicit request, `/setup auto-merge` or a sentence asking for auto-merge, at either scope",
                       (REFS / "features/auto-merge.md").read_text())
 
+    def test_table_block_holds_no_posting_authority(self):
+        # Round 5, security B1: the review gate reads the posting line as standing authority, so only G11 writes it.
+        core = (REFS / "core.md").read_text()
+        block = section(core, "```markdown\n## Agent skills", "```")
+        self.assertNotIn("may post", block)
+        posting = (REFS / "features/roles.md").read_text().split("## Review posting", 1)[1]
+        question = GRANTS[11][1]
+        step = posting[:posting.index(question)]
+        self.assertIn("`instructions_write.py preview", step)
+        self.assertIn("reviewers may post code, security, docs and UI reviews", step)
+        self.assertIn("A No writes no posting line; an existing one is kept", posting)
+
     def test_posting_and_fallback_guides_point_to_project_setup(self):
         # Round 5, code B2: Antigravity posting rules and the same-family fallback moved to `/setup project`.
         for name in ("PRIVACY.md", "skills/delegate/references/agents/antigravity.md",
