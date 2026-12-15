@@ -210,7 +210,7 @@ A replay cannot show how an agent reacts to a cut. The return rate therefore com
 
 **I1. Revised rule text** (replaces the text approved on 15/12/2026; a new scoped exception in `CLAUDE.md`; `PRIVACY.md` gains the section "Output cutting" with the same text):
 
-> Sixteenth scoped exception (owner decision, pending; design in `docs/specs/output-cut.md`): the output hook.
+> Sixteenth scoped exception (owner decision, 15/12/2026; design in `docs/specs/output-cut.md`): the output hook.
 >
 > - **Hook.** One `PostToolUse` hook in its own group, never in the metrics group. On Claude Code it is launched as the run-name gate is and covers `Bash`, `Read`, `WebFetch` and MCP tools. On Codex it is one `PreToolUse` hook for shell commands, which runs once the user trusts it there. On Antigravity it is one `PostToolUse` hook for shell commands in the user's own hook configuration, installed by a script that previews the change and keeps a backup. Each host was proved in a live interactive and a live headless run, recorded in the spec; a new host or tool needs the same proof first.
 > - **Opt-in.** It is off unless the user turned it on in `setup` with a consent question of its own, recorded as on in the `output_cut` area of the canonical machine settings. If that cannot be resolved it is off.
