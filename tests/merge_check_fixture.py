@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from unittest.mock import patch
 
 SCRIPT = Path(__file__).resolve().parent.parent / "skills/review-gate/scripts/merge_check.py"
 spec = importlib.util.spec_from_file_location("merge_check", SCRIPT)
@@ -156,6 +157,165 @@ def run(data):
 
 
 BASE = "d" * 40
+
+
+class VersionRepository:
+    """A local release graph with synthetic forge responses and a private receipt store."""
+
+    branch = "dev/v1.2.3"
+    slug = "sample/repo"
+
+    def __init__(self, test):
+        from tests.data_root_fixture import account
+
+        tmp = tempfile.TemporaryDirectory()
+        test.addCleanup(tmp.cleanup)
+        folder = Path(tmp.name).resolve()
+        home = account(test, folder / "account")
+        self.root = folder / "repo"
+        self.root.mkdir()
+        self.env = {"PATH": os.defpath, "HOME": str(home), "GIT_CONFIG_NOSYSTEM": "1",
+                    "GIT_AUTHOR_NAME": "Synthetic", "GIT_AUTHOR_EMAIL": "test@example.com",
+                    "GIT_COMMITTER_NAME": "Synthetic", "GIT_COMMITTER_EMAIL": "test@example.com"}
+        test.enterContext(patch.dict(os.environ, self.env, clear=True))
+        self.git("init", "-q", "-b", "main")
+        self.git("remote", "add", "origin", f"https://github.com/{self.slug}.git")
+        self.base = self.commit({"code.py": "base\n", "tests/test_sample.py": "# test fixture\n"})
+        self.git("switch", "-q", "-c", self.branch)
+        self.pulls = {}
+        self.batches = 0
+
+    def git(self, *args, check=True):
+        return subprocess.run(["git", "-c", "core.hooksPath=/dev/null", *args], cwd=self.root, env=self.env,
+                              capture_output=True, text=True, check=check).stdout.strip()
+
+    def commit(self, files):
+        for name, body in files.items():
+            path = self.root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(body)
+        self.git("add", "-A")
+        self.git("commit", "-qm", "Synthetic change")
+        return self.git("rev-parse", "HEAD")
+
+    def settings(self, hosted=False):
+        import project_store
+        project_store.ensure_excluded(self.root)
+        project_store.write_setting(self.root, "release-branch", "on")
+        if hosted:
+            project_store.write_setting(self.root, "hosted-ci", "on")
+
+    def unit(self, number, files, *, base=None):
+        base = base or self.git("rev-parse", self.branch)
+        branch = f"unit-{number}"
+        self.git("switch", "-qc", branch, base)
+        head = self.commit(files)
+        self.git("switch", "-q", self.branch)
+        data = self.pulls[number] = dict(pr(comments=[comment(report("code", "APPROVE", head))], checks=[]),
+                                         number=number, baseRefOid=base, headRefOid=head, headRefName=branch,
+                                         baseRefName=self.branch, isDraft=False, isCrossRepository=False)
+        return data
+
+    def land(self, unit, resolution=None):
+        self.git("merge", "-q", "--no-ff", "--no-edit", unit["headRefName"], check=resolution is None)
+        head = self.commit(resolution) if resolution else self.git("rev-parse", "HEAD")
+        unit.update(state="MERGED", mergeCommit={"oid": head}, baseRefOid=head)
+        return head
+
+    def release(self, comments=None, checks=None):
+        head = self.git("rev-parse", self.branch)
+        if comments is None:
+            comments = [comment(report("security", "APPROVE", head))]
+        self.pulls[1] = data = dict(pr(comments=comments, checks=checks or []), number=1, baseRefOid=self.base,
+                                    headRefOid=head, headRefName=self.branch, baseRefName="main", isDraft=False,
+                                    isCrossRepository=False)
+        return data
+
+    def security_fix(self):
+        """A split review followed by a covered fix, with posting evidence for all three comments."""
+        head = self.land(self.unit(2, {"code.py": "unit\n"}))
+        parts = [comment(report("security", "REWORK", head).replace("model=synthetic", f"part={i}/2"),
+                         cid=100 + i) for i in (1, 2)]
+        fixed = self.land(self.unit(3, {"code.py": "fixed unit\n"}))
+        approval = comment(report("security", "APPROVE", fixed, rulings=[ruling(101), ruling(102)]).replace(
+                               " model=synthetic", ""),
+                           cid=103, at="2026-11-03T01:00:00Z")
+        self.receipt()
+        return head, parts, approval, self.security_ledger([*parts, approval])
+
+    def security_chain(self, *, complete=False, fresh=False):
+        """Two fixes after a split; the intermediate REWORK can be a fresh whole review."""
+        original = self.land(self.unit(2, {"code.py": "unit\n"}))
+        slots = ("1/2", "2/2") if complete else ("1/3",)
+        parts = [comment(report("security", "REWORK", original).replace("model=synthetic", f"part={slot}"),
+                         cid=100 + i) for i, slot in enumerate(slots, 1)]
+        first_fix = self.land(self.unit(3, {"code.py": "first fix\n"}))
+        whole = " part=1/1" if fresh else ""
+        rework = comment(report("security", "REWORK", first_fix,
+                                rulings=[ruling(mc.comment_id(item)) for item in parts]).replace(
+                                    " model=synthetic", whole),
+                         cid=104, at="2026-11-03T01:00:00Z")
+        last_fix = self.land(self.unit(4, {"code.py": "last fix\n"}))
+        approval = comment(report("security", "APPROVE", last_fix, rulings=[ruling(104)]).replace(
+                               " model=synthetic", ""),
+                           cid=105, at="2026-11-04T01:00:00Z")
+        comments = [*parts, rework, approval]
+        self.release(comments)
+        self.receipt()
+        return self.security_ledger(comments)
+
+    @staticmethod
+    def security_ledger(comments):
+        rows = []
+        for item in comments:
+            cid = mc.comment_id(item)
+            oid = mc.comment_marker(item)[2]
+            rows.extend([dict(event="start", id=f"r{cid}", ts="2026-11-01T00:00:00Z", kind="review",
+                              agent="codex", model="synthetic", review_kinds=["security"]),
+                         dict(event="finish", id=f"r{cid}", ts="2026-11-03T02:00:00Z", outcome="accepted",
+                              reviewed_head=oid, review_posted=True, review_comments=[cid])])
+        return "\n".join(json.dumps(row) for row in rows)
+
+    def gh(self, *args):
+        if args[:2] == ("repo", "view"):
+            return "main\n"
+        if args[:2] == ("pr", "view"):
+            return json.dumps(self.pulls[int(args[2])])
+        if args[:2] == ("pr", "list"):
+            state = args[args.index("--state") + 1].upper()
+            base = args[args.index("--base") + 1] if "--base" in args else None
+            return json.dumps([data for data in self.pulls.values() if data["state"] == state
+                               and (base is None or data["baseRefName"] == base)])
+        raise AssertionError(f"unexpected fixture host call: {args}")
+
+    def receipt(self, head=None, *, failed=False, modules=("tests.test_sample",)):
+        import test_summary
+        self.batches += 1
+        batch = test_summary.new_batch_id()
+        rows = [dict(name=name, result="failed" if failed else "passed", complete=True, known_ids=[],
+                     passed_tests=0 if failed else 1, failed_ids=[f"{name}.Sample.test_case"] if failed else [])
+                for name in modules]
+        code = test_summary.checkout_code(str(self.root))
+        test_summary.store_batch(code, batch, dict(id=batch, head=head or self.git("rev-parse", self.branch),
+                                                  modules=rows, clean_before=True, clean_after=True, at_top=True,
+                                                  extra_env=False, time_ns=self.batches), {})
+
+    def approved_checks(self, *, receipt=True, merge_tree=frozenset()):
+        import hashlib
+        import checks_list
+        import test_summary
+
+        checks = [["first", ["python3", "first.py"]], ["second", ["python3", "second.py"]]]
+        raw = checks_list.render_project(checks, receipt, merge_tree=merge_tree)
+        file = self.root / ".finolabs/vibecode/checks.json"
+        file.write_bytes(raw)
+        file.chmod(0o600)
+        code = test_summary.checkout_code(str(self.root))
+        checks_list.write_approved(code, hashlib.sha256(raw).hexdigest(),
+                                   checks_list.store.identity_digest(checks_list.layout(self.root)[0]))
+        return code, checks
+
+
 FAKE_GH = """#!/usr/bin/env python3
 import json, os, sys
 args = sys.argv[1:]

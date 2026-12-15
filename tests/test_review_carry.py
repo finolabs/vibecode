@@ -345,6 +345,18 @@ class ChangelogTest(Repository):
                 self.same_group()
                 self.assert_carries(self.merge({"CHANGELOG.md": self.merged(text)}), self.ours)
 
+    def test_entries_before_the_first_group_are_compared(self):
+        def ungrouped(entries):
+            return LOG.replace("### Added", entries + "\n### Added", 1)
+
+        theirs = "- Their entry.\n"
+        self.both(ungrouped(self.OURS), ungrouped(theirs))
+        self.assert_carries(self.merge({"CHANGELOG.md": ungrouped(self.OURS + theirs)}), self.ours)
+        for wrong in (theirs, self.OURS + "- Edited.\n", self.OURS + theirs + "- Added.\n"):
+            with self.subTest(entries=wrong):
+                self.git("reset", "-q", "--hard", self.ours)
+                self.assert_stops("CHANGELOG.md does not keep", self.merge({"CHANGELOG.md": ungrouped(wrong)}))
+
     def test_an_unchanged_lead_and_both_entries_carry(self):
         resolved = self.both_with_lead()
         self.assert_carries(self.merge({"CHANGELOG.md": resolved}), self.ours)

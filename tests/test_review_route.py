@@ -20,6 +20,7 @@ import review_route as route
 import quota_probe as qp
 import data_root as dr
 from tests.data_root_fixture import account
+from tests.merge_check_fixture import VersionRepository, comment as gate_comment, mc as gate, report as gate_report
 
 HEAD = "a" * 40
 MATRIX = ("## Assignment matrix\n\n- Consent: yes (2026-11-09)\n- Judge: jev\n"
@@ -1795,6 +1796,11 @@ class ReviewRoundsTest(unittest.TestCase):
                                                                  self.h0, h1))
                 self.assertEqual(view["open"], [(101, 1)])
 
+    def test_a_security_part_keeps_its_findings_but_is_no_whole_baseline(self):
+        part = marker(101, self.h0, kind="security", reviewer="claude model=claude-opus-5-5 part=1/2")
+        view = self.view([part], self.amend(), kind="security")
+        self.assertEqual((view["scope"], view["open"]), ("whole:no-baseline", [(101, 1)]))
+
     def test_any_base_movement_and_multiple_merge_bases_are_whole(self):
         # A base sync that changes only CHANGELOG.md still moves the merge base.
         self.git("checkout", "-q", "main")
@@ -2195,6 +2201,108 @@ def exception(cid, head, kind="code", reviewer="claude", login="owner", edited=F
     return {"body": f"<!-- fnl-exception kind={kind} head={head} reviewer={reviewer} -->\nWait no longer.",
             "includesCreatedEdit": edited, "author": {"login": login}, "createdAt": "2026-12-09T01:00:00Z",
             "url": url(cid)}
+
+
+class VersionRouteTest(unittest.TestCase):
+    def setUp(self):
+        self.repo = VersionRepository(self)
+        self.repo.settings()
+        self.enterContext(mock.patch.object(Path, "cwd", return_value=self.repo.root))
+        self.enterContext(mock.patch.object(route, "version_gate", return_value=gate))
+        self.enterContext(mock.patch.object(route, "routing_host_text", return_value=host()))
+        self.enterContext(mock.patch.object(route, "held_lines", return_value=([], set())))
+        self.enterContext(mock.patch.object(route, "head_exceptions", return_value={}))
+        self.enterContext(mock.patch.object(route, "author_evidence", return_value=(("codex",), {})))
+        self.enterContext(mock.patch.object(route.quota_probe, "routing_evidence", return_value=([], {})))
+        self.enterContext(mock.patch.object(route, "route", return_value=[("claude", "agent", "capability")]))
+        self.enterContext(mock.patch.object(route.review_pr, "gh", self.repo.gh))
+        self.enterContext(mock.patch.multiple(gate, gh=self.repo.gh, permission=lambda *_: True,
+                                              adoption_at=lambda *_: (False, False), ledger_walk=lambda *_: None))
+
+    def route(self, number, kind):
+        out, error = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(error):
+            code = route.main(["--kind", kind, "--pr", str(number), "--repo", self.repo.slug,
+                               "--base", self.repo.base])
+        return code, out.getvalue().splitlines(), error.getvalue()
+
+    def test_unit_security_refuses_until_the_router_marker_adds_it(self):
+        unit = self.repo.unit(2, {"code.py": "unit\n"})
+        unit["isDraft"] = True
+        self.assertTrue(self.route(2, "security")[1][0].startswith("build:"))
+        unit["isDraft"] = False
+        code, lines, _ = self.route(2, "security")
+        self.assertEqual(code, 1)
+        self.assertEqual(len(lines), 1)
+        self.assertTrue(lines[0].startswith("unit-review:"), lines)
+        unit["body"] = "<!-- fnl-router depth=MIN trigger=none add=security -->"
+        self.assertEqual(self.route(2, "security")[:2], (0, ["claude agent capability"]))
+
+    def test_rounds_use_every_part_as_one_security_baseline(self):
+        head, parts, _, ledger = self.repo.security_fix()
+        release = self.repo.release(parts[:])
+        with (mock.patch.object(route, "local_ledger", return_value=ledger),
+              mock.patch.object(route, "author_evidence", return_value=(("claude",), {})),
+              mock.patch.object(route.review_pr, "writer_check", return_value=lambda _: True)):
+            for complete in (True, False):
+                with self.subTest(complete=complete), contextlib.redirect_stdout(io.StringIO()) as out:
+                    args = ["--rounds", "--pr", "1", "--repo", self.repo.slug, "--kind", "security"]
+                    self.assertEqual(route.main(args), 0)
+                    lines = out.getvalue().splitlines()
+                    self.assertIn(f"baseline={head}" if complete else "scope=whole:no-baseline", lines[0])
+                    self.assertIn("open security: 101#B1", lines[1])
+                    if complete:
+                        self.assertIn("open security: 102#B1", lines[2])
+                release["comments"] = parts[:1]
+
+    def test_rounds_require_the_whole_version_after_an_incomplete_split(self):
+        ledger = self.repo.security_chain()
+        with (mock.patch.object(route, "local_ledger", return_value=ledger),
+              mock.patch.object(route, "author_evidence", return_value=(("claude",), {})),
+              mock.patch.object(route.review_pr, "writer_check", return_value=lambda _: True),
+              contextlib.redirect_stdout(io.StringIO()) as out):
+            args = ["--rounds", "--pr", "1", "--repo", self.repo.slug, "--kind", "security"]
+            self.assertEqual(route.main(args), 0)
+        self.assertIn("baseline=none base=none scope=whole:no-baseline", out.getvalue())
+
+    def test_version_security_waits_for_the_full_run_and_code_lists_only_gaps(self):
+        self.repo.land(self.repo.unit(2, {"code.py": "unit\n"}))
+        release = self.repo.release([])
+        code, lines, _ = self.route(1, "security")
+        self.assertEqual(code, 1)
+        self.assertEqual(len(lines), 1)
+        self.assertTrue(lines[0].startswith("version-test:"), lines)
+        self.repo.receipt()
+        unit = self.repo.unit(3, {"other.py": "open unit\n"})
+        self.assertTrue(self.route(1, "security")[1][0].startswith("build:"))
+        unit["state"] = "CLOSED"
+        release["isDraft"] = True
+        self.assertTrue(self.route(1, "security")[1][0].startswith("version-security:"))
+        release["isDraft"] = False
+        self.assertEqual(self.route(1, "security")[:2], (0, ["claude agent capability"]))
+        code, lines, _ = self.route(1, "code")
+        self.assertEqual(code, 1)
+        self.assertEqual(len(lines), 1)
+        self.assertTrue(lines[0].startswith("version-security:"), lines)
+        uncovered = self.repo.commit({"later.py": "uncovered\n"})
+        self.repo.release([])
+        self.assertEqual(self.route(1, "code"), (0, ["claude agent capability"], f"uncovered commit: {uncovered[:12]}\n"))
+
+    def test_security_routing_finishes_missing_parts_before_an_open_fix(self):
+        head = self.repo.land(self.repo.unit(2, {"code.py": "unit\n"}))
+        first = gate_comment(gate_report("security", "REWORK", head).replace("model=synthetic", "part=1/2"))
+        release = self.repo.release([first])
+        self.repo.receipt()
+        fix = self.repo.unit(3, {"code.py": "fix\n"})
+        fix["headRefName"] = "security-fix/v1.2.3/finding"
+        self.assertEqual(self.route(1, "security")[:2], (0, ["claude agent capability"]))
+        result, lines, _ = self.route(1, "code")
+        self.assertEqual(result, 1)
+        self.assertTrue(lines[0].startswith("version-security:"))
+        self.assertIn("missing part 2/2", lines[0])
+        release["comments"].append(
+            gate_comment(gate_report("security", "APPROVE", head).replace("model=synthetic", "part=2/2")))
+        self.assertTrue(self.route(1, "security")[1][0].startswith("security-fix:"))
 
 
 class OnePullRequestPerSpecTest(unittest.TestCase):

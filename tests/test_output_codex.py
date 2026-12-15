@@ -121,6 +121,7 @@ class CodexOutputTest(unittest.TestCase):
         for checker in ("npx eslint src", "npm run lint", "ruff check .", "shellcheck a.sh", "go vet ./...",
                         "pnpm run typecheck", "cargo fmt --check", "make verify", "diff -u left.txt right.txt",
                         "cmp a b", "git diff --exit-code", "git diff --no-index a b", "kubectl diff -f a.yaml",
+                        "/opt/homebrew/bin/kubectl diff -f a.yaml", "/usr/local/bin/helm diff upgrade a b",
                         "terraform plan -detailed-exitcode"):
             with self.subTest(checker=checker):
                 self.assertEqual(self.invoke(self.event(checker)), "")
