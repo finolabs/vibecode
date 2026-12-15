@@ -862,6 +862,10 @@ class ReadOnlyTableDisplayTests(unittest.TestCase):
         for name, phrase in (("compaction-details.md", "before the one approval"),
                              ("scan.md", "rerun the accepted preview's arguments")):
             self.assertNotIn(phrase, (REFS / name).read_text(), name)
+        recommended = next(line for line in (REFS / "matrix.md").read_text().splitlines()
+                           if line.startswith("Recommended assignment first"))
+        self.assertIn("Only after the one approval", recommended)
+        self.assertLess(recommended.index("Only after the one approval"), recommended.index("`preview "))
 
     def test_every_row_display_creates_nothing_and_starts_no_program(self):
         temp = tempfile.TemporaryDirectory()
