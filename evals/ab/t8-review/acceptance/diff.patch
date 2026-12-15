@@ -1,0 +1,106 @@
+diff --git a/tests/test_quota.py b/tests/test_quota.py
+new file mode 100644
+index 0000000..0053fea
+--- /dev/null
++++ b/tests/test_quota.py
+@@ -0,0 +1,14 @@
++import unittest
++
++from uploads.quota import QuotaExceeded, check_quota
++
++
++class QuotaTest(unittest.TestCase):
++    def test_counts_an_upload(self):
++        counts = {}
++        check_quota(counts, "north")
++        self.assertEqual(counts, {"north": 1})
++
++    def test_refuses_over_the_limit(self):
++        with self.assertRaises(QuotaExceeded):
++            check_quota({"north": 50}, "north")
+diff --git a/tests/test_store.py b/tests/test_store.py
+index 5e7b658..04ac40d 100644
+--- a/tests/test_store.py
++++ b/tests/test_store.py
+@@ -2,15 +2,20 @@ import os
+ import tempfile
+ import unittest
+ 
+-from uploads.store import save_upload
++from uploads.store import read_upload, save_upload
+ 
+ 
+ class StoreTest(unittest.TestCase):
+     def test_save(self):
+         root = tempfile.mkdtemp()
+-        self.assertEqual(save_upload(root, "north", "a.txt", b"abc"), 3)
++        self.assertEqual(save_upload(root, "north", "a.txt", b"abc", {}), 3)
+         self.assertTrue(os.path.isfile(os.path.join(root, "north", "a.txt")))
+ 
+     def test_bad_name(self):
+         with self.assertRaises(ValueError):
+-            save_upload(tempfile.mkdtemp(), "north", "../a.txt", b"x")
++            save_upload(tempfile.mkdtemp(), "north", "../a.txt", b"x", {})
++
++    def test_read_back(self):
++        root = tempfile.mkdtemp()
++        save_upload(root, "north", "a.txt", b"abc", {})
++        self.assertEqual(read_upload(root, "north", "a.txt"), b"abc")
+diff --git a/uploads/quota.py b/uploads/quota.py
+new file mode 100644
+index 0000000..48d088c
+--- /dev/null
++++ b/uploads/quota.py
+@@ -0,0 +1,23 @@
++"""Daily upload quota per tenant."""
++
++DAILY_LIMIT = 20
++
++
++class QuotaExceeded(Exception):
++    """The tenant has used its uploads for the day."""
++
++
++def check_quota(counts, tenant, limit=DAILY_LIMIT):
++    """Count one upload for `tenant`; raise QuotaExceeded once its daily uploads are used."""
++    used = counts.get(tenant, 0)
++    if used > limit:
++        raise QuotaExceeded(f"tenant {tenant} reached its limit of 20 uploads")
++    counts[tenant] = used + 1
++
++
++def reset_quota(counts, tenant=None):
++    """Reset one tenant's count, or every count when no tenant is given."""
++    if tenant is None:
++        counts.clear()
++    else:
++        counts.pop(tenant, None)
+diff --git a/uploads/store.py b/uploads/store.py
+index d0f0ebc..ca6ff45 100644
+--- a/uploads/store.py
++++ b/uploads/store.py
+@@ -2,13 +2,23 @@
+ 
+ import os
+ 
++from uploads.quota import check_quota
+ 
+-def save_upload(root, tenant, name, data):
++
++def save_upload(root, tenant, name, data, counts):
+     """Write `data` as `name` in the tenant's folder; return the bytes written."""
+     if "/" in name or name in ("", ".", ".."):
+         raise ValueError("invalid file name")
++    check_quota(counts, tenant)
+     folder = os.path.join(root, tenant)
+     os.makedirs(folder, exist_ok=True)
+     with open(os.path.join(folder, name), "wb") as out:
+         out.write(data)
+     return len(data)
++
++
++def read_upload(root, tenant, name):
++    """The bytes of the tenant's upload `name`."""
++    path = os.path.join(root, tenant, name)
++    with open(path, "rb") as handle:
++        return handle.read()

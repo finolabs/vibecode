@@ -2,13 +2,9 @@
 
 Needs: nothing; saves standing choices in the account’s machine settings and, for one repository, its project settings; starts no lease, installs no hook, sends nothing.
 
-Every question follows [interview.md](../interview.md): native question tool; each permission gets its own question, including in Quick mode (advisory, agent judgment). Silence is not consent. Keep unanswered settings open; never infer an answer from the owner's examples or from starting a lease.
+Every question follows [interview.md](../interview.md): native question tool; each permission gets its own question (advisory, agent judgment). Silence is not consent. Keep unanswered settings open; never infer an answer from the owner's examples or from starting a lease.
 
-Run `afk.py repos list` from `delegate`; report unreadable state. Show any proposed registry edit, then ask "Save this change to the away repository list?"
-Yes: Run `repos add --repo <checkout>` or `repos remove --repo <checkout>`. Use `--name <name>` for a missing checkout.
-No: Keep the saved list.
-Undo: Reverse the change through this step or `afk.py repos`.
-Choices: "Yes, save the change" / "No, keep the list".
+Run `afk.py repos list` from `delegate`; report unreadable state. Show any proposed registry edit as the away repository row of a table, saved under the one approval (`core.md`): run `repos add --repo <checkout>` or `repos remove --repo <checkout>` (`--name <name>` for a missing checkout). Undo: reverse it through this step or `afk.py repos`.
 
 Inside a repository ask "Set away rules for your account (every repository) or only for this repository?" Choices are "Your account" and "Only this repository". The second only overrides guards and is optional for lease coverage. Account rules come first if missing.
 

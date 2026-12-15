@@ -5,16 +5,21 @@ All notable changes to this plugin are documented here. The format follows [Keep
 ## [Unreleased]
 
 - Large worktree, merge, review, log, handover and verification reports omit routine detail. Use `--full` for the complete report. Blocking lines stay visible.
-
 - Large ledger reports and start help fit a short read by default. Use `--full` for all details.
 - Coding router gives one tool table for reading files, reducing large output and running shell commands.
 - Session start, handoff briefs and reviewers ask for whole instruction files through ranged file reads.
+- Runs that require memory pressure readings release their place in the queue and exit 75 after three consecutive unreadable readings.
 - Release setup explains that commands such as `sh -c` with a command string are refused.
 - Codex update plans list plugins by catalog to avoid a stalled unscoped listing.
 - Claude Code update plans skip project scopes that point to the default install's settings.
 - The README check adds model-invoked skills and user commands when a description lists them as parts of the shipped skills.
 - Antigravity quota readings skip unused weekly windows that have no reset.
 - Reference-check tests copy tracked working-tree files so ignored local files do not affect the fixture.
+- `ledger.py start --details` prints the run's label, slug and log stem after the id.
+- `delegate_env.py` passes the ledger label to a covered `claude -p` run as `-n`, and refuses a different run name (exit 64).
+- On Claude Code, the run-name gate denies a dispatch whose Bash description or stdout log name does not match its ledger record. `FNL_RUN_NAME_GATE=off` turns it off. It makes no decision in Code Mode (`CLAUDE_CODE_EXPERIMENTAL_CODE_MODE` set).
+- The gate checks the log name only for a host config that setup writes new in 0.4.1. An existing host config keeps its saved forms, and the gate checks only the description.
+- The host template writes every headless run's stdout to its literal log stem; the Codex log is `<log stem>.log`.
 - A handover save or take keeps the recorded coordinator when the session ID cannot be matched.
 - Single-repository and all-repository handovers share an advisory stop procedure. The replacement reuses the outgoing coordinator's recorded confirmation.
 - Delegated briefs keep decisions and lessons in the report. The host template shows how to disable knowledge tools for a launch.
@@ -28,10 +33,11 @@ All notable changes to this plugin are documented here. The format follows [Keep
 - Away leases resume 0.3.x queues whose answers field is missing.
 - Dispatch launches explain wrapper argument order and extra child delimiters.
 - Cleanup help explains when the cleaner runs and how to copy local files without printing them.
-- A/B evaluation helper `scripts/ab_eval.py` checks the case folders, exports the plugin without hidden fixtures, records the plan, checks isolation, computes the stop codes, aggregates and renders the charts, from recorded files only; launching runs, acceptance tests, packets and review dispatch land in a follow-up, and no case or paid run exists yet ([spec](docs/specs/ab-eval.md)).
+- A/B evaluation helper `scripts/ab_eval.py` checks the case folders, exports the plugin without hidden fixtures, records the plan, checks isolation, computes the stop codes, aggregates and renders the charts, from recorded files only; launching runs, acceptance tests, packets and review dispatch land in a follow-up. The eight task cases T1 to T8, with their acceptance files, and the frozen UI rubric ship under `evals/ab/`; the stages that run the acceptance files, take screenshots and dispatch reviews are pending, and no paid run exists yet ([spec](docs/specs/ab-eval.md)).
 
 ### Changed
 
+- Setup has three commands ([spec](docs/specs/setup-simple.md), owner decision 15/12/2026). `/setup` reads the machine, shows one table of recommended user settings, saves them after one yes and then asks each permission on its own question; `/setup project` does the same for the repository, where review posting and the Antigravity test commands are now asked; `/setup doctor` offers one fix per finding, including `convert` and `rollback`. One yes covers only the previews shown; each writer still checks its own token or digest. The scope question, the beginner path, Quick and Advanced, and the feature menu are gone. Every older word, such as `/setup quota` or `/setup mode auto`, still works and opens the matching rows or permissions. Auto-merge stays off until asked for and is never offered.
 - The opt-in auto gate on Claude Code decides per branch: the first file write on a branch, or the first Bash start of a branch it names with a literal word, may be denied once when that branch has no decision and no denial in the last 14 days. Linked worktrees on one branch share it. `ledger.py start --kind implement` and `record.py keep` record the decision for the branch of their checkout, or for `--branch <name>` before it exists. A detached `HEAD`, an unreadable Git file and worker mode make no decision. Older gate state files are no longer read ([spec](docs/specs/route-evidence.md), owner decision 15/12/2026).
 - `record.py keep --reason needs-context` needs `--missing live-state|user-turns|observed-only|too-large`; `--missing` with another reason is a usage error (exit 2).
 - `record.py keep` accepts `brief-costs-more` against any route for exactly one task at level 1.

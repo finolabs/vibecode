@@ -244,7 +244,7 @@ class LedgerTest(unittest.TestCase):
         self.set_mode("manual")
         scripts = Path(self.dir.name) / "scripts"
         scripts.mkdir()
-        for name in ("ledger.py", "data_root.py", "run_env.py"):
+        for name in ("ledger.py", "data_root.py", "run_env.py", "run_names.py"):
             shutil.copy(LEDGER.parent / name, scripts / name)
         result = subprocess.run([sys.executable, "-I", str(scripts / "ledger.py"), *START],
                                 capture_output=True, text=True, env=self.env)

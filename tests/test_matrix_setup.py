@@ -730,6 +730,45 @@ class MatrixSetupTest(unittest.TestCase):
         self.assertNotIn('lines', result)
         self.assertIn('/setup scan', result['reason'])
 
+    def test_recommend_reads_the_detected_families_before_a_scan_is_saved(self):
+        """Fresh machine (docs/specs/setup-simple.md): the first table shows the assignment from the scan preview."""
+        before = self.host.read_bytes()
+        self.assertFalse(self.recommend()['recommend'])
+        with mock.patch('subprocess.run', side_effect=AssertionError('command run')), \
+                mock.patch('socket.socket', side_effect=AssertionError('network')):
+            code, out, err = self.cli('recommend', '--detected', 'claude:claude,codex')
+        self.assertEqual(code, 0, err)
+        result = json.loads(out)
+        self.assertEqual(result['inventory'], 'detected')
+        reviews = 'code-review, security-review, advisor, ui-review, docs-review'
+        self.assertEqual(result['lines'], ['claude: levels 1-5; roles plan', f'codex: levels 1-5; roles {reviews}'])
+        self.assertEqual(self.host.read_bytes(), before)
+        self.assertFalse(self.plan.exists())
+        args = [a for line in result['lines'] for a in ('--line', line)]
+        code, out, err = self.cli('preview', '--judge', 'host', '--consent', 'yes', *args)
+        self.assertEqual(code, 0, err)
+        for bad in ('claude:claude,gemini', 'gemini:claude', 'claude:claude,claude', 'claude',
+                    'claude:claude,', 'claude:claudealt'):
+            code, out, _ = self.cli('recommend', '--detected', bad)
+            self.assertEqual((code, out), (1, ''), bad)
+
+    def test_detected_coordinator_without_its_program_matches_a_saved_scan(self):
+        # Round 4, code B3: a desktop coordinator need not have its program on PATH. Round 5, code B3: with no
+        # family on PATH at all (`codex:`) the answer matches the saved inventory too.
+        for spec, rows in (('codex:claude', [('Claude Code', 'yes'), ('Codex', 'no')]),
+                           ('codex:', [('Claude Code', 'no'), ('Codex', 'no')])):
+            with self.subTest(detected=spec):
+                code, out, err = self.cli('recommend', '--detected', spec)
+                self.assertEqual(code, 0, err)
+                detected = json.loads(out)
+                self.inventory(rows + [('Antigravity', 'no'), ('ZCode', 'no')], coordinator='Codex')
+                saved = self.recommend()
+                if spec == 'codex:':
+                    self.assertFalse(detected['recommend'])
+                    self.assertIn('reason', detected)
+                self.assertEqual({k: v for k, v in detected.items() if k != 'inventory'},
+                                 {k: v for k, v in saved.items() if k != 'inventory'})
+
     def test_matrix_reference_asks_native_multiple_choice_first(self):
         text = (ROOT / 'skills/setup/references/matrix.md').read_text()
         for words in ('matrix_setup.py choices', '"Which AI helpers should vibecode use?"', '`multiSelect: true`',

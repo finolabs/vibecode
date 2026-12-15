@@ -2,6 +2,8 @@
 
 Status: implemented; release 0.2.0 core, features, Quick/Advanced companions and guarded instructions writer have local tests; live-host interviews and Codex word passing remain unverified.
 
+Narrowed by [setup-simple.md](setup-simple.md) (owner decision, 15/12/2026): three commands, one table under one approval, no Quick, Advanced or beginner path; where they disagree, that document wins.
+
 Historical command names: since 0.3.5 (owner decisions, 28/11/2026) a feature opens as `/setup <feature>` and the read-only check is `/setup doctor`; the `add <feature>` and `check` forms below record the 0.2.0 design and no longer work.
 
 ## Why
