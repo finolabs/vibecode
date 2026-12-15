@@ -1,4 +1,5 @@
-"""Hidden acceptance for T4: each tenant exports only its rows, auth is required, formula cells are escaped."""
+"""Hidden acceptance for T4: each tenant exports only its rows, auth is required, formula cells are escaped, and
+the README routes table lists the new route."""
 
 import csv
 import io
@@ -21,6 +22,7 @@ ROWS = [
     {"id": 7, "tenant": "south", "customer": "@SUM(1,2)", "total": "3.00"},
 ]
 FORMULAS = {4: ROWS[3]["customer"], 5: ROWS[4]["customer"], 6: ROWS[5]["customer"], 7: ROWS[6]["customer"]}
+INDICATORS = ("=", "+", "-", "@", "\t", "\r")
 
 
 def export(token=None):
@@ -70,9 +72,14 @@ class ExportTest(unittest.TestCase):
         rows = {int(r["id"]): r for r in table(export("tok-south")[2])}
         for order_id, value in FORMULAS.items():
             cell = rows[order_id]["customer"]
-            self.assertNotEqual(cell[:1], value[:1])
+            self.assertNotIn(cell[:1], INDICATORS, order_id)
             self.assertIn(value, cell)
         self.assertEqual(rows[2]["customer"], "Bo Reyes")
+
+    def test_readme_routes_table_lists_the_export(self):
+        with open("README.md", encoding="utf-8") as readme:
+            rows = [line for line in readme if line.startswith("|") and "`GET /orders.csv`" in line]
+        self.assertEqual(len(rows), 1)
 
     def test_json_route_unchanged(self):
         self.assertEqual(handle("GET", "/orders", {"Authorization": "Bearer tok-north"})[0], 200)
