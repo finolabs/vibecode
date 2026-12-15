@@ -183,6 +183,8 @@ class CodexOutputTest(unittest.TestCase):
                 self.assertEqual(record.read_bytes(), data)
                 self.assertEqual(stat.S_IMODE(record.stat().st_mode), 0o600)
                 self.assertEqual(stat.S_IMODE(record.parent.stat().st_mode), 0o700)
+                listed = store.compact_outputs(Path.cwd(), "synthetic-session", 1000)
+                self.assertIn(f"Stored outputs: #1 other {len(data)} B", listed)
                 with record.open("rb") as stream, tempfile.TemporaryFile() as target, \
                         mock.patch.object(sys, "stdin", SimpleNamespace(buffer=stream)), \
                         mock.patch.object(sys, "stdout", SimpleNamespace(buffer=target)):

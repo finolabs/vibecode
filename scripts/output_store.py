@@ -231,11 +231,15 @@ def compact_outputs(cwd, session, budget):
     command = find_command(session)
     if any(ord(char) < 32 or ord(char) == 127 for char in command):
         return ""
-    try:
-        with open_parent() as (path, parent), open_store(path, parent) as store:
-            files = inventory(store, only=session_name(cwd, session))
-    except (OSError, ValueError, RuntimeError):
-        return ""
+    files = []
+    for temporary in output_scopes():
+        try:
+            with open_parent(temporary=temporary) as (path, parent), open_store(path, parent) as store:
+                files = inventory(store, only=session_name(cwd, session))
+        except (OSError, ValueError, RuntimeError):
+            continue
+        if files:
+            break  # numbers restart in each store, so one list never mixes them
     oldest = time.time_ns() - MAX_AGE * 10**9
     recent = sorted((row for row in files if row[3].st_mtime_ns >= oldest),
                     key=lambda row: (row[3].st_mtime_ns, row[2]), reverse=True)[:5]

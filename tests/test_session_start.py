@@ -190,8 +190,9 @@ class SessionStartTest(SyntheticStateTest):
         store = self.root / "state/output"
         session = store / session_name(cwd, "synthetic")
         other = store / session_name(cwd, "different")
-        for folder in (session, other):
+        for folder in (store.parent, store, session, other):
             folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+            folder.chmod(0o700)
         now = time.time()
         for number, folder in [(n, session) for n in range(1, 8)] + [(8, other)]:
             record = folder / f"{number}-log.txt"

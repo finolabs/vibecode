@@ -123,6 +123,12 @@ Paths below are relative to the full plugin root. There are two agent definition
 | `scripts/assignments.py` | Parses, validates and renders the host config's `## Assignment matrix`, including each agent's `models` rules (which model for which kind, type or level, with a quota fallback); pure, reads no file and runs nothing. |
 | `scripts/auto_gate.py` | Stores local per-branch handoff/keep decisions for the opt-in auto gate, for 14 days. |
 | `scripts/auto_gate_hook.py` | Opt-in Claude Code gate that can deny the first file edit or recognized Bash branch or worktree start per repository window. Allows on errors and skips Monitor. |
+| `scripts/output.py` | Finds, lists, shows and purges saved tool output, and filters a command's output through a pipe. |
+| `scripts/output_bash.py` | Reads a shell command lexically to choose or refuse an output cut; runs nothing. |
+| `scripts/output_codex.py` | Codex shell hook and cutter for opt-in output cutting: passes the output of plain commands through a pipe; `FNL_OUTPUT_CUT=off` turns it off. |
+| `scripts/output_cut_hook.py` | Claude Code and Antigravity hook for opt-in output cutting; any failure keeps the whole output. |
+| `scripts/output_secrets.py` | Masks found secrets before output is stored. |
+| `scripts/output_store.py` | Private store of cut output: 8 MiB per output, 256 MiB in all, 24 hours. |
 | `scripts/run_name_gate.py` | Claude Code run-name gate: denies a `delegate_env.py` dispatch whose Bash description or stdout log name does not match its open ledger record; no decision on every other path. |
 | `scripts/run_names.py` | The run label and slug shared by `ledger.py`, `delegate_env.py` and the run-name gate. |
 | `scripts/away_gate_hook.py` | Claude Code question gate: denies `AskUserQuestion` only for a repository covered by a live lease, never reads the question, allows on every error. |
