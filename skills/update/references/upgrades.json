@@ -319,7 +319,7 @@
         {
           "id": "0.3.0/same-family-fallback",
           "kind": "info",
-          "text": "Under a lease, the author's own family may review only when every other family shows out of quota; merge_check.py --independent --fallback-family checks that and refuses on anything unknown."
+          "text": "Under a lease, the author's own family may review only when every other family shows out of quota; merge_check.py --independent --fallback-family checks that."
         },
         {
           "id": "0.3.0/matrix-models",
@@ -529,7 +529,7 @@
         {
           "id": "0.3.3/afk-goals",
           "kind": "info",
-          "text": "afk keeps a queue per repository (afk.py goal); idle is refused while items are open, a park no longer ends a turn, and only /afk stop ends the lease. /afk start [hours] wakes coordinators."
+          "text": "afk keeps a queue per repository (afk.py goal); idle is refused while items are open, and only /afk stop ends the lease. /afk start [hours] wakes coordinators."
         },
         {
           "id": "0.3.3/instructions-conflict-scan",
@@ -659,7 +659,7 @@
         {
           "id": "0.3.5/review-independence",
           "kind": "info",
-          "text": "Bind a local or desktop session head with ledger.py bind-head --agent <agent>. Keep recognized co-author trailers on non-merge commits. Finish each review with one --review-url per posted comment."
+          "text": "Bind a local or desktop session head with ledger.py bind-head --agent <agent>. Keep co-author trailers on non-merge commits. Finish each review with one --review-url per comment."
         },
         {
           "id": "0.3.5/codex-installs",
@@ -702,7 +702,7 @@
         {
           "id": "0.3.5/merge-metrics",
           "kind": "info",
-          "text": "After a merge on your go, use auto_merge.py merged --repo <owner/name> --pr <n> from that checkout to record it with metrics consent. The merge check and automatic merge record their own events."
+          "text": "After a merge on your go, auto_merge.py merged --repo <owner/name> --pr <n> from that checkout records it, with metrics consent."
         },
         {
           "id": "0.3.5/heavy-job-metrics",
@@ -745,7 +745,7 @@
         {
           "id": "0.3.6/review-carry-checkout",
           "kind": "info",
-          "text": "A review now carries over base merges that change nothing of the pull request. If merge_check.py runs in your CI, check out full history (fetch-depth: 0) and fetch the pull request's head."
+          "text": "A review now carries over base merges that change nothing of the pull request. If merge_check.py runs in CI, check out full history (fetch-depth: 0) and the pull request's head."
         },
         {
           "id": "0.3.6/one-install-at-a-time",
@@ -761,7 +761,7 @@
         {
           "id": "0.3.6/shared-sandbox",
           "kind": "setup",
-          "text": "Optional, macOS: rerun /setup delegation to run delegated agents inside one shared sandbox. You install srt yourself; setup shows the limits first. Off by default. /setup doctor reports its state.",
+          "text": "Optional, macOS: rerun /setup delegation to run delegated agents in one shared sandbox. You install srt; setup shows the limits first. /setup doctor reports its state.",
           "setup": "/setup delegation"
         }
       ]
@@ -772,13 +772,13 @@
         {
           "id": "0.3.7/sandbox-push",
           "kind": "setup",
-          "text": "If the shared sandbox is on, rerun /setup delegation and answer yes to letting delegated runs push to GitHub by themselves, with your gh login. Otherwise they commit and the coordinator pushes.",
+          "text": "With the shared sandbox on, rerun /setup delegation and answer yes to let delegated runs push to GitHub with your gh login. Otherwise the coordinator pushes.",
           "setup": "/setup delegation"
         },
         {
           "id": "0.3.7/release-channel",
           "kind": "info",
-          "text": "/update now installs the official release: on Claude Code and Codex once the catalog pins it, on Antigravity straight from its tag. It also moves a plugin off main. /update dev: development build."
+          "text": "/update installs the official release: on Claude Code and Codex once the catalog pins it, on Antigravity from its tag. It also moves a plugin off main. /update dev: development build."
         },
         {
           "id": "0.3.7/hosted-merge-check",
@@ -864,7 +864,7 @@
         {
           "id": "0.4.0/removed-navigator",
           "kind": "removed",
-          "text": "The navigator agent and role were removed: use /advisor goal. A matrix line naming navigator reads as advisor until you save /setup delegation again; /setup doctor lists files that name it."
+          "text": "The navigator agent and role were removed: use /advisor goal. A matrix line naming it reads as advisor until you save /setup delegation again; /setup doctor lists files naming it."
         },
         {
           "id": "0.4.0/restore-point-cleanup",
@@ -874,7 +874,7 @@
         {
           "id": "0.4.0/review-kind-required",
           "kind": "info",
-          "text": "ledger.py start --kind review now needs --review-kind (code, security, docs, ui or both); it defaulted to code. Update your scripts or briefs that start a review without it; they exit non-zero."
+          "text": "ledger.py start --kind review now needs --review-kind (code, security, docs, ui or both) and exits non-zero without it. Update scripts and briefs that start reviews."
         },
         {
           "id": "0.4.0/review-reconcile",
@@ -934,6 +934,11 @@
           "id": "0.4.1/keep-missing",
           "kind": "info",
           "text": "record.py keep --reason needs-context needs --missing: live-state, user-turns, observed-only or too-large."
+        },
+        {
+          "id": "0.4.1/version-flow",
+          "kind": "info",
+          "text": "With release-branch on, the full suite and security review run once per open version (hotfixes and one-unit releases keep both). Keep security per unit with add=security."
         },
         {
           "id": "0.4.1/setup-three-commands",
