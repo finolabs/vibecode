@@ -117,6 +117,7 @@ Paths below are relative to the full plugin root. There are two agent definition
 
 | Path | Purpose |
 | --- | --- |
+| `scripts/ab_eval.py` | Maintainer helper of the A/B evaluation (`docs/specs/ab-eval.md`): checks the case folders, exports the plugin without hidden fixtures, records the plan, checks isolation, computes the stop codes, aggregates the results and renders the charts, from recorded files only. No skill or hook runs it. |
 | `scripts/agent_processes.py` | Reads CPU use by process group for the opt-in load guard. |
 | `scripts/artificial_load.py` | Matches artificial-load commands for the heavy-job wrapper and gate. |
 | `scripts/assignments.py` | Parses, validates and renders the host config's `## Assignment matrix`, including each agent's `models` rules (which model for which kind, type or level, with a quota fallback); pure, reads no file and runs nothing. |
