@@ -42,12 +42,12 @@ def run_acceptance(case, workspace):
     return {"tests": tests, "passed": bool(tests) and all(v == "pass" for v in tests.values())}
 
 
-def t8_status(fixture, scores):
-    """(scored, reasons): every fixture score reproduced."""
-    reasons = [name for name, expected in sorted(fixture.items())
-               if not ab.valid_score(scores.get(name)) or scores[name]["defects"] != expected["defects"]
-               or scores[name]["false_positives"] != expected["false_positives"]]
-    return not reasons, reasons
+FINDING = re.compile(r"^\d+\. \w+\. `([\w./]+):(\d+)(?:-(\d+))?`", re.M)
+
+
+def cited(response):
+    """{(file, start, end)}: the location each numbered finding of a review response names."""
+    return {(m[1], int(m[2]), int(m[3] or m[2])) for m in FINDING.finditer(response)}
 
 
 def scaffold(case, folder):
@@ -166,10 +166,20 @@ class T8Test(unittest.TestCase):
         self.tmp = Path(tempfile.mkdtemp()).resolve()
         self.addCleanup(shutil.rmtree, self.tmp, True)
 
-    def test_scorer_fixture_reproduces_every_score(self):
+    def test_each_fixture_score_matches_its_response(self):
+        """A fixture check only: a defect counts as found exactly when its response names a line in the key's range.
+
+        This does not reproduce the scorer; the scorer lands in the follow-up (docs/specs/ab-eval.md)."""
+        key = ab.answer_key(self.case / "seeded.md")
         fixture = ab.t8_fixture(self.case)
-        scores = {name: {k: v for k, v in value.items() if k != "real_extra"} for name, value in fixture.items()}
-        self.assertEqual(t8_status(fixture, scores), (True, []))
+        for name, expected in sorted(fixture.items()):
+            response = (self.case / "acceptance" / f"{name}.md").read_text(encoding="utf-8")
+            places = cited(response)
+            with self.subTest(fixture=name):
+                self.assertTrue(places)
+                for defect, (file, start, end, _) in key.items():
+                    named = any(f == file and s <= end and e >= start for f, s, e in places)
+                    self.assertEqual(expected["defects"][defect], "found" if named else "missed", defect)
         self.assertEqual(sum(ab.t8_passes(v) for v in fixture.values()), 1)
 
     def test_the_scaffold_gives_the_frozen_diff_and_it_applies(self):
