@@ -47,6 +47,7 @@ AREAS = {
     "setup_features": ("## Setup features",),
     "instruction_check": ("## Instruction check",),
     "release_flow": (),
+    "output_cut": (),
 }
 
 # Test-only injection (docs/specs/settings-file.md part 5): tests set this to True to reach the JSON read path
@@ -499,7 +500,7 @@ CHECKS = {
     "sandbox": _check_sandbox, "afk": _check_afk, "agent_snapshot": _check_enabled,
     "project_progress": _check_enabled, "compaction_stop": _check_compaction_stop,
     "setup_features": _check_setup_features, "instruction_check": _check_instruction_check,
-    "release_flow": _check_release_flow,
+    "release_flow": _check_release_flow, "output_cut": _check_enabled,
 }
 
 
