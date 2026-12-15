@@ -193,7 +193,7 @@ The existing handover stays the carrier. The text printed after a compaction gai
 
 ## H. Proof of being better
 
-Open: no row below has a full comparison yet, so no text says that this hook is better (criterion 16).
+Measured in part on 15/12/2026 (results below the table). The first target is not met, so no text says that this hook is better (criterion 16).
 
 Measured offline, by replaying the same recorded tool outputs through both programs on one machine:
 
@@ -207,6 +207,18 @@ Measured offline, by replaying the same recorded tool outputs through both progr
 | Hook time per call | reported beside context-mode's |
 
 A first replay (15/12/2026, the four days before it, 6,196 Bash outputs above 4,096 bytes, 65 MB) set the D2 rule for Bash. Leaving every command alone that names a protected word or holds an expansion kept out 4% of the bytes. The finished hook, with the rule above, kept out 40% in a later replay of the same length (26.3 of 65.6 MB; 3,589 of 6,223 outputs cut, no error). The window moved by some hours between the two, which is why the counts differ.
+
+Side by side, 15/12/2026: the same recorded outputs above 4,096 bytes from the four days before, sent to both programs' hooks as separate processes with empty stores (context-mode 2.2.20). Bash is a random sample of 300 out of 2,740; Read is all 119 whole-file reads. Outputs the host had saved itself are left out.
+
+| Measure | This hook, Bash | context-mode, Bash | This hook, Read | context-mode, Read |
+| --- | --- | --- | --- | --- |
+| Bytes kept out, before anything is opened again | 39.7% | 93.4% | 28.1% | 98.1% |
+| Outputs cut | 162 of 300 | 300 of 300 | 34 of 119 | 119 of 119 |
+| Outputs that show a rule, skill, brief or memory file, cut | 0 of 42 | 42 of 42 | 0 of 75 | 75 of 75 |
+| Failure lines missing from the replacement | 0 | 52, in 7 outputs | 0 | 0 |
+| Hook time, median and 95th percentile | 123 and 193 ms | 85 and 133 ms | 104 and 122 ms | 82 and 96 ms |
+
+Failure lines and rule files were found by patterns written for this comparison, not by the hook's own lists. The outputs this hook cut held 54% of the Bash bytes and shrank by 73%. The outputs it left alone on purpose (files an agent must read whole, and commands it cannot classify) held 43%, so with the rule "never cut a protected file" its saving on Bash cannot pass about 57%. The net after reopening is not measured for either program.
 
 A replay cannot show how an agent reacts to a cut. The return rate therefore comes from a trial on real sessions. If the Read cut fails that row, it is turned off and the owner is told.
 
