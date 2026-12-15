@@ -106,7 +106,7 @@ Enforcer: a test per listed script with a synthetic large case.
 
 - Skills, references, rules, agent definitions, `SKILL.md`, `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md`, `AGENTS.afk.md`, `GEMINI.md`, `copilot-instructions.md`, `.cursorrules`, `.windsurfrules`, `.clinerules`, the files of `.claude/commands/`, the host config, a constitution, briefs, notes, handovers and memory files, by the name given and by the resolved path. One list in the script holds these names.
 - A Bash command that prints the content of such a file. The command is read lexically, link by link. Only a link whose program prints files (`cat`, `tac`, `sed`, `head`, `tail`, `less`, `more`, `bat`, `nl`, `awk`, `git show`) is judged, by the literal text of its operands and of the values the same command assigns to the variables they use. A variable the command does not assign, or a wildcard or substitution with no literal file name beside it, means unchanged. A protected name elsewhere, such as in the path of a test, a search or a diff, does not stop the cut. After a `cd` (or with `git -C`), a relative operand is judged against the old folder and the new one when the command names it literally; when it does not, the operand's own literal text decides alone. A `cd` by itself never stops the cut.
-- The output of a command that failed, since a checker may print only places (`src/a.py:3:1: F401`) with no word of the failure list: on Claude Code a Bash result with a non-zero exit, on Antigravity a status line with a non-zero code. On Codex the cutter cannot see the exit code, so any output with a line that starts with a file name (a suffix, a folder or the form `Makefile`) and a line number stays whole, whatever the exit code was.
+- The output of a command that failed, since a checker may print only places (`src/a.py:3:1: F401`) with no word of the failure list: on Claude Code a Bash result with a non-zero exit, on Antigravity a status line with a non-zero code. On Codex the cutter cannot see the exit code, so the output of a command that names a checker (a linter, type checker, formatter, `check`, `verify`, `audit` and the like) is not cut, and any other output with a line that starts with a file name (a suffix, a folder, the form `Makefile`, or a name followed by a line and a colon, as `README:3:`) and a line number, or with shellcheck's `In a.sh line 3:`, stays whole, whatever the exit code was.
 - This plugin's commands that print rules, a brief or a handover.
 - Any read of a stored output.
 - MCP servers the user lists as protected, for example a knowledge base that holds rules.
@@ -123,7 +123,7 @@ Enforcer: a test per listed script with a synthetic large case.
 | Page | the headings and the first part |
 | Log and other | first and last lines, at most 512 bytes of each and 160 characters of a line, the last line first; equal lines in a row shown once with a count |
 
-For every kind except Read (D4), the first line gives the original size, the line count, the stored file's path and the search command of part F. An output the host saved itself is different: the line gives the size and the host's file, with no search command (D10). Every line that shows a failure is kept with its line number. Failure words are one fixed list in the script, matched without regard to case; `error` and `exception` also count at the end of a longer name (`KeyError`, `IllegalStateException`). Failure lines are never dropped: when they alone make the result too large for D1, the original passes unchanged. For Bash the excerpt covers standard output and error together: it is returned as standard output, and the error field is left empty. Other fields of the tool result stay as they were, except that for an output the host saved, its two fields about that file are removed, because the first line names it.
+For every kind except Read (D4), the first line gives the original size, the line count, the stored file's path and the search command of part F. An output the host saved itself is different: the line gives the size and the host's file, with no search command (D10). Every line that shows a failure is kept with its line number. Failure words are one fixed table in the script, matched without regard to case; `error` and `exception` also count at the end of a longer name (`KeyError`, `IllegalStateException`). The table covers the forms of the common tools by family: language runtimes, compilers, the system and its signals, shells, package managers, test runners, Git and CI, the network, and checkers and logs (warnings, unknown or invalid input, a non-zero exit or status). One table-driven test holds a real line of each form; a new form joins the test with the word that finds it. A word that also appears in plain prose is kept when the cost is small: a doubtful line stays. Failure lines are never dropped: when they alone make the result too large for D1, the original passes unchanged. For Bash the excerpt covers standard output and error together: it is returned as standard output, and the error field is left empty. Other fields of the tool result stay as they were, except that for an output the host saved, its two fields about that file are removed, because the first line names it.
 
 **D4. Read.** The agent gets the first lines up to the threshold and one line with the total size, the line count and the instruction to read on with a range. Nothing is stored, because the file itself is there.
 
@@ -230,6 +230,13 @@ The shorter context lines raised the bytes kept out, before and after on the sam
 | The sample of 300 | 39.7% (162 cut) | 41.6% (168 cut) |
 
 The sample was measured through the hook as a separate process, the whole set inside one process.
+
+The wider failure table (pull request after 614, 15/12/2026) keeps more lines. Measured inside one process on a fixed sample: every fourth Bash output above 4,096 bytes from the four days before, 1,589 outputs and 16.7 MB, and all 134 whole-file reads of the same days.
+
+| Outputs | Before | After |
+| --- | --- | --- |
+| Bash, 1,589 | 47.3% (986 cut) | 43.3% (956 cut) |
+| Read, 134 | 28.7% (46 cut) | 26.3% (45 cut) |
 
 A further 3.8% of all bytes is in program files inside skill folders, which the rule text protects as part of a skill. Cutting them needs a change of that text, so they stay whole.
 

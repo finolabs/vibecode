@@ -118,6 +118,10 @@ class CodexOutputTest(unittest.TestCase):
                               ("python3 -m unittest suite; export FLAG=on; git log", "git-log")):
             updated = self.rewrite(command)
             self.assertEqual(re.findall(r"--cut ([a-z-]+) synthetic-session", updated), [kind])
+        for checker in ("npx eslint src", "npm run lint", "ruff check .", "shellcheck a.sh", "go vet ./...",
+                        "pnpm run typecheck", "cargo fmt --check", "make verify"):
+            with self.subTest(checker=checker):
+                self.assertEqual(self.invoke(self.event(checker)), "")
         self.assertTrue(self.invoke(self.event("cat alias.txt")))
         (self.base / "alias.txt").symlink_to(self.base / "AGENTS.md")
         self.assertEqual(self.invoke(self.event("cat alias.txt")), "")
@@ -222,7 +226,8 @@ class CodexOutputTest(unittest.TestCase):
         for log in (filler, b"2026-12-15T10:00:01 INFO started\n" * 300, b"localhost:3000 up\n" * 300):
             self.assertLess(len(self.streamed(log, render)), 4096)
         for place in (b"src/a.py:3:1: F401 unused\n", b"  --> src/a.py:3:1\n", b"a.txt:7: trailing whitespace.\n",
-                      b"Makefile:3: *** missing separator.\n", b"src/Dockerfile:2 DL3006\n"):
+                      b"Makefile:3: *** missing separator.\n", b"src/Dockerfile:2 DL3006\n", b"README:3: dead link\n",
+                      b"In a.sh line 3:\n"):
             with self.subTest(place=place):
                 self.assertEqual(self.streamed(filler + place + filler, render), filler + place + filler)
 

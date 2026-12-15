@@ -4,6 +4,7 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 ## [Unreleased]
 
+- The output hook keeps more failure lines: a table of failure forms by tool family (runtimes, compilers, signals, shells, package managers, test runners, Git and CI, the network, checkers), and on Codex the output of a checker command stays whole. The measured saving on large Bash output goes from 47% to 43%.
 - The opt-in Claude Code output hook shortens eligible Bash, Read, WebFetch and MCP text. It masks detected secrets in saved text and points to `output.py find` for details.
 - For Bash output already saved by Claude Code, the hook shows failure lines from the first 30,000 characters and points to the host's file. Shortened Read results label original failure line numbers and give the exact offset to continue.
 - Version flow ([spec](docs/specs/version-flow.md), owner decision 15/12/2026): while a release branch is open, each unit pull request gets a code review, the full test suite runs once every unit is merged, fixes are reviewed on their own, and one security review covers the whole version before it reaches the default branch. `coding-router` holds the order.

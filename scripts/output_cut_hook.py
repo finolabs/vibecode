@@ -33,15 +33,43 @@ AGY_SAVED = re.compile(r"(?m)^The tool's output was truncated due to being too l
 AGY_PREVIEW = re.compile(r"\r?\n\r?\nHere is a preview with the middle of the output truncated:\r?\n")
 
 FAILURE_WORDS = (
-    "fail", "failed", "fails", "failing", "failure", "failures", "error", "errors", "fatal", "panic",
-    "traceback", "assert", "assertion", "denied", "refused", "blocked", "blocker", "missing", "stop",
-    "stopped", "timeout", "timed out", "not ok", "not run", "no such", "cannot", "could not", "unable to",
-    "not found", "aborted", "segmentation fault", "segfault", "killed",
-    "critical", "conflict", "rejected", "unauthorized", "forbidden", "invalid", "undefined reference", "err!",
-    r"exited with code [1-9][0-9]*",
+    # Plain words.
+    "fail", "failed", "fails", "failing", "failure", "failures", "errors", "fatal", "panic", "panicked",
+    "traceback", "assert", "assertion", "denied", "refused", "refusing", "blocked", "blocker", "missing", "stop",
+    "stopped", "timeout", "timed out", "cannot", "can't", "could not", "couldn't", "did not", "didn't", "won't",
+    "unable to", "critical", "conflict", "conflicts", "rejected", "unauthorized", "forbidden", "invalid", "err!",
+    "unsuccessful", "unsuccessfully", "unexpected", "unexpectedly", "undefined", "undeclared", "unresolved",
+    "unknown", r"unrecogni[sz]ed", "unsupported", "unsatisfied", "unmet", "unterminated", "unbound", "uncaught",
+    "unhealthy", "unavailable", "unreachable", "bad", "illegal", "malformed", "incompatible", "incorrect", "wrong",
+    "broken", "corrupt", "corrupted", r"mismatch(?:e[ds])?", "expired", "deadlock", "overflow", "ambiguous",
+    "circular", "diverged", "prohibited", "disallowed", r"violat(?:e[ds]|ions?)", r"duplicated?", "expected",
+    "expects", "warn", r"warnings?", "deprecated", "lost", "ran 0 tests?", r"sc[0-9]{4}", r"cancell?ed", "giving up", "gave up", "evicted", "crashloopbackoff",
+    # A process that ends early.
+    "abort", "aborted", "aborting", r"crash(?:e[ds])?", "killed", "terminated", "interrupted", "keyboardinterrupt",
+    "core dumped", "segmentation fault", "segfault", "illegal instruction", r"sig(?:kill|segv|term|abrt|bus|ill|int)",
+    "out of memory", r"oom(?:killed)?", "heap limit",
+    r"(?:exit(?:ed|ing)?|return(?:ed|s)?|terminated)[^\n]{0,30}?(?:code|status)[ :=]*[1-9][0-9]*",
+    r"exit [1-9][0-9]*", r"non-?zero",
+    # What is not there or not allowed.
+    r"no (?:[\w.'-]+ ){0,3}(?:found|matched|specified|provided|named|ran|available|exists?)",
+    r"no (?:such|matching|rule to|tests? ran|module|space|route to|version|candidate)",
+    r"(?:not|[a-z]+n't) (?:ok|run|found|a|an|in|installed|allowed|permitted|supported|recogni[sz]ed|defined|match|"
+    r"matched|exist|empty|valid|available|open|read|write|connect|load|resolve|parse|compile|satisf\w+|import\w*|"
+    r"assignable|callable|ready|responding|implemented|authori[sz]ed|authenticated|logged in|equal|work\w*)",
+    # The system's and the network's own messages.
+    "file exists", "is a directory", "reset by peer", r"connection (?:reset|closed|aborted)", "already in use",
+    "resource busy", "read-only file system", r"too (?:many|long|large|few|old|big)",
+    r"e(?:conn(?:refused|reset|aborted)|timedout|noent|acces|perm|exist|addrinuse|pipe|mfile|nospc|notfound|ai_again|"
+    r"hostunreach|netunreach|lifecycle|resolve|jsonparse|badengine|integrity|usage|target|isdir|notdir|notempty|"
+    r"inval|io|busy|rofs|again|intr|opnotsupp)", r"err_[a-z_]+",
+    r"(?:http(?:/[0-9.]+)?|status(?: code)?)[ :=]+[45][0-9]{2}",
 )
-# A class name ends in the word (`KeyError`, `java.lang.IllegalStateException`), so these two need no start.
-FAILURE = re.compile(r"(?:(?<![a-z0-9])(?:" + "|".join(FAILURE_WORDS) + r")|error|exception)(?![a-z0-9])|unhandled|\u2717", re.I)
+# A class name ends in the word (`KeyError`, `java.lang.IllegalStateException`), so these two need no start. A shell
+# names itself and the line (`zsh: line 3: `, `(eval):1: `).
+FAILURE = re.compile(
+    r"(?:(?<![a-z0-9])(?:" + "|".join(FAILURE_WORDS) + r")|error|exception)(?![a-z0-9])|unhandled|vulnerabilit|"
+    r"[1-9][0-9]* problems?(?![a-z0-9])|[\u2716\u2717\u2718\u274c\u2a2f]|^\s*(?:\u00d7|usage:|received:)|"
+    r"^(?:\(eval\)|[\w./+-]+): ?(?:line )?[0-9]+: ", re.I)
 TEST_COMMAND = re.compile(
     r"(?:^|[ /\n])(?:pytest|unittest|jest|vitest|mocha|ctest|(?:go|cargo|uv) test|"
     r"(?:npm|pnpm|yarn) (?:run )?test)(?:[ \n]|$)")
