@@ -156,6 +156,10 @@ In a run that `delegate_env.py` started in the shared sandbox, the store is the 
 
 **Live proof on Claude Code (15/12/2026, 2.1.346).** One headless and one interactive session, context-mode off, a data root of their own: Bash 15,137 bytes to 904 characters with the failure line kept, `Read` 15,138 to 4,408, an MCP tool 15,343 to 769, `WebFetch` 39,017 to 7,473. All eight results were replaced, no error, and the agent opened the stored original. `WebFetch` in a subagent is covered too. An output that the host kept itself was not touched, which led to D10.
 
+**Live proof on Codex (15/12/2026, 0.177.4, `zsh`).** The real cutter from a copy of the plugin, with a data root of its own. One headless and one interactive session: 34,138 bytes to about 900, with the one `ERROR` line from the middle kept, the exit code unchanged and the whole output in the owner-only temporary folder. Two more headless runs: a read-only sandbox, where nothing can be stored, returned all 34,138 bytes, and a command the user's rules forbid was still refused.
+
+**Live proof on Antigravity (15/12/2026, 1.5.31).** One headless and one interactive session with a command that prints about 10 KB and exits 3: the result became about 900 bytes, with the exit code line, the host's link to the full file and the `ERROR` line kept. The first run cut nothing, because the host put a sentence about sandbox errors before the output; the cutter now reads it as part of the status. `sh <file>` stays whole on every host.
+
 ## E. Health and numbers
 
 **E1. Outage.** The hook keeps one small counter file: outputs judged, cut, passed because of an error, and the last error class. At session start the plugin runs the cut on a built-in sample against the real store and reads the counters. When the sample fails, or the last five outputs that should have been cut all ended in an error, it prints one fixed line with the error class. Otherwise it prints nothing.
@@ -232,8 +236,8 @@ A replay cannot show how an agent reacts to a cut. The return rate therefore com
 
 The first form is out: it would let a command past the user's own rule. The hook uses only the second. Codex judges each part of such a line by itself, so every rule on the original command still applies.
 
-- It adds the cutter only to a line of plain programs joined by `&&`, `||`, `;` or `|`, after each program group that can print, and leaves `cd`, `export`, `set` and other shell builtins alone. Quotes that hold metacharacters, redirections, substitutions, variables, globs, subshells, loops, here-documents, comments and several lines leave the command as it is. So does any doubt.
-- In 71 Codex sessions of four days, 303 command outputs were above 4 KB, 5.7 MB in all. Single commands and pipes hold 12% of those bytes, plain chains 28%, so the form can reach about 40%. The short-output rule of part B covers the rest.
+- It adds the cutter only to a line of plain programs joined by `&&`, `||` or `;`, after each program that can print, and leaves `cd`, `export`, `set` and other shell builtins alone. Quotes that hold metacharacters, redirections, substitutions, variables, globs, subshells, loops, here-documents, comments and several lines leave the command as it is. So do a pipe of the user's own, because `pipefail` would change its exit code, a login shell other than zsh or bash, and any doubt.
+- In 71 Codex sessions of four days, 303 command outputs were above 4 KB, 5.7 MB in all. Single commands hold 11% of those bytes, plain chains up to 28%, so the form can reach about 40%. The short-output rule of part B covers the rest.
 - The hook sees only the command, not whether it asks for more rights. A saved `allow` rule can stop matching, because the cutter is a second program in the line, so Codex may ask once more. It never asks less.
 - The cutter passes everything through once the command has run for 5 seconds, so a long or interactive command still shows its progress. Error output goes to the model as before.
 - The cutter runs inside Codex's sandbox, which closes the data root. It stores the original in an owner-only folder under `TMPDIR`, with the store's limits and 24 hours. Where that cannot be written, as in a read-only sandbox, it prints the output whole.
