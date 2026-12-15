@@ -928,7 +928,7 @@
         {
           "id": "0.4.1/auto-gate-branch",
           "kind": "info",
-          "text": "Auto gate: up to 3 denials per branch in 14 days until keep or handoff (--branch), then calls pass with a notice. Errors pass silently. Second tasks and Bash writes via Python or sed are out of scope."
+          "text": "Claude Code auto gate: handoff opens starts and subagent edits. Host edits need a keep in the target checkout. Paths stay in memory. After 3 denials per branch in 14 days, calls pass with a notice."
         },
         {
           "id": "0.4.1/keep-missing",
