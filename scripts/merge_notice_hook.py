@@ -6,6 +6,7 @@ interrupted, any exit code the payload reports is 0, and the last command of the
 (not `--auto`, `--disable-auto` or `--help`), it prints one fixed line as context for the agent. A failed
 Bash call reaches the PostToolUseFailure event instead, so it prints nothing. One Bash call prints the
 line at most once. The command text is tested in memory and discarded: it is never stored, logged or sent.
+With a saved release stage, a second line suggests running `release_stage.py` to refresh it.
 The hook stores nothing, always exits 0 and never blocks the session. After a merge it starts one detached
 `ledger.py clean-worktrees --background` run of the `delegate` skill in the payload's working folder, which
 removes the merged worktrees of finished delegated runs (`FNL_WORKTREE_CLEAN=manual` or `off` stops that); the
@@ -141,6 +142,21 @@ def merged(command):
     return words[:3] == ["gh", "pr", "merge"] and not any(word in NOT_A_MERGE for word in words[3:])
 
 
+def release_notice(cwd):
+    if not isinstance(cwd, str) or not os.path.isabs(cwd):
+        return ""
+    try:
+        sys.dont_write_bytecode = True
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        from project_progress import saved_release_stage
+        saved, age = saved_release_stage(cwd)
+        if saved is not None:
+            return f"\nRelease flow{age}: run `release_stage.py` for what comes next."
+    except Exception:
+        pass  # Keep the original merge notice even if the stage cannot be read.
+    return ""
+
+
 def main():
     try:
         payload = json.loads(sys.stdin.read(65536) or "null")
@@ -152,9 +168,11 @@ def main():
         if not isinstance(data, dict) or not succeeded(payload.get("tool_response")):
             return
         if merged(data.get("command")):
-            print(json.dumps({"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": {"on": LINE, "manual": MANUAL_LINE}.get(cleanup_mode(), OFF_LINE)}}))
+            cwd = payload.get("cwd")
+            context = {"on": LINE, "manual": MANUAL_LINE}.get(cleanup_mode(), OFF_LINE) + release_notice(cwd)
+            print(json.dumps({"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": context}}))
             sys.stdout.flush()
-            start_cleanup(payload.get("cwd"))
+            start_cleanup(cwd)
     except Exception:
         pass  # a reminder never fails or blocks the session
 

@@ -58,7 +58,7 @@ class SyntheticStateTest(unittest.TestCase):
 
 
 class SessionStartTest(SyntheticStateTest):
-    def run_hook(self, raw, routing="on", reader=None, delegation=None, holder=None):
+    def run_hook(self, raw, routing="on", reader=None, delegation=None, holder=None, claude=False):
         out = io.StringIO()
         quota = mock.Mock()
         mode = mock.Mock()
@@ -72,9 +72,67 @@ class SessionStartTest(SyntheticStateTest):
                                           "handover_state": handover}), \
                 mock.patch.object(sys, "stdin", io.TextIOWrapper(io.BytesIO(raw), encoding="utf-8")), \
                 contextlib.redirect_stdout(out):
-            code = hook.main()
+            code = hook.main(("--output-cut-health",) if claude else ())
         self.assertEqual(code, 0)
         return out.getvalue().encode(), handover.read
+
+    def test_saved_release_stage_at_start_and_after_compaction(self):
+        import project_store
+        from tests.test_token_budget import size
+
+        repo = self.root / "repo"
+        git = repo / ".git"
+        ref = git / "refs/heads/dev/v1.2.3"
+        ref.parent.mkdir(parents=True)
+        (git / "HEAD").write_text("ref: refs/heads/dev/v1.2.3\n")
+        head = "a" * 40
+        ref.write_text(head + "\n")
+        project_store.write_setting(repo, "release-branch", "on")
+        now = int(time.time())
+        stage = {"version": "v1.2.3", "head": head, "time": now,
+                 "counts": {"units": 0, "uncovered": 0}, "stage": "version-test"}
+        with self.dr.data_folder("state/release-stage", private=True, create=True) as folder:
+            name = project_store.repository_code(repo) + ".json"
+            self.dr.atomic_write(folder, name, json.dumps(stage).encode())
+            for source, claude in (("startup", True), ("startup", False), ("compact", True), ("compact", False)):
+                with self.subTest(source=source, claude=claude), mock.patch("os.getcwd", return_value=str(repo)):
+                    raw = json.dumps({"source": source, "session_id": "synthetic", "cwd": str(repo)}).encode()
+                    text = self.run_hook(raw, reader=mock.Mock(return_value=""), claude=claude)[0].decode()
+                    self.assertIn("version-test", text)
+                    self.assertIn("run the full suite", text)
+                    self.assertNotIn(" old", text)
+                    self.assertLessEqual(size(text), 2400)
+            with (mock.patch("os.getcwd", return_value=str(repo)),
+                  mock.patch("subprocess.Popen", side_effect=AssertionError("started a process"))):
+                self.dr.atomic_write(folder, name, json.dumps(dict(stage, time=now - 3660)).encode())
+                self.assertIn("61m old", hook.release_flow_line())
+                self.dr.atomic_write(folder, name, json.dumps(stage).encode())
+                ref.unlink()
+                (git / "packed-refs").write_text("b" * 40 + " refs/heads/dev/v1.2.3\n")
+                self.assertIn("0m old", hook.release_flow_line())
+                baseline = "Release flow: release branch on, dev build off\n"
+                for invalid in (b"{}", b"[", b"x" * 4097, json.dumps(dict(stage, stage="bad\nline")).encode()):
+                    self.dr.atomic_write(folder, name, invalid)
+                    self.assertEqual(hook.release_flow_line(), baseline)
+                self.dr.atomic_write(folder, name, json.dumps(stage).encode())
+                import types
+                original = os.fstat
+                inode = os.stat(name, dir_fd=folder).st_ino
+
+                def foreign(fd):
+                    info = original(fd)
+                    if info.st_ino != inode:
+                        return info
+                    return types.SimpleNamespace(st_mode=info.st_mode, st_size=info.st_size,
+                                                 st_uid=os.getuid() + 1)
+
+                with mock.patch("os.fstat", side_effect=foreign):
+                    self.assertEqual(hook.release_flow_line(), baseline)
+                project_store.write_setting(repo, "release-branch", "off")
+                self.assertEqual(hook.release_flow_line(), "")
+                project_store.write_setting(repo, "release-branch", "on")
+                os.unlink(name, dir_fd=folder)
+                self.assertEqual(hook.release_flow_line(), baseline)
 
     def test_other_holder_adds_one_advisory_and_errors_are_silent(self):
         raw = b'{"source":"startup","session_id":"synthetic"}'

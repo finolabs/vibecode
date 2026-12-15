@@ -1422,6 +1422,41 @@ def batch_root():
         return os.getcwd()
 
 
+def version_batch_note(modules):
+    """Remind once for the full suite when local refs show one open release branch."""
+    try:
+        import project_store
+        import settings
+
+        found, ident = project_store.identity(os.getcwd())
+        if found != 'found':
+            return
+        root = ident.checkout
+        suite = {f'tests.{path.stem}' for path in (root / 'tests').glob('test_*.py') if path.is_file()}
+        if not suite or set(modules) != suite:
+            return
+        source, values = project_store.release_project_settings(root)
+        if source not in ('repository', 'default'):
+            return
+        enabled = values['release-branch'] == 'on' if 'release-branch' in values else settings.release_flow().get('release_branch')
+        if not enabled:
+            return
+        git = project_store.git_query
+        status, default = git(root, 'symbolic-ref', '--quiet', 'refs/remotes/origin/HEAD')
+        default = default.strip() if status == 0 else 'refs/heads/main'
+        status, refs = git(root, '--no-lazy-fetch', 'for-each-ref', f'--no-merged={default}', '--format=%(refname)',
+                           'refs/heads/dev/v*', 'refs/remotes/origin/dev/v*')
+        branches = {ref.split('/dev/', 1)[1] for ref in refs.splitlines()
+                    if re.fullmatch(r'refs/(?:heads|remotes/origin)/dev/v[0-9]+\.[0-9]+\.[0-9]+', ref)}
+        if status != 0 or len(branches) != 1:
+            return
+        _, current = git(root, 'symbolic-ref', '--quiet', 'HEAD')
+        if current.strip() != f'refs/heads/dev/{branches.pop()}':
+            print('heavy_run: the full suite belongs to the version test stage on the release branch.', file=sys.stderr)
+    except (ImportError, OSError, ValueError, TypeError, KeyError):
+        pass  # An advisory never changes what the batch can run.
+
+
 def keep_batch(code, before, reports, outputs, baseline, launch=None):
     """Keep the batch's receipt and output privately (docs/specs/review-scope.md I4) and return its id. `launch` is
     (at_top, extra_env): whether the head modules ran at the checkout's top level, and with names `--pass-env` added
@@ -1983,6 +2018,8 @@ def run(args):
     if modules is not None and batch_units(modules, args.together) is None:
         print('heavy_run: --together needs two or more modules of this batch, each in one group only', file=sys.stderr)
         return 2
+    if modules is not None and args.share_fd is None:
+        version_batch_note(modules)
     if args.baseline is not None:
         if not args.batch:
             print('heavy_run: --baseline needs --batch', file=sys.stderr)

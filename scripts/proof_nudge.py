@@ -15,6 +15,9 @@ reflog, or that of a local branch it was cut from, shows it was cut from a relea
 16-hex hash of the head) is written atomically, mode 0600, under `<data root>/state/proof-nudge/` before printing;
 when it cannot be written nothing is printed.
 
+With a saved release stage, a unit branch is quiet about test proof. In `version-test` on the release
+branch, the reminder asks for the full suite once at the head, even when this session made no commit.
+
 It reads only git refs (HEAD, one ref file or packed-refs), the last 64 KiB of the HEAD reflog, the first line of at
 most three branch reflogs (their start point only), keeping each
 entry's new commit id, time and action word and discarding the subject, the repository's approved project settings
@@ -29,7 +32,6 @@ import sys
 
 INPUT_LIMIT = 64 * 1024
 REFLOG_TAIL = 64 * 1024
-PACKED_LIMIT = 1024 * 1024
 RECEIPT_LIMIT = 65536
 MAX_RECEIPTS = 500
 MAX_MARKS = 200
@@ -40,6 +42,7 @@ VERIFICATION = "state/verification"
 ACTIONS = ("commit", "cherry-pick", "revert")
 LINE = ("This session committed the current head and no checks or verify_claim receipt names it. Before reporting "
         "the work as done, run the targeted tests for the change and read their output.")
+VERSION_LINE = "Saved version-test stage{age}. Run the full suite on this release branch."
 
 
 def off():
@@ -85,6 +88,7 @@ def write_mark(dr, name, start, head_hash=None):
 def resolve_head(gm, gitdir, common):
     """The 40- or 64-hex commit id HEAD names, read from HEAD, a loose ref or packed-refs; None when unknown."""
     import re
+    from project_progress import ref_commit
     sha = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
     line = gm.bounded(gitdir / "HEAD", 4096).decode("ascii").strip()
     if sha.fullmatch(line):
@@ -94,20 +98,7 @@ def resolve_head(gm, gitdir, common):
     ref = line[5:].strip()
     if not re.fullmatch(r"refs/heads/[A-Za-z0-9._/-]{1,200}", ref) or ".." in ref or "//" in ref:
         return None
-    try:
-        value = gm.bounded(common / ref, 4096).decode("ascii").strip()
-        return value if sha.fullmatch(value) else None
-    except FileNotFoundError:
-        pass
-    try:
-        packed = gm.bounded(common / "packed-refs", PACKED_LIMIT).decode("ascii", "replace")
-    except FileNotFoundError:
-        return None
-    for entry in packed.splitlines():
-        parts = entry.split(" ")
-        if len(parts) == 2 and parts[1] == ref and sha.fullmatch(parts[0]):
-            return parts[0]
-    return None
+    return ref_commit(common, ref)
 
 
 def head_branch(gm, gitdir):
@@ -131,44 +122,39 @@ def created_from(gm, common, branch):
     return match.group(1).decode("ascii") if match else None
 
 
-def cut_from_release(gm, common, branch):
-    """True when the branch, or a local branch it was cut from (at most three reflogs read), was cut from a release branch
-    `dev/vX.Y.Z` or a remote's copy of one, as the branches' own reflogs record it: the evidence that the branch is
-    a unit's integration or sub-branch (code review of PR 557, round 2). Anything else, including an unreadable or
-    missing reflog, is no evidence."""
+def release_base(gm, common, branch):
+    """The `dev/vX.Y.Z` branch this branch or a local parent was cut from (at most three reflogs read).
+    A remote copy counts too. An unreadable or missing reflog gives no evidence of a unit branch."""
     import re
     seen = {branch}
     for _ in range(CREATED_HOPS):
         try:
             start = created_from(gm, common, branch)
         except (OSError, ValueError):
-            return False
+            return None
         if start is None:
-            return False
-        if re.fullmatch(r"(?:refs/remotes/)?(?:[A-Za-z0-9._-]+/)?" + RELEASE, start):
-            return True
-        start = start[len("refs/heads/"):] if start.startswith("refs/heads/") else start
+            return None
+        start = start.removeprefix("refs/heads/")
+        origin = re.fullmatch(r"(?:refs/remotes/)?(?:[A-Za-z0-9._-]+/)?(" + RELEASE + r")", start)
+        if origin:
+            return origin[1]
         if start in seen:
-            return False
+            return None
         seen.add(start)
         branch = start
-    return False
+    return None
 
 
-def unit_branch_deferred(gm, gitdir, common, store, root):
-    """True on a unit's integration or sub-branch while deferred tests are on for the repository
-    (docs/specs/review-scope.md I2): a named branch other than `main`, a release branch `dev/vX.Y.Z` and a hotfix or
-    maintenance branch (`hotfix/...`, `release/...`), which keep their own test point (I1 point 3; code review B7 of
-    PR 557), that its reflog shows was cut from a release branch, with the project settings' `deferred-tests` key on
-    (absent means on; unreadable or unapproved means off). A standalone branch such as `fix/...` keeps the nudge."""
+def unit_branch_deferred(gm, gitdir, common, store, root, release=None):
+    """Defer proof on a unit cut from the saved release branch, or under the earlier deferred-tests setting.
+    Default, release, hotfix and maintenance branches keep their own test point."""
     import re
     branch = head_branch(gm, gitdir)
     if (branch is None or branch == "main" or re.fullmatch(RELEASE, branch)
             or branch.startswith(("hotfix/", "release/"))):
         return False
-    if not cut_from_release(gm, common, branch):
-        return False
-    return store.release_settings(root)["deferred-tests"][0] == "on"
+    base = release_base(gm, common, branch)
+    return base is not None and (base == release or store.release_settings(root)["deferred-tests"][0] == "on")
 
 
 def reflog_commits(gm, gitdir):
@@ -273,6 +259,7 @@ def main(argv=()):
 
         import git_metadata as gm
         import project_store as store
+        from project_progress import saved_release_stage
         cwd = event.get("cwd")
         if not isinstance(cwd, str) or not os.path.isabs(cwd):
             return 0
@@ -280,18 +267,24 @@ def main(argv=()):
         head = resolve_head(gm, gitdir, common)
         if head is None:
             return 0
-        if not any(new == head and when >= start for new, when in reflog_commits(gm, gitdir)):
-            return 0
         head_hash = hashlib.sha256(head.encode("ascii")).hexdigest()[:16]
         if head_hash == nudged:
             return 0
-        if unit_branch_deferred(gm, gitdir, common, store, root):
-            return 0
-        if has_receipt(dr, store.repository_code(root), head):
-            return 0
+        saved, age = saved_release_stage(cwd)
+        release = "dev/" + saved["version"] if saved is not None and saved["version"] is not None else None
+        if release is not None and saved["stage"] == "version-test" and head_branch(gm, gitdir) == release:
+            line = VERSION_LINE.format(age=age)
+        else:
+            if not any(new == head and when >= start for new, when in reflog_commits(gm, gitdir)):
+                return 0
+            if unit_branch_deferred(gm, gitdir, common, store, root, release):
+                return 0
+            if has_receipt(dr, store.repository_code(root), head):
+                return 0
+            line = LINE
         write_mark(dr, name, start, head_hash)
         os.write(1, json.dumps({"hookSpecificOutput": {"hookEventName": "Stop",
-                                                       "additionalContext": LINE}}).encode("ascii") + b"\n")
+                                                       "additionalContext": line}}).encode("ascii") + b"\n")
     except Exception:
         pass
     finally:

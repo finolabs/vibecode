@@ -76,6 +76,52 @@ class BriefTest(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertNotIn("## Budget", text)
 
+    def test_fix_unit_brief_covers_its_changes_without_a_security_review(self):
+        data = dict(pr(comments=[]), baseRefOid=OLD, baseRefName="dev/v1.2.3", headRefName="test-fix/v1.2.3/parser",
+                    isCrossRepository=False, isDraft=False)
+        with patch.multiple(mc, release_context=lambda *_: (Path.cwd(), False), default_branch=lambda *_: "main"):
+            code, text = self.run_brief(["scripts/fix.py"], "code,security", data=data)
+        self.assertEqual(code, 0, text)
+        self.assertIn("Stage: test-fix", text)
+        self.assertIn('### code\n- `"scripts/fix.py"`', text)
+        self.assertNotIn("### security", text)
+
+    def test_an_approved_unit_brief_names_the_merge_stage(self):
+        data = dict(pr(comments=approved("code")), baseRefOid=OLD, baseRefName="dev/v1.2.3", headRefName="unit",
+                    isCrossRepository=False, isDraft=False)
+        with patch.multiple(mc, release_context=lambda *_: (Path.cwd(), False), default_branch=lambda *_: "main"):
+            code, text = self.run_brief([CODE_FILE], "code", data=data)
+        self.assertEqual(code, 1, text)
+        self.assertIn("Stage: unit-merge", text)
+        self.assertNotIn("## Scope", text)
+
+    def test_release_security_brief_uses_the_version_round_scope(self):
+        import release_stage
+        from tests.merge_check_fixture import VersionRepository
+
+        repo = VersionRepository(self)
+        earlier = repo.commit({CODE_FILE: "demo = 1\n"})
+        head = repo.commit({"scripts/fixed.py": "fixed = 1\n"})
+        data = repo.release([comment(report("security", "REWORK", earlier))])
+        view = {"scope": "narrowed", "baseline": earlier, "base": repo.base, "diff": b"fix delta\n", "next": 2}
+        round_view = unittest.mock.Mock(return_value=view)
+
+        def inspect(_root, _repo, _settings, stage):
+            stage.update(head=head, version="v1.2.3")
+            return "version-security", "a counted security approval", None
+
+        with (patch.multiple(mc, release_context=lambda *_: (repo.root, False), default_branch=lambda *_: "main"),
+              patch.object(release_stage, "inspect", inspect)):
+            code, text = self.run_brief([CODE_FILE], "security", data=data, head=head,
+                                        rounds={"local_ledger": lambda: "synthetic ledger", "kind_round": round_view})
+        self.assertEqual(code, 0, text)
+        self.assertIn("Stage: version-security", text)
+        self.assertIn(f"Reviewed head: {earlier}", text)
+        self.assertIn("fix delta", text)
+        self.assertIn('### security\n- `"scripts/fixed.py"`', text)
+        self.assertNotIn(CODE_FILE, text)
+        self.assertEqual(round_view.call_args.kwargs, {"fetch": False, "version": True})
+
     def test_mixed_pull_request(self):
         code, text = self.run_brief([CODE_FILE, "docs/guide.md"], "code,docs")
         self.assertIn("- docs: covered by code", text)

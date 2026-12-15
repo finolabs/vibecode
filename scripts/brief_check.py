@@ -207,6 +207,29 @@ def review_brief_warnings(lines):
     return warnings
 
 
+UNIT_KINDS = frozenset(('code', 'docs', 'ui'))
+STAGE_KINDS = {
+    'build': frozenset(), 'unit-review': UNIT_KINDS, 'unit-merge': frozenset(),
+    'test-fix': UNIT_KINDS, 'security-fix': UNIT_KINDS,
+    'version-test': frozenset(('code',)), 'version-security': frozenset(('code', 'security')),
+    'release': frozenset(), 'unknown': frozenset(),
+}
+
+
+def review_stage_errors(lines):
+    stages = [(i, line[len('Stage:'):].strip()) for i, line in enumerate(lines, 1) if line.startswith('Stage:')]
+    if not stages:
+        return []
+    at, stage = stages[-1]
+    if len(stages) != 1 or stage not in STAGE_KINDS:
+        return [('rule_10_stage', at)]
+    allowed = STAGE_KINDS[stage]
+    if allowed == UNIT_KINDS and lines[at:at + 1] == ['Router adds security.']:
+        allowed = allowed | {'security'}  # The generated brief records the PR's explicit router add.
+    kinds = {m[1] for line in lines if (m := KIND_HEADING.fullmatch(line.rstrip()))}
+    return [('rule_10_stage', at)] if kinds - allowed else []
+
+
 def lint(text, filename=''):
     hits = sp.findings(text)
     text = text.removeprefix('\ufeff')
@@ -240,6 +263,7 @@ def lint(text, filename=''):
     if not rework and (REVIEW.search(title) or REVIEW.search(filename)):
         errors.extend(review_round_errors(lines))
         errors.extend(review_brief_warnings(lines))
+        errors.extend(review_stage_errors(lines))
     if '## Tests to run' in lines and not test_level_ok(lines):
         errors.append(('rule_7_test_level', lines.index('## Tests to run') + 1))
     advice_or_review = not rework and any(p.search(t) for p in (REVIEW, ADVICE) for t in (title, filename))

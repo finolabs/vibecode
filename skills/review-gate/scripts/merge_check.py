@@ -491,7 +491,7 @@ def checks(pr, need_success=False, carried=False):
     if need_success and not any((check.get("conclusion") or check.get("state") or "").upper() == "SUCCESS"
                                 for check in rollup
                                 if not (carried and (check.get("name") or check.get("context")) == HOSTED_STATUS)):
-        return False, "no check succeeded (auto-merge and a carried review need at least one SUCCESS)"
+        return False, "no check succeeded (at least one SUCCESS is required)"
     bad = []
     for check in rollup:
         name = check.get("name") or check.get("context") or "?"
@@ -1134,9 +1134,10 @@ def unit_checks(pr, auto=False, carried=False):
     rollup = pr.get("statusCheckRollup")
     if not isinstance(rollup, list):
         raise Unknown("the hosted checks could not be read")
-    if rollup or auto or carried:
-        return checks(pr, auto or carried, carried)
-    return True, "no hosted checks reported"
+    if not (rollup or auto or carried):
+        return True, "no hosted checks reported"
+    passed, detail = checks(pr)
+    return checks(pr, True, carried) if passed else (passed, detail)
 
 
 def version_tests(root, hosted, pr, files, merge_base, *, auto=False):
@@ -1315,7 +1316,9 @@ def version_fix_problem(pr, can_write, root, cid):
     comments = pr["comments"]
     rounds = review_pr.review_rounds(comments, can_write, "security")
     earlier = rounds[:rounds.index(head)] if head in rounds else rounds
-    if not earlier or not review_route.version_fix_round(comments, can_write, earlier[-1]):
+    # An unsplit APPROVE may itself be a fix round, even if it was refused. Locate the split or
+    # REWORK that began the chain and let kind_round qualify every link back to it.
+    if not any(review_route.version_fix_round(comments, can_write, named) for named in reversed(earlier)):
         return None
     try:
         ledger = review_route.local_ledger()
@@ -1909,11 +1912,13 @@ def version_coverage(git, root, repo, pr, can_write, *, independent=False, histo
     commits = [line.split() for line in git.run("rev-list", "--topo-order", "--reverse", "--parents",
                                                f"{base}..{head}")[1].decode("ascii").splitlines()]
     by_oid = {commit[0]: commit[1:] for commit in commits}
-    covered, notes, non_independent = set(), [], []
+    covered, multiple_bases, notes, non_independent = set(), set(), [], []
     for oid, parents in by_oid.items():
         if len(parents) == 2:
             try:
                 bases = git.words("merge-base", "--all", *parents)
+                if len(bases) > 1:
+                    multiple_bases.add(oid)
                 review_carry.check_merge_tree(git, oid, *parents, bases, landing=True)
             except review_carry.Stop:
                 continue
@@ -1937,6 +1942,9 @@ def version_coverage(git, root, repo, pr, can_write, *, independent=False, histo
             raise Unknown("the merged unit changed during the coverage read")
         landed_base, landed_head = parents
         if unit.get("headRefOid") != landed_head:
+            continue
+        if merged in multiple_bases:
+            notes.append(f"note  unit #{number} has multiple merge bases and supplies no review coverage")
             continue
         # A merged PR can report the branch's current base. Its landing commit pins the historical base.
         unit = dict(unit, baseRefOid=landed_base)

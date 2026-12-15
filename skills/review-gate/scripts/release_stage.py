@@ -11,20 +11,14 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import data_root
 import merge_check as gate
+from project_progress import RELEASE_STAGE_FOLDER, RELEASE_STAGE_NEXT
 import project_store
 import test_summary
 
-NEXT = {
-    "build": "Finish the draft units and mark them ready.",
-    "unit-review": "Get the required reviews on the ready units.",
-    "unit-merge": "Merge the reviewed units under the merge rule.",
-    "version-test": "Open the draft release pull request and run the full suite at this head.",
-    "test-fix": "Fix the failures in unit pull requests and retest the affected modules.",
-    "version-security": "Mark the release pull request ready and request security at this head.",
-    "security-fix": "Fix the open security findings and review the fixes and finding IDs.",
-    "release": "Merge under the release rule and tag the version.",
-    "unknown": "Establish the missing release evidence.",
-}
+
+def test_fix_unit(pr, branch):
+    stem = "test-fix/" + branch.removeprefix("dev/")
+    return pr["headRefName"] == stem or pr["headRefName"].startswith(stem + "/")
 
 
 def local_refs(root, default):
@@ -101,8 +95,7 @@ def inspect(root, repo, settings, report):
                 return "unknown", "the local release commits could not be read", None
         if rework and fix_units:
             return "security-fix", "open fix pull requests", "Finish and merge the fix pull requests."
-        stem = f"test-fix/{version}"
-        if any(unit["headRefName"] == stem or unit["headRefName"].startswith(stem + "/") for unit in units):
+        if any(test_fix_unit(unit, branch) for unit in units):
             return "test-fix", "open fix pull requests", "Finish and merge the fix pull requests."
         if units and not (missing_part and len(fix_units) == len(units)):
             if any(unit["isDraft"] for unit in units):
@@ -178,12 +171,12 @@ def main(argv=None):
     report["stage"] = stage
     if code is not None:
         try:
-            with data_root.data_folder("state/release-stage", private=True, create=True) as folder:
+            with data_root.data_folder(RELEASE_STAGE_FOLDER, private=True, create=True) as folder:
                 data_root.atomic_write(folder, f"{code}.json", json.dumps(report).encode())
         except (OSError, ValueError):
             report["stage"] = stage = "unknown"
             missing, action = "the private stage record could not be saved", None
-    lines = {"stage": stage, "next": action or NEXT[stage], "missing": missing}
+    lines = {"stage": stage, "next": action or RELEASE_STAGE_NEXT[stage], "missing": missing}
     if args.json:
         print(json.dumps(report | lines))
     else:

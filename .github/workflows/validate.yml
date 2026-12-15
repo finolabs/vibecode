@@ -11,7 +11,20 @@ permissions:
 jobs:
   checks:
     runs-on: ubuntu-latest
+    outputs:
+      unit_pr: ${{ steps.release-base.outputs.unit_pr }}
     steps:
+      - name: Check pull request base
+        id: release-base
+        env:
+          BASE_REF: ${{ github.base_ref }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          unit_pr=false
+          if [[ "$EVENT_NAME" == pull_request && "$BASE_REF" == dev/v* ]]; then
+            unit_pr=true
+          fi
+          echo "unit_pr=$unit_pr" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0 # the secret scan reads the whole history
@@ -154,6 +167,8 @@ jobs:
   # The full script suite, split into shards that run in parallel (scripts/ci_shard.py);
   # together they run every test module once.
   tests:
+    needs: checks
+    if: ${{ !cancelled() && needs.checks.outputs.unit_pr != 'true' }}
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -167,16 +182,17 @@ jobs:
       - name: Script tests (shard ${{ matrix.shard }} of 4)
         run: python3 scripts/ci_shard.py "${{ matrix.shard }}" 4
 
-  # The required status check: passes only when the checks and every test shard passed.
+  # The required status check also accepts skipped shards for unit pull requests.
   validate:
     if: always()
     runs-on: ubuntu-latest
     needs: [checks, tests]
     steps:
-      - name: All checks and test shards passed
+      - name: Required checks passed
         env:
           CHECKS: ${{ needs.checks.result }}
           TESTS: ${{ needs.tests.result }}
+          UNIT_PR: ${{ needs.checks.outputs.unit_pr }}
         run: |
           echo "checks=$CHECKS tests=$TESTS"
-          [ "$CHECKS" = success ] && [ "$TESTS" = success ]
+          [[ "$CHECKS" == success && ( "$TESTS" == success || ( "$UNIT_PR" == true && "$TESTS" == skipped ) ) ]]

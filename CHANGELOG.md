@@ -4,6 +4,7 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 ## [Unreleased]
 
+- Show the release stage in briefs and session reminders, list the full suite with `select_tests.py --all`, add a note to full batches off the release branch, and skip test shards on unit pull requests into a release branch.
 - Release branch gates count unit reviews as version coverage, require a full run at the release head, and accept security reviews in parts. A fix round can reuse a complete security review. `release_stage.py` reports the next action.
 - The output hook keeps more failure lines: a table of failure forms by tool family (runtimes, compilers, signals, shells, package managers, test runners, Git and CI, the network, checkers), and on Codex the output of a checker command stays whole. The measured saving on large Bash output goes from 47% to 43%.
 - The opt-in Claude Code output hook shortens eligible Bash, Read, WebFetch and MCP text. It masks detected secrets in saved text and points to `output.py find` for details.
