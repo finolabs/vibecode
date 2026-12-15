@@ -1,4 +1,4 @@
-# Review posting (project scope)
+# Feature: review-posting (project scope)
 
 Needs: the agent scan (`scan.md`), saved under the one approval; declining it ends posting setup. `/setup project` reads only a saved scan. Without one, say "run /setup first".
 

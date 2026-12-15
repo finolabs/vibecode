@@ -1,4 +1,4 @@
-# Instruction check (user scope)
+# Feature: instruction-check (user scope)
 
 Needs: nothing beyond user setup.
 
