@@ -233,6 +233,16 @@ def print_rows(rows, full, used=0):
                 pending.append(data)
                 used += len(data)
                 continue
+            if not pending and len(data) > OUTPUT_LIMIT:
+                # Leave room for a note if further rows will also be omitted.
+                suffix = f' ... [{len(data)} bytes omitted. Use --full.]\n'
+                room = OUTPUT_LIMIT - used - len(suffix) - 48
+                if room > 0:
+                    prefix = data[:room].decode('utf-8', errors='ignore').encode()
+                    suffix = f' ... [{len(data) - 1 - len(prefix)} bytes omitted. Use --full.]\n'
+                    pending.append(prefix + suffix.encode())
+                    used += len(pending[-1])
+                    continue
         omitted += 1
     while omitted:
         note = f'{omitted} item(s) omitted. Use --full.\n'.encode()
@@ -254,7 +264,7 @@ def line_rows(stream, match, bounds):
         if len(raw) > MAX_BYTES:
             raise ValueError('input line too large')
         number += 1
-        line = raw.decode('utf-8').removesuffix('\n').removesuffix('\r')
+        line = raw.decode('utf-8', errors='replace').removesuffix('\n').removesuffix('\r')
         if number >= low and (match is None or match in line.casefold()):
             yield number, line
     # Let the producer finish even after the requested range has been read.
@@ -270,7 +280,7 @@ def json_row(stream, path):
     raw = stream.read(MAX_BYTES + 1)
     if len(raw) > MAX_BYTES:
         raise ValueError('JSON input too large')
-    value = json.loads(raw.decode('utf-8'), parse_constant=invalid_constant)
+    value = json.loads(raw.decode('utf-8', errors='replace'), parse_constant=invalid_constant)
     for part in path.split('.'):
         if not part:
             raise ValueError('empty JSON path component')

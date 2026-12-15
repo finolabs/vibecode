@@ -71,11 +71,13 @@ class OutputTest(unittest.TestCase):
         self.assertEqual(self.ok('show', '--lines', '1-2', data=data), 'zero\nCafé one\n')
         self.assertEqual(self.ok('show', '--json', 'rows.0.value', data=b'{"rows":[{"value":3}]}'), '3\n')
         for args, invalid in ((('--json', 'a.3'), b'{"a":[]}'), (('--json', 'a'), b'{'),
-                              (('--lines', '2-1'), data), (('--match', 'one'), b'\xff')):
+                              (('--lines', '2-1'), data)):
             with self.subTest(args=args):
                 code, text, error = self.invoke('show', *args, data=invalid)
                 self.assertEqual((code, text), (2, ''))
                 self.assertTrue(error)
+        self.assertEqual(self.ok('show', '--match', 'one', data=b'one\xff\n'), '1: one\ufffd\n')
+        self.assertEqual(self.ok('show', '--json', 'a', data=b'{"a":"\xff"}'), '"\\ufffd"\n')
         data = ('é' * 60 + '\n').encode() * 80
         short = self.ok('show', '--match', 'é', data=data)
         full = self.ok('show', '--match', 'é', '--full', data=data)
@@ -83,6 +85,14 @@ class OutputTest(unittest.TestCase):
         self.assertLessEqual(len(short.encode()), 4096)
         self.assertEqual(len(full.splitlines()), 80)
         self.assertEqual(rows[-1], f'{81 - len(rows)} item(s) omitted. Use --full.')
+
+    def test_show_and_find_print_the_start_of_an_oversized_line(self):
+        line = 'needle ' + 'é' * 3000
+        self.saved(line)
+        for result in (self.ok('show', '--lines', '1-1', data=line.encode()), self.ok('find', 'needle')):
+            self.assertIn('needle ééé', result)
+            self.assertLessEqual(len(result.encode()), 4096)
+            self.assertRegex(result, r'\[\d+ bytes omitted\. Use --full\.\]')
 
     def test_find_with_fts_and_fallback(self):
         self.saved('ordinary line\nNEAR a needle "*" -\n')
