@@ -4,6 +4,7 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 ## [Unreleased]
 
+- Runs that require memory pressure readings release their place in the queue and exit 75 after three consecutive unreadable readings.
 - Release setup explains that commands such as `sh -c` with a command string are refused.
 - Codex update plans list plugins by catalog to avoid a stalled unscoped listing.
 - Claude Code update plans skip project scopes that point to the default install's settings.

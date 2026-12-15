@@ -6,13 +6,14 @@ allow a start, then runs the command and returns its exit status. A command the 
 holds the lock alone; any other command holds it shared plus one of `Light slots` slot files, starts only at or below
 `Light load` (never above `Load limit`), and never while a heavy job holds the lock or waits for it (a waiting heavy job holds an intent lock).
 On macOS the whole window before the start needs acceptable pressure (normal, or warning without low free memory) and swap-outs averaging at most the limit.
-An unreadable pressure or swap-out reading waits. Only a plain targeted unittest may substitute a readable,
+An unreadable swap-out reading waits. Three consecutive unreadable pressure readings end admission with exit 75.
+Only a plain targeted unittest keeps waiting and may substitute a readable,
 sufficient free-memory estimate for unreadable pressure, with the same swap-out window. After admission its process group
 must stay within the sampled RSS ceiling (exit 125 on an over-limit or unreadable sample). `status` reports whether the lock is
-held, the light slots in use and whether a heavy job is waiting. Exit 64: detached work refused; 75: the wait cap
-ended; 77: a pause is active (`pause.py`, checked at entry and
+held, the light slots in use and whether a heavy job is waiting. Exit 64: detached work refused; 75: admission ended
+without a start; 77: a pause is active (`pause.py`, checked at entry and
 again with the lock held; a missing, invalid or expired marker or any error means not paused); 78: the lock location
-is unsafe; 124: stopped after the maximum run time; 2: bad usage. Exit 75 means the wait cap ended and no command ran;
+is unsafe; 124: stopped after the maximum run time; 2: bad usage. Exit 75 means no command ran;
 exit 77 means a pause refused the start; a command that itself exits 75 or 77 is reported as 1.
 
 `run --batch [--max-minutes-each N] -- python3 -m unittest <module>...` is admitted as its modules would be one by one
@@ -237,6 +238,7 @@ class MemoryWatch:
 
     def __init__(self, *, unit_test=False):
         self.unit_test = unit_test
+        self.unreadable_pressure_polls = 0
         self.healthy_since = None
         self.samples = []
 
@@ -245,6 +247,7 @@ class MemoryWatch:
             return None
         window, limit = config['memory_window_seconds'], config['swapout_mb_per_second']
         level, swapped = read_pressure(), read_swapout_bytes()
+        self.unreadable_pressure_polls = self.unreadable_pressure_polls + 1 if level is None else 0
         blocked = level == 'critical' or (level == 'warning' and free is not None and free < config['memory_gb'])
         # A delegated unit test can use the available-memory estimate without inferring a pressure state.
         fallback = self.unit_test and free is not None and free >= config['memory_gb']
@@ -2059,13 +2062,16 @@ def run(args):
                         os.ftruncate(fd, 0)
                     break
             last_wait = wait_kind
+            pressure_unreadable = not unit_test and watch.unreadable_pressure_polls >= 3
             remaining = deadline - time.monotonic()
             if next_report is None or time.monotonic() >= next_report:
                 print(waiting_line(wait_kind, time.monotonic() - entry, remaining, holder()), file=sys.stderr)
                 next_report = time.monotonic() + REPORT_SECONDS
-            if remaining > 0:
+            if remaining > 0 and not pressure_unreadable:
                 time.sleep(min(args.poll, remaining))
-            if remaining <= 0 or time.monotonic() >= deadline:
+            if pressure_unreadable or remaining <= 0 or time.monotonic() >= deadline:
+                if pressure_unreadable:
+                    reason = 'memory pressure cannot be read here. Run the command outside the sandbox.'
                 who = holder()
                 tail = ' (holder: %s, repo %s, %d s running)' % (who['label'], who.get('repo_name') or who.get('repo') or 'unknown',
                                                                max(0, int(time.time()) - who['started'])) if who else ''
