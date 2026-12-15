@@ -26,6 +26,8 @@ A code or security verdict marked ` lane=yes` (the retired low-risk lane) blocks
 
 Deferred tests: while the project settings leave `deferred-tests` on, the checks line takes the test point's batch receipt in place of hosted checks; [merge-check-deferred.md](merge-check-deferred.md) gives when a receipt counts and what the line prints. A present hosted check that failed always blocks.
 
+With effective `release-branch` on in the matching checkout, a unit into `dev/vX.Y.Z` needs its content and router-added reviews. It prints `security: at the version` and needs no test receipt. Hosted checks that exist still apply. A release PR from that branch into the default branch needs unit review coverage, a clean full run at its head and security. The gate uses local Git and lists uncovered commits for a code review at the release head. Independent merge modes check the counted unit reviews too. Security can use one whole review or one counted approval per `part=i/n` on the marker's second line. Each part must name the current head.
+
 `kind=ui` is the `ui-review-gate` result; the merge check requires it when UI files change or the router marker adds it (`add=ui`, or the older `ui=yes`). Naming `ui-review-gate` in `## Agent skills` no longer changes the check.
 
 ## Review carry

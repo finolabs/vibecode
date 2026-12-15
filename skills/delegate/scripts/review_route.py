@@ -1527,6 +1527,8 @@ def kind_round(comments, can_write, kind, h1, tip, checkout, ledger, fetch=True)
         def eligible(report, literal, named):
             """True when today's ledger tie qualifies the report as a baseline, "pending" when no dispatch recorded
             it, else False: the filter `review_pr.decide` applies before it chooses (owner decisions, 11/12/2026)."""
+            if report.get("part"):
+                return False  # A single part did not review the whole range.
             second = marker_second(report)
             family = marker_family(second)
             if family is None:
@@ -1686,6 +1688,57 @@ def kind_list(value):
     return tuple(kind for kind in KINDS if kind in names)
 
 
+def version_gate():
+    """Load the gate beside this script or in the review-gate skill of this installation."""
+    here = Path(__file__).resolve().parent
+    for folder in (here, here.parent.parent / "review-gate" / "scripts", here.parent / "skills/review-gate/scripts"):
+        if (folder / "merge_check.py").is_file():
+            sys.path.insert(0, str(folder))
+            try:
+                import merge_check
+                return merge_check
+            except ImportError:
+                continue
+            finally:
+                sys.path.remove(str(folder))
+    return None
+
+
+def version_route(gate, repo, context, pr, kinds):
+    """Return a stage refusal and the code review's uncovered commits, if any."""
+    mode = gate.version_mode(pr, repo, context)
+    if mode == "unit" and "security" in kinds and "security" not in gate.added_kinds(pr.get("body")):
+        if pr.get("isDraft") is True:
+            return "build: mark the unit pull request ready for review. Security is at the version.", []
+        return "unit-review: request the unit's code, docs or UI review. Security is at the version.", []
+    if mode != "version" or not {"code", "security"}.intersection(kinds):
+        return None, []
+    root, hosted = context
+    uncovered = None
+    try:
+        if "code" in kinds:
+            with gate.release_objects(root) as git:
+                uncovered, _ = gate.version_coverage(git, root, repo, pr, gate.writer_check(repo, gate.permission),
+                                                     history=gate.ledger_walk(repo))
+        if "security" in kinds or uncovered == []:
+            if gate.open_pulls(repo, pr["headRefName"]):
+                return "build: finish and merge the open units before running the full suite.", []
+            with gate.release_objects(root) as git:
+                files, base = gate.local_compare(git, pr)
+            state, _ = gate.version_tests(root, hosted, pr, files, base)
+            if state != "clean":
+                return {"failed": "test-fix: fix the test failures and run the full suite at the new head.",
+                        "missing": "version-test: get a clean full run at this head before requesting security.",
+                        "unknown": "unknown: establish the full test result before requesting security."}[state], []
+            if pr.get("isDraft") is True and "security" in kinds:
+                return "version-security: mark the release pull request ready before requesting security.", []
+        if uncovered == []:
+            return "version-security: unit reviews cover every commit. Request security at this head.", []
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, review_pr.Unknown):
+        return "unknown: establish the release evidence before requesting a review.", []
+    return None, uncovered or []
+
+
 def main(argv=None):
     from run_env import refuse_in_worker_mode  # docs/specs/worker-mode.md B1
     refuse_in_worker_mode()
@@ -1735,9 +1788,19 @@ def main(argv=None):
         if source.state in ("invalid", "unsupported") and not source.legacy:
             print(source.note)
             return 2
-        lifted, exceptions = set(), {}
+        lifted, exceptions, uncovered = set(), {}, []
         if args.pr is not None:
-            pr, comments = pull_request(args, "comments,headRefOid,isDraft")
+            gate = version_gate()
+            context = gate.release_context(args.repo) if gate else None
+            fields = "comments,headRefOid,isDraft"
+            if context is not None:
+                fields += gate.PR_SCOPE + ",body,statusCheckRollup,isCrossRepository"
+            pr, comments = pull_request(args, fields)
+            if context is not None:
+                refusal, uncovered = version_route(gate, args.repo, context, pr, kinds)
+                if refusal:
+                    print(refusal)
+                    return 2 if refusal.startswith("unknown:") else 1
             # Reviews run on ready pull requests only (docs/specs/review-scope.md C1 rule 3).
             if pr.get("isDraft") is True:
                 print(DRAFT_LINE)
@@ -1758,6 +1821,8 @@ def main(argv=None):
                      configured=labels, ranks=ranks, dispatcher=args.coordinator,
                      source=source, open_runs=dm.ledger_counts, exceptions=exceptions, details=True,
                      dispatches=dispatches)
+        for oid in uncovered:
+            print(f"uncovered commit: {oid[:12]}", file=sys.stderr)
         # The continuation's scope applies only where a named checkpoint lifted a current stop or the cap (6.2).
         for kind, row in zip(kinds, rows):
             scope = f"-scope={args.owner_scope}" if args.owner_scope and kind in lifted else ""

@@ -4,6 +4,7 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 ## [Unreleased]
 
+- Release branch gates count unit reviews as version coverage, require a full run at the release head, and accept security reviews in parts. `release_stage.py` reports the next action.
 - The run-name gate keeps working on a dispatch ledger above 4 MiB: it reads only the last 4 MiB.
 - Large worktree, merge, review, log, handover and verification reports omit routine detail. Use `--full` for the complete report. Blocking lines stay visible.
 - Large ledger reports and start help fit a short read by default. Use `--full` for all details.

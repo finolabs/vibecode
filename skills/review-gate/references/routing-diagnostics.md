@@ -1,5 +1,7 @@
 # Routing diagnostics
 
+With `--pr` and effective `release-branch` on in the matching checkout, a unit PR routes security only with `add=security`. A release PR routes security after the full suite passes at its head. It routes code only for uncovered commits, listed by short ID. Each early refusal names the stage and next action. To post security in parts, put `part=i/n` on the second line of each marker at the same head.
+
 ## Host sections
 
 Enforcer: `review_config.py`, read-only. Only `setup` writes settings after the user confirms the shown lines (advisory, agent judgment). Read from canonical `host.md` under the resolved data root; repository config and `ORCHESTRATION_HOST_CONFIG` never supply these sections. Fenced examples are ignored. Duplicate headings or keys, unknown keys, malformed lines and sections over ten lines discard that whole section.
