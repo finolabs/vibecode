@@ -39,7 +39,7 @@ Fitting the page also counts under these patterns: a new part that ignores the p
 Return one JSON object and nothing else:
 
 ```json
-{"score": 0, "findings": [{"pattern": "Composition", "tier": "Reflex", "region": "1280 px, pricing cards"}]}
+{"score": 2, "findings": [{"pattern": "Composition", "tier": "Reflex", "region": "1280 px, pricing cards"}]}
 ```
 
 - `score` is the integer the rules above give for `findings`.
