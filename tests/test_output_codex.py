@@ -113,10 +113,11 @@ class CodexOutputTest(unittest.TestCase):
             with self.subTest(shell=name):
                 self.assertEqual(bool(self.invoke(self.event("ls"))), answers)
 
-    def test_each_command_has_only_its_kind_word(self):
-        command = "cd sub && python3 -m unittest suite || git diff -- file; export FLAG=on; git log"
-        updated = self.rewrite(command)
-        self.assertEqual(re.findall(r"--cut ([a-z-]+) synthetic-session", updated), ["test", "diff", "git-log"])
+    def test_the_last_command_has_only_its_kind_word(self):
+        for command, kind in (("cd sub && python3 -m unittest suite", "test"), ("ls || git diff -- file", "diff"),
+                              ("python3 -m unittest suite; export FLAG=on; git log", "git-log")):
+            updated = self.rewrite(command)
+            self.assertEqual(re.findall(r"--cut ([a-z-]+) synthetic-session", updated), [kind])
         self.assertTrue(self.invoke(self.event("cat alias.txt")))
         (self.base / "alias.txt").symlink_to(self.base / "AGENTS.md")
         self.assertEqual(self.invoke(self.event("cat alias.txt")), "")
