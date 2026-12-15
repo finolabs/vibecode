@@ -169,6 +169,26 @@ class ChecksRunTest(unittest.TestCase):
         self.assertEqual(self.marked(), ['a', 'b'])
         self.assertIn('check b failed with exit code 3', out + err)
 
+    def test_large_check_output_is_bounded_only_when_the_check_passes(self):
+        script = self.repo / "verbose_check.py"
+        script.write_text("import sys\nprint('synthetic check detail café\\n' * 200, end='')\n"
+                          "raise SystemExit(int(sys.argv[1]))\n")
+        for status in (0, 3):
+            with self.subTest(status=status):
+                self.store(("details", [sys.executable, script.name, str(status)]))
+                code, out, err = self.run_cli(self.module(), "run")
+                size = len((out + err).encode())
+                if status == 0:
+                    self.assertEqual(code, 0)
+                    self.assertLessEqual(size, 4096)
+                    self.assertTrue(out.startswith("checks passed"))
+                    self.assertTrue(out.rstrip().endswith("use --full."))
+                else:
+                    self.assertEqual(code, 1)
+                    self.assertGreater(size, 4096)
+                    self.assertEqual(out.count("synthetic check detail"), 200)
+                    self.assertIn("check details failed with exit code 3", out)
+
     def test_run_without_a_stored_list_refuses_and_runs_nothing(self):
         code, out, err = self.run_cli(self.module(), 'run')
         self.assertEqual(code, 2)
@@ -1146,6 +1166,18 @@ class UsageTest(unittest.TestCase):
                 mock.patch('socket.socket', side_effect=AssertionError('network call')):
             code = module.main(['usage', *args])
         return code, out.getvalue(), err.getvalue()
+
+    def test_large_usage_keeps_totals_and_full_workflow_counts(self):
+        runs = [run_record(i + 1, f"Synthetic workflow {i:03d} for fixture", "push",
+                           "2026-01-01T00:00:00Z", "2026-01-01T00:01:00Z") for i in range(120)]
+        source = self.write("runs.json", runs)
+        code, out, err = self.usage("--from", source)
+        self.assertLessEqual(len((out + err).encode()), 4096)
+        self.assertTrue(out.startswith("runs: 120\nminutes: 120"))
+        self.assertTrue(out.rstrip().endswith("use --full."))
+        full_code, full, full_err = self.usage("--from", source, "--full")
+        self.assertEqual((full_code, full_err), (code, err))
+        self.assertEqual(full.count("Synthetic workflow"), 120)
 
     def test_a_run_with_no_workflow_name_is_counted_under_a_label(self):
         runs = [*RUNS, run_record(5, '', 'push', '2026-11-04T10:00:00Z', '2026-11-04T10:03:00Z')]
