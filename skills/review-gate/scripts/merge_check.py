@@ -1167,7 +1167,7 @@ def version_tests(root, hosted, pr, files, merge_base, *, auto=False):
             return "clean", detail
     else:
         detail = f"batch receipt: {reason}"
-    if not auto:
+    if not auto and reason == NO_RECEIPT:
         head = pr["headRefOid"]
         try:
             local = checks_list.receipt_status(code, head, root)

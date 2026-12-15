@@ -228,6 +228,17 @@ class VersionFlowTest(unittest.TestCase):
         checks_list.write_receipt(code, self.repo.base, digest)
         self.assert_gate(1, "no local receipt")
 
+    def test_full_approved_check_list_cannot_replace_an_incomplete_batch(self):
+        import checks_list
+
+        self.repo.settings()
+        head = self.repo.land(self.repo.unit(2, {"code.py": "unit\n"}))
+        self.repo.release()
+        code, checks = self.repo.approved_checks()
+        checks_list.write_receipt(code, head, checks_list.list_digest(checks))
+        self.repo.receipt(modules=("tests.test_other",))
+        self.assert_gate(1, "does not cover tests.test_sample")
+
     def test_version_independence_applies_to_covered_units(self):
         self.repo.settings(hosted=True)
         unit = self.repo.unit(2, {"code.py": "unit\n"})
