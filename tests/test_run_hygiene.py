@@ -33,6 +33,8 @@ MECHANICAL = {
     ('sandbox_policy.py', 'probe'): ('[srt, *args]', 'env'),
     # A fixed system program with an empty environment: no Python call removes a macOS access list.
     ('sandbox_policy.py', 'unlock'): ("['/bin/chmod', '-h', '-N', str(path)]", '{}'),
+    # Exclude a newly created output store from Time Machine on macOS.
+    ('output_store.py', 'open_store'): ('["/usr/bin/tmutil", "addexclusion", str(path / STORE)]', '{}'),
     ('agent_scan.py', 'inventory'): ("[executable, '--version']", None),
     ('test_summary.py', '_git'): ("['git', '-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=" + '/' + "dev/null', '-c', 'core.untrackedCache=false', '-C', str(checkout), *args]", 'record.child_environment()'),
     # Worktree inspection skips optional index writes and lazy fetches, including in dry runs.
