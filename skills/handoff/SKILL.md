@@ -12,6 +12,7 @@ The receiving agent starts with **zero context**: the brief is everything it kno
 **User's arguments:** $ARGUMENTS
 
 ## Modes
+For reads, large output and shell commands, follow the tool choice guidance in `coding-router`.
 
 - **Dispatch**: a task goes to another agent now, with or without a named agent (`delegate` picks the agent when none is named). Everything below applies.
 - **Resume**: the user is stopping or switching and asks to save the state, wrap up, continue later or hand over for later, to a new session or another agent. You write the handover and launch nothing; see "Resume".

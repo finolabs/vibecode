@@ -11,7 +11,7 @@ Typed by the user, or loaded by the agent when the task matches.
 ## Tips
 
 - Capture only the native app’s own window and use references the user supplied. The review sends captures to the reviewing provider as model context.
-- Give the `ui-review` role in `/setup roles` to a family with a model strong at interpreting images. Without a role assignment, a UI review goes to the code reviewer, who still needs to open the images.
+- Give the `ui-review` role in `/setup delegation` to a family with a model strong at interpreting images. Without a role assignment, a UI review goes to the code reviewer, who still needs to open the images.
 - It runs beside the other reviews the files need (code and security, or docs for a diagram source in `docs/diagrams/`). In every repository that adopts `review-gate`, a pull request that changes UI files (`.tsx`, `.jsx`, `.vue`, `.svelte`, `.astro`, `.html`, styles, design tokens, Tailwind config) needs an approving `kind=ui` marker for `merge_check.py` to pass. The dispositions and verdict follow `review-gate`.
 - The target check labels a target below 24 by 24 CSS px `blocking` (WCAG 2.2 AA 2.5.8, with its spacing and inline exceptions). It labels 24 to 43 px `low`, since 44 px is Apple's guideline and WCAG AAA.
 - A repeated filled primary button can compete with the content in a dense grid even when it passes contrast and target size. The reviewer checks the visual hierarchy (advisory).

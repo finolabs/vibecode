@@ -16,6 +16,9 @@ python3 -I "$L" summary --json           # the same rows as JSON, with quota and
 python3 -I "$L" codex-threads --dispatch <id>  # the codex archive command of an accepted run's saved session
 ```
 
+
+Large `open` and `summary` reports show a count first and may omit routine rows. Use `--full` to list every row. `summary --json` is unchanged. Use `start --full --help` for all option descriptions.
+
 ## Start
 
 - **Project label**: one short, stable `--project` label per repository, used from every worktree of it; never a customer, personal or machine name. Use the repository's `ledger` project setting (else the folder name): `status` matches dispatches by that name, and a different label matches nothing until `/setup project` records it as the repository's `ledger` entry.

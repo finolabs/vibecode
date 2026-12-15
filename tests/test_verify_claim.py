@@ -35,9 +35,14 @@ CLI = ('import importlib.util, sys\nfrom pathlib import Path\n'
 HELD = ('import os, sys\nsys.path.insert(0, %r)\nimport heavy_run\nfd = heavy_run.open_lock()\n'
         'who = heavy_run.read_record(fd)\nos.close(fd)\n'
         'held = heavy_run.lock_state() == "held" and bool(who) and who["label"] == sys.argv[2]\n'
-        'slots = [heavy_run.holder(heavy_run.SLOT_NAME %% i) for i in range(1, heavy_run.SLOT_MAX + 1)\n'
-        '         if heavy_run.slot_held(i)]\n'
-        'held = held or any(who and who["label"] == sys.argv[2] for who in slots)\n'
+        'for i in range(1, heavy_run.SLOT_MAX + 1):\n'
+        '    if heavy_run.slot_held(i):\n'
+        '        fd = heavy_run.open_record(heavy_run.SLOT_NAME %% i)\n'
+        '        try:\n'
+        '            who = heavy_run.read_record(fd)\n'
+        '            held = held or bool(who and who["label"] == sys.argv[2])\n'
+        '        finally:\n'
+        '            os.close(fd)\n'
         'open(sys.argv[1], "a").write("%%s %%s\\n" %% (sys.argv[2], held))\n')
 
 
@@ -70,6 +75,41 @@ class VerificationTest(unittest.TestCase):
         patch = mock.patch.object(verify, 'HEAVY', self.heavy)
         patch.start()
         self.addCleanup(patch.stop)
+
+    def large_verification(self, passed, *extra):
+        output = "synthetic test detail café\n" * 200
+        args = ["verify_claim.py", "--brief", "fixture.json", "--base", self.base, "--head", self.head,
+                "--ledger-id", self.dispatch, "--checkout", str(self.checkout), *extra]
+        brief = dict(scope=["target.txt"], tests=[["synthetic"]], criteria=[])
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.object(sys, "argv", args), mock.patch.object(verify, "retire"), \
+                mock.patch.object(verify, "load_brief", return_value=brief), \
+                mock.patch.object(verify, "receipt_covers", return_value=False), \
+                mock.patch.object(verify, "run_test", return_value=(passed, output, 0 if passed else 1)), \
+                mock.patch.object(verify.record, "write_verification"), \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = verify.main()
+        return code, out.getvalue(), err.getvalue()
+
+    def test_large_passing_verification_caps_output_without_changing_full_report(self):
+        code, out, err = self.large_verification(True)
+        self.assertLessEqual(len((out + err).encode()), 4096)
+        self.assertEqual(code, 0)
+        self.assertTrue(out.startswith("PASS verification mechanics"))
+        self.assertTrue(out.rstrip().endswith("use --full."))
+        full_code, full, full_err = self.large_verification(True, "--full")
+        self.assertEqual((full_code, full_err), (code, err))
+        self.assertEqual(full.count("synthetic test detail"), 200)
+
+    def test_large_failed_verification_keeps_all_failed_test_output(self):
+        code, out, err = self.large_verification(False)
+        full_code, full, full_err = self.large_verification(False, "--full")
+        self.assertEqual((code, err), (full_code, full_err))
+        self.assertEqual(code, 1)
+        self.assertGreater(len((out + err).encode()), 4096)
+        self.assertEqual(out.count("synthetic test detail"), 200)
+        self.assertEqual(full.count("synthetic test detail"), 200)
+        self.assertIn("FAIL test 1: exit=1", out)
 
     def cli(self, script, *args):
         """Run a verify_claim.py copy from the command line, its tests launched through the gates-open wrapper."""

@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """List the linked worktrees of the current repository and the git commands that remove the safe ones.
 
-  worktree_sweep.py [list]    read-only; always exits 0
+  worktree_sweep.py [list] [--full]    read-only; always exits 0
+
+Large reports omit some eligible worktrees and their commands. Use --full for all.
 
 It deletes nothing: git does the removal, with its own checks, when the agent runs the printed commands.
 
@@ -43,6 +45,8 @@ import sys
 from pathlib import Path
 
 sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from report_output import bounded_lines
 
 MAX_ENTRIES = 200000  # the size walk stops here and reports a lower bound
 GH_TIMEOUT = 20
@@ -307,23 +311,31 @@ def report(info, reason):
 def main(argv=None):
     parser = argparse.ArgumentParser(description="List linked worktrees and the git commands that remove the safe ones.")
     parser.add_argument("command", nargs="?", choices=["list"], default="list")
-    parser.parse_args(argv)
+    parser.add_argument("--full", action="store_true", help="print every worktree and its commands")
+    args = parser.parse_args(argv)
+    items, error_text = [], ""
     try:
         entries = worktrees(".")
         main_checkout = entries[0]["path"]
         default = default_ref(main_checkout)
         linked = [entry["path"] for entry in entries[1:]]
         cwd = spellings(os.getcwd())
-        print(f"worktree_sweep: {len(linked)} linked worktree(s)")
+        items.append((f"worktree_sweep: {len(linked)} linked worktree(s)", True))
         for entry in entries[1:]:
             info = describe(entry, default)
             reason = reason_not_candidate(info, nesting(info["path"], main_checkout, linked), cwd)
-            for text in report(info, reason):
-                print(text)
+            items.append(("\n".join(report(info, reason)), reason is not None))
     except OwnError as error:
-        print("worktree_sweep: " + str(error), file=sys.stderr)
+        error_text = "worktree_sweep: " + str(error)
     except Exception as error:
-        print("worktree_sweep: failed: " + type(error).__name__, file=sys.stderr)
+        error_text = "worktree_sweep: failed: " + type(error).__name__
+    if error_text and not args.full:
+        print(error_text, file=sys.stderr)
+    reserved = len(error_text.encode()) + 1 if error_text else 0
+    for line in bounded_lines(items, full=args.full, reserved=reserved):
+        print(line)
+    if error_text and args.full:
+        print(error_text, file=sys.stderr)
     return 0
 
 

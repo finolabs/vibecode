@@ -61,7 +61,7 @@ class InstructionStandardTests(unittest.TestCase):
         self.assertIn("1. **Judge.**", check)
         self.assertIn("2. **Agent.**", check)
         self.assertIn("Instruction check: on", check)
-        judge = text("setup", "references", "features", "roles.md")
+        judge = text("setup", "references", "features", "instruction-check.md")
         self.assertIn("separate question", judge)
         self.assertIn("does not follow from any other answer", judge)
         template = text("delegate", "references", "host-template.md")
