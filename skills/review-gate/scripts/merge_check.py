@@ -1315,8 +1315,7 @@ def version_fix_problem(pr, can_write, root, cid):
     comments = pr["comments"]
     rounds = review_pr.review_rounds(comments, can_write, "security")
     earlier = rounds[:rounds.index(head)] if head in rounds else rounds
-    previous = review_pr.decide(comments, can_write, "security", earlier[-1:]) if earlier else None
-    if previous is None or not (previous.get("part") or previous["verdict"] == "REWORK"):
+    if not earlier or not review_route.version_fix_round(comments, can_write, earlier[-1]):
         return None
     try:
         ledger = review_route.local_ledger()

@@ -1476,6 +1476,12 @@ def round_eligibility(ledger, reviews, authors):
     return eligible
 
 
+def version_fix_round(comments, can_write, previous_head):
+    """An unsplit version security report after a split or REWORK needs a qualified base."""
+    previous = review_pr.decide(comments, can_write, "security", [previous_head])
+    return bool(previous and (previous.get("part") or previous["verdict"] == "REWORK"))
+
+
 def kind_round(comments, can_write, kind, h1, tip, checkout, ledger, fetch=True, *, version=False):
     """One kind's round view: {next, latest, count, baseline, base, scope, diff, open, unresolved}. `ledger` is the
     local ledger's text or None. A head already reviewed keeps its round, ordered by its first attempt, and only a
@@ -1495,12 +1501,8 @@ def kind_round(comments, can_write, kind, h1, tip, checkout, ledger, fetch=True,
             "base": None, "diff": None, "open": sorted(state["open"]),
             "unresolved": sorted(state["unresolved"], key=lambda cid: (cid is None, cid or 0))}
     version = version and kind == "security"
-    try:
-        if not earlier:
-            raise Whole("first-round")
-        if ledger is None:
-            raise Whole("no-ledger")
-        h0 = earlier[-1]
+
+    def qualified(h0, h1):
         try:
             reviews = posted_reviews(h0, ledger)
         except (ValueError, KeyError, TypeError, AttributeError):
@@ -1535,6 +1537,23 @@ def kind_round(comments, can_write, kind, h1, tip, checkout, ledger, fetch=True,
                 if chosen is None or not chosen["ruled"] or eligible(chosen, kind, h0) is not True:
                     raise Whole("no-baseline")
         base, diff, _ = authored()
+        return marker, base, diff
+
+    try:
+        if not earlier:
+            raise Whole("first-round")
+        if ledger is None:
+            raise Whole("no-ledger")
+        h0 = earlier[-1]
+        marker, base, diff = qualified(h0, h1)
+        if version:
+            # An unsplit fix round can serve as a baseline only if its own base qualified.
+            reviewed = h0
+            for previous in reversed(earlier[:-1]):
+                if marker.get("part") or not version_fix_round(comments, can_write, previous):
+                    break
+                marker, _, _ = qualified(previous, reviewed)
+                reviewed = previous
         view.update(baseline=h0, base=base, diff=diff, scope="narrowed")
     except Whole as whole:
         view["scope"] = f"whole:{whole}"

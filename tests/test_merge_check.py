@@ -155,6 +155,24 @@ class VersionFlowTest(unittest.TestCase):
             self.repo.receipt()
             self.assert_gate(1, "base-moved")
 
+    def assert_security_chain(self, status, phrase, **chain):
+        import review_route
+
+        self.repo.settings()
+        ledger = self.repo.security_chain(**chain)
+        with (patch.object(review_route, "local_ledger", return_value=ledger),
+              patch.object(review_route, "author_evidence", return_value=(("claude",), {}))):
+            self.assert_gate(status, phrase)
+
+    def test_security_fix_round_cannot_inherit_an_incomplete_base(self):
+        self.assert_security_chain(1, "fix round has no baseline (no-baseline)")
+
+    def test_security_fix_round_can_inherit_a_fresh_whole_rework(self):
+        self.assert_security_chain(0, "MERGE OK", fresh=True)
+
+    def test_security_fix_round_can_inherit_a_qualified_rework(self):
+        self.assert_security_chain(0, "MERGE OK", complete=True)
+
     def test_conflict_resolution_outside_changelog_is_uncovered(self):
         self.repo.settings()
         first = self.repo.unit(2, {"code.py": "first unit\n"})

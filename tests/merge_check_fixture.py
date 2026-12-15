@@ -241,14 +241,40 @@ class VersionRepository:
                                " model=synthetic", ""),
                            cid=103, at="2026-11-03T01:00:00Z")
         self.receipt()
+        return head, parts, approval, self.security_ledger([*parts, approval])
+
+    def security_chain(self, *, complete=False, fresh=False):
+        """Two fixes after a split; the intermediate REWORK can be a fresh whole review."""
+        original = self.land(self.unit(2, {"code.py": "unit\n"}))
+        slots = ("1/2", "2/2") if complete else ("1/3",)
+        parts = [comment(report("security", "REWORK", original).replace("model=synthetic", f"part={slot}"),
+                         cid=100 + i) for i, slot in enumerate(slots, 1)]
+        first_fix = self.land(self.unit(3, {"code.py": "first fix\n"}))
+        whole = " part=1/1" if fresh else ""
+        rework = comment(report("security", "REWORK", first_fix,
+                                rulings=[ruling(mc.comment_id(item)) for item in parts]).replace(
+                                    " model=synthetic", whole),
+                         cid=104, at="2026-11-03T01:00:00Z")
+        last_fix = self.land(self.unit(4, {"code.py": "last fix\n"}))
+        approval = comment(report("security", "APPROVE", last_fix, rulings=[ruling(104)]).replace(
+                               " model=synthetic", ""),
+                           cid=105, at="2026-11-04T01:00:00Z")
+        comments = [*parts, rework, approval]
+        self.release(comments)
+        self.receipt()
+        return self.security_ledger(comments)
+
+    @staticmethod
+    def security_ledger(comments):
         rows = []
-        for item, oid in zip([*parts, approval], [head, head, fixed]):
+        for item in comments:
             cid = mc.comment_id(item)
+            oid = mc.comment_marker(item)[2]
             rows.extend([dict(event="start", id=f"r{cid}", ts="2026-11-01T00:00:00Z", kind="review",
                               agent="codex", model="synthetic", review_kinds=["security"]),
                          dict(event="finish", id=f"r{cid}", ts="2026-11-03T02:00:00Z", outcome="accepted",
                               reviewed_head=oid, review_posted=True, review_comments=[cid])])
-        return head, parts, approval, "\n".join(json.dumps(row) for row in rows)
+        return "\n".join(json.dumps(row) for row in rows)
 
     def gh(self, *args):
         if args[:2] == ("repo", "view"):
