@@ -54,12 +54,13 @@ class ManifestTest(unittest.TestCase):
             for hook in group["hooks"]
         ]
         self.assertCountEqual(actual, [
-            ("SessionStart", "startup|resume|clear|compact", "session_start.py", (), 10, None),
+            ("SessionStart", "startup|resume|clear|compact", "session_start.py", ("--output-cut-health",), 10, None),
             ("SessionStart", "startup", "update_check.py", (), 5, None),
             ("SessionStart", None, "metrics_hook.py", (), 10, True),
             ("SessionStart", None, "proof_nudge.py", ("start",), 5, None),
             ("PostToolUse", "Skill|Agent|Edit|Write|NotebookEdit|Bash", "metrics_hook.py", (), 5, True),
             ("PostToolUse", "Bash", "merge_notice_hook.py", (), 5, None),
+            ("PostToolUse", "Bash|Read", "output_cut_hook.py", (), 5, None),
             ("UserPromptSubmit", None, "metrics_hook.py", (), 5, True),
             ("UserPromptSubmit", None, "open_dispatch_nudge.py", (), 5, None),
             ("UserPromptSubmit", None, "compact_nudge.py", (), 5, None),
@@ -100,7 +101,7 @@ class ManifestTest(unittest.TestCase):
             result = subprocess.run([*argv, "one argument"], env={"PATH": str(folder)}, cwd=folder,
                                     input="synthetic\n", capture_output=True, text=True, timeout=5)
             self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertEqual(json.loads(result.stdout), [1, ["one argument"], "synthetic"])
+            self.assertEqual(json.loads(result.stdout), [1, [*hook["args"][1:], "one argument"], "synthetic"])
             script.write_text("raise SystemExit(2)\n")
             failed = subprocess.run(argv, env={"PATH": str(folder)}, cwd=folder,
                                     input=b"", capture_output=True, timeout=5)

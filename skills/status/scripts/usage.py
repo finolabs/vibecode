@@ -43,6 +43,33 @@ def cmd_consent(args):
     print("consent recorded: events kept %d days" % args.retention)
 
 
+def purge_output_cut():
+    removed, complete = 0, True
+    try:
+        with fm.dr.data_folder("state") as state:
+            fcntl.flock(state, fcntl.LOCK_EX)
+            try:
+                with fm.dr.descend(state, "output", private=True) as output:
+                    removed += fm._remove_entries(output)
+                os.rmdir("output", dir_fd=state)
+            except FileNotFoundError:
+                pass
+            except (OSError, ValueError):
+                complete = False
+            try:
+                os.unlink("output-cut-health.json", dir_fd=state)
+                removed += 1
+            except FileNotFoundError:
+                pass
+            except OSError:
+                complete = False
+    except FileNotFoundError:
+        pass
+    except (OSError, ValueError):
+        complete = False
+    return removed, complete
+
+
 def cmd_purge(args):
     if not args.yes:
         sys.exit("purge: pass --yes once the user has confirmed")
@@ -54,6 +81,7 @@ def cmd_purge(args):
         incomplete.append("purge: events in the state folder not fully purged; run purge again")
     for purge, line in ((fm.purge_tickets, "purge: ticket folder not fully purged; run purge again"),
                         (fm.purge_test_runs, "purge: kept test batches not fully purged; run purge again"),
+                        (purge_output_cut, "purge: cut outputs or counters not fully purged; run purge again"),
                         (fm.purge_canonical,
                          "purge: events in the default state folder not fully purged; run purge again")):
         try:
@@ -140,7 +168,7 @@ def main():
     consent.add_argument("--revoke", action="store_true", help="withdraw consent; recording stops, recorded events stay until purge")
     consent.add_argument("--yes", action="store_true", help="confirm consent withdrawal")
     consent.set_defaults(func=cmd_consent)
-    purge = sub.add_parser("purge", help="delete recorded events and the dashboard files")
+    purge = sub.add_parser("purge", help="delete recorded events, cut outputs and other local state")
     purge.add_argument("--yes", action="store_true")
     purge.set_defaults(func=cmd_purge)
     agy = sub.add_parser("antigravity-hook", help="add or remove the hook group in the user's Antigravity hooks.json")

@@ -276,10 +276,16 @@ def subtotals(rows):
     shared = rows["model-invocable skill descriptions"] + rows["session_start.py stdout"] + rows["update_check.py stdout"]
     return {
         "Claude Code session start": shared + rows["native agent descriptions (Claude Code)"]
-        + rows["metrics_hook.py startup stdout (Claude Code)"] + rows["proof_nudge.py start stdout (Claude Code)"],
+        + rows["metrics_hook.py startup stdout (Claude Code)"] + rows["proof_nudge.py start stdout (Claude Code)"]
+        + output_health_size(),
         "Codex session start": shared + rows["metrics_hook.py --host codex startup stdout"],
         "Antigravity session start": rows["model-invocable skill descriptions"] + rows["rules/AGENTS.md (Antigravity)"],
     }
+
+
+def output_health_size():
+    warning = constants("output_cut_hook.py")[0]["WARNING"]
+    return size(warning.format(error="PermissionError"))
 
 
 def measure_hooks():
@@ -318,10 +324,17 @@ class TokenBudgetTest(unittest.TestCase):
         rows = measure_startup()
         self.check(rows, STARTUP_CEILINGS)
         self.check(subtotals(rows), SUBTOTAL_CEILINGS)
+        self.assertLessEqual(rows["session_start.py stdout"] + output_health_size(),
+                             STARTUP_CEILINGS["session_start.py stdout"])
 
     def test_startup_handlers_match_the_host_manifests(self):
         for folder, rows in HOST_STARTUP.items():
-            expected = [(*STARTUP_HOOKS[row][:2], matcher) for row, matcher in rows]
+            expected = []
+            for row, matcher in rows:
+                script, args, _ = STARTUP_HOOKS[row]
+                if folder == ".claude-plugin" and script == "session_start.py":
+                    args = ("--output-cut-health",)
+                expected.append((script, args, matcher))
             self.assertCountEqual(manifest_startup_calls(folder), expected, folder)
 
     def test_per_prompt_and_per_tool_hook_messages_stay_within_their_ceilings(self):

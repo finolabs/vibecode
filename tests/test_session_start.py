@@ -332,7 +332,7 @@ class SessionStartTest(SyntheticStateTest):
                                      hook["timeout"], hook.get("async", False)))
         self.assertEqual(found, {
             "SessionStart": [
-                ('startup|resume|clear|compact', 'session_start.py', [], 10, False),
+                ('startup|resume|clear|compact', 'session_start.py', ['--output-cut-health'], 10, False),
                 ('startup', 'update_check.py', [], 5, False),
                 (None, 'metrics_hook.py', [], 10, True),
                 (None, 'proof_nudge.py', ['start'], 5, False),
@@ -340,6 +340,7 @@ class SessionStartTest(SyntheticStateTest):
             "PostToolUse": [
                 ('Skill|Agent|Edit|Write|NotebookEdit|Bash', 'metrics_hook.py', [], 5, True),
                 ('Bash', 'merge_notice_hook.py', [], 5, False),
+                ('Bash|Read', 'output_cut_hook.py', [], 5, False),
             ],
             "UserPromptSubmit": [
                 (None, 'metrics_hook.py', [], 5, True),

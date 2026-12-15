@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Read-only SessionStart reminder for Claude Code and Codex; fail open, exit 0.
+"""SessionStart reminder for Claude Code and Codex; fail open, exit 0.
 
 In worker mode (a run `delegate_env.py` launched; docs/specs/worker-mode.md) it prints one fixed line and nothing else.
 After the reminder it prints the plugin's state from local files only: the
@@ -12,7 +12,8 @@ One scoped exception: while an away lease is live, the afk overlay the owner app
 must match the recorded digest; see `afk_overlay.py`).
 The one exception is the host's own session id, printed only when it is a lowercase UUID, so the agent can run the
 context probe for its own session. It
-starts no process, makes no network call and writes nothing.
+starts no process and makes no network call. Claude Code's opt-in output cut
+check can write and remove a built-in sample in its private store.
 """
 
 import json
@@ -333,7 +334,7 @@ def worker():
         return False
 
 
-def main():
+def main(argv=()):
     routing = "on"
     try:
         sys.dont_write_bytecode = True
@@ -369,6 +370,12 @@ def main():
         print(state_block(), end="")
     except Exception:
         pass
+    if "--output-cut-health" in argv:
+        try:
+            from output_cut_hook import health_line
+            print(health_line(), end="")
+        except Exception:
+            pass
     try:
         import select
         if sys.stdin.isatty():
@@ -419,4 +426,4 @@ def main():
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(main(sys.argv[1:]))

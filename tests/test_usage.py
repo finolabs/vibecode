@@ -71,6 +71,7 @@ class UsageTest(unittest.TestCase):
     TICKET_LINE = "purge: ticket folder not fully purged; run purge again"
     CANONICAL_LINE = "purge: events in the default state folder not fully purged; run purge again"
     TEST_RUNS_LINE = "purge: kept test batches not fully purged; run purge again"
+    OUTPUT_CUT_LINE = "purge: cut outputs or counters not fully purged; run purge again"
 
     def test_revoke_requires_explicit_yes_flag(self):
         self.consent()
@@ -180,8 +181,8 @@ class UsageTest(unittest.TestCase):
         self.dir.chmod(0o777)
         self.addCleanup(self.dir.chmod, 0o700)
         result = self.usage("purge", "--yes")
-        # Kept test batches live in that same folder, so they are reported too.
-        self.assertEqual(result.stdout.splitlines()[2:], [self.TEST_RUNS_LINE, self.CANONICAL_LINE])
+        # Kept test batches and cut outputs live in that same folder.
+        self.assertEqual(result.stdout.splitlines()[2:], [self.TEST_RUNS_LINE, self.OUTPUT_CUT_LINE, self.CANONICAL_LINE])
         self.assertTrue((self.dir / "events-2026-11.jsonl").exists())
         self.assertEqual(sorted(p.name for p in override.iterdir()), ["markers"])
 

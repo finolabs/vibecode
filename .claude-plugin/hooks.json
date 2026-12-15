@@ -10,7 +10,8 @@
             "command": "${CLAUDE_PLUGIN_ROOT}/scripts/launch_hook.sh",
             "timeout": 10,
             "args": [
-              "${CLAUDE_PLUGIN_ROOT}/scripts/session_start.py"
+              "${CLAUDE_PLUGIN_ROOT}/scripts/session_start.py",
+              "--output-cut-health"
             ],
             "onFailure": "continue"
           }
@@ -84,6 +85,20 @@
             "timeout": 5,
             "args": [
               "${CLAUDE_PLUGIN_ROOT}/scripts/merge_notice_hook.py"
+            ],
+            "onFailure": "continue"
+          }
+        ]
+      },
+      {
+        "matcher": "Bash|Read",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "${CLAUDE_PLUGIN_ROOT}/scripts/launch_hook.sh",
+            "timeout": 5,
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/scripts/output_cut_hook.py"
             ],
             "onFailure": "continue"
           }
