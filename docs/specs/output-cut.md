@@ -1,6 +1,6 @@
 # Cutting large tool output
 
-Status: draft; for 0.4.1; scope and the default (I2) are owner decisions of 15/12/2026. The owner approved a first rule text the same day and then asked for delegated runs, secrets and the other hosts to be covered; the revised text (I1) goes to the owner once, after the Codex check of J1 has settled its Codex wording. Nothing is merged yet.
+Status: settled; for 0.4.1; scope, the default (I2) and the rule text (I1) are owner decisions of 15/12/2026. The code is in pull requests 614 and the ones merged into it.
 
 Most of what enters a coding agent's context is tool output that the agent reads once. This spec keeps the useful part in the context and the rest in a local file, while rules are always read whole.
 
@@ -245,7 +245,7 @@ The first form is out: it would let a command past the user's own rule. The hook
 
 **J2. Antigravity.** The hook answers with `overwriteResult`, for `run_command` only. Tried live on 1.5.31: the model saw the replaced text in a headless run (exit 0 and 3) and in an interactive session (15/12/2026). It keeps the first line, which holds the exit code: with that line gone, the model could not tell that the command had failed. It also keeps the host's own line that names the full output. It is installed with the plugin's other Antigravity hooks, after its own yes. The saving per output is smaller, because the host cuts at about 10 KB. To prove with the real cutter: the hook file of the user scope.
 
-**J3. Claude Code in a delegated run.** To be proven live: the hook runs in a wrapped headless run and sees the run's temporary folder.
+**J3. Claude Code in a delegated run.** Proved live on 2.1.346 in a wrapped headless run, 15/12/2026: an output of 15,137 bytes reached the model as 902, with its failure line and the search command; the search found the line in the store inside the run's temporary folder. One condition: Claude Code creates `plugins/data/<plugin>` in its config folder before it runs a plugin's hook, and the shared sandbox keeps that folder closed. Where it does not exist yet, no hook of the plugin runs in a wrapped run and the output stays whole. One session outside the sandbox creates it, so an install in use already has it. The sandbox policy stays as it is.
 
 ## Units and order
 
