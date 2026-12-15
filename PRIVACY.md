@@ -2,7 +2,7 @@
 
 `finolabs-vibecode` is a set of Agent Skills: Markdown instructions plus small local Python scripts. It has no server. Its only network call is the update check described below; it sends nothing else about you or your sessions. If you choose, it records usage metadata on your machine so you can see how the practice performs; that record never leaves the machine, and it is off until you consent.
 
-The agent scan script itself uses no network and runs `--version` only on three fixed executables (`claude`, `codex`, `agy`) without a shell and reads the canonical machine settings; it stores nothing outside them: its results go to the `agents` area of the data root's `settings.json` once the install has converted, and to `host.md` before conversion.
+The agent scan script itself uses no network and runs `--version`, only after the setup table's yes, only on three fixed executables (`claude`, `codex`, `agy`) without a shell and reads the canonical machine settings; it stores nothing outside them: its results go to the `agents` area of the data root's `settings.json` once the install has converted, and to `host.md` before conversion.
 
 Setup may write the user's own host compaction setting only after a previewed yes, keeping a private local plan and local backups; no data leaves the machine.
 

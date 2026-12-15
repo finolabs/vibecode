@@ -36,7 +36,7 @@ To change one thing the user writes a sentence after `/setup` ("use Codex for re
 
 ## The flow
 
-1. **Detect** (reads only, writes nothing, sends nothing). See "What is detected".
+1. **Detect** (reads only, writes nothing, sends nothing, starts no program: agent programs are looked up on PATH with `command -v`). See "What is detected".
 2. **Show the table**: setting, recommended value, why or where detected, scope saved in. Recorded values are shown as they are. Grants appear as rows with their current state, never as a choice inside the table.
 3. **One approval** for every row that grants nothing: "Save the settings shown?" (neutral Yes and No, none preselected). The user may edit rows in a sentence first; the table is shown again after an edit.
 4. **Apply**: the agent runs each existing writer's dry run, binds the shown previews to that one yes and applies with each writer's token or digest. A writer that refuses is reported; the rest stand.
@@ -47,7 +47,7 @@ To change one thing the user writes a sentence after `/setup` ("use Codex for re
 
 | Fact | Source today |
 | --- | --- |
-| Agents present, versions, executable paths, coordinator | `agent_scan.py` |
+| Agents present, executable paths, coordinator | `command -v`; versions only after the table's yes, which names that step (`agent_scan.py`) |
 | Proposed model ids | `model_table.py` (tier table) |
 | Recommended assignment and review roles | `matrix_setup.py recommend` |
 | Data root, settings storage (converted or `host.md`) | `data_root.py`, `settings_setup.py check` |
@@ -246,7 +246,7 @@ Kept: auto-merge never offered (30/11/2026); every `CLAUDE.md` consent exception
 - A bare run asks no scope or run-style question and at most one approval before grants.
 - No grant in "Questions that remain" appears as a row choice or inside the one approval; a test or eval checks each.
 - Each grant is asked only when its feature can work here and no answer is recorded; auto-merge is never asked unprompted.
-- One script change only: `matrix_setup.py recommend --detected <host>:<families>`, a read-only argument that takes the scan preview's families before the scan is saved, so a fresh machine sees the recommended assignment in the first table. It reads no new file, writes nothing and refuses unknown families (decided while the owner was away, 15/12/2026, for the owner to confirm). The tests that pin setup text (`test_native_sweep`, size limits) are updated in the same pull request.
+- One script change only: `matrix_setup.py recommend --detected <host>:<families>`, a read-only argument that takes the families `command -v` found before the scan is saved, so a fresh machine sees the recommended assignment in the first table. It reads no new file, writes nothing and refuses unknown families (decided while the owner was away, 15/12/2026, for the owner to confirm). The tests that pin setup text (`test_native_sweep`, size limits) are updated in the same pull request.
 - Docs in the "Docs that describe the product" list (`README.md` setup table, help pages, `check.md`, `upgrades.json`) describe the three commands.
 - The fresh-machine count of the example holds in a recorded live run on one host.
 

@@ -603,7 +603,11 @@ class SimpleSetupContractTests(unittest.TestCase):
         # setup reads only project files and a saved inventory; G4's undo removes the name, not only its approval.
         detect = section((REFS / "core.md").read_text(), "## 1. Detect", "## 2. Table")
         user, project = detect.split("\nUser:", 1)[1].split("\nProject:", 1)
-        self.assertIn("the scan preview (`scan.md`: runs each present program's `--version`, creates nothing)", user)
+        # Round 5, security B2: before an answer, detection only looks programs up; versions wait for the yes.
+        self.assertIn("`command -v claude codex agy zcode`", user)
+        self.assertNotIn("--version", user)
+        self.assertIn("`--version`", section((REFS / "core.md").read_text(), "## 3. One approval", "## 4. Grants").split("Yes:", 1)[1].split("\n", 1)[0])
+        self.assertIn("after the table's yes", (REFS / "scan.md").read_text())
         self.assertNotIn("the scan", project.split("Never the scan")[0])
         # Round 4, security B2: the checks row shows detect's argv; its preview writes state, so it runs after the yes.
         self.assertIn("never for `/setup release` (its argv is the checks row)", project)
