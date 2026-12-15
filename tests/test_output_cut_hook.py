@@ -335,6 +335,15 @@ class OutputCutTest(unittest.TestCase):
             source = "Value: " + token.decode()
             self.assertEqual(mask(source, scan(source)), ("Value: [REDACTED]", 1))
 
+    def test_failure_lines_over_three_quarters_pass_even_when_masked_shorter(self):
+        known = "".join(("gh", "p_", "z" * 32))
+        failure = f"Error: value {known}\n"
+        original = failure * 100 + "plain row\n" * 150
+        self.assertGreater(len(failure.encode()) * 100 * 4, len(original.encode()) * 3)
+        self.assertEqual(self.run_hook(self.bash(original)), "")
+        self.assertEqual(self.run_hook(self.read(content=original)), "")
+        self.assertFalse(self.store.exists())
+
     def test_unsupported_control_is_a_pass_without_an_error(self):
         original = PADDING + chr(0x9b) + "31m"
         self.assertEqual(self.run_hook(self.bash(original)), "")
@@ -503,6 +512,8 @@ class OutputCutTest(unittest.TestCase):
         with mock.patch.object(self.hook, "cut", side_effect=ValueError):
             self.assertEqual(self.run_hook(self.bash()), "")
         self.assertEqual(self.startup(flag), baseline + self.hook.WARNING.format(error="ValueError"))
+        self.assertEqual(self.run_hook(self.bash("Error: keep this line\n" * 320)), "")
+        self.assertEqual(self.startup(flag), baseline)
         self.replacement(self.bash())
         self.assertEqual(self.startup(flag), baseline)
 

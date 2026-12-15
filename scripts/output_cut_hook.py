@@ -316,6 +316,11 @@ def cut(item, directory=None, number=1):
     elif tool.startswith("mcp__"):
         parts = (part["text"] for part in response)
     fragments = list(join_fragments(parts))
+    failures = failure_lines(raw_lines, fragments)
+    failure_bytes = sum(bytes_used(raw_lines[i]) + (i + 1 < len(raw_lines) or content.endswith("\n"))
+                        for i in failures)
+    if failure_bytes * 4 > size * 3:
+        return None
     try:
         hits = scan(content, ((start, end) for _, start, end, _ in fragments))
     except ValueError as error:
@@ -324,7 +329,6 @@ def cut(item, directory=None, number=1):
         raise
     masked, masked_count = mask(content, hits)
     lines = lines_of(masked) if content.endswith("\n") else masked.split("\n")
-    failures = failure_lines(raw_lines, fragments)
     if tool == "Read":
         note = f"Output: {size} bytes, {len(raw_lines)} lines. Continue reading with offset and limit."
         if masked_count:
@@ -403,11 +407,12 @@ def count(state, counts, *, changed=False, error=""):
     counts["judged"] += 1
     if changed:
         counts["cut"] += 1
-        counts["consecutive_errors"] = 0
     if error:
         counts["errors"] += 1
         counts["consecutive_errors"] += 1
         counts["last_error"] = error
+    else:
+        counts["consecutive_errors"] = 0
     dr.atomic_write(state, COUNTERS, json.dumps(counts).encode())
 
 
