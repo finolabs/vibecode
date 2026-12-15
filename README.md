@@ -19,7 +19,7 @@ Depth routing, cross-agent delegation and review gates for Claude Code, Codex an
   <a href="#antigravity"><img src="https://img.shields.io/badge/Antigravity-plugin-7FE2CE" alt="Antigravity plugin"></a>
 </p>
 
-<p align="center">vibecode by FINOLABS (plugin <code>finolabs-vibecode</code>) is a set of Agent Skills for AI code review, security review and task delegation in Claude Code, Codex and Antigravity. On Claude Code, at session start it loads about 2,400 tokens from model-invoked skill descriptions, two agent descriptions and a short status note. Four of the skills are user-invoked only.</p>
+<p align="center">vibecode by FINOLABS (plugin <code>finolabs-vibecode</code>) is a set of Agent Skills for AI code review, security review and task delegation in Claude Code, Codex and Antigravity. On Claude Code, at session start it loads about 2,300 tokens from model-invoked skill descriptions, two agent descriptions and a short status note. Four of the skills are user-invoked only.</p>
 
 <p align="center"><strong><a href="https://finolabs.io/finolabs/vibecode/">vibecode on finolabs.io</a></strong> · more from <a href="https://finolabs.io/">FINOLABS</a></p>
 
