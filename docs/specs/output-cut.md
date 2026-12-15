@@ -111,7 +111,7 @@ Enforcer: a test per listed script with a synthetic large case.
 **D2. Never cut.** These pass unchanged:
 
 - Skills, references, rules, agent definitions, `SKILL.md`, `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md`, `AGENTS.afk.md`, `GEMINI.md`, the host config, a constitution, briefs, notes, handovers and memory files, by the name given and by the resolved path. One list in the script holds these names.
-- A Bash command that names such a file, or that prints a file whose name it takes from a variable, a substitution or a wildcard.
+- A Bash command that prints the content of such a file. The command is read lexically, link by link. Only a link whose program prints files (`cat`, `sed`, `head`, `tail`, `less`, `more`, `bat`, `nl`, `awk`, `git show`) is judged, by the literal text of its operands and of the values the same command assigns to the variables they use. A variable the command does not assign, or a wildcard or substitution with no literal file name beside it, means unchanged. A protected name elsewhere, such as in the path of a test, a search or a diff, does not stop the cut.
 - This plugin's commands that print rules, a brief or a handover.
 - Any read of a stored output.
 - MCP servers the user lists as protected, for example a knowledge base that holds rules.
@@ -192,6 +192,8 @@ Measured offline, by replaying the same recorded tool outputs through both progr
 | Return to the same file within five calls | no higher than for uncut outputs; earlier figures, cut against uncut: Bash 93% and 72%, Read 92% and 64% |
 | Hook time per call | reported beside context-mode's |
 
+A first replay (15/12/2026, four days of sessions, 6,196 Bash outputs above 4,096 bytes, 65 MB) set the D2 rule for Bash. Leaving every command alone that names a protected word or holds an expansion kept out 4% of the bytes. The rule above kept out about 46%.
+
 A replay cannot show how an agent reacts to a cut. The return rate therefore comes from a trial on real sessions. If the Read cut fails that row, it is turned off and the owner is told.
 
 ## I. For the owner
@@ -241,7 +243,7 @@ All units are in 0.4.1: the owner put a complete feature before the release date
 3. Each in-scope script has a synthetic large case: default output is at most 4,096 bytes, the verdict is first, and the omitted count and flag are last. `--full` prints everything.
 4. A case with more than 4,096 bytes of blockers prints every blocker and keeps its exit code.
 5. Existing parsers of those scripts pass their tests with no changed format.
-6. No protected file is cut: a test runs every name class of D2 through Read and through Bash, including a symlink and a variable path.
+6. No protected file is cut: a test runs every name class of D2 through Read and through Bash, including a symlink and a variable path. The other way round, a test, search, log or diff command whose path holds a protected word is cut.
 7. Each kind of D3 has a synthetic case, and every failure line of it is in the replacement.
 8. The stored file equals the original output byte for byte, masked values aside, with mode 0600. The size, total and age limits hold, and a link in the store's place means no change.
 9. A known secret and a random-looking value are masked in the stored file and in the replacement; commit ids, digests and lock file hashes are not. Output of a credential command or file is neither cut nor stored.
