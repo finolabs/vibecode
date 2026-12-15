@@ -935,11 +935,15 @@ PR_SCOPE = ",baseRefOid,baseRefName,headRefName"
 def release_checkout(repo=None):
     """The matching checkout and its effective release settings."""
     import project_progress
+    import project_store
     root = project_progress.find_root(Path.cwd())
     origin = checkout_origin(root) if root is not None else None
     if origin is None or (repo is not None and tuple(repo.lower().split("/")) != origin):
         raise Unknown("the checkout origin cannot be matched to the repository")
-    return root, "/".join(origin), project_progress.release_flow(root)
+    stored = project_store.release_project_settings(root)
+    settings = project_progress.release_flow(root, stored=stored)
+    settings.update(project_store.release_settings(root, stored=stored))
+    return root, "/".join(origin), settings
 
 
 def release_context(repo):
