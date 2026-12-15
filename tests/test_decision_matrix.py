@@ -1191,6 +1191,7 @@ class QuotaSnapshot(unittest.TestCase):
                 mock.patch.object(q, "status_lines", canonical_only(q.status_lines)), \
                 mock.patch.object(q, "state_folder", folder), \
                 mock.patch.object(q, "read_cache", return_value=cache), \
+                mock.patch.object(dm, "quota_outcomes", return_value={}), \
                 mock.patch.object(q, "limit_markers", return_value={}), \
                 mock.patch.object(q, "no_limits", return_value=set()), \
                 mock.patch.object(q, "reset_within_window", return_value=True), \
