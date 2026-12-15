@@ -191,7 +191,9 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 import time
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -201,7 +203,7 @@ from report_output import LIMIT as REPORT_LIMIT, bounded_lines
 from review_limits import host_text, rework_limit
 from review_pr import (CODE, PAGE, TIMEOUT, Unknown, candidates, carry_path_is_docs, check_review_pages, comment_id,
                        comment_marker, counted_exceptions, decide, due_stops, exception_field, gh, instruction_path,
-                       login, path_class, permission, read_pull_request, rework_rounds, routed_for, run_gh, stop_line,
+                       latest, login, path_class, permission, read_pull_request, review_part, rework_rounds, routed_for, run_gh, stop_line,
                        writer_check)
 
 KIND_ORDER = ("code", "security", "docs", "ui")
@@ -927,6 +929,53 @@ RELEASE_BRANCH = re.compile(r"dev/v[0-9]+\.[0-9]+\.[0-9]+")
 TEST_ID = re.compile(r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*", re.ASCII)
 NO_RECEIPT = "no batch receipt at this head"
 BATCH_RESULTS = {"passed", "failed", "timeout", "stopped", "not-run"}
+PR_SCOPE = ",baseRefOid,baseRefName,headRefName"
+
+
+def release_checkout(repo=None):
+    """The matching checkout and its effective release settings."""
+    import project_progress
+    root = project_progress.find_root(Path.cwd())
+    origin = checkout_origin(root) if root is not None else None
+    if origin is None or (repo is not None and tuple(repo.lower().split("/")) != origin):
+        raise Unknown("the checkout origin cannot be matched to the repository")
+    return root, "/".join(origin), project_progress.release_flow(root)
+
+
+def release_context(repo):
+    """The gate changes modes only for the matching checkout with release-branch on."""
+    try:
+        root, _, settings = release_checkout(repo)
+        if settings["release-branch"][0] == "on":
+            return root, settings["hosted-ci"][0] == "on"
+    except (Unknown, ImportError, OSError, ValueError, KeyError, TypeError, RecursionError):
+        pass
+    return None
+
+
+def default_branch(repo):
+    branch = gh("repo", "view", repo, "--json", "defaultBranchRef", "--jq", ".defaultBranchRef.name").strip()
+    if not branch or any(c.isspace() for c in branch):
+        raise Unknown("the default branch could not be read")
+    return branch
+
+
+def version_mode(pr, repo, context):
+    if context is None:
+        return None
+    base, head = pr.get("baseRefName"), pr.get("headRefName")
+    unit = isinstance(base, str) and RELEASE_BRANCH.fullmatch(base)
+    version = isinstance(head, str) and RELEASE_BRANCH.fullmatch(head) and pr.get("isCrossRepository") is False
+    if unit or version:
+        try:
+            default = default_branch(repo)
+        except Unknown:
+            return None  # Without a proven default branch, keep the ordinary gate.
+        if base == default:
+            return "version" if version else None
+        if unit:
+            return "unit"
+    return None
 
 
 def deferred_receipt(pr, repo, files, merge_base):
@@ -969,7 +1018,7 @@ def deferred_receipt(pr, repo, files, merge_base):
         return hosted, False, "the batch receipt could not be checked", []
 
 
-def batch_status(root, code, pr, files, merge_base):
+def batch_status(root, code, pr, files, merge_base, *, full=False):
     """(matched, reason, masked ids) for the newest batch receipt at the pull request head; matched is None when the
     receipt evidence blocks whatever hosted checks say (such as a tie or a release's baseline failure in a module it
     touched)."""
@@ -977,7 +1026,7 @@ def batch_status(root, code, pr, files, merge_base):
     import test_summary
     head = pr["headRefOid"]
     try:
-        receipt = test_summary.batch_at(code, head)
+        receipt = test_summary.batch_at(code, head, strict=True) if full else test_summary.batch_at(code, head)
     except test_summary.BatchTie:
         return None, "two batch receipts share the latest completion time at this head", []
     except test_summary.StoreOverflow:
@@ -1024,7 +1073,8 @@ def batch_status(root, code, pr, files, merge_base):
     if empty:
         # A zero exit with no summary, no test or only skips proves nothing (code B1, security B1 of PR 557).
         return False, f"{batch}: no test passed in {', '.join(empty[:3])}", []
-    new = [m["name"] for m in modules if m["result"] == "failed" and (m.get("complete") is not True or m.get("failed_ids"))]
+    new = [m["name"] for m in modules if m["result"] == "failed" and (
+        m.get("complete") is not True or m.get("failed_ids") or (full and not m.get("known_ids")))]
     if new:
         return False, f"{batch}: new failures in {', '.join(new[:3])}", []
     if masked and (not isinstance(merge_base, str) or receipt.get("baseline") != merge_base):
@@ -1032,6 +1082,8 @@ def batch_status(root, code, pr, files, merge_base):
     if touched is None:
         touched = set(select_tests.selected_at(root, head, changed)[0])
     wanted = set(select_tests.modules_at(root, head)) if release else touched
+    if full and not wanted:
+        return False, f"{batch}: no test modules at this head", []
     missing = sorted(wanted - {m["name"] for m in modules})
     if missing:
         return False, f"{batch}: does not cover {', '.join(missing[:3])}" + (
@@ -1074,6 +1126,44 @@ def deferred_checks(pr, found, auto, carried):
         "; in any language, `checks.py run` with the local receipt on also counts)" if reason == NO_RECEIPT else ")")
 
 
+def unit_checks(pr, auto=False, carried=False):
+    rollup = pr.get("statusCheckRollup")
+    if not isinstance(rollup, list):
+        raise Unknown("the hosted checks could not be read")
+    if rollup or auto or carried:
+        return checks(pr, auto or carried, carried)
+    return True, "no hosted checks reported"
+
+
+def version_tests(root, hosted, pr, files, merge_base, *, auto=False):
+    """(clean, missing, failed or unknown, detail) for the full run at the reported head."""
+    import test_summary
+    code = test_summary.checkout_code(str(root))
+    rollup = pr.get("statusCheckRollup")
+    if code is None or not isinstance(rollup, list) or not all(isinstance(item, dict) for item in rollup):
+        return "unknown", "the repository code or hosted checks could not be read"
+    # The merge gate's own status proves no tests and may wait for the security review.
+    tests = dict(pr, statusCheckRollup=[item for item in rollup if (item.get("name") or item.get("context")) != HOSTED_STATUS])
+    try:
+        matched, reason, masked = batch_status(root, code, pr, files, merge_base, full=True)
+    except (OSError, ValueError, TypeError, KeyError, AttributeError, RecursionError):
+        return "unknown", "the batch receipt could not be read"
+    if ": new failures in " in reason or ": baseline failures in " in reason:
+        return "failed", f"batch receipt: {reason}"
+    if matched is None or reason.endswith(": unreadable"):
+        return "unknown", f"batch receipt: {reason}"
+    blocked = hosted_blocks(tests)
+    if blocked:
+        return ("missing" if blocked == "hosted checks are still running" else "failed"), blocked
+    if matched or hosted:
+        # A hosted alternative must include a real success. All skipped checks prove no full run.
+        passed, detail = deferred_checks(tests, (hosted, matched, reason, masked), auto or not matched, False)
+        if passed:
+            return "clean", detail
+        return "missing", detail
+    return "missing", f"batch receipt: {reason}"
+
+
 def at_head(families, named, head):
     """`families` with the posting records of `named`, the head a counted marker names; none when they cannot be read."""
     if named == head:
@@ -1084,11 +1174,11 @@ def at_head(families, named, head):
         return {**families, "reviews": {}}
 
 
-def carry_heads(pr):
+def carry_heads(pr, root=None):
     """The heads a review of `pr` may name, from the clone in the working folder (`review_carry.carried_heads`)."""
     try:
         import review_carry
-        return review_carry.carried_heads(Path.cwd(), pr["headRefOid"], pr.get("baseRefOid"), carry_path_is_docs)
+        return review_carry.carried_heads(root or Path.cwd(), pr["headRefOid"], pr.get("baseRefOid"), carry_path_is_docs)
     except Exception:  # noqa: BLE001 - a broken install or a removed working folder carries nothing
         return [pr["headRefOid"]], f"{pr['headRefOid'][:12]}: the local clone or review_carry.py could not be read"
 
@@ -1200,10 +1290,207 @@ def standalone_approval(pr, verdict, walk, kind, heads):
         return False
 
 
+def evaluate_reviews(pr, can_write, kinds, *, independent=False, families=None, fallback_family=None,
+                     changed_files=None, repo=None, carry=None, owner_exceptions=None, history=None):
+    """Apply the review rules and return the reviewed heads of the counted approvals."""
+    head = pr["headRefOid"]
+    ok, lines = True, []
+    # One selection, eligibility first (owner decisions, 11/12/2026): under --independent every candidate is filtered
+    # by every independence rule before the latest is chosen, so the carry walk sees the same eligibility.
+    eligible = eligibility(families, head, fallback_family) if independent and valid_families(families) else None
+    # Without the independence records (the plain check), `history` is the ledger's own walk filter (`ledger_walk`).
+    walk = history_walk(families, head) if eligible is not None else history
+    heads, stopped = [head], None
+    found = counted_verdicts(pr, can_write, heads, eligible, walk)
+    if (carry is not None and fallback_family is None and can_write(login(pr))
+            and any(found.get(kind) is None or not found[kind][7] for kind in kinds)):
+        heads, stopped = carry()
+        found = counted_verdicts(pr, can_write, heads, eligible, walk)
+    selections = [(kind, None, found.get(kind)) for kind in KIND_ORDER if kind in kinds]
+    security = found.get("security")
+    if "security" in kinds and security and (part := review_part(security[3], "security")):
+        kept, refused = candidates(pr["comments"], can_write, "security", [head], eligible, walk)
+        selections = [(kind, slot, verdict) for kind, slot, verdict in selections if kind != "security"]
+        parts = {report["part"] for report in kept + refused if report.get("part")}
+        for index in range(1, part[1] + 1):
+            slot = index, part[1]
+            chosen = latest([report for report in kept if report.get("part") == slot])
+            survived = chosen is not None
+            if chosen is None and slot in parts:
+                chosen = latest([report for report in refused if report.get("part") == slot])
+            verdict = verdict_tuple(pr, {**chosen, "survived": survived}) if chosen else None
+            selections.append(("security", slot, verdict))
+        selections.sort(key=lambda item: KIND_ORDER.index(item[0]))
+    carried, excepted, granted_cache = False, {}, []
+
+    def granted():
+        if not granted_cache:
+            granted_cache.append((owner_exceptions or (lambda: counted_exceptions(pr["comments"])))())
+        return granted_cache[0]
+    for kind, part, verdict in selections:
+        label = f"{kind} part {part[0]}/{part[1]}" if part else kind
+        if verdict is None:
+            ok = False
+            lines.append(f"BLOCK {kind} review: missing part {part[0]}/{part[1]}" if part else
+                         f"BLOCK {label} review: no counted verdict for this head")
+        elif (eligible is None and walk is not None and not verdict[7]
+              and not standalone_approval(pr, verdict, walk, kind, heads)):
+            # The plain check's ledger walk refused it, as posting would (code review B3 of PR 557).
+            ok = False
+            lines.append(f"BLOCK {label} review: no counted verdict for this head; the latest ({verdict[1]}) is not "
+                         "recorded by a review dispatch in the local ledger")
+        elif verdict[0] != "APPROVE":
+            ok = False
+            lines.append(f"BLOCK {label} review: latest verdict is {verdict[0]} ({verdict[1]})")
+        elif verdict[2] and kind != "docs":
+            # One pass posting both markers was the low-risk lane, folded into the docs kind (decision 6).
+            ok = False
+            lines.append(f"BLOCK {label} review: took the low-risk lane, which no longer applies; post a full {kind} review")
+        elif exception_field(verdict[3]) != (None, None):
+            # An owner exception counts only at its own head, never carried (docs/specs/review-scope.md D1 rule 5).
+            exc, problem = exception_field(verdict[3])
+            found_exception = granted().get(exc) if exc is not None else None
+            reviewer = reviewer_family(verdict[3])
+            if problem:
+                ok = False
+                lines.append(f"BLOCK {label} review: {problem}")
+            elif verdict[5]:
+                ok = False
+                lines.append(f"BLOCK {label} review: a review under owner exception {exc} at {heads[verdict[5]][:12]} "
+                             "does not carry to this head")
+            elif (found_exception is None or found_exception[1] != head or found_exception[2] != reviewer
+                  or found_exception[0] not in ({kind, "code"} if kind == "docs" else {kind})):
+                ok = False
+                lines.append(f"BLOCK {label} review: comment {exc} is no owner exception for this kind, head and "
+                             "reviewer by the host CLI's login")
+            else:
+                excepted[kind, part] = exc
+                lines.append(f"ok    {label} review: owner exception {exc} at {head[:12]}")
+        else:
+            steps = verdict[5]
+            carried = carried or steps > 0
+            lines.append(f"ok    {label} review: APPROVE ({verdict[1]})" + (
+                f" at {heads[steps][:12]}, carried over {steps} base merge{'s' if steps > 1 else ''}" if steps else ""))
+    if stopped:
+        lines.append(f"note  no review carries past {stopped}")
+    # A due stop is a notice only: it never changes the verdict or exit status (docs/specs/review-rounds.md 6.2). It is
+    # shown for every kind reviewed on the pull request, inside the floor or not (decision C).
+    reviewed_kinds = {match[1] for comment in pr["comments"] if (match := comment_marker(comment))
+                      and can_write(login(comment))}
+    for kind in KIND_ORDER:
+        if kind in kinds or kind in reviewed_kinds:
+            lines.extend(stop_line(kind, stop) for stop in due_stops(pr["comments"], can_write, kind, head)[:1])
+    # Every required kind, ui included, needs an independent reviewer (routing-resolver.md decision 9).
+    reviewed = selections
+    if independent:
+        authors = families.get("authors") if isinstance(families, dict) else None
+        if not valid_families(families):
+            ok = False
+            lines.append("BLOCK independent reviews: the author families or the posting records cannot be determined")
+            reviewed, valid = [], False
+        else:
+            valid = True
+        # Exception provenance comes from the ledger as well as the marker: a review whose dispatch recorded an owner
+        # exception counts only as that exception, so a marker that does not name it counts for nothing, ordinary,
+        # higher-model, fallback or carried (docs/specs/review-scope.md D1 rule 5).
+        provenance = set()
+        exception_of = (families.get("exception_of") if isinstance(families, dict) else None) or (lambda dispatch: None)
+        for kind, part, verdict in reviewed:
+            label = f"{kind} part {part[0]}/{part[1]}" if part else kind
+            counted = verdict or ("", "", None, "", None, 0, kind, False)
+            if (kind, part) in excepted or exception_field(counted[3]) != (None, None):
+                continue
+            reviewer = reviewer_family(counted[3])
+            dispatch = (tied(at_head(families, heads[counted[5]], head), counted[4], reviewer, counted[3],
+                             kind=literal_kind(kind, counted))[0]
+                        if reviewer else None)
+            recorded = exception_of(dispatch) if dispatch is not None else None
+            if recorded is not None:
+                ok = False
+                provenance.add((kind, part))
+                lines.append(f"BLOCK independent {label} review: its review dispatch recorded owner exception {recorded}, "
+                             "which the marker does not name")
+        reviewed = [(kind, part, verdict) for kind, part, verdict in reviewed if (kind, part) not in provenance]
+        if valid and fallback_family is not None:
+            # A fallback request treats every review as same-family, whatever family a marker names.
+            markers = head_markers(pr, can_write, eligible, walk)
+            whole = [kind for kind, part, _ in reviewed if part is None]
+            groups = [(whole, found, markers)] if whole or not any(part for _, part, _ in reviewed) else []
+            for kind, part, verdict in reviewed:
+                if part:
+                    matching = [row for row in markers[kind] if review_part(row[2], kind) == part]
+                    groups.append(([kind], {kind: verdict}, {kind: matching}))
+            for grouped, verdicts, matching in groups:
+                granted, detail = fallback(pr, fallback_family, families, changed_files or (lambda: []),
+                                           verdicts, matching, tuple(grouped), repo=repo)
+                lines.append(f"{'ok   ' if granted else 'BLOCK'} same-family review: {detail}")
+                ok = ok and granted
+                for kind in grouped:
+                    if granted:
+                        lines.append(f"ok    independent {kind} review: same family, allowed by the fallback")
+                    else:
+                        lines.append(f"BLOCK independent {kind} review: same family as the pull request author")
+        elif valid:
+            from pathlib import Path
+            sys.path.insert(0, str(Path(__file__).resolve().parent))
+            import review_config
+            import review_route
+            for kind, part, verdict in reviewed:
+                label = f"{kind} part {part[0]}/{part[1]}" if part else kind
+                counted = verdict or ("", "", None, "", None, 0, kind, False)
+                second, cid, named = counted[3], counted[4], heads[counted[5]]
+                reviewer = reviewer_family(second)
+                literal = literal_kind(kind, counted)
+                dispatch, refusal = (tied(at_head(families, named, head), cid, reviewer, second, kind=literal) if reviewer
+                                     else (None, None))
+                if (kind, part) in excepted:
+                    if refusal:
+                        ok = False
+                        lines.append(f"BLOCK independent {label} review: {refusal}")
+                    elif exception_of(dispatch) != excepted[kind, part]:
+                        ok = False
+                        lines.append(f"BLOCK independent {label} review: its review dispatch recorded no owner "
+                                     f"exception {excepted[kind, part]}")
+                    else:  # an author family included (Q7, owner decision 10/12/2026)
+                        lines.append(f"ok    {label} reviewer: {reviewer} under owner exception {excepted[kind, part]}, "
+                                     "not independent")
+                elif exception_field(second) != (None, None):
+                    continue  # an exception marker that does not count is already blocked above
+                elif any(second == fallback_line(f) or second.startswith(fallback_line(f) + " ")
+                       for f in review_config.FAMILIES):
+                    ok = False
+                    lines.append(f"BLOCK independent {label} review: a same-family fallback marker needs --fallback-family")
+                elif reviewer is None:
+                    ok = False
+                    lines.append(f"BLOCK independent {label} review: the marker's second line names no reviewing family "
+                                 "(Reviewer: <family>)")
+                elif refusal:
+                    ok = False
+                    lines.append(f"BLOCK independent {label} review: {refusal}"
+                                 + (" in the local ledger for this marker" if refusal.startswith("no ") else ""))
+                elif (reviewer in authors and review_route.higher_model(reviewer, marker_model(second)[0],
+                                                                             families.get("ranks"))
+                      and tied(at_head(families, named, head), cid, reviewer, second, model_required=True,
+                               kind=literal)[1] is None):
+                    lines.append(f"ok    independent {label} review: higher model of the author's family ({marker_model(second)[0]})")
+                elif reviewer in authors:
+                    ok = False
+                    lines.append(f"BLOCK independent {label} review: same family as the pull request author")
+                else:
+                    lines.append(f"ok    independent {label} review: different family ({reviewer})")
+    approved_heads = {heads[verdict[5]] for _, _, verdict in selections} if ok else set()
+    return ok, lines, carried, approved_heads
+
+
+def review_kinds(pr, floor, allow_add):
+    kinds = floor | (added_kinds(pr.get("body")) if allow_add else set())
+    return kinds - {"docs"} if "code" in kinds else kinds
+
+
 def evaluate(pr, can_write, lane_ok=None, *, adopted, independent=False, families=None, local_receipt=None,
              repo=None, fallback_family=None, changed_files=None, blocked_ok=False, ui_adopted=False,
              required=None, reasons=None, need_success=False, carry=None, merge_tree=None,
-             owner_exceptions=None, deferred=None, history=None):
+             owner_exceptions=None, deferred=None, history=None, mode=None, full_run=None):
     """Return (ok, lines). `can_write(login)` answers write access; `lane_ok` and `ui_adopted` are read no
     more (the low-risk lane and the UI opt-in became review kinds, docs/specs/review-kinds.md).
     `required` is the floor of review kinds from `required_kinds` (code + security when None, the floor
@@ -1228,177 +1515,20 @@ def evaluate(pr, can_write, lane_ok=None, *, adopted, independent=False, familie
     if not head:
         raise Unknown("incomplete pull request data")
     check_review_pages(pr.get("comments"), pr.get("reviews"))
-    lines, ok = [f"head {head}"], True
+    lines = [f"head {head}"]
     floor = set(CODE) if required is None else set(required)
-    kinds = floor | (added_kinds(pr.get("body")) if adopted else set())
-    if "code" in kinds:
-        kinds.discard("docs")
+    kinds = review_kinds(pr, floor, mode == "unit" or (mode != "version" and adopted))
     lines.append(kinds_line(kinds, list(reasons or [])
                             + ([f"added by the router marker: {','.join(k for k in KIND_ORDER if k in kinds - floor)}"]
                                if kinds - floor else [])))
-    # One selection, eligibility first (owner decisions, 11/12/2026): under --independent every candidate is filtered
-    # by every independence rule before the latest is chosen, so the carry walk sees the same eligibility.
-    eligible = eligibility(families, head, fallback_family) if independent and valid_families(families) else None
-    # Without the independence records (the plain check), `history` is the ledger's own walk filter (`ledger_walk`).
-    walk = history_walk(families, head) if eligible is not None else history
-    heads, stopped = [head], None
-    found = counted_verdicts(pr, can_write, heads, eligible, walk)
-    if (carry is not None and fallback_family is None and can_write(login(pr))
-            and any(found.get(kind) is None or not found[kind][7] for kind in kinds)):
-        heads, stopped = carry()
-        found = counted_verdicts(pr, can_write, heads, eligible, walk)
-    carried, excepted, granted_cache = False, {}, []
-
-    def granted():
-        if not granted_cache:
-            granted_cache.append((owner_exceptions or (lambda: counted_exceptions(pr["comments"])))())
-        return granted_cache[0]
-    for kind in KIND_ORDER:
-        if kind not in kinds:
-            continue
-        verdict = found.get(kind)
-        if verdict is None:
-            ok = False
-            lines.append(f"BLOCK {kind} review: no counted verdict for this head")
-        elif (eligible is None and walk is not None and not verdict[7]
-              and not standalone_approval(pr, verdict, walk, kind, heads)):
-            # The plain check's ledger walk refused it, as posting would (code review B3 of PR 557).
-            ok = False
-            lines.append(f"BLOCK {kind} review: no counted verdict for this head; the latest ({verdict[1]}) is not "
-                         "recorded by a review dispatch in the local ledger")
-        elif verdict[0] != "APPROVE":
-            ok = False
-            lines.append(f"BLOCK {kind} review: latest verdict is {verdict[0]} ({verdict[1]})")
-        elif verdict[2] and kind != "docs":
-            # One pass posting both markers was the low-risk lane, folded into the docs kind (decision 6).
-            ok = False
-            lines.append(f"BLOCK {kind} review: took the low-risk lane, which no longer applies; post a full {kind} review")
-        elif exception_field(verdict[3]) != (None, None):
-            # An owner exception counts only at its own head, never carried (docs/specs/review-scope.md D1 rule 5).
-            exc, problem = exception_field(verdict[3])
-            found_exception = granted().get(exc) if exc is not None else None
-            reviewer = reviewer_family(verdict[3])
-            if problem:
-                ok = False
-                lines.append(f"BLOCK {kind} review: {problem}")
-            elif verdict[5]:
-                ok = False
-                lines.append(f"BLOCK {kind} review: a review under owner exception {exc} at {heads[verdict[5]][:12]} "
-                             "does not carry to this head")
-            elif (found_exception is None or found_exception[1] != head or found_exception[2] != reviewer
-                  or found_exception[0] not in ({kind, "code"} if kind == "docs" else {kind})):
-                ok = False
-                lines.append(f"BLOCK {kind} review: comment {exc} is no owner exception for this kind, head and "
-                             "reviewer by the host CLI's login")
-            else:
-                excepted[kind] = exc
-                lines.append(f"ok    {kind} review: owner exception {exc} at {head[:12]}")
-        else:
-            steps = verdict[5]
-            carried = carried or steps > 0
-            lines.append(f"ok    {kind} review: APPROVE ({verdict[1]})" + (
-                f" at {heads[steps][:12]}, carried over {steps} base merge{'s' if steps > 1 else ''}" if steps else ""))
-    if stopped:
-        lines.append(f"note  no review carries past {stopped}")
-    # A due stop is a notice only: it never changes the verdict or exit status (docs/specs/review-rounds.md 6.2). It is
-    # shown for every kind reviewed on the pull request, inside the floor or not (decision C).
-    reviewed_kinds = {match[1] for comment in pr["comments"] if (match := comment_marker(comment))
-                      and can_write(login(comment))}
-    for kind in KIND_ORDER:
-        if kind in kinds or kind in reviewed_kinds:
-            lines.extend(stop_line(kind, stop) for stop in due_stops(pr["comments"], can_write, kind, head)[:1])
+    ok, reviews, carried, _ = evaluate_reviews(
+        pr, can_write, kinds, independent=independent, families=families, fallback_family=fallback_family,
+        changed_files=changed_files, repo=repo, carry=carry, owner_exceptions=owner_exceptions, history=history)
+    lines.extend(reviews)
+    if mode == "unit":
+        lines.append("security: at the version")
     if carried:
-        # A carried review never saw the merged tree, so hosted checks must have proved it (review-carry.md D); a
-        # required local receipt must still match, but it never stands in (review-merge-throughput part C3).
-        need_success = True
-    # Every required kind, ui included, needs an independent reviewer (routing-resolver.md decision 9).
-    reviewed = [kind for kind in ("code", "security", "docs", "ui") if kind in kinds]
-    if independent:
-        authors = families.get("authors") if isinstance(families, dict) else None
-        if not valid_families(families):
-            ok = False
-            lines.append("BLOCK independent reviews: the author families or the posting records cannot be determined")
-            reviewed, valid = [], False
-        else:
-            valid = True
-        # Exception provenance comes from the ledger as well as the marker: a review whose dispatch recorded an owner
-        # exception counts only as that exception, so a marker that does not name it counts for nothing, ordinary,
-        # higher-model, fallback or carried (docs/specs/review-scope.md D1 rule 5).
-        provenance = set()
-        exception_of = (families.get("exception_of") if isinstance(families, dict) else None) or (lambda dispatch: None)
-        for kind in reviewed:
-            counted = found.get(kind) or ("", "", None, "", None, 0, kind, False)
-            if kind in excepted or exception_field(counted[3]) != (None, None):
-                continue
-            reviewer = reviewer_family(counted[3])
-            dispatch = (tied(at_head(families, heads[counted[5]], head), counted[4], reviewer, counted[3],
-                             kind=literal_kind(kind, counted))[0]
-                        if reviewer else None)
-            recorded = exception_of(dispatch) if dispatch is not None else None
-            if recorded is not None:
-                ok = False
-                provenance.add(kind)
-                lines.append(f"BLOCK independent {kind} review: its review dispatch recorded owner exception {recorded}, "
-                             "which the marker does not name")
-        reviewed = [kind for kind in reviewed if kind not in provenance]
-        if valid and fallback_family is not None:
-            # A fallback request treats every review as same-family, whatever family a marker names.
-            granted, detail = fallback(pr, fallback_family, families, changed_files or (lambda: []),
-                                       found, head_markers(pr, can_write, eligible, walk), tuple(reviewed), repo=repo)
-            lines.append(f"{'ok   ' if granted else 'BLOCK'} same-family review: {detail}")
-            ok = ok and granted
-            for kind in reviewed:
-                if granted:
-                    lines.append(f"ok    independent {kind} review: same family, allowed by the fallback")
-                else:
-                    lines.append(f"BLOCK independent {kind} review: same family as the pull request author")
-        elif valid:
-            from pathlib import Path
-            sys.path.insert(0, str(Path(__file__).resolve().parent))
-            import review_config
-            import review_route
-            for kind in reviewed:
-                counted = found.get(kind) or ("", "", None, "", None, 0, kind, False)
-                second, cid, named = counted[3], counted[4], heads[counted[5]]
-                reviewer = reviewer_family(second)
-                literal = literal_kind(kind, counted)
-                dispatch, refusal = (tied(at_head(families, named, head), cid, reviewer, second, kind=literal) if reviewer
-                                     else (None, None))
-                if kind in excepted:
-                    if refusal:
-                        ok = False
-                        lines.append(f"BLOCK independent {kind} review: {refusal}")
-                    elif exception_of(dispatch) != excepted[kind]:
-                        ok = False
-                        lines.append(f"BLOCK independent {kind} review: its review dispatch recorded no owner "
-                                     f"exception {excepted[kind]}")
-                    else:  # an author family included (Q7, owner decision 10/12/2026)
-                        lines.append(f"ok    {kind} reviewer: {reviewer} under owner exception {excepted[kind]}, "
-                                     "not independent")
-                elif exception_field(second) != (None, None):
-                    continue  # an exception marker that does not count is already blocked above
-                elif any(second == fallback_line(f) or second.startswith(fallback_line(f) + " ")
-                       for f in review_config.FAMILIES):
-                    ok = False
-                    lines.append(f"BLOCK independent {kind} review: a same-family fallback marker needs --fallback-family")
-                elif reviewer is None:
-                    ok = False
-                    lines.append(f"BLOCK independent {kind} review: the marker's second line names no reviewing family "
-                                 "(Reviewer: <family>)")
-                elif refusal:
-                    ok = False
-                    lines.append(f"BLOCK independent {kind} review: {refusal}"
-                                 + (" in the local ledger for this marker" if refusal.startswith("no ") else ""))
-                elif (reviewer in authors and review_route.higher_model(reviewer, marker_model(second)[0],
-                                                                             families.get("ranks"))
-                      and tied(at_head(families, named, head), cid, reviewer, second, model_required=True,
-                               kind=literal)[1] is None):
-                    lines.append(f"ok    independent {kind} review: higher model of the author's family ({marker_model(second)[0]})")
-                elif reviewer in authors:
-                    ok = False
-                    lines.append(f"BLOCK independent {kind} review: same family as the pull request author")
-                else:
-                    lines.append(f"ok    independent {kind} review: different family ({reviewer})")
+        need_success = True  # A carried review needs hosted proof of the final head.
     if adopted:
         marked, detail = router_marker(pr.get("body"))
         ok = ok and marked
@@ -1410,38 +1540,44 @@ def evaluate(pr, can_write, lane_ok=None, *, adopted, independent=False, familie
     else:
         ok = False
         lines.append("BLOCK author lacks write access and no owner approved this head")
-    evidence = deferred(pr) if deferred is not None else None
-    if evidence is not None:
-        # Deferred tests (docs/specs/review-scope.md I2): the batch receipt at the head is the test evidence.
-        passed, detail = deferred_checks(pr, evidence, auto, carried)
-        found = local_receipt(head, repo) if local_receipt is not None else None
-        if found is not None and found[0] is not True:
-            passed, detail = False, detail + f"; local receipt: {found[1]}"  # Lightweight CI's receipt stays required
-        elif (found is not None and evidence[1] is False and evidence[2] == NO_RECEIPT and not (passed or auto or carried)
-                and not hosted_blocks(pr)):
-            # The approved check list ran whole at this head: the same proof as a batch, for any language or runner.
-            passed, detail = True, f"local receipt ({head[:12]}) of the approved check list"
-        elif found is not None and passed:
-            detail += f"; local receipt ({head[:12]})"
+    if mode == "unit":
+        passed, detail = unit_checks(pr, auto, carried)
+    elif mode == "version":
+        state, detail = full_run
+        passed = state == "clean"
     else:
-        passed, detail = checks(pr, need_success, carried)
-    if evidence is not None:
-        pass
-    elif carried and not passed:
-        pass  # hosted checks already block a carried review, and a receipt never stands in for them
-    elif not passed and local_receipt is not None and checks_pending(pr):
-        detail += "; local receipt: not used while hosted checks are still running"
-    elif local_receipt is not None:
-        found = local_receipt(head, repo)  # None: the mode is off, so nothing changes
-        if found is not None:
-            matched, reason = found
-            if matched is not True:
-                # Lightweight CI's receipt is required: a green hosted rollup never makes missing proof pass.
-                passed, detail = False, detail + f"; local receipt: {reason}"
-            elif passed:
+        evidence = deferred(pr) if deferred is not None else None
+        if evidence is not None:
+            # Deferred tests (docs/specs/review-scope.md I2): the batch receipt at the head is the test evidence.
+            passed, detail = deferred_checks(pr, evidence, auto, carried)
+            found = local_receipt(head, repo) if local_receipt is not None else None
+            if found is not None and found[0] is not True:
+                passed, detail = False, detail + f"; local receipt: {found[1]}"  # Lightweight CI's receipt stays required
+            elif (found is not None and evidence[1] is False and evidence[2] == NO_RECEIPT and not (passed or auto or carried)
+                    and not hosted_blocks(pr)):
+                # The approved check list ran whole at this head: the same proof as a batch, for any language or runner.
+                passed, detail = True, f"local receipt ({head[:12]}) of the approved check list"
+            elif found is not None and passed:
                 detail += f"; local receipt ({head[:12]})"
-            elif not need_success:
-                passed, detail = True, f"local receipt ({head[:12]})"
+        else:
+            passed, detail = checks(pr, need_success, carried)
+        if evidence is not None:
+            pass
+        elif carried and not passed:
+            pass  # hosted checks already block a carried review, and a receipt never stands in for them
+        elif not passed and local_receipt is not None and checks_pending(pr):
+            detail += "; local receipt: not used while hosted checks are still running"
+        elif local_receipt is not None:
+            found = local_receipt(head, repo)  # None: the mode is off, so nothing changes
+            if found is not None:
+                matched, reason = found
+                if matched is not True:
+                    # Lightweight CI's receipt is required: a green hosted rollup never makes missing proof pass.
+                    passed, detail = False, detail + f"; local receipt: {reason}"
+                elif passed:
+                    detail += f"; local receipt ({head[:12]})"
+                elif not need_success:
+                    passed, detail = True, f"local receipt ({head[:12]})"
     ok = ok and passed
     lines.append(f"{'ok   ' if passed else 'BLOCK'} checks: {detail}")
     gate = merge_tree(pr.get("baseRefOid"), head, repo) if merge_tree is not None else None
@@ -1579,6 +1715,161 @@ def compare(repo, base, head):
     return files, merge_base
 
 
+@contextmanager
+def release_objects(root):
+    """Use the same offline, config-free object access as review carry."""
+    import review_carry
+    try:
+        _, common = review_carry.git_metadata.git_dirs(root)
+        with tempfile.TemporaryDirectory(prefix="fnl-version-") as folder:
+            git = review_carry.Objects(Path(folder), Path(common) / "objects")
+            git.env["GIT_ALLOW_PROTOCOL"] = ""
+            yield git
+    except (review_carry.Unreadable, OSError) as error:
+        raise Unknown("the local release objects could not be read") from error
+
+
+def release_refs(pr):
+    base, head = pr.get("baseRefOid"), pr.get("headRefOid")
+    if not all(isinstance(oid, str) and SHA.fullmatch(oid) for oid in (base, head)):
+        raise Unknown("the release head or base could not be read")
+    return base, head
+
+
+def local_compare(git, pr):
+    """Complete file comparison against the local merge base, including both sides' modes and blob IDs."""
+    base, head = release_refs(pr)
+    bases = git.words("merge-base", "--all", base, head)
+    if len(bases) != 1:
+        raise Unknown("the pull request has no single merge base")
+    diff = git.run("diff-tree", "-r", "-z", "--raw", "--no-commit-id", "--no-renames", bases[0], head)[1]
+    rows = diff.split(b"\0")[:-1]
+    files = []
+    for meta, name in zip(rows[::2], rows[1::2]):
+        old_mode, new_mode, old_blob, new_blob, status = meta[1:].decode("ascii").split()
+        files.append({"filename": os.fsdecode(name),
+                      "status": {"A": "added", "D": "removed"}.get(status, "modified"),
+                      "base": (old_mode, old_blob), "head": (new_mode, new_blob)})
+    return files, bases[0]
+
+
+def local_floor(git, files):
+    by_path = {entry["filename"]: entry for entry in files}
+
+    def read(path, side):
+        try:
+            return git.run("cat-file", "blob", by_path[path][side][1])[1].decode("utf-8")
+        except UnicodeError:
+            return None
+
+    return required_kinds(files, read, lambda path, side: by_path[path][side][0])
+
+
+PULL_LIST_LIMIT = 1000
+OPEN_PULL_FIELDS = "number,baseRefName,headRefName,isDraft,isCrossRepository"
+
+
+def listed_pulls(repo, state, fields, base=None):
+    ref = [] if base is None else ["--base", base]
+    data = json.loads(gh("pr", "list", "--repo", repo, "--state", state, *ref, "--json", fields,
+                         "--limit", str(PULL_LIST_LIMIT)))
+    if (not isinstance(data, list) or len(data) >= PULL_LIST_LIMIT
+            or not all(isinstance(item, dict) and type(item.get("number")) is int and item["number"] > 0
+                       for item in data)
+            or len({item["number"] for item in data}) != len(data)):
+        raise Unknown("the pull requests could not be listed in full")
+    return data
+
+
+def open_pulls(repo, base=None):
+    data = listed_pulls(repo, "open", OPEN_PULL_FIELDS, base)
+    if not all(isinstance(item.get("baseRefName"), str) and isinstance(item.get("headRefName"), str)
+               and type(item.get("isDraft")) is bool and type(item.get("isCrossRepository")) is bool
+               and (base is None or item["baseRefName"] == base) for item in data):
+        raise Unknown("the open pull requests could not be read")
+    return data
+
+
+def unit_reviews(pr, repo, root, git, can_write, *, independent=False, history=None):
+    """Count the unit's reviews by the same rules for an open or a landed unit."""
+    check_review_pages(pr.get("comments"), pr.get("reviews"))
+    if not isinstance(pr.get("body"), str):
+        raise Unknown("the unit pull request body could not be read")
+    if adoption_at(repo, pr["baseRefOid"])[0] and not router_marker(pr["body"])[0]:
+        return set(), []
+    files, _ = local_compare(git, pr)
+    floor, _ = local_floor(git, files)
+    kinds = review_kinds(pr, floor - {"security"}, True)
+    cached = []
+
+    def carry():
+        if not cached:
+            cached.append(carry_heads(pr, root))
+        return cached[0]
+
+    families = (independent_families(pr, kinds, carry=carry if can_write(login(pr)) else None)
+                if independent else None)
+    ok, lines, carried, heads = evaluate_reviews(pr, can_write, kinds, independent=independent, families=families,
+                                                carry=carry, history=None if independent else history)
+    if not ok or (carried and not unit_checks(pr, carried=True)[0]):
+        return set(), lines
+    return heads, lines
+
+
+def version_coverage(git, root, repo, pr, can_write, *, independent=False, history=None):
+    """Shortfall in base..head and any independent-merge conditions attached to the unit evidence."""
+    import review_carry
+    base, head = release_refs(pr)
+    branch = pr["headRefName"]
+    commits = [line.split() for line in git.run("rev-list", "--topo-order", "--reverse", "--parents",
+                                               f"{base}..{head}")[1].decode("ascii").splitlines()]
+    by_oid = {commit[0]: commit[1:] for commit in commits}
+    covered, notes, non_independent = set(), [], []
+    for oid, parents in by_oid.items():
+        if len(parents) == 2:
+            try:
+                bases = git.words("merge-base", "--all", *parents)
+                review_carry.check_merge_tree(git, oid, *parents, bases, landing=True)
+            except review_carry.Stop:
+                continue
+            covered.add(oid)
+
+    def reviewed_range(base, heads):
+        ranges = [set(git.words("rev-list", f"{base}..{named}")) for named in sorted(heads)]
+        return set.intersection(*ranges) if ranges else set()
+
+    for item in listed_pulls(repo, "merged", "number,mergeCommit", branch):
+        merged = (item.get("mergeCommit") or {}).get("oid")
+        if not isinstance(merged, str) or not SHA.fullmatch(merged):
+            raise Unknown("a merged unit has no merge commit")
+        parents = by_oid.get(merged, [])
+        if len(parents) != 2:
+            continue  # A squash, rebase or merge outside base..head proves no reviewed range here.
+        number = str(item["number"])
+        unit = read_pull_request(number, repo, FIELDS + PR_SCOPE + ",mergeCommit", gh)
+        if (unit.get("state") != "MERGED" or unit.get("baseRefName") != branch
+                or (unit.get("mergeCommit") or {}).get("oid") != merged):
+            raise Unknown("the merged unit changed during the coverage read")
+        landed_base, landed_head = parents
+        if unit.get("headRefOid") != landed_head:
+            continue
+        # A merged PR can report the branch's current base. Its landing commit pins the historical base.
+        unit = dict(unit, baseRefOid=landed_base)
+        heads, lines = unit_reviews(unit, repo, root, git, can_write, independent=independent, history=history)
+        evidence = reviewed_range(landed_base, heads) & by_oid.keys()
+        if independent and evidence - covered:
+            notes.extend(f"{line} (unit #{number})" for line in lines if " review: owner exception " in line)
+        if independent and not heads:
+            plain, _ = unit_reviews(unit, repo, root, git, can_write, history=history)
+            non_independent.append((number, reviewed_range(landed_base, plain) & by_oid.keys()))
+        covered.update(oid for oid in evidence if len(by_oid[oid]) < 2)
+
+    uncovered = [oid for oid in by_oid if oid not in covered]
+    notes.extend(f"BLOCK independent unit reviews: #{number} has coverage without independent approval"
+                 for number, commits in non_independent if (commits - covered) & by_oid.keys())
+    return uncovered, notes
+
+
 def tree_modes(repo, ref):
     """{path: git mode} for every file at `ref`; a truncated tree is unknown."""
     data = json.loads(gh("api", f"repos/{repo}/git/trees/{ref}?recursive=1"))
@@ -1709,9 +2000,11 @@ def run_gate(args):
     pr = None
     can_write = None
     try:
-        pr = read_pull_request(args.number, args.repo, FIELDS + ",baseRefOid,baseRefName,headRefName", gh)
+        context = release_context(args.repo)
+        pr = read_pull_request(args.number, args.repo, FIELDS + PR_SCOPE + (",isCrossRepository" if context else ""), gh)
+        mode = version_mode(pr, args.repo, context)
         if not (args.kinds or args.lane) and args.ci_context is None:
-            flow_note = release_flow_note(pr, args.repo)
+            flow_note = release_flow_note(pr, args.repo) if mode is None else None
             if flow_note:
                 print(flow_note)
             note = unit_note(pr, args.repo, args.number)
@@ -1721,6 +2014,22 @@ def run_gate(args):
             pr["statusCheckRollup"] = [check for check in pr["statusCheckRollup"] if not isinstance(check, dict)
                                        or (check.get("name") or check.get("context")) != args.ci_context]
         files_cache = []
+        coverage_lines = []
+        full_run = None
+        history = None if args.ci_context is not None else ledger_walk(args.repo) if mode else None
+        if mode == "version":
+            root, hosted = context
+            can_write = writer_check(args.repo, permission)
+            with release_objects(root) as git:
+                files_cache.append(local_compare(git, pr))
+                uncovered, coverage_lines = version_coverage(git, root, args.repo, pr, can_write,
+                                                             independent=args.independent, history=history)
+            coverage_lines.extend(f"note  uncovered commit: {oid[:12]}" for oid in uncovered)
+            if not (args.lane or args.kinds):
+                units = open_pulls(args.repo, pr["headRefName"])
+                if units:
+                    coverage_lines.append(f"BLOCK checks: {len(units)} open unit pull request(s); merge the units first")
+                full_run = version_tests(root, hosted, pr, *files_cache[0], auto=args.auto_merge)
 
         def changed_files():
             if not files_cache:
@@ -1730,25 +2039,36 @@ def run_gate(args):
         def floor():
             """The review kinds the changed files need; a list that cannot be read is code + security (decision 1),
             except under --auto-merge, where an incomplete inventory is unknown (docs/specs/auto-merge.md)."""
+            if mode == "version":
+                return {"security", "code"} if uncovered else {"security"}, ["version coverage"]
             try:
                 files = changed_files()
             except (Unknown, KeyError, ValueError, TypeError):
                 if args.auto_merge:
                     raise Unknown("auto-merge needs every changed file listed") from None
+                if mode == "unit":
+                    raise Unknown("unit review needs every changed file listed") from None
                 return set(CODE), ["unknown: the changed files could not be listed"]
             refs = {"base": files_cache[0][1], "head": pr["headRefOid"]}
             modes = {}
 
-            def mode(path, side):
+            def file_mode(path, side):
                 if side not in modes:
                     modes[side] = tree_modes(args.repo, refs[side])
                 return modes[side].get(path)
-            return required_kinds(files, lambda path, side: file_at(args.repo, path, refs[side]), mode)
+            kinds, reasons = required_kinds(files, lambda path, side: file_at(args.repo, path, refs[side]), file_mode)
+            return kinds - {"security"} if mode == "unit" else kinds, reasons
 
         if args.lane or args.kinds:
             print(f"head {pr['headRefOid']}")
             kinds, reasons = floor()
+            if mode == "unit":
+                kinds = review_kinds(pr, kinds, True)
             print(kinds_line(kinds, reasons))
+            if mode == "unit":
+                print("security: at the version")
+            for line in coverage_lines:
+                print(line)
             note = diagram_note(files_cache[0][0]) if files_cache else None
             if note:
                 print(note)
@@ -1757,12 +2077,13 @@ def run_gate(args):
             docs = kinds == {"docs"}
             print("LANE OK: docs review only" if docs else "LANE NO: " + " and ".join(k for k in KIND_ORDER if k in kinds))
             return 0 if docs else 1
-        can_write = writer_check(args.repo, permission)
+        if can_write is None:
+            can_write = writer_check(args.repo, permission)
         if not isinstance(pr.get("body"), str):
             raise Unknown("the pull request body could not be read")
         adopted = adoption_at(args.repo, pr.get("baseRefOid"))[0]
         required, reasons = floor()
-        kinds = required | (added_kinds(pr["body"]) if adopted else set())
+        kinds = review_kinds(pr, required, mode == "unit" or (mode != "version" and adopted))
         reviewed = [kind for kind in ("code", "security", "docs") if kind in kinds and not (kind == "docs" and "code" in kinds)]
         walk = []
 
@@ -1787,12 +2108,17 @@ def run_gate(args):
 
         ok, lines = evaluate(pr, can_write, adopted=adopted, required=required, reasons=reasons,
                              independent=args.independent, families=families,
-                             local_receipt=None if args.ci_context is not None else local_receipt,
+                             local_receipt=None if mode or args.ci_context is not None else local_receipt,
                              repo=args.repo, fallback_family=args.fallback_family, changed_files=changed_files,
                              blocked_ok=args.ci_context is not None, need_success=args.auto_merge,
-                             carry=carry, merge_tree=None if args.ci_context is not None else merge_tree_receipt,
-                             deferred=None if args.ci_context is not None else deferred,
-                             history=None if args.independent or args.ci_context is not None else ledger_walk(args.repo))
+                             carry=None if mode == "version" else carry,
+                             merge_tree=None if mode or args.ci_context is not None else merge_tree_receipt,
+                             deferred=None if mode or args.ci_context is not None else deferred,
+                             history=None if args.independent or args.ci_context is not None else
+                             history if mode else ledger_walk(args.repo), mode=mode, full_run=full_run)
+        if coverage_lines:
+            lines[2:2] = coverage_lines
+            ok = ok and not any(line.startswith("BLOCK ") for line in coverage_lines)
         note = diagram_note(files_cache[0][0]) if files_cache else None
         if note:
             lines.append(note)

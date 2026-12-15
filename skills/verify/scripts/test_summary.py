@@ -354,20 +354,25 @@ def _order(receipt, name):
         return 0, -1  # an id whose date is not a calendar date: the oldest order (code review of PR 557, round 5)
 
 
-def batch_at(code, head):
+def batch_at(code, head, *, strict=False):
     """The receipt of the newest kept batch of this repository whose head is `head`, else None (the merge check's
     test evidence, docs/specs/review-scope.md I4.4). A batch that cannot be read is skipped. Newest is `_order`: a
     receipt with a recorded `time_ns` is newer than every legacy one, timed receipts order by `time_ns` and legacy ones
     by their id's second, never the id's random suffix; when another batch at the head has the same order (equal
     `time_ns`, or two legacy receipts in one second), raise BatchTie. Receipts are ordered
     by that key, never by a slice of the id order. A store with more than 2 * KEEP_COUNT batches raises StoreOverflow
-    before any receipt is opened, so a lookup never reads more than that bound (pull request 557, code round 5, B1)."""
+    before any receipt is opened, so a lookup never reads more than that bound (pull request 557, code round 5, B1).
+    With `strict`, an unreadable entry could be the newest receipt at this head and makes the result unknown."""
     _check(CODE, code, 'repository code')
     _check(COMMIT, head, 'head')
     try:
         with data_root.data_folder('%s/%s' % (BATCHES, code), private=True) as folder:
             names = [name for name in os.listdir(folder) if BATCH_ID.fullmatch(name)]
-    except (FileNotFoundError, NotADirectoryError):
+    except FileNotFoundError:
+        return None
+    except NotADirectoryError:
+        if strict:
+            raise
         return None
     if len(names) > 2 * KEEP_COUNT:
         raise StoreOverflow(len(names))
@@ -376,10 +381,13 @@ def batch_at(code, head):
         try:
             with data_root.data_folder('%s/%s/%s' % (BATCHES, code, name), private=True) as folder:
                 receipt = json.loads(data_root.read_file(folder, 'batch.json', RECEIPT_LIMIT))
+            if not isinstance(receipt, dict) or receipt.get('id') != name:
+                raise ValueError('invalid batch receipt')
         except (OSError, ValueError, UnicodeError):
+            if strict:
+                raise
             continue
-        if isinstance(receipt, dict) and receipt.get('id') == name:
-            read.append((_order(receipt, name), name, receipt))
+        read.append((_order(receipt, name), name, receipt))
     read.sort(key=lambda item: (item[0], item[1]), reverse=True)
     found = [(order, receipt) for order, _, receipt in read if receipt.get('head') == head]
     if not found:

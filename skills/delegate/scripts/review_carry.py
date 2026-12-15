@@ -159,6 +159,24 @@ def keeps_both(old, ours, theirs, merged):
     return True
 
 
+def check_merge_tree(git, commit, ours, theirs, bases, *, landing=False):
+    """Accept the computed tree or a resolution that only keeps both sides' changelog entries."""
+    code, output = git.run("merge-tree", "--write-tree", "-z", "--name-only", "--no-messages", ours, theirs, codes=(0, 1))
+    tree, *conflicts = output.rstrip(b"\0").split(b"\0")
+    tree = tree.decode("ascii", "replace")
+    if not SHA.fullmatch(tree):
+        raise Unreadable("git gave no merged tree")
+    if code == 0 and not conflicts and git.words("rev-parse", "--verify", f"{commit}^{{tree}}") == [tree]:
+        return
+    if code != 0 and set(conflicts) != {CHANGELOG.encode()}:
+        raise Stop("the merge had conflicts outside CHANGELOG.md")
+    if (code == 0 and (not landing or conflicts)) or len(bases) != 1 or git.others(commit) != git.others(tree):
+        raise Stop("it is not the merge git computes: the merge itself changed files")
+    unit, base = (theirs, ours) if landing else (ours, theirs)
+    if not keeps_both(*(git.changelog(side) for side in (bases[0], unit, base, commit))):
+        raise Stop("CHANGELOG.md does not keep exactly both sides' entries")
+
+
 def previous_head(git, commit, base, is_docs):
     """The pull request's head before `commit`, a base merge that changes nothing of it; None when `commit` is no
     merge at all. Raises Stop with the reason when it is another kind of merge."""
@@ -178,21 +196,7 @@ def previous_head(git, commit, base, is_docs):
     bases = git.words("merge-base", "--all", ours, theirs)
     if len(bases) != 1:
         raise Stop("its parents have no single merge base")
-    code, output = git.run("merge-tree", "--write-tree", "-z", "--name-only", "--no-messages", ours, theirs, codes=(0, 1))
-    tree, *conflicts = output.rstrip(b"\0").split(b"\0")
-    tree = tree.decode("ascii", "replace")
-    if not SHA.fullmatch(tree):
-        raise Unreadable("git gave no merged tree")
-    if code == 0:
-        if conflicts or git.words("rev-parse", "--verify", f"{commit}^{{tree}}") != [tree]:
-            raise Stop("it is not the merge git computes: the merge itself changed files")
-    else:
-        if set(conflicts) != {CHANGELOG.encode()}:
-            raise Stop("the merge had conflicts outside CHANGELOG.md")
-        if git.others(commit) != git.others(tree):
-            raise Stop("it is not the merge git computes: the merge itself changed files")
-        if not keeps_both(*(git.changelog(side) for side in (bases[0], ours, theirs, commit))):
-            raise Stop("CHANGELOG.md does not keep exactly both sides' entries")
+    check_merge_tree(git, commit, ours, theirs, bases)
     shared = (git.changed(bases[0], ours) & git.changed(bases[0], theirs)) - {CHANGELOG}
     if not all(is_docs(name) and all(git.is_plain(tree, name) for tree in (bases[0], ours, theirs, commit)) for name in shared):
         raise Stop("both sides changed the same code or instruction file")

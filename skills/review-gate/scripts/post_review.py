@@ -589,6 +589,7 @@ def post(pr, path, checkout, relay=None, dispatch=None):
     start = dispatch_start(dispatch) if dispatch is not None else None
     for section in sections:
         marker = MARKER.fullmatch(marker_line(section))
+        review_pr.review_part(second_line(section), marker[1])
         if start is not None:
             if not review_pr.routed_for(review_pr.routed_kinds(start), marker[1]):
                 raise Refused(f"the review dispatch was not routed for {marker[1]}")

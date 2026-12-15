@@ -304,6 +304,20 @@ def exception_field(second):
     return int(fields[0]), None
 
 
+PART_FIELD = re.compile(r"(?<![\w.-])part=([^\s;,()]*)")
+
+
+def review_part(second, kind):
+    """(index, total) for a security part, or None for a whole review."""
+    fields = PART_FIELD.findall(second)
+    if not fields:
+        return None
+    match = re.fullmatch(r"([1-9][0-9]?)/([1-9][0-9]?)", fields[0]) if len(fields) == 1 else None
+    if kind != "security" or match is None or int(match[1]) > int(match[2]):
+        raise ValueError("part= must name one security review part as i/n, with 1 <= i <= n <= 99")
+    return int(match[1]), int(match[2])
+
+
 COUNT_LINE = re.compile(r"<!-- fnl-review-blocking ([1-9][0-9]?) -->")
 COUNT_ANY = re.compile(r"<!--\s*fnl-review-blocking\b")
 BLOCKER_ITEM = re.compile(r"- B([1-9][0-9]?): \S.*")
@@ -480,9 +494,13 @@ def reports(comments, can_write, kind):
         if not match or match[1] != kind or not can_write(login(comment)):
             continue
         body = comment.get("body") or ""
+        try:
+            part = review_part((body_lines(body) + [""])[1], kind)
+        except ValueError:
+            continue
         found.append({"index": index, "kind": kind, "cid": comment_id(comment), "head": match[2], "verdict": match[3],
                       "created": comment.get("createdAt") or "", "body": body,
-                      "count": blocking_count(match[3], body)})
+                      "count": blocking_count(match[3], body), **({"part": part} if part else {})})
     return sorted(found, key=lambda report: (report["created"], report["index"]))
 
 
@@ -614,6 +632,8 @@ def candidates(comments, can_write, kind, heads, eligible=None, walk=None):
         if report["head"] not in place:
             continue
         report = {**report, "steps": place[report["head"]]}
+        if report["steps"] and report.get("part"):
+            continue  # A part counts only at the exact head it reviewed.
         second = (body_lines(report["body"]) + [""])[1]
         if report["steps"] and exception_field(second) != (None, None):
             keep = False  # an owner exception counts only at its own head (docs/specs/review-scope.md D1 rule 5)

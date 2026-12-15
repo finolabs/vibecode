@@ -156,6 +156,104 @@ def run(data):
 
 
 BASE = "d" * 40
+
+
+class VersionRepository:
+    """A local release graph with synthetic forge responses and a private receipt store."""
+
+    branch = "dev/v1.2.3"
+    slug = "sample/repo"
+
+    def __init__(self, test):
+        from tests.data_root_fixture import account
+
+        tmp = tempfile.TemporaryDirectory()
+        test.addCleanup(tmp.cleanup)
+        folder = Path(tmp.name).resolve()
+        home = account(test, folder / "account")
+        self.root = folder / "repo"
+        self.root.mkdir()
+        self.env = {"PATH": os.defpath, "HOME": str(home), "GIT_CONFIG_NOSYSTEM": "1",
+                    "GIT_AUTHOR_NAME": "Synthetic", "GIT_AUTHOR_EMAIL": "test@example.com",
+                    "GIT_COMMITTER_NAME": "Synthetic", "GIT_COMMITTER_EMAIL": "test@example.com"}
+        self.git("init", "-q", "-b", "main")
+        self.git("remote", "add", "origin", f"https://github.com/{self.slug}.git")
+        self.base = self.commit({"code.py": "base\n", "tests/test_sample.py": "# test fixture\n"})
+        self.git("switch", "-q", "-c", self.branch)
+        self.pulls = {}
+        self.batches = 0
+
+    def git(self, *args, check=True):
+        return subprocess.run(["git", "-c", "core.hooksPath=/dev/null", *args], cwd=self.root, env=self.env,
+                              capture_output=True, text=True, check=check).stdout.strip()
+
+    def commit(self, files):
+        for name, body in files.items():
+            path = self.root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(body)
+        self.git("add", "-A")
+        self.git("commit", "-qm", "Synthetic change")
+        return self.git("rev-parse", "HEAD")
+
+    def settings(self, hosted=False):
+        import project_store
+        project_store.ensure_excluded(self.root)
+        project_store.write_setting(self.root, "release-branch", "on")
+        if hosted:
+            project_store.write_setting(self.root, "hosted-ci", "on")
+
+    def unit(self, number, files, *, base=None):
+        base = base or self.git("rev-parse", self.branch)
+        branch = f"unit-{number}"
+        self.git("switch", "-qc", branch, base)
+        head = self.commit(files)
+        self.git("switch", "-q", self.branch)
+        data = self.pulls[number] = dict(pr(comments=[comment(report("code", "APPROVE", head))], checks=[]),
+                                         number=number, baseRefOid=base, headRefOid=head, headRefName=branch,
+                                         baseRefName=self.branch, isDraft=False, isCrossRepository=False)
+        return data
+
+    def land(self, unit, resolution=None):
+        self.git("merge", "-q", "--no-ff", "--no-edit", unit["headRefName"], check=resolution is None)
+        head = self.commit(resolution) if resolution else self.git("rev-parse", "HEAD")
+        unit.update(state="MERGED", mergeCommit={"oid": head}, baseRefOid=head)
+        return head
+
+    def release(self, comments=None, checks=None):
+        head = self.git("rev-parse", self.branch)
+        if comments is None:
+            comments = [comment(report("security", "APPROVE", head))]
+        self.pulls[1] = data = dict(pr(comments=comments, checks=checks or []), number=1, baseRefOid=self.base,
+                                    headRefOid=head, headRefName=self.branch, baseRefName="main", isDraft=False,
+                                    isCrossRepository=False)
+        return data
+
+    def gh(self, *args):
+        if args[:2] == ("repo", "view"):
+            return "main\n"
+        if args[:2] == ("pr", "view"):
+            return json.dumps(self.pulls[int(args[2])])
+        if args[:2] == ("pr", "list"):
+            state = args[args.index("--state") + 1].upper()
+            base = args[args.index("--base") + 1] if "--base" in args else None
+            return json.dumps([data for data in self.pulls.values() if data["state"] == state
+                               and (base is None or data["baseRefName"] == base)])
+        raise AssertionError(f"unexpected fixture host call: {args}")
+
+    def receipt(self, head=None, *, failed=False, modules=("tests.test_sample",)):
+        import test_summary
+        self.batches += 1
+        batch = test_summary.new_batch_id()
+        rows = [dict(name=name, result="failed" if failed else "passed", complete=True, known_ids=[],
+                     passed_tests=0 if failed else 1, failed_ids=[f"{name}.Sample.test_case"] if failed else [])
+                for name in modules]
+        code = test_summary.checkout_code(str(self.root))
+        test_summary.store_batch(code, batch, dict(id=batch, head=head or self.git("rev-parse", self.branch),
+                                                  modules=rows, clean_before=True, clean_after=True, at_top=True,
+                                                  extra_env=False, time_ns=self.batches), {})
+
+
 FAKE_GH = """#!/usr/bin/env python3
 import json, os, sys
 args = sys.argv[1:]
