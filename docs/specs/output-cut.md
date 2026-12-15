@@ -111,7 +111,7 @@ Enforcer: a test per listed script with a synthetic large case.
 **D2. Never cut.** These pass unchanged:
 
 - Skills, references, rules, agent definitions, `SKILL.md`, `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md`, `AGENTS.afk.md`, `GEMINI.md`, the host config, a constitution, briefs, notes, handovers and memory files, by the name given and by the resolved path. One list in the script holds these names.
-- A Bash command that prints the content of such a file. The command is read lexically, link by link. Only a link whose program prints files (`cat`, `sed`, `head`, `tail`, `less`, `more`, `bat`, `nl`, `awk`, `git show`) is judged, by the literal text of its operands and of the values the same command assigns to the variables they use. A variable the command does not assign, or a wildcard or substitution with no literal file name beside it, means unchanged. A protected name elsewhere, such as in the path of a test, a search or a diff, does not stop the cut.
+- A Bash command that prints the content of such a file. The command is read lexically, link by link. Only a link whose program prints files (`cat`, `sed`, `head`, `tail`, `less`, `more`, `bat`, `nl`, `awk`, `git show`) is judged, by the literal text of its operands and of the values the same command assigns to the variables they use. A variable the command does not assign, or a wildcard or substitution with no literal file name beside it, means unchanged. A protected name elsewhere, such as in the path of a test, a search or a diff, does not stop the cut. After a `cd` (or with `git -C`), a relative operand is judged against the old folder and the new one when the command names it literally; when it does not, the operand's own literal text decides alone. A `cd` by itself never stops the cut.
 - This plugin's commands that print rules, a brief or a handover.
 - Any read of a stored output.
 - MCP servers the user lists as protected, for example a knowledge base that holds rules.
@@ -145,7 +145,7 @@ In a run that `delegate_env.py` started in the shared sandbox, the store is the 
 **D9. Secrets.** No scan finds every secret, so both the chance and the time are kept small:
 
 - One list in the script names commands that commonly print credentials (environment dumps, token and keychain commands, secret managers) and files that commonly hold them (`.env` files, key files, credential files). Their output is neither cut nor stored.
-- Before anything is stored, the known patterns and a check for long random-looking values run over the text. Found values are masked in the stored copy and in the replacement, whose first line says how many. Commit ids, digests and lock file hashes are not masked.
+- Before anything is stored, the known patterns and a check for long random-looking values run over the text. Found values are masked in the stored copy and in the replacement, whose first line says how many. Commit ids, digests and lock file hashes are not masked. Neither are file paths, test names, log names, record ids or plain identifiers: a value counts as random only when it mixes digits and letters and changes between them, or between cases, all along its length.
 - When the scan itself fails or meets its limits, the output is neither cut nor stored.
 - `output.py` scans again before it prints stored text, and removes a file in which a newer scan finds something. A direct `grep` on the file does not pass through that check.
 - `PRIVACY.md` and the setup question say plainly that a secret can still be missed.
