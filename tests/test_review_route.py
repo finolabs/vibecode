@@ -2040,6 +2040,25 @@ class ReviewRoundsTest(unittest.TestCase):
             code = route.main(["--rounds", "--pr", "7", "--repo", "owner/demo", *extra])
         return code, out.getvalue()
 
+    def test_rounds_limits_large_delta_and_keeps_every_open_finding(self):
+        delta = "".join(f"+Synthetic changed line {i:03d} added for review scope\n" for i in range(100))
+        view = dict(next=2, latest=self.h0, known=True, count=1, baseline=self.h0, base=self.m0,
+                    scope="narrowed", open=[], unresolved=[], diff=delta.encode())
+        with mock.patch.object(route, "kind_round", return_value=view):
+            code, short = self.rounds(self.h0, [], "--kind", "code", "--diff")
+            self.assertEqual(code, 0)
+            self.assertLessEqual(len(short.encode()), 4096)
+            self.assertTrue(short.startswith("round code:"))
+            self.assertTrue(short.rstrip().endswith("use --full."))
+            full = self.rounds(self.h0, [], "--kind", "code", "--diff", "--full")
+            self.assertTrue(full[1].endswith(delta))
+            view["open"] = [(1234567890, i + 1) for i in range(160)]
+            code, blocked = self.rounds(self.h0, [], "--kind", "code", "--diff")
+            self.assertEqual(code, full[0])
+            self.assertGreater(len(blocked.encode()), 4096)
+            self.assertEqual([line for line in blocked.splitlines() if line.startswith("open ")],
+                             [f"open code: 1234567890#B{i + 1} none" for i in range(160)])
+
     def test_rounds_prints_each_kind_and_its_open_findings_and_routes_nothing(self):
         h1 = self.amend()
         dr.write_data("ledger.jsonl", self.ledger().encode())

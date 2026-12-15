@@ -44,7 +44,7 @@ Last step, once, after your final commit: `python3 -I <verify skill folder>/scri
 [Review and rework only. Spell out the blocking rule, including security exceptions and the Deferrable verdict, the no-new-layer rule, and the test limits from `verify`. Carry these rules in the brief itself so the receiving run has them.]
 
 ## Delta
-[Narrowed review only. The `review_route.py --rounds --diff` comparison between the reviewed head and the new head.]
+[Narrowed review only. The `review_route.py --rounds --diff --full` comparison between the reviewed head and the new head.]
 
 ## Earlier findings
 [Review only. Each open id `<comment id>#B<k>` from `review_route.py --rounds`, with its link and finding, or "none".]
