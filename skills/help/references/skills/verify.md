@@ -12,7 +12,7 @@ Typed by the user, or loaded by the agent when the task matches.
 
 - It picks a test level first, 0 (nothing more) to 4 (repeats or a full suite), and takes the lowest that answers an open question. From level 3 up the agent tells you the question, the cost and when it stops. A paid run or a trial by you does not hold a release unless the risk is high or you say so. If a proposal looks too big, ask for its level.
 - It runs targeted tests for the changed code and its consumers; a full suite runs only when you ask for one.
-- While a fix is in progress only the failing test class reruns; `select_tests.py` suggests classes when a change sits inside at most five functions, and lists whole modules otherwise.
+- While a fix is in progress only the failing test class reruns; `select_tests.py --full` lists every selected module and suggests classes when a change sits inside at most five functions, and lists whole modules otherwise.
 - Cover each new behavior or fixed defect once. Sweep a class of inputs in one property test when the defect applies to a class.
 - Timing tests use deterministic signals, clocks or events. Use at most ten sequential runs of one file. Artificial load, stress tools and parallel repeats are forbidden.
 - During UI iteration, serve the build and run at most one targeted check. Run a requested full suite once after you approve the look. Use one browser unless engine behavior matters, and fixtures of about 1,000 items unless you ask for more.
