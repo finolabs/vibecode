@@ -73,13 +73,7 @@ Enforcer: agent judgment, advisory.
 
 ## B. Division of work
 
-One table in `coding-router`'s references is the only home for this; other skills link to it by skill name.
-
-| Work | Tool |
-| --- | --- |
-| Rules, briefs, handovers, code about to be edited | file-read tool with a range |
-| Counting, filtering or searching logs, large JSON, long listings | a command or short script that prints only the answer |
-| More detail from a cut output | `output.py find`, `grep` on the stored file, or a ranged read of it |
+One table in `coding-router`'s references is the only home for this: `references/tool-choice.md` there. Other skills link to it by skill name, and this spec does not repeat it. It separates reading (the file-read tool with a range) from counting and searching (a command that prints only the answer), and keeps tests, dispatches and Git writes in Bash. It has no row for more detail from a cut output: the header of each cut output names that command itself (part D3).
 
 Enforcer: agent judgment, advisory.
 
@@ -95,7 +89,7 @@ Enforcer: agent judgment, advisory.
 
 **C5.** The help text of a single command is in scope; it may point to the reference file for long explanations.
 
-In scope: `ledger.py` (`summary`, `open`, the help text of `start`) and any other user- or agent-run script that a synthetic large case shows above the limit: `worktree_sweep.py`, `merge_check.py`, `review_route.py`, `log_scan.py`, `handover_survey.py`, `checkup.py`, `usage.py`, `select_tests.py`, `test_summary.py`, `verify_claim.py`, `checks.py`. A script already under the limit in its large case is left alone.
+In scope: a user- or agent-run script that a synthetic large case shows above the limit. These have the cap and `--full`: `ledger.py`, `worktree_sweep.py`, `merge_check.py`, `review_route.py`, `log_scan.py`, `checkup.py`, `select_tests.py`, `test_summary.py`, `verify_claim.py` and `checks.py`. `handover_survey.py` and `usage.py` have neither: they are left alone while their large case stays under the limit. A command of a listed script whose output another script parses keeps its format (C4).
 
 Enforcer: a test per listed script with a synthetic large case.
 
@@ -103,7 +97,7 @@ Enforcer: a test per listed script with a synthetic large case.
 
 **D1. When it acts.** One `PostToolUse` hook replaces the output only when all of this holds:
 
-- Bash: standard output and error together are above 4,096 bytes, the result is text, was not interrupted, is not a background start and was not already saved by the host.
+- Bash: standard output and error together are above 4,096 bytes, the result is text, was not interrupted, and is not a background start. An output that Claude Code already saved to its own file is an exception with its own form (D10).
 - Read: a text file above 4,096 bytes, read without `offset`, `limit` or `pages`.
 - WebFetch and MCP tools (unit U4): a text result above 4,096 bytes of the shape confirmed on a live host. Results with an image, a file or an unknown part pass unchanged.
 - Nothing in D2 applies, and the replacement is at least a quarter smaller than the original.
@@ -128,11 +122,11 @@ Enforcer: a test per listed script with a synthetic large case.
 | Page | the headings and the first part |
 | Log and other | first and last lines; equal lines in a row shown once with a count |
 
-For every kind, the first line gives the original size, the line count, the stored file's path and the search command of part F. Every line that shows a failure is kept with its line number. Failure words are one fixed list in the script, matched without regard to case. Failure lines are never dropped: when they alone make the result too large for D1, the original passes unchanged. Other fields of the tool result stay as they were.
+For every kind, the first line gives the original size, the line count, the stored file's path and the search command of part F. An output the host saved itself is different: the line gives the size and the host's file, with no search command (D10). Every line that shows a failure is kept with its line number. Failure words are one fixed list in the script, matched without regard to case. Failure lines are never dropped: when they alone make the result too large for D1, the original passes unchanged. Other fields of the tool result stay as they were, except that for an output the host saved, its two fields about that file are removed, because the first line names it.
 
 **D4. Read.** The agent gets the first lines up to the threshold and one line with the total size, the line count and the instruction to read on with a range. Nothing is stored, because the file itself is there.
 
-**D5. The store.** `state/output/` under the canonical data root, one folder per session and repository, named `<first 16 hex of the repository digest>-<first 16 hex of the session digest>`; sixteen zeros stand for an unknown repository. Files are named `<number>-<kind>.txt`, numbered from 1, never after the command. Folder mode 0700, files 0600, created new, no link followed. At most 8 MiB per output and 256 MiB in all. A file older than 24 hours is removed at the next write and at the next session start, and the oldest go first when the total is full. `/status purge` empties it. On macOS the folder is taken out of Time Machine once, when it is created. Nothing is sent anywhere.
+**D5. The store.** It holds what this plugin saves. An output the host saved stays in the host's file, under the host's own rules, and gets no record here. `state/output/` under the canonical data root, one folder per session and repository, named `<first 16 hex of the repository digest>-<first 16 hex of the session digest>`; sixteen zeros stand for an unknown repository. Files are named `<number>-<kind>.txt`, numbered from 1, never after the command. Folder mode 0700, files 0600, created new, no link followed. At most 8 MiB per output and 256 MiB in all. A file older than 24 hours is removed at the next write and at the next session start, and the oldest go first when the total is full. `/status purge` empties it. On macOS the folder is taken out of Time Machine once, when it is created. Nothing is sent anywhere.
 
 In a run that `delegate_env.py` started in the shared sandbox, the store is the folder `output/` in that run's own temporary folder, with the same names inside. That folder exists today, has mode 0700, is writable under the current policy and is removed when the run ends, so the sandbox policy does not change. The hook uses it only when the folder's name, owner and mode are the ones the wrapper gives. What must outlive the run belongs in its report.
 
@@ -185,11 +179,21 @@ One script, `output.py`, on every host, with these commands:
 
 **F3.** The repository is known by the digest the plugin already uses. The store keeps no path and no command text.
 
+**F4. The fallback store.** On Codex the cutter runs inside the host's sandbox, which may close the data root. It tries the normal store first and then an owner-only folder under the temporary folder. The limits of that second store:
+
+- The first line of such an excerpt gives a command that works: `output.py show --match <words>` with the stored file as its input. `find` and `list` open the normal store only.
+- The list printed after a compaction can name outputs of the fallback store, but the `find` command beside it does not reach them. The first line of the excerpt does.
+- The saving in `/status` counts the normal store, or the run's own store in a delegated run, and not the fallback store.
+
+Without `--session`, `find` and `list` take the repository's stored session that changed last; the printed command names the session.
+
 ## G. After a compaction
 
 The existing handover stays the carrier. The text printed after a compaction gains at most five stored outputs of this session (number, kind, size) and the `find` command, within the current token ceiling. Nothing is added to later prompts.
 
 ## H. Proof of being better
+
+Open: no row below has a full comparison yet, so no text says that this hook is better (criterion 16).
 
 Measured offline, by replaying the same recorded tool outputs through both programs on one machine:
 
@@ -202,13 +206,13 @@ Measured offline, by replaying the same recorded tool outputs through both progr
 | Return to the same file within five calls | no higher than for uncut outputs; earlier figures, cut against uncut: Bash 93% and 72%, Read 92% and 64% |
 | Hook time per call | reported beside context-mode's |
 
-A first replay (15/12/2026, four days of sessions, 6,196 Bash outputs above 4,096 bytes, 65 MB) set the D2 rule for Bash. Leaving every command alone that names a protected word or holds an expansion kept out 4% of the bytes. The finished hook, with the rule above, kept out 40% on the same days (26.3 of 65.6 MB; 3,589 of 6,223 outputs cut, no error).
+A first replay (15/12/2026, the four days before it, 6,196 Bash outputs above 4,096 bytes, 65 MB) set the D2 rule for Bash. Leaving every command alone that names a protected word or holds an expansion kept out 4% of the bytes. The finished hook, with the rule above, kept out 40% in a later replay of the same length (26.3 of 65.6 MB; 3,589 of 6,223 outputs cut, no error). The window moved by some hours between the two, which is why the counts differ.
 
 A replay cannot show how an agent reacts to a cut. The return rate therefore comes from a trial on real sessions. If the Read cut fails that row, it is turned off and the owner is told.
 
 ## I. For the owner
 
-**I1. Revised rule text** (replaces the text approved on 15/12/2026; a new scoped exception in `CLAUDE.md`; `PRIVACY.md` gains the section "Output cutting" with the same text):
+**I1. Revised rule text** (replaces the text approved on 15/12/2026; a new scoped exception in `CLAUDE.md`; `PRIVACY.md` gains the section "Output cutting" that describes the same behavior for users):
 
 > Sixteenth scoped exception (owner decision, 15/12/2026; design in `docs/specs/output-cut.md`): the output hook.
 >
@@ -232,18 +236,20 @@ A replay cannot show how an agent reacts to a cut. The return rate therefore com
 | Form | Approval prompt | A user's `forbidden` rule on the command | Exit code |
 | --- | --- | --- | --- |
 | The command captured in `$( { ... } )` | still shown, without "don't ask again" | **no longer matches: the command runs** | kept |
-| `set -o pipefail; <command> \| <cutter>` | to prove | still refuses the command | kept by `pipefail`, to prove with the cutter |
+| `set -o pipefail; <command> \| <cutter>` | not tried live | still refuses the command | kept by `pipefail`; tested in bash and zsh with the real cutter |
 
 The first form is out: it would let a command past the user's own rule. The hook uses only the second. Codex judges each part of such a line by itself, so every rule on the original command still applies.
 
 - It adds the cutter only to a line of plain programs joined by `&&`, `||` or `;`, after each program that can print, and leaves `cd`, `export`, `set` and other shell builtins alone. Quotes that hold metacharacters, redirections, substitutions, variables, globs, subshells, loops, here-documents, comments and several lines leave the command as it is. So do a pipe of the user's own, because `pipefail` would change its exit code, a login shell other than zsh or bash, and any doubt.
-- In 71 Codex sessions of four days, 303 command outputs were above 4 KB, 5.7 MB in all. Single commands hold 11% of those bytes, plain chains up to 28%, so the form can reach about 40%. The short-output rule of part B covers the rest.
+- In 71 Codex sessions of four days, 303 command outputs were above 4 KB, 5.7 MB in all. Single commands hold 11% of those bytes, plain chains up to 28%, so the form can reach about 40%. The short script output of part C covers the plugin's own scripts among the rest.
 - The hook sees only the command, not whether it asks for more rights. A saved `allow` rule can stop matching, because the cutter is a second program in the line, so Codex may ask once more. It never asks less.
 - The cutter passes everything through once the command has run for 5 seconds, so a long or interactive command still shows its progress. Error output goes to the model as before.
 - The cutter runs inside Codex's sandbox, which closes the data root. It stores the original in an owner-only folder under `TMPDIR`, with the store's limits and 24 hours. Where that cannot be written, as in a read-only sandbox, it prints the output whole.
 - Each gate of the plugin judges the original command, and the cutter exits 0 on every path of its own.
 
-**J2. Antigravity.** The hook answers with `overwriteResult`, for `run_command` only. Tried live on 1.5.31: the model saw the replaced text in a headless run (exit 0 and 3) and in an interactive session (15/12/2026). It keeps the first line, which holds the exit code: with that line gone, the model could not tell that the command had failed. It also keeps the host's own line that names the full output. It is installed with the plugin's other Antigravity hooks, after its own yes. The saving per output is smaller, because the host cuts at about 10 KB. To prove with the real cutter: the hook file of the user scope.
+The real cutter ran live on 15/12/2026, headless and interactive, from a project's hook file: 34 KB reached the model as 905 bytes with the failure line, and a command under a `forbidden` rule stayed refused.
+
+**J2. Antigravity.** The hook answers with `overwriteResult`, for `run_command` only. Tried live on 1.5.31: the model saw the replaced text in a headless run (exit 0 and 3) and in an interactive session (15/12/2026). It keeps the first line, which holds the exit code: with that line gone, the model could not tell that the command had failed. It also keeps the host's own line that names the full output. It is installed with the plugin's other Antigravity hooks, after its own yes. The saving per output is smaller, because the host cuts at about 10 KB. The real cutter ran in both modes from a project's hook file. Not tried live: the same hook in the user-scope file that `/setup output` writes.
 
 **J3. Claude Code in a delegated run.** Proved live on 2.1.346 in a wrapped headless run, 15/12/2026: an output of 15,137 bytes reached the model as 902, with its failure line and the search command; the search found the line in the store inside the run's temporary folder. One condition: Claude Code creates `plugins/data/<plugin>` in its config folder before it runs a plugin's hook, and the shared sandbox keeps that folder closed. Where it does not exist yet, no hook of the plugin runs in a wrapped run and the output stays whole. One session outside the sandbox creates it, so an install in use already has it. The sandbox policy stays as it is.
 
