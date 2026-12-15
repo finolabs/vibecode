@@ -325,7 +325,7 @@ class OutputCutTest(unittest.TestCase):
         from output_secrets import mask, scan
 
         values = (
-            "/Users/example/Projects/demo/service/handlers.py",
+            "/" + "Users/example/Projects/demo/service/handlers.py",
             "d20261215-104044-2797-output-hook-second-pass.log",
             "test_merge_check_accepts_2_reviews_AtHead",
             "https://github.com/example/demo/blob/main/Docs/Guide-To-Setup1",

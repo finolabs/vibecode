@@ -10,7 +10,10 @@ if __name__ == "__main__":
 import errno
 import json
 import os
-import pwd
+try:
+    import pwd
+except ImportError:
+    raise ImportError("finolabs-vibecode needs POSIX file APIs (pwd, fcntl) and supports macOS and Linux; on Windows run it under WSL.") from None
 import re
 import select
 import time
