@@ -99,6 +99,10 @@ def backup_name(folder, name):
 
 
 def hooks_change(raw, command, remove):
+    return replace_hook_group(raw, GROUP, None if remove else group(command))
+
+
+def replace_hook_group(raw, name, entry):
     """Replace only this top-level member; retain every other member's bytes."""
     text = raw.decode('utf-8') if raw is not None else '{}\n'
     decoder = json.JSONDecoder(object_pairs_hook=cs.json_object, parse_float=cs.json_float,
@@ -106,7 +110,7 @@ def hooks_change(raw, command, remove):
     data = decoder.decode(text)
     if not isinstance(data, dict):
         raise cs.Refusal('JSON must be an object')
-    own = None if remove else json.dumps(group(command), separators=(',', ':'), ensure_ascii=True)
+    own = None if entry is None else json.dumps(entry, separators=(',', ':'), ensure_ascii=True)
     start = text.index('{') + 1
     pos, members = start, []
     # The complete strict parse above validates punctuation and duplicate keys.
@@ -129,7 +133,7 @@ def hooks_change(raw, command, remove):
         while text[after].isspace():
             after += 1
         member = text[pos:after]
-        if key != GROUP:
+        if key != name:
             members.append(member)
         elif own is not None:
             members.append(text[pos:value_start] + own + text[end:after])
@@ -137,9 +141,9 @@ def hooks_change(raw, command, remove):
             suffix = text[after:]
             break
         pos = after + 1
-    if GROUP not in data and own is not None:
-        members.append('\n  ' + json.dumps(GROUP) + ': ' + own + '\n')
-    if remove and GROUP not in data:
+    if name not in data and own is not None:
+        members.append('\n  ' + json.dumps(name) + ': ' + own + '\n')
+    if own is None and name not in data:
         return raw
     return (text[:start] + ','.join(members) + suffix).encode('utf-8')
 

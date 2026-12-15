@@ -74,9 +74,10 @@ RETIRED = [
     "Run each task's own tests in this repository instead of deferring them to the test points?",
     "Gather a version's pull requests on one release branch?", "Save this assignment matrix", "Save this decision matrix?",
 ]
-OLD_WORDS = ["afk", "auto-merge", "companions", "compaction", "delegation", "metrics", "project", "quota", "release",
+OLD_WORDS = ["afk", "auto-merge", "companions", "compaction", "delegation", "metrics", "output", "project", "quota", "release",
              "verify", "instructions", "convert", "rollback", "doctor", "scan", "mode [args]"]
 PREREQUISITES = {
+    "output": "a converted install",
     "delegation": "the agent scan", "quota": "the agent scan", "review-posting": "the agent scan", "instruction-check": "nothing",
     "metrics": "the plugin's hooks installed", "project": "metrics consent",
     "afk": "nothing", "compaction": "nothing for the native threshold", "companions": "nothing",
@@ -95,7 +96,7 @@ class SizeLimitTests(unittest.TestCase):
         skill = (SKILL / "SKILL.md").read_text()
         self.assertLessEqual(len(skill.splitlines()), 70)
         self.assertLessEqual(len(skill.encode()), 10000)
-        self.assertEqual(len(FEATURES), 12)
+        self.assertEqual(len(FEATURES), 13)
         for path in FEATURES:
             text = path.read_text()
             self.assertLessEqual(len(text.splitlines()), 80, path.name)
@@ -284,7 +285,7 @@ class ConsentInventoryTests(unittest.TestCase):
         numbers = set()
         for first, last in re.findall(r"\bG(\d+)(?: to G(\d+))?", grants):
             numbers.update(range(int(first), int(last or first) + 1))
-        self.assertEqual(numbers, set(range(1, 28)))
+        self.assertEqual(numbers, set(range(1, 29)))
         for home in set(re.findall(r"`((?:features/|instructions/)?[\w-]+\.md)`", grants)):
             self.assertTrue((REFS / home).is_file(), home)
         self.assertIn("only when it can work here and no answer is recorded", grants)
@@ -500,6 +501,7 @@ GRANTS = {
     25: ("features/release.md", "Use this repository's hosted CI as a runner at its test points?"),
     26: ("release-flow.md", "Run the development build on this machine while a version is being built?"),
     27: ("features/auto-merge.md", "Merge your pull requests without asking you"),
+    28: ("features/output.md", "Shorten long tool output before the agent reads it?"),
 }
 # What each old word must reach: a phrase in its procedure, or in the file that procedure links for it.
 OLD_WORD_CONTENT = {
@@ -507,7 +509,7 @@ OLD_WORD_CONTENT = {
     "afk": "Which AI apps may run while you are away?", "metrics": GRANTS[14][1], "compaction": GRANTS[16][1],
     "companions": "companions.md", "instructions": GRANTS[22][1], "mode [args]": "--delegation-mode auto",
     "scan": "agent_scan.py", "project": "| Project row |", "verify": "checks_setup.py receipt on",
-    "release": "settings_setup.py set release_flow", "auto-merge": GRANTS[27][1], "doctor": "/setup doctor",
+    "release": "settings_setup.py set release_flow", "auto-merge": GRANTS[27][1], "output": GRANTS[28][1], "doctor": "/setup doctor",
     "convert": "settings_setup.py convert", "rollback": "settings_setup.py rollback --to host",
 }
 

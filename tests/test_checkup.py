@@ -1295,7 +1295,7 @@ class CheckupTest(unittest.TestCase):
 
     def test_output_cap_and_json_parity(self):
         self.install_claude()
-        text = self.run_check()
+        text = self.run_check("--full")
         self.assertLessEqual(len(text.splitlines()), 40)
         data = self.data()
         expected = [data["principle"]]
@@ -1309,6 +1309,19 @@ class CheckupTest(unittest.TestCase):
         self.assertEqual(text.splitlines(), expected)
         for rows in [*data["hosts"].values(), data["setup"]]:
             self.assertTrue(all(r["status"] in {"ok", "missing", "unverified", "default", "relocated", "invalid"} for r in rows))
+
+    def test_short_report_folds_ok_rows_and_names_every_check(self):
+        self.install_claude()
+        text, full, data = self.run_check(), self.run_check("--full"), self.data()
+        self.assertLess(len(text.encode()), min(4096, len(full.encode())))
+        for host, rows in [*data["hosts"].items(), ("setup", data["setup"])]:
+            for row in rows:
+                if host != "setup" and row["check"] in {"runtime", "compaction"}:
+                    continue
+                name = f'{host} / {row["check"]}'
+                self.assertIn(name, text)
+                if row["status"] != "ok":
+                    self.assertIn(f'{name}: {row["status"]} - {row["reason"][:checkup.REASON_LIMIT].rstrip()}', text)
 
     def test_legacy_host_config_does_not_supply_consent(self):
         headings = "\n".join("## " + h for h in sorted(checkup.HEADINGS))

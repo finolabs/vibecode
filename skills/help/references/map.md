@@ -91,6 +91,7 @@ The skill folders and their purposes match the README.
 | Turn usage metrics on or off | `/setup metrics` for consent and `usage.py consent --revoke --yes` to withdraw after confirmation | |
 | Optional companion skills from other packs | `/setup companions` (questions and install commands only; installs nothing) | |
 | Choose when the host compacts, so the `tidy` nudge has a threshold | `/setup compaction` (rows of the `/setup` table): an advisory value by session kind, your number, two reminder bands, user scope or one repository's untracked Claude Code local file | Without a threshold of yours (or on `auto`) the Claude Code nudge assumes 400K (not with a smaller window or a percent override), so it can come early on a session that compacts later |
+| Shorten long tool output before the agent reads it, with the full text kept on this machine for a day | `/setup output` (opt-in, off by default) | Claude Code; on Codex shell commands once you trust the hook there; on Antigravity shell commands through a hook setup shows first |
 | Read context counts for compaction | `/setup compaction`, then `tidy` | Claude Code/Antigravity status line only; live delivery unverified |
 | Read this session's context size on request | `tidy` (`context_snapshot.py probe`, needs `/setup quota` to confirm `claude` or `codex`) | Claude Code and Codex; live delivery unverified |
 | Long session, phase change, compaction | `tidy` | `/ask-matt` covers its phase-boundary choices |
@@ -125,6 +126,12 @@ Paths below are relative to the full plugin root. There are two agent definition
 | `scripts/assignments.py` | Parses, validates and renders the host config's `## Assignment matrix`, including each agent's `models` rules (which model for which kind, type or level, with a quota fallback); pure, reads no file and runs nothing. |
 | `scripts/auto_gate.py` | Stores local per-branch handoff/keep decisions for the opt-in auto gate, for 14 days. |
 | `scripts/auto_gate_hook.py` | Opt-in Claude Code gate that can deny the first file edit or recognized Bash branch or worktree start per repository window. Allows on errors and skips Monitor. |
+| `scripts/output.py` | Finds, lists, shows and purges saved tool output, and filters a command's output through a pipe. |
+| `scripts/output_bash.py` | Reads a shell command lexically to choose or refuse an output cut; runs nothing. |
+| `scripts/output_codex.py` | Codex shell hook and cutter for opt-in output cutting: passes the output of plain commands through a pipe; `FNL_OUTPUT_CUT=off` turns it off. |
+| `scripts/output_cut_hook.py` | Claude Code and Antigravity hook for opt-in output cutting; any failure keeps the whole output. |
+| `scripts/output_secrets.py` | Masks found secrets before output is stored. |
+| `scripts/output_store.py` | Private store of cut output: 8 MiB per output, 256 MiB in all, 24 hours. |
 | `scripts/run_name_gate.py` | Claude Code run-name gate: denies a `delegate_env.py` dispatch whose Bash description or stdout log name does not match its open ledger record; no decision on every other path. |
 | `scripts/run_names.py` | The run label and slug shared by `ledger.py`, `delegate_env.py` and the run-name gate. |
 | `scripts/away_gate_hook.py` | Claude Code question gate: denies `AskUserQuestion` only for a repository covered by a live lease, never reads the question, allows on every error. |
@@ -220,10 +227,11 @@ Paths below are relative to the full plugin root. There are two agent definition
 | `skills/setup/scripts/afk_native_rules.py` | Previews and writes Claude Code's own deny rules for the afk credential floor into `permissions.deny` of the settings files you name, with a digest and backup; `--remove` takes them out. |
 | `skills/setup/scripts/afk_setup.py` | Previews and writes only the afk area of the machine settings (the `## afk` section of `host.md` before conversion) (an older `## Autopilot` section is left for the user to delete), with a digest and backup; the two guards come first, and it never writes a Mode or limit line. |
 | `skills/setup/scripts/checks_setup.py` | Detects a repository's checks without running them, then previews and applies its `.finolabs/vibecode/checks.json` and approved digest after a digest-bound yes (undo: `remove`); a check is an argument array, never a shell string, and the host config is never opened. Also sets the local-receipt mode and installs or removes the optional pre-push hook (resolved hooks folder, refusal under `core.hooksPath`, backup, no silent overwrite). `ci` writes one cheaper CI workflow from the list, previewed; never commits. |
-| `skills/setup/scripts/checkup.py` | Read-only setup and instruction evidence, including effective limits, their sources and possible load gates in approved check wrappers, and the decision matrix's source state, refusal class and thin rows; `--grid` prints the effective grid for the current repository. |
+| `skills/setup/scripts/checkup.py` | Read-only setup and instruction evidence, including effective limits, their sources and possible load gates in approved check wrappers, and the decision matrix's source state, refusal class and thin rows. Rows that are fine are folded into one line; `--full` prints every reason; `--grid` prints the effective grid for the current repository. |
 | `skills/setup/scripts/claude_rules_setup.py` | Previews and adds permissions for direct and capped dispatches. Removal covers current and stale dispatch rules in the selected Claude Code install. |
 | `skills/setup/scripts/agy_rules_setup.py` | Previews/adds Antigravity reviewer allow-rules from a closed list (read-only git prefixes, this install's `post_review.py`), with a backup; prints no other rule. |
 | `skills/setup/scripts/compact_stop_setup.py` | Previews/installs/removes the separately consented Antigravity size-stop hook. |
+| `skills/setup/scripts/output_cut_setup.py` | Dry-run preview and backed-up installation for Antigravity `run_command` output cutting. |
 | `skills/setup/scripts/data_location.py` | Previews/copies plugin data into an empty approved folder and publishes the pointer last. |
 | `skills/setup/scripts/dev_build_setup.py` | Previews, approves, shows or removes the `apply`, `return`, `current` and `backup` commands in `.finolabs/vibecode/dev-build.json`; each is an argument array. |
 | `skills/setup/scripts/model_table.py` | Reads the `delegate` tier table below the installed skills folder (no-follow, 64 KiB cap, whole table only) for the model ids `agent_scan.py` proposes and the family strength `matrix_setup.py recommend` uses; runs no command. |

@@ -26,16 +26,17 @@ Each row is a separately registered handler. “All” means no matcher. Input l
 
 ### Claude Code
 
-All rows previously used shell form and `python3` through `PATH`. All now use exec form. The host spawns the plugin-owned launcher by absolute path and passes the Python script as a separate absolute path argument. Its shebang fixes the shell to `/bin/sh -p`. A launcher invoked without arguments exits silently. The launcher uses the run-name spec's interpreter order: `/opt/homebrew/bin/python3`, `/usr/local/bin/python3`, `/usr/bin/python3`. It skips the system stub on macOS without Command Line Tools. The selected interpreter receives `-I`. Missing interpreter or target yields no decision. Manifest paths use the host's plugin-root substitution. The installer writes literal paths under its verified plugin root and refuses an install path containing a host path placeholder. Rerun the existing setup preview and apply flow to replace an older installed heavy-job group.
+All rows use exec form. The original handlers used shell form and `python3` through `PATH`. The host spawns the plugin-owned launcher by absolute path and passes the Python script as a separate absolute path argument. Its shebang fixes the shell to `/bin/sh -p`. A launcher invoked without arguments exits silently. The launcher uses the run-name spec's interpreter order: `/opt/homebrew/bin/python3`, `/usr/local/bin/python3`, `/usr/bin/python3`. It skips the system stub on macOS without Command Line Tools. The selected interpreter receives `-I`. Missing interpreter or target yields no decision. Manifest paths use the host's plugin-root substitution. The installer writes literal paths under its verified plugin root and refuses an install path containing a host path placeholder. Rerun the existing setup preview and apply flow to replace an older installed heavy-job group.
 
 | Event | Matcher | Script | Event input used |
 | --- | --- | --- | --- |
-| SessionStart | startup, resume, clear, compact | session_start.py | Session ID and source for context and handover |
+| SessionStart | startup, resume, clear, compact | session_start.py --output-cut-health | Session ID and source for context and handover |
 | SessionStart | startup | update_check.py | None |
 | SessionStart | All | metrics_hook.py | Event, session ID, cwd, source |
 | SessionStart | All | proof_nudge.py start | Session ID |
 | PostToolUse | Skill, Agent, Edit, Write, NotebookEdit, Bash | metrics_hook.py | Event, session ID, cwd, tool name, skill or agent name, or Bash command |
 | PostToolUse | Bash | merge_notice_hook.py | Event, tool name, command, success from tool response, cwd |
+| PostToolUse | Bash, Read, WebFetch, MCP tools | output_cut_hook.py | Event, tool name, tool input, tool response, session ID and cwd |
 | UserPromptSubmit | All | metrics_hook.py | Event, session ID, cwd, prompt for a typed skill |
 | UserPromptSubmit | All | open_dispatch_nudge.py | Session ID |
 | UserPromptSubmit | All | compact_nudge.py | Session ID, cwd, transcript path to recent model and usage fields |

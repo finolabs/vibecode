@@ -5,10 +5,14 @@ All notable changes to this plugin are documented here. The format follows [Keep
 ## [Unreleased]
 
 - Release branch gates count unit reviews as version coverage, require a full run at the release head, and accept security reviews in parts. A fix round can reuse a complete security review. `release_stage.py` reports the next action.
+- The output hook keeps more failure lines: a table of failure forms by tool family (runtimes, compilers, signals, shells, package managers, test runners, Git and CI, the network, checkers), and on Codex the output of a checker command stays whole. The measured saving on large Bash output goes from 47% to 43%.
+- The opt-in Claude Code output hook shortens eligible Bash, Read, WebFetch and MCP text. It masks detected secrets in saved text and points to `output.py find` for details.
+- For Bash output already saved by Claude Code, the hook shows failure lines from the first 30,000 characters and points to the host's file. Shortened Read results label original failure line numbers and give the exact offset to continue.
 - Version flow ([spec](docs/specs/version-flow.md), owner decision 15/12/2026): while a release branch is open, each unit pull request gets a code review, the full test suite runs once every unit is merged, fixes are reviewed on their own, and one security review covers the whole version before it reaches the default branch. `coding-router` holds the order.
 - Delegation and review routing skip installs or Antigravity model pools with a recorded quota failure until quota returns.
 - The run-name gate keeps working on a dispatch ledger above 4 MiB: it reads only the last 4 MiB.
 - Large worktree, merge, review, log, handover and verification reports omit routine detail. Use `--full` for the complete report. Blocking lines stay visible.
+- `/setup doctor` evidence (`checkup.py`) folds the rows that are fine and shortens long reasons. Use `--full` for every row.
 - Large ledger reports and start help fit a short read by default. Use `--full` for all details.
 - Coding router gives one tool table for reading files, reducing large output and running shell commands.
 - Session start, handoff briefs and reviewers ask for whole instruction files through ranged file reads.
@@ -49,6 +53,11 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 ### Added
 
+- `output.py` finds, lists and purges saved tool output and filters piped text or JSON.
+- `/setup output` asks before it turns output cutting on, and can install or remove the Antigravity hook.
+- Opt-in output cutting covers Claude Code text results, Codex stdout from plain shell commands and Antigravity `run_command` results. The Antigravity installer previews the hook and backs up the user's hooks file before applying it.
+- Status reports the net byte saving from output cutting for the current session and the last seven days.
+- After compaction, the session handover lists up to five recent stored outputs and the command to search them.
 - An allowed `record.py keep` appends one `keep` line to the local ledger, and `ledger.py start` records the checkout's head (`head0`). Neither stores a branch name or a path.
 - `merge_check.py` prints an advisory `note  route evidence:` line naming agent commits of the pull request that no dispatch range or keep ties. It changes no verdict, exit code or auto-merge answer.
 

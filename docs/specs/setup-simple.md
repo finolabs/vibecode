@@ -209,6 +209,7 @@ New place: **D** detected, **A** the one approval, **G** own question (rule in "
 | G22 | Instruction file write | user-authored content, per-file backup and digest |
 | G23 to G26 | Pre-push hook; cloud workflow; hosted CI runner; dev build | write git hooks or shared CI files, or run commands |
 | G27 | Auto-merge | the `CLAUDE.md` auto-merge rule: own consent question; never offered |
+| G28 | Output cutting; its Antigravity hook | `CLAUDE.md` sixteenth exception: stores tool output on the machine; writes the user's Antigravity hooks file |
 
 ## Before and after
 

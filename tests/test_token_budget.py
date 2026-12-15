@@ -7,6 +7,7 @@ Surfaces the spec marks unverified or not measurable (user-only flags on other h
 state, the session id line, the async project-progress notice, Codex's silent tool events) are not asserted.
 """
 import ast
+import hashlib
 import json
 import os
 import re
@@ -210,16 +211,32 @@ def checkout_free_base(candidates=None):
     raise AssertionError("no temporary folder outside a checkout")
 
 
-def hook_stdout(script, *args, expect_output=False):
+def hook_text(script, *args, event=None, saved_outputs=0):
     with tempfile.TemporaryDirectory(dir=checkout_free_base()) as home:
+        if saved_outputs:
+            store = Path(home) / ".finolabs/vibecode/state/output"
+            digest = hashlib.sha256(event["session_id"].encode()).hexdigest()[:16]
+            folder = store / ("0" * 16 + "-" + digest)
+            store.mkdir(mode=0o700, parents=True)
+            folder.mkdir(mode=0o700)
+            for number in range(1, saved_outputs + 1):
+                record = folder / f"{number}-git-log.txt"
+                record.write_bytes(b"synthetic output\n" * 400)
+                record.chmod(0o600)
         env = {"HOME": home, "PATH": "/usr/bin:/bin", "CLAUDE_PLUGIN_ROOT": str(ROOT)}
         done = subprocess.run([sys.executable, "-I", "-S", "-c", CHILD, home, str(SCRIPTS), str(SCRIPTS / script), *args],
-                              input="{}", capture_output=True, text=True, env=env, cwd=home, timeout=30)
+                              input=json.dumps(event or {}), capture_output=True, text=True,
+                              env=env, cwd=home, timeout=30)
     if done.returncode != 0:
         raise AssertionError(f"{script} exited {done.returncode}")
-    if expect_output and not done.stdout.strip():
+    return done.stdout
+
+
+def hook_stdout(script, *args, expect_output=False):
+    text = hook_text(script, *args)
+    if expect_output and not text.strip():
         raise AssertionError(f"{script} printed nothing")
-    return size(done.stdout)
+    return size(text)
 
 
 def constants(script):
@@ -276,10 +293,16 @@ def subtotals(rows):
     shared = rows["model-invocable skill descriptions"] + rows["session_start.py stdout"] + rows["update_check.py stdout"]
     return {
         "Claude Code session start": shared + rows["native agent descriptions (Claude Code)"]
-        + rows["metrics_hook.py startup stdout (Claude Code)"] + rows["proof_nudge.py start stdout (Claude Code)"],
+        + rows["metrics_hook.py startup stdout (Claude Code)"] + rows["proof_nudge.py start stdout (Claude Code)"]
+        + output_health_size(),
         "Codex session start": shared + rows["metrics_hook.py --host codex startup stdout"],
         "Antigravity session start": rows["model-invocable skill descriptions"] + rows["rules/AGENTS.md (Antigravity)"],
     }
+
+
+def output_health_size():
+    warning = constants("output_cut_hook.py")[0]["WARNING"]
+    return size(warning.format(error="PermissionError"))
 
 
 def measure_hooks():
@@ -318,10 +341,25 @@ class TokenBudgetTest(unittest.TestCase):
         rows = measure_startup()
         self.check(rows, STARTUP_CEILINGS)
         self.check(subtotals(rows), SUBTOTAL_CEILINGS)
+        self.assertLessEqual(rows["session_start.py stdout"] + output_health_size(),
+                             STARTUP_CEILINGS["session_start.py stdout"])
+
+    def test_compaction_with_five_saved_outputs_fits_the_session_start_ceiling(self):
+        event = {"source": "compact", "session_id": "00000000-0000-4000-8000-000000000001"}
+        text = hook_text("session_start.py", "--output-cut-health", event=event, saved_outputs=5)
+        self.assertIn(" find --session " + event["session_id"], text)
+        rows = next(line for line in text.splitlines() if line.startswith("Stored outputs:"))
+        self.assertEqual(rows.count("git-log 6800 B"), 5)
+        self.assertLessEqual(size(text), STARTUP_CEILINGS["session_start.py stdout"])
 
     def test_startup_handlers_match_the_host_manifests(self):
         for folder, rows in HOST_STARTUP.items():
-            expected = [(*STARTUP_HOOKS[row][:2], matcher) for row, matcher in rows]
+            expected = []
+            for row, matcher in rows:
+                script, args, _ = STARTUP_HOOKS[row]
+                if folder == ".claude-plugin" and script == "session_start.py":
+                    args = ("--output-cut-health",)
+                expected.append((script, args, matcher))
             self.assertCountEqual(manifest_startup_calls(folder), expected, folder)
 
     def test_per_prompt_and_per_tool_hook_messages_stay_within_their_ceilings(self):
