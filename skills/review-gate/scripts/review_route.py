@@ -1709,7 +1709,14 @@ def version_route(gate, repo, context, pr, kinds):
                 uncovered, _ = gate.version_coverage(git, root, repo, pr, gate.writer_check(repo, gate.permission),
                                                      history=gate.ledger_walk(repo))
         if "security" in kinds or uncovered == []:
-            if gate.open_pulls(repo, pr["headRefName"]):
+            units = gate.open_pulls(repo, pr["headRefName"])
+            if any(not gate.security_fix_unit(unit, pr["headRefName"]) for unit in units):
+                return "build: finish and merge the open units before running the full suite.", []
+            missing, rework = gate.security_progress(pr, gate.writer_check(repo, gate.permission), root,
+                                                    gate.ledger_walk(repo))
+            if units and not missing:
+                if rework:
+                    return "security-fix: finish and merge the security fixes before requesting another review.", []
                 return "build: finish and merge the open units before running the full suite.", []
             with gate.release_objects(root) as git:
                 files, base = gate.local_compare(git, pr)
@@ -1721,6 +1728,8 @@ def version_route(gate, repo, context, pr, kinds):
             if pr.get("isDraft") is True and "security" in kinds:
                 return "version-security: mark the release pull request ready before requesting security.", []
         if uncovered == []:
+            if missing:
+                return f"version-security: {missing}. Request the remaining security review at this head.", []
             return "version-security: unit reviews cover every commit. Request security at this head.", []
     except (OSError, ValueError, KeyError, TypeError, AttributeError, review_pr.Unknown):
         return "unknown: establish the release evidence before requesting a review.", []

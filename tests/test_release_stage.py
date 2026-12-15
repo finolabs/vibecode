@@ -78,6 +78,24 @@ class ReleaseStageTest(unittest.TestCase):
         self.repo.pulls[1]["headRefOid"] = "f" * 40
         self.assert_stage("unknown")
 
+    def test_security_fix_waits_for_every_part_at_the_current_head(self):
+        head = self.repo.land(self.repo.unit(2, {"code.py": "unit\n"}))
+        first = comment(report("security", "REWORK", head).replace("model=synthetic", "part=1/2"), cid=101)
+        release = self.repo.release([first])
+        self.repo.receipt()
+        self.assert_stage("version-security", "missing part 2/2")
+        fix = self.repo.unit(3, {"code.py": "fix\n"})
+        fix["headRefName"] = "security-fix/v1.2.3/finding"
+        self.assert_stage("version-security", "missing part 2/2")
+        second = comment(report("security", "APPROVE", head).replace("model=synthetic", "part=2/2"))
+        release["comments"].append(second)
+        self.assert_stage("security-fix")
+        fix["state"] = "CLOSED"
+        self.repo.land(self.repo.unit(4, {"code.py": "fixed\n"}))
+        self.repo.release([first, second])
+        self.repo.receipt()
+        self.assert_stage("version-security")
+
     def test_unreadable_batch_does_not_leave_a_stale_success(self):
         self.repo.land(self.repo.unit(2, {"code.py": "unit\n"}))
         self.repo.release()

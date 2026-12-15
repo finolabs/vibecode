@@ -12,7 +12,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import data_root
 import merge_check as gate
 import project_store
-import review_pr
 import test_summary
 
 NEXT = {
@@ -91,17 +90,23 @@ def inspect(root, repo, settings, report):
     report["head"] = head
     can_write = gate.writer_check(repo, gate.permission)
     history = gate.ledger_walk(repo)
+    missing_part, rework = None, False
+    if release:
+        gate.check_review_pages(pr.get("comments"), pr.get("reviews"))
+        missing_part, rework = gate.security_progress(pr, can_write, root, history)
+    fix_units = [unit for unit in units if gate.security_fix_unit(unit, branch)]
     with gate.release_objects(root) as git:
         for oid in (base, head):
             if git.words("cat-file", "-t", oid) != ["commit"]:
                 return "unknown", "the local release commits could not be read", None
-        for stage in ("security-fix", "test-fix"):
-            stem = f"{stage}/{version}"
-            if any(unit["headRefName"] == stem or unit["headRefName"].startswith(stem + "/") for unit in units):
-                return stage, "open fix pull requests", "Finish and merge the fix pull requests."
-        if any(unit["isDraft"] for unit in units):
-            return "build", "draft unit pull requests", None
-        if units:
+        if rework and fix_units:
+            return "security-fix", "open fix pull requests", "Finish and merge the fix pull requests."
+        stem = f"test-fix/{version}"
+        if any(unit["headRefName"] == stem or unit["headRefName"].startswith(stem + "/") for unit in units):
+            return "test-fix", "open fix pull requests", "Finish and merge the fix pull requests."
+        if units and not (missing_part and len(fix_units) == len(units)):
+            if any(unit["isDraft"] for unit in units):
+                return "build", "draft unit pull requests", None
             for unit in units:
                 approved, _ = gate.unit_reviews(unit, repo, root, git, can_write, history=history)
                 if not approved:
@@ -126,23 +131,20 @@ def inspect(root, repo, settings, report):
     if release is None:
         return "version-security", "a release pull request", "Open the release pull request and request security."
 
-    gate.check_review_pages(pr.get("comments"), pr.get("reviews"))
+    if missing_part:
+        return "version-security", missing_part, None if pr["isDraft"] else "Request the remaining security review."
     with gate.release_objects(root) as git:
         uncovered, _ = gate.version_coverage(git, root, repo, pr, can_write, history=history)
     report["counts"]["uncovered"] = len(uncovered)
-    security, lines, _, _ = gate.evaluate_reviews(pr, can_write, {"security"}, history=history)
-    if not security:
-        earlier = review_pr.kind_state(pr["comments"], can_write, "security", eligible=history)
-        if earlier["open"] or earlier["unresolved"] or any("latest verdict is REWORK" in line for line in lines):
-            return "security-fix", "rulings on the open security findings", None
+    security, _, _, _ = gate.evaluate_reviews(pr, can_write, {"security"}, history=history, version_root=root)
+    if not security and rework:
+        return "security-fix", "rulings on the open security findings", None
     if uncovered:
         code, _, _, _ = gate.evaluate_reviews(pr, can_write, {"code"}, history=history)
         if not code:
             return "version-security", "code review of uncovered commits", "Request code review for the uncovered commits."
     if not security or pr["isDraft"]:
-        part = next((line.removeprefix("BLOCK security review: ") for line in lines
-                     if line.startswith("BLOCK security review: missing part ")), None)
-        return "version-security", part or ("a counted security approval" if not security else "a ready release pull request"), None
+        return "version-security", "a counted security approval" if not security else "a ready release pull request", None
     return "release", "none", None
 
 

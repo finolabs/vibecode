@@ -1335,6 +1335,41 @@ def version_fix_problem(pr, can_write, root, cid):
     return None
 
 
+def security_parts(pr, can_write, total, eligible=None, walk=None):
+    """The latest verdict in each slot of the split at the pull request head."""
+    kept, refused = candidates(pr["comments"], can_write, "security", [pr["headRefOid"]], eligible, walk)
+    for index in range(1, total + 1):
+        slot = index, total
+        chosen = latest([report for report in kept if report.get("part") == slot])
+        survived = chosen is not None
+        if chosen is None:
+            chosen = latest([report for report in refused if report.get("part") == slot])
+        verdict = verdict_tuple(pr, {**chosen, "survived": survived}) if chosen else None
+        yield slot, verdict, bool(chosen and chosen["ruled"])
+
+
+def security_progress(pr, can_write, root, history=None):
+    """(missing part, rework) at the current head. Rework requires a complete review."""
+    heads = [pr["headRefOid"]]
+    report = decide(pr["comments"], can_write, "security", heads, walk=history)
+    if report is None:
+        return None, False
+    if part := report.get("part"):
+        rework = False
+        for (index, total), verdict, ruled in security_parts(pr, can_write, part[1], walk=history):
+            if not ruled or (not verdict[7] and not standalone_approval(pr, verdict, history, "security", heads)):
+                return f"missing part {index}/{total}", False
+            rework |= verdict[0] == "REWORK"
+        return None, rework
+    return None, (report["survived"] and report["ruled"] and report["verdict"] == "REWORK"
+                  and version_fix_problem(pr, can_write, root, report["cid"]) is None)
+
+
+def security_fix_unit(pr, branch):
+    stem = "security-fix/" + branch.removeprefix("dev/")
+    return pr["headRefName"] == stem or pr["headRefName"].startswith(stem + "/")
+
+
 def evaluate_reviews(pr, can_write, kinds, *, independent=False, families=None, fallback_family=None,
                      changed_files=None, repo=None, carry=None, owner_exceptions=None, history=None, version_root=None):
     """Apply the review rules and return the reviewed heads of the counted approvals."""
@@ -1354,17 +1389,9 @@ def evaluate_reviews(pr, can_write, kinds, *, independent=False, families=None, 
     selections = [(kind, None, found.get(kind)) for kind in KIND_ORDER if kind in kinds]
     security = found.get("security")
     if "security" in kinds and security and (part := review_part(security[3], "security")):
-        kept, refused = candidates(pr["comments"], can_write, "security", [head], eligible, walk)
         selections = [(kind, slot, verdict) for kind, slot, verdict in selections if kind != "security"]
-        parts = {report["part"] for report in kept + refused if report.get("part")}
-        for index in range(1, part[1] + 1):
-            slot = index, part[1]
-            chosen = latest([report for report in kept if report.get("part") == slot])
-            survived = chosen is not None
-            if chosen is None and slot in parts:
-                chosen = latest([report for report in refused if report.get("part") == slot])
-            verdict = verdict_tuple(pr, {**chosen, "survived": survived}) if chosen else None
-            selections.append(("security", slot, verdict))
+        selections += [("security", slot, verdict)
+                       for slot, verdict, _ in security_parts(pr, can_write, part[1], eligible, walk)]
         selections.sort(key=lambda item: KIND_ORDER.index(item[0]))
     carried, excepted, granted_cache = False, {}, []
 

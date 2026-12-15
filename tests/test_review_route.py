@@ -20,7 +20,7 @@ import review_route as route
 import quota_probe as qp
 import data_root as dr
 from tests.data_root_fixture import account
-from tests.merge_check_fixture import VersionRepository, mc as gate
+from tests.merge_check_fixture import VersionRepository, comment as gate_comment, mc as gate, report as gate_report
 
 HEAD = "a" * 40
 MATRIX = ("## Assignment matrix\n\n- Consent: yes (2026-11-09)\n- Judge: jev\n"
@@ -2277,6 +2277,22 @@ class VersionRouteTest(unittest.TestCase):
         uncovered = self.repo.commit({"later.py": "uncovered\n"})
         self.repo.release([])
         self.assertEqual(self.route(1, "code"), (0, ["claude agent capability"], f"uncovered commit: {uncovered[:12]}\n"))
+
+    def test_security_routing_finishes_missing_parts_before_an_open_fix(self):
+        head = self.repo.land(self.repo.unit(2, {"code.py": "unit\n"}))
+        first = gate_comment(gate_report("security", "REWORK", head).replace("model=synthetic", "part=1/2"))
+        release = self.repo.release([first])
+        self.repo.receipt()
+        fix = self.repo.unit(3, {"code.py": "fix\n"})
+        fix["headRefName"] = "security-fix/v1.2.3/finding"
+        self.assertEqual(self.route(1, "security")[:2], (0, ["claude agent capability"]))
+        result, lines, _ = self.route(1, "code")
+        self.assertEqual(result, 1)
+        self.assertTrue(lines[0].startswith("version-security:"))
+        self.assertIn("missing part 2/2", lines[0])
+        release["comments"].append(
+            gate_comment(gate_report("security", "APPROVE", head).replace("model=synthetic", "part=2/2")))
+        self.assertTrue(self.route(1, "security")[1][0].startswith("security-fix:"))
 
 
 class OnePullRequestPerSpecTest(unittest.TestCase):
