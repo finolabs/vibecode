@@ -6,9 +6,9 @@ Status: accepted; the owner approved the rule text in "Rule text" and decisions 
 
 Measured on one machine since 08/12/2026 (see "Cost"). In repository A, 28 implementation dispatches (13 accepted) stand beside 231 non-merge commits, and many sessions opened for one task wrote the code themselves. In repository B, 178 dispatches (113 accepted) stand beside 373 commits. Commit trailers do not tell a host's own work from a delegated run of the same family, so the first figure is an indication.
 
-The auto gate works as designed ([auto gate start of work](auto-gate-start-of-work.md)). The design is loose:
+Before the per-branch design, the auto gate used an eight-hour repository window ([auto gate start of work](auto-gate-start-of-work.md)). The earlier design had four gaps.
 
-1. It asks once per repository per 8 hours, so one keep opens every later task in that window.
+1. A keep opened every later task in the repository during the eight-hour window.
 2. `needs-context` passes on the agent's word.
 3. "Task sessions are keeping" is advisory.
 4. Nothing at merge compares commits with dispatches and keeps.
@@ -21,7 +21,7 @@ The owner agreed (15/12/2026) to specify three changes:
 
 ## Design in short
 
-- The gate's bucket becomes (repository, branch): the repository is its common Git folder, so linked worktrees share it; the branch is read from `HEAD`. A decision or a denial lasts 14 days per branch instead of 8 hours per repository.
+- The gate's bucket becomes (repository, branch): the repository is its common Git folder, so linked worktrees share it; the branch is read from `HEAD`. File tools and recognized Bash starts share a branch's 14-day denial window. A keep or handoff decision opens the branch for 14 days from recording.
 - `ledger.py start --kind implement` and `record.py keep` write the decision for the branch of their checkout, or for `--branch <name>` before the branch exists.
 - A keep also appends one `keep` line to the ledger. A dispatch start records the checkout's head. No new store.
 - `merge_check.py` ties each agent commit of the pull request to a dispatch range or a keep by ancestry, and prints one `note` naming the rest.
@@ -29,15 +29,17 @@ The owner agreed (15/12/2026) to specify three changes:
 
 ## Part A: the gate per branch
 
-**Bucket.** The hook walks up from its working folder to the nearest `.git` entry, as today. It then reads at most three small files, each opened no-follow, regular, at most 1 KiB: the `.git` file of a linked worktree (its `gitdir:` line), that folder's `commondir`, and `HEAD`. The repository key is the first 12 hex of the SHA-256 of the real path of the common Git folder. The branch key is the first 12 hex of the SHA-256 of the full ref name `HEAD` points to (`refs/heads/<name>`). The state file is `<repository key>-<branch key>.json` in the existing `state/auto-gate` folder. Its content is unchanged (`decision`, `decided`, `denied`). No branch name or path is stored.
+**Bucket.** The hook walks up from its working folder to the nearest `.git` entry, as today. It then reads at most three small files, each opened no-follow, regular, at most 1 KiB: the `.git` file of a linked worktree (its `gitdir:` line), that folder's `commondir`, and `HEAD`. The repository key is the first 12 hex of the SHA-256 of the real path of the common Git folder. The branch key is the first 12 hex of the SHA-256 of the full ref name `HEAD` points to (`refs/heads/<name>`). The state file is `<repository key>-<branch key>.json` in the existing `state/auto-gate` folder. It holds `decision` and `decided` when present, plus `denied` and `denial_count` when denials are recorded. No branch name or path is stored.
 
-**Bash starts of work.** The grammar of a start of work is unchanged. When the create option names the branch with a literal word, the claim is for that new branch, not for the branch of the working folder. When the branch is not a literal (a variable, a substitution), or `git worktree add` names no `-b` or `-B`, the Bash call is no decision; the first file write in the new checkout is then gated on its own branch.
+**Bash starts of work.** The grammar of a start of work is unchanged. When the create option names the branch with a literal word, the claim is for that new branch, not for the branch of the working folder. When the branch is not a literal (a variable, a substitution), or `git worktree add` names no `-b` or `-B`, the Bash call is no decision; file writes in the new checkout are gated on their own branch.
 
-**File writes.** The first file write on a branch with no decision and no denial in its lifetime is denied once, with the fixed message, which now names `ledger.py start` and `record.py keep` with `--branch`.
+**Eligible calls.** Each file-tool write or recognized Bash branch or worktree start with no current decision is denied until the branch reaches three denials. A plain retry still consumes the next denial. The fixed message names `ledger.py start --kind implement --branch <name>` and `record.py keep --branch <name>`, and tells the agent to repeat the same call after recording.
 
-**Lifetime.** A decision or a denial for a branch counts for 14 days from its time. A writer retires expired files and, beyond 256 files per repository key, the oldest, under the existing lock. The 8-hour window and the per-repository bucket are retired.
+**Lifetime.** The denial window runs for 14 days from its first denial. A decision is current for 14 days from `decided` and opens the branch immediately. Under the existing lock, a writer retires expired records and the oldest records beyond 256 files per repository key. The older eight-hour repository files are ignored.
 
-**Single denial.** One denial per branch per lifetime, shared between Bash and file tools as today. A later call on that branch is allowed whether or not a decision followed; point 2 then names the commits.
+**Denial cap.** The atomic state update under the existing lock counts at most three denials. At the cap each later call in the window prints one fixed `hookSpecificOutput.additionalContext` line saying no decision is recorded, with no `permissionDecision`, and proceeds through normal host permissions. A current decision silences the notice. The 0.4.1-dev branch format remains readable: a current decision is honored and `denied` without a count counts as one. A count must be an integer from 1 to 3 with a valid `denied` timestamp. Invalid state allows silently.
+
+**Known limits.** The gate uses one decision per branch, so a second task on that branch gets no separate prompt. Bash file writes through Python or `sed` are outside its coverage.
 
 **Who writes a decision.**
 - `ledger.py start --kind implement` writes `handoff` for the branch of `--checkout`, or for `--branch <name>` when given. Today it uses the coordinator's working folder.
@@ -98,7 +100,7 @@ No free text is stored. The word goes to the ledger keep line only; the metrics 
 
 **`PRIVACY.md` text needed** (auto gate section, replacing the state bullet):
 
-> With the auto gate enabled, `<data root>/state/auto-gate/<repository key>-<branch key>.json`: the first 12 hex characters of SHA-256 of the real path of the repository's common Git folder, and of the full name of the checked-out branch, in the filename; `decision` (`handoff` or `keep`) with `decided`, and optionally `denied`, both ISO timestamps. To find them, the hook reads only the `.git` file of a linked worktree, `commondir` and `HEAD`, each at most 1 KiB, and keeps neither path nor branch name. State counts for 14 days, at most 256 files per repository. It stores no task label or session id and sends nothing.
+> With the auto gate enabled, `<data root>/state/auto-gate/<repository key>-<branch key>.json`: the first 12 hex characters of SHA-256 of the real path of the repository's common Git folder, and of the full name of the checked-out branch, in the filename; `decision` (`handoff` or `keep`) with its ISO timestamp `decided` when recorded, plus the ISO timestamp of the first denial (`denied`) and an integer count from 1 to 3 (`denial_count`) when denied. To find them, the hook reads only the `.git` file of a linked worktree, `commondir` and `HEAD`, each at most 1 KiB, and keeps neither path nor branch name. State counts for 14 days, at most 256 files per repository. It stores no task label or session id and sends nothing.
 
 And in the ledger section: "An allowed keep adds one local ledger line: time, project name, kind, level, task count, reason, route source, a fixed `missing` word for `needs-context`, the checkout's head commit, the branch key, the checkout identity digest and the hashed coordinator session. `merge_check.py` reads these lines and local Git to print a route evidence note; it sends nothing."
 
@@ -113,25 +115,27 @@ A one-line fix needs one command before the first write: `record.py keep --tasks
 | Delegated run in worker mode | no decision | tied by its dispatch range |
 | Base merge | allowed on a decided branch; merge commits are not gated as writes | merge commits not named; conflict edits inside a merge are not seen |
 | Sub-branches of one unit | each sub-branch needs its dispatch (`--branch` at `ledger.py start`) | each task's commits tied by its dispatch |
-| Integration branch | decided by the dispatch that seeds it; a coordinator edit on it needs a keep | coordinator commits named unless a keep covers them |
-| Away lease | same rules; a keep stays the agent's own judgment under afk "Decide"; `user-turns` is not a valid answer while the user is away (advisory) | same |
+| Integration branch | the dispatch that seeds it opens the branch; a later task has no separate gate check | coordinator commits named unless a keep covers them |
+| Away lease | same rules; the gate reads no lease and a denial calls for recording a keep or handoff and repeating the call; a keep stays the agent's own judgment under afk "Decide"; `user-turns` is not a valid answer while the user is away (advisory) | same |
 | Codex or Antigravity coordinator | not covered (no hook) | covered: their keeps and dispatches use the same scripts |
 | Detached head | no decision | covered by ancestry |
-| Resumed branch | allowed within 14 days of its decision or denial, else one denial | unchanged |
-| Branch renamed | new name, new bucket, one denial | ancestry, not names, ties commits |
+| Resumed branch | a current decision opens it; otherwise the count resumes or resets after 14 days | unchanged |
+| Branch renamed | new name, new bucket, up to three denials | ancestry, not names, ties commits |
 | Branch made by another session | that session's decision counts for every session on the machine | a keep covers later commits on the branch, by whoever made them |
 
 ## Cost
 
-Counted on 15/12/2026, read only. Git: `for-each-ref refs/heads`, the reflog of each branch (its oldest entry as creation) and the `HEAD` reflog of each listed worktree ("checkout: moving to" names). Ledger: project, kind, times and outcome of implementation starts since 08/12/2026 00:00 (UTC+7). A branch counts as "near a dispatch" when an implementation start of its project lies between 60 minutes before and 30 minutes after its creation. Today's prompts are bounded by greedy 8-hour windows over branch creations.
+The table records the original per-branch estimate, before the cap rose to three denials.
+
+Counted on 15/12/2026, read only. Git: `for-each-ref refs/heads`, the reflog of each branch (its oldest entry as creation) and the `HEAD` reflog of each listed worktree ("checkout: moving to" names). Ledger: project, kind, times and outcome of implementation starts since 08/12/2026 00:00 (UTC+7). A branch counts as "near a dispatch" when an implementation start of its project lies between 60 minutes before and 30 minutes after its creation. The earlier prompts are bounded by greedy 8-hour windows over branch creations.
 
 | | Repository A | Repository B |
 | --- | --- | --- |
 | Implementation dispatches (accepted) | 28 (13) | 178 (113) |
 | Branches seen created since 08/12 | 24 | 27 |
 | Near a dispatch / other | 6 / 18 | 25 / 2 |
-| Today: at most one denial per 8-hour window | 6 | 5 |
-| This design, dispatch flow records first: one denial per other branch | 18 | 2 |
+| Earlier gate: at most one denial per 8-hour window | 6 | 5 |
+| Original estimate with dispatch recorded first: one denial per other branch | 18 | 2 |
 | Extra prompts, likely (other branches minus today's windows over them) | +13 (18 - 5) | +1 (2 - 1) |
 | Extra prompts, upper bound (every branch denied, minus today) | +18 (24 - 6) | +22 (27 - 5) |
 | Agent and owner commits since 08/12 (non-merge, all refs) | 231 | 373 |
@@ -139,34 +143,33 @@ Counted on 15/12/2026, read only. Git: `for-each-ref refs/heads`, the reflog of 
 
 The last row estimates the point 2 note: no keep line exists yet, so every commit outside a dispatch would be named, less those with no trailer. It uses time, not ancestry: a host commit made while a dispatch ran counts as tied, so it is a lower bound for repository B.
 
-What the count cannot show: branches and worktrees already deleted (repository B shows 27 branches for 178 dispatches), so B's figures are low; whether agents would pass `--branch` before creating a branch; today's real denials (gate state and metrics were not read); today's per-worktree buckets, which already deny once per linked worktree; Codex and Antigravity sessions, which the hook does not cover; how many named commits were legitimate.
+What the count cannot show: branches and worktrees already deleted (repository B shows 27 branches for 178 dispatches), so B's figures are low; whether agents would pass `--branch` before creating a branch; today's real denials (gate state and metrics were not read); the earlier per-worktree buckets, which were counted separately; Codex and Antigravity sessions, which the hook does not cover; how many named commits were legitimate.
 
 ## Rule text
 
-Approved by the owner as written on 15/12/2026. It replaces the first scoped exception bullet of `CLAUDE.md`, the one that starts "One scoped exception to that hook rule".
+Approved by the owner on 15/12/2026, including the revision to the three-denial cap and silent error handling. It replaces the first scoped exception bullet of `CLAUDE.md`, the one that starts "One scoped exception to that hook rule".
 
-> One scoped exception to that hook rule (owner decisions, 05/11/2026 and 15/12/2026; design in `docs/specs/release-0.1.8.md`, package 7, `docs/specs/auto-gate-start-of-work.md` and `docs/specs/route-evidence.md`): the opt-in auto gate may deny the first file write on a branch when Delegation mode is `auto`, the user opted in during setup and no decision and no denial was recorded for that branch of that repository in the last 14 days. The repository is the common Git folder of the checkout that holds the hook's working folder, so linked worktrees share it, and the branch is the one its `HEAD` names; to find them it reads only the `.git` file of a linked worktree, `commondir` and `HEAD`, each at most 1 KiB, and stores neither path nor branch name, only digests in a file name. Under the same conditions, lifetime, state and claim, it may also deny the first Bash call that, read lexically, starts a branch or a worktree (owner decisions, 08/12/2026 and 13/12/2026; design in `docs/specs/auto-gate-start-of-work.md`): `git worktree add` with a path, `git switch` with `-c`, `-C` or `--create` and a branch name, or `git checkout` with `-b` or `-B` and a branch name, each with only the options the spec lists, and with any number of `-C <path>` before the verb; such a call is claimed for the new branch when the command names it with a literal word, and is no decision otherwise. It reads the command line by line and link by link (`&&`, `||`, `;`, `|`), ignoring redirections, comments and the bodies of here-documents, so a start of work beside other commands counts. It makes no decision on a link it cannot classify with certainty (aliases, `eval`, `sh -c`, subshells, loops and other compound commands, a git verb or option that comes from a variable or a substitution, a help form such as `-h` or `--help`, an option the spec does not list or whose position it cannot place), and such a link does not hide a start of work in another link. A variable or a substitution in a path or start-point argument does not stop the reading, because nothing is expanded or run. It never tries to find file writes inside a shell command. It reads the command in memory only, and never stores, logs or sends it. A branch gets one denial per 14 days, shared by file tools and Bash; an implementation `ledger.py start` and an allowed `record.py keep` record the decision for the branch of their checkout or the branch they name. It acts on the Delegation mode of the canonical machine settings only (the environment may only turn the gate off), and on the repository that holds the hook's working folder, whatever the command changes to. It makes no decision on a detached or unreadable `HEAD` and in worker mode. Because its Bash matcher hands every Bash call to the hook before any check, the hook is launched as the run-name gate is: the script named by its absolute path under `${CLAUDE_PLUGIN_ROOT}`, run by an interpreter from a fixed list of absolute paths, never looked up through `PATH`, in the host's exec form where it is supported, and the script decides nothing unless its own real path lies inside the plugin root. It allows on every other path and on any error, never blocks a session start, a stop or a read, and `FNL_AUTO_GATE=off` removes it. No hook other than the scoped exceptions that say they may deny blocks. `merge_check.py` names, in one `note` line that changes no verdict or exit code, the agent commits of a pull request that no dispatch range or keep line of the local ledger ties (advisory). No code for this change lands before this rule is merged.
+> One scoped exception to that hook rule (owner decisions, 05/11/2026 and 15/12/2026; design in `docs/specs/release-0.1.8.md`, package 7, `docs/specs/auto-gate-start-of-work.md` and `docs/specs/route-evidence.md`): the opt-in auto gate denies each file write by a file tool on a branch when Delegation mode is `auto`, the user opted in during setup and no keep or handoff decision was recorded for that branch of that repository in the last 14 days, up to the cap below. The repository is the common Git folder of the checkout that holds the hook's working folder, so linked worktrees share it, and the branch is the one its `HEAD` names; to find them it reads only the `.git` file of a linked worktree, `commondir` and `HEAD`, each at most 1 KiB, and stores neither path nor branch name, only digests in a file name. Under the same conditions, lifetime, state and claim, it also denies each Bash call that, read lexically, starts a branch or a worktree (owner decisions, 08/12/2026 and 13/12/2026; design in `docs/specs/auto-gate-start-of-work.md`): `git worktree add` with a path, `git switch` with `-c`, `-C` or `--create` and a branch name, or `git checkout` with `-b` or `-B` and a branch name, each with only the options the spec lists, and with any number of `-C <path>` before the verb; such a call is claimed for the new branch when the command names it with a literal word, and is no decision otherwise. It reads the command line by line and link by link (`&&`, `||`, `;`, `|`), ignoring redirections, comments and the bodies of here-documents, so a start of work beside other commands counts. It makes no decision on a link it cannot classify with certainty (aliases, `eval`, `sh -c`, subshells, loops and other compound commands, a git verb or option that comes from a variable or a substitution, a help form such as `-h` or `--help`, an option the spec does not list or whose position it cannot place), and such a link does not hide a start of work in another link. A variable or a substitution in a path or start-point argument does not stop the reading, because nothing is expanded or run. It never tries to find file writes inside a shell command. It reads the command in memory only, and never stores, logs or sends it. A branch gets up to three denials in 14 days from the first denial, shared by file tools and Bash; `ledger.py start --kind implement` and an allowed `record.py keep` record the decision for the branch of their checkout or the branch they name. After three denials, each matching call without a recorded decision goes through normal permissions and gets a notice that no decision is recorded. It acts on the Delegation mode of the canonical machine settings only (the environment may only turn the gate off), and on the repository that holds the hook's working folder, whatever the command changes to. It makes no decision on a detached or unreadable `HEAD` and in worker mode. Because its Bash matcher hands every Bash call to the hook before any check, the hook is launched as the run-name gate is: the script named by its absolute path under `${CLAUDE_PLUGIN_ROOT}`, run by an interpreter from a fixed list of absolute paths, never looked up through `PATH`, in the host's exec form where it is supported, and the script decides nothing unless its own real path lies inside the plugin root. It allows on every other path and silently on any error, never blocks a session start, a stop or a read, and `FNL_AUTO_GATE=off` removes it. No hook other than the scoped exceptions that say they may deny blocks. `merge_check.py` names, in one `note` line that changes no verdict or exit code, the agent commits of a pull request that no dispatch range or keep line of the local ledger ties (advisory). No code for this change lands before this rule is merged.
 
-Changes against today's text:
+Scope carried forward from the per-branch design:
 1. Bucket: (common Git folder, branch) instead of the nearest `.git` entry; the reads of `.git`, `commondir` and `HEAD` are new.
-2. Lifetime: 14 days per branch instead of an 8-hour window per repository; one denial per branch instead of per window.
-3. A Bash start of work is claimed for the literal new branch; a branch name from a variable or a substitution is now no decision.
+2. Lifetime and cap: 14 days per branch, with up to three denials shared by file tools and Bash.
+3. A Bash start of work counts for the literal new branch. A branch name from a variable or substitution produces no decision.
 4. Who records a decision, and `--branch`, are stated.
 5. No decision on a detached `HEAD` and in worker mode.
 6. The merge note is stated as advisory.
-Everything else is today's text.
 
 ## Units
 
 1. **Rule and privacy** (docs, owner approval first): `CLAUDE.md` bullet, `PRIVACY.md` auto gate and ledger sections, this spec's status. Test: `tests/test_spec_status.py`, `check-references.py`.
 2. **Records**: `ledger.py start` `head0` and `--branch`; `record.py keep` `--branch`, `--missing`, the keep line (every shared copy identical); `load()` skips `keep`. Tests: `tests/test_ledger.py`, the `record.py` tests, the copy check.
-3. **Gate per branch**: `scripts/auto_gate.py` (key, lifetime, cap, retirement), `scripts/auto_gate_hook.py` (branch read, literal branch claim, worker mode). Tests: `tests/test_auto_gate.py`, `tests/test_auto_gate_hook.py`. Live check on Claude Code: one worktree dispatch with `--branch`, no denial; a host write on a new branch, one denial.
+3. **Gate per branch**: `scripts/auto_gate.py` (key, lifetime, cap, retirement), `scripts/auto_gate_hook.py` (branch read, literal branch claim, worker mode). Tests: `tests/test_auto_gate.py`, `tests/test_auto_gate_hook.py`. Live check on Claude Code: one worktree dispatch with `--branch`, no denial; on a fresh branch, three denials and subsequent writes continuing through normal permissions with the notice. Live confirmation of context without a permission decision remains open.
 4. **Merge note**: `merge_check.py` route evidence note. Tests: `tests/test_merge_check.py` with the fixture.
 5. **Docs that describe the product**: `route.md`, `keep-receipt.md`, `delegation-mode.md` enforcer line, `help` pages, `setup` `check.md`, `upgrades.json` (old 8-hour state files expire unused), `README.md` where it states the window.
 
 ## Acceptance criteria
 
-1. Two branches of one repository each get one denial at their first write; a third write on either is allowed; linked worktrees on one branch share one claim.
+1. Two branches of one repository each get three denials before later calls proceed with the fixed notice. Linked worktrees on one branch share its count. Concurrent calls use the same cap.
 2. `ledger.py start --kind implement --branch x` before `git worktree add -b x p` leads to no denial for the creation or for writes in `p`.
 3. `record.py keep` writes the decision for its branch and one keep line with exactly the Part B fields; a refused keep writes neither.
 4. `needs-context` without `--missing`, or `--missing` with another reason, exits 2 and writes nothing; an unknown word is a usage error.

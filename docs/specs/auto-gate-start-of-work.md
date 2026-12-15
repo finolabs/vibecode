@@ -1,10 +1,10 @@
 # Auto gate: the start of work, and keep after routing
 
-Status: implemented; for 0.4.0. Fix 1 ships with the Bash matcher and the widened reader (owner decisions 08/12/2026 and 13/12/2026). Host acceptance was recorded on Claude Code 2.1.346; Code Mode remains unverified. The rule text in `CLAUDE.md` (the auto gate bullet) governs; this spec may only narrow it.
+Status: implemented; for 0.4.0. Fix 1 ships with the Bash matcher and the widened reader (owner decisions 08/12/2026 and 13/12/2026). Host acceptance was recorded on Claude Code 2.1.346; Code Mode remains unverified. The owner approved the 0.4.1 denial cap on 15/12/2026. Its live notice acceptance is pending. The rule text in `CLAUDE.md` (the auto gate bullet) governs; this spec may only narrow it.
 
 ## Problem
 
-The opt-in auto gate (`docs/specs/release-0.1.8.md`, package 7) asks the agent to run the keep-or-hand-off step of `delegate` before it starts work in a repository under Delegation mode `auto`. It does so by denying the first file write of `Write`, `Edit`, `MultiEdit` or `NotebookEdit` when no decision was recorded for that repository in the last 8 hours.
+The opt-in auto gate (`docs/specs/release-0.1.8.md`, package 7) asks the agent to run the keep-or-hand-off step of `delegate` before it starts work in a repository under Delegation mode `auto`. It denies writes by `Write`, `Edit`, `MultiEdit` or `NotebookEdit` without a recorded decision, up to three denials per branch in 14 days.
 
 Before Fix 1, the gate had two gaps:
 
@@ -13,7 +13,7 @@ Before Fix 1, the gate had two gaps:
 
 ## Fix 1: gate the start of work
 
-The hook also reads `Bash` calls. Under the same conditions as today (Delegation mode `auto`, the gate turned on in setup, no decision and no denial for the repository in the window), it may deny the first `Bash` call whose command, read lexically, starts a branch or a worktree. It uses the same state file, the same claim (`claim_denial`, keyed by `repository_key` of the hook's working folder) and the same fixed deny message. A Bash denial and a file-tool denial share that one claim: either one suppresses the other within the window.
+The hook also gates `Bash` calls whose commands lexically start a branch or a worktree and name a literal branch. Under the [per-branch design](route-evidence.md), a recent keep or handoff opens the branch. Without one, Bash and file tools share three denials over 14 days from the first denial. The fixed denial message tells the agent to record the decision, and retries use the same count. After the cap each eligible call proceeds through normal permissions with a fixed notice that the branch has no recorded decision.
 
 ### Lexical contract
 
@@ -41,15 +41,15 @@ The path after each `-C` must be nonempty and cannot start with `-`. For example
 After the user opted in, only these repository-controlled inputs can affect the outcome:
 
 - **The settings the hook reads.** The opt-in (`## Auto gate`) and the Delegation mode (`## Delegation mode`) are read only from the canonical host config under the data root, never from `ORCHESTRATION_HOST_CONFIG`. The environment, which a project's host settings can set, may only turn the gate off: `FNL_AUTO_GATE` with an off value, or `FNL_DELEGATION_MODE` with any value other than `auto`. A project can therefore switch the gate off, which is intended, and never on.
-- **The claim bucket.** `repository_key` takes the hook's working folder (the hook input's `cwd`) and walks up to the nearest folder holding a `.git` entry of any type; it tests existence only and reads no contents. A nested folder with its own `.git` entry is its own bucket and gets its own first denial; that only repeats the nudge and never clears another bucket. A working folder in no repository is no decision.
-- **The command.** It decides only whether a Bash call is a candidate. It never selects the bucket, the config or the state: `cd other && git switch -c x` is claimed for the repository that holds the hook's working folder, and when that folder is in no repository the call is no decision, whatever folder the command changes to.
+- **The claim bucket.** The hook walks up from its `cwd` to the nearest `.git` entry. The repository key uses the common Git folder, so linked worktrees share it. A Bash start counts for the literal branch it names, and a file tool counts for the branch in `HEAD`. A working folder outside a repository or an unknown branch produces no decision.
+- **The command.** It identifies a candidate and its literal branch name. The repository, config and state come from the hook's working folder and the machine settings. For example, `cd other && git switch -c x` counts for branch `x` of the repository that holds the hook's working folder.
 
 ### What it never does
 
-- It never denies a Bash call that is not one of those forms, and never tries to find file writes inside a shell command: that cannot be classified with certainty.
-- It never stores, logs or sends the command text. It matches in memory and exits; the state file keeps only what it keeps today (decision, decided, denied).
+- Only the listed Bash forms are eligible. The reader leaves file writes through Bash, including Python and `sed`, to normal permissions. A second task on the same branch has no separate gate decision.
+- It never stores, logs or sends the command text. It matches in memory and exits. The state file keeps only the decision, timestamps and bounded count described in the [per-branch design](route-evidence.md).
 - It never denies on an error, a missing or unsafe config or state, malformed input or an oversized input; `FNL_AUTO_GATE=off` removes it.
-- It never returns `permissionDecision: "allow"`; every path except a denial prints nothing.
+- It never returns `permissionDecision: "allow"`. At the cap it exits 0 with `hookSpecificOutput.additionalContext` and no `permissionDecision` field. All other allowed paths print nothing.
 - It does not cover Codex or Antigravity, aliases or work started by any other tool.
 - It never decides on a command started by `Monitor` (see "Monitor commands" below).
 
@@ -64,6 +64,8 @@ The auto gate entry in `.claude-plugin/hooks.json` matches `Write|Edit|MultiEdit
 - The hook classifies the command before it reads any config or state, so a Bash call that does not start work requires only the launch and in-memory classification. It reads neither config nor state.
 
 ### Fail-open at the host
+
+The [Claude Code hook reference](https://code.claude.com/docs/en/hooks) documents `PreToolUse` additional context and the normal permission flow on exit 0. Acceptance on the host still needs to confirm that it delivers the notice when `permissionDecision` is omitted.
 
 The script's silent exit covers only failures it reaches. A failure the host sees (no interpreter started, a timeout, output it cannot parse) is decided by the host. The current host documentation (checked 09/12/2026, [Hooks reference](https://code.claude.com/docs/en/hooks) and [Code Mode](https://code.claude.com/docs/en/code-mode)) says: a command hook's `onFailure` takes `"continue"` or `"block"` and needs Claude Code v2.1.295 or later; without it a timed-out `PreToolUse` hook refuses the call from v2.1.329 on (on a call from Code Mode), while another failure, such as a missing script, goes on to the permission checks "with rare exceptions".
 
@@ -109,15 +111,15 @@ Two task sessions under `auto`, each denied at its first write, kept every task 
 
 ## Acceptance criteria
 
-1. With the gate on and no decision, Bash `git worktree add -b x p`, `cd r && git switch -c x` and `git checkout -B x`, each from a clean claim, are denied once with the fixed message, then allowed within the window.
+1. With the gate on and no decision, Bash `git worktree add -b x p`, `cd r && git switch -c x` and `git checkout -B x` each deny three times from a fresh branch state. The fourth and later calls in the window emit the fixed notice and continue through normal permissions.
 2. Positive reader cases include a later line, a pipe, redirections, repeated `-C`, quoted operands with variables, a substitution in an operand and a start beside an opaque link or a here-document. Negative cases include quoted command text, a here-document body, a comment, compound commands, command wrappers, dynamic verbs or options, ordinary Git commands, help and unlisted options. An oversized event allows silently and a 60 KiB hostile command stays inside the script's time limit.
 3. With the gate off in config, or `FNL_AUTO_GATE=off`, every Bash call is allowed.
-4. No written file holds any of the command text; the hook prints only the fixed denial or nothing, records no metrics event and adds no network path.
-5. A Bash denial suppresses a later file-tool denial for the same repository within the window, and a file-tool denial suppresses a later Bash denial; both deny again after the window expires.
+4. No written file holds command text. The hook prints a fixed denial, a fixed notice at the cap, or nothing. It records no metrics event and adds no network path.
+5. Bash and file tools update the same per-branch count atomically. Both deny again after the 14-day window expires. A recorded decision stops denials and notices immediately.
 6. A decision recorded within the window allows a start of work; malformed or oversized hook input, a non-string command, a missing `cwd` and a Bash event whose `tool_input` holds a key other than `command`, `description`, `timeout` and `run_in_background` allow with no claim.
 7. A Delegation mode of `auto` set only through `ORCHESTRATION_HOST_CONFIG` or `FNL_DELEGATION_MODE` does not turn the gate on; `FNL_DELEGATION_MODE` set to another value turns it off.
 8. A start of work from a working folder in no repository is allowed with no claim, even when the command changes into a repository; one from a repository's subfolder claims that repository, even when the command changes into another.
-9. Launch: the manifest's auto gate entry matches `Write|Edit|MultiEdit|NotebookEdit|Bash|Monitor` and sets `onFailure: continue`. With the real gate on headless Claude Code 2.1.346, the first Bash `git worktree add` was denied and the next went through. Monitor went through. A planted repository `scripts/auto_gate_hook.py` and a planted `python3` on `PATH` did not run. A `CLAUDE_CODE_SHELL_PREFIX` from project settings reached a shell-form control hook and did not reach the exec-form hook. The plugin-root check also has a negative script test. The host failure checks and the Code Mode gap are recorded above.
+9. Launch: the manifest's auto gate entry matches `Write|Edit|MultiEdit|NotebookEdit|Bash|Monitor` and sets `onFailure: continue`. In the 0.4.0 check on headless Claude Code 2.1.346, the first Bash `git worktree add` was denied and the next went through. Monitor went through. A planted repository `scripts/auto_gate_hook.py` and a planted `python3` on `PATH` did not run. A `CLAUDE_CODE_SHELL_PREFIX` from project settings reached a shell-form control hook and did not reach the exec-form hook. The plugin-root check also has a negative script test. The host failure checks and the Code Mode gap are recorded above.
 10. `record.py keep` with the route on another family and reason `hard-grade` exits 2, prints the refusal line, and writes no decision file.
 11. With reason `needs-context` it exits 0, writes the decision, prints `keep route: <agent> <model>` and then the unchanged receipt line.
 12. With the route on the coordinator's exact install any reason is allowed; with the route on another install of the coordinator's family, `hard-grade` is refused as in 10.

@@ -12,11 +12,11 @@ To change a preference, show the requested headings and values and write only wh
 
 | Mode | Enforcer and limits |
 | --- | --- |
-| `auto` | On Claude Code, the opt-in auto gate can deny the first file write or Bash branch/worktree start once per branch in 14 days. An implementation ledger start or keep receipt records the decision for the branch of its checkout or the one `--branch` names. A decision or prior denial lets later calls on that branch through until expiry. The hook reads Bash commands in memory and allows on errors. Elsewhere, agent judgment is advisory. |
+| `auto` | With the Claude Code opt-in, the gate denies file writes and recognized Bash branch/worktree starts until a keep or handoff, capped at three denials per branch in 14 days. Later calls proceed with a notice that no decision is recorded. An implementation ledger start or keep receipt records the decision for the branch of its checkout or the one `--branch` names. The hook reads Bash commands in memory. Errors allow silently. Elsewhere, agent judgment is advisory. |
 
 The gate requires opt-in and Delegation mode `auto` in canonical machine settings. It reads `delegation.auto_gate` and `delegation.mode` in converted `settings.json`, or the corresponding headings in canonical `host.md`. The environment may only turn the gate off.
 
-A first hook event of 64 KiB or more is allowed without consuming the single deny. A hook killed during a state write may leave a `.auto-gate-<hex>` temporary file in the state folder. These files do not count as decisions or denials; automatic cleanup is not implemented. Stale files can be removed by hand when no writer is active.
+The gate uses one decision per branch. Second tasks on that branch and Bash file writes through Python or `sed` are outside its checks. Events of 64 KiB or more consume no denial. A hook killed during a state write may leave a `.auto-gate-<hex>` temporary file in the state folder. These files do not count as decisions or denials; automatic cleanup is not implemented. Stale files can be removed by hand when no writer is active.
 
 Turn the gate off with `/setup mode auto-gate off` or `FNL_AUTO_GATE=off`.
 
