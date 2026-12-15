@@ -9,7 +9,6 @@ if __name__ == "__main__":
 
 import json
 import re
-import shlex
 import signal
 from collections import deque
 from contextlib import ExitStack, contextmanager
@@ -305,7 +304,7 @@ def short_enough(text, size):
 
 def cut(item, directory=None, number=1):
     from output_secrets import scan, mask
-    from output_store import STORE, parent_path, record_name, session_name
+    from output_store import STORE, find_command, parent_path, record_name, session_name
     tool, response, content, words, session, cwd = item
     size = bytes_used(content)
     raw_lines = lines_of(content)
@@ -368,8 +367,7 @@ def cut(item, directory=None, number=1):
     path = directory / record_name(number, kind)
     if any(ord(char) < 32 or ord(char) == 127 for char in str(path)):
         raise ValueError("unprintable output path")
-    script = shlex.quote(str(Path(__file__).absolute().with_name("output.py")))
-    search = f"python3 -I {script} find --session {shlex.quote(session)} WORDS"
+    search = find_command(session)
     header = f"Output: {size} bytes, {len(raw_lines)} lines. Full output: {path}"
     header += f" | Search: {search} | Masked values: {masked_count}."
     text = header + "\n" + summary

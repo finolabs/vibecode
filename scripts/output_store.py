@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import stat
 import sys
 import time
@@ -44,6 +45,11 @@ def session_digest(session):
 
 def session_name(cwd, session):
     return f"{project_digest(cwd)}-{session_digest(session)}"
+
+
+def find_command(session):
+    script = shlex.quote(str(Path(__file__).absolute().with_name("output.py")))
+    return f"python3 -I {script} find --session {shlex.quote(session)} WORDS"
 
 
 def run_scoped():
@@ -181,9 +187,9 @@ def remove_record(folder, name, info):
     os.unlink(name, dir_fd=folder)
 
 
-def inventory(store):
+def inventory(store, *, only=None):
     files = []
-    for session in os.listdir(store):
+    for session in ([only] if only is not None else os.listdir(store)):
         if session in (COUNTERS, SAVINGS) and run_scoped():
             continue
         if not SESSION.fullmatch(session):
@@ -197,6 +203,29 @@ def inventory(store):
                 check_record(info)
                 files.append((session, name, int(match[1]), info))
     return files
+
+
+def compact_outputs(cwd, session, budget):
+    if len(session) > 256 or budget <= 0:
+        return ""
+    command = find_command(session)
+    if any(ord(char) < 32 or ord(char) == 127 for char in command):
+        return ""
+    try:
+        with open_parent() as (path, parent), open_store(path, parent) as store:
+            files = inventory(store, only=session_name(cwd, session))
+    except (OSError, ValueError, RuntimeError):
+        return ""
+    oldest = time.time_ns() - MAX_AGE * 10**9
+    recent = sorted((row for row in files if row[3].st_mtime_ns >= oldest),
+                    key=lambda row: (row[3].st_mtime_ns, row[2]), reverse=True)[:5]
+    rows = [f"#{number} {RECORD.fullmatch(name)[2]} {info.st_size} B" for _, name, number, info in recent]
+    while rows:
+        text = "\nStored outputs: " + ", ".join(rows) + f"\nFind: {command}\n"
+        if len(text) <= budget:
+            return text
+        rows.pop()
+    return ""
 
 
 def trim(store, files, incoming=0, *, expire_only=False):
