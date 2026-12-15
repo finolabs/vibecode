@@ -2,7 +2,7 @@
 
 Use this when `release-branch` is on and a release branch `dev/vX.Y.Z` is open. It decides which review, test and merge comes when. Other skills say how to do each step. Following the order is advisory (agent judgment).
 
-Before you review, test or merge, run `release_stage.py` of `review-gate` from the repository: it prints the stage, the next action and what is missing. Without that script, find the stage by hand from the open pull requests, their reviews and the last test run. Then `review_route.py` does not refuse an early review, and `merge_check.py` still asks for a security review on a unit pull request, and for a test receipt when `deferred-tests` is explicitly on: those lines alone do not stop the owner's go.
+Before you review, test or merge, run `release_stage.py` of `review-gate` from the repository. It prints the stage, the next action and what is missing.
 
 Read the table from the top and take the first row that matches.
 
