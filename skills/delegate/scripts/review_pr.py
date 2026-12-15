@@ -522,6 +522,16 @@ def admitted(eligible, report, kind):
     return answer is True or (answer == "pending" and report["verdict"] == "REWORK")
 
 
+def part_state(state, reports, head, part):
+    """A part rules on its own retries and earlier heads. Its siblings' findings stay open."""
+    if part is None:
+        return state
+    siblings = {report["cid"] for report in reports if report["head"] == head and report.get("part")
+                and report["part"] != part and report["cid"] is not None}
+    return {"open": {key: source for key, source in state["open"].items() if key[0] not in siblings},
+            "unresolved": {cid: source for cid, source in state["unresolved"].items() if cid not in siblings}}
+
+
 def kind_history(comments, can_write, kind, reconciled=None, eligible=None):
     """Walk one marker kind's counted reports in creation order (`reports`). Each report gets `counted` (an APPROVE only when its
     structure is valid and its rulings retire exactly the open ids) and `ids` it opened; returns (reports, final
@@ -533,16 +543,18 @@ def kind_history(comments, can_write, kind, reconciled=None, eligible=None):
     found = reports(comments, can_write, kind)
     for report in found:
         apply_reconciliations(state, reconciled, (report["created"], report["index"]))
-        matched = rulings_problem(report["body"], report["head"], state, report["verdict"]) is None
+        scope = part_state(state, found, report["head"], report.get("part"))
+        matched = rulings_problem(report["body"], report["head"], scope, report["verdict"]) is None
         if report["verdict"] == "APPROVE":
             matched = matched and report["count"] == 0
+        report["ruled"] = matched and report["count"] is not None
         report["counted"] = report["verdict"] == "REWORK" or matched
         if report["counted"] and not admitted(eligible, report, kind):
             report["counted"], report["refused"] = False, True
             continue
         if matched:
             kept = still_blocking(rulings(report["body"]))
-            state = {"open": {key: head for key, head in state["open"].items() if key in kept}, "unresolved": {}}
+            state["open"] = {key: head for key, head in state["open"].items() if key not in scope["open"] or key in kept}
         if report["verdict"] != "REWORK":
             continue
         cid = report["cid"]
@@ -563,11 +575,16 @@ def kind_state(comments, can_write, kind, eligible=None):
 
 def report_problem(body, comments, can_write, eligible=None):
     """Why posting `body` (marker first line) on a pull request with `comments` breaks the round rules, or None."""
-    match = MARKER.fullmatch(body_lines(body)[0])
+    lines = body_lines(body)
+    match = MARKER.fullmatch(lines[0])
     if not match:
         return "the first line is not a review marker"
     problem = structure_problem(match[3], body)
-    return problem or rulings_problem(body, match[2], kind_state(comments, can_write, match[1], eligible), match[3])
+    if problem:
+        return problem
+    part = review_part((lines + [""])[1], match[1])
+    reports, state = kind_history(comments, can_write, match[1], eligible=eligible)
+    return rulings_problem(body, match[2], part_state(state, reports, match[2], part), match[3])
 
 
 def uncounted_approvals(comments, can_write, eligible=None):

@@ -127,6 +127,34 @@ class VersionFlowTest(unittest.TestCase):
         release["comments"].append(comment(report("code", "APPROVE", direct)))
         self.assert_gate(0, "MERGE OK")
 
+    def test_fix_round_needs_every_part_every_open_id_and_the_same_base(self):
+        import review_route
+
+        self.repo.settings()
+        _, parts, approval, ledger = self.repo.security_fix()
+        release = self.repo.release([*parts, approval])
+        with (patch.object(review_route, "local_ledger", return_value=ledger),
+              patch.object(review_route, "author_evidence", return_value=(("claude",), {}))):
+            self.assert_gate(0, "MERGE OK")
+            only_first = dict(approval, body=approval["body"].replace(ruling(102) + "\n", ""))
+            release["comments"] = [*parts, only_first]
+            self.assert_gate(1, "BLOCK security review")
+            release["comments"] = [parts[0], only_first]
+            self.assert_gate(1, "no-baseline")
+            release["comments"] = [*parts, approval]
+            with patch.object(review_route, "author_evidence", return_value=(("codex",), {})):
+                self.assert_gate(1, "no-baseline")
+            self.repo.git("switch", "-q", "main")
+            tip = self.repo.commit({"base.py": "changed base\n"})
+            self.repo.git("switch", "-q", self.repo.branch)
+            self.repo.git("merge", "-q", "--no-edit", "main")
+            new_head = self.repo.git("rev-parse", "HEAD")
+            release.update(baseRefOid=tip, headRefOid=new_head)
+            release["comments"] = [*parts, dict(approval, body=approval["body"].replace(
+                mc.comment_marker(approval)[2], new_head)), comment(report("code", "APPROVE", new_head))]
+            self.repo.receipt()
+            self.assert_gate(1, "base-moved")
+
     def test_conflict_resolution_outside_changelog_is_uncovered(self):
         self.repo.settings()
         first = self.repo.unit(2, {"code.py": "first unit\n"})

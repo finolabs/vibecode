@@ -231,6 +231,25 @@ class VersionRepository:
                                     isCrossRepository=False)
         return data
 
+    def security_fix(self):
+        """A split review followed by a covered fix, with posting evidence for all three comments."""
+        head = self.land(self.unit(2, {"code.py": "unit\n"}))
+        parts = [comment(report("security", "REWORK", head).replace("model=synthetic", f"part={i}/2"),
+                         cid=100 + i) for i in (1, 2)]
+        fixed = self.land(self.unit(3, {"code.py": "fixed unit\n"}))
+        approval = comment(report("security", "APPROVE", fixed, rulings=[ruling(101), ruling(102)]).replace(
+                               " model=synthetic", ""),
+                           cid=103, at="2026-11-03T01:00:00Z")
+        self.receipt()
+        rows = []
+        for item, oid in zip([*parts, approval], [head, head, fixed]):
+            cid = mc.comment_id(item)
+            rows.extend([dict(event="start", id=f"r{cid}", ts="2026-11-01T00:00:00Z", kind="review",
+                              agent="codex", model="synthetic", review_kinds=["security"]),
+                         dict(event="finish", id=f"r{cid}", ts="2026-11-03T02:00:00Z", outcome="accepted",
+                              reviewed_head=oid, review_posted=True, review_comments=[cid])])
+        return head, parts, approval, "\n".join(json.dumps(row) for row in rows)
+
     def gh(self, *args):
         if args[:2] == ("repo", "view"):
             return "main\n"

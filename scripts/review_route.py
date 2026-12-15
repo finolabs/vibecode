@@ -1454,7 +1454,29 @@ def record_d(checkout, h0, h1, tip, fetch=True):
         raise Whole("error") from None
 
 
-def kind_round(comments, can_write, kind, h1, tip, checkout, ledger, fetch=True):
+def round_eligibility(ledger, reviews, authors):
+    """Apply the baseline's posting, route and independence rules to a report."""
+    def eligible(report, literal, named):
+        second = marker_second(report)
+        family = marker_family(second)
+        if family is None:
+            return False
+        if reviews.get((report["cid"], family)) is None:
+            return "pending"
+        if not marker_tied(reviews, report["cid"], family, second):
+            return False
+        dispatch = reviews[(report["cid"], family)][1]
+        try:
+            excepted = dispatch_exception(dispatch, ledger)
+            routed = dispatch_kinds(dispatch, ledger)
+        except (ValueError, KeyError, TypeError, AttributeError):
+            raise Whole("no-ledger") from None
+        return (review_pr.exception_field(second) == (None, None) and excepted is None
+                and review_pr.routed_for(routed, literal) and family not in authors())
+    return eligible
+
+
+def kind_round(comments, can_write, kind, h1, tip, checkout, ledger, fetch=True, *, version=False):
     """One kind's round view: {next, latest, count, baseline, base, scope, diff, open, unresolved}. `ledger` is the
     local ledger's text or None. A head already reviewed keeps its round, ordered by its first attempt, and only a
     round before it can be the baseline. The baseline is the marker `review_pr.decide` selects at that earlier head,
@@ -1472,6 +1494,7 @@ def kind_round(comments, can_write, kind, h1, tip, checkout, ledger, fetch=True)
             "count": history[-1]["count"] if history else None, "known": bool(history), "baseline": None,
             "base": None, "diff": None, "open": sorted(state["open"]),
             "unresolved": sorted(state["unresolved"], key=lambda cid: (cid is None, cid or 0))}
+    version = version and kind == "security"
     try:
         if not earlier:
             raise Whole("first-round")
@@ -1496,36 +1519,21 @@ def kind_round(comments, can_write, kind, h1, tip, checkout, ledger, fetch=True)
                 evidence.append((base, diff, authors))
             return evidence[0]
 
+        tied_report = round_eligibility(ledger, reviews, lambda: authored()[2])
+
         def eligible(report, literal, named):
-            """True when today's ledger tie qualifies the report as a baseline, "pending" when no dispatch recorded
-            it, else False: the filter `review_pr.decide` applies before it chooses (owner decisions, 11/12/2026)."""
-            if report.get("part"):
-                return False  # A single part did not review the whole range.
-            second = marker_second(report)
-            family = marker_family(second)
-            if family is None:
-                return False
-            if reviews.get((report["cid"], family)) is None:
-                return "pending"
-            if not marker_tied(reviews, report["cid"], family, second):
-                return False
-            # A review under an owner exception counts only at its own head, so it is never a baseline: neither when
-            # its marker names the exception nor when its dispatch recorded one (docs/specs/review-scope.md D1 rule 5).
-            # A marker earns a baseline only for a kind its dispatch was routed for (review-scope.md I6).
-            try:
-                dispatch = reviews[(report["cid"], family)][1]
-                excepted = dispatch_exception(dispatch, ledger)
-                routed = dispatch_kinds(dispatch, ledger)
-            except (ValueError, KeyError, TypeError, AttributeError):
-                raise Whole("no-ledger") from None
-            if review_pr.exception_field(second) != (None, None) or excepted is not None:
-                return False
-            if not review_pr.routed_for(routed, literal):  # the report's own literal kind
-                return False
-            return family not in authored()[2]
-        marker = review_pr.decide(comments, can_write, kind, [h0], eligible, walk or (lambda *_: True))
-        if marker is None or not marker["survived"] or eligible(marker, marker["kind"], h0) is not True:
+            return (version or not report.get("part")) and tied_report(report, literal, named)
+
+        kept, _ = review_pr.candidates(comments, can_write, kind, [h0], eligible, walk or (lambda *_: True))
+        marker = review_pr.latest(kept)
+        if (marker is None or eligible(marker, marker["kind"], h0) is not True
+                or (version and not marker["ruled"])):
             raise Whole("no-baseline")
+        if part := marker.get("part"):
+            for i in range(1, part[1] + 1):
+                chosen = review_pr.latest([report for report in kept if report.get("part") == (i, part[1])])
+                if chosen is None or not chosen["ruled"] or eligible(chosen, kind, h0) is not True:
+                    raise Whole("no-baseline")
         base, diff, _ = authored()
         view.update(baseline=h0, base=base, diff=diff, scope="narrowed")
     except Whole as whole:
@@ -1572,7 +1580,13 @@ def pull_request(args, fields):
 def show_rounds(args, kinds):
     """`--rounds`: read-only, routes nothing; 0 when everything could be read, else 2."""
     try:
-        pr, comments = pull_request(args, "comments,headRefOid,baseRefOid")
+        gate = version_gate() if "security" in kinds else None
+        context = gate.release_context(args.repo) if gate else None
+        fields = "comments,headRefOid,baseRefOid"
+        if context is not None:
+            fields += ",baseRefName,headRefName,isCrossRepository"
+        pr, comments = pull_request(args, fields)
+        version = context is not None and gate.version_mode(pr, args.repo, context) == "version"
     except (OSError, ValueError, KeyError, TypeError, AttributeError, review_pr.Unknown):
         print("cannot read the pull request's review rounds", file=sys.stderr)
         return 2
@@ -1586,7 +1600,9 @@ def show_rounds(args, kinds):
     views, lines, deltas = {}, [], []
     try:
         for kind in kinds:
-            views[kind] = kind_round(comments, can_write, kind, pr["headRefOid"], pr["baseRefOid"], Path.cwd(), ledger)
+            options = {"version": True, "fetch": False} if version and kind == "security" else {}
+            views[kind] = kind_round(comments, can_write, kind, pr["headRefOid"], pr["baseRefOid"],
+                                     context[0] if options else Path.cwd(), ledger, **options)
             complete = complete and views[kind]["scope"] != "whole:error" and not views[kind].get("unreadable")
             lines.extend(round_lines(kind, views[kind], urls))
     except (OSError, ValueError, KeyError, TypeError, AttributeError, review_pr.Unknown):

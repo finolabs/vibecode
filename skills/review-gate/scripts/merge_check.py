@@ -1294,8 +1294,37 @@ def standalone_approval(pr, verdict, walk, kind, heads):
         return False
 
 
+def version_fix_problem(pr, can_write, root, cid):
+    """Require a qualified baseline and independent posting for an unsplit security fix round."""
+    import review_pr
+    import review_route
+
+    head = pr["headRefOid"]
+    comments = pr["comments"]
+    rounds = review_pr.review_rounds(comments, can_write, "security")
+    earlier = rounds[:rounds.index(head)] if head in rounds else rounds
+    previous = review_pr.decide(comments, can_write, "security", earlier[-1:]) if earlier else None
+    if previous is None or not (previous.get("part") or previous["verdict"] == "REWORK"):
+        return None
+    try:
+        ledger = review_route.local_ledger()
+        view = review_route.kind_round(comments, can_write, "security", head, pr["baseRefOid"], root, ledger,
+                                      fetch=False, version=True)
+        if view["baseline"] is None:
+            return f"fix round has no baseline ({view['scope'].removeprefix('whole:')}); review the whole version in parts"
+        report = next(report for report in review_pr.reports(comments, can_write, "security") if report["cid"] == cid)
+        reviews = review_route.posted_reviews(head, ledger)
+        tied = review_route.round_eligibility(
+            ledger, reviews, lambda: review_route.author_evidence(root, ledger, base=view["base"], head=head)[0])
+        if tied(report, "security", head) is not True:
+            return "fix round needs an independent reviewer recorded in the local ledger"
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, StopIteration, review_route.Whole):
+        return "fix round evidence could not be read"
+    return None
+
+
 def evaluate_reviews(pr, can_write, kinds, *, independent=False, families=None, fallback_family=None,
-                     changed_files=None, repo=None, carry=None, owner_exceptions=None, history=None):
+                     changed_files=None, repo=None, carry=None, owner_exceptions=None, history=None, version_root=None):
     """Apply the review rules and return the reviewed heads of the counted approvals."""
     head = pr["headRefOid"]
     ok, lines = True, []
@@ -1350,6 +1379,10 @@ def evaluate_reviews(pr, can_write, kinds, *, independent=False, families=None, 
             # One pass posting both markers was the low-risk lane, folded into the docs kind (decision 6).
             ok = False
             lines.append(f"BLOCK {label} review: took the low-risk lane, which no longer applies; post a full {kind} review")
+        elif (version_root is not None and kind == "security" and part is None
+              and (problem := version_fix_problem(pr, can_write, version_root, verdict[4]))):
+            ok = False
+            lines.append(f"BLOCK security review: {problem}")
         elif exception_field(verdict[3]) != (None, None):
             # An owner exception counts only at its own head, never carried (docs/specs/review-scope.md D1 rule 5).
             exc, problem = exception_field(verdict[3])
@@ -1375,6 +1408,12 @@ def evaluate_reviews(pr, can_write, kinds, *, independent=False, families=None, 
             carried = carried or steps > 0
             lines.append(f"ok    {label} review: APPROVE ({verdict[1]})" + (
                 f" at {heads[steps][:12]}, carried over {steps} base merge{'s' if steps > 1 else ''}" if steps else ""))
+    if ok and security and review_part(security[3], "security"):
+        from review_pr import kind_state
+        state = kind_state(pr["comments"], can_write, "security", walk)
+        if state["open"] or state["unresolved"]:
+            ok = False
+            lines.append("BLOCK security review: the split leaves earlier findings open")
     if stopped:
         lines.append(f"note  no review carries past {stopped}")
     # A due stop is a notice only: it never changes the verdict or exit status (docs/specs/review-rounds.md 6.2). It is
@@ -1494,7 +1533,7 @@ def review_kinds(pr, floor, allow_add):
 def evaluate(pr, can_write, lane_ok=None, *, adopted, independent=False, families=None, local_receipt=None,
              repo=None, fallback_family=None, changed_files=None, blocked_ok=False, ui_adopted=False,
              required=None, reasons=None, need_success=False, carry=None, merge_tree=None,
-             owner_exceptions=None, deferred=None, history=None, mode=None, full_run=None):
+             owner_exceptions=None, deferred=None, history=None, mode=None, full_run=None, version_root=None):
     """Return (ok, lines). `can_write(login)` answers write access; `lane_ok` and `ui_adopted` are read no
     more (the low-risk lane and the UI opt-in became review kinds, docs/specs/review-kinds.md).
     `required` is the floor of review kinds from `required_kinds` (code + security when None, the floor
@@ -1527,7 +1566,8 @@ def evaluate(pr, can_write, lane_ok=None, *, adopted, independent=False, familie
                                if kinds - floor else [])))
     ok, reviews, carried, _ = evaluate_reviews(
         pr, can_write, kinds, independent=independent, families=families, fallback_family=fallback_family,
-        changed_files=changed_files, repo=repo, carry=carry, owner_exceptions=owner_exceptions, history=history)
+        changed_files=changed_files, repo=repo, carry=carry, owner_exceptions=owner_exceptions, history=history,
+        version_root=version_root)
     lines.extend(reviews)
     if mode == "unit":
         lines.append("security: at the version")
@@ -2119,7 +2159,8 @@ def run_gate(args):
                              merge_tree=None if mode or args.ci_context is not None else merge_tree_receipt,
                              deferred=None if mode or args.ci_context is not None else deferred,
                              history=None if args.independent or args.ci_context is not None else
-                             history if mode else ledger_walk(args.repo), mode=mode, full_run=full_run)
+                             history if mode else ledger_walk(args.repo), mode=mode, full_run=full_run,
+                             version_root=root if mode == "version" else None)
         if coverage_lines:
             lines[2:2] = coverage_lines
             ok = ok and not any(line.startswith("BLOCK ") for line in coverage_lines)

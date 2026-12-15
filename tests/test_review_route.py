@@ -2238,6 +2238,23 @@ class VersionRouteTest(unittest.TestCase):
         unit["body"] = "<!-- fnl-router depth=MIN trigger=none add=security -->"
         self.assertEqual(self.route(2, "security")[:2], (0, ["claude agent capability"]))
 
+    def test_rounds_use_every_part_as_one_security_baseline(self):
+        head, parts, _, ledger = self.repo.security_fix()
+        release = self.repo.release(parts[:])
+        with (mock.patch.object(route, "local_ledger", return_value=ledger),
+              mock.patch.object(route, "author_evidence", return_value=(("claude",), {})),
+              mock.patch.object(route.review_pr, "writer_check", return_value=lambda _: True)):
+            for complete in (True, False):
+                with self.subTest(complete=complete), contextlib.redirect_stdout(io.StringIO()) as out:
+                    args = ["--rounds", "--pr", "1", "--repo", self.repo.slug, "--kind", "security"]
+                    self.assertEqual(route.main(args), 0)
+                    lines = out.getvalue().splitlines()
+                    self.assertIn(f"baseline={head}" if complete else "scope=whole:no-baseline", lines[0])
+                    self.assertIn("open security: 101#B1", lines[1])
+                    if complete:
+                        self.assertIn("open security: 102#B1", lines[2])
+                release["comments"] = parts[:1]
+
     def test_version_security_waits_for_the_full_run_and_code_lists_only_gaps(self):
         self.repo.land(self.repo.unit(2, {"code.py": "unit\n"}))
         release = self.repo.release([])

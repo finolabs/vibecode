@@ -73,7 +73,7 @@ After a security fix the head moves, and the parts that approved do not run agai
 - **Scope.** The difference between that head and the new one, whole and with its consumers, and every open finding id of every part. Code that did not change keeps the verdict it got at the base head.
 - **Marker.** One security review with no `part=` field. It counts for the whole version when it approves at the new head and rules on exactly the open ids of all the parts.
 - **Next rounds.** A fix round that ends in `REWORK` is itself the base of the next one.
-- **When it does not apply.** The conditions are those of a later round in `review-rounds.md`: the same merge base at both heads, readable history, and a reviewer family that wrote none of it. If one fails, the whole version is reviewed again, in parts if needed.
+- **When it does not apply.** The conditions are those of a later round in `review-rounds.md`: the same merge base at both heads, readable history, and a reviewer family that wrote none of it. If one fails, review the whole version again. Use `part=1/1` for a fresh whole review by one reviewer after an earlier split or `REWORK`, so the gate can tell it from a fix round. The fresh review still rules on earlier open findings.
 
 `merge_check.py` and `review_route.py` check this; which code the reviewer read is reviewer judgment, advisory.
 
