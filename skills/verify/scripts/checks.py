@@ -83,7 +83,7 @@ def write_line(report, line, *, required=True, flush=False):
         report.append((line, required))
 
 
-def run_one(name, argv, root, report=None):
+def run_one(name, argv, root, *, report=None):
     if report is None:
         done = subprocess.run(launch_argv(name, argv), cwd=root, env=run_env.environment(), check=False)
     else:
@@ -271,7 +271,7 @@ def run(changed, base, dispatch=None, *, report=None):
     # old receipt is removed and the first heavy_run launch, released after the new receipt is written or declined.
     lock = full_run_lock(code)
     try:
-        return run_list(root, code, checks, changed, base, dispatch, mode=mode)
+        return run_list(root, code, checks, changed, base, dispatch, mode=mode, report=report)
     finally:
         os.close(lock)
 
@@ -300,7 +300,7 @@ def run_list(root, code, checks, changed, base, dispatch=None, *, mode, report=N
         write_line(report, f'skipped {name}: {why}')
     for name, argv in plan:
         write_line(report, f'check {name}: {cl.check_argv(list(argv))}', required=False, flush=True)
-        result = run_one(name, argv, root, report)
+        result = run_one(name, argv, root, report=report)
         if result != 0:
             write_line(report, f'check {name} failed with exit code {result}; later checks were not run.', flush=True)
             if mode:
@@ -396,7 +396,7 @@ def merge_tree_run(base, head, *, report=None):
             return 2
         for name, argv in checks:
             write_line(report, f'check {name} on the merged tree {tree[:12]}: {cl.check_argv(list(argv))}', required=False, flush=True)
-            result = run_one(name, argv, candidate, report)
+            result = run_one(name, argv, candidate, report=report)
             if result in RESERVED:
                 write_line(report, f'no merge-tree receipt: check {name} did not run (exit {result}); no test ran')
                 return 1

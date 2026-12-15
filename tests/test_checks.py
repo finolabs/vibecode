@@ -175,7 +175,7 @@ class ChecksRunTest(unittest.TestCase):
                           "raise SystemExit(int(sys.argv[1]))\n")
         for status in (0, 3):
             with self.subTest(status=status):
-                self.store(("details", [sys.executable, script.name, str(status)]))
+                self.store(("details", [sys.executable, script.name, str(status)]), receipt=True)
                 code, out, err = self.run_cli(self.module(), "run")
                 size = len((out + err).encode())
                 if status == 0:
@@ -519,8 +519,8 @@ class ChecksRunTest(unittest.TestCase):
         module = self.module()
         original = module.run_one
 
-        def moving(name, argv, root):
-            result = original(name, argv, root)
+        def moving(name, argv, root, *, report=None):
+            result = original(name, argv, root, report=report)
             self.git('-c', 'user.name=Synthetic', '-c', 'user.email=synthetic@example.com',
                      'commit', '-q', '--allow-empty', '-m', 'Move')
             return result
@@ -586,9 +586,9 @@ class ChecksRunTest(unittest.TestCase):
         module = self.module()
         original, seen = module.run_one, []
 
-        def watching(name, argv, root):
+        def watching(name, argv, root, *, report=None):
             seen.append(self.receipt().exists())
-            return original(name, argv, root)
+            return original(name, argv, root, report=report)
 
         module.run_one = watching
         self.assertEqual(self.run_cli(module, 'run')[0], 0)
@@ -631,12 +631,12 @@ class ChecksRunTest(unittest.TestCase):
         first = self.module()
         original, inner = first.run_one, []
 
-        def during(name, check, root):
+        def during(name, check, root, *, report=None):
             # A has removed the old receipt and is running its check; B starts now and must refuse.
             second = self.module()
             inner.append(self.run_cli(second, 'run'))
             inner.append(len(self.launched()))
-            return original(name, check, root)
+            return original(name, check, root, report=report)
 
         first.run_one = during
         code, _, _ = self.run_cli(first, 'run')
@@ -845,8 +845,8 @@ class ChecksRunTest(unittest.TestCase):
         module = self.module()
         original = module.run_one
 
-        def moving(name, argv, root):
-            result = original(name, argv, root)
+        def moving(name, argv, root, *, report=None):
+            result = original(name, argv, root, report=report)
             self.git('-c', 'user.name=Synthetic', '-c', 'user.email=synthetic@example.com',
                      'commit', '-q', '--allow-empty', '-m', 'Move')
             return result
