@@ -42,7 +42,7 @@ WINDOW = 5
 CHECKER = re.compile(
     r"(?:^|[ /:_-])(?:\w*lint(?:er|s|-?ci)?|\w*check|\w*check-?style|ruff|flake8|bandit|semgrep|mypy|pyright|pytype|tsc|"
     r"biome|prettier|black|isort|clippy|vet|rubocop|sorbet|phpstan|psalm|detekt|typos|codespell|audit|fmt|format|verify|"
-    r"validate)(?=$|[ :_=-])|^(?:\S*/)?(?:\w*diff[34]?|cmp|comm)(?=$| )|^(?:kubectl|helm) (?:\S+ )*?diff(?=$| )|"
+    r"validate)(?=$|[ :_=-])|^(?:\S*/)?(?:\w*diff[34]?|cmp|comm)(?=$| )|^(?:\S*/)?(?:kubectl|helm) (?:\S+ )*?diff(?=$| )|"
     r" --?(?:(?:detailed-)?exit-?(?:code|status)|no-index|quiet|brief|strict|fail\S*|error-on\S*|max-warnings)(?=$|[ =])",
     re.I)
 # A name needs a suffix, a folder, the form `Makefile` or a second colon, so a time or `localhost:3000` is no place.
