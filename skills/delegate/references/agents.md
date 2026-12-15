@@ -13,7 +13,7 @@ For Claude Code, Codex, Antigravity and ZCode dispatches, start the wrapper argu
 For a second Claude install, pass `--claude-config-dir <absolute folder>` before `--`, and for a second
 Codex install `--codex-home <absolute folder>` (sets `CODEX_HOME`); the form chooses that value explicitly,
 using the folder registered for the routed install in host config. Any named shim must agree with the folder. Use the named shim when no folder is registered. Use the legacy inherited dispatch id for a shim or shell function without a recorded executable. Setup grants rules only for the direct recorded Codex and Antigravity programs. `brief_check.py <brief>` must succeed before any form starts.
-Use `log_scan.py show <log>` to read results; never read a raw log first (advisory, agent judgment).
+Use `log_scan.py show --full <log>` to read results; never read a raw log first (advisory, agent judgment).
 
 **Residual risk:** HOME stays, so readable credential files, other agents' config, the plugin data root
 and keychain-backed helpers remain reachable. The report says: "Protection is environment-only;
