@@ -144,11 +144,26 @@ class InstructionsWriteTest(unittest.TestCase):
 
     def test_project_companion_refuses_copied_source_rules(self):
         source = self.repo / "AGENTS.md"
-        source.write_text("# Project\n\n- Run tests.\n- Keep review notes.\n")
-        self.content.write_text("@AGENTS.md\n\nRun tests.\n")
+        first_copied = "Run the targeted tests before updating the review notes and recording the result."
+        source.write_text(f"# Project\n\n- Keep review notes.\n- {first_copied}\n")
+        self.content.write_text(f"@AGENTS.md\n\n{first_copied}\nKeep review notes.\n")
         target = self.repo / "CLAUDE.md"
         err = self.refused("preview", "--target", str(target), "--content-file", str(self.content))
-        self.assertIn("copies a rule from AGENTS.md", err)
+        self.assertEqual(err, "Instructions write refused: the CLAUDE.md companion copies a rule from "
+                              f"AGENTS.md: {first_copied[:80]}\n")
+        self.assertFalse(target.exists())
+
+    def test_project_companion_refuses_non_utf8_source(self):
+        source = self.repo / "AGENTS.md"
+        source.write_text("Run tests.\n")
+        target = self.repo / "CLAUDE.md"
+        digest, _ = self.preview(target)
+        source.write_bytes(b"\xff")
+        for args in (("preview", "--target", str(target), "--content-file", str(self.content)),
+                     ("apply", "--digest", digest, "--yes")):
+            with self.subTest(command=args[0]):
+                err = self.refused(*args)
+                self.assertEqual(err, "Instructions write refused: AGENTS.md is not UTF-8 text\n")
         self.assertFalse(target.exists())
 
     def test_project_companion_rechecks_source_at_apply(self):

@@ -265,8 +265,15 @@ def validate_companion(text, source):
     visible, hidden = companion_imports(text)
     if hidden:
         raise Refusal("@AGENTS.md must be on its own line outside code blocks and comments")
-    if source is not None and set(rule_lines(text)).intersection(rule_lines(source.decode("utf-8"))):
-        raise Refusal("the CLAUDE.md companion copies a rule from AGENTS.md; leave shared rules in AGENTS.md")
+    if source is not None:
+        try:
+            source_text = source.decode("utf-8")
+        except UnicodeDecodeError:
+            raise Refusal("AGENTS.md is not UTF-8 text") from None
+        shared_rules = set(rule_lines(source_text))
+        for line in rule_lines(text):
+            if line in shared_rules:
+                raise Refusal(f"the CLAUDE.md companion copies a rule from AGENTS.md: {line[:80]}")
     return bool(visible)
 
 
