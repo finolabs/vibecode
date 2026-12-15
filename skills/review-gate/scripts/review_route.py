@@ -866,43 +866,11 @@ def matrix_runs(text, source, lines, kind, level, dispatcher=None, open_runs=dic
                  dm.quota_of(lines, entry.install, entry.model, ctx.configured.get(entry.quota))) for entry in entries]
 
 
-def review_states(text, lines, kind, level=None, current=None, configured=None, source=None):
-    """{family: state} for one review kind (`code-review`, `security-review`, ...): routing and the merge check's
-    fallback evidence both read this (routing-resolver.md decisions 5 and 6).
-
-    In a confirmed matrix a family reviews only through its candidates in the resolver's review row at `level` (every
-    level without one): it is the best state of those installs and models, and out without one. In the legacy reader,
-    Antigravity is judged on the model its review would print for that kind at `level` (its line's rule, else `then`,
-    else the matrix cell); every other case is the whole-family reading."""
-    configured = configured or {}
-    source = source_of(text, source)
-    if source.state == "matrix":
-        found = {}
-        for entry in candidates(text, source, dm.ROLE_ROWS[kind].split(".", 1)[1], level):
-            found.setdefault(entry.quota, []).append(
-                model_state(lines, entry.quota, entry.model, current, labels=install_labels(entry.install),
-                            configured=configured.get(entry.quota)))
-        return {family: min(found[family], key=quota_probe.STATES.index) if family in found else "out"
-                for family in ORDER}
-    lined = dm.legacy_review_installs(text, kind, level)
-    states = {}
-    for family in ORDER:
-        if family in lined:
-            # With a matrix in force a family reviews only through its own matrix lines the resolver lists for the
-            # level: none fits, it is out; else it is the best state of those installs (an unassigned default install
-            # never makes the family available). Codex-installs review round 3.
-            found = [model_state(lines, family, model, current, configured=configured.get(family)) if model is not None
-                     or family == "antigravity" else
-                     model_state(lines, family, None, current, labels=install_labels(install),
-                                 configured=configured.get(family)) for install, model in lined[family]]
-            states[family] = min(found, key=quota_probe.STATES.index) if found else "out"
-        else:
-            states[family] = model_state(lines, family, None, current, configured=configured.get(family))
-    return states
+review_states = dm.review_states
 
 
 def effective_kind(text, lines, kind, authors, level=None, current=None, configured=None, source=None,
-                   dispatcher=None, open_runs=dict):
+                   dispatcher=None, open_runs=dict, recorded_drops=None):
     """The kind whose route a review of `kind` takes (routing-resolver.md decision 6): a ui or docs review goes to its
     role's owner when that family is present, none of `authors` and neither out nor reserve for that kind, else it is
     routed as a code review. Routing and the merge check's fallback evidence both read this; `route` passes its
@@ -913,7 +881,8 @@ def effective_kind(text, lines, kind, authors, level=None, current=None, configu
     owner = role_family(text, source, kind, level)
     if owner is None or owner in authors or owner not in config.review_families(text, source):
         return "code"
-    if review_states(text, lines, kind + "-review", level, current, configured, source).get(owner) in ("out", "reserve"):
+    if review_states(text, lines, kind + "-review", level, current, configured, source, recorded_drops).get(owner) in (
+            "out", "reserve"):
         return "code"
     if source.state == "matrix" and level is not None:
         # The owner reviews only through a runnable seat of its row whose model family is neither an author's nor
@@ -1017,7 +986,7 @@ class ReviewAssignment:
 
 def resolve_reviews(author, text, quota_lines, *, lane=False, kinds=("code", "security"), level=None, configured=None,
                     ranks=None, dispatcher=None, source=None, open_runs=dict, answer=None, exceptions=None,
-                    retry=False):
+                    retry=False, recorded_drops=None):
     """Assignments for each kind (`ReviewAssignment`). `author` is one family or every author family (`author_families`). None of them reviews
     independently, except through the install that holds that review's own role with a pinned model ranking above the
     family's authors (`ranks` from `author_evidence`; docs/specs/higher-model-reviews.md part F): its row also names the
@@ -1059,6 +1028,8 @@ def resolve_reviews(author, text, quota_lines, *, lane=False, kinds=("code", "se
     open_runs = cache(open_runs)  # One pool-load snapshot across review kinds and candidate levels.
     listed, independent, pinned = {}, {}, {}
     effective, cells = {}, {}
+    ctx = dm.Context(text, source.data, source.state, dispatcher, quota_lines, open_runs,
+                     authors=dict.fromkeys(authors), configured=configured)
 
     def runs(kind, at):
         if (kind, at) not in listed:
@@ -1110,13 +1081,14 @@ def resolve_reviews(author, text, quota_lines, *, lane=False, kinds=("code", "se
         # A docs review (docs/specs/review-kinds.md decision 5) works the same way with the docs-review role.
         if kind in ("ui", "docs"):
             effective[kind] = effective_kind(text, quota_lines, kind, authors, level, configured=configured,
-                                             source=source, dispatcher=dispatcher, open_runs=open_runs)
+                                             source=source, dispatcher=dispatcher, open_runs=open_runs,
+                                             recorded_drops=recorded_drops)
         route_kind = effective.get(kind, kind)
         if level is not None and matrix == "valid":
             # An independent review at the requested level, else at the nearest approved level of the same row
             # (review-merge-throughput.md B): the resolver applies the author rule while it selects each seat.
-            cell = independent_review(text, source, quota_lines, route_kind, level, authors, dispatcher,
-                                      configured, open_runs, retry)
+            cell = dm.independent_review(ctx, source, "review." + route_kind, level, retry=retry,
+                                         recorded_drops=recorded_drops)
             if cell:
                 cells[kind] = cell
                 return cell.entry.quota, "independence-level-band" if cell.borrowed else cell.reason
@@ -1124,14 +1096,14 @@ def resolve_reviews(author, text, quota_lines, *, lane=False, kinds=("code", "se
             if alternatives:
                 if role_family(text, source, route_kind, level) is None:
                     raise UnassignedReview("review role unassigned")
-                ctx = dm.Context(text, source.data, source.state, dispatcher, quota_lines)
                 if not dm.review_alternatives_out(ctx, source, "review." + route_kind, alternatives, configured):
                     raise NoFallbackFamily(route_kind)
         if kind in ("ui", "docs"):
             if route_kind == "code":
                 return choose("code")
             return role_family(text, source, kind, level), "assigned"
-        states = review_states(text, quota_lines, kind + "-review", level, configured=configured, source=source)
+        states = review_states(text, quota_lines, kind + "-review", level, configured=configured, source=source,
+                               recorded_drops=recorded_drops)
         other = [f for f in ORDER if f in present and f not in authors and states[f] != "out"]
         # Posting is only a tie-break between otherwise valid independent fallbacks.
         other.sort(key=lambda f: posting.get(f) != "yes")
@@ -1727,6 +1699,7 @@ def main(argv=None):
     kinds = ("docs",) if args.lane else args.kind
     if args.rounds:
         return show_rounds(args, kinds)
+    recorded_drops = []
     try:
         text = routing_host_text()
         # One resolver snapshot for the whole command (part E7): a rejected file with no usable legacy section is the
@@ -1752,12 +1725,13 @@ def main(argv=None):
             print("--base needs a full commit SHA or a full ref name", file=sys.stderr)
             return 2
         authors, ranks = author_evidence(Path.cwd(), base=args.base)
-        lines, labels = quota_probe.routing_evidence(snap=config.settings.snapshot_for(text))
+        lines, labels = quota_probe.routing_evidence(snap=config.settings.snapshot_for(text), include_expired=True)
+        lines = dm.with_recorded_quota(lines)
         dispatches = []
         rows = route(authors, text, lines, lane=args.lane, kinds=args.kind, level=args.level,
                      configured=labels, ranks=ranks, dispatcher=args.coordinator,
                      source=source, open_runs=dm.ledger_counts, exceptions=exceptions, details=True,
-                     dispatches=dispatches)
+                     dispatches=dispatches, recorded_drops=recorded_drops)
         # The continuation's scope applies only where a named checkpoint lifted a current stop or the cap (6.2).
         for kind, row in zip(kinds, rows):
             scope = f"-scope={args.owner_scope}" if args.owner_scope and kind in lifted else ""
@@ -1765,9 +1739,15 @@ def main(argv=None):
         # One dispatch per family carries every kind it reviews in one pass (docs/specs/review-scope.md I6).
         for line in dispatches:
             print(line)
+        for install, reason in dm.dedupe_drops(recorded_drops):
+            print(f"drop {install}: {reason}")
         return 1 if args.security_trigger and any("same-family" in row[2] for row in rows) else 0
     except NoFallbackFamily as error:
         print(f"no one author family can run every same-family review: {error}; dispatch nothing", file=sys.stderr)
+        for install, reason in dm.dedupe_drops(recorded_drops):
+            print(f"drop {install}: {reason}")
+        if wait := dm.recorded_wait(recorded_drops):
+            print(wait)
         return 2
     except (OSError, ValueError, KeyError, IndexError, TypeError, AttributeError, UnicodeError, struct.error, zlib.error,
             review_pr.Unknown):

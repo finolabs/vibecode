@@ -6,6 +6,8 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 - The opt-in Claude Code output hook shortens eligible Bash, Read, WebFetch and MCP text. It masks detected secrets in saved text and points to `output.py find` for details.
 - For Bash output already saved by Claude Code, the hook shows failure lines from the first 30,000 characters and points to the host's file. Shortened Read results label original failure line numbers and give the exact offset to continue.
+- Delegation and review routing skip installs or Antigravity model pools with a recorded quota failure until quota returns.
+- The run-name gate keeps working on a dispatch ledger above 4 MiB: it reads only the last 4 MiB.
 - Large worktree, merge, review, log, handover and verification reports omit routine detail. Use `--full` for the complete report. Blocking lines stay visible.
 - `/setup doctor` evidence (`checkup.py`) folds the rows that are fine and shortens long reasons. Use `--full` for every row.
 - Large ledger reports and start help fit a short read by default. Use `--full` for all details.

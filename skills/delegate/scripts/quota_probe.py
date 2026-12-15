@@ -1017,8 +1017,8 @@ def no_limits(folder, snap=None):
         return set()
 
 
-# The one quota decision every consumer asks (docs/specs/routing-resolver.md): review and implementation routing,
-# the startup summary and the merge check's same-family fallback evidence. It reads `status_lines` output only.
+# The quota decision for cached readings and rate-limit markers (docs/specs/routing-resolver.md).
+# It reads `status_lines` output only. Recorded run outcomes are handled by the routing resolver.
 OUT_PERCENT = 10  # a pool below this whole percent remaining is spent: the install is out, for routing and evidence
 CLAUDE_POOLS = {"session", "week-all"}  # `week-model` has no mapping to the routed model
 STATES = ("ok", "unknown", "reserve", "out")
@@ -1237,7 +1237,7 @@ def percent_text(fraction):
     return f"{tenths // 10}%" if tenths % 10 == 0 else f"{tenths // 10}.{tenths % 10}%"
 
 
-def status_lines(strict=False, *, snap=None, environment=True):
+def status_lines(strict=False, *, snap=None, environment=True, include_expired=False):
     """The status lines every quota consumer reads. `strict` (the merge check's fallback evidence) raises ValueError
     on unreadable or malformed state, so it never reads as no reading; a missing state folder is still no reading."""
     try:
@@ -1263,7 +1263,8 @@ def status_lines(strict=False, *, snap=None, environment=True):
             for label, entry in labels.items():
                 current = now()
                 pools = "; ".join(f"{g['name']} {g['window']}: " +
-                                  (f"reset passed at {g['reset_time']}" if timestamp(g['reset_time']) <= current else
+                                  (f"reset passed at {g['reset_time']}" if not include_expired
+                                   and timestamp(g['reset_time']) <= current else
                                    f"{percent_text(g['remaining_fraction'])} remaining, resets {g['reset_time']}")
                                   for g in entry["groups"])
                 floor = floors.get(f"{agent}/{label}")
@@ -1279,15 +1280,17 @@ def status_lines(strict=False, *, snap=None, environment=True):
         return ["Quota: unverified (no reading)."]
 
 
-def routing_evidence(*, environment=True, snap=None):
+def routing_evidence(*, environment=True, snap=None, include_expired=False):
     """Return (status lines, configured labels) from one quota binding, or discard the lines.
 
     E4 can pass the pair to routing instead of loading status and labels independently. Bracket the
     state read with settings loads: a rebind can publish while a consumer already holds old cache bytes.
     Matrix routing uses environment=False, keeping its canonical floor view.
+    Recorded outcomes use expired groups to recognize that their wait has ended.
     """
     before = snap if snap is not None else machine_settings.load(canonical_only=True)
-    lines = status_lines(snap=before, environment=environment)
+    lines = (status_lines(snap=before, environment=environment, include_expired=True) if include_expired
+             else status_lines(snap=before, environment=environment))
     after = machine_settings.load(canonical_only=True)
 
     def binding(snap):
