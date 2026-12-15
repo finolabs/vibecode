@@ -10,12 +10,12 @@ Read [references/entry.md](references/entry.md) before dispatch: canonical host 
 ## Delegation mode
 
 Read [references/delegation-mode.md](references/delegation-mode.md) for this step.
-
 Offer neutral Yes and No choices with none preselected or marked recommended; a default, a timeout or an auto-selected option never counts as the yes.
 
 ## The loop
 
-Read [references/loop.md](references/loop.md): grade, route, brief, dispatch, watch, accept, record; name runs as `tidy` "Titles" says. Accept starts with `log_scan.py scan <log>` and `log_scan.py show <log>`; finish uses `ledger.py finish --log-path <log>`. Report a leak by name, never chase it; the reference owns redaction and the environment-only residual-risk report.
+Read [references/loop.md](references/loop.md): grade, route, brief, dispatch, watch, accept, record; name runs as `tidy` "Titles" says. Accept starts with `log_scan.py scan <log>` and `log_scan.py show --full <log>`; finish uses `ledger.py finish --log-path <log>`. Report a leak by name, never chase it; the reference owns redaction and the environment-only residual-risk report.
+For reads, large output and shell commands, follow the tool choice guidance in `coding-router`.
 
 ## Grade
 Read [references/grade.md](references/grade.md) for this step.

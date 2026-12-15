@@ -5,6 +5,10 @@ All notable changes to this plugin are documented here. The format follows [Keep
 ## [Unreleased]
 
 - The run-name gate keeps working on a dispatch ledger above 4 MiB: it reads only the last 4 MiB.
+- Large worktree, merge, review, log, handover and verification reports omit routine detail. Use `--full` for the complete report. Blocking lines stay visible.
+- Large ledger reports and start help fit a short read by default. Use `--full` for all details.
+- Coding router gives one tool table for reading files, reducing large output and running shell commands.
+- Session start, handoff briefs and reviewers ask for whole instruction files through ranged file reads.
 - Runs that require memory pressure readings release their place in the queue and exit 75 after three consecutive unreadable readings.
 - Release setup explains that commands such as `sh -c` with a command string are refused.
 - Codex update plans list plugins by catalog to avoid a stalled unscoped listing.
@@ -34,6 +38,7 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 ### Changed
 
+- Edit review and planning roles in the assignment rows of `/setup delegation`. The old shortcut opens delegation with a notice. Instruction checks and project review posting keep their separate approvals.
 - Setup has three commands ([spec](docs/specs/setup-simple.md), owner decision 15/12/2026). `/setup` reads the machine, shows one table of recommended user settings, saves them after one yes and then asks each permission on its own question; `/setup project` does the same for the repository, where review posting and the Antigravity test commands are now asked; `/setup doctor` offers one fix per finding, including `convert` and `rollback`. One yes covers only the previews shown; each writer still checks its own token or digest. The scope question, the beginner path, Quick and Advanced, and the feature menu are gone. Every older word, such as `/setup quota` or `/setup mode auto`, still works and opens the matching rows or permissions. Auto-merge stays off until asked for and is never offered.
 - The opt-in auto gate on Claude Code decides per branch: the first file write on a branch, or the first Bash start of a branch it names with a literal word, may be denied once when that branch has no decision and no denial in the last 14 days. Linked worktrees on one branch share it. `ledger.py start --kind implement` and `record.py keep` record the decision for the branch of their checkout, or for `--branch <name>` before it exists. A detached `HEAD`, an unreadable Git file and worker mode make no decision. Older gate state files are no longer read ([spec](docs/specs/route-evidence.md), owner decision 15/12/2026).
 - `record.py keep --reason needs-context` needs `--missing live-state|user-turns|observed-only|too-large`; `--missing` with another reason is a usage error (exit 2).
