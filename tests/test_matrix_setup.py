@@ -748,20 +748,26 @@ class MatrixSetupTest(unittest.TestCase):
         code, out, err = self.cli('preview', '--judge', 'host', '--consent', 'yes', *args)
         self.assertEqual(code, 0, err)
         for bad in ('claude:claude,gemini', 'gemini:claude', 'claude:claude,claude', 'claude',
-                    'claude:', 'claude:claudealt'):
+                    'claude:claude,', 'claude:claudealt'):
             code, out, _ = self.cli('recommend', '--detected', bad)
             self.assertEqual((code, out), (1, ''), bad)
 
     def test_detected_coordinator_without_its_program_matches_a_saved_scan(self):
-        # Round 4, code B3: a desktop coordinator need not have its program on PATH.
-        code, out, err = self.cli('recommend', '--detected', 'codex:claude')
-        self.assertEqual(code, 0, err)
-        detected = json.loads(out)
-        self.inventory([('Claude Code', 'yes'), ('Codex', 'no'), ('Antigravity', 'no'), ('ZCode', 'no')],
-                       coordinator='Codex')
-        saved = self.recommend()
-        self.assertEqual({k: v for k, v in detected.items() if k != 'inventory'},
-                         {k: v for k, v in saved.items() if k != 'inventory'})
+        # Round 4, code B3: a desktop coordinator need not have its program on PATH. Round 5, code B3: with no
+        # family on PATH at all (`codex:`) the answer matches the saved inventory too.
+        for spec, rows in (('codex:claude', [('Claude Code', 'yes'), ('Codex', 'no')]),
+                           ('codex:', [('Claude Code', 'no'), ('Codex', 'no')])):
+            with self.subTest(detected=spec):
+                code, out, err = self.cli('recommend', '--detected', spec)
+                self.assertEqual(code, 0, err)
+                detected = json.loads(out)
+                self.inventory(rows + [('Antigravity', 'no'), ('ZCode', 'no')], coordinator='Codex')
+                saved = self.recommend()
+                if spec == 'codex:':
+                    self.assertFalse(detected['recommend'])
+                    self.assertIn('reason', detected)
+                self.assertEqual({k: v for k, v in detected.items() if k != 'inventory'},
+                                 {k: v for k, v in saved.items() if k != 'inventory'})
 
     def test_matrix_reference_asks_native_multiple_choice_first(self):
         text = (ROOT / 'skills/setup/references/matrix.md').read_text()
