@@ -1324,7 +1324,7 @@ class RecordedQuota(unittest.TestCase):
                 self.finish(outcome=outcome, at=at + timedelta(seconds=1))
                 self.assertTrue(self.cli(self.pick)[1][0].startswith("antigravity "))
 
-    def test_other_install_and_pool_stay_eligible_and_damage_discards_evidence(self):
+    def test_other_install_and_pool_stay_eligible_and_damage_leaves_out_one_record(self):
         self.matrix(C("antigravity", self.GEMINI, "medium"), C("antigravity", self.CLAUDE, "medium"),
                     C("codexalt", "gpt-6.2-sol", "medium"), C("codex", "gpt-6.2-sol", "medium"))
         self.finish()
@@ -1332,8 +1332,17 @@ class RecordedQuota(unittest.TestCase):
         lines = self.cli(self.pick, author=())[1]
         self.assertTrue(lines[0].startswith(f"antigravity {self.CLAUDE}-medium "))
         self.assertTrue(lines[1].startswith("codex "))
-        self.dr.write_data("ledger.jsonl", self.dr.read_data("ledger.jsonl") + b"\n{broken")
+        # A real ledger holds a torn line, an id started twice and, within weeks, more than 4 MiB.
+        raw = self.dr.read_data("ledger.jsonl").rstrip(b"\n")
+        started = next(line for line in raw.split(b"\n") if json.loads(line)["event"] == "start")
+        note = json.dumps({"event": "note", "id": "x" * 1000}).encode()
+        self.dr.write_data("ledger.jsonl", b"\n".join([raw, b"{broken", b"[]", started, *[note] * 4300]) + b"\n")
+        self.assertGreater(len(self.dr.read_data("ledger.jsonl", 16 * 1024 * 1024)), 4 * 1024 * 1024)
         lines = self.cli(self.pick, author=())[1]
+        self.assertTrue(lines[0].startswith(f"antigravity {self.CLAUDE}-medium "))
+        self.assertTrue(lines[1].startswith("codex "))
+        with mock.patch.object(self.pick.dm, "LEDGER_LIMIT", 1024):  # unreadable as a whole: no filter
+            lines = self.cli(self.pick, author=())[1]
         self.assertTrue(lines[0].startswith(f"antigravity {self.GEMINI}-medium "))
         self.assertTrue(any(line.startswith("codexalt ") for line in lines))
         self.assertFalse(any("(recorded run)" in line for line in lines))

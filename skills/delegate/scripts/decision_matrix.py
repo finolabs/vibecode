@@ -330,7 +330,7 @@ def five_hours_left(lines, agent):
 
 LEDGER_INSTALL = {"claude": "claude", "claude-session": "claude", "subagent": "claude", "codex": "codex",
                   "antigravity": "antigravity", "zcode": "zcode"}
-LEDGER_LIMIT = 4 * 1024 * 1024
+LEDGER_LIMIT = 16 * 1024 * 1024  # as parallel_slots.py: a coordinator's ledger passes 4 MiB within weeks
 
 
 def stale_start(record, now):
@@ -384,47 +384,31 @@ RECORDED_SUFFIX = " (recorded run)"
 
 
 def quota_outcomes(raw, current):
-    """The latest quota or successful finish per install and pool. A damaged ledger supplies no outcomes."""
-    starts, finishes, outcomes = {}, set(), {}
+    """The latest quota or successful finish per install and pool. A record it cannot read is left out on its own."""
+    starts, outcomes = {}, {}
     for line in raw.decode("utf-8").split("\n"):
-        if not line.strip():
+        try:
+            record = json.loads(line, object_pairs_hook=quota_probe.unique_keys)
+            if record["event"] == "start":
+                starts.setdefault(record["id"], record)
+                continue
+            outcome = record["outcome"] if record["event"] == "finish" else None
+            if outcome not in ("quota", "accepted", "rejected"):
+                continue
+            start = starts[record["id"]]
+            family = LEDGER_INSTALL[start["agent"]]
+            install = family if start.get("install") is None else start["install"]
+            if not am.NAME.fullmatch(install) or family_of(install) != family or start.get("quota") not in (None, family):
+                continue
+            pool = quota_pool(family, record.get("actual_model") or start.get("model"))
+            finished = quota_probe.timestamp(record["ts"])
+            if (family == "antigravity" and pool is None) or not (
+                    quota_probe.timestamp(start["ts"]) <= finished <= current):
+                continue
+        except (ValueError, TypeError, KeyError, AttributeError, OverflowError, RecursionError):
             continue
-        record = json.loads(line, object_pairs_hook=quota_probe.unique_keys)
-        event = record["event"]
-        if event not in ("start", "finish"):
-            continue
-        ident = record["id"]
-        if not isinstance(ident, str) or not ident:
-            raise ValueError("invalid ledger id")
-        if event == "start":
-            if ident in starts:
-                raise ValueError("duplicate ledger start")
-            starts[ident] = record
-            continue
-        if ident in finishes:
-            raise ValueError("duplicate ledger finish")
-        finishes.add(ident)
-        outcome = record["outcome"]
-        if outcome not in ("quota", "accepted", "rejected"):
-            continue
-        start = starts.get(ident)
-        if start is None:
-            continue
-        family = LEDGER_INSTALL[start["agent"]]
-        install = start.get("install")
-        if install is None:
-            install = family
-        if not isinstance(install, str) or not am.NAME.fullmatch(install) or family_of(install) != family or (
-                start.get("quota") not in (None, family)):
-            raise ValueError("invalid ledger install")
-        pool = quota_pool(family, record.get("actual_model") or start.get("model"))
-        if family == "antigravity" and pool is None:
-            continue
-        finished = quota_probe.timestamp(record["ts"])
-        if finished < quota_probe.timestamp(start["ts"]):
-            raise ValueError("invalid ledger finish time")
         key = install, pool
-        if finished <= current and (key not in outcomes or finished >= outcomes[key][0]):
+        if key not in outcomes or finished >= outcomes[key][0]:
             outcomes[key] = finished, outcome
     return outcomes
 

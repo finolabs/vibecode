@@ -24,5 +24,6 @@ The owner requested this change on 15/12/2026. It applies to delegation and revi
    Report the earliest retry time among the quota drops.
 6. Recorded outcomes steer routing only. The merge check retains its existing
    requirements for same-family security fallback evidence.
-7. If the ledger is missing, damaged or unreadable, omit the recorded-run filter.
-   The filter never adds a routing error.
+7. Leave out a ledger record that cannot be read or joined, and keep the others. An id
+   that was started twice counts as its first start. If the ledger is missing, unreadable
+   or above 16 MiB, omit the recorded-run filter. The filter never adds a routing error.
