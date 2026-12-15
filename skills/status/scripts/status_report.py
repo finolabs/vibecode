@@ -188,9 +188,31 @@ def feature_rows(cwd, progress):
     return sorted(rows, key=lambda row: row["state"] == "done"), omitted
 
 
-def report(cwd):
+def output_saving(session):
+    sys.path.insert(0, str(HERE.parents[2] / "scripts"))
+    try:
+        from output_store import savings_totals
+    except ImportError:
+        return None
+    finally:
+        sys.path.pop(0)
+    totals = savings_totals(session)
+    if totals is None:
+        return None
+    lines = ["Output cutting (bytes)"]
+    for label, (kept, reopened, added) in zip(("This session", "Last 7 days"), totals):
+        if label == "This session" and session is None:
+            continue
+        lines.append(f"{label}: {kept} kept out, {reopened} reopened, {added} added, {kept - reopened - added} net.")
+    return "\n".join(lines)
+
+
+def report(cwd, session=None):
     now = datetime.now().astimezone()
     result = {"date": now.date().isoformat(), "source": "none"}
+    saving = output_saving(session)
+    if saving is not None:
+        result["output_saving"] = saving
     root = pp.find_root(cwd)
     build = dev_build_state.status(root)
     if build != 'none':
@@ -270,6 +292,8 @@ def table(data):
         lines.append(f'Development build: {data["build"]}')
     if "delegation" in data:
         lines.append(data["delegation"])
+    if "output_saving" in data:
+        lines += ["", data["output_saving"], ""]
     if "reason" in data:
         lines.append(data["reason"])
     if "features" in data:
@@ -299,8 +323,9 @@ def table(data):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--table", action="store_true")
+    parser.add_argument("--session", help="current host session ID")
     args = parser.parse_args()
-    data = report(os.getcwd())
+    data = report(os.getcwd(), args.session)
     print(table(data) if args.table else json.dumps(data, separators=(",", ":")))
 
 

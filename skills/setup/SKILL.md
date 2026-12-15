@@ -39,6 +39,7 @@ The words in this table work as the sentences they name, with no notice.
 | `project` | `/setup project` | `core.md` |
 | `verify` | check, receipt and merge-tree rows, then G23, G24 | `features/verify.md` |
 | `release` | the release rows of both scopes, then G25, G26 | `features/release.md` |
+| `output` | grant G28 | `features/output.md` |
 | `auto-merge` | G27 (request only) | `features/auto-merge.md` |
 | `doctor` | `/setup doctor` | `check.md` |
 | `convert` | the doctor's conversion fix | `machine-settings.md` |

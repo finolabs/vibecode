@@ -278,7 +278,7 @@ class OneCellEveryConsumer(unittest.TestCase):
         out = self.script(PROGRESS, "settings", "--set", "decision-matrix=" + override, cwd=repo)
         self.assertIn("decision-matrix changed", out)
         self.assertEqual(store.settings_state(repo)[0], "approved")
-        self.assertIn("project override in force", self.script(CHECKUP, cwd=repo))
+        self.assertIn("project override in force", self.script(CHECKUP, "--full", cwd=repo))
         picked = self.script(PICK, "pick", "--kind", "implement.fix", "--level", "4", "--author", "antigravity",
                              cwd=repo).splitlines()
         self.assertTrue(picked[0].startswith("codex gpt-6.2-astra effort=medium "), picked)

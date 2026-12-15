@@ -71,6 +71,7 @@ class UsageTest(unittest.TestCase):
     TICKET_LINE = "purge: ticket folder not fully purged; run purge again"
     CANONICAL_LINE = "purge: events in the default state folder not fully purged; run purge again"
     TEST_RUNS_LINE = "purge: kept test batches not fully purged; run purge again"
+    OUTPUT_CUT_LINE = "purge: cut outputs or counters not fully purged; run purge again"
 
     def test_revoke_requires_explicit_yes_flag(self):
         self.consent()
@@ -180,8 +181,8 @@ class UsageTest(unittest.TestCase):
         self.dir.chmod(0o777)
         self.addCleanup(self.dir.chmod, 0o700)
         result = self.usage("purge", "--yes")
-        # Kept test batches live in that same folder, so they are reported too.
-        self.assertEqual(result.stdout.splitlines()[2:], [self.TEST_RUNS_LINE, self.CANONICAL_LINE])
+        # Kept test batches and cut outputs live in that same folder.
+        self.assertEqual(result.stdout.splitlines()[2:], [self.TEST_RUNS_LINE, self.OUTPUT_CUT_LINE, self.CANONICAL_LINE])
         self.assertTrue((self.dir / "events-2026-11.jsonl").exists())
         self.assertEqual(sorted(p.name for p in override.iterdir()), ["markers"])
 
@@ -345,7 +346,7 @@ class PurgeStoresTest(unittest.TestCase):
         self.usage = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(self.usage)
         self.fm = self.usage.fm
-        patcher = mock.patch.dict(os.environ, {})
+        patcher = mock.patch.dict(os.environ, {"TMPDIR": str(Path(self.tmp.name).resolve())}, clear=True)
         patcher.start()
         self.addCleanup(patcher.stop)
         os.environ.pop("FNL_STATE_DIR", None)
@@ -370,6 +371,20 @@ class PurgeStoresTest(unittest.TestCase):
             lines = self.purge()
         self.assertEqual(lines[1:], [UsageTest.AFK_LINE, UsageTest.TICKET_LINE])
         self.assertEqual(sorted(p.name for p in self.canonical.iterdir()), ["consent.json", "markers"])
+
+    def test_purge_removes_codex_temporary_outputs(self):
+        with mock.patch.object(sys, "path", [str(ROOT / "scripts"), *sys.path]):
+            from output_store import TEMP_PARENT
+
+        parent = Path(self.tmp.name).resolve() / TEMP_PARENT
+        folder = parent / "output" / ("0" * 16 + "-" + "1" * 16)
+        for directory in (parent, folder.parent, folder):
+            directory.mkdir(mode=0o700)
+        record = folder / "1-other.txt"
+        record.write_text("Synthetic output\n")
+        record.chmod(0o600)
+        self.purge()
+        self.assertFalse(record.exists())
 
     def test_an_unreadable_override_still_purges_the_default_state_folder(self):
         with mock.patch.object(self.fm, "_open_store", side_effect=PermissionError):

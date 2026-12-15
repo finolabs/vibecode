@@ -11,6 +11,7 @@ import os
 import shlex
 import shutil
 import sys
+from contextlib import ExitStack
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -43,6 +44,50 @@ def cmd_consent(args):
     print("consent recorded: events kept %d days" % args.retention)
 
 
+def purge_output_scope(output_store, temporary):
+    removed, complete = 0, True
+    try:
+        with output_store.open_parent(lock=True, temporary=temporary) as (path, parent), ExitStack() as stack:
+            store = None
+            try:
+                store = stack.enter_context(output_store.open_store(path, parent))
+                removed += output_store.purge(store)
+            except FileNotFoundError:
+                pass
+            except (OSError, ValueError):
+                complete = False
+            counters = output_store.counter_folder(parent, store)
+            if counters is not None:
+                for name in (output_store.COUNTERS, output_store.SAVINGS):
+                    try:
+                        os.unlink(name, dir_fd=counters)
+                        removed += 1
+                    except FileNotFoundError:
+                        pass
+                    except OSError:
+                        complete = False
+            if store is not None:
+                try:
+                    os.rmdir(output_store.STORE, dir_fd=parent)
+                except OSError:
+                    complete = False
+    except FileNotFoundError:
+        pass
+    except (OSError, ValueError):
+        complete = False
+    return removed, complete
+
+
+def purge_output_cut():
+    sys.path.insert(0, str(HERE.parents[2] / "scripts"))
+    try:
+        import output_store
+    finally:
+        sys.path.pop(0)
+    results = [purge_output_scope(output_store, temporary) for temporary in output_store.output_scopes()]
+    return sum(removed for removed, _ in results), all(complete for _, complete in results)
+
+
 def cmd_purge(args):
     if not args.yes:
         sys.exit("purge: pass --yes once the user has confirmed")
@@ -54,6 +99,7 @@ def cmd_purge(args):
         incomplete.append("purge: events in the state folder not fully purged; run purge again")
     for purge, line in ((fm.purge_tickets, "purge: ticket folder not fully purged; run purge again"),
                         (fm.purge_test_runs, "purge: kept test batches not fully purged; run purge again"),
+                        (purge_output_cut, "purge: cut outputs or counters not fully purged; run purge again"),
                         (fm.purge_canonical,
                          "purge: events in the default state folder not fully purged; run purge again")):
         try:
@@ -140,7 +186,7 @@ def main():
     consent.add_argument("--revoke", action="store_true", help="withdraw consent; recording stops, recorded events stay until purge")
     consent.add_argument("--yes", action="store_true", help="confirm consent withdrawal")
     consent.set_defaults(func=cmd_consent)
-    purge = sub.add_parser("purge", help="delete recorded events and the dashboard files")
+    purge = sub.add_parser("purge", help="delete recorded events, cut outputs and other local state")
     purge.add_argument("--yes", action="store_true")
     purge.set_defaults(func=cmd_purge)
     agy = sub.add_parser("antigravity-hook", help="add or remove the hook group in the user's Antigravity hooks.json")
