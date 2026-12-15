@@ -4,6 +4,7 @@ import inspect
 import io
 import pathlib
 import re
+import subprocess
 import tempfile
 import unittest
 import unittest.mock
@@ -87,7 +88,43 @@ class WorkflowTests(unittest.TestCase):
         validate = workflow.split("\n  validate:\n", 1)[1]
         self.assertIn("    if: always()\n", validate)
         self.assertIn("    needs: [checks, tests]\n", validate)
-        self.assertIn('[ "$CHECKS" = success ] && [ "$TESTS" = success ]', validate)
+
+    def test_only_unit_pull_requests_can_pass_with_skipped_shards(self):
+        workflow = (ROOT / ".github/workflows/validate.yml").read_text()
+        checks, jobs = workflow.split("\n  tests:\n", 1)
+        self.assertNotIn("\n    if:", checks)
+        tests, validate = jobs.split("\n  validate:\n", 1)
+        self.assertIn("needs: checks", tests)
+        self.assertIn("if: ${{ !cancelled() && needs.checks.outputs.unit_pr != 'true' }}", tests)
+        self.assertIn("unit_pr: ${{ steps.release-base.outputs.unit_pr }}", checks)
+        self.assertIn("BASE_REF: ${{ github.base_ref }}", checks)
+        self.assertIn("EVENT_NAME: ${{ github.event_name }}", checks)
+        self.assertIn("UNIT_PR: ${{ needs.checks.outputs.unit_pr }}", validate)
+        classify = checks.split("        id: release-base\n", 1)[1].split("      - uses:", 1)[0]
+        classify = re.sub(r"^          ", "", classify.split("        run: |\n", 1)[1], flags=re.M)
+        script = re.sub(r"^          ", "", validate.split("        run: |\n", 1)[1], flags=re.M)
+        self.assertNotIn("${{", classify)
+        self.assertNotIn("${{", script)
+        for event, base, checks_result, shards, expected in (
+            ("pull_request", "dev/v1.2.3", "success", "skipped", 0),
+            ("pull_request", "dev/v1.2.3", "success", "failure", 1),
+            ("pull_request", "dev/v1.2.3", "success", "cancelled", 1),
+            ("pull_request", "dev/v1.2.3", "failure", "skipped", 1),
+            ("pull_request", "main", "success", "skipped", 1),
+            ("pull_request", "main", "success", "success", 0),
+            ("pull_request", "Dev/v1.2.3", "success", "skipped", 1),
+            ("push", "", "success", "skipped", 1),
+            ("push", "", "success", "success", 0),
+        ):
+            with self.subTest(event=event, base=base, checks=checks_result, shards=shards), \
+                    tempfile.TemporaryDirectory() as folder:
+                output = pathlib.Path(folder) / "output"
+                subprocess.run(["/bin/bash", "-e", "-c", classify], check=True, capture_output=True,
+                               env={"BASE_REF": base, "EVENT_NAME": event, "GITHUB_OUTPUT": str(output)})
+                unit = output.read_text().strip().removeprefix("unit_pr=")
+                result = subprocess.run(["/bin/bash", "-e", "-c", script], capture_output=True,
+                                        env={"CHECKS": checks_result, "TESTS": shards, "UNIT_PR": unit})
+                self.assertEqual(result.returncode, expected)
 
 
 if __name__ == "__main__":
