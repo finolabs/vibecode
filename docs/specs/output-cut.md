@@ -46,7 +46,8 @@ Host facts:
 - Claude Code documents `hookSpecificOutput.updatedToolOutput` for `PostToolUse`. It replaces what the model sees, works for built-in tools and must match the tool's output shape. With a wrong shape the original can be used. Matching hooks run in parallel, and which replacement wins is not documented.
 - A failed Bash call was recorded as plain text, and its output was never replaced in the sample. The documented control for `PostToolUseFailure` only adds context. Failed commands therefore keep their whole output.
 - Observed shapes on 2.1.346 (transcript records, to be confirmed against the live hook input): Bash has `stdout`, `stderr`, `interrupted`, `isImage` and optional keys; a text Read has `type` and `file` with `content`, `filePath`, `numLines`, `startLine`, `totalLines`. Some large Bash outputs already carry `persistedOutputPath`.
-- Codex documents `PostToolUse` for shell commands, failed ones included. `continue: false` replaces the result with the hook's text and the model goes on, also inside code mode; `decision: "block"` does the same but rejects the call inside code mode. Hook text is limited to about 2,500 tokens. The input is normally the output the model would see, so it may already be shortened. A hook runs only after the user trusted it, again after each change. Not tried live.
+- A live headless run on 2.1.346 confirmed the shapes: Bash and Read as above, an MCP result as a list of parts with `type` and `text`, WebFetch as an object with `result`. The agent saw the replacement for Bash, Read and MCP. A call inside a subagent carries `agent_id`.
+- Codex documents `PostToolUse` for shell commands, failed ones included. `continue: false` replaces the result with the hook's text and the model goes on, also inside code mode; `decision: "block"` does the same but rejects the call inside code mode. Hook text is limited to about 2,500 tokens. The input is normally the output the model would see, so it may already be shortened. A hook runs only after the user trusted it, again after each change; a live run confirmed that an untrusted one is skipped. Replacement not tried live.
 - Antigravity documents `overwriteResult` for `PostToolUse`; the last hook that sets it wins. Tried live on CLI 1.5.31 in a headless run with a workspace hook: the agent saw only the replacement, for a command that worked and for one that exited 3. The exit code is in the first line of the result text. The host had already cut a 2,000-line output to about 10 KB and named the file with the rest.
 - In 6,723 Bash outputs above 4,096 bytes, the secret scan found something in 802 (12%), and 33 (0.5%) held a random-looking value that the scan does not know. Values were counted, never read. Leaving every such output whole would lose much of the saving.
 - On macOS, Spotlight showed nothing under the data root, whose name starts with a dot, and `tmutil addexclusion` takes a folder out of Time Machine without extra rights.
@@ -102,7 +103,7 @@ Enforcer: a test per listed script with a synthetic large case.
 
 - Bash: standard output and error together are above 4,096 bytes, the result is text, was not interrupted, is not a background start and was not already saved by the host.
 - Read: a text file above 4,096 bytes, read without `offset`, `limit` or `pages`.
-- WebFetch and MCP tools (unit U4): a text result above 4,096 bytes whose shape was confirmed on a live host. Results with an image, a file or an unknown part pass unchanged.
+- WebFetch and MCP tools (unit U4): a text result above 4,096 bytes of the shape confirmed on a live host. Results with an image, a file or an unknown part pass unchanged.
 - Nothing in D2 applies, and the replacement is at least a quarter smaller than the original.
 
 **D2. Never cut.** These pass unchanged:
@@ -129,9 +130,9 @@ For every kind, the first line gives the original size, the line count, the stor
 
 **D4. Read.** The agent gets the first lines up to the threshold and one line with the total size, the line count and the instruction to read on with a range. Nothing is stored, because the file itself is there.
 
-**D5. The store.** `state/output/` under the canonical data root, one folder per session named by a digest. Folder mode 0700, files 0600, created new, no link followed. The name holds a number and the kind, never the command. At most 8 MiB per output and 256 MiB in all. A file older than 24 hours is removed at the next write and at the next session start, and the oldest go first when the total is full. `/status purge` empties it. On macOS the folder is taken out of Time Machine once, when it is created. Nothing is sent anywhere.
+**D5. The store.** `state/output/` under the canonical data root, one folder per session and repository, named `<first 16 hex of the repository digest>-<first 16 hex of the session digest>`; sixteen zeros stand for an unknown repository. Files are named `<number>-<kind>.txt`, numbered from 1, never after the command. Folder mode 0700, files 0600, created new, no link followed. At most 8 MiB per output and 256 MiB in all. A file older than 24 hours is removed at the next write and at the next session start, and the oldest go first when the total is full. `/status purge` empties it. On macOS the folder is taken out of Time Machine once, when it is created. Nothing is sent anywhere.
 
-In a run that `delegate_env.py` started in the shared sandbox, the store is the folder `output/` in that run's own temporary folder. That folder exists today, has mode 0700, is writable under the current policy and is removed when the run ends, so the sandbox policy does not change. The hook uses it only when the folder's name, owner and mode are the ones the wrapper gives. What must outlive the run belongs in its report.
+In a run that `delegate_env.py` started in the shared sandbox, the store is the folder `output/` in that run's own temporary folder, with the same names inside. That folder exists today, has mode 0700, is writable under the current policy and is removed when the run ends, so the sandbox policy does not change. The hook uses it only when the folder's name, owner and mode are the ones the wrapper gives. What must outlive the run belongs in its report.
 
 **D6. Doubt.** Any error, a timeout, an unknown shape, a full or unsafe store: the hook prints nothing and the original output stays. It never denies a tool, always exits 0 and records no metrics event.
 
@@ -224,14 +225,12 @@ A replay cannot show how an agent reacts to a cut. The return rate therefore com
 | --- | --- | --- | --- |
 | Spec | this file and its index row | one, docs only | nothing |
 | U1 | A, B, C | one | nothing |
-| U2 | D for Bash and Read with delegated runs and secrets, E1, the rule and privacy text | one | I1 before it is marked ready |
-| U3 | E2, E3, F, G and the setup question | one | U2 and the 0.4.1 setup redesign |
-| U4 | D for WebFetch and MCP | one | U2 and a live check of both result shapes |
-| U5 | J1, Codex | one | U2 and a live check, for which the user trusts a test hook once |
-| U6 | J2, Antigravity | one | U2 |
-| Proof | H | a report, no product change | U2 and U3; U4 for its own rows |
+| Group 1, core | U2: D for Bash and Read with delegated runs and secrets, E1, the rule and privacy text. U3: E2, E3, F, G. U4: D for WebFetch and MCP | one integration branch; a second one only above the size limit | I1 before it is marked ready |
+| Group 2, hosts | U5: J1, Codex. U6: J2, Antigravity | one | Group 1's shared functions; for Codex, a live check for which the user trusts a test hook once |
+| Setup question | the consent question of I2 and the doctor lines | with the setup change after the 0.4.1 setup redesign | Group 1 |
+| Proof | H | a report, no product change | both groups |
 
-Until U3 lands nobody can turn the hook on through `/setup`, so U2 ships switched off. The trial starts after U3, through that question. Whether U4 stays in 0.4.1 is not decided.
+All units are in 0.4.1: the owner put a complete feature before the release date (15/12/2026). Parts that share no file are written at the same time on sub-branches and tested and reviewed once per group. The trial starts after the setup question exists, through that question. A host that fails its live check goes to the owner with the evidence.
 
 ## Acceptance criteria
 
