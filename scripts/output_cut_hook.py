@@ -34,12 +34,14 @@ AGY_PREVIEW = re.compile(r"\r?\n\r?\nHere is a preview with the middle of the ou
 
 FAILURE_WORDS = (
     "fail", "failed", "fails", "failing", "failure", "failures", "error", "errors", "fatal", "panic",
-    "traceback", "exception", "assert", "assertion", "assertionerror", "runtimeerror", "valueerror", "typeerror",
-    "permissionerror", "filenotfounderror", "oserror", "denied", "refused", "blocked", "blocker", "missing", "stop",
+    "traceback", "assert", "assertion", "denied", "refused", "blocked", "blocker", "missing", "stop",
     "stopped", "timeout", "timed out", "not ok", "not run", "no such", "cannot", "could not", "unable to",
-    "not found", "aborted", "segmentation fault", "killed",
+    "not found", "aborted", "segmentation fault", "segfault", "killed",
+    "critical", "conflict", "rejected", "unauthorized", "forbidden", "invalid", "undefined reference", "err!",
+    r"exited with code [1-9][0-9]*",
 )
-FAILURE = re.compile(r"(?<![a-z0-9])(?:" + "|".join(FAILURE_WORDS) + r")(?![a-z0-9])", re.I)
+# A class name ends in the word (`KeyError`, `java.lang.IllegalStateException`), so these two need no start.
+FAILURE = re.compile(r"(?:(?<![a-z0-9])(?:" + "|".join(FAILURE_WORDS) + r")|error|exception)(?![a-z0-9])|unhandled|\u2717", re.I)
 TEST_COMMAND = re.compile(
     r"(?:^|[ /\n])(?:pytest|unittest|jest|vitest|mocha|ctest|(?:go|cargo|uv) test|"
     r"(?:npm|pnpm|yarn) (?:run )?test)(?:[ \n]|$)")

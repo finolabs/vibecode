@@ -37,7 +37,8 @@ BUILTINS = set("""
 UNWRITABLE = {errno.EACCES, errno.EPERM, errno.EROFS, errno.ENOSPC, errno.EDQUOT}
 WINDOW = 5
 # A checker that fails may print only places (`src/a.py:3:1: F401 unused`), and the cutter cannot see the exit code.
-PLACE = re.compile(r"^\s*(?:-->\s*)?(?=[^\s:]*[A-Za-z])[^\s:]+:[0-9]+(?::|\s|$)", re.M)
+# A name needs a suffix, a folder or the form `Makefile`, so a time or `localhost:3000` is no place.
+PLACE = re.compile(r"^\s*(?:-->\s*)?(?:[^\s:]*(?:\.[A-Za-z][^\s:/]*|/[^\s:/]+)|[A-Z][a-z]+file):[0-9]+(?::|\s|$)", re.M)
 CHUNK = 65536
 
 

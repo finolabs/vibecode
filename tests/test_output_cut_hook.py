@@ -201,6 +201,27 @@ class OutputCutTest(unittest.TestCase):
             with self.subTest(command=command):
                 self.assertEqual(self.run_hook(self.bash(command=command)), "")
 
+    def test_rule_files_of_other_editors_and_prompt_files_stay_whole(self):
+        from output_bash import path_flags
+        for path in (".cursorrules", "app/.windsurfrules", ".clinerules", ".claude/commands/release.md"):
+            self.assertTrue(path_flags(path)[0], path)
+        self.assertFalse(path_flags("src/commands/release.py")[0])
+
+    def test_a_named_error_stays_in_a_passing_command(self):
+        for line in ("KeyError: 'user_id'", "ModuleNotFoundError: No module named 'yaml'", "E       KeyError: 'a'",
+                     "Caused by: java.lang.IllegalStateException: pool closed", "java.lang.NullPointerException",
+                     "UnhandledPromiseRejectionWarning: boom", "npm ERR! code ELIFECYCLE", "CRITICAL: no database",
+                     "CONFLICT (content): Merge conflict in a.py", " ! [rejected] main -> main", "HTTP 401 Unauthorized",
+                     "Process exited with code 1", "undefined reference to `f'", "\u2717 login spec"):
+            with self.subTest(line=line):
+                self.assertTrue(self.hook.FAILURE.search(line))
+        for line in ("Process exited with code 0", "12 files changed", "mirrors: 3"):
+            with self.subTest(line=line):
+                self.assertIsNone(self.hook.FAILURE.search(line))
+        trace = "Traceback (most recent call last):\n  File \"job.py\", line 3, in run\nKeyError: 'user_id'\n"
+        updated = self.hook.cut(self.hook.candidate(self.bash(PADDING + trace + PADDING, command="python3 job.py || true")))
+        self.assertIn("KeyError: 'user_id'", updated[0]["stdout"])
+
     def test_context_lines_are_short_and_the_last_line_and_failures_stay_whole(self):
         failure = "ERROR " + "f" * 400
         lines = ["start " + "a" * 400, *(f"step {n} " + "b" * 300 for n in range(60)), failure, "c" * 300, "verdict: 3 kept"]

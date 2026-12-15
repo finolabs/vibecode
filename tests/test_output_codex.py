@@ -219,8 +219,10 @@ class CodexOutputTest(unittest.TestCase):
     def test_output_that_names_places_stays_whole(self):
         filler = b"12:30:45 synthetic line\n" * 300
         render = lambda raw: codex.excerpt(raw, "other", "synthetic-session")
-        self.assertLess(len(self.streamed(filler, render)), 4096)
-        for place in (b"src/a.py:3:1: F401 unused\n", b"  --> src/a.py:3:1\n", b"a.txt:7: trailing whitespace.\n"):
+        for log in (filler, b"2026-12-15T10:00:01 INFO started\n" * 300, b"localhost:3000 up\n" * 300):
+            self.assertLess(len(self.streamed(log, render)), 4096)
+        for place in (b"src/a.py:3:1: F401 unused\n", b"  --> src/a.py:3:1\n", b"a.txt:7: trailing whitespace.\n",
+                      b"Makefile:3: *** missing separator.\n", b"src/Dockerfile:2 DL3006\n"):
             with self.subTest(place=place):
                 self.assertEqual(self.streamed(filler + place + filler, render), filler + place + filler)
 

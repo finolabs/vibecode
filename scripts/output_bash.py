@@ -12,7 +12,7 @@ PROTECTED_NAMES = re.compile(
     r"(?:skills?|references?|rules?|agent|instructions?|claude(?:\.local)?|agents(?:\.[a-z0-9_-]+)?|gemini|"
     r"copilot-instructions|"
     r"host(?:-template)?|notes?|memory|memories|briefs|handovers)\.md|(?:[a-z0-9]+[-_])*(?:constitution|brief|handover)"
-    r"(?:[-_][a-z0-9]+)*\.md|settings(?:\.local)?\.json|config\.toml|\.claude\.json|\.mcp\.json", re.I)
+    r"(?:[-_][a-z0-9]+)*\.md|settings(?:\.local)?\.json|config\.toml|\.(?:cursor|windsurf|cline)rules|\.claude\.json|\.mcp\.json", re.I)
 CREDENTIAL_FILES = re.compile(
     r"\.env(?:\..+|rc)?|\.?(?:credentials?|secrets?)(?:\.(?:json|ya?ml|toml|ini|txt))?|"
     r"\.aws|\.ssh|\.gnupg|\.kube|\.netrc|_netrc|\.npmrc|\.pypirc|\.git-credentials|"
@@ -50,7 +50,8 @@ def path_flags(path):
         folder == ".system_generated" and steps == "steps" and number.isascii() and number.isdecimal()
         and name == "output.txt"
         for folder, steps, number, name in zip(parts, parts[1:], parts[2:], parts[3:]))
-    return (stored or any(PROTECTED_NAMES.fullmatch(part) for part in parts),
+    prompts = any(pair == (".claude", "commands") for pair in zip(parts, parts[1:]))
+    return (stored or prompts or any(PROTECTED_NAMES.fullmatch(part) for part in parts),
             stored or any(CREDENTIAL_FILES.fullmatch(part) for part in parts))
 
 
