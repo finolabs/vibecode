@@ -23,12 +23,11 @@ Show the data root before any approval. The table holds only settings that grant
 
 ## Old words
 
-Earlier words still work, read as the sentence they name, with no notice.
+The words in this table work as the sentences they name, with no notice.
 
 | Word | Opens | Procedure |
 | --- | --- | --- |
 | `delegation` | helper, assignment, host config and runtime rows; parallel runs in `/setup project` | `features/delegation.md` |
-| `roles` | assignment and review-role rows; review posting in `/setup project` | `features/roles.md` |
 | `quota` | grant G13 | `features/quota.md` |
 | `afk` | grants G18 to G21 | `features/afk.md` |
 | `metrics` | grants G14, G15 | `features/metrics.md` |
@@ -44,3 +43,5 @@ Earlier words still work, read as the sentence they name, with no notice.
 | `doctor` | `/setup doctor` | `check.md` |
 | `convert` | the doctor's conversion fix | `machine-settings.md` |
 | `rollback` | the doctor's recovery fix | `machine-settings.md` |
+
+For `/setup roles`, say "Roles are now part of delegation." Then run the same flow as `/setup delegation`.

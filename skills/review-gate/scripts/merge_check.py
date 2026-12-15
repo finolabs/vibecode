@@ -184,6 +184,8 @@ not the release's diagram pull request (every changed file under `docs/diagrams/
 
 import argparse
 import base64
+from contextlib import redirect_stdout
+import io
 import json
 import os
 import re
@@ -195,6 +197,7 @@ from pathlib import Path
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from report_output import LIMIT as REPORT_LIMIT, bounded_lines
 from review_limits import host_text, rework_limit
 from review_pr import (CODE, PAGE, TIMEOUT, Unknown, candidates, carry_path_is_docs, check_review_pages, comment_id,
                        comment_marker, counted_exceptions, decide, due_stops, exception_field, gh, instruction_path,
@@ -1652,7 +1655,32 @@ def main(argv=None):
                         help="after MERGE OK, say whether the recorded auto-merge setting lets the host merge without asking")
     parser.add_argument("--ci-context", metavar="NAME",
                         help="run as the hosted status NAME: ignore that status, accept merge state BLOCKED, exit 3 while checks run")
+    parser.add_argument("--full", action="store_true", help="print every report line")
     args = parser.parse_args(argv)
+    # The hosted workflow reads the original head line and uses the original exit code.
+    if args.full or args.ci_context is not None or args.kinds or args.lane:
+        return run_gate(args)
+    output = io.StringIO()
+    with redirect_stdout(output):
+        result = run_gate(args)
+    report = output.getvalue()
+    if len(report.encode()) <= REPORT_LIMIT:
+        print(report, end="")
+    else:
+        lines = report.removesuffix("\n").split("\n")
+        verdict = next(index for index in range(len(lines) - 1, -1, -1)
+                       if lines[index].startswith(("MERGE ", "PREFLIGHT ", "AUTO-MERGE ", "UNKNOWN ")))
+        items = [(lines.pop(verdict), True)]
+        items.extend((line, not line.startswith(("note  merge order: merging this first may cost ",
+                                                "ok    author has write access",
+                                                "ok    checks: all passed",
+                                                "ok    merge state: CLEAN"))) for line in lines)
+        for line in bounded_lines(items):
+            print(line)
+    return result
+
+
+def run_gate(args):
     if args.preflight and (args.lane or args.kinds or args.fallback_family or args.auto_merge
                            or args.ci_context is not None):
         print("UNKNOWN --preflight takes only the plain check or --independent")

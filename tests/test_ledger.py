@@ -11,7 +11,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from tests.data_root_fixture import account
 from unittest import mock
@@ -40,6 +40,62 @@ class LedgerTest(unittest.TestCase):
         if check:
             self.assertEqual(result.returncode, 0, result.stderr)
         return result
+
+    def large_ledger(self, *, finished=False, blocked=False):
+        records = []
+        started = datetime.now(timezone.utc)
+        for index in range(80):
+            dispatch = f"fixture-{index:03d}"
+            records.append(dict(event="start", id=dispatch, ts=started.isoformat(timespec="seconds"),
+                                project="demo", task="measure café output length", budget_min=40,
+                                kind="implement", grade="medium", agent="codex",
+                                model=f"synthetic-model-{index:03d}", reason="routing"))
+            if finished:
+                records.append(dict(event="finish", id=dispatch, ts=(started + timedelta(minutes=1)).isoformat(timespec="seconds"),
+                                    outcome="error" if blocked else "accepted", rework_rounds=0))
+            elif blocked:
+                records.append(dict(event="ended", id=dispatch, ts=(started + timedelta(minutes=1)).isoformat(timespec="seconds"), exit=7))
+        self.path.write_text("".join(json.dumps(row) + "\n" for row in records))
+
+    def test_large_open_and_summary_show_a_verdict_and_keep_full_output(self):
+        for args, finished, prefix in ((("open",), False, "ledger: 80 open dispatches"),
+                                      (("summary",), True, "ledger: 80 finished dispatches"),
+                                      (("summary", "--scorecard"), True, "ledger: 80 finished dispatches")):
+            with self.subTest(args=args):
+                self.large_ledger(finished=finished)
+                short = self.run_ledger(*args)
+                self.assertLessEqual(len((short.stdout + short.stderr).encode()), 4096)
+                full = self.run_ledger(*args, "--full")
+                self.assertGreater(len(full.stdout.encode()), 4096)
+                visible = short.stdout.splitlines()
+                self.assertTrue(visible[0].startswith(prefix))
+                omitted = len(full.stdout.splitlines()) - sum(line in full.stdout.splitlines() for line in visible)
+                self.assertEqual(visible[-1], f"{omitted} items omitted; use --full.")
+                if args[0] == "summary":
+                    self.assertEqual(self.run_ledger(*args, "--json").stdout,
+                                     self.run_ledger(*args, "--json", "--full").stdout)
+
+    def test_open_and_summary_keep_all_blockers_when_they_exceed_the_budget(self):
+        for command, marker in (("open", "ended exit=7"), ("summary", "synthetic-model-")):
+            with self.subTest(command=command):
+                self.large_ledger(finished=command == "summary", blocked=True)
+                default = self.run_ledger(command)
+                full = self.run_ledger(command, "--full")
+                self.assertGreater(len(default.stdout.encode()), 4096)
+                blockers = [line for line in full.stdout.splitlines() if marker in line]
+                self.assertEqual(len(blockers), 80)
+                for line in blockers:
+                    self.assertIn(line, default.stdout.splitlines())
+                self.assertEqual(default.returncode, full.returncode)
+
+    def test_start_help_has_a_short_default_and_a_full_form(self):
+        short = self.run_ledger("start", "--help")
+        self.assertLessEqual(len((short.stdout + short.stderr).encode()), 4096)
+        self.assertTrue(short.stdout.rstrip().endswith("use --full."))
+        full = self.run_ledger("start", "--full", "--help")
+        self.assertGreater(len(full.stdout.encode()), 4096)
+        self.assertIn("decision-matrix row implement.<shape>", " ".join(full.stdout.split()))
+        self.assertEqual(full.stdout, self.run_ledger("start", "--help", "--full").stdout)
 
     def test_log_scan_records_only_status_and_preserves_head_and_receipt_gate(self):
         logs = Path(self.dir.name).resolve() / '.finolabs' / 'logs'

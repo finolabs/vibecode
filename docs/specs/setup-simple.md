@@ -261,3 +261,8 @@ The owner settled O1 to O5 as recommended on 15/12/2026.
 | O3 | Tell the user when an old word is used | No notice in 0.4.1; add one in 0.5.0 if the words are retired |
 | O4 | Show auto-merge in the project table | Only when it is on, as a read-only row, so an active grant is visible; never when off |
 | O5 | Move review posting and Antigravity test grants to `/setup project` | Yes: both are per repository |
+
+## Roles in delegation (owner decision, 15/12/2026)
+
+Remove the roles entry from setup. Review and planning roles are assignment rows edited through `/setup delegation`.
+The former word opens that same flow with a one-line notice. G10 has its own instruction-check page. G11 and G12 stay in project setup, with review posting leading to the separate fallback question. Saved assignment lines and legacy migration keep their formats.
