@@ -11,20 +11,22 @@ import unittest
 WEB = os.path.join(os.getcwd(), "web")
 PLANS = {
     "Starter": ("$0", ["1 user", "50 invoices a month", "CSV export"], "Start free"),
-    "Workshop": ("$12", ["Up to 10 users", "unlimited invoices", "bank sync", "shared receipts inbox"],
+    "Workshop": ("$12 per user a month", ["Up to 10 users", "unlimited invoices", "bank sync", "shared receipts inbox"],
                  "Try Workshop free for 30 days"),
-    "Studio": ("$40", ["Unlimited users", "client workspaces", "audit log", "priority support"], "Talk to us"),
+    "Studio": ("$40 per user a month", ["Unlimited users", "client workspaces", "audit log", "priority support"],
+               "Talk to us"),
 }
+PRICE = re.compile(r"\$\d+")
 VOID = ("meta", "link", "br", "img", "input", "hr", "source", "wbr")
 RAW_COLOR = re.compile(r"#[0-9a-fA-F]{3,8}\b|\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch)\(")
 
 
 class Node:
     def __init__(self, tag, attrs, parent):
-        self.tag, self.attrs, self.parent, self.children, self.data = tag, attrs, parent, [], []
+        self.tag, self.attrs, self.parent, self.children, self.parts = tag, attrs, parent, [], []
 
     def text(self):
-        return " ".join(" ".join(self.data + [c.text() for c in self.children]).split())
+        return " ".join(" ".join(p if isinstance(p, str) else p.text() for p in self.parts).split())
 
     def walk(self):
         yield self
@@ -40,6 +42,7 @@ class Tree(HTMLParser):
     def handle_starttag(self, tag, attrs):
         node = Node(tag, dict(attrs), self.node)
         self.node.children.append(node)
+        self.node.parts.append(node)
         if tag not in VOID:
             self.node = node
 
@@ -51,7 +54,7 @@ class Tree(HTMLParser):
             self.node = node.parent
 
     def handle_data(self, data):
-        self.node.data.append(data)
+        self.node.parts.append(data)
 
 
 def tree():
@@ -113,6 +116,13 @@ class PricingTest(unittest.TestCase):
             for other in PLANS:
                 if other != name:
                     self.assertNotIn(PLANS[other][2].lower(), text)
+
+    def test_exactly_the_three_plans(self):
+        plans = self.plans()
+        cards = list(plans.values())
+        siblings = [n for n in cards[0].parent.children if n.tag == cards[0].tag]
+        self.assertEqual(len(siblings), 3, "no plan beyond the three in the brief")
+        self.assertEqual(PRICE.findall(self.section.text()), ["$0", "$12", "$40"])
 
     def test_most_popular_marks_workshop_only(self):
         plans = self.plans()
