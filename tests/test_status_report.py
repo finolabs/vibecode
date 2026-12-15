@@ -70,6 +70,8 @@ class StatusReportTest(unittest.TestCase):
         self.assertIn(display, self.run_report("--table", "--session", "synthetic-session"))
         counters.write_text('{"invalid":')
         self.assertNotIn("output_saving", json.loads(self.run_report("--session", "synthetic-session")))
+        counters.write_text(json.dumps({str(today): {sid: [2**63, 0, 0]}}))
+        self.assertNotIn("output_saving", json.loads(self.run_report("--session", "synthetic-session")))
 
     def test_speckit_counts_ledger_scope_and_read_only_output(self):
         self.write("specs/001-completed/tasks.md", "- [x] T001 Example\n")

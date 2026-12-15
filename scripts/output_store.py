@@ -81,7 +81,7 @@ def savings_days(folder, today):
             or any(not re.fullmatch(r"[0-9]{1,8}", day) or not isinstance(sessions, dict)
                    for day, sessions in days.items())
             or any(not re.fullmatch(r"[0-9a-f]{16}", sid) or not isinstance(row, list) or len(row) != 3
-                   or any(type(n) is not int or n < 0 for n in row)
+                   or any(type(n) is not int or not 0 <= n < 2**63 for n in row)
                    for sessions in days.values() for sid, row in sessions.items())):
         return {}
     return {day: sessions for day, sessions in days.items() if 0 <= today - int(day) < SAVINGS_DAYS}
@@ -112,7 +112,7 @@ def savings_totals(session):
             days = savings_days(counter_folder(parent, store), today)
     except (OSError, ValueError):
         return None
-    if not days:
+    if not any(days.values()):
         return None
     sid = session_digest(session) if session else None
     current = tuple(map(sum, zip(ZERO_SAVINGS, *(rows.get(sid, ZERO_SAVINGS) for rows in days.values()))))
