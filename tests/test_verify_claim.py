@@ -35,9 +35,14 @@ CLI = ('import importlib.util, sys\nfrom pathlib import Path\n'
 HELD = ('import os, sys\nsys.path.insert(0, %r)\nimport heavy_run\nfd = heavy_run.open_lock()\n'
         'who = heavy_run.read_record(fd)\nos.close(fd)\n'
         'held = heavy_run.lock_state() == "held" and bool(who) and who["label"] == sys.argv[2]\n'
-        'slots = [heavy_run.holder(heavy_run.SLOT_NAME %% i) for i in range(1, heavy_run.SLOT_MAX + 1)\n'
-        '         if heavy_run.slot_held(i)]\n'
-        'held = held or any(who and who["label"] == sys.argv[2] for who in slots)\n'
+        'for i in range(1, heavy_run.SLOT_MAX + 1):\n'
+        '    if heavy_run.slot_held(i):\n'
+        '        fd = heavy_run.open_record(heavy_run.SLOT_NAME %% i)\n'
+        '        try:\n'
+        '            who = heavy_run.read_record(fd)\n'
+        '            held = held or bool(who and who["label"] == sys.argv[2])\n'
+        '        finally:\n'
+        '            os.close(fd)\n'
         'open(sys.argv[1], "a").write("%%s %%s\\n" %% (sys.argv[2], held))\n')
 
 
