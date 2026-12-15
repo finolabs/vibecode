@@ -4,6 +4,9 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 ## [Unreleased]
 
+- The review brief checker refuses an unknown release stage or review kinds that do not fit the named stage.
+- Setup shows the recommended assignment rows before the settings approval, then prepares the writer preview after the approved scan is saved.
+- Review carry can preserve approvals on a base merge that keeps both sides' `Unreleased` entries, including bullets before the first subsection.
 - Show the release stage in briefs and session reminders, list the full suite with `select_tests.py --all`, add a note to full batches off the release branch, and skip test shards on unit pull requests into a release branch.
 - Release branch gates count unit reviews as version coverage, require a full run at the release head, and accept security reviews in parts. A fix round can reuse a complete security review. `release_stage.py` reports the next action.
 - The output hook keeps more failure lines: a table of failure forms by tool family (runtimes, compilers, signals, shells, package managers, test runners, Git and CI, the network, checkers), and on Codex the output of a checker command stays whole. The measured saving on large Bash output goes from 47% to 43%.

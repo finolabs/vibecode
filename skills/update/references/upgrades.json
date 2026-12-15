@@ -938,12 +938,12 @@
         {
           "id": "0.4.1/version-flow",
           "kind": "info",
-          "text": "With release-branch on, the full suite and security review run once per open version (hotfixes and one-unit releases keep both). Keep security per unit with add=security."
+          "text": "Version flow: full suite at the release head, then security. Hotfixes and one-unit releases keep both. Unit security: add=security."
         },
         {
           "id": "0.4.1/setup-three-commands",
           "kind": "info",
-          "text": "/setup, /setup project, /setup doctor. One table, one yes. A prompt per grant (/setup output). Rerun /setup instructions to import AGENTS.md in project CLAUDE.md."
+          "text": "/setup, /setup project, /setup doctor. One table, one yes. A prompt per grant (/setup output). Roles move to delegation. Rerun /setup instructions to import AGENTS.md in project CLAUDE.md."
         },
         {
           "id": "0.4.1/handover-coordinator",
