@@ -14,6 +14,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 try:
     import data_root as dr
+    from instructions_write import companion_imports, unfenced
 except ImportError as error:  # native Windows: one plain line, no traceback (issue 193)
     sys.exit(str(error))
 
@@ -594,22 +595,6 @@ SECRET_PATTERNS = [(name, re.compile(pattern)) for name, pattern in (
 MACHINE_PATH = re.compile(r"""/Users/|(?<![A-Za-z0-9.-])/home/|(?<![A-Za-z0-9./-])/(?:var/home|usr/home|root)(?=/|\b)|(?<![\w/~])~[A-Za-z_][\w.-]*(?=/|\b)|(?<![A-Za-z])[A-Za-z]:[\\/]""")
 
 
-def unfenced(text):
-    """Keep line numbers; recognize both Markdown fence characters."""
-    fence = None
-    for number, line in enumerate(text.splitlines(), 1):
-        match = re.match(r"^\s{0,3}(`{3,}|~{3,})", line)
-        if match:
-            mark = match[1]
-            if fence is None:
-                fence = mark
-            elif mark[0] == fence[0] and len(mark) >= len(fence) and not line.strip()[len(mark):].strip():
-                fence = None
-            continue
-        if fence is None:
-            yield number, line
-
-
 def instruction_consent(text=None):
     from settings import Snapshot, instruction_check
     return instruction_check(Snapshot(text) if text is not None else None)
@@ -994,8 +979,19 @@ def instruction_scan(home, codex, root, cwd, git, common_git=None, claude=None):
         add("I8", "ok" if ignored is True else "warn" if ignored is False else "unverified", local, 1,
             "local-ignore", "ignored by local git rules" if ignored is True else
             "tracked or not ignored by local git rules" if ignored is False else "git ignore state unverified")
-        if root / "AGENTS.md" in files and root / "CLAUDE.md" not in files:
-            add("I8", "warn", local, 1, "native-agents-suppressed", "suppresses Claude Code native AGENTS.md read")
+    if root / "AGENTS.md" in files and os.path.lexists(root / ".git"):
+        companion = root / "CLAUDE.md"
+        status, content = cache.get(companion, ("unverified", ""))
+        remedy = "preview the companion with /setup instructions"
+        if status == "missing":
+            if local in files:
+                add("I8", "warn", local, 1, "native-agents-suppressed",
+                    "CLAUDE.md is missing and AGENTS.md is not loaded by Claude Code by default while "
+                    "CLAUDE.local.md exists; " + remedy)
+            else:
+                add("I8", "warn", companion, 1, "missing-claude-companion", "AGENTS.md exists; " + remedy)
+        elif status == "ok" and not companion_imports(content)[0]:
+            add("I8", "warn", companion, 1, "missing-claude-import", "standalone @AGENTS.md is missing; " + remedy)
     for ident in range(1, 15):
         key = "I" + str(ident)
         if not any(r["id"] == key for r in results):

@@ -946,6 +946,11 @@
           "text": "Setup has three commands: /setup, /setup project, /setup doctor. One table, one yes; each permission has its own question, such as /setup output (shorter output)."
         },
         {
+          "id": "0.4.1/claude-companion",
+          "kind": "info",
+          "text": "Rerun /setup instructions at project scope to preview and approve a CLAUDE.md companion that imports AGENTS.md. /setup doctor flags a missing companion or import."
+        },
+        {
           "id": "0.4.1/handover-coordinator",
           "kind": "info",
           "text": "After switching coordinators, run afk.py repos coordinator with the new session's verified ID if the registry still names the old one."

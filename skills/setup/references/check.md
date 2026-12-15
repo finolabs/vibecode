@@ -42,6 +42,8 @@ For afk, match a coordinator by its session ID on the recorded host and install.
 
 ### Project scope
 
+When `AGENTS.md` exists, the I8 row reports a missing root `CLAUDE.md` or a readable companion without a standalone `@AGENTS.md` import. If the companion is missing and `CLAUDE.local.md` exists, it reports that Claude Code skips `AGENTS.md` by default. Use `--json` if the short report abbreviates the instruction findings. Offer project-scope `/setup instructions` to preview the companion and ask for approval.
+
 Use `dev_build.py show` from the `verify` skill to report both release switches and their sources. An absent user `release_flow` area is normal. Outside worker mode, `session_start.py` reports the switches when either is on. No hook runs the build commands. Turning `dev-build` off blocks `apply`. The approved `return` command stays available. Reporting these checks is advisory (agent judgment).
 
 Local exclude, Agent skills block and review line (an older line naming the low-risk lane or `ui-review-gate` still works; the review kinds now follow each pull request's files), repository workflow detection (Spec Kit, work records, none), ledger project name and separate task file. When this repository has away rules, report the afk overlay as [afk-project.md](afk-project.md) "Repository instructions" defines it: the instruction lines that still require the owner's approval for an allowed action, the overlay's state from `python3 -I <this skill folder>/scripts/afk_overlay.py status` (`none`, `in-force` or `not-in-force`), and each stale entry; fixes go to `/setup afk`. Read-only; enforcer: agent judgment (advisory) for the lines and staleness, the script for the state. The status report follows the user-scope project progress preference. It needs metrics consent only for the seven-day count of kept tasks.
@@ -86,7 +88,7 @@ Basis: the research recorded in the spec for package 11 (`docs/specs/release-0.1
 | I5 | Duplicates | S | No line of at least 40 characters repeats across files unless a file records the other as its source. |
 | I6 | Secrets | S | No secret-looking string (key and token patterns, password assignments, private-key headers) in any instruction file or its `.bak-*` backup. |
 | I7 | Machine paths | S | No `/Users/`, `/home/` or drive path in a tracked project file. Names of people or organizations are judgment (I16). |
-| I8 | Local file | S | `CLAUDE.local.md` is ignored by git; when it exists beside an `AGENTS.md`-only layout, warn that it suppresses Claude Code's native `AGENTS.md` read. |
+| I8 | Claude files | S | Root `CLAUDE.md` imports `AGENTS.md` on its own line when that source exists. `CLAUDE.local.md` is ignored by git and disables Claude Code's default native read when the companion is missing. |
 | I9 | Commands | S | The project file has a commands heading or code span with build, test and lint commands, including how to run one test. Presence only; existence of the commands is unverified. |
 | I10 | Vague lines | S | Count lines with phrases such as "be careful", "best practices", "properly", "clean code"; each is a candidate for I11. |
 | I11 | Emphasis | S | At most five capitalized emphasis words (CRITICAL, MUST, ALWAYS, NEVER, IMPORTANT) per file; each also needs a stated reason (judge, J). |

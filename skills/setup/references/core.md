@@ -30,7 +30,7 @@ Columns: Setting, Recommended, Why or source, Saved in. Keep recorded values; re
 | Project row | Recommended from | Writer |
 | --- | --- | --- |
 | Hide `.finolabs/` and `.orchestration/` from Git | yes when absent from `.git/info/exclude`; saving any project row needs it; declined, those rows stay unsaved | that file; `.gitignore` only on request |
-| Agent skills block | add or refresh in `AGENTS.md` or `CLAUDE.md` (skip importers); block and current text shown | `instructions_write.py` (below) |
+| Agent skills block | add or refresh in `AGENTS.md` when it exists and leave `CLAUDE.md` to the import. With only a standalone `CLAUDE.md`, use that file. Show the block and current text | `instructions_write.py` (below) |
 | Workflow | detected; ask "How does this repository keep its building plan and task progress?" only when two fit | the block's line |
 | Checks; local receipt; merge-tree budget | `checks_setup.py detect`; on without hosted CI; off unless the user names a budget check | `features/verify.md` |
 | Parallel runs; family caps | 3; none | `project_progress.py settings` (`features/delegation.md`) |

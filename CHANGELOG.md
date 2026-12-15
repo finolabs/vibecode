@@ -13,6 +13,7 @@ All notable changes to this plugin are documented here. The format follows [Keep
 - The run-name gate keeps working on a dispatch ledger above 4 MiB: it reads only the last 4 MiB.
 - Large worktree, merge, review, log, handover and verification reports omit routine detail. Use `--full` for the complete report. Blocking lines stay visible.
 - `/setup doctor` evidence (`checkup.py`) folds the rows that are fine and shortens long reasons. Use `--full` for every row.
+- Project-scope `/setup instructions` previews a `CLAUDE.md` companion importing `AGENTS.md` for its own approval, and `/setup doctor` flags a missing companion or import.
 - Large ledger reports and start help fit a short read by default. Use `--full` for all details.
 - Coding router gives one tool table for reading files, reducing large output and running shell commands.
 - Session start, handoff briefs and reviewers ask for whole instruction files through ranged file reads.

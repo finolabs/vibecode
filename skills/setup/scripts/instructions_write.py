@@ -39,6 +39,7 @@ USER_TARGETS = {
 PROJECT_TARGETS = ("AGENTS.md", "CLAUDE.md", "CLAUDE.local.md")
 OVERLAY = "AGENTS.afk.md"
 BLOCKS = ("Agent skills", "Work tracking")
+CLAUDE_IMPORT = "@AGENTS.md"
 FULL = re.compile(r"[0-9a-f]{64}")
 STATE = "state/instructions"
 
@@ -222,6 +223,53 @@ def merge_block(current, block, heading):
     return "\n".join(merged) + "\n"
 
 
+def unfenced(text):
+    """Keep line numbers and recognize both Markdown fence characters."""
+    fence = None
+    for number, line in enumerate(text.splitlines(), 1):
+        match = re.match(r"^ {0,3}(`{3,}|~{3,})", line)
+        if match:
+            mark = match[1]
+            if fence is None:
+                fence = mark
+            elif mark[0] == fence[0] and len(mark) >= len(fence) and not line.strip()[len(mark):].strip():
+                fence = None
+            continue
+        if fence is None:
+            yield number, line
+
+
+def companion_imports(text):
+    """Return the line numbers of the standalone source imports and of hidden ones."""
+    candidates = {number for number, line in enumerate(text.splitlines(), 1) if line.strip() == CLAUDE_IMPORT}
+    visible, in_comment = set(), False
+    for number, line in unfenced(text):
+        if number in candidates and not in_comment and re.fullmatch(r" {0,3}@AGENTS\.md[ \t]*", line):
+            visible.add(number)
+        for delimiter in re.findall(r"<!--|-->", line):
+            in_comment = delimiter == "<!--"
+    return visible, candidates - visible
+
+
+def rule_lines(text):
+    """Normalize shared lines for comparison, skipping headings and Markdown delimiters."""
+    for line in text.splitlines():
+        line = re.sub(r"^(?:[-*+]|\d+[.)])\s+", "", line.strip())
+        line = " ".join(line.split())
+        if (line and line != CLAUDE_IMPORT and not line.startswith(("#", "```", "~~~", "<!--", "-->"))
+                and not re.fullmatch(r"[-*_ ]+", line)):
+            yield line
+
+
+def validate_companion(text, source):
+    visible, hidden = companion_imports(text)
+    if hidden:
+        raise Refusal("@AGENTS.md must be on its own line outside code blocks and comments")
+    if source is not None and set(rule_lines(text)).intersection(rule_lines(source.decode("utf-8"))):
+        raise Refusal("the CLAUDE.md companion copies a rule from AGENTS.md; leave shared rules in AGENTS.md")
+    return bool(visible)
+
+
 def plan_digest(plan):
     body = {key: plan[key] for key in ("target", "content_sha256", "existing_sha256")}
     return sha(json.dumps(body, sort_keys=True).encode())
@@ -239,10 +287,14 @@ def preview(target, content_file, block):
         if len(content.encode("utf-8")) > afk_overlay.LIMIT or afk_overlay.unsafe_text(content):
             raise Refusal("the afk overlay must be at most 8 KiB of text with no invisible characters (controls, format characters, separators) other than tab and newline")
     folder = None
+    source = None
+    companion = rel == ("CLAUDE.md",)
     try:
         try:
             folder = open_dir(base, rel, create=False)
             existing = read_existing(folder, rel[-1])
+            if companion:
+                source = read_existing(folder, "AGENTS.md")
         except FileNotFoundError:
             existing = None
     finally:
@@ -250,6 +302,12 @@ def preview(target, content_file, block):
             os.close(folder)
     old_text = existing.decode("utf-8", "replace") if existing is not None else ""
     new_text = merge_block(old_text, content, block) if block else content
+    if companion:
+        if block and source is not None:
+            raise Refusal("write shared instruction blocks to AGENTS.md")
+        if not block and not validate_companion(new_text, source) and source is not None:
+            newline = "\r\n" if "\r\n" in new_text else "\n"
+            new_text = CLAUDE_IMPORT + newline + (newline + new_text if new_text else "")
     if len(new_text.encode("utf-8")) > LIMIT:
         raise Refusal("resulting file is over the size cap")
     if existing is not None and new_text.encode("utf-8") == existing:
@@ -337,6 +395,13 @@ def apply(value, yes):
             existing = read_existing(folder, rel[-1])
             if (sha(existing) if existing is not None else "absent") != plan["existing_sha256"]:
                 raise Refusal("the file changed after the preview; run preview again")
+            if rel == ("CLAUDE.md",):
+                source = read_existing(folder, "AGENTS.md")
+                imports = validate_companion(plan["content"], source)
+                if imports and source is None:
+                    raise Refusal("save AGENTS.md before applying its CLAUDE.md companion")
+                if source is not None and not imports:
+                    raise Refusal("the CLAUDE.md companion must import AGENTS.md; run preview again")
             if existing is None:
                 made = None
             elif overlay:
