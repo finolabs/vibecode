@@ -218,6 +218,8 @@ def routed_pick(text, work_type, level, author=None, quota_lines=(), dispatcher=
                         dispatcher=dispatcher, kind=effective, retry=retry, author_model=author_model,
                         configured=configured, source=source, open_runs=open_runs, independent=assignment.borrowed)
         selected.note = result.note
+        selected.drops = dm.dedupe_drops([(install, reason) for install, reason in result.drops
+                                          if reason.endswith(dm.RECORDED_SUFFIX)] + selected.drops)
         result = selected
     return review_result(assignment, result)
 
@@ -245,7 +247,8 @@ def review_result(assignment, result):
     else:
         result.survivors = [pair] + [other for other in result.survivors if other != pair]
         result.emitted[run.agent] = emitted
-    result.drops = [(install, reason) for install, reason in result.drops if install != run.agent]
+    result.drops = [(install, reason) for install, reason in result.drops
+                    if install != run.agent or reason.endswith(dm.RECORDED_SUFFIX)]
     return result
 
 
@@ -272,7 +275,11 @@ def lines(result, coordinator_install=None):
     if result.note:
         answer.append(result.note)
     answer += [f"drop {agent}: {reason}" for agent, reason in result.drops]
-    return answer if result.kind == "base-merge" else answer[:MAX_LINES]
+    if result.kind != "base-merge":
+        answer = answer[:MAX_LINES]
+    if not rows and (wait := dm.recorded_wait(result.drops)):
+        answer.append(wait)
+    return answer
 
 
 def rank(result, name, model):
@@ -296,7 +303,8 @@ def rank(result, name, model):
 
 def routing_evidence(text):
     import quota_probe
-    return quota_probe.routing_evidence(snap=config.settings.snapshot_for(text))
+    lines, labels = quota_probe.routing_evidence(snap=config.settings.snapshot_for(text), include_expired=True)
+    return dm.with_recorded_quota(lines), labels
 
 
 def repository(checkout):

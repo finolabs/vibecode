@@ -6,6 +6,7 @@ Your first step on any coding request (a bug fix, feature, refactor, test or rev
 A headless run launched by `delegate` with a complete brief (checkout, task, rules, tests) follows it and says so in its report. Coordinator-opened task sessions still load `coding-router`.
 In a coordinating session under Delegation mode `auto`, apply `delegate` "Keep or hand off" for each implementation task before any write or branch or worktree creation.
 Use one pull request per unit. Before branching or opening a pull request, join the unit's open integration branch or open one draft pull request for the unit (`commit-messages` "Branches").
+With a release branch open, follow `coding-router` `references/version-flow.md` for the order of reviews, tests and merges.
 Invoke `delegate` before handing work to another agent.
 A report is a claim, yours or another agent's: before saying work is done, fixed or passing, run the targeted tests yourself and read the output (counts, failures, skips), except for a delegated run, whose own single test run and matching receipt are the evidence: read that receipt and its report and run none of its tests again (`ledger.py finish` enforces the receipt); a missing setup, service or credential is BLOCKED, not PASS (advisory, agent judgment).
 Invoke `verify` before accepting a delegated run, and before you choose, propose or ask for any test, eval or manual trial: it picks the lowest test level that answers an open question (advisory, agent judgment).

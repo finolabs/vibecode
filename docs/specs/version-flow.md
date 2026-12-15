@@ -1,6 +1,6 @@
 # Version flow: one order from unit to release
 
-Status: settled by owner decision, 15/12/2026 (the table and the four points below). It replaces, for a repository that uses a release branch, the ready point of `review-scope.md` I1, the rule that a unit pull request needs a security review, and the review of the release pull request's whole diff. R2 of the same spec (coverage by unit reviews) is built here.
+Status: accepted; owner decision, 15/12/2026 (the table and the four points below). It replaces, for a repository that uses a release branch, the ready point of `review-scope.md` I1, the rule that a unit pull request needs a security review, and the review of the release pull request's whole diff. R2 of the same spec (coverage by unit reviews) is built here.
 
 ## Goal
 
@@ -10,24 +10,24 @@ The order is a routing rule, so `coding-router` owns it. Text alone does not hol
 
 ## When it applies
 
-The matching checkout has `release-branch` on, and an open release branch `dev/v<MAJOR>.<MINOR>.<PATCH>` exists. An approved project value overrides the user's default. An unreadable or unapproved project setting leaves the ordinary gate in place. Everywhere else the rules stand as they were:
+The effective `release-branch` setting is on (the approved project settings, else the user's own default), and an open release branch `dev/v<MAJOR>.<MINOR>.<PATCH>` exists. Everywhere else the rules stand as they were:
 
 - A **hotfix**, a release of one unit and a repository without a release branch: the pull request into the default branch carries the code review, the tests and the security review itself.
 - A **stricter repository rule** stays until its owner changes it. A repository that wants a security review on every unit writes it in its scoped instructions, and the agent adds `add=security` to the router marker (adding it is advisory, agent judgment; once added, `merge_check.py` requires it).
 
 ## Stages
 
-`coding-router` `references/version-flow.md` holds this table. Other skills keep how to do their own step and do not restate the order.
+`coding-router` `references/version-flow.md` holds this table. Other skills keep how to do their own step and do not restate the order. The stages of a fix loop (`security-fix`, then `test-fix`) come first when several rows match, then the rows in the order below.
 
 | Stage | Recognised by | Next action | Not done here |
 | --- | --- | --- | --- |
-| `build` | a unit of the version is still a draft or unmerged work | finish it; its delegate runs its own targeted tests once | full suite, security review |
+| `build` | a unit of the version is a draft or not in a pull request yet | finish it; its delegate runs its own targeted tests once | full suite, security review |
 | `unit-review` | a ready pull request into the release branch has no counted `APPROVE` for code (docs or UI by content) | one review of each kind its content needs | full suite, security review |
 | `unit-merge` | it has them | merge on the owner's go or under auto-merge | another review or test round |
-| `version-test` | every unit is merged; no clean full run at the release branch head | open the release pull request as a draft; run the full suite once | security review |
+| `version-test` | every unit is merged; the last run has no open failure and no clean full run holds at the release branch head | open the release pull request as a draft; run the full suite once | security review |
 | `test-fix` | the last run at the head has new failures, or a fix pull request is open | one fix pull request per cause; its code review covers the fix only; after the merge rerun the failed and affected modules | security review, review of the rest |
-| `version-security` | the full suite is clean at the head; no counted security verdict | mark the release pull request ready; one security review of the whole version | code review of covered commits |
-| `security-fix` | the security review has open findings | a fix pull request as in `test-fix`; the next security round covers only the fix and the open finding ids | a new whole review |
+| `version-security` | the full suite is clean at the head; no counted security approval covers it, or a part of a split review has not ruled at the head yet | mark the release pull request ready; one security review of the whole version, every part of a split before any fix is merged | code review of covered commits |
+| `security-fix` | an open security finding has no merged fix, and the review that found it is complete at its head (a whole review, every part of the split, or a fix round) | a fix pull request as in `test-fix`; after the merge the stage is `version-test` again at the new head, and then the next security round covers only the fix and the open finding ids | a new whole review |
 | `release` | coverage, full suite and security review all hold at the head | merge the release pull request on the owner's go; tag per `versioning` | |
 | `unknown` | evidence is missing, unreadable or contradicts itself | the reason is printed; settle it first | any step that depends on it |
 
@@ -37,35 +37,45 @@ The matching checkout has `release-branch` on, and an open release branch `dev/v
 
 ### `release_stage.py` (new, `review-gate`)
 
-`release_stage.py [--repo <owner/name>] [--json]` prints the stage, the next action and what is missing, one line each. It uses the checkout origin when `--repo` is omitted and requires an effective `release-branch` setting of on. It finds the branch from open pull requests and local release refs. The host CLI reads pull requests through `merge_check.py`'s helpers. The same review and test checks read posted reviews, batch receipts and hosted checks. It fetches no Git objects. An open fix pull request is recognized by `test-fix/<version>` or `security-fix/<version>`, with an optional slash and suffix.
+`release_stage.py [--repo <owner/name>] [--json]` prints the stage, the next action and what is missing, one line each. It reads the release branch, the open pull requests into it and the release pull request through the same host CLI calls `merge_check.py` uses, the posted review markers, the batch receipts of `heavy_run.py run --batch`, the receipts of `checks.py run` and, where `hosted-ci` is on, the hosted checks of the release pull request. It decides nothing new: which reviews count is `merge_check.py`'s answer, and whether the full run is clean at the head is the answer of its version mode ("Tests" below), the receipt of a full approved check list included. `review_route.py` asks the same function before it routes a security review.
 
 It saves the last answer in the private state folder, `state/release-stage/<repository code>.json`: stage, head, version, time, counts. No title, path, finding text or branch name other than the version. Hooks read only that file.
 
-Two release branches open at once, a missing object, an unreadable setting or a failed read gives `unknown` with a fixed reason. If tests are still unproven, a missing receipt folder gives `unknown`. An existing store with no batch at the current head gives `version-test`.
+Two release branches open at once, a missing object, an unreadable setting or a failed read gives `unknown` with its reason.
 
 ### `review_route.py`
 
 With `--pr` it reads the base branch.
 
 - A pull request into the release branch: `security` is refused unless the router marker adds it. The refusal names the stage and the next action.
-- The release pull request: `security` is refused while units are open or the full suite is unproven at its head. `code` is refused while the unit reviews cover every commit. When it routes code, it lists the uncovered commit IDs on stderr as the review scope.
+- The release pull request: `security` is refused until the full suite is clean at its head, a later round on the fixes included. `code` is refused while the unit reviews cover every commit; uncovered commits are listed and only they are routed.
 
 ### `merge_check.py`
 
-Both modes hold only when the checkout's `origin` is the repository named and its effective `release-branch` setting is on. The release pull request must come from that repository. Other pull requests use the ordinary gate.
+Both modes hold only when the checkout's `origin` is the repository named and its effective `release-branch` setting is on. Otherwise today's rules apply.
 
-- **Unit mode** (base is a release branch): needs code or docs by content, plus UI by content and any added review kinds. Code serves docs as in the ordinary gate. The line `security: at the version` reports the default for units. A router marker with `add=security` still requires it. Hosted checks must pass when present. Review carry and auto-merge still require a hosted success.
+- **Unit mode** (base is a release branch): needs the code review, and the docs or UI review its content needs. It asks for no security review and no test receipt. Hosted checks that exist must pass. The line `security: at the version` says where that review is.
 - **Version mode** (head is a release branch, base is the default branch):
-  1. **Coverage.** Every non-merge commit in `base..head` lies in the reviewed range of a merged unit pull request into that release branch. Its landing merge pins the unit's base and landed head. The ordinary review carry rules determine which earlier heads count. Squashes and rebases that replace commits leave them uncovered. A merge commit counts when its tree is the clean one `git merge-tree` computes, or differs only in the root `CHANGELOG.md` with both sides' entries kept. The gate lists every uncovered commit by short ID. A code approval at the release head covers the shortfall.
-  2. **Tests.** All units have merged. The newest batch receipt at the head covers every test module and shows no new failure, or hosted checks establish a clean run where `hosted-ci` is on. The merge gate's own status does not count as test evidence.
-  3. **Security.** A counted security review at the head.
+  1. **Coverage.** Every non-merge commit in `base..head` lies in the reviewed range of a merged pull request into that release branch with a counted review of each kind its files need, security excepted. A merge commit counts when its tree is the one `git merge-tree` computes, or differs only in `CHANGELOG.md` with both sides' entries kept. What is left is listed by commit and needs a code review on the release pull request.
+  2. **Tests.** A full run at the head with no new failure: the batch receipt over every test module, or passing hosted checks where `hosted-ci` is on. In a repository whose tests are not Python `unittest`, the full run is the approved check list run whole: a matching local receipt of `checks.py run` at the head counts, on the conditions that receipt has today (every check of the approved list ran and passed, and the list is the approved one). As today it does not count for `--auto-merge`.
+  3. **Security.** A counted security review at the head: a whole review, every part of one split, or a fix round over such a review ("Security review in parts").
 
   Changed files come from local Git, not from the host's comparison, which stops at 300 files. `--independent` and `--auto-merge` apply to each unit review that coverage counts, so one same-family review in the version turns auto-merge off for it.
 - **Changelog.** `review_carry.py` reads an `Unreleased` section whose entries stand outside a `###` group, so a base merge that only joins changelog entries keeps its reviews.
 
 ### Security review in parts
 
-The coordinator can split security review by pillar on one head. Each part's marker has `part=<i>/<n>` on its second line, with `1 <= i <= n <= 99`. The latest eligible security marker selects a whole review or the part count. For parts, the gate requires the latest eligible verdict for each part of that set to be `APPROVE` at that head and names any missing part. Parts follow the same finding and posting rules, including comment IDs. A part alone cannot establish a whole-review baseline for a narrowed round. The last part also reads what crosses the parts.
+A version is larger than one reviewer can read. The coordinator splits it by pillar on one head. Each part's marker has `part=<i>/<n>` on its second line. The kind counts when every part of one `n` has an `APPROVE` at that head; one `REWORK` blocks. Findings keep the comment id and number they have today. The last part also reads what crosses the parts.
+
+After a security fix the head moves, and the parts that approved do not run again. One **fix round** covers the version at the new head instead:
+
+- **Base.** The earlier head where every part of one `n`, or one whole review, has a counted verdict, `APPROVE` or `REWORK`. Until every part has ruled there, the missing parts come first: no security fix is merged, since a merge moves the head and a part can no longer be posted at the old one, and there is no fix round.
+- **Scope.** The difference between that head and the new one, whole and with its consumers, and every open finding id of every part. Code that did not change keeps the verdict it got at the base head.
+- **Marker.** One security review with no `part=` field. It counts for the whole version when it approves at the new head and rules on exactly the open ids of all the parts.
+- **Next rounds.** A fix round that ends in `REWORK` is itself the base of the next one.
+- **When it does not apply.** The conditions are those of a later round in `review-rounds.md`: the same merge base at both heads, readable history, and a reviewer family that wrote none of it. If one fails, the whole version is reviewed again, in parts if needed.
+
+`merge_check.py` and `review_route.py` check this; which code the reviewer read is reviewer judgment, advisory.
 
 ### Tests, briefs and continuous integration
 
@@ -102,10 +112,10 @@ Codex has only the session-start line. Antigravity has no plugin hooks, so `rule
 ## Acceptance
 
 1. Asked to "review this PR", "run the tests" or "is it ready to release", an agent takes the table's next action at each stage. The same three requests in a repository without a release branch, and in one whose rules ask for a security review per pull request, follow that repository's rules.
-2. `release_stage.py` names each stage from fixtures, and gives `unknown` for two release branches, a missing receipt folder and an unreadable setting.
+2. `release_stage.py` names each stage from fixtures, stays at `version-security` while one part has a `REWORK` and another has not ruled, reaches `version-security` with a full approved check list receipt and hosted checks off, and gives `unknown` for two release branches, a missing receipt folder and an unreadable setting.
 3. `review_route.py` refuses a security review on a unit pull request and an early one on the release pull request, and allows both with `add=security` and after a clean run.
-4. `merge_check.py` unit mode passes with a code review alone and still blocks on a missing docs or UI review, a `REWORK` and a failed hosted check. A pull request into a branch that only looks like a release branch, or with the effective setting off, gets today's rules.
-5. Version mode blocks on one uncovered commit, a conflict resolution outside the changelog, a missing full run, a run at an older head and a missing security part. It passes above 300 changed files.
+4. `merge_check.py` unit mode passes with a code review alone and still blocks on a missing docs or UI review, a `REWORK` and a failed hosted check. A pull request into a branch that only looks like a release branch, or without the setting, gets today's rules.
+5. Version mode blocks on one uncovered commit, a conflict resolution outside the changelog, a missing full run, a run at an older head and a missing security part. It passes above 300 changed files; with a fix round that rules on every open id over a complete set of parts, and blocks when a part never ruled at the base head or an id is left out; and with a full run of the approved check list at the head, hosted checks off.
 6. A hotfix and a pull request into the default branch from any other branch need code, security and tests as today.
 7. Each hook prints nothing on a missing or malformed stage file.
 8. No skill other than `coding-router` states the order. Size limits hold: the table is a reference that the router loads only for release branch work.
