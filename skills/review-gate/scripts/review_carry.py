@@ -111,25 +111,29 @@ class Objects:
 
 
 def sections(text):
-    """(lines before the first Unreleased group, {`### ` heading: its entries}, lines from the next `## ` heading).
-    An entry is a `- ` line with its indented continuation lines; other nonblank lines in the groups stop the walk."""
+    """(preface, {heading or None: entries}, released sections). Entries may precede the first heading."""
     lines = text.split("\n")
     if lines.count(UNRELEASED) != 1:
         raise Stop("CHANGELOG.md has no single Unreleased section")
     start = lines.index(UNRELEASED) + 1
     end = next((n for n in range(start, len(lines)) if lines[n].startswith("## ")), len(lines))
-    start = next((n for n in range(start, end) if lines[n].startswith("### ")), end)
+    start = next((n for n in range(start, end) if lines[n].startswith(("### ", "- "))), end)
+    preface = lines[:start]
+    while preface and not preface[-1].strip():
+        preface.pop()
     groups, entries = {}, None
     for line in lines[start:end]:
         if line.startswith("### ") and line not in groups:
             entries = groups[line] = []
-        elif line.startswith("- ") and entries is not None:
+        elif line.startswith("- "):
+            if entries is None:
+                entries = groups[None] = []
             entries.append(line)
         elif line.startswith("  ") and line.strip() and entries:
             entries[-1] += "\n" + line
         elif line.strip():
             raise Stop("the Unreleased section holds more than groups of entries")
-    return lines[:start], groups, lines[end:]
+    return preface, groups, lines[end:]
 
 
 def keeps_both(old, ours, theirs, merged):
