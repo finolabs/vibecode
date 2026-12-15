@@ -938,7 +938,7 @@
         {
           "id": "0.4.1/version-flow",
           "kind": "info",
-          "text": "While a release branch is open, the full suite and security review run once per version, not per unit (hotfixes keep both). Keep security per unit with add=security."
+          "text": "With release-branch on, the full suite and security review run once per open version (hotfixes and one-unit releases keep both). Keep security per unit with add=security."
         },
         {
           "id": "0.4.1/setup-three-commands",

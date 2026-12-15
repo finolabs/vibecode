@@ -21,13 +21,13 @@ The effective `release-branch` setting is on (the approved project settings, els
 
 | Stage | Recognised by | Next action | Not done here |
 | --- | --- | --- | --- |
-| `build` | a unit of the version is still a draft or unmerged work | finish it; its delegate runs its own targeted tests once | full suite, security review |
+| `build` | a unit of the version is a draft or not in a pull request yet | finish it; its delegate runs its own targeted tests once | full suite, security review |
 | `unit-review` | a ready pull request into the release branch has no counted `APPROVE` for code (docs or UI by content) | one review of each kind its content needs | full suite, security review |
 | `unit-merge` | it has them | merge on the owner's go or under auto-merge | another review or test round |
 | `version-test` | every unit is merged; the last run has no open failure and no clean full run holds at the release branch head | open the release pull request as a draft; run the full suite once | security review |
 | `test-fix` | the last run at the head has new failures, or a fix pull request is open | one fix pull request per cause; its code review covers the fix only; after the merge rerun the failed and affected modules | security review, review of the rest |
 | `version-security` | the full suite is clean at the head; no counted security approval covers it | mark the release pull request ready; one security review of the whole version | code review of covered commits |
-| `security-fix` | the security review has open findings | a fix pull request as in `test-fix`; the next security round covers only the fix and the open finding ids | a new whole review |
+| `security-fix` | an open security finding has no merged fix | a fix pull request as in `test-fix`; after the merge the stage is `version-test` again at the new head, and then the next security round covers only the fix and the open finding ids | a new whole review |
 | `release` | coverage, full suite and security review all hold at the head | merge the release pull request on the owner's go; tag per `versioning` | |
 | `unknown` | evidence is missing, unreadable or contradicts itself | the reason is printed; settle it first | any step that depends on it |
 
@@ -48,7 +48,7 @@ Two release branches open at once, a missing object, an unreadable setting or a 
 With `--pr` it reads the base branch.
 
 - A pull request into the release branch: `security` is refused unless the router marker adds it. The refusal names the stage and the next action.
-- The release pull request: `security` is refused until the full suite is clean at its head. `code` is refused while the unit reviews cover every commit; uncovered commits are listed and only they are routed.
+- The release pull request: `security` is refused until the full suite is clean at its head, a later round on the fixes included. `code` is refused while the unit reviews cover every commit; uncovered commits are listed and only they are routed.
 
 ### `merge_check.py`
 

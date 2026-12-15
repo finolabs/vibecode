@@ -1,14 +1,14 @@
 # Version flow: the order from unit to release
 
-Use this when `release-branch` is on and a release branch `dev/vX.Y.Z` is open. It decides which review, test and merge comes when. The other skills say how to do each step. Following the order is agent judgment, advisory.
+Use this when `release-branch` is on and a release branch `dev/vX.Y.Z` is open. It decides which review, test and merge comes when. Other skills say how to do each step. Following the order is advisory (agent judgment).
 
-Before you review, test or merge, run `release_stage.py` of `review-gate` from the repository: it prints the stage, the next action and what is missing. Where this copy has no such script, find the stage by hand from the open pull requests, their reviews and the last test run. There `review_route.py` does not refuse an early review, and `merge_check.py` still asks for a security review on a unit pull request: that line alone does not stop the owner's go.
+Before you review, test or merge, run `release_stage.py` of `review-gate` from the repository: it prints the stage, the next action and what is missing. Without that script, find the stage by hand from the open pull requests, their reviews and the last test run. Then `review_route.py` does not refuse an early review, and `merge_check.py` still asks for a security review on a unit pull request, and for a test receipt when `deferred-tests` is explicitly on: those lines alone do not stop the owner's go.
 
 Read the table from the top and take the first row that matches.
 
 | Stage | You are here when | Do next | Leave for later |
 | --- | --- | --- | --- |
-| `security-fix` | the version's security review has open findings | one fix pull request per cause, with a code review of the fix only; merge; rerun the affected modules; the next security round covers only the fix and the open findings | a new whole review |
+| `security-fix` | an open security finding has no merged fix | one fix pull request per cause, with a code review of the fix only; merge; rerun the affected modules. Then `version-test`, and a security round on only the fix and the open findings | a new whole review |
 | `test-fix` | the last test run has new failures, or a test-fix pull request is open | one fix pull request per cause, with a code review of the fix only; merge; rerun the failed and affected modules | security review |
 | `build` | a unit of the version is a draft or not in a pull request yet | finish it; its delegate runs its own targeted tests once | full suite, security review |
 | `unit-review` | a ready unit pull request lacks an approved review its content needs | one code review (docs or UI by content) | full suite, security review |
