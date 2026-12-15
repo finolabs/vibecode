@@ -22,6 +22,7 @@ from secret_patterns import ANSI
 
 MAX_INPUT = 6 * MAX_BYTES + 65536
 HOST_PREVIEW_BYTES = 2048
+EDGE_LINE, EDGE_BYTES = 160, 512
 WARNING = "Output cutting unavailable ({error}).\n"
 AGY_STATUS = re.compile(r"Command exited with code -?[0-9]{1,3}\.\r?\n"
                         r"(?:[ \t]*\r?\n|(?:There were sandbox errors [^\r\n]*?)?"
@@ -309,6 +310,11 @@ def page_summary(lines, failures):
             + numbered(lines, failures))
 
 
+def edge(rows):
+    """Context lines only: a failure line never comes here, so it is never shortened."""
+    return fitting([row if len(row) <= EDGE_LINE else row[:EDGE_LINE] + " …" for row in rows], EDGE_BYTES)
+
+
 def edge_summary(lines, failures):
     first, last = [], deque(maxlen=6)
     i = 0
@@ -321,7 +327,8 @@ def edge_summary(lines, failures):
             else:
                 last.append(entry)
         i += count
-    return fitting(first, THRESHOLD // 2) + fitting(last, THRESHOLD // 2) + numbered(lines, failures)
+    # The end is filled backwards, so the last line, often the verdict, is the last to go.
+    return edge(first) + edge(reversed(last))[::-1] + numbered(lines, failures)
 
 
 SUMMARIES = {"test": test_summary, "diff": diff_summary, "git-log": git_log_summary,

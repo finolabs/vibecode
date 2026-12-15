@@ -201,6 +201,17 @@ class OutputCutTest(unittest.TestCase):
             with self.subTest(command=command):
                 self.assertEqual(self.run_hook(self.bash(command=command)), "")
 
+    def test_context_lines_are_short_and_the_last_line_and_failures_stay_whole(self):
+        failure = "ERROR " + "f" * 400
+        lines = ["start " + "a" * 400, *(f"step {n} " + "b" * 300 for n in range(60)), failure, "c" * 300, "verdict: 3 kept"]
+        shown = self.hook.edge_summary(lines, {61})
+        self.assertIn(f"62: {failure}", shown)
+        self.assertIn("64: verdict: 3 kept", shown)
+        self.assertTrue(shown[0].startswith("1: start a") and shown[0].endswith(" …"))
+        context = [row for row in shown if failure not in row]
+        self.assertLessEqual(max(map(len, context)), 162)
+        self.assertLessEqual(sum(len(row.encode()) + 1 for row in context), 1024)
+
     def test_kinds_preserve_failure_lines_and_show_their_summary(self):
         filler = ["neutral row " + "x" * 32] * 230
         failure = "ErRoR synthetic marker"
