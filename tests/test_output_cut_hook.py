@@ -380,7 +380,7 @@ class OutputCutTest(unittest.TestCase):
         self.assertEqual(self.stored({"stdout": summary}).name, "1-page.txt")
         self.assertEqual(self.run_hook(dict(event, tool_response=dict(response, result=[]))), "")
 
-    def test_mcp_cuts_text_and_json_and_exempts_mixed_results(self):
+    def test_mcp_cuts_text_and_json_and_exempts_protected_or_mixed_results(self):
         content = "\n".join(["[", *(json.dumps("synthetic item") + "," for _ in range(400)), '"Failure marker"', "]"])
         response = [{"type": "text", "text": content[:2], "annotations": {"priority": 0.8}},
                     {"type": "text", "text": content[2:]}]
@@ -395,6 +395,9 @@ class OutputCutTest(unittest.TestCase):
         self.assertEqual(self.stored({"stdout": plain[0]["text"]}).name, "2-other.txt")
         for part in ({"type": "image", "data": "sample"}, {"type": "file"}, {"type": "unknown"}, {"type": "text"}):
             self.assertEqual(self.run_hook(dict(event, tool_response=[*response, part])), "")
+        self.settings({"enabled": True, "protected_servers": ["demo-notes"]})
+        self.assertEqual(self.run_hook(event), "")
+        self.replacement(dict(event, tool_name="mcp__demo-notes-other__search"))
 
     def test_unsafe_store_permission_failure_and_timeout_pass(self):
         outside = self.home / "outside"

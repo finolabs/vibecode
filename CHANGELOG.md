@@ -4,7 +4,7 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 ## [Unreleased]
 
-- The Claude Code output hook can shorten large Bash and Read results. It ships switched off. The setup question comes in a later change.
+- The opt-in Claude Code output hook shortens eligible Bash, Read, WebFetch and MCP text. It masks detected secrets in saved text and points to `output.py find` for details.
 - Release setup explains that commands such as `sh -c` with a command string are refused.
 - Codex update plans list plugins by catalog to avoid a stalled unscoped listing.
 - Claude Code update plans skip project scopes that point to the default install's settings.

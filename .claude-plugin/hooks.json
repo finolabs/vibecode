@@ -91,7 +91,7 @@
         ]
       },
       {
-        "matcher": "Bash|Read",
+        "matcher": "^(Bash|Read|WebFetch|mcp__.+__.+)$",
         "hooks": [
           {
             "type": "command",

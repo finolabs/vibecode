@@ -90,6 +90,15 @@ class Schema(unittest.TestCase):
         self.assertEqual(self.check(self.data)["reviews"]["fix_now_cap"], 1001)
         self.check({"schema": 1, "converted": "2026-12-01"})
 
+    def test_output_cut_protected_servers_are_distinct_names(self):
+        names = ["demo-notes", "plugin_example_reference_tools"]
+        self.data["output_cut"] = {"enabled": True, "protected_servers": names}
+        self.assertEqual(self.check(self.data)["output_cut"]["protected_servers"], names)
+        for word, values in (("type", "demo-notes"), ("type", [True]), ("bound", [""]),
+                             ("bound", ["demo notes"]), ("bound", ["x" * 65]), ("bound", [names[0]] * 2)):
+            with self.subTest(word=word, values=values):
+                self.refused(word, lambda data: data["output_cut"].update(protected_servers=values))
+
     def test_nudge_bands_type_and_bounds(self):
         self.data["compaction_stop"]["nudge_bands"] = [50, 99]
         self.assertEqual(self.check(self.data)["compaction_stop"]["nudge_bands"], [50, 99])

@@ -75,6 +75,7 @@ CHANGED = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0
 HOST = re.compile(r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]")
 SEMVER = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+(?:[-+][0-9A-Za-z.-]{1,64})?")
 LABEL = re.compile(r"[A-Za-z0-9_-]{1,32}")
+MCP_SERVER = re.compile(r"[A-Za-z0-9_-]{1,64}")
 FLOOR_KEY = re.compile(r"(claude|codex|agy)/([A-Za-z0-9_-]{1,32})")
 QUOTA_AGENTS = ("agy", "claude", "codex")
 MAX_INSTALLS = 4
@@ -449,6 +450,16 @@ def _check_enabled(area, today):
         _bool(area["enabled"])
 
 
+def _check_output_cut(area, today):
+    _obj(area, ("enabled", "protected_servers"))
+    if "enabled" in area:
+        _bool(area["enabled"])
+    names = [_string(name) for name in _list(area.get("protected_servers", []))]
+    if any(not MCP_SERVER.fullmatch(name) for name in names):
+        raise Refused("bound")
+    _unique(names)
+
+
 def _check_release_flow(area, today):
     keys = ("release_branch", "dev_build")
     _obj(area, keys)
@@ -500,7 +511,7 @@ CHECKS = {
     "sandbox": _check_sandbox, "afk": _check_afk, "agent_snapshot": _check_enabled,
     "project_progress": _check_enabled, "compaction_stop": _check_compaction_stop,
     "setup_features": _check_setup_features, "instruction_check": _check_instruction_check,
-    "release_flow": _check_release_flow, "output_cut": _check_enabled,
+    "release_flow": _check_release_flow, "output_cut": _check_output_cut,
 }
 
 

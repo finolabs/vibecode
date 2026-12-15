@@ -60,7 +60,7 @@ class ManifestTest(unittest.TestCase):
             ("SessionStart", None, "proof_nudge.py", ("start",), 5, None),
             ("PostToolUse", "Skill|Agent|Edit|Write|NotebookEdit|Bash", "metrics_hook.py", (), 5, True),
             ("PostToolUse", "Bash", "merge_notice_hook.py", (), 5, None),
-            ("PostToolUse", "Bash|Read", "output_cut_hook.py", (), 5, None),
+            ("PostToolUse", "^(Bash|Read|WebFetch|mcp__.+__.+)$", "output_cut_hook.py", (), 5, None),
             ("UserPromptSubmit", None, "metrics_hook.py", (), 5, True),
             ("UserPromptSubmit", None, "open_dispatch_nudge.py", (), 5, None),
             ("UserPromptSubmit", None, "compact_nudge.py", (), 5, None),
