@@ -1,6 +1,6 @@
 # Cutting large tool output
 
-Status: draft; for 0.4.1; scope is an owner decision of 15/12/2026. The rule text in part I and the default wait for the owner, and no hook code lands before they are approved.
+Status: draft; for 0.4.1; scope, the rule text (I1) and the default (I2) are owner decisions of 15/12/2026. Nothing is built yet.
 
 Most of what enters a coding agent's context is tool output that the agent reads once. This spec keeps the useful part in the context and the rest in a local file, while rules are always read whole.
 
@@ -9,6 +9,8 @@ Most of what enters a coding agent's context is tool output that the agent reads
 - The plugin builds this itself and does not integrate with [context-mode](https://github.com/mksglu/context-mode), an existing plugin for the same problem. Whole rules must never be cut, and that plugin was found to cut them, with no exemption setting found. Its license (Elastic License 2.0) is not OSI-approved, so none of its code is copied here.
 - An automatic hook is part of 0.4.1. The threshold is 4,096 bytes.
 - The result must offer every advantage of that plugin, do better, and have none of its weaknesses. No text claims this until part H is measured.
+
+- The rule text of part I is approved, and the hook is off until the user turns it on.
 
 ## What it must do better
 
@@ -92,8 +94,6 @@ Enforcer: a test per listed script with a synthetic large case.
 
 ## D. The output hook (Claude Code)
 
-Needs rule text I1.
-
 **D1. When it acts.** One `PostToolUse` hook replaces the output only when all of this holds:
 
 - Bash: standard output and error together are above 4,096 bytes, the result is text, was not interrupted, is not a background start and was not already saved by the host.
@@ -109,7 +109,7 @@ Needs rule text I1.
 - Any read of a stored output.
 - MCP servers the user lists as protected, for example a knowledge base that holds rules.
 - An output in which `secret_patterns.py` finds a secret: it is neither cut nor stored.
-- Worker mode inside the shared sandbox, where the store is not writable. The sandbox policy does not change.
+- Delegated runs (worker mode), until gap J1 is settled: most of them run in the shared sandbox, where the store is not writable. The sandbox policy does not change.
 
 **D3. Rules per kind.** The kind comes from the command's own words and the shape of the text. When they disagree, the kind is "other".
 
@@ -130,7 +130,7 @@ For every kind, the first line gives the original size, the line count, the stor
 
 **D6. Doubt.** Any error, a timeout, an unknown shape, a full or unsafe store: the hook prints nothing and the original output stays. It never denies a tool, always exits 0 and records no metrics event.
 
-**D7. Switches.** `FNL_OUTPUT_CUT=off` disables it. Whether it is on by default or turned on in `/setup` is the owner's choice (part I).
+**D7. Switches.** Off until the user turns it on in `/setup` with a question of its own (`output_cut` in the canonical machine settings). `FNL_OUTPUT_CUT=off` disables it.
 
 **D8. With context-mode active** both plugins may replace the same output, and the result is undefined. `/setup doctor` names the conflict. The plugin never disables or removes another plugin.
 
@@ -178,13 +178,30 @@ Measured offline, by replaying the same recorded tool outputs through both progr
 
 A replay cannot show how an agent reacts to a cut. The return rate therefore comes from a trial on real sessions. If the Read cut fails that row, it is turned off and the owner is told.
 
-## I. For the owner
+## I. Approved rule text
 
-**I1. Rule text** (a new scoped exception in `CLAUDE.md`; `PRIVACY.md` gains the section "Output cutting" with the same text):
+**I1.** (owner, 15/12/2026; a new scoped exception in `CLAUDE.md`; `PRIVACY.md` gains the section "Output cutting" with the same text):
 
-> Sixteenth scoped exception (owner decision, pending; design in `docs/specs/output-cut.md`): the output hook on Claude Code. It is one `PostToolUse` hook for `Bash` and `Read`, and for `WebFetch` and MCP tools once their result shape is proven, in its own group, never in the metrics group, launched as the run-name gate is. It reads the hook input's `tool_name`, `tool_input`, `tool_response`, `session_id` and `cwd`. When a successful text output is above 4,096 bytes and no exemption of the spec applies, it replaces what the model sees with a shorter form that follows the spec's rules for that kind of output and keeps every line that shows a failure. Instruction files, skills, references, briefs, notes, handovers, memory files, ranged reads, stored outputs, MCP servers the user protects and any output in which a secret is found are never replaced. Except for `Read`, it stores the whole original output in `state/output/` of the data root's private state folder: owner-only, under digests and a kind word, at most 8 MiB per output and 256 MiB in all, removed after 7 days at the next write. This is the one place where the plugin stores tool output. Beside it, it stores integer counters and the last error class. The session-start hook may test the cut on a built-in sample and print one fixed line when it does not work, and after a compaction may list at most five stored outputs by number, kind and size. It never changes a command or a file, never denies or blocks anything, always exits 0, records no metrics event and sends nothing anywhere. On any error or doubt the original output stays. `FNL_OUTPUT_CUT=off` disables it. It does not cover Codex or Antigravity. No code for it lands before this rule is merged or approved by the owner with its pull request.
+> Sixteenth scoped exception (owner decision, 15/12/2026; design in `docs/specs/output-cut.md`): the output hook on Claude Code. It is one `PostToolUse` hook for `Bash` and `Read`, and for `WebFetch` and MCP tools once their result shape is proven, in its own group, never in the metrics group, launched as the run-name gate is. It is off unless the user turned it on in `setup` with a consent question of its own, recorded as on in the `output_cut` area of the canonical machine settings; if that cannot be resolved it is off. It reads the hook input's `tool_name`, `tool_input`, `tool_response`, `session_id` and `cwd`. When a successful text output is above 4,096 bytes and no exemption of the spec applies, it replaces what the model sees with a shorter form that follows the spec's rules for that kind of output and keeps every line that shows a failure. Instruction files, skills, references, briefs, notes, handovers, memory files, ranged reads, stored outputs, MCP servers the user protects and any output in which a secret is found are never replaced. Except for `Read`, it stores the whole original output in `state/output/` of the data root's private state folder: owner-only, under digests and a kind word, at most 8 MiB per output and 256 MiB in all, removed after 7 days at the next write. This is the one place where the plugin stores tool output. Beside it, it stores integer counters and the last error class. The session-start hook may test the cut on a built-in sample and print one fixed line when it does not work, and after a compaction may list at most five stored outputs by number, kind and size. It never changes a command or a file, never denies or blocks anything, always exits 0, records no metrics event and sends nothing anywhere. On any error or doubt the original output stays. `FNL_OUTPUT_CUT=off` disables it. It does not cover Codex or Antigravity. No code for it lands before this rule is merged or approved by the owner with its pull request.
 
-**I2. Default.** Recommended: off until the user turns it on in `/setup`, with a question of its own, because it writes tool output to disk. Added to I1 in that case: "It is off unless the user turned it on in `setup` with a consent question of its own, recorded as on in the `output_cut` area of the canonical machine settings; if that cannot be resolved it is off." The other choice is on by default, with the off switch.
+**I2. Default.** Off until the user turns it on (owner, 15/12/2026). The sentence about the setup question is part of I1 above.
+
+A change of substance to this text goes back to the owner.
+
+## J. Open gaps
+
+| Gap | State | Proposal |
+| --- | --- | --- |
+| Delegated Claude Code runs are never cut | the store is not writable there, and I1 names one store | J1, needs the owner's yes because it changes I1 |
+| Codex | a hook can replace a result only by blocking with feedback | J2, a live check first |
+| Antigravity | unverified | a live check first; no promise |
+| A secret the scan misses is stored | remains for up to 7 days in an owner-only file | J3 |
+
+**J1. Runs in the shared sandbox.** Each such run already has its own temporary folder, created with mode 0700, writable under the current policy and removed when the run ends. The hook would store there, under `output/`, with the limits of D5. The sandbox policy stays as it is. `find` and `list` work inside the run only; nothing of it reaches the later search across sessions. The cost: the coordinator cannot open a run's stored outputs after the run. The text to add to I1: "In a run that `delegate_env.py` started in the shared sandbox, the store is a folder in that run's own temporary folder, which is removed with it."
+
+**J2. Codex.** The Codex documentation says that a blocking `PostToolUse` hook replaces the result with its feedback while the command stays done. Whether the agent then treats a good command as failed is not known. A trial on a throwaway repository answers it. Extending the rule to Codex is a change of I1 and goes to the owner with that result.
+
+**J3. Missed secrets.** The scan knows token prefixes, bearer headers and sensitive names, not every secret. The limits are the file mode, the 7 days and `/status purge`. The setup question says this in plain words. A shorter time limit is possible at the cost of search across sessions.
 
 ## Units and order
 
@@ -192,12 +209,12 @@ A replay cannot show how an agent reacts to a cut. The return rate therefore com
 | --- | --- | --- | --- |
 | Spec | this file and its index row | one, docs only | nothing |
 | U1 | A, B, C | one | nothing |
-| U2 | D for Bash and Read, E1, the rule and privacy text | one | I1 and I2 |
-| U3 | E2, E3, F, G, and the setup question if opt-in | one | U2 and the 0.4.1 setup redesign |
+| U2 | D for Bash and Read, E1, the rule and privacy text | one | nothing |
+| U3 | E2, E3, F, G and the setup question | one | U2 and the 0.4.1 setup redesign |
 | U4 | D for WebFetch and MCP | one | U2 and a live check of both result shapes |
 | Proof | H | a report, no product change | U2 and U3; U4 for its own rows |
 
-U2 is useful alone. Until U3 lands, the agent uses `grep` and ranged reads on the stored file, and an opt-in is written by the settings writer.
+Until U3 lands nobody can turn the hook on through `/setup`, so U2 ships switched off. The trial starts after U3, through that question. Whether U4 stays in 0.4.1 is not decided.
 
 ## Acceptance criteria
 
