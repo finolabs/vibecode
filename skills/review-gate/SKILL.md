@@ -11,7 +11,7 @@ description: Gate work on an independent code review. Use when a user story or i
 ## When the gate applies
 
 - **After each user story** or increment, and for major features and delegated work: review, dispose every finding, fix and verify. Close the gate before starting the next story. Inside a unit's draft PR, a story passes its own `verify` and tests only (`delegate`'s `references/coordinator-sessions.md`). Mark ready after all tasks land (advisory, agent judgment); `review_route.py` routes reviews only after draft.
-- **Before merge**: every pull request, whatever its size, passes the review kinds its content needs, each posted on the pull request, as "Pull requests" below says.
+- **Before merge**: every pull request, whatever its size, passes its review kinds, each posted on it ("Pull requests" below). Into a release branch, security waits for the whole version (`coding-router` `version-flow.md`).
 - A change that touches user-facing UI (components, pages, templates, styles, design tokens, interface copy) also runs `ui-review-gate`, beside the other reviews it needs, never instead of them; its blocking findings take the "Findings" dispositions. `merge_check.py` requires its `kind=ui` marker when UI files change (rule 7); other UI is agent judgment, added with `add=ui`.
 - A feature pull request leaves diagrams to the release's diagram pull request (`versioning` "Cadence"), so it needs no UI review for a diagram (advisory, agent judgment).
 - Inside a pull request's work, a no-runtime-impact text edit needs its checks, not a reviewer per edit; the pull request still gets the reviews its kinds need.

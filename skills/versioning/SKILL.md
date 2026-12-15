@@ -43,7 +43,7 @@ One standard for every repository: applications, libraries, CLIs, services, plug
 
 - Format `vX.Y.Z`, pre-release `vX.Y.Z-rc.1`. A repository releasing several components prefixes the component path: `<path>/vX.Y.Z`, one tag per released component.
 - Annotated tags with the message `Release vX.Y.Z` and a short summary; signed where signing is configured.
-- With `release-branch` on, merge its one release pull request before tagging (`commit-messages` "Branches"); after the tag, leave the development build (`verify`). Advisory.
+- With `release-branch` on, merge its one release pull request before tagging (`coding-router` `version-flow.md`); after the tag, leave the development build (`verify`). Advisory.
 - Tag only a commit on the default branch, or on a maintenance branch `release/X.Y` for older lines (created and fed as `commit-messages` "Branches" says), after required CI and release gates pass on that exact commit.
 - Published tags are **immutable**: never move, delete or reuse one. A bad release is superseded by a new version and marked (release note, Go `retract`, npm `deprecate`).
 - Go modules at major version 2 or later need the `/vN` module path suffix; plan it with the MAJOR decision.

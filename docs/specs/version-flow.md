@@ -10,7 +10,7 @@ The order is a routing rule, so `coding-router` owns it. Text alone does not hol
 
 ## When it applies
 
-The repository's approved project settings have `release-branch` on, and an open release branch `dev/v<MAJOR>.<MINOR>.<PATCH>` exists. Everywhere else the rules stand as they were:
+The effective `release-branch` setting is on (the approved project settings, else the user's own default), and an open release branch `dev/v<MAJOR>.<MINOR>.<PATCH>` exists. Everywhere else the rules stand as they were:
 
 - A **hotfix**, a release of one unit and a repository without a release branch: the pull request into the default branch carries the code review, the tests and the security review itself.
 - A **stricter repository rule** stays until its owner changes it. A repository that wants a security review on every unit writes it in its scoped instructions, and the agent adds `add=security` to the router marker (adding it is advisory, agent judgment; once added, `merge_check.py` requires it).
@@ -52,7 +52,7 @@ With `--pr` it reads the base branch.
 
 ### `merge_check.py`
 
-Both modes hold only when the checkout's `origin` is the repository named and its approved settings have `release-branch` on. Otherwise today's rules apply.
+Both modes hold only when the checkout's `origin` is the repository named and its effective `release-branch` setting is on. Otherwise today's rules apply.
 
 - **Unit mode** (base is a release branch): needs the code review, and the docs or UI review its content needs. It asks for no security review and no test receipt. Hosted checks that exist must pass. The line `security: at the version` says where that review is.
 - **Version mode** (head is a release branch, base is the default branch):
@@ -104,7 +104,7 @@ Codex has only the session-start line. Antigravity has no plugin hooks, so `rule
 1. Asked to "review this PR", "run the tests" or "is it ready to release", an agent takes the table's next action at each stage. The same three requests in a repository without a release branch, and in one whose rules ask for a security review per pull request, follow that repository's rules.
 2. `release_stage.py` names each stage from fixtures, and gives `unknown` for two release branches, a missing receipt folder and an unreadable setting.
 3. `review_route.py` refuses a security review on a unit pull request and an early one on the release pull request, and allows both with `add=security` and after a clean run.
-4. `merge_check.py` unit mode passes with a code review alone and still blocks on a missing docs or UI review, a `REWORK` and a failed hosted check. A pull request into a branch that only looks like a release branch, or without the approved setting, gets today's rules.
+4. `merge_check.py` unit mode passes with a code review alone and still blocks on a missing docs or UI review, a `REWORK` and a failed hosted check. A pull request into a branch that only looks like a release branch, or without the setting, gets today's rules.
 5. Version mode blocks on one uncovered commit, a conflict resolution outside the changelog, a missing full run, a run at an older head and a missing security part. It passes above 300 changed files.
 6. A hotfix and a pull request into the default branch from any other branch need code, security and tests as today.
 7. Each hook prints nothing on a missing or malformed stage file.
