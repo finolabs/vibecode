@@ -140,6 +140,10 @@ In a run that `delegate_env.py` started in the shared sandbox, the store is the 
 
 **D7. Switches.** Off until the user turns it on in `/setup` with a question of its own (`output_cut` in the canonical machine settings). `FNL_OUTPUT_CUT=off` disables it.
 
+**D10. Output the host already kept.** Claude Code 2.1.346 writes a Bash output above about 30 KB to a file of its own and shows the model a preview of the first 2 KB. Its record still holds the first 30,000 characters. In 204 such outputs of four days, 99 showed a failure word only after the preview. The hook replaces that preview with its own short form, built from the 30,000 characters and with every failure line, names the host's file for the rest, says that only the first 30,000 characters were checked, and stores nothing. It never opens the host's file.
+
+**D11. Line numbers in a cut `Read`.** Claude Code numbers the lines of the replaced text itself. The cut keeps the head of the file in place, so those numbers stay true, and gives failure lines from further down after a line that says their real numbers follow. It ends with the first line that was left out, as the offset to continue from.
+
 **D8. With context-mode active** both plugins may replace the same output, and the result is undefined. `/setup doctor` names the conflict. The plugin never disables or removes another plugin.
 
 **D9. Secrets.** No scan finds every secret, so both the chance and the time are kept small:
@@ -149,6 +153,8 @@ In a run that `delegate_env.py` started in the shared sandbox, the store is the 
 - When the scan itself fails or meets its limits, the output is neither cut nor stored.
 - `output.py` scans again before it prints stored text, and removes a file in which a newer scan finds something. A direct `grep` on the file does not pass through that check.
 - `PRIVACY.md` and the setup question say plainly that a secret can still be missed.
+
+**Live proof on Claude Code (15/12/2026, 2.1.346).** One headless and one interactive session, context-mode off, a data root of their own: Bash 15,137 bytes to 904 characters with the failure line kept, `Read` 15,138 to 4,408, an MCP tool 15,343 to 769, `WebFetch` 39,017 to 7,473. All eight results were replaced, no error, and the agent opened the stored original. `WebFetch` in a subagent is covered too. An output that the host kept itself was not touched, which led to D10.
 
 ## E. Health and numbers
 
