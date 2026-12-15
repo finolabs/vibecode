@@ -31,6 +31,7 @@ from pathlib import Path
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import data_root as dr
+from run_names import run_label, run_slug
 
 KINDS = ["implement", "review", "advise", "committee"]
 GRADES = ["easy", "medium", "hard", "very-hard", "ultra-hard"]
@@ -197,12 +198,43 @@ def load(ended=None):
     return starts, finishes
 
 
-def run_label(agent, model, project, task):
-    """`<runner>: <project> <task>` for the host's name field; the runner is the family plus a short model name."""
-    family = {"claude-session": "claude", "subagent": "claude", "antigravity": "agy"}.get(agent, agent)
-    words = [w for w in (model or "").split("-") if w and not any(c.isdigit() for c in w) and w not in ("claude", "gpt", "gemini", "default", "low", "medium", "high", "xhigh", "max", "ultra")]
-    runner = f"{family} {words[-1]}" if words else family
-    return " ".join(f"{runner}: {project} {task}".split())
+def run_log_stem(checkout, dispatch_id, slug):
+    """`<main checkout>/.finolabs/logs/<id>-<slug>`, or None when no main checkout resolves."""
+    try:
+        from log_scan import main_checkout
+        main = main_checkout(Path(os.path.abspath(checkout)))
+    except Exception:
+        return None
+    return None if main is None else main / ".finolabs" / "logs" / f"{dispatch_id}-{slug}"
+
+
+def prepared_log_stem(stem):
+    """`stem` once its folder exists as a private folder that passes the wrapper's checks (created when absent, as
+    the common procedure in `agents.md` does), else None."""
+    if stem is None:
+        return None
+    try:
+        from log_scan import folder_descriptor
+        with folder_descriptor(stem.parent):
+            return stem
+    except Exception:
+        return None
+
+
+def run_log_names_migrated():
+    """True when the canonical host config records `- Run log names: migrated (YYYY-MM-DD)` under `## Dispatch marker`."""
+    try:
+        text = dr.read_data("host.md").decode("utf-8")
+    except Exception:
+        return False
+    section = None
+    for line in text.splitlines():
+        if line.startswith("## "):
+            section = line[3:].strip()
+        elif section == "Dispatch marker" and re.fullmatch(
+                r"- Run log names: migrated \([0-9]{4}-[0-9]{2}-[0-9]{2}\)", line.strip()):
+            return True
+    return False
 
 
 def install_name(value):
@@ -590,6 +622,10 @@ def cmd_start(args):
             instance = checkout_instance(top) if top else None
         starts, _ = load()
         dispatch_id = new_id(starts)
+        slug = run_slug(args.task)
+        stem = run_log_stem(args.checkout, dispatch_id, slug)
+        if args.details:
+            stem = prepared_log_stem(stem)  # the shell opens this folder before the wrapper checks it
         head0 = checkout_head(args.checkout)
         append({
             "checkout_id": checkout_id,
@@ -599,7 +635,9 @@ def cmd_start(args):
             "project": args.project, "task": args.task, "kind": args.kind,
             "grade": args.grade, "coordinator": args.coordinator or "claude", "agent": args.agent,
             "model": args.model, "reason": args.reason, "route_by": args.route_by,
-            "budget_min": args.budget, "head0": head0, **picked,
+            "budget_min": args.budget, "slug": slug, "head0": head0,
+            # True only for a --details stem that passed the folder check: the gate then names that folder.
+            "log": bool(args.details) and stem is not None and run_log_names_migrated(), **picked,
             **({"effort": args.effort} if args.effort is not None else {}),
             **({"quota_start": snapshot} if snapshot is not None else {}),
         })
@@ -616,6 +654,11 @@ def cmd_start(args):
         except Exception:
             pass  # gate state must never change this command's output or exit code
     print(dispatch_id)
+    if args.details:
+        print("label: " + run_label(args.agent, args.model, args.project, args.task))
+        print("slug: " + slug)
+        if stem is not None:
+            print(f"log: {stem}")
     if notice:
         print(notice, file=sys.stderr)
     print("label: " + run_label(args.agent, args.model, args.project, args.task), file=sys.stderr)
@@ -2806,6 +2849,8 @@ def build_parser():
     s.add_argument("--route-by", default="table", choices=ROUTE_BY)
     s.add_argument("--budget", type=int, required=True, help="time budget in minutes")
     s.add_argument("--checkout", default=".", help="delegated checkout; only its hash is stored")
+    s.add_argument("--details", action="store_true",
+                   help="after the id, print the run's label:, slug: and log: (stem of its log files) lines")
     s.add_argument("--branch", type=branch_name,
                    help="with --kind implement: the branch the dispatch will create, so the auto gate records the "
                         "decision for it before it exists; default: the branch of --checkout; never stored")

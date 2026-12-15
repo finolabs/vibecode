@@ -11,6 +11,11 @@ All notable changes to this plugin are documented here. The format follows [Keep
 - The README check adds model-invoked skills and user commands when a description lists them as parts of the shipped skills.
 - Antigravity quota readings skip unused weekly windows that have no reset.
 - Reference-check tests copy tracked working-tree files so ignored local files do not affect the fixture.
+- `ledger.py start --details` prints the run's label, slug and log stem after the id.
+- `delegate_env.py` passes the ledger label to a covered `claude -p` run as `-n`, and refuses a different run name (exit 64).
+- On Claude Code, the run-name gate denies a dispatch whose Bash description or stdout log name does not match its ledger record. `FNL_RUN_NAME_GATE=off` turns it off. It makes no decision in Code Mode (`CLAUDE_CODE_EXPERIMENTAL_CODE_MODE` set).
+- The gate checks the log name only for a host config that setup writes new in 0.4.1. An existing host config keeps its saved forms, and the gate checks only the description.
+- The host template writes every headless run's stdout to its literal log stem; the Codex log is `<log stem>.log`.
 - A handover save or take keeps the recorded coordinator when the session ID cannot be matched.
 - Single-repository and all-repository handovers share an advisory stop procedure. The replacement reuses the outgoing coordinator's recorded confirmation.
 - Delegated briefs keep decisions and lessons in the report. The host template shows how to disable knowledge tools for a launch.

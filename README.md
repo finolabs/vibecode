@@ -420,7 +420,7 @@ The judge is the small host model; `judge.py` screens each question and checks t
 
 ```text
 .claude-plugin/plugin.json        Claude Code manifest (the version's single source of truth)
-.claude-plugin/hooks.json         Claude Code hooks: the session reminder, the update notice, usage metrics, the compaction nudge, the dispatch nudge, the merge notice, the proof reminder, the PreCompact summary instructions, the opt-in auto gate, the away question gate, the afk stop and permission hooks and the advisory StopFailure hook (the opt-in heavy-job gate is not in this file: `setup` writes it into your own Claude Code settings)
+.claude-plugin/hooks.json         Claude Code hooks: the session reminder, the update notice, usage metrics, the compaction nudge, the dispatch nudge, the merge notice, the proof reminder, the PreCompact summary instructions, the opt-in auto gate, the run-name gate, the away question gate, the afk stop and permission hooks and the advisory StopFailure hook (the opt-in heavy-job gate is not in this file: `setup` writes it into your own Claude Code settings)
 .claude-plugin/marketplace.json   Claude Code marketplace listing this repository
 .codex-plugin/plugin.json         Codex manifest, version kept equal
 .codex-plugin/hooks.json          Codex hooks for the session reminder, update notices, usage metrics, the compaction nudge and PreCompact (named by the manifest)

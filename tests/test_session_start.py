@@ -359,6 +359,7 @@ class SessionStartTest(SyntheticStateTest):
             "PreToolUse": [
                 ('Write|Edit|MultiEdit|NotebookEdit|Bash|Monitor', 'auto_gate_hook.py', [], 5, False),
                 ('AskUserQuestion', 'away_gate_hook.py', [], 5, False),
+                ('Bash|Monitor', 'run_name_gate.py', [], 5, False),
             ],
             "StopFailure": [
                 (None, 'quota_limit_hook.py', [], 5, False),

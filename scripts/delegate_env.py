@@ -87,9 +87,26 @@ def environment(family, source=None, host_text=None, config_dir=None, codex_home
     return run_env.environment(source, names, explicit)
 
 
+def stdout_log_folder(log_scan):
+    """The run-log folder (this checkout's, or the main checkout's) that holds the file stdout writes to, or None."""
+    try:
+        if not stat.S_ISREG(os.fstat(1).st_mode):
+            return None
+        if sys.platform == 'darwin':
+            import fcntl
+            path = fcntl.fcntl(1, fcntl.F_GETPATH, bytes(1024)).split(b'\0', 1)[0].decode()
+        else:
+            path = os.readlink('/proc/self/fd/1')
+        parent = os.path.dirname(path)
+        return next((root for root in log_scan.run_log_folders() if os.path.realpath(root) == parent), None)
+    except Exception:
+        return None
+
+
 def prepare_logs():
+    """Check the private log folder the shell opened for stdout, else this checkout's (created when absent)."""
     import log_scan
-    with log_scan.folder_descriptor():
+    with log_scan.folder_descriptor(stdout_log_folder(log_scan)):
         pass
 
 
@@ -311,6 +328,111 @@ def validate_dispatch(family, argv, folder, launch, ident):
     return release
 
 
+# Claude options whose next word is their value, and flags without one (docs/specs/run-names.md part B). Any other
+# option means the arguments cannot be read with certainty, and the run name is left alone.
+CLAUDE_VALUED = {'--model', '--effort', '--output-format', '--input-format', '--max-turns', '--max-budget-usd',
+                 '--allowedTools', '--allowed-tools', '--disallowedTools', '--disallowed-tools', '--permission-mode',
+                 '--settings', '--setting-sources', '--append-system-prompt', '--system-prompt', '--fallback-model',
+                 '--add-dir', '--mcp-config', '--json-schema', '--session-id', '--agent', '--agents', '--plugin-dir',
+                 '--debug-file', '-n', '--name'}
+CLAUDE_FLAGS = {'-p', '--print', '--verbose', '--dangerously-skip-permissions', '--no-session-persistence',
+                '--strict-mcp-config', '--include-partial-messages', '--bare', '--disable-slash-commands',
+                '--exclude-dynamic-system-prompt-sections'}
+NAME_REFUSED = 64
+
+
+class NameRefused(ValueError):
+    """The child already carries a run name that differs from its ledger label."""
+
+
+def claude_arguments_start(argv):
+    """The index in argv where the Claude arguments begin, or None for a launch form part B does not cover."""
+    import assignments
+    from review_limits import routing_host_text
+
+    def declared():
+        return {name for name in assignments.parse(routing_host_text()).agents if re.fullmatch(r'claude[a-z0-9]+', name)}
+
+    index = 0
+    while index < len(argv):  # the legacy timers `agent_command` also passes
+        name = Path(argv[index]).name
+        if name == 'perl' and argv[index + 1:index + 2] == ['-e']:
+            index += 3
+        elif name in ('timeout', 'gtimeout'):
+            index += 1
+            while index < len(argv) and argv[index].startswith('-'):
+                index += 2 if argv[index] in ('-k', '-s', '--kill-after', '--signal') else 1
+            index += 1
+        else:
+            break
+    if index >= len(argv):
+        return None
+    name = Path(argv[index]).name
+    if name == 'claude':
+        return index + 1
+    if name == 'zsh' and Path(argv[index]).is_absolute() and argv[index + 1:index + 2] == ['-ic'] and index + 3 < len(argv):
+        function = argv[index + 3]
+        if argv[index + 2] == f'{function} "$@"' and function in declared():
+            return index + 4
+        return None
+    if re.fullmatch(r'claude[a-z0-9]+', name) and name in declared():
+        return index + 1
+    return None
+
+
+def run_name_argv(family, argv, ident):
+    """argv with `-n <label>` added when part B applies; the same argv when it does not; NameRefused for a name that
+    differs from the label. Every error leaves the argv as it was."""
+    try:
+        if family != 'claude' or not DISPATCH_ID.fullmatch(ident or ''):
+            return argv
+        from review_route import ledger_records
+        from run_names import run_label
+        matching = [record for record in ledger_records() if record.get('id') == ident]
+        starts = [record for record in matching if record.get('event') == 'start']
+        if len(starts) != 1 or any(record.get('event') in ('ended', 'finish') for record in matching):
+            return argv
+        start = starts[0]
+        if not all(isinstance(start.get(key), str) for key in ('agent', 'model', 'project', 'task')):
+            return argv
+        label = run_label(start['agent'], start['model'], start['project'], start['task'])
+        begin = claude_arguments_start(argv)
+        if begin is None:
+            return argv
+        words = argv[begin:argv.index('--', begin)] if '--' in argv[begin:] else argv[begin:]
+        names, printing, positional, index = [], False, 0, 0
+        while index < len(words):
+            word = words[index]
+            option, equals, value = word.partition('=')
+            if equals and option.startswith('--') and option in CLAUDE_VALUED:
+                if option == '--name':  # read first: its value may hold white space
+                    names.append(value)
+            elif not word.startswith('-'):
+                positional += 1  # the prompt; one that starts with `-` is an unknown option below
+            elif word in CLAUDE_VALUED:
+                if index + 1 >= len(words):
+                    return argv
+                if word in ('-n', '--name'):
+                    names.append(words[index + 1])
+                index += 1
+            elif word in CLAUDE_FLAGS:
+                printing = printing or word in ('-p', '--print')
+            else:
+                return argv
+            index += 1
+        if not printing or positional > 1:
+            return argv
+        if not names:
+            return [*argv[:begin], '-n', label, *argv[begin:]]
+        if all(name == label for name in names):
+            return argv
+        raise NameRefused()
+    except NameRefused:
+        raise
+    except Exception:
+        return argv
+
+
 def record_ended(code, ident):
     """Append `{"event": "ended", "id", "ts", "exit"}` for the validated dispatch; silent on any failure.
 
@@ -443,6 +565,7 @@ def main():
         names, explicit = environment_options(args.family, config_dir=args.claude_config_dir, codex_home=args.codex_home)
         folder = explicit.get('CODEX_HOME', explicit.get('CLAUDE_CONFIG_DIR'))
         release = validate_dispatch(args.family, argv, folder, launch, ident or '')
+        argv = run_name_argv(args.family, argv, ident)
         env = run_env.environment(names=names, explicit=explicit)
         # Worker mode (docs/specs/worker-mode.md): every child carries its validated id and the fixed role marker.
         if ident:
@@ -492,6 +615,9 @@ def main():
         if stopped:
             return 124 if stopped == 'hard_cap' else 1
         return code if 0 <= code <= 255 and code != REFUSED else 1
+    except NameRefused:
+        print('delegate_env: refused: the run name differs from the ledger label', file=sys.stderr)
+        return NAME_REFUSED
     except EffortRefused:
         print('delegate_env: refused: the command must honor the selected review effort', file=sys.stderr)
         return REFUSED
