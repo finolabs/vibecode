@@ -57,8 +57,8 @@ Both modes hold only when the checkout's `origin` is the repository named and it
 - **Unit mode** (base is a release branch): needs the code review, and the docs or UI review its content needs. It asks for no security review and no test receipt. Hosted checks that exist must pass. The line `security: at the version` says where that review is.
 - **Version mode** (head is a release branch, base is the default branch):
   1. **Coverage.** Every non-merge commit in `base..head` lies in the reviewed range of a merged pull request into that release branch with a counted review of each kind its files need, security excepted. A merge commit counts when its tree is the one `git merge-tree` computes, or differs only in `CHANGELOG.md` with both sides' entries kept. What is left is listed by commit and needs a code review on the release pull request.
-  2. **Tests.** A full run at the head with no new failure: the batch receipt over every test module, or passing hosted checks where `hosted-ci` is on.
-  3. **Security.** A counted security review at the head.
+  2. **Tests.** A full run at the head with no new failure: the batch receipt over every test module, or passing hosted checks where `hosted-ci` is on. In a repository whose tests are not Python `unittest`, the full run is the approved check list run whole: a matching local receipt of `checks.py run` at the head counts, on the conditions that receipt has today (every check of the approved list ran and passed, and the list is the approved one). As today it does not count for `--auto-merge`.
+  3. **Security.** A counted security review at the head: a whole review, every part of one split, or a fix round over such a review ("Security review in parts").
 
   Changed files come from local Git, not from the host's comparison, which stops at 300 files. `--independent` and `--auto-merge` apply to each unit review that coverage counts, so one same-family review in the version turns auto-merge off for it.
 - **Changelog.** `review_carry.py` reads an `Unreleased` section whose entries stand outside a `###` group, so a base merge that only joins changelog entries keeps its reviews.
@@ -66,6 +66,16 @@ Both modes hold only when the checkout's `origin` is the repository named and it
 ### Security review in parts
 
 A version is larger than one reviewer can read. The coordinator splits it by pillar on one head. Each part's marker has `part=<i>/<n>` on its second line. The kind counts when every part of one `n` has an `APPROVE` at that head; one `REWORK` blocks. Findings keep the comment id and number they have today. The last part also reads what crosses the parts.
+
+After a security fix the head moves, and the parts that approved do not run again. One **fix round** covers the version at the new head instead:
+
+- **Base.** The earlier head where every part of one `n`, or one whole review, has a counted verdict, `APPROVE` or `REWORK`. Until every part has ruled there, the missing parts come first and there is no fix round.
+- **Scope.** The difference between that head and the new one, whole and with its consumers, and every open finding id of every part. Code that did not change keeps the verdict it got at the base head.
+- **Marker.** One security review with no `part=` field. It counts for the whole version when it approves at the new head and rules on exactly the open ids of all the parts.
+- **Next rounds.** A fix round that ends in `REWORK` is itself the base of the next one.
+- **When it does not apply.** The conditions are those of a later round in `review-rounds.md`: the same merge base at both heads, readable history, and a reviewer family that wrote none of it. If one fails, the whole version is reviewed again, in parts if needed.
+
+`merge_check.py` and `review_route.py` check this; which code the reviewer read is reviewer judgment, advisory.
 
 ### Tests, briefs and continuous integration
 
@@ -105,7 +115,7 @@ Codex has only the session-start line. Antigravity has no plugin hooks, so `rule
 2. `release_stage.py` names each stage from fixtures, and gives `unknown` for two release branches, a missing receipt folder and an unreadable setting.
 3. `review_route.py` refuses a security review on a unit pull request and an early one on the release pull request, and allows both with `add=security` and after a clean run.
 4. `merge_check.py` unit mode passes with a code review alone and still blocks on a missing docs or UI review, a `REWORK` and a failed hosted check. A pull request into a branch that only looks like a release branch, or without the setting, gets today's rules.
-5. Version mode blocks on one uncovered commit, a conflict resolution outside the changelog, a missing full run, a run at an older head and a missing security part. It passes above 300 changed files.
+5. Version mode blocks on one uncovered commit, a conflict resolution outside the changelog, a missing full run, a run at an older head and a missing security part. It passes above 300 changed files; with a fix round that rules on every open id over a complete set of parts, and blocks when a part never ruled at the base head or an id is left out; and with a full run of the approved check list at the head, hosted checks off.
 6. A hotfix and a pull request into the default branch from any other branch need code, security and tests as today.
 7. Each hook prints nothing on a missing or malformed stage file.
 8. No skill other than `coding-router` states the order. Size limits hold: the table is a reference that the router loads only for release branch work.
