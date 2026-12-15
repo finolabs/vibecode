@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Preview and install the optional Antigravity output hook."""
+"""Preview and install or remove the optional Antigravity output hook."""
 try:
     import fcntl
 except ImportError:
@@ -39,9 +39,10 @@ def hook_group():
         {"type": "command", "command": command, "timeout": 5}]}]}
 
 
-def install(digest=None):
+def install(digest=None, remove=False):
     path = hooks.hooks_path()
-    entry = hook_group()
+    entry = None if remove else hook_group()
+    done = "already removed" if remove else "already installed"
     with dr.relocated_folder(path.parent) as folder:
         if digest is not None:
             fcntl.flock(folder, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -51,9 +52,9 @@ def install(digest=None):
         if digest is None:
             print("Target: " + str(path))
             print("Group: " + GROUP)
-            print(json.dumps(entry, indent=2))
+            print("The group is removed." if remove else json.dumps(entry, indent=2))
             if raw == updated:
-                print("Hook is already installed.")
+                print(f"Hook is {done}.")
             elif raw is not None:
                 print("Apply will back up the existing hooks file beside it.")
             print("Digest: " + token)
@@ -61,7 +62,7 @@ def install(digest=None):
         if digest != token:
             raise common.Refusal("target or hook changed; preview again")
         if raw == updated:
-            print("Hook is already installed.")
+            print(f"Hook is {done}.")
             return
         if raw is not None:
             backup = hooks.backup_name(folder, path.name)
@@ -76,22 +77,24 @@ def install(digest=None):
                 raise common.Refusal("target changed during backup; preview again")
             print("Backup: " + str(path.with_name(backup)))
         common.write_target(folder, path.name, updated, mode)
-    print("Antigravity output hook installed.")
+    print("Antigravity output hook removed." if remove else "Antigravity output hook installed.")
 
 
 def main(argv=None):
     try:
         parser = common.Parser(description=__doc__)
         commands = parser.add_subparsers(dest="action", required=True)
-        commands.add_parser("preview", help="show the change without writing any files")
+        preview = commands.add_parser("preview", help="show the change without writing any files")
         apply = commands.add_parser("apply")
         apply.add_argument("--digest", required=True)
         apply.add_argument("--yes", action="store_true")
+        for command in (preview, apply):
+            command.add_argument("--remove", action="store_true", help="take the hook out")
         args = parser.parse_args(argv)
         if args.action == "preview":
-            install()
+            install(remove=args.remove)
         elif args.yes and re.fullmatch(r"[0-9a-f]{64}", args.digest):
-            install(args.digest)
+            install(args.digest, args.remove)
         else:
             raise common.Refusal("clear yes and full 64-hex preview digest required")
         return 0

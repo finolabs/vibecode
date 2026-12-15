@@ -6,7 +6,7 @@ Typed by the user only.
 
 **When to use it.** The first time on a machine (`/setup`) or in a repository (`/setup project`), to change one thing, or to check what is set up (`/setup doctor`).
 
-**Type:** Claude Code `/finolabs-vibecode:setup` or `/setup`; Codex `$setup`; Antigravity `/setup`. Arguments: `[project | doctor | <what to change>]`. Older words still work: `afk`, `auto-merge`, `companions`, `compaction`, `delegation`, `metrics`, `quota`, `release`, `roles`, `verify`, `instructions`, `convert`, `rollback`, `scan`, `mode [args]`.
+**Type:** Claude Code `/finolabs-vibecode:setup` or `/setup`; Codex `$setup`; Antigravity `/setup`. Arguments: `[project | doctor | <what to change>]`. Older words still work: `afk`, `auto-merge`, `companions`, `compaction`, `delegation`, `metrics`, `quota`, `release`, `roles`, `verify`, `output`, `instructions`, `convert`, `rollback`, `scan`, `mode [args]`.
 
 ## Tips
 
@@ -15,6 +15,7 @@ Typed by the user only.
 - The `/setup doctor` limits block shows where the effective values came from and flags approved check wrappers that appear to set their own load gate.
 - Configuration is local by default. Plugin and agent settings go in the data root or untracked local files. Use a tracked file only when you name it.
 - `/setup <word>` still opens the matching rows or permissions, for example `afk`, `verify` or `metrics`. The older `/setup add <feature>` and `/setup check` were removed in 0.3.5 with no alias: `/setup add <x>` answers in one line that the syntax is now `/setup <x>`, and the read-only check is `/setup doctor`.
+- `/setup output` turns on shorter tool output: text above 4,096 bytes is cut, failure lines stay, and the full text stays on your machine for about 24 hours. Off until you say yes.
 - `/setup auto-merge` lets pull requests merge without asking you once `merge_check.py --auto-merge` passes with independent reviews and passing checks at the head (hosted checks, and a local receipt where the repository requires one), for your account or one repository (the repository's answer wins there). Both start off.
 - With the auto gate on in Delegation mode `auto` (Claude Code), the first file edit or Bash branch/worktree start on each branch can prompt a keep-or-hand-off decision. Bash command text stays in memory.
 - A plain sentence such as "install everything" never answers a consent question; each grant keeps its own question.

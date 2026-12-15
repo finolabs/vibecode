@@ -7,6 +7,7 @@ All notable changes to this plugin are documented here. The format follows [Keep
 - The opt-in Claude Code output hook shortens eligible Bash, Read, WebFetch and MCP text. It masks detected secrets in saved text and points to `output.py find` for details.
 - For Bash output already saved by Claude Code, the hook shows failure lines from the first 30,000 characters and points to the host's file. Shortened Read results label original failure line numbers and give the exact offset to continue.
 - Large worktree, merge, review, log, handover and verification reports omit routine detail. Use `--full` for the complete report. Blocking lines stay visible.
+- `/setup doctor` evidence (`checkup.py`) folds the rows that are fine and shortens long reasons. Use `--full` for every row.
 - Large ledger reports and start help fit a short read by default. Use `--full` for all details.
 - Coding router gives one tool table for reading files, reducing large output and running shell commands.
 - Session start, handoff briefs and reviewers ask for whole instruction files through ranged file reads.
@@ -48,6 +49,7 @@ All notable changes to this plugin are documented here. The format follows [Keep
 ### Added
 
 - `output.py` finds, lists and purges saved tool output and filters piped text or JSON.
+- `/setup output` asks before it turns output cutting on, and can install or remove the Antigravity hook.
 - Opt-in output cutting covers Claude Code text results, Codex stdout from plain shell commands and Antigravity `run_command` results. The Antigravity installer previews the hook and backs up the user's hooks file before applying it. Live proof with the real cutter remains open on Codex and Antigravity.
 - Status reports the net byte saving from output cutting for the current session and the last seven days.
 - After compaction, the session handover lists up to five recent stored outputs and the command to search them.
