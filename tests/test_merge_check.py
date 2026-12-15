@@ -82,6 +82,18 @@ class VersionFlowTest(unittest.TestCase):
             with patch.object(mc, "checkout_origin", return_value=("another", "repo")):
                 self.assert_gate(1, "BLOCK security review", 2)
 
+    def test_unit_skipped_shards_need_a_hosted_success(self):
+        self.repo.settings()
+        unit = self.repo.unit(2, {"code.py": "unit\n"})
+        unit["statusCheckRollup"] = [{"name": "tests", "conclusion": "SKIPPED"}]
+        with patch.object(mc, "compare", return_value=([{"filename": "code.py", "status": "modified"}],
+                                                         self.repo.base)):
+            self.assert_gate(1, "no check succeeded", 2)
+            unit["statusCheckRollup"].append({"name": "checks", "conclusion": "SUCCESS"})
+            self.assert_gate(0, "MERGE OK", 2)
+            unit["statusCheckRollup"][0]["conclusion"] = "CANCELLED"
+            self.assert_gate(1, "BLOCK checks", 2)
+
     def test_user_default_applies_until_the_project_overrides_it(self):
         import project_store
         unit = self.repo.unit(2, {"code.py": "unit\n"})
@@ -172,6 +184,52 @@ class VersionFlowTest(unittest.TestCase):
 
     def test_security_fix_round_can_inherit_a_qualified_rework(self):
         self.assert_security_chain(0, "MERGE OK", complete=True)
+
+    def test_only_an_explicit_whole_can_follow_an_unqualified_approval(self):
+        import review_route
+
+        self.repo.settings()
+        first = self.repo.land(self.repo.unit(2, {"code.py": "unit\n"}))
+        second = self.repo.land(self.repo.unit(3, {"code.py": "first fix\n"}))
+        third = self.repo.land(self.repo.unit(4, {"code.py": "last fix\n"}))
+        partial = comment(report("security", "REWORK", first).replace("model=synthetic", "part=1/2"),
+                          cid=101)
+        mid = comment(report("security", "APPROVE", second, rulings=[ruling(101)]).replace(" model=synthetic", ""),
+                      cid=102, at="2026-11-03T01:00:00Z")
+        end = comment(report("security", "APPROVE", third).replace(" model=synthetic", ""),
+                      cid=103, at="2026-11-04T01:00:00Z")
+        release = self.repo.release([partial, mid, end])
+        self.repo.receipt()
+        ledger = self.repo.security_ledger([partial, mid, end])
+        with (patch.object(review_route, "local_ledger", return_value=ledger),
+              patch.object(review_route, "author_evidence", return_value=(("claude",), {}))):
+            earlier = dict(release, headRefOid=second, comments=[partial, mid])
+            ok, lines, _, _ = mc.evaluate_reviews(earlier, lambda *_: True, {"security"}, version_root=self.repo.root)
+            self.assertFalse(ok)
+            self.assertIn("fix round has no baseline (no-baseline)", "\n".join(lines))
+            self.assert_gate(1, "fix round has no baseline (no-baseline)")
+            end["body"] = end["body"].replace("Reviewer: codex", "Reviewer: codex part=1/1")
+            self.assert_gate(0, "MERGE OK")
+
+    def test_unit_with_multiple_merge_bases_leaves_its_commits_uncovered(self):
+        self.repo.settings()
+        left = self.repo.commit({"left.py": "left\n"})
+        unit = self.repo.unit(2, {"right.py": "right\n"}, base=self.repo.base)
+        right = unit["headRefOid"]
+        tree = self.repo.git("rev-parse", f"{left}^{{tree}}")
+        base = self.repo.git("commit-tree", tree, "-p", left, "-p", right, "-m", "Merge left")
+        head = self.repo.git("commit-tree", tree, "-p", right, "-p", left, "-m", "Merge right")
+        kept = self.repo.git("commit-tree", tree, "-p", head, "-m", "Unit change")
+        landing = self.repo.git("commit-tree", tree, "-p", base, "-p", kept, "-m", "Land the unit")
+        self.repo.git("update-ref", f"refs/heads/{self.repo.branch}", landing)
+        self.assertEqual(set(self.repo.git("merge-base", "--all", base, kept).splitlines()), {left, right})
+        unit.update(state="MERGED", mergeCommit={"oid": landing}, headRefOid=kept)
+        self.repo.release()
+        self.repo.receipt()
+        status, output = self.gate(1)
+        self.assertEqual(status, 1, output)
+        self.assertIn(f"uncovered commit: {kept[:12]}", output)
+        self.assertIn("unit #2", output)
 
     def test_conflict_resolution_outside_changelog_is_uncovered(self):
         self.repo.settings()
