@@ -43,6 +43,7 @@ All notable changes to this plugin are documented here. The format follows [Keep
 ### Added
 
 - `output.py` finds, lists and purges saved tool output and filters piped text or JSON.
+- Opt-in output cutting covers Claude Code text results, Codex stdout from plain shell pipelines and Antigravity `run_command` results. The Antigravity installer previews the hook and backs up the user's hooks file before applying it. Live proof with the real cutter remains open on Codex and Antigravity.
 - Status reports the net byte saving from output cutting for the current session and the last seven days.
 - After compaction, the session handover lists up to five recent stored outputs and the command to search them.
 - An allowed `record.py keep` appends one `keep` line to the local ledger, and `ledger.py start` records the checkout's head (`head0`). Neither stores a branch name or a path.

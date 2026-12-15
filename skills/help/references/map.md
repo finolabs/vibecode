@@ -220,6 +220,7 @@ Paths below are relative to the full plugin root. There are two agent definition
 | `skills/setup/scripts/claude_rules_setup.py` | Previews and adds permissions for direct and capped dispatches. Removal covers current and stale dispatch rules in the selected Claude Code install. |
 | `skills/setup/scripts/agy_rules_setup.py` | Previews/adds Antigravity reviewer allow-rules from a closed list (read-only git prefixes, this install's `post_review.py`), with a backup; prints no other rule. |
 | `skills/setup/scripts/compact_stop_setup.py` | Previews/installs/removes the separately consented Antigravity size-stop hook. |
+| `skills/setup/scripts/output_cut_setup.py` | Dry-run preview and backed-up installation for Antigravity `run_command` output cutting. |
 | `skills/setup/scripts/data_location.py` | Previews/copies plugin data into an empty approved folder and publishes the pointer last. |
 | `skills/setup/scripts/dev_build_setup.py` | Previews, approves, shows or removes the `apply`, `return`, `current` and `backup` commands in `.finolabs/vibecode/dev-build.json`; each is an argument array. |
 | `skills/setup/scripts/model_table.py` | Reads the `delegate` tier table below the installed skills folder (no-follow, 64 KiB cap, whole table only) for the model ids `agent_scan.py` proposes and the family strength `matrix_setup.py recommend` uses; runs no command. |

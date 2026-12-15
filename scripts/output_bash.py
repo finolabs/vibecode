@@ -45,6 +45,10 @@ def path_flags(path):
     parts = Path(path).parts
     stored = any(next_part == STORE and (part in (STATE, TEMP_PARENT) or RUN.fullmatch(part))
                  for part, next_part in zip(parts, parts[1:]))
+    stored = stored or any(
+        folder == ".system_generated" and steps == "steps" and number.isascii() and number.isdecimal()
+        and name == "output.txt"
+        for folder, steps, number, name in zip(parts, parts[1:], parts[2:], parts[3:]))
     return (stored or any(PROTECTED_NAMES.fullmatch(part) for part in parts),
             stored or any(CREDENTIAL_FILES.fullmatch(part) for part in parts))
 

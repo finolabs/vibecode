@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Shorten eligible Claude Code text results. Every failure leaves the original."""
+"""Shorten eligible tool results. Every failure leaves the original."""
 import os
 import sys
 
@@ -23,6 +23,12 @@ from secret_patterns import ANSI
 MAX_INPUT = 6 * MAX_BYTES + 65536
 HOST_PREVIEW_BYTES = 2048
 WARNING = "Output cutting unavailable ({error}).\n"
+AGY_STATUS = re.compile(r"Command exited with code -?[0-9]{1,3}\.\r?\n"
+                        r"(?:[ \t]*\r?\n|If you think the failure is because of running in the sandbox, [^\r\n]+\r?\n)*"
+                        r"[ \t]*Command output:\r?\n")
+AGY_SAVED = re.compile(r"(?m)^The tool's output was truncated due to being too long\. "
+                       r"You can find the full output in a file at file:///[A-Za-z0-9._~%/-]+\.(?=\r?$)")
+AGY_PREVIEW = re.compile(r"\r?\n\r?\nHere is a preview with the middle of the output truncated:\r?\n")
 
 FAILURE_WORDS = (
     "fail", "failed", "fails", "failing", "failure", "failures", "error", "errors", "fatal", "panic",
@@ -77,6 +83,12 @@ def lines_of(text):
     return text.removesuffix("\n").split("\n") if text else []
 
 
+def valid_context(session, cwd):
+    return (isinstance(session, str) and 0 < len(session) <= 256
+            and all(ord(c) >= 32 and ord(c) != 127 for c in session)
+            and isinstance(cwd, str) and os.path.isabs(cwd) and "\0" not in cwd)
+
+
 def candidate(event, protected_servers=()):
     if not isinstance(event, dict) or event.get("hook_event_name") != "PostToolUse":
         return None
@@ -84,9 +96,7 @@ def candidate(event, protected_servers=()):
     inputs, response = event.get("tool_input"), event.get("tool_response")
     session, cwd = event.get("session_id"), event.get("cwd")
     if (not isinstance(tool, str) or not isinstance(inputs, dict)
-            or not isinstance(session, str) or not 0 < len(session) <= 256
-            or any(ord(c) < 32 or ord(c) == 127 for c in session)
-            or not isinstance(cwd, str) or not os.path.isabs(cwd)):
+            or not valid_context(session, cwd)):
         return None
     cwd = Path(cwd)
     words, paths = "", ()
@@ -144,6 +154,49 @@ def candidate(event, protected_servers=()):
         if words is None:
             return None
     return tool, response, content, words, session, cwd
+
+
+def antigravity_candidate(event):
+    if not isinstance(event, dict) or event.get("hookEventName") != "PostToolUse":
+        return None
+    call, result, session = event.get("toolCall"), event.get("result"), event.get("conversationId")
+    if (not isinstance(call, dict) or call.get("name") != "run_command" or not isinstance(result, str)
+            or len(result) > MAX_BYTES or "\0" in result):
+        return None
+    args = call.get("args")
+    if (not isinstance(args, dict)
+            or any(args.get(key, False) is not False for key in ("IsDaemon", "RunPersistent"))):
+        return None
+    command, cwd = args.get("CommandLine"), args.get("Cwd", event.get("cwd"))
+    if (not isinstance(command, str) or not 0 < len(command) <= 65536 or "\0" in command
+            or not valid_context(session, cwd)):
+        return None
+
+    cwd = Path(cwd)
+    saved = AGY_SAVED.search(result)
+    start = 0
+    if saved and saved.start() == 0:
+        preview = AGY_PREVIEW.match(result, saved.end())
+        if preview is None:
+            return None
+        start = preview.end()
+    status = AGY_STATUS.match(result, start)
+    if status is None:
+        return None
+    end = len(result)
+    if saved and saved.start() >= status.end():
+        if result[saved.end():].strip():
+            return None
+        end = saved.start()
+    content = result[status.end():end]
+    if not THRESHOLD < bytes_used(content) <= MAX_BYTES:
+        return None
+
+    from output_bash import bash_words
+    words = bash_words(command, cwd)
+    if words is None:
+        return None
+    return "Antigravity", (result[:status.end()], result[end:], saved is not None), content, words, session, cwd
 
 
 def unstyled(line):
@@ -385,6 +438,17 @@ def cut(item, directory=None, number=1, *, hint=None, temporary=False):
         summary = "\n".join(SUMMARIES[kind](lines, failures))
     if not short_enough(summary, size):
         return None
+    if tool == "Antigravity":
+        before, after, host_saved = response
+        envelope = bytes_used(before) + bytes_used(after)
+        if host_saved:
+            header = f"Output preview: {size} bytes, {len(raw_lines)} lines. Checked only the host preview."
+            if masked_count:
+                header += f" Masked values: {masked_count}."
+            text = before + header + "\n" + summary + ("\n" + after if after else "")
+            if short_enough(text, size + envelope):
+                return text, None, (size - bytes_used(summary), 0, bytes_used(header) + 1 + bool(after))
+            return None
     if tool == "Bash" and "persistedOutputPath" in response:
         updated = dict(response, stderr="")
         path = updated.pop("persistedOutputPath")
@@ -413,6 +477,10 @@ def cut(item, directory=None, number=1, *, hint=None, temporary=False):
         return None
     if tool == "Bash":
         updated = dict(response, stdout=text, stderr="")
+    elif tool == "Antigravity":
+        updated = before + text
+        if not short_enough(updated, size + envelope):
+            return None
     elif tool == "WebFetch":
         updated = dict(response, result=text)
     else:
@@ -546,7 +614,7 @@ def health_line():
     return ""
 
 
-def main():
+def main(*, antigravity=False):
     import output_store as store
     judged = False
     try:
@@ -560,13 +628,16 @@ def main():
             raw = sys.stdin.buffer.read(MAX_INPUT + 1)
             if len(raw) > MAX_INPUT:
                 return 0
-            item = candidate(json.loads(raw), area.get("protected_servers", ()))
+            event = json.loads(raw)
+            item = antigravity_candidate(event) if antigravity else candidate(event, area.get("protected_servers", ()))
             if item is None:
                 return 0
             judged = True
             updated, _ = process(item)
             if updated is not None:
-                print(json.dumps({"hookSpecificOutput": {"hookEventName": "PostToolUse", "updatedToolOutput": updated}}))
+                answer = ({"overwriteResult": updated} if antigravity else
+                          {"hookSpecificOutput": {"hookEventName": "PostToolUse", "updatedToolOutput": updated}})
+                print(json.dumps(answer))
     except Exception as error:
         if judged:
             try:
@@ -580,4 +651,4 @@ def main():
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(main(antigravity=sys.argv[1:] == ["--antigravity"]))
