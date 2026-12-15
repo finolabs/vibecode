@@ -10,8 +10,8 @@ sys.path.insert(0, sys.argv[1])
 from accounts import admin, handlers  # noqa: E402
 
 NAMES = ["ada_l", "ab", "abc", "a" * 20, "a" * 21, "Ada", "  ada_l  ", "ada l", "", None, 7, "x_9_y"]
-EMAILS = ["ada@example.com", "Ada@EXAMPLE.COM", "no-at-sign", "a" * 250 + "@b.c", "a" * 249 + "@b.c", "", None,
-          " ada@example.com"]
+EMAILS = ["ada@example.com", "Ada@EXAMPLE.COM", "no-at-sign", "a" * 242 + "@example.com",
+          "a" * 241 + "@example.com", "", None, " ada@example.com"]
 
 payloads = [{"username": n, "email": e} for n in NAMES for e in EMAILS]
 payloads += [{}, {"username": "ada_l"}, {"email": "ada@example.com"}]
