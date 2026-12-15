@@ -864,8 +864,8 @@ class ReadOnlyTableDisplayTests(unittest.TestCase):
             self.assertNotIn(phrase, (REFS / name).read_text(), name)
         recommended = next(line for line in (REFS / "matrix.md").read_text().splitlines()
                            if line.startswith("Recommended assignment first"))
-        self.assertIn("Only after the one approval", recommended)
-        self.assertLess(recommended.index("Only after the one approval"), recommended.index("`preview "))
+        steps = [recommended.index(text) for text in ("Only after the one approval", "`preview ", "`apply`")]
+        self.assertEqual(steps, sorted(steps))
 
     def test_every_row_display_creates_nothing_and_starts_no_program(self):
         temp = tempfile.TemporaryDirectory()
