@@ -34,6 +34,7 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 ### Added
 
+- `output.py` finds, lists and purges saved tool output and filters piped text or JSON.
 - An allowed `record.py keep` appends one `keep` line to the local ledger, and `ledger.py start` records the checkout's head (`head0`). Neither stores a branch name or a path.
 - `merge_check.py` prints an advisory `note  route evidence:` line naming agent commits of the pull request that no dispatch range or keep ties. It changes no verdict, exit code or auto-merge answer.
 
