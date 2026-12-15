@@ -354,10 +354,12 @@ def ledger_record(ident):
         try:
             info = os.fstat(fd)
             if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o022
-                    or info.st_nlink != 1 or info.st_size > LEDGER_LIMIT):
+                    or info.st_nlink != 1):
                 return None
-            # Ask for no more than the size the descriptor names; a change during the read is no decision.
-            chunks, remaining = [], info.st_size
+            # Only the last LEDGER_LIMIT bytes of the size the descriptor names; a change during the read is no decision.
+            start_at = max(0, info.st_size - LEDGER_LIMIT)
+            os.lseek(fd, start_at, os.SEEK_SET)
+            chunks, remaining = [], info.st_size - start_at
             while remaining:
                 chunk = os.read(fd, min(65536, remaining))
                 if not chunk:
@@ -369,7 +371,10 @@ def ledger_record(ident):
             os.close(fd)
     if remaining or (after.st_size, after.st_mtime_ns) != (info.st_size, info.st_mtime_ns):
         return None
-    text = b''.join(chunks).decode('utf-8')  # strict, once: a byte that is not UTF-8 raises
+    data = b''.join(chunks)
+    if start_at:  # the tail of a larger ledger: the line it cuts is left out, before any decoding
+        data = data.partition(b'\n')[2]
+    text = data.decode('utf-8')  # strict, once: a byte that is not UTF-8 raises
     records = []
     for line in text.split('\n'):
         if not line.strip():

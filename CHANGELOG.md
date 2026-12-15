@@ -4,6 +4,7 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 ## [Unreleased]
 
+- The run-name gate keeps working on a dispatch ledger above 4 MiB: it reads only the last 4 MiB.
 - Runs that require memory pressure readings release their place in the queue and exit 75 after three consecutive unreadable readings.
 - Release setup explains that commands such as `sh -c` with a command string are refused.
 - Codex update plans list plugins by catalog to avoid a stalled unscoped listing.
