@@ -192,6 +192,24 @@ class VersionFlowTest(unittest.TestCase):
         release["statusCheckRollup"].append({"name": "suite", "conclusion": "SUCCESS"})
         self.assert_gate(1, "1 open unit pull request")
 
+    def test_full_approved_check_list_counts_only_at_the_head_and_for_manual_merge(self):
+        import checks_list
+
+        self.repo.settings()
+        head = self.repo.land(self.repo.unit(2, {"code.py": "unit\n"}))
+        self.repo.release()
+        code, checks = self.repo.approved_checks()
+        digest = checks_list.list_digest(checks)
+        checks_list.write_receipt(code, head, digest)
+        self.assert_gate(0, "local receipt")
+        with patch.object(mc, "independent_families", return_value=fam("claude", posted={"codex"})):
+            self.assert_gate(1, "BLOCK checks: batch receipt", options=("--auto-merge",))
+        checks_list.write_receipt(code, head, checks_list.list_digest(checks[:1]))
+        self.assert_gate(1, "another check list")
+        checks_list.remove_receipt(code, head)
+        checks_list.write_receipt(code, self.repo.base, digest)
+        self.assert_gate(1, "no local receipt")
+
     def test_version_independence_applies_to_covered_units(self):
         self.repo.settings(hosted=True)
         unit = self.repo.unit(2, {"code.py": "unit\n"})

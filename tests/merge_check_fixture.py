@@ -274,6 +274,21 @@ class VersionRepository:
                                                   modules=rows, clean_before=True, clean_after=True, at_top=True,
                                                   extra_env=False, time_ns=self.batches), {})
 
+    def approved_checks(self):
+        import hashlib
+        import checks_list
+        import test_summary
+
+        checks = [["first", ["python3", "first.py"]], ["second", ["python3", "second.py"]]]
+        raw = checks_list.render_project(checks, True)
+        file = self.root / ".finolabs/vibecode/checks.json"
+        file.write_bytes(raw)
+        file.chmod(0o600)
+        code = test_summary.checkout_code(str(self.root))
+        checks_list.write_approved(code, hashlib.sha256(raw).hexdigest(),
+                                   checks_list.store.identity_digest(checks_list.layout(self.root)[0]))
+        return code, checks
+
 
 FAKE_GH = """#!/usr/bin/env python3
 import json, os, sys

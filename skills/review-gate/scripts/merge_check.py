@@ -1141,6 +1141,7 @@ def unit_checks(pr, auto=False, carried=False):
 
 def version_tests(root, hosted, pr, files, merge_base, *, auto=False):
     """(clean, missing, failed or unknown, detail) for the full run at the reported head."""
+    import checks_list
     import test_summary
     code = test_summary.checkout_code(str(root))
     rollup = pr.get("statusCheckRollup")
@@ -1164,8 +1165,19 @@ def version_tests(root, hosted, pr, files, merge_base, *, auto=False):
         passed, detail = deferred_checks(tests, (hosted, matched, reason, masked), auto or not matched, False)
         if passed:
             return "clean", detail
-        return "missing", detail
-    return "missing", f"batch receipt: {reason}"
+    else:
+        detail = f"batch receipt: {reason}"
+    if not auto:
+        head = pr["headRefOid"]
+        try:
+            local = checks_list.receipt_status(code, head, root)
+        except (OSError, ValueError, TypeError, RecursionError):
+            return "unknown", "the local check list receipt could not be read"
+        if local is not None:
+            if local[0]:
+                return "clean", f"local receipt ({head[:12]}) of the approved check list"
+            detail += f"; local receipt: {local[1]}"
+    return "missing", detail
 
 
 def at_head(families, named, head):
