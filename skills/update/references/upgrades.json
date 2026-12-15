@@ -469,7 +469,7 @@
         {
           "id": "0.3.2/security-fallback",
           "kind": "setup",
-          "text": "Outside a lease you can record a same-family security fallback for when no other family can review. /setup project asks separately after review posting.",
+          "text": "Outside a lease you can record a same-family security fallback for when no other family can review.",
           "setup": "/setup project"
         },
         {
