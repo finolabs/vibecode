@@ -3,6 +3,7 @@
 import contextlib
 import hashlib
 import io
+import json
 import os
 from pathlib import Path
 import sqlite3
@@ -126,7 +127,8 @@ class OutputTest(unittest.TestCase):
         os.utime(latest.parent, (20, 20))
         self.assertIn(f'Session: {"1" * 16}\n', self.ok('list'))
         self.assertRegex(self.ok('list'), r'2  diff  14 bytes  \d+s old')
-        self.assertIn('newest', self.ok('find', 'match'))
+        implicit = self.ok('find', 'match')
+        self.assertIn('newest', implicit)
         explicit = self.ok('find', 'match', '--session', self.session)
         self.assertIn(f'Session: {self.digest}\n', explicit)
         self.assertIn('selected', explicit)
@@ -135,6 +137,12 @@ class OutputTest(unittest.TestCase):
         self.assertIn('newest', project)
         self.assertIn('selected', project)
         self.assertNotIn('different repository', project)
+        bytes_in_row = lambda text: len(text.split('\n', 1)[1].encode())
+        days = json.loads((self.store.parent / output_store.SAVINGS).read_bytes())
+        self.assertEqual(next(iter(days.values())), {
+            self.digest: [0, 2 * bytes_in_row(explicit), 0],
+            '1' * 16: [0, 2 * bytes_in_row(implicit), 0],
+        })
 
     def test_unsafe_entries_and_purge(self):
         safe = self.saved('needle\n')
@@ -210,6 +218,15 @@ class OutputTest(unittest.TestCase):
         self.assertLessEqual(len(text.encode()), 4096)
         self.assertTrue(text.endswith('item(s) omitted. Use --full.\n'))
         self.assertEqual(self.ok('find', 'needle', '--full').count('needle visible'), 200)
+
+    def test_show_scans_a_redirected_store_record_before_printing(self):
+        private = self.saved('safe-looking line\n' + ''.join(('sk', '-', 'Z9' * 14)) + '\n')
+        out = types.SimpleNamespace(buffer=io.BytesIO())
+        with private.open('rb') as stream, mock.patch.object(sys, 'stdin', types.SimpleNamespace(buffer=stream)), \
+                mock.patch.object(sys, 'stdout', out), contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(output.main(['show', '--lines', '1-1']), 2)
+        self.assertEqual(out.buffer.getvalue(), b'')
+        self.assertFalse(private.exists())
 
     def test_pipe_keeps_heavy_gate_decision(self):
         for command, denial in (('docker compose up', True), ('docker ps', False)):

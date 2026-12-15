@@ -11,14 +11,13 @@ import json
 import re
 import shlex
 import signal
-import stat
 from collections import deque
 from contextlib import ExitStack, contextmanager
 from itertools import groupby
 from pathlib import Path
 
 import data_root as dr
-from output_store import COUNTERS, MAX_BYTES, THRESHOLD
+from output_store import COUNTERS, MAX_BYTES, THRESHOLD, counter_bytes
 from secret_patterns import ANSI
 
 MAX_INPUT = 6 * MAX_BYTES + 65536
@@ -345,9 +344,11 @@ def cut(item, directory=None, number=1):
                 break
             head.append(line)
         tail = numbered(lines, {i for i in failures if i >= len(head)})
+        excerpt = "\n".join([*head, *tail])
         text = "\n".join([*head, *tail, note])
         if short_enough(text, size):
-            return dict(response, file=dict(response["file"], content=text)), None
+            return (dict(response, file=dict(response["file"], content=text)), None,
+                    (size - bytes_used(excerpt), 0, bytes_used(text) - bytes_used(excerpt)))
         return None
 
     kind, value = output_kind(tool, words, raw_lines, content)
@@ -380,17 +381,14 @@ def cut(item, directory=None, number=1):
         updated = dict(response, result=text)
     else:
         updated = [dict(part, text=text if i == 0 else "") for i, part in enumerate(response)]
-    return updated, (path, masked.encode())
+    return updated, (path, masked.encode()), (size - bytes_used(summary), 0, bytes_used(header) + 1)
 
 
 def read_counters(state):
     try:
-        raw, info = dr.read_file_stat(state, COUNTERS, 1024)
+        raw = counter_bytes(state, COUNTERS, 1024)
     except FileNotFoundError:
         return dict.fromkeys(COUNT_KEYS, 0) | {"last_error": ""}
-    if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
-            or stat.S_IMODE(info.st_mode) != 0o600 or info.st_nlink != 1 or len(raw) > 1024):
-        raise ValueError("unsafe output counters")
     counts = json.loads(raw)
     if (not isinstance(counts, dict) or counts.keys() != set(COUNT_KEYS) | {"last_error"}
             or any(type(counts[key]) is not int or counts[key] < 0 for key in COUNT_KEYS)
@@ -404,6 +402,8 @@ def error_class(error):
 
 
 def count(state, counts, *, changed=False, error=""):
+    if counts is None:
+        return
     counts["judged"] += 1
     if changed:
         counts["cut"] += 1
@@ -413,7 +413,10 @@ def count(state, counts, *, changed=False, error=""):
         counts["last_error"] = error
     else:
         counts["consecutive_errors"] = 0
-    dr.atomic_write(state, COUNTERS, json.dumps(counts).encode())
+    try:
+        dr.atomic_write(state, COUNTERS, json.dumps(counts).encode())
+    except (OSError, ValueError):
+        pass
 
 
 def timed_out(_number, _frame):
@@ -443,7 +446,12 @@ def process(item, *, sample=False):
                 if scoped:
                     raise
         counters = store.counter_folder(parent, output)
-        counts = read_counters(counters)
+        try:
+            counts = read_counters(counters)
+        except (OSError, ValueError, RecursionError):
+            if sample:
+                raise
+            counts = None
         if item[0] != "Read":
             if output is not None:
                 files = store.inventory(output)
@@ -458,19 +466,20 @@ def process(item, *, sample=False):
             if sample:
                 raise RuntimeError("sample did not cut")
             count(counters, counts)
+            store.add_savings(counters, {store.session_digest(item[4]): store.ZERO_SAVINGS})
             return None, counts
-        updated, stored = result
+        updated, stored, saving = result
         message = json.dumps({"hookSpecificOutput": {"hookEventName": "PostToolUse", "updatedToolOutput": updated}})
-        if stored is None:
-            count(counters, counts, changed=True)
-        else:
+        if stored is not None:
             record, data = stored
             if output is None:
                 output = stack.enter_context(store.open_store(path, parent, create=True))
             store.trim(output, files, len(data))
             with store.new_record(output, session, record.name, data, sample=sample):
-                if not sample:
-                    count(counters, counts, changed=True)
+                pass
+        if not sample:
+            count(counters, counts, changed=True)
+            store.add_savings(counters, {store.session_digest(item[4]): saving})
         return message, counts
 
 

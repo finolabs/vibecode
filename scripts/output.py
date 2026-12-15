@@ -3,11 +3,13 @@
 
 import argparse
 from contextlib import ExitStack, closing, contextmanager
+import io
 import json
 import os
 from pathlib import Path
 import re
 import sqlite3
+import stat
 import sys
 import time
 
@@ -22,12 +24,13 @@ from output_store import MAX_BYTES, RECORD, SESSION, STORE_LIMIT, THRESHOLD as O
 @contextmanager
 def open_store(*, lock=False):
     with ExitStack() as stack:
+        parent = None
         try:
             path, parent = stack.enter_context(output_store.open_parent(lock=lock))
             store = stack.enter_context(output_store.open_store(path, parent))
         except FileNotFoundError:
             store = None
-        yield store
+        yield store, output_store.counter_folder(parent, store)
 
 
 def sessions(store, args):
@@ -119,7 +122,21 @@ def index_rows(text, file, words, expression):
                 yield line, file, number, sum(counts)
 
 
-def find(store, names, words, heading, full):
+def read_saved(folder, name, stream, info):
+    raw = stream.read(MAX_BYTES + 1)
+    if len(raw) != info.st_size:
+        raise ValueError('output file changed')
+    content = raw.decode('utf-8')
+    if not scan(content):
+        return content
+    try:
+        output_store.remove_record(folder, name, info)
+    except FileNotFoundError:
+        pass
+    return None
+
+
+def find(store, names, words, heading, full, counters):
     words = words.split()
     if not words:
         raise ValueError('search words required')
@@ -134,15 +151,8 @@ def find(store, names, words, heading, full):
         insert = 'INSERT INTO output VALUES (?, ?, ?)' if expression else 'INSERT INTO output VALUES (?, ?, ?, ?)'
         try:
             for folder, session, name, _, stream, info in records(store, names):
-                raw = stream.read(MAX_BYTES + 1)
-                if len(raw) != info.st_size:
-                    raise ValueError('output file changed')
-                content = raw.decode('utf-8')
-                if scan(content):
-                    try:
-                        output_store.remove_record(folder, name, info)
-                    except FileNotFoundError:
-                        continue
+                content = read_saved(folder, name, stream, info)
+                if content is None:
                     removed += 1
                     continue
                 db.executemany(insert, index_rows(content, f'{session}/{name}', words, expression))
@@ -157,17 +167,26 @@ def find(store, names, words, heading, full):
                 (expression,))
         else:
             rows = db.execute('SELECT file, line, text FROM output ORDER BY score DESC, rowid')
-        print_rows((f'{file}:{line}: {text}' for file, line, text in rows), full, used=used)
+        reopened = {}
+
+        def emit(data):
+            write(data)
+            # Every row starts with the checked repository and session digests.
+            sid = data[17:33].decode()
+            reopened[sid] = (0, reopened.get(sid, output_store.ZERO_SAVINGS)[1] + len(data), 0)
+
+        print_rows((f'{file}:{line}: {text}' for file, line, text in rows), full, used=used, emit=emit)
+        output_store.add_savings(counters, reopened)
 
 
 def write(data):
     sys.stdout.buffer.write(data)
 
 
-def print_rows(rows, full, used=0):
+def print_rows(rows, full, used=0, *, emit=write):
     if full:
         for row in rows:
-            write((row + '\n').encode())
+            emit((row + '\n').encode())
         return
 
     pending, omitted = [], 0
@@ -192,11 +211,13 @@ def print_rows(rows, full, used=0):
     while omitted:
         note = f'{omitted} item(s) omitted. Use --full.\n'.encode()
         if used + len(note) <= OUTPUT_LIMIT:
-            pending.append(note)
             break
         used -= len(pending.pop())
         omitted += 1
-    write(b''.join(pending))
+    for data in pending:
+        emit(data)
+    if omitted:
+        write(note)
 
 
 def line_rows(stream, match, bounds):
@@ -238,10 +259,9 @@ def json_row(stream, path):
     return json.dumps(value, allow_nan=False)
 
 
-def show(args):
-    stream = sys.stdin.buffer
+def show(args, stream, *, emit=write):
     if args.json is not None:
-        print_rows([json_row(stream, args.json)], args.full)
+        print_rows([json_row(stream, args.json)], args.full, emit=emit)
         return
     low, high = 1, None
     if args.lines is not None:
@@ -256,11 +276,39 @@ def show(args):
         raise ValueError('empty match')
     rows = line_rows(stream, match, (low, high))
     if args.count:
-        print_rows([str(sum(1 for _ in rows))], args.full)
+        print_rows([str(sum(1 for _ in rows))], args.full, emit=emit)
     elif args.lines is not None:
-        print_rows((line for _, line in rows), args.full)
+        print_rows((line for _, line in rows), args.full, emit=emit)
     else:
-        print_rows((f'{number}: {line}' for number, line in rows), args.full)
+        print_rows((f'{number}: {line}' for number, line in rows), args.full, emit=emit)
+
+
+def show_input(args):
+    stream = sys.stdin.buffer
+    try:
+        info = os.fstat(stream.fileno())
+    except (OSError, ValueError):
+        info = None
+    if info is not None and stat.S_ISREG(info.st_mode):
+        with open_store(lock=True) as (store, counters):
+            for session, name, _, entry in output_store.inventory(store) if store is not None else ():
+                if not os.path.samestat(info, entry):
+                    continue
+                with data_root.descend(store, session, private=True) as folder:
+                    content = read_saved(folder, name, stream, entry)
+                if content is None:
+                    raise ValueError('stored output removed')
+                reopened = 0
+
+                def emit(data):
+                    nonlocal reopened
+                    write(data)
+                    reopened += len(data)
+
+                show(args, io.BytesIO(content.encode()), emit=emit)
+                output_store.add_savings(counters, {session[17:]: (0, reopened, 0)})
+                return
+    show(args, stream)
 
 
 def build_parser():
@@ -293,13 +341,13 @@ def main(argv=None):
                 or args.count and (args.lines is not None or args.json is not None)):
             parser.error('show requires --match, --count, --lines or --json')
         try:
-            show(args)
+            show_input(args)
         except (OSError, ValueError, KeyError, IndexError, RecursionError):
             print('output.py: invalid or unreadable input.', file=sys.stderr)
             return 2
         return 0
     try:
-        with open_store(lock=args.command == 'purge') as store:
+        with open_store(lock=args.command != 'list') as (store, counters):
             if args.command == 'purge':
                 output_store.purge(store)
             else:
@@ -309,7 +357,7 @@ def main(argv=None):
                     write(prefix)
                     print_rows(list_rows(store, names), args.full, used=len(prefix))
                 else:
-                    find(store, names, ' '.join(args.words), heading, args.full)
+                    find(store, names, ' '.join(args.words), heading, args.full, counters)
     except (OSError, ValueError, RecursionError, sqlite3.Error):
         print('output.py: unsafe or unreadable store, or invalid search.', file=sys.stderr)
         return 2

@@ -518,12 +518,56 @@ class OutputCutTest(unittest.TestCase):
         self.assertEqual(self.startup(flag), baseline)
 
     def test_purge_removes_outputs_and_counters_even_with_switch_off(self):
+        from output_store import SAVINGS
+
         self.replacement(self.bash())
         self.settings({"enabled": False})
         usage = ROOT / "skills/status/scripts/usage.py"
         result = subprocess.run([sys.executable, "-I", str(usage), "purge", "--yes"], env=self.env,
                                 cwd=self.cwd, capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("purge: removed 2 files\n", result.stdout)
+        self.assertIn("purge: removed 3 files\n", result.stdout)
         self.assertFalse(self.store.exists())
         self.assertFalse((self.state / self.hook.COUNTERS).exists())
+        self.assertFalse((self.state / SAVINGS).exists())
+
+    def test_byte_counts_for_one_cut_and_one_stored_show(self):
+        from output_store import DAY_SECONDS, SAVINGS
+
+        original = "café\n" * 900
+        replacement = self.replacement(self.bash(original))
+        stored = self.stored(replacement)
+        header, excerpt = replacement["stdout"].split("\n", 1)
+        self.assertEqual(excerpt, "1: café (repeated 900 times)")
+        with stored.open("rb") as stdin:
+            result = subprocess.run([sys.executable, "-I", str(SCRIPTS / "output.py"),
+                                     "show", "--lines", "1-1"], env=self.env, cwd=self.cwd,
+                                    stdin=stdin, capture_output=True)
+        self.assertEqual((result.returncode, result.stdout, result.stderr), (0, b"caf\xc3\xa9\n", b""))
+        kept = 900 * 6 - len("1: café (repeated 900 times)".encode())
+        added = len(header.encode()) + 1
+        counters = self.state / SAVINGS
+        self.assertEqual(stat.S_IMODE(counters.stat().st_mode), 0o600)
+        sid = hashlib.sha256(b"synthetic-session").hexdigest()[:16]
+        self.assertEqual(json.loads(counters.read_bytes()),
+                         {str(int(time.time()) // DAY_SECONDS): {sid: [kept, 6, added]}})
+        net = 900 * 6 - len(replacement["stdout"].encode()) - 6
+        status = ROOT / "skills/status/scripts/status_report.py"
+        report = subprocess.run([sys.executable, "-I", str(status), "--session", "synthetic-session"],
+                                env=self.env, cwd=self.cwd, capture_output=True, text=True)
+        self.assertEqual(report.returncode, 0, report.stderr)
+        values = f"{kept} kept out, 6 reopened, {added} added, {net} net."
+        self.assertEqual(json.loads(report.stdout)["output_saving"],
+                         f"Output cutting (bytes)\nThis session: {values}\nLast 7 days: {values}")
+
+    def test_damaged_counters_do_not_stop_the_hook(self):
+        from output_store import SAVINGS
+
+        self.state.mkdir(mode=0o700)
+        for name in (self.hook.COUNTERS, SAVINGS):
+            path = self.state / name
+            path.write_text("{")
+            path.chmod(0o600)
+        self.replacement(self.bash())
+        self.assertEqual(len(list(self.store.glob("*/*.txt"))), 1)
+        self.assertTrue(json.loads((self.state / SAVINGS).read_bytes()))

@@ -13,4 +13,5 @@
 - Ask explicitly for `status purge` and confirm to delete usage events, heavy-job tickets, kept test batches and baselines, and files left by the old page. Stopping recording is a separate question.
 
 - The seven-day delegation line counts implementation dispatches from the ledger. The kept count needs usage metrics on.
+- Output cutting reports bytes kept out, reopened and added, and their net saving for this session and the last seven UTC days. Reopened bytes come from `output.py find` or `output.py show` with a stored file redirected to standard input.
 - With a recorded development build, the report adds the commit in use, its branch, time and how far it is behind. `dev_build.py status` reads the record. The agent shows the line when a build is recorded (advisory).

@@ -1,7 +1,8 @@
 """Private output records shared by the hook, reader and purge."""
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 import fcntl
 import hashlib
+import json
 import os
 from pathlib import Path
 import re
@@ -20,6 +21,11 @@ MAX_AGE = 24 * 3600
 STORE = "output"
 STATE = "state"
 COUNTERS = "output-cut-health.json"
+SAVINGS = "output-cut-savings.json"
+SAVINGS_LIMIT = 256 * 1024
+SAVINGS_DAYS = 8
+DAY_SECONDS = 86400
+ZERO_SAVINGS = (0, 0, 0)
 KINDS = ("test", "diff", "git-log", "json", "page", "log", "other")
 SESSION = re.compile(r"[0-9a-f]{16}-[0-9a-f]{16}")
 RECORD = re.compile(r"([1-9][0-9]*)-(" + "|".join(KINDS) + r")\.txt")
@@ -46,6 +52,67 @@ def run_scoped():
 
 def counter_folder(parent, store):
     return store if run_scoped() else parent
+
+
+def counter_bytes(folder, name, limit):
+    raw, info = dr.read_file_stat(folder, name, limit)
+    if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
+            or stat.S_IMODE(info.st_mode) != 0o600 or info.st_nlink != 1 or len(raw) > limit):
+        raise ValueError("unsafe output counters")
+    return raw
+
+
+def savings_days(folder, today):
+    try:
+        raw = counter_bytes(folder, SAVINGS, SAVINGS_LIMIT)
+    except FileNotFoundError:
+        return {}
+    try:
+        days = json.loads(raw)
+    except (ValueError, RecursionError):
+        return {}
+    if (not isinstance(days, dict) or len(days) > SAVINGS_DAYS
+            or any(not re.fullmatch(r"[0-9]{1,8}", day) or not isinstance(sessions, dict)
+                   for day, sessions in days.items())
+            or any(not re.fullmatch(r"[0-9a-f]{16}", sid) or not isinstance(row, list) or len(row) != 3
+                   or any(type(n) is not int or n < 0 for n in row)
+                   for sessions in days.values() for sid, row in sessions.items())):
+        return {}
+    return {day: sessions for day, sessions in days.items() if 0 <= today - int(day) < SAVINGS_DAYS}
+
+
+def add_savings(folder, changes):
+    """Under the store lock, add kept-out, reopened and added bytes for each session digest."""
+    if not changes:
+        return
+    try:
+        today = int(time.time()) // DAY_SECONDS
+        days = savings_days(folder, today)
+        sessions = days.setdefault(str(today), {})
+        for sid, delta in changes.items():
+            sessions[sid] = [a + b for a, b in zip(sessions.get(sid, ZERO_SAVINGS), delta)]
+        raw = json.dumps(days, separators=(",", ":")).encode()
+        if len(raw) <= SAVINGS_LIMIT:
+            dr.atomic_write(folder, SAVINGS, raw)
+    except (OSError, ValueError):
+        pass
+
+
+def savings_totals(session):
+    today = int(time.time()) // DAY_SECONDS
+    try:
+        with open_parent() as (path, parent), ExitStack() as stack:
+            store = stack.enter_context(open_store(path, parent)) if run_scoped() else None
+            days = savings_days(counter_folder(parent, store), today)
+    except (OSError, ValueError):
+        return None
+    if not days:
+        return None
+    sid = session_digest(session) if session else None
+    current = tuple(map(sum, zip(ZERO_SAVINGS, *(rows.get(sid, ZERO_SAVINGS) for rows in days.values()))))
+    recent = tuple(map(sum, zip(ZERO_SAVINGS, *(row for day, rows in days.items()
+                                              if today - int(day) < 7 for row in rows.values()))))
+    return current, recent
 
 
 def parent_path():
@@ -117,7 +184,7 @@ def remove_record(folder, name, info):
 def inventory(store):
     files = []
     for session in os.listdir(store):
-        if session == COUNTERS and run_scoped():
+        if session in (COUNTERS, SAVINGS) and run_scoped():
             continue
         if not SESSION.fullmatch(session):
             raise ValueError("unknown output folder")
@@ -173,7 +240,6 @@ def new_record(store, session, name, data, *, sample=False):
 
 def purge(store):
     """Remove records and empty session folders, keeping entries this store does not own."""
-    from contextlib import ExitStack
     removed = 0
     for session in os.listdir(store) if store is not None else ():
         if not SESSION.fullmatch(session):

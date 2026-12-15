@@ -6,6 +6,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -52,6 +53,24 @@ class StatusReportTest(unittest.TestCase):
         path.write_text("".join(json.dumps(row) + "\n" for row in records))
         path.chmod(0o600)
 
+    def test_output_saving_uses_session_and_seven_utc_days(self):
+        today = int(time.time()) // 86400
+        sid = hashlib.sha256(b"synthetic-session").hexdigest()[:16]
+        counters = self.data / "state/output-cut-savings.json"
+        counters.parent.mkdir(mode=0o700)
+        records = {str(today): {sid: [100, 10, 3]},
+                   str(today - 6): {"1" * 16: [50, 5, 2]},
+                   str(today - 7): {sid: [30, 6, 1]},
+                   str(today - 8): {sid: [80, 9, 4]}}
+        counters.write_text(json.dumps(records))
+        counters.chmod(0o600)
+        display = ("Output cutting (bytes)\n"
+                   "This session: 130 kept out, 16 reopened, 4 added, 110 net.\n"
+                   "Last 7 days: 150 kept out, 15 reopened, 5 added, 130 net.")
+        self.assertIn(display, self.run_report("--table", "--session", "synthetic-session"))
+        counters.write_text('{"invalid":')
+        self.assertNotIn("output_saving", json.loads(self.run_report("--session", "synthetic-session")))
+
     def test_speckit_counts_ledger_scope_and_read_only_output(self):
         self.write("specs/001-completed/tasks.md", "- [x] T001 Example\n")
         self.write("specs/001-completed/quickstart-results.md", "Pass\n")
@@ -62,6 +81,7 @@ class StatusReportTest(unittest.TestCase):
                      "outcome": "accepted", "rework_rounds": 0})
         before = {p: p.read_bytes() for p in self.folder.rglob("*") if p.is_file()}
         report = json.loads(self.run_report())
+        self.assertNotIn("output_saving", report)
         self.assertRegex(report["date"], r"^\d{4}-\d{2}-\d{2}$")
         self.assertEqual(report["source"], "speckit")
         self.assertEqual(report["features"], [

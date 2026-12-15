@@ -64,13 +64,14 @@ def purge_output_cut():
                 complete = False
             counters = output_store.counter_folder(parent, store)
             if counters is not None:
-                try:
-                    os.unlink(output_store.COUNTERS, dir_fd=counters)
-                    removed += 1
-                except FileNotFoundError:
-                    pass
-                except OSError:
-                    complete = False
+                for name in (output_store.COUNTERS, output_store.SAVINGS):
+                    try:
+                        os.unlink(name, dir_fd=counters)
+                        removed += 1
+                    except FileNotFoundError:
+                        pass
+                    except OSError:
+                        complete = False
             if store is not None:
                 try:
                     os.rmdir(output_store.STORE, dir_fd=parent)
