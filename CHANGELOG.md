@@ -4,6 +4,7 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 ## [Unreleased]
 
+- Coding router gives one tool table for reading files, reducing large output and running shell commands.
 - Session start, handoff briefs and reviewers ask for whole instruction files through ranged file reads.
 - Release setup explains that commands such as `sh -c` with a command string are refused.
 - Codex update plans list plugins by catalog to avoid a stalled unscoped listing.
