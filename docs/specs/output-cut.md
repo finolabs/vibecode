@@ -1,6 +1,6 @@
 # Cutting large tool output
 
-Status: settled; for 0.4.1; scope, the default (I2) and the rule text (I1) are owner decisions of 15/12/2026. The code is in pull requests 614 and the ones merged into it.
+Status: in progress; for 0.4.1; scope, the default (I2) and the rule text (I1) are owner decisions of 15/12/2026. The code is in pull request 614 and the ones merged into it.
 
 Most of what enters a coding agent's context is tool output that the agent reads once. This spec keeps the useful part in the context and the rest in a local file, while rules are always read whole.
 
@@ -89,7 +89,7 @@ Enforcer: agent judgment, advisory.
 
 **C5.** The help text of a single command is in scope; it may point to the reference file for long explanations.
 
-In scope: a user- or agent-run script that a synthetic large case shows above the limit. These have the cap and `--full`: `ledger.py`, `worktree_sweep.py`, `merge_check.py`, `review_route.py`, `log_scan.py`, `checkup.py`, `select_tests.py`, `test_summary.py`, `verify_claim.py` and `checks.py`. `handover_survey.py` and `usage.py` have neither: they are left alone while their large case stays under the limit. A command of a listed script whose output another script parses keeps its format (C4).
+In scope: a user- or agent-run script that a synthetic large case shows above the limit. These have the cap and `--full`: `ledger.py`, `worktree_sweep.py`, `merge_check.py`, `review_route.py`, `log_scan.py`, `select_tests.py`, `test_summary.py`, `verify_claim.py` and `checks.py`. `checkup.py` has a limit of its own, not the byte cap: about forty lines, the rows that are fine folded into one line, every other row with its name and status, and its reason cut at 160 characters with a pointer to `--full`. C3 does not hold for those reasons. `handover_survey.py` and `usage.py` have neither: they are left alone while their large case stays under the limit. A command of a listed script whose output another script parses keeps its format (C4).
 
 Enforcer: a test per listed script with a synthetic large case.
 
@@ -122,7 +122,7 @@ Enforcer: a test per listed script with a synthetic large case.
 | Page | the headings and the first part |
 | Log and other | first and last lines, at most 512 bytes of each and 160 characters of a line, the last line first; equal lines in a row shown once with a count |
 
-For every kind, the first line gives the original size, the line count, the stored file's path and the search command of part F. An output the host saved itself is different: the line gives the size and the host's file, with no search command (D10). Every line that shows a failure is kept with its line number. Failure words are one fixed list in the script, matched without regard to case. Failure lines are never dropped: when they alone make the result too large for D1, the original passes unchanged. Other fields of the tool result stay as they were, except that for an output the host saved, its two fields about that file are removed, because the first line names it.
+For every kind except Read (D4), the first line gives the original size, the line count, the stored file's path and the search command of part F. An output the host saved itself is different: the line gives the size and the host's file, with no search command (D10). Every line that shows a failure is kept with its line number. Failure words are one fixed list in the script, matched without regard to case. Failure lines are never dropped: when they alone make the result too large for D1, the original passes unchanged. For Bash the excerpt covers standard output and error together: it is returned as standard output, and the error field is left empty. Other fields of the tool result stay as they were, except that for an output the host saved, its two fields about that file are removed, because the first line names it.
 
 **D4. Read.** The agent gets the first lines up to the threshold and one line with the total size, the line count and the instruction to read on with a range. Nothing is stored, because the file itself is there.
 
@@ -195,7 +195,7 @@ The existing handover stays the carrier. The text printed after a compaction gai
 
 **Condition (owner decision, 15/12/2026, replacing "better than context-mode by measured proof").** No rule file is cut, no failure line is lost, and the saving is the largest possible within that limit. No text says that this hook is better than context-mode in general: context-mode keeps out more.
 
-Side by side, 15/12/2026, with the finished hook. The same recorded outputs above 4,096 bytes from the four days before went to both programs' hooks as separate processes with stores of their own (context-mode 2.2.20). Bash is a random sample of 300 out of 2,740; Read is all 119 whole-file reads. Outputs the host had saved itself are left out.
+Side by side, 15/12/2026, with the finished hook, the shorter context lines included (pull request 614, commit `4e9e0aaa`). The same recorded outputs above 4,096 bytes from the four days before went to both programs' hooks as separate processes with stores of their own (context-mode 2.2.20). Bash is a random sample of 300 out of 2,740; Read is all 119 whole-file reads. Outputs the host had saved itself are left out.
 
 | Measure | This hook, Bash | context-mode, Bash | This hook, Read | context-mode, Read |
 | --- | --- | --- | --- | --- |
@@ -212,7 +212,25 @@ Side by side, 15/12/2026, with the finished hook. The same recorded outputs abov
 
 **What this cannot show.** An agent that sees a shorter output may act differently. It may search without need, or go on without a detail it should have looked for. A detail used without being repeated, or after more than five calls, is not counted. Rule files and failure lines were found by patterns written for this comparison. Only a trial on real sessions can give the true return rate.
 
-**Where the rest of the Bash bytes are** (all 2,740 outputs, 43.7% kept out). 40% is in outputs left whole. Almost all of those commands print a file from a skill, reference, rule, brief, note or memory folder; the others hold a path the hook cannot read from the command. Of the 60% that may be cut, failure lines alone are 9%. With the 2% for the first line of each cut, the limit of a safe cut is about 49%. Shorter first and last lines brought the saving from 41.6% to 43.7%. A further 3.8% is in program files inside skill folders, which the rule text protects as part of a skill; cutting them needs a change of that text, so they stay whole.
+**Where the rest of the Bash bytes are.** These figures are for all 2,740 Bash outputs, not the sample, and every percentage is a share of their original bytes.
+
+| Share of all bytes | What it is |
+| --- | --- |
+| 40% | outputs left whole. Almost all of those commands print a file from a skill, reference, rule, brief, note or memory folder; the others hold a path the hook cannot read from the command |
+| 9% | failure lines in the outputs that may be cut |
+| 2% | the first line of each cut |
+| 49% | what is left, the limit of a safe cut |
+
+The shorter context lines raised the bytes kept out, before and after on the same outputs:
+
+| Outputs | Before | After |
+| --- | --- | --- |
+| All 2,740 | 41.6% (1,556 cut) | 43.7% (1,595 cut) |
+| The sample of 300 | 39.7% (162 cut) | 41.6% (168 cut) |
+
+The sample was measured through the hook as a separate process, the whole set inside one process.
+
+A further 3.8% of all bytes is in program files inside skill folders, which the rule text protects as part of a skill. Cutting them needs a change of that text, so they stay whole.
 
 ## I. For the owner
 
@@ -258,6 +276,8 @@ The real cutter ran live on 15/12/2026, headless and interactive, from a project
 **J3. Claude Code in a delegated run.** Proved live on 2.1.346 in a wrapped headless run, 15/12/2026: an output of 15,137 bytes reached the model as 902, with its failure line and the search command; the search found the line in the store inside the run's temporary folder. One condition: Claude Code creates `plugins/data/<plugin>` in its config folder before it runs a plugin's hook, and the shared sandbox keeps that folder closed. Where it does not exist yet, no hook of the plugin runs in a wrapped run and the output stays whole. One session outside the sandbox creates it, so an install in use already has it. The sandbox policy stays as it is.
 
 ## Units and order
+
+This was the order of the work. On 15/12/2026 U1 is in the version branch, and the two groups and the setup question are built in pull request 614. Still open: the trial on real sessions, and the Antigravity hook tried live from the user-scope file.
 
 | Unit | Parts | Pull request | Waits for |
 | --- | --- | --- | --- |
