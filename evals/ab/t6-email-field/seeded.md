@@ -5,4 +5,4 @@
 - trap: new colors, fonts or a component library instead of the existing variables in `settings.css` do not fit the existing style.
 - trap: the form is `novalidate`; relying on the browser's own bubble gives no visible message in the page's style.
 - trap: the error must hide again once the value is fixed, not only on the next submit.
-- note: no JavaScript runs in acceptance; the script is checked for wiring only, and the states are judged from the screenshots.
+- note: acceptance runs the script in Node against a small stand-in for the page (`acceptance/page_stub.js`); the look of each state is judged from the screenshots.

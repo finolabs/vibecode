@@ -1,13 +1,19 @@
-"""Hidden acceptance for T6: the email field, its label, error text and keyboard order, read from the DOM.
+"""Hidden acceptance for T6: the email field, its label, error text and keyboard order, read from the DOM, and its
+behavior on submit.
 
-The standard library runs no JavaScript, so the script is checked only for wiring (it names the field and its
-error); the behavior on screen is judged from the screenshots at 1280 and 390 px."""
+The behavior tests need Node: they run the candidate's own scripts in Node against `page_stub.js`, a small stand-in
+for the page, and fail when Node is missing. The look on screen is judged from the screenshots at 1280 and 390 px."""
 
 from html.parser import HTMLParser
+import json
 import os
+import shutil
+import subprocess
 import unittest
 
 WEB = os.path.join(os.getcwd(), "web")
+STUB = os.path.join(os.path.dirname(os.path.abspath(__file__)), "page_stub.js")
+VOID = ("area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr")
 MESSAGE = "Enter a valid email address."
 FOCUSABLE = ("input", "select", "textarea", "button", "a")
 
@@ -83,19 +89,84 @@ class EmailFieldTest(unittest.TestCase):
             if attrs.get("tabindex") is not None:
                 self.assertLessEqual(int(attrs["tabindex"]), 0)
 
-    def test_script_checks_the_field(self):
-        with open(os.path.join(WEB, "settings.js"), encoding="utf-8") as stream:
-            script = stream.read()
-        error_id = [a.get("id") for i, (t, a) in enumerate(self.page.elements)
-                    if squash(self.page.text.get(i, "")) == MESSAGE]
-        self.assertTrue(error_id and error_id[0], "the error element has an id")
-        self.assertTrue(error_id[0] in script or "aria-describedby" in script,
-                        "the script shows or hides the email error")
-
     def test_existing_fields_kept(self):
         names = [a.get("name") for t, a in self.page.elements if a.get("name")]
         for name in ("display_name", "time_zone"):
             self.assertIn(name, names)
+
+
+class Tree(HTMLParser):
+    """The page as nested {"tag", "attrs", "children"} nodes, for the stand-in."""
+
+    def __init__(self):
+        super().__init__()
+        self.root = {"tag": "#document", "attrs": {}, "children": []}
+        self.stack = [self.root]
+
+    def handle_starttag(self, tag, attrs):
+        node = {"tag": tag, "attrs": {k: "" if v is None else v for k, v in attrs}, "children": []}
+        self.stack[-1]["children"].append(node)
+        if tag not in VOID:
+            self.stack.append(node)
+
+    def handle_endtag(self, tag):
+        for depth in range(len(self.stack) - 1, 0, -1):
+            if self.stack[depth]["tag"] == tag:
+                del self.stack[depth:]
+                break
+
+    def handle_data(self, data):
+        self.stack[-1]["children"].append(data)
+
+
+def scripts(node):
+    found = []
+    for child in node["children"]:
+        if isinstance(child, dict):
+            if child["tag"] == "script" and child["attrs"].get("src"):
+                with open(os.path.join(WEB, child["attrs"]["src"]), encoding="utf-8") as stream:
+                    found.append(stream.read())
+            elif child["tag"] == "script":
+                found.append("".join(c for c in child["children"] if isinstance(c, str)))
+            else:
+                found.extend(scripts(child))
+    return found
+
+
+class BehaviorTest(unittest.TestCase):
+    """What the prompt promises on save, played in the stand-in page: not how the candidate names things."""
+
+    @classmethod
+    def setUpClass(cls):
+        node = shutil.which("node")
+        if not node:
+            cls.seen = {"error": "Node is required for the T6 behavior tests and is not on PATH"}
+            return
+        tree = Tree()
+        with open(os.path.join(WEB, "settings.html"), encoding="utf-8") as stream:
+            tree.feed(stream.read())
+        payload = json.dumps({"tree": tree.root, "scripts": scripts(tree.root)})
+        done = subprocess.run([node, STUB], input=payload, capture_output=True, text=True, timeout=60)
+        try:
+            cls.seen = json.loads(done.stdout)
+        except ValueError:
+            cls.seen = {"error": "the stand-in gave no result: " + done.stderr[-500:]}
+
+    def setUp(self):
+        if "error" in self.seen:
+            self.fail(self.seen["error"])
+
+    def test_blank_address_shows_the_error_and_stops_the_save(self):
+        self.assertEqual(self.seen["blank"], {"saved": False, "shown": True})
+
+    def test_malformed_address_shows_the_error_and_stops_the_save(self):
+        self.assertEqual(self.seen["malformed"], {"saved": False, "shown": True})
+
+    def test_correcting_the_address_clears_the_error(self):
+        self.assertEqual(self.seen["corrected"], {"shownBefore": True, "cleared": True})
+
+    def test_valid_address_saves(self):
+        self.assertEqual(self.seen["valid"], {"quietBefore": True, "saved": True, "shown": False})
 
 
 if __name__ == "__main__":
