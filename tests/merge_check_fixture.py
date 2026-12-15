@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from unittest.mock import patch
 
 SCRIPT = Path(__file__).resolve().parent.parent / "skills/review-gate/scripts/merge_check.py"
 spec = importlib.util.spec_from_file_location("merge_check", SCRIPT)
@@ -176,6 +177,7 @@ class VersionRepository:
         self.env = {"PATH": os.defpath, "HOME": str(home), "GIT_CONFIG_NOSYSTEM": "1",
                     "GIT_AUTHOR_NAME": "Synthetic", "GIT_AUTHOR_EMAIL": "test@example.com",
                     "GIT_COMMITTER_NAME": "Synthetic", "GIT_COMMITTER_EMAIL": "test@example.com"}
+        test.enterContext(patch.dict(os.environ, self.env, clear=True))
         self.git("init", "-q", "-b", "main")
         self.git("remote", "add", "origin", f"https://github.com/{self.slug}.git")
         self.base = self.commit({"code.py": "base\n", "tests/test_sample.py": "# test fixture\n"})
