@@ -223,9 +223,22 @@ A replay cannot show how an agent reacts to a cut. The return rate therefore com
 
 ## J. Other hosts
 
-**J1. Codex.** A hook on shell commands that answers with `continue: false` does not work in code mode, so that form is dropped. Three forms are left to try live, in this order: a hook on the outer code mode call, whose result is what the model reads; `PreToolUse` with `updatedInput`, which sends the output of the unchanged command through the cutter; and `decision: "block"` on either call. The second form would need a change to the rule text of I1, and it is out if its `allow` answer skips an approval or a sandbox limit the user would otherwise get. A form counts only when the model sees the shorter text instead of the original, the turn goes on, a failed command still reads as failed, and other calls of the same script are not lost. If none of the three passes, the evidence goes to the owner with the fallback: the short-output rule of part B in the Codex instructions and `output.py show` in the script's place, which advise and enforce nothing. The flag that skips hook trust is never used; the user trusts the hook once per change, and `/setup doctor` says when that is missing.
+**J1. Codex.** Tried live on 0.177.4, 15/12/2026, headless and interactive. `continue: false` and `decision: "block"` do not shorten the result in code mode. `PreToolUse` with `updatedInput` does, and the sandbox and the exit code stay. Its form decides whether it is safe:
 
-**J2. Antigravity.** The hook answers with `overwriteResult`, for `run_command` only. It keeps the first line, which holds the exit code, and the host's own line that names the full output. It is installed with the plugin's other Antigravity hooks, after its own yes. The saving per output is smaller, because the host cuts at about 10 KB. Open until tried live: an interactive session and the hook file of the user scope.
+| Form | Approval prompt | A user's `forbidden` rule on the command | Exit code |
+| --- | --- | --- | --- |
+| The command captured in `$( { ... } )` | still shown, without "don't ask again" | **no longer matches: the command runs** | kept |
+| `set -o pipefail; <command> \| <cutter>` | to prove | still refuses the command | kept by `pipefail`, to prove with the cutter |
+
+The first form is out: it would let a command past the user's own rule. The hook uses only the second. Codex judges each part of such a line by itself, so every rule on the original command still applies.
+
+- It adds the cutter only to a line of plain programs joined by `&&`, `||`, `;` or `|`, after each program group that can print, and leaves `cd`, `export`, `set` and other shell builtins alone. Quotes that hold metacharacters, redirections, substitutions, variables, globs, subshells, loops, here-documents, comments and several lines leave the command as it is. So does any doubt.
+- In 71 Codex sessions of four days, 303 command outputs were above 4 KB, 5.7 MB in all. Single commands and pipes hold 12% of those bytes, plain chains 28%, so the form can reach about 40%. The short-output rule of part B covers the rest.
+- The hook sees only the command, not whether it asks for more rights. A saved `allow` rule can stop matching, because the cutter is a second program in the line, so Codex may ask once more. It never asks less.
+- The cutter passes everything through once the command has run for 5 seconds, so a long or interactive command still shows its progress. Error output goes to the model as before.
+- Each gate of the plugin judges the original command, and the cutter exits 0 on every path of its own.
+
+**J2. Antigravity.** The hook answers with `overwriteResult`, for `run_command` only. Tried live on 1.5.31: the model saw the replaced text in a headless run (exit 0 and 3) and in an interactive session (15/12/2026). It keeps the first line, which holds the exit code: with that line gone, the model could not tell that the command had failed. It also keeps the host's own line that names the full output. It is installed with the plugin's other Antigravity hooks, after its own yes. The saving per output is smaller, because the host cuts at about 10 KB. To prove with the real cutter: the hook file of the user scope.
 
 **J3. Claude Code in a delegated run.** To be proven live: the hook runs in a wrapped headless run and sees the run's temporary folder.
 
