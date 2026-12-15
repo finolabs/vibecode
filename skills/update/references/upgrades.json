@@ -241,7 +241,7 @@
         {
           "id": "0.2.5/dispatch-nudge",
           "kind": "info",
-          "text": "On Claude Code a hook reminds a session, at most every 30 minutes, of its own delegated runs that ended or ran past their budget with no outcome. FNL_DISPATCH_NUDGE=off turns it off."
+          "text": "On Claude Code a hook reminds a session of its own delegated runs that ended or ran past their budget with no outcome. FNL_DISPATCH_NUDGE=off turns it off."
         },
         {
           "id": "0.2.5/afk-check",
@@ -324,13 +324,13 @@
         {
           "id": "0.3.0/matrix-models",
           "kind": "setup",
-          "text": "An agent line in the assignment matrix may now choose a model per kind of work and level (models rules, with a then fallback when a pool is out of quota); add rules only if you want them.",
+          "text": "An agent line in the assignment matrix may now choose a model per kind of work and level (models rules); add rules only if you want them.",
           "setup": "/setup delegation"
         },
         {
           "id": "0.3.0/afk-new-branch",
           "kind": "info",
-          "text": "Under a lease, git switch -c <branch> or git checkout -b <branch> with no start point creates an own work branch when Push and pull requests or Merge is yes; never a default-branch name."
+          "text": "Under a lease, git switch -c <branch> or git checkout -b <branch> with no start point creates an own work branch when Push and pull requests or Merge is yes."
         },
         {
           "id": "0.3.0/afk-test-commands",
@@ -597,7 +597,7 @@
         {
           "id": "0.3.5/review-kinds",
           "kind": "info",
-          "text": "Use the review kinds required by the changed files. Optionally assign ui-review and docs-review. Update all installs sharing your host config first; older installs reject matrices with unknown roles.",
+          "text": "Use the review kinds required by the changed files. Update all installs sharing your host config first; older installs reject matrices with unknown roles.",
           "setup": "/setup roles"
         },
         {
@@ -664,7 +664,7 @@
         {
           "id": "0.3.5/codex-installs",
           "kind": "setup",
-          "text": "Add an extra Codex home as a codex<suffix> helper, for example codexwork. Register its home in /setup quota for a separate reading. Each of Claude Code and Codex can probe four installs.",
+          "text": "Add an extra Codex home as a codex<suffix> helper. Register its home in /setup quota for a separate reading. Each of Claude Code and Codex can probe four installs.",
           "setup": "/setup delegation"
         },
         {
@@ -675,8 +675,8 @@
         {
           "id": "0.3.5/antigravity-posting-rule",
           "kind": "setup",
-          "text": "If /setup doctor reports antigravity posting rule: warn, rerun the Review posting step to preview and replace stale allow-rules.",
-          "setup": "/setup roles"
+          "text": "If /setup doctor reports antigravity posting rule: warn, rerun the review posting step to preview and replace stale allow-rules.",
+          "setup": "/setup project"
         },
         {
           "id": "0.3.5/brief-review",
@@ -842,8 +842,8 @@
         {
           "id": "0.4.0/decision-matrix",
           "kind": "setup",
-          "text": "/setup delegation converts the assignment matrix to decision-matrix.json. Routing reads the current matrix until conversion.",
-          "setup": "/setup delegation",
+          "text": "/setup doctor offers to convert the assignment matrix to decision-matrix.json. Routing reads the current matrix until conversion.",
+          "setup": "/setup doctor",
           "check": ["skills/setup/scripts/upgrade_state.py", "decision-matrix"]
         },
         {
@@ -934,6 +934,11 @@
           "id": "0.4.1/keep-missing",
           "kind": "info",
           "text": "record.py keep --reason needs-context needs --missing: live-state, user-turns, observed-only or too-large."
+        },
+        {
+          "id": "0.4.1/setup-three-commands",
+          "kind": "info",
+          "text": "Setup has three commands: /setup, /setup project and /setup doctor. One table under one yes; each permission keeps its own question. Older words still work."
         },
         {
           "id": "0.4.1/handover-coordinator",

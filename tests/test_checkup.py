@@ -105,7 +105,7 @@ class CheckupTest(unittest.TestCase):
         [row] = self.posting_rows()
         self.assertEqual(row["status"], "warn")
         self.assertEqual(row["reason"], "1 post_review.py rule points to no script of this install; "
-                         "/setup roles, Review posting, replaces it")
+                         "/setup project, review posting, replaces it")
         text = self.run_check()
         for leaked in (str(stale), "fnl-review-gate", "/synthetic/private", "git status"):
             self.assertNotIn(leaked, text)
@@ -118,7 +118,7 @@ class CheckupTest(unittest.TestCase):
         [row] = self.posting_rows()
         self.assertEqual((row["status"], row["reason"]),
                          ("warn", "1 post_review.py rule points to no script of this install; "
-                                  "/setup roles, Review posting, replaces it"))
+                                  "/setup project, review posting, replaces it"))
         self.agy_rules(f"command(python3 -I {current})")
         [row] = self.posting_rows()
         self.assertEqual((row["status"], row["reason"]), ("ok", "1 post_review.py rule points to this install"))

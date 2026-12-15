@@ -2,6 +2,7 @@
 """Local agent inventory: fixed --version calls, no model probes, preview unless --yes."""
 
 import argparse
+import contextlib
 import datetime
 import difflib
 import hashlib
@@ -250,8 +251,15 @@ def main():
         proposals = {}
         new = inventory(args.host, previous, confirmed, table, args.refresh_models, proposals)
         import settings_writer as writer
-        with writer.locked_root(root) as folder:
-            plan = writer.feature_plan(folder, root, "agents", lambda _: writer.section_value("agents", new))
+        try:
+            root.lstat()
+            lock = writer.locked_root(root)
+        except FileNotFoundError:
+            # A preview with no data root plans from an empty state and creates nothing; a save locks.
+            lock = writer.locked_root(root) if args.yes else contextlib.nullcontext()
+        with lock as folder:
+            plan = None if folder is None else writer.feature_plan(
+                folder, root, "agents", lambda _: writer.section_value("agents", new))
             if plan is not None:
                 if snap.source is None or plan.before != (snap.data or {}) or (plan.old_host or b"") != text.encode():
                     raise ValueError("preview stale")

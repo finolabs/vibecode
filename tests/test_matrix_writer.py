@@ -842,6 +842,7 @@ class DoctorAndUpgrade(Base):
         self.assertEqual(self.step(), self.upgrade.NOT_APPLICABLE)
         self.set_host(LEGACY)
         self.assertIn('source=legacy;', self.row()['reason'])
+        self.assertIn('/setup doctor offers the conversion', self.row()['reason'])  # the one advertised path
         self.assertEqual(self.step(), self.upgrade.OPEN)
         self.convert()
         row = self.row()
@@ -853,6 +854,7 @@ class DoctorAndUpgrade(Base):
         self.set_host(LEGACY + '- antigravity: levels 1-5\n')
         row = self.row()
         self.assertEqual((row['status'], row['reason'].split(';')[0]), ('missing', 'source=legacy-newer'))
+        self.assertIn('/setup doctor offers to convert again', row['reason'])
         self.assertEqual(self.step(), self.upgrade.OPEN)
 
     def test_invalid_and_unsupported_show_the_class(self):

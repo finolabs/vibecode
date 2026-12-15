@@ -8,10 +8,9 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 NATIVE = "through the host's native question tool when the session has one"
 YES = "Offer neutral Yes and No choices with none preselected or marked recommended; a default, a timeout or an auto-selected option never counts as the yes."
 QUESTIONS = {
-    "setup/SKILL.md": ("A bare run says", "Offer the beginner path"),
-    "setup/references/mode.md": ("2. Ask the preferences question",),
+    "setup/references/core.md": ("Save the settings shown?",),
+    "setup/references/mode.md": ("Let the lead AI keep or hand off each task",),
     "setup/references/features/compaction.md": (
-        "Choose when Claude Code or Codex shortens a long conversation to make room?", "Save the shown limit and both reminder percentages?",
         "Set up Antigravity to ask for a fresh session when a saved conversation grows too large?", "Save the shown Antigravity session stop and its size limit?",
     ),
     "setup/references/check.md": ("4. Offer one small smoke task",),
@@ -45,13 +44,6 @@ class NativeSweepTest(unittest.TestCase):
                     self.assertIn("tool is refused or fails", contract)
                     self.assertIn("free text", contract)
                     self.assertIn("advisory", contract)
-
-    def test_advanced_or_quick_choice_uses_the_native_form(self):
-        content = text("skills", "setup", "SKILL.md")
-        choice = content.split("Otherwise **Advanced**", 1)[1].split("## Menu", 1)[0]
-        self.assertIn("**Quick**", choice)
-        self.assertIn("native question tool", content)
-        self.assertIn("references/interview.md", content)
 
     def test_approvals_are_neutral(self):
         for path, starts in QUESTIONS.items():
