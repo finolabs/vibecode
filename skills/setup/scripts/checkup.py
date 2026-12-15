@@ -1845,11 +1845,14 @@ def collect(payload=False):
                  f"; compaction nudge bands={first}% and {second}%; selected values only, not runtime proof"), *repository]}
 
 
+REASON_LIMIT = 160  # characters of a reason in the short report
+
+
 def main():
     try:
-        if any(arg not in {"--json", "--judge-payload", "--grid"} for arg in sys.argv[1:]) or len(sys.argv[1:]) > 1:
+        if any(arg not in {"--json", "--judge-payload", "--grid", "--full"} for arg in sys.argv[1:]) or len(sys.argv[1:]) > 1:
             result = {"principle": PRINCIPLE, "hosts": {},
-                      "setup": [item("arguments", "unverified", "usage: checkup.py [--json | --judge-payload | --grid]")]}
+                      "setup": [item("arguments", "unverified", "usage: checkup.py [--full | --json | --judge-payload | --grid]")]}
         elif "--grid" in sys.argv[1:]:
             cwd = Path.cwd()
             root = next((p for p in (cwd, *cwd.parents) if os.path.lexists(p / ".git")), None)
@@ -1867,14 +1870,24 @@ def main():
         elif "--json" in sys.argv[1:]:
             print(json.dumps(result, ensure_ascii=True))
         else:
+            full = "--full" in sys.argv[1:]
             print(result["principle"])
-            printed = 1
+            printed, fine = 1, []
             for host, rows in [*result["hosts"].items(), ("setup", result["setup"])]:
                 for row in rows:
                     if host != "setup" and row["check"] in {"runtime", "compaction"}:
                         continue  # Keep the combined report within forty lines.
-                    print(f'{host} / {row["check"]}: {row["status"]} - {row["reason"]}')
+                    reason = row["reason"]
+                    if not full and row["status"] == "ok" and row["check"] != "effective settings":
+                        fine.append(f'{host} / {row["check"]}')
+                        continue
+                    if not full and row["status"] != "ok" and len(reason) > REASON_LIMIT:
+                        reason = reason[:REASON_LIMIT].rstrip() + "... (--full)"
+                    print(f'{host} / {row["check"]}: {row["status"]} - {reason}')
                     printed += 1
+            if fine:
+                print(f'ok ({len(fine)}; reasons with --full): ' + "; ".join(fine))
+                printed += 1
             limits = limit_lines(result["limits"]) if "limits" in result else []
             for line in limits:
                 print(line)
