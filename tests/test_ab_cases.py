@@ -31,9 +31,11 @@ RESULT = re.compile(r"^(test\w+) \(([\w.]+)\)(?:\n.*?)? \.\.\. (ok|FAIL|ERROR|sk
 def run_acceptance(case, workspace):
     """{"tests": {name: "pass"|"fail"}, "passed": bool}: each `acceptance/test_*.py` run as its own process."""
     tests = {}
+    node = shutil.which("node")
+    path_var = "/usr/bin:/bin" + (":" + os.path.dirname(node) if node else "")  # T6 runs the candidate in Node
     for path in sorted((case / "acceptance").glob("test_*.py")):
         done = subprocess.run([sys.executable, "-I", "-B", str(path), "-v"], cwd=workspace, capture_output=True,
-                              text=True, timeout=120, env={"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8"})
+                              text=True, timeout=120, env={"PATH": path_var, "LANG": "C.UTF-8"})
         found = {f"{path.stem}.{m[2].rsplit('.', 1)[-1]}.{m[1]}": "pass" if m[3] == "ok" else "fail"
                  for m in RESULT.finditer(done.stderr)}
         if not found or (done.returncode != 0 and "fail" not in found.values()):
@@ -129,6 +131,8 @@ class AcceptanceTest(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.tmp, True)
 
     def outcome(self, case, *overlays):
+        if case.name.startswith("t6-"):
+            self.assertTrue(shutil.which("node"), "T6 acceptance needs Node on PATH; install Node 22")
         work = self.tmp / f"{case.name}-{len(list(self.tmp.iterdir()))}"
         scaffold(case, work)
         for source in overlays:
