@@ -125,19 +125,21 @@ class EndedLineTest(unittest.TestCase):
         self.record_program()
         ident = ['--dispatch-id', DISPATCH]
         cap = ['--hard-cap-minutes', '1']
-        for kwargs in [
-            dict(before_family=ident),
-            dict(options=[*ident, '--family', 'codex']),
-            dict(options=ident + ident),
-            dict(options=ident + cap + cap),
-            dict(options=[*ident, '--codex-home', 'first', '--codex-home', 'last']),
-            dict(options=[*ident, '--hard-cap-minutes', '--family']),
-            dict(options=['--dispatch-id', '--hard-cap-minutes']),
-            dict(options=[*ident, '--']),
-            dict(options=ident + cap + ['--']),
-            dict(options=ident + cap + ['--family', 'codex']),
-            *(dict(options=ident, suffix=[word]) for word in
-              ('--', '--family', '--family=codex', '--dispatch-id', '--hard-cap-minutes')),
+        order = ': invalid wrapper argument order or format'
+        delimiter = ': extra -- inside the child command'
+        for kwargs, reason in [
+            (dict(before_family=ident), order),
+            (dict(options=[*ident, '--family', 'codex']), order),
+            (dict(options=ident + ident), order),
+            (dict(options=ident + cap + cap), order),
+            (dict(options=[*ident, '--codex-home', 'first', '--codex-home', 'last']), order),
+            (dict(options=[*ident, '--hard-cap-minutes', '--family']), ''),
+            (dict(options=['--dispatch-id', '--hard-cap-minutes']), ''),
+            (dict(options=[*ident, '--']), delimiter),
+            (dict(options=ident + cap + ['--']), delimiter),
+            (dict(options=ident + cap + ['--family', 'codex']), order),
+            *((dict(options=ident, suffix=[word]), '') for word in
+               ('--family', '--family=codex', '--dispatch-id', '--hard-cap-minutes')),
         ]:
             self.write_starts()
             with self.subTest(kwargs=kwargs), contextlib.redirect_stderr(io.StringIO()) as error:
@@ -146,7 +148,20 @@ class EndedLineTest(unittest.TestCase):
                 except SystemExit as refused:
                     code = refused.code
                 self.assertEqual(code, 125)
-                self.assertEqual(error.getvalue(), 'delegate_env: refused\n')
+                self.assertEqual(error.getvalue(), f'delegate_env: refused{reason}\n')
+                self.assertEqual(len(self.lines()), 2)
+
+    def test_wrapper_reports_argument_order_and_child_delimiter_separately(self):
+        self.record_program()
+        ident = ['--dispatch-id', DISPATCH]
+        cases = (
+            (dict(before_family=ident), 'invalid wrapper argument order or format'),
+            (dict(options=ident, suffix=['--', 'synthetic prompt']), 'extra -- inside the child command'),
+        )
+        for kwargs, reason in cases:
+            with self.subTest(reason=reason), contextlib.redirect_stderr(io.StringIO()) as error:
+                self.assertEqual(self.run_wrapper('pass', **kwargs), 125)
+                self.assertEqual(error.getvalue(), f'delegate_env: refused: {reason}\n')
                 self.assertEqual(len(self.lines()), 2)
 
     def test_argument_id_refuses_an_unrecorded_path_to_the_same_binary(self):

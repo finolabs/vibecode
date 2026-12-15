@@ -254,7 +254,7 @@ class OnDemandTest(unittest.TestCase):
         program.chmod(0o775)
         # No chown of real files: emulate the stock numeric gid using fstat and
         # lstat on just the fake prefix, retaining the actual component modes.
-        fstat, lstat = os.fstat, os.lstat
+        fstat, lstat = os.fstat, Path.lstat
         gid = [80]
         def result(info):
             fields = list(info)
@@ -262,15 +262,15 @@ class OnDemandTest(unittest.TestCase):
             return os.stat_result(fields)
         def fake_fstat(fd):
             info = fstat(fd)
-            if info.st_ino in {p.lstat().st_ino for p in (prefix, bin_dir, program)}:
+            if info.st_ino in {lstat(p).st_ino for p in (prefix, bin_dir, program)}:
                 return result(info)
             return info
-        def fake_lstat(path, *args, **kwargs):
-            info = lstat(path, *args, **kwargs)
-            return result(info) if qp.in_homebrew(Path(path)) else info
+        def fake_lstat(path):
+            info = lstat(path)
+            return result(info) if qp.in_homebrew(path) else info
         with mock.patch.object(qp, "HOMEBREW_PREFIX", prefix), \
              mock.patch.object(os, "fstat", side_effect=fake_fstat), \
-             mock.patch.object(os, "lstat", side_effect=fake_lstat):
+             mock.patch.object(Path, "lstat", fake_lstat):
             self.assertEqual(qp.checked_path(program), b"binary fixture")
             qp.brew_links(program)
             # Inject every individual component's other-group mode, including file.

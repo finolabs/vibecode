@@ -58,12 +58,12 @@ def use_delegate_scripts():
         sys.path.insert(1, str(scripts))
 
 
-def register(main, key, host, session, *, previous_holder=None):
+def register(main, key, host, session):
     try:
         use_delegate_scripts()
         from repo_registry import record_coordinator
-        record_coordinator(main, key, "claude-code" if host == "claude" else host, session, time.time(),
-                           previous_holder=previous_holder)
+        if not record_coordinator(main, key, "claude-code" if host == "claude" else host, session, time.time()):
+            print("Kept the recorded coordinator. This session could not be verified as coordinator.", file=sys.stderr)
     except Exception:
         pass  # an unavailable, busy or full registry must never invalidate a saved handover or holder
 
@@ -140,7 +140,7 @@ def read_holder(folder, repo):
     return record
 
 
-def holder(repo, session):
+def holder(repo, session, *, advisory=False):
     try:
         key = repository_key(repo)
         if key is not None:
@@ -149,7 +149,12 @@ def holder(repo, session):
             if record is not None:
                 if record["session"] == session_digest(session):
                     return "mine"
-                return f"other host={record['host']} since={utc(record['since'])}"
+                details = f"host={record['host']} since={utc(record['since'])}"
+                if advisory:
+                    age = time.time() - record["since"]
+                    state = "stale" if age > REPOSITORY_LIFETIME else "other"
+                    return f"{state} {details} age={int(age // 60)}m"
+                return "other " + details
     except Exception:
         pass
     return "none"
@@ -164,8 +169,7 @@ def take(repo, session, host):
         previous = read_holder(folder, key)
         record = {"session": session_digest(session), "host": host, "since": int(time.time())}
         dr.atomic_write(folder, holder_file(key), json.dumps(record).encode("utf-8"))
-        prior_session = previous["session"] if previous is not None and previous["host"] == host else None
-        register(main, key, host, session, previous_holder=prior_session)
+        register(main, key, host, session)
     return previous
 
 

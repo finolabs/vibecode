@@ -4,7 +4,37 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 ## [Unreleased]
 
-- A/B evaluation helper `scripts/ab_eval.py` checks the case folders, gates launches on the approved budget, checks isolation, builds blind packets and renders the charts; `launch` takes the model as `--model`. The eight task cases T1 to T8 and the frozen UI rubric are under `evals/ab/`; no paid run exists yet ([spec](docs/specs/ab-eval.md)).
+- Release setup explains that commands such as `sh -c` with a command string are refused.
+- Codex update plans list plugins by catalog to avoid a stalled unscoped listing.
+- Claude Code update plans skip project scopes that point to the default install's settings.
+- The README check adds model-invoked skills and user commands when a description lists them as parts of the shipped skills.
+- Antigravity quota readings skip unused weekly windows that have no reset.
+- Reference-check tests copy tracked working-tree files so ignored local files do not affect the fixture.
+- A handover save or take keeps the recorded coordinator when the session ID cannot be matched.
+- Single-repository and all-repository handovers share an advisory stop procedure. The replacement reuses the outgoing coordinator's recorded confirmation.
+- Delegated briefs keep decisions and lessons in the report. The host template shows how to disable knowledge tools for a launch.
+- Setup checks ignore polling intervals when comparing load limits.
+- Session startup shows the repository holder’s age and marks old records as stale.
+- Cleanup archives worktrees with the same folder name separately.
+- Cleanup keeps worktrees in use by a local process or when the check is inconclusive.
+- Away leases refuse GitHub GraphQL, organization and out-of-repository targets.
+- Merge check omits release and unit notes in kinds, lane and CI modes.
+- Away lease answers files follow the queue input path rule.
+- Away leases resume 0.3.x queues whose answers field is missing.
+- Dispatch launches explain wrapper argument order and extra child delimiters.
+- Cleanup help explains when the cleaner runs and how to copy local files without printing them.
+- A/B evaluation helper `scripts/ab_eval.py` checks the case folders, exports the plugin without hidden fixtures, records the plan, checks isolation, computes the stop codes, aggregates and renders the charts, from recorded files only; launching runs, acceptance tests, packets and review dispatch land in a follow-up. The eight task cases T1 to T8 and the frozen UI rubric are under `evals/ab/`; no paid run exists yet ([spec](docs/specs/ab-eval.md)).
+
+### Changed
+
+- The opt-in auto gate on Claude Code decides per branch: the first file write on a branch, or the first Bash start of a branch it names with a literal word, may be denied once when that branch has no decision and no denial in the last 14 days. Linked worktrees on one branch share it. `ledger.py start --kind implement` and `record.py keep` record the decision for the branch of their checkout, or for `--branch <name>` before it exists. A detached `HEAD`, an unreadable Git file and worker mode make no decision. Older gate state files are no longer read ([spec](docs/specs/route-evidence.md), owner decision 15/12/2026).
+- `record.py keep --reason needs-context` needs `--missing live-state|user-turns|observed-only|too-large`; `--missing` with another reason is a usage error (exit 2).
+- `record.py keep` accepts `brief-costs-more` against any route for exactly one task at level 1.
+
+### Added
+
+- An allowed `record.py keep` appends one `keep` line to the local ledger, and `ledger.py start` records the checkout's head (`head0`). Neither stores a branch name or a path.
+- `merge_check.py` prints an advisory `note  route evidence:` line naming agent commits of the pull request that no dispatch range or keep ties. It changes no verdict, exit code or auto-merge answer.
 
 ## [0.4.0] - 2026-12-12
 

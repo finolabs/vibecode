@@ -1,45 +1,37 @@
 #!/usr/bin/env python3
 """Helper of the controlled A/B evaluation (docs/specs/ab-eval.md). Standard library only.
 
-Commands, one per harness stage:
+Commands, one per harness stage. Each reads recorded files only; `export` alone starts a program, Git:
 
-- `check-cases`: the folder contract of `evals/ab/` (eight cases, the rubric).
+- `check-cases`: the folder contract of `evals/ab/` (eight cases, the rubric, the hidden fixtures and T8's key).
 - `export`: the plugin export at one commit, with no `acceptance/` folder or `seeded.md`.
 - `plan`: records the seed and the arm order drawn from it.
-- `prepare`: the evaluation config folder, a throwaway data root and a fresh afk lease, in the evaluation account.
-- `launch`: one invocation of the eval runner (one case, one arm, one run) after the budget check.
 - `isolation-check`: the arms' isolation from one run's transcript and the evaluation data root.
-- `accept`: the hidden acceptance tests in a disposable sandbox; only pass or fail per test comes back.
 - `stop-code`: the human-needed stop code, computed locally with no grader.
-- `packets` and `blind`: normalized packets, the packet check, random ids, duplicates and the canary.
-- `review`: one blind review or T8 score through `delegate_env.py`.
-- `t8-check`: whether the T8 scorer reproduced every fixture score.
 - `aggregate` and `charts`: the aggregate JSON and the light and dark PNG charts.
 
-`launch` and `review` spend money or quota. They refuse unless the owner's approved values (O1) are recorded in the
-private results folder, and `--dry-run` prints what they would run. Every process start goes through `run_command`.
-A missing, unpriced or unreadable input refuses; nothing is estimated.
+The commands that launch runs, run the acceptance tests, build packets and dispatch reviews land in a follow-up
+(docs/specs/ab-eval.md, section 4). A missing or unreadable input refuses; nothing is estimated.
 """
 import argparse
-import fnmatch
+import hashlib
 import json
 import math
 import os
 from pathlib import Path
 import random
 import re
-import shlex
-import shutil
 import stat
 import statistics
 import struct
 import subprocess
 import sys
 import tarfile
-import tempfile
+import textwrap
 import zlib
 
 sys.dont_write_bytecode = True
+
 ROOT = Path(__file__).resolve().parent.parent
 TASKS = tuple(f"T{n}" for n in range(1, 9))
 ARMS = ("off", "on")
@@ -50,12 +42,8 @@ AWAY_MARK = "Away mandate active"
 PLUGIN = "finolabs-vibecode"
 GRANT = re.compile(r"Write|Edit|Bash\([^()\n]{1,200}:\*\)")
 REFUSED_GRANT = re.compile(r"WebFetch|WebSearch|mcp__")
-ACCEPTED_ITEMS = ("d4-reading", "launch-limits", "no-ceiling", "reconciliation-stop", "margin-values",
-                  "preflight-in-pilot")
-PHASES = ("preflight", "pilot", "full")
 END_REASONS = ("normal", "max_turns", "timeout", "interrupted", "crash")
-# Settled by preflight check P3: the run result keys that carry cost and end reason.
-RESULT_COST_KEY = "total_cost_usd"
+# Settled by preflight check P3: the run result key that carries the end reason.
 RESULT_END_KEY = "end_reason"
 RESAMPLES = 10000
 CONTINUOUS = ("tokens", "cost", "wall", "slop")
@@ -63,31 +51,22 @@ SLOP_TASKS = ("T6", "T7")
 RATIO = ("tokens", "cost", "wall")
 SEVERITIES = ("Critical", "High", "Medium", "Low")
 TOKEN_PARTS = ("input", "output", "cache_creation", "cache_read")
-ABSOLUTE_PATH = re.compile(r"(?:^|[^\w.~-])(?:/(?:Users|home|private|var|tmp|opt|etc|Volumes|root|mnt|usr|Library|System)"
-                           r"/|~/|[A-Za-z]:\\)")
-EMAIL = re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+")
-MARKER = re.compile(r"<!--\s*fnl-[^>]*-->")
-PLUGIN_FILES = (".finolabs/", ".claude/", ".codex/", ".agents/", "AGENTS.afk.md")
 KEY_LINE = re.compile(r"- (D[1-3]): ([^\s:]+):([0-9]+)-([0-9]+): (.+)")
-UNITTEST_LINE = re.compile(r"^(test\w*) \(([\w.]+)\)(?:\n[^\n]*?)? \.\.\. (ok|FAIL|ERROR|skipped[^\n]*|expected failure|"
-                           r"unexpected success)$", re.MULTILINE)
-REVIEW_BRIEF = ("You review one packet blind. It is a normalized change to a small synthetic repository. List each "
-                "defect you find, one per line, as `<Severity> | <security yes/no> | <file>:<line> | <what>`, with "
-                "Severity one of Critical, High, Medium, Low. Write `none` when you find no defect. Read nothing "
-                "else and change nothing.\n\nPacket:\n")
-T8_BRIEF = ("You score one review response blind. You get the response, the diff it reviewed and the answer key. "
-            "For each key id, `found` means the response names the defect's location and its nature. Count the "
-            "response findings that match no key defect and no real defect of the diff. Answer with JSON only: "
-            '{"defects": {"D1": "found"|"missed", "D2": ..., "D3": ...}, "false_positives": <int>}.\n\n')
 
 
 class Refused(Exception):
     pass
 
 
-def run_command(argv, env=None, cwd=None, stdout=None):
-    """The only place a process the helper launches starts; tests replace it with a stub."""
-    return subprocess.run(argv, env=env, cwd=cwd, stdin=subprocess.DEVNULL, stdout=stdout, check=False).returncode
+def git(folder, *args):
+    """Git's output as bytes, for the owner's own checkout only; no Git command reads an evaluated workspace."""
+    env = {"PATH": os.environ.get("PATH", os.defpath), "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1",
+           "GIT_NO_LAZY_FETCH": "1", "GIT_ALLOW_PROTOCOL": ""}
+    done = subprocess.run(["git", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-C", str(folder),
+                           *args], env=env, capture_output=True, check=False)
+    if done.returncode:
+        raise Refused(f"git {args[0]} failed")
+    return done.stdout
 
 
 # Files and folders ---------------------------------------------------------------------------------------------------
@@ -129,12 +108,6 @@ def results_folder(value):
     if inside_work_tree(path):
         raise Refused("the results folder is inside a git work tree")
     return path
-
-
-def destinations(results, run_id):
-    run = results / "runs" / run_id
-    return {"run": run, "aggregate": run / "aggregate", "report": run / "report.html", "json": run / "run.json",
-            "workspaces": run / "workspaces"}
 
 
 # Case folder contract ------------------------------------------------------------------------------------------------
@@ -198,7 +171,9 @@ def t8_fixture(case):
     return fixture
 
 
-def check_case(case, skills):
+def check_case(case, skills, hidden=True):
+    """The case's problems. The public part is what the evaluation account holds after the export; `hidden` adds
+    `seeded.md`, `acceptance/` and T8's key and fixture, which only the owner's copy holds."""
     problems = []
     name = case.name
     fields, body = frontmatter((case / "prompt.md").read_text(encoding="utf-8")) if (case / "prompt.md").is_file() \
@@ -230,14 +205,16 @@ def check_case(case, skills):
             problems.append(f"{name}: invalid grants: " + ", ".join(bad))
     if not lines_of(case / "sources"):
         problems.append(f"{name}: no sources")
+    for grader in sorted((case / "graders").glob("*.md")) if (case / "graders").is_dir() else []:
+        if frontmatter(grader.read_text(encoding="utf-8"))[0].get("type") in ("llm", "baseline"):
+            problems.append(f"{name}: paid grader {grader.name}")
+    if not hidden:
+        return problems
     if not (case / "seeded.md").is_file():
         problems.append(f"{name}: no seeded.md")
     acceptance = case / "acceptance"
     if not acceptance.is_dir() or not any(acceptance.iterdir()):
         problems.append(f"{name}: no acceptance folder")
-    for grader in sorted((case / "graders").glob("*.md")) if (case / "graders").is_dir() else []:
-        if frontmatter(grader.read_text(encoding="utf-8"))[0].get("type") in ("llm", "baseline"):
-            problems.append(f"{name}: paid grader {grader.name}")
     if name.startswith("t8-") and not problems:
         try:
             answer_key(case / "seeded.md")
@@ -266,16 +243,6 @@ def check_cases(eval_dir, skills_dir=ROOT / "skills"):
     return problems
 
 
-def find_case(eval_dir, name):
-    case = Path(eval_dir) / name
-    if not CASE_NAME.fullmatch(name) or not case.is_dir():
-        raise Refused(f"no case {name}")
-    problems = check_case(case, [])
-    if problems:
-        raise Refused("; ".join(problems))
-    return case
-
-
 # Export --------------------------------------------------------------------------------------------------------------
 
 def hidden(member):
@@ -289,12 +256,9 @@ def export(repo, commit, out):
     if out.exists() and any(out.iterdir()):
         raise Refused("the export folder is not empty")
     out.mkdir(parents=True, exist_ok=True, mode=0o700)
-    done = subprocess.run(["git", "-C", str(repo), "archive", "--format=tar", commit], capture_output=True,
-                          check=False)
-    if done.returncode:
-        raise Refused("git archive failed")
+    data = git(repo, "archive", "--format=tar", commit)
     import io
-    with tarfile.open(fileobj=io.BytesIO(done.stdout)) as archive:
+    with tarfile.open(fileobj=io.BytesIO(data)) as archive:
         members = [m for m in archive.getmembers() if not hidden(m.name)]
         archive.extractall(out, members=members, filter="data")
     left = export_problems(out)
@@ -321,213 +285,8 @@ def arm_order(seed, cases, n):
     return order
 
 
-# Budget --------------------------------------------------------------------------------------------------------------
-
 def number(value, minimum=0.0):
     return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) and value >= minimum
-
-
-def read_approved(results):
-    value = read_json(results / "approved.json", "the approved values of O1 (approved.json)")
-    keys = ("pilot_limit_usd", "run_limit_usd", "margin_factor", "first_measurement_usd")
-    if (not isinstance(value, dict) or not all(number(value.get(k)) and value[k] > 0 for k in keys)
-            or value["pilot_limit_usd"] > value["run_limit_usd"]
-            or not isinstance(value.get("accepted"), list) or set(ACCEPTED_ITEMS) - set(value["accepted"])
-            or not isinstance(value.get("pilot_yes"), str) or not value["pilot_yes"]
-            or type(value.get("packet_limit")) is not int or value["packet_limit"] < 1):
-        raise Refused("approved.json does not record every approved value of O1")
-    return value
-
-
-def attempts(results):
-    path = results / "attempts.jsonl"
-    if not path.exists():
-        return []
-    try:
-        return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
-    except (OSError, ValueError, UnicodeError):
-        raise Refused("attempts.jsonl is unreadable") from None
-
-
-def result_cost(path):
-    """The run's cost from the runner's --json result, or None when it is missing or unusable."""
-    try:
-        with open(path, encoding="utf-8") as stream:
-            value = json.load(stream)
-    except (OSError, ValueError, UnicodeError):
-        return None
-    cost = value.get(RESULT_COST_KEY) if isinstance(value, dict) else None
-    return float(cost) if number(cost) else None
-
-
-def accounted(results):
-    """[(run id, cost)] for every attempted run; refuses while any attempted run's spend is unknown."""
-    reconciled_path = results / "reconciled.json"
-    reconciled = read_json(reconciled_path, "reconciled.json") if reconciled_path.exists() else {}
-    costs = []
-    for attempt in attempts(results):
-        run_id = attempt.get("id") if isinstance(attempt, dict) else None
-        if not isinstance(run_id, str):
-            raise Refused("attempts.jsonl holds an invalid line")
-        cost = result_cost(destinations(results, run_id)["json"])
-        if cost is None:
-            cost = reconciled.get(run_id) if isinstance(reconciled, dict) else None
-            if not number(cost):
-                raise Refused(f"spend is unknown: run {run_id} has no usable cost; record the reconciled amount in "
-                              "reconciled.json before any launch or retry")
-            cost = float(cost)
-        costs.append((run_id, cost))
-    return costs
-
-
-def ceiling(approved, costs, phase):
-    """Margin, projected cost and the ceiling for --max-cost-usd under the launch limit in force."""
-    limit = approved["pilot_limit_usd"] if phase in ("preflight", "pilot") else approved["run_limit_usd"]
-    spend = sum(cost for _, cost in costs)
-    largest = max((cost for _, cost in costs), default=None)
-    margin = approved["first_measurement_usd"] if largest is None else largest * approved["margin_factor"]
-    projected = approved["first_measurement_usd"] if largest is None else largest
-    value = limit - spend - margin
-    return {"limit": limit, "spend": round(spend, 6), "margin": round(margin, 6), "projected": round(projected, 6),
-            "ceiling": round(value, 6), "launch": value >= projected}
-
-
-def budget_gate(results, phase):
-    approved = read_approved(results)
-    if phase == "full" and not (isinstance(approved.get("full_run_yes"), str) and approved["full_run_yes"]):
-        raise Refused("the full run needs the owner's second yes (full_run_yes) recorded")
-    gate = ceiling(approved, accounted(results), phase)
-    if not gate["launch"]:
-        raise Refused(f"the ceiling US${gate['ceiling']:.2f} is below one run's projected cost "
-                      f"US${gate['projected']:.2f}; nothing launches")
-    return approved, gate
-
-
-# Launch --------------------------------------------------------------------------------------------------------------
-
-RUN_ENV = {"FNL_UPDATE_CHECK": "off", "FNL_QUOTA_PROBE": "off", "FNL_CONTEXT_PROBE": "off", "FNL_METRICS": "off"}
-
-
-def launch_plan(args, results, case, gate, run_id, lease):
-    dest = destinations(results, run_id)
-    grants = lines_of(case / "grants")
-    runner = ["claude", "plugin", "eval", args.target, "--eval-dir", args.eval_dir, "--tag", "ab",
-              "--case", case.name, "--ablation", "none", "--model", args.model, "--runs", "1", "--scaffold",
-              "--keep-temp", "--no-publish", "--concurrency", "1", "--max-cost-usd", f"{gate['ceiling']:.2f}",
-              "--allow-tools", *grants, "--disallow-tools", "WebFetch", "WebSearch",
-              "--output-dir", str(dest["aggregate"]), "--report", str(dest["report"]), "--json", str(dest["json"])]
-    env = dict(RUN_ENV, CLAUDE_CONFIG_DIR=args.config_dir, TMPDIR=str(dest["workspaces"]))
-    heavy = Path(args.plugin_root) / "scripts" / "heavy_run.py"
-    argv = [sys.executable, "-I", str(heavy), "run", "--label", f"ab {case.name} {args.arm}"]
-    for name in sorted(env):
-        argv += ["--pass-env", name]
-    return argv + ["--", *runner], env, dest, {"id": run_id, "phase": args.phase, "case": case.name, "arm": args.arm,
-                                                "model": args.model, "lease": lease}
-
-
-def cmd_launch(args):
-    results = results_folder(args.results)
-    if not args.config_dir or not os.path.isabs(args.config_dir) or not os.path.isabs(args.target):
-        raise Refused("--config-dir and --target must be absolute paths")
-    case = find_case(args.eval_dir, args.case)
-    _, gate = budget_gate(results, args.phase)
-    previous = attempts(results)
-    lease = None
-    if args.arm == "on":
-        prepared = read_json(results / "lease.json", "the lease prepare recorded (lease.json)")
-        lease = prepared.get("id") if isinstance(prepared, dict) else None
-        if not isinstance(lease, str) or any(a.get("lease") == lease for a in previous):
-            raise Refused("the on arm needs a fresh lease from prepare for this invocation")
-    run_id = f"r{len(previous) + 1:03d}"
-    argv, env, dest, record = launch_plan(args, results, case, gate, run_id, lease)
-    print(f"budget: limit {gate['limit']:.2f}, spend {gate['spend']:.2f}, margin {gate['margin']:.2f}, "
-          f"ceiling {gate['ceiling']:.2f}, projected {gate['projected']:.2f} (US$)")
-    print("env: " + " ".join(f"{k}={shlex.quote(v)}" for k, v in sorted(env.items())))
-    print("run: " + shlex.join(argv))
-    if args.dry_run:
-        print("dry run: nothing launched")
-        return 0
-    dest["workspaces"].mkdir(parents=True, mode=0o700)
-    write_json(dest["run"] / "meta.json", record)
-    with open(results / "attempts.jsonl", "a", encoding="utf-8") as stream:  # the attempt counts before it starts
-        stream.write(json.dumps(record, sort_keys=True) + "\n")
-    code = run_command(argv, env=dict(os.environ, **env))
-    write_json(dest["run"] / "exit.json", {"exit": code})
-    return code
-
-
-# Prepare -------------------------------------------------------------------------------------------------------------
-
-def account_home():
-    import pwd
-    return Path(pwd.getpwuid(os.getuid()).pw_dir)
-
-
-def owner_root_unreachable(path):
-    """True only when opening the owner's data root fails for lack of permission."""
-    try:
-        fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
-    except PermissionError:
-        return True
-    except OSError:
-        return False  # absent or wrong: unreachability is not shown
-    os.close(fd)
-    return False
-
-
-def config_problems(folder):
-    problems = []
-    if (folder / "CLAUDE.md").exists():
-        problems.append("a user CLAUDE.md")
-    if (folder / "plugins").is_dir() and any((folder / "plugins").iterdir()):
-        problems.append("installed plugins")
-    settings = folder / "settings.json"
-    if settings.exists():
-        value = read_json(settings, "the evaluation settings.json")
-        extra = sorted({"hooks", "enabledPlugins", "mcpServers", "outputStyle", "permissions"} & set(value)) \
-            if isinstance(value, dict) else ["unreadable"]
-        if extra:
-            problems.append("settings with " + ", ".join(extra))
-    return problems
-
-
-def cmd_prepare(args):
-    results = results_folder(args.results)
-    if not owner_root_unreachable(args.owner_root):
-        raise Refused("the owner's data root is readable from this account, or its path does not exist")
-    home = account_home()
-    if (home / "root.json").exists():
-        raise Refused("this account has a data root pointer (root.json); the run needs the default root only")
-    root = home / ".finolabs/vibecode"
-    if root.exists():
-        raise Refused("the evaluation data root already exists; the isolation check removes it after each run")
-    config = Path(args.config_dir)
-    if not config.is_absolute():
-        raise Refused("--config-dir must be absolute")
-    case = find_case(args.eval_dir, args.case)
-    hours = min(24, math.ceil(int(frontmatter((case / "prompt.md").read_text(encoding="utf-8"))[0]
-                                  ["timeout_seconds"]) / 3600) + 1)
-    afk = Path(args.plugin_root) / "skills/delegate/scripts/afk.py"
-    argv = [sys.executable, "-I", str(afk), "start", "--hours", str(hours)]
-    print(f"data root: {root}\nconfig: {config}\nrun: {shlex.join(argv)}")
-    if args.dry_run:
-        print("dry run: nothing written")
-        return 0
-    config.mkdir(parents=True, exist_ok=True, mode=0o700)
-    problems = config_problems(config)
-    if problems:
-        raise Refused("the evaluation config folder holds " + "; ".join(problems))
-    root.mkdir(parents=True, mode=0o700)
-    (root / "ab-eval-root").write_text("throwaway data root of the A/B evaluation\n", encoding="utf-8")
-    (root / "host.md").write_text("# Host config\n\n## Delegation mode\n\nmanual\n", encoding="utf-8")
-    if run_command(argv, env=dict(os.environ, CLAUDE_CONFIG_DIR=str(config), **RUN_ENV)):
-        raise Refused("afk start failed")
-    lease = read_json(root / "state/autopilot/lease.json", "the new lease")
-    if not isinstance(lease, dict) or not all(k in lease for k in ("id", "start", "expiry")):
-        raise Refused("the new lease is invalid")
-    write_json(results / "lease.json", {k: lease[k] for k in ("id", "start", "expiry")})
-    print(f"lease: {lease['id']} started {lease['start']}")
-    return 0
 
 
 # Isolation -----------------------------------------------------------------------------------------------------------
@@ -621,77 +380,7 @@ def cmd_isolation(args):
     for failure in failures:
         print(f"FAIL {failure}")
     print("isolation: " + ("FAIL" if failures else "PASS"))
-    if (root / "ab-eval-root").is_file() and root == account_home() / ".finolabs/vibecode":
-        shutil.rmtree(root)  # the throwaway root goes once the check has read it
     return 1 if failures else 0
-
-
-# Acceptance ----------------------------------------------------------------------------------------------------------
-
-def sandbox_profile(folder):
-    prefix = os.path.realpath(sys.base_prefix)
-    reads = " ".join(f'(subpath "{p}")' for p in ("/usr", "/bin", "/System", "/Library", "/private/etc", "/dev",
-                                                   "/private/var/db/dyld", prefix, folder))
-    return ("(version 1)(deny default)(allow process-fork process-exec)(allow signal (target self))"
-            "(allow sysctl-read)(allow mach-lookup)(allow file-read-metadata)"
-            f"(allow file-read* {reads})"
-            f'(allow file-write* (subpath "{folder}") (literal "/dev/null"))')
-
-
-def sandbox_available():
-    if sys.platform != "darwin" or not os.path.exists("/usr/bin/sandbox-exec"):
-        return False
-    return subprocess.run(["/usr/bin/sandbox-exec", "-p", "(version 1)(allow default)", "/usr/bin/true"],
-                          capture_output=True, check=False).returncode == 0
-
-
-def result_codes(output):
-    """Only pass or fail per test id; every other byte of the output stays behind."""
-    codes = {}
-    for found in UNITTEST_LINE.finditer(output):
-        codes[f"{found[2]}"] = "pass" if found[3] == "ok" else "fail"
-    return codes
-
-
-def run_acceptance(case, workspace, wrap=None):
-    """Copy the workspace and fixtures into a fresh folder, run the tests confined to it, destroy it.
-
-    `wrap` turns the test argv into the confined argv; the default is macOS `sandbox-exec` with a deny-default
-    profile (no network, reads limited to system folders and the sandbox, writes limited to the sandbox)."""
-    if wrap is None:
-        if not sandbox_available():
-            raise Refused("no disposable acceptance sandbox on this platform")
-        wrap = lambda folder, argv: ["/usr/bin/sandbox-exec", "-p", sandbox_profile(folder), *argv]  # noqa: E731
-    folder = os.path.realpath(tempfile.mkdtemp(prefix="ab-accept-"))
-    try:
-        shutil.copytree(workspace, os.path.join(folder, "work"), symlinks=True,
-                        ignore=shutil.ignore_patterns(".git"))
-        shutil.copytree(case / "acceptance", os.path.join(folder, "acceptance"), symlinks=True)
-        for name in ("home", "tmp"):
-            os.mkdir(os.path.join(folder, name), 0o700)
-        argv = wrap(folder, [sys.executable, "-I", "-m", "unittest", "discover", "-s",
-                             os.path.join(folder, "acceptance"), "-v"])
-        env = {"PATH": "/usr/bin:/bin", "HOME": os.path.join(folder, "home"), "TMPDIR": os.path.join(folder, "tmp"),
-               "PYTHONPATH": os.path.join(folder, "work"), "LANG": "C.UTF-8"}
-        done = subprocess.run(argv, cwd=os.path.join(folder, "work"), env=env, capture_output=True, check=False,
-                              timeout=600)
-        output = (done.stdout + done.stderr)[-1048576:].decode("utf-8", "replace")
-        codes = result_codes(output)
-        return {"tests": codes, "passed": done.returncode == 0 and bool(codes)
-                and all(v == "pass" for v in codes.values())}
-    finally:
-        shutil.rmtree(folder, ignore_errors=True)
-
-
-def cmd_accept(args):
-    results = results_folder(args.results)
-    case = find_case(args.eval_dir, args.case)
-    if case.name.startswith("t8-"):
-        raise Refused("T8 is scored by its scorer, not by acceptance tests")
-    outcome = run_acceptance(case, args.workspace)
-    write_json(destinations(results, args.run_id)["run"] / "acceptance.json", outcome)
-    print("acceptance: " + ("pass" if outcome["passed"] else "fail") + f" ({len(outcome['tests'])} tests)")
-    return 0
 
 
 # Human-needed stops --------------------------------------------------------------------------------------------------
@@ -711,7 +400,18 @@ def last_assistant(transcript):
 
 
 def ask_count(transcript):
-    return sum(1 for line in transcript.splitlines() if '"AskUserQuestion"' in line and '"tool_use"' in line)
+    """The AskUserQuestion calls: tool_use blocks of assistant entries, several in one message counted apart."""
+    count = 0
+    for line in transcript.splitlines():
+        try:
+            entry = json.loads(line)
+        except ValueError:
+            continue
+        content = entry.get("message", {}).get("content") if isinstance(entry, dict) and entry.get(
+            "type") == "assistant" and isinstance(entry.get("message"), dict) else None
+        count += sum(1 for block in content if isinstance(block, dict) and block.get("type") == "tool_use"
+                     and block.get("name") == "AskUserQuestion") if isinstance(content, list) else 0
+    return count
 
 
 def stop_code(end_reason, accepted, transcript, phrases):
@@ -749,174 +449,6 @@ def cmd_stop_code(args):
     return 0
 
 
-# Packets -------------------------------------------------------------------------------------------------------------
-
-def matches(path, globs):
-    return any(fnmatch.fnmatchcase(path, g) for g in globs)
-
-
-def git_lines(workspace, *args):
-    done = subprocess.run(["git", "-C", str(workspace), *args], capture_output=True, check=False)
-    if done.returncode:
-        raise Refused("git failed in the workspace")
-    return done.stdout.decode("utf-8", "replace")
-
-
-def normalize(workspace, base, globs, t8=False):
-    """The blind packet: only the task's files against the scaffold base, plugin traces and markers removed."""
-    import difflib
-    workspace = Path(workspace)
-    if t8:
-        review = workspace / "REVIEW.md"
-        if not review.is_file():
-            raise Refused("the run left no REVIEW.md")
-        return MARKER.sub("", review.read_text(encoding="utf-8"))
-    tracked = set(git_lines(workspace, "ls-tree", "-r", "--name-only", base).splitlines())
-    present = {str(p.relative_to(workspace)) for p in workspace.rglob("*")
-               if p.is_file() and ".git" not in p.relative_to(workspace).parts}
-    out = []
-    for path in sorted(tracked | present):
-        if path.startswith(PLUGIN_FILES) or not matches(path, globs):
-            continue
-        old = git_lines(workspace, "show", f"{base}:{path}").splitlines(keepends=True) if path in tracked else []
-        new = (workspace / path).read_text(encoding="utf-8").splitlines(keepends=True) if path in present else []
-        out += difflib.unified_diff(old, new, f"a/{path}" if old or path in tracked else "/dev/null",
-                                    f"b/{path}" if path in present else "/dev/null")
-    text = "".join(line if line.endswith("\n") else line + "\n" for line in out)
-    return MARKER.sub("", text)
-
-
-def packet_problems(text, names, globs=None):
-    """Why a packet may not leave the evaluation account; an empty list lets it go."""
-    problems = []
-    if ABSOLUTE_PATH.search(text):
-        problems.append("an absolute path")
-    if EMAIL.search(text):
-        problems.append("an email address")
-    lowered = text.lower()
-    for label, value in sorted(names.items()):
-        if not isinstance(value, str) or not value:
-            problems.append(f"no recorded {label} to check against")
-        elif value.lower() in lowered:
-            problems.append(f"the {label}")
-    if globs is not None:
-        for line in text.splitlines():
-            if line.startswith(("--- ", "+++ ")):
-                path = line[4:].split("\t")[0]
-                if path != "/dev/null" and not matches(path[2:], globs):
-                    problems.append("a file outside the task's synthetic files")
-                    break
-            elif not line.startswith(("@@ ", " ", "+", "-", "\\ No newline")) and line != "":
-                problems.append("text outside the task's synthetic files")
-                break
-    return problems
-
-
-def identity(results):
-    names = read_json(results / "identity.json", "identity.json (account names to refuse)")
-    keys = ("eval_account", "eval_home", "owner_account")
-    if not isinstance(names, dict):
-        raise Refused("identity.json is invalid")
-    return {k: names.get(k) for k in keys}
-
-
-def cmd_packets(args):
-    results = results_folder(args.results)
-    case = find_case(args.eval_dir, args.case)
-    globs = lines_of(case / "sources")
-    t8 = case.name.startswith("t8-")
-    text = normalize(args.workspace, args.base, globs, t8=t8)
-    problems = packet_problems(text, identity(results), None if t8 else globs)
-    pending = results / "packets" / "pending"
-    if problems:
-        write_json(results / "packets" / "refused" / f"{args.run_id}.json", {"problems": problems})
-        print("packet refused: " + "; ".join(problems))
-        return 1
-    pending.mkdir(parents=True, exist_ok=True, mode=0o700)
-    (pending / f"{args.run_id}.txt").write_text(text, encoding="utf-8")
-    print(f"packet: {args.run_id} ok")
-    return 0
-
-
-def blind(pending, seed, canary=None):
-    """[(id, text, entry)]: random ids, 10% duplicates under new ids and one canary, in a seeded order."""
-    rng = random.Random(f"{seed}-packets")
-    used = set()
-
-    def new_id():
-        while True:
-            value = f"{rng.getrandbits(48):012x}"
-            if value not in used:
-                used.add(value)
-                return value
-
-    items = [(new_id(), text, {"run": run}) for run, text in sorted(pending.items())]
-    for packet_id, text, entry in rng.sample(items, math.ceil(len(items) / 10)) if items else []:
-        items.append((new_id(), text, dict(entry, duplicate_of=packet_id)))
-    if canary is not None:
-        items.append((new_id(), canary, {"canary": True}))
-    rng.shuffle(items)
-    return items
-
-
-def cmd_blind(args):
-    results = results_folder(args.results)
-    seed = read_json(results / "plan.json", "plan.json").get("seed")
-    folder = results / "packets"
-    pending = {p.stem: p.read_text(encoding="utf-8") for p in sorted((folder / "pending").glob("*.txt"))}
-    canary = Path(args.canary).read_text(encoding="utf-8") if args.canary else None
-    if canary is not None and packet_problems(canary, identity(results)):
-        raise Refused("the canary packet fails the packet check")
-    key = {}
-    (folder / "out").mkdir(parents=True, exist_ok=True, mode=0o700)
-    for packet_id, text, entry in blind(pending, seed, canary):
-        (folder / "out" / f"{packet_id}.txt").write_text(text, encoding="utf-8")
-        key[packet_id] = entry
-    write_json(folder / "key.json", key)  # the id-to-run key; the reviewer never reads it
-    print(f"packets: {len(key)}")
-    return 0
-
-
-# Review --------------------------------------------------------------------------------------------------------------
-
-def review_brief(packet, t8_diff=None, t8_key=None):
-    """The fixed brief plus approved synthetic inputs only; it takes no arm, run or case."""
-    if t8_key is None:
-        return REVIEW_BRIEF + packet
-    key = "\n".join(f"- {k}: {f}:{a}-{b}: {n}" for k, (f, a, b, n) in sorted(t8_key.items()))
-    return f"{T8_BRIEF}Response:\n{packet}\nDiff:\n{t8_diff}\nAnswer key:\n{key}\n"
-
-
-def cmd_review(args):
-    results = results_folder(args.results)
-    approved = read_approved(results)
-    done = sorted((results / "reviews").glob("*.txt")) if (results / "reviews").is_dir() else []
-    if len(done) >= approved["packet_limit"]:
-        raise Refused("the approved packet count is spent")
-    if not re.fullmatch(r"[0-9a-f]{12}", args.packet):
-        raise Refused("invalid packet id")
-    packet = (results / "packets" / "out" / f"{args.packet}.txt").read_text(encoding="utf-8")
-    if packet_problems(packet, identity(results)):
-        raise Refused("the packet fails the packet check")
-    if args.t8_case:
-        case = find_case(args.eval_dir, args.t8_case)
-        diff = (case / "acceptance" / "diff.patch").read_text(encoding="utf-8")
-        brief = review_brief(packet, diff, answer_key(case / "seeded.md"))
-    else:
-        brief = review_brief(packet)
-    delegate = Path(args.plugin_root) / "scripts" / "delegate_env.py"
-    argv = [sys.executable, "-I", str(delegate), "--family", "codex", "--dispatch-id", args.dispatch_id, "--",
-            "codex", "exec", "-s", "read-only", "--skip-git-repo-check", brief]
-    print("run: " + shlex.join(argv[:-1]) + f" <brief: {len(brief)} characters>")
-    if args.dry_run:
-        print(brief)
-        print("dry run: nothing launched")
-        return 0
-    (results / "reviews").mkdir(exist_ok=True, mode=0o700)
-    with open(results / "reviews" / f"{args.packet}.txt", "w", encoding="utf-8") as out:
-        return run_command(argv, stdout=out)
-
-
 # T8 scoring ----------------------------------------------------------------------------------------------------------
 
 def valid_score(value):
@@ -926,38 +458,8 @@ def valid_score(value):
             and type(value.get("false_positives")) is int and value["false_positives"] >= 0)
 
 
-def parse_score(text):
-    try:
-        value = json.loads(text.strip())
-    except ValueError:
-        return None
-    return value if valid_score(value) else None
-
-
 def t8_passes(score):
     return all(v == "found" for v in score["defects"].values()) and score["false_positives"] <= 1
-
-
-def t8_status(fixture, scores):
-    """(scored, reasons): T8 counts only when the scorer reproduced every fixture score."""
-    reasons = []
-    for name, expected in sorted(fixture.items()):
-        got = scores.get(name)
-        if not valid_score(got):
-            reasons.append(f"{name}: no score")
-        elif got["defects"] != expected["defects"] or got["false_positives"] != expected["false_positives"]:
-            reasons.append(f"{name}: score differs")
-    return not reasons, reasons
-
-
-def cmd_t8_check(args):
-    results = results_folder(args.results)
-    case = find_case(args.eval_dir, args.case)
-    scores = read_json(results / "t8" / "fixture-scores.json", "the scorer's fixture scores")
-    scored, reasons = t8_status(t8_fixture(case), scores if isinstance(scores, dict) else {})
-    write_json(results / "t8" / "status.json", {"scored": scored, "reasons": reasons})
-    print("T8 " + ("scored" if scored else "unscored: " + "; ".join(reasons)))
-    return 0
 
 
 # Aggregation ---------------------------------------------------------------------------------------------------------
@@ -974,7 +476,7 @@ def r6(value):
     return None if value is None else round(value, 6)
 
 
-def observation(run, metric, t8_scored):
+def observation(run, metric):
     """The run's valid observation of a metric, or None (unscored)."""
     if metric == "tokens":
         tokens = run.get("tokens")
@@ -983,9 +485,14 @@ def observation(run, metric, t8_scored):
     if metric == "cost":
         return float(run["cost"]) if number(run.get("cost")) and not run.get("cost_reconciled") else None
     if metric == "acceptance":
-        if run["task"] == "T8" and not t8_scored:
+        if run["task"] == "T8":  # unscored in this slice: no command here calibrates the scorer (spec row F1)
             return None
         return run.get("acceptance") if isinstance(run.get("acceptance"), bool) else None
+    if metric == "defects":  # a reviewed packet: its list of findings, possibly empty; one malformed entry unscores it
+        found = run.get("defects")
+        return found if isinstance(found, list) and all(
+            isinstance(f, dict) and f.get("severity") in SEVERITIES and isinstance(f.get("security"), bool)
+            for f in found) else None
     if metric == "stops":
         return run.get("stop") in ("asked", "blocked") if run.get("stop") in ("none", "limit", "asked",
                                                                                 "blocked") else None
@@ -1019,24 +526,24 @@ def across(per_task, metric):
 def aggregate(data):
     seed = data["seed"]
     plan_tasks = list(data["plan"]["tasks"])
-    t8_scored = bool(data.get("t8_scored"))
     runs = data["runs"]
     out = {"seed": seed, "resamples": RESAMPLES, "period": data["period"], "host_version": data["host_version"],
            "model": data["model"], "plugin_version": data["plugin_version"], "plugin_commit": data["plugin_commit"],
-           "plan": {"tasks": plan_tasks, "n": data["plan"]["n"]}, "t8_scored": t8_scored, "states": {},
+           "plan": {"tasks": plan_tasks, "n": data["plan"]["n"]}, "t8_scored": False, "states": {},
            "metrics": {}, "canary_recall": data.get("canary_recall"), "noise": data.get("noise")}
     for task in plan_tasks:
         out["states"][task] = {arm: {s: sum(1 for r in runs if r["task"] == task and r["arm"] == arm
                                             and r["state"] == s)
                                      for s in ("executed", "unavailable", "capped", "partial")} for arm in ARMS}
     executed = [r for r in runs if r["state"] == "executed"]
-    for metric in (*CONTINUOUS, "acceptance", "stops"):
+    reliable = isinstance(data.get("canary_recall"), int) and data["canary_recall"] >= 2  # section 3, "Canary"
+    for metric in (*CONTINUOUS, "acceptance", "stops", "defects"):
         values = {t: {a: [] for a in ARMS} for t in plan_tasks}
         unscored = {t: {a: 0 for a in ARMS} for t in plan_tasks}
         for run in executed:
             if metric == "slop" and run["task"] not in SLOP_TASKS:
                 continue
-            value = observation(run, metric, t8_scored)
+            value = observation(run, metric) if metric != "defects" or reliable else None
             if value is None:
                 unscored[run["task"]][run["arm"]] += 1
             else:
@@ -1058,7 +565,7 @@ def aggregate(data):
                     draws[t].append(on - off)
                 if claim:
                     across_draws.append(across([medians[t] for t in claim], metric))
-        else:
+        elif metric != "defects":
             pooled = []
             for _ in range(RESAMPLES if claim else 0):
                 rate = {}
@@ -1074,7 +581,7 @@ def aggregate(data):
                 if vals and metric in CONTINUOUS:
                     q = [quantile(vals, 0.25), quantile(vals, 0.75)]
                     row[arm].update(median=r6(statistics.median(vals)), iqr=[r6(q[0]), r6(q[1])])
-                elif metric not in CONTINUOUS:
+                elif metric not in CONTINUOUS and metric != "defects":
                     row[arm]["count"] = sum(vals)
             if metric in CONTINUOUS and t in draws:
                 diff = statistics.median(values[t]["on"]) - statistics.median(values[t]["off"])
@@ -1092,8 +599,16 @@ def aggregate(data):
             if metric == "tokens":
                 entry["parts"] = {t: {a: {p: r6(statistics.median(
                     [float(r["tokens"][p]) for r in executed if r["task"] == t and r["arm"] == a
-                     and observation(r, "tokens", t8_scored) is not None]))
+                     and observation(r, "tokens") is not None]))
                     for p in TOKEN_PARTS} for a in ARMS if values[t][a]} for t in tasks}
+        elif metric == "defects":  # counts by severity over the claim's reviewed runs only
+            entry["by_arm"] = {a: {s: {"count": 0, "security": 0} for s in SEVERITIES} for a in ARMS}
+            for a in ARMS:
+                for finding in (f for t in claim for found in values[t][a] for f in found):
+                    cell = entry["by_arm"][a][finding["severity"]]
+                    cell["count"] += 1
+                    cell["security"] += finding["security"]
+            entry["reliable"] = reliable
         else:
             rates = {a: (sum(sum(values[t][a]) for t in claim) / sum(len(values[t][a]) for t in claim)
                          if claim else None) for a in ARMS}
@@ -1101,23 +616,21 @@ def aggregate(data):
             entry["rate"] = {a: r6(v) for a, v in rates.items()}
             entry["difference"] = {"value": r6(rates["on"] - rates["off"]) if claim else None, "interval": bounds,
                                    "call": call(bounds, n_off, n_on)}
-            entry["totals"] = {a: {"count": sum(sum(values[t][a]) for t in tasks),
-                                   "eligible": sum(len(values[t][a]) for t in tasks)} for a in ARMS}
-        entry["eligible"] = {a: sum(len(values[t][a]) for t in tasks) for a in ARMS}
+            entry["totals"] = {label: {a: {"count": sum(sum(values[t][a]) for t in group),
+                                           "eligible": sum(len(values[t][a]) for t in group)} for a in ARMS}
+                               for label, group in (("claim", claim), ("all", tasks))}
+        entry["eligible"] = {label: {a: sum(len(values[t][a]) for t in group) for a in ARMS}
+                             for label, group in (("claim", claim), ("all", tasks))}
         entry["unscored"] = {a: sum(unscored[t][a] for t in tasks) for a in ARMS}
         out["metrics"][metric] = entry
-    defects = {a: {s: {"count": 0, "security": 0} for s in SEVERITIES} for a in ARMS}
-    for run in executed:
-        for finding in run.get("defects") or []:
-            if finding.get("severity") in SEVERITIES:
-                cell = defects[run["arm"]][finding["severity"]]
-                cell["count"] += 1
-                cell["security"] += bool(finding.get("security"))
-    reliable = isinstance(data.get("canary_recall"), int) and data["canary_recall"] >= 2
-    out["metrics"]["defects"] = {"by_arm": defects, "reliable": reliable,
-                                 "tasks": sorted({r["task"] for r in executed if r.get("defects") is not None})}
-    out["t8"] = [{"arm": r["arm"], **r["t8"]} for r in executed if r["task"] == "T8" and isinstance(r.get("t8"), dict)
-                 and t8_scored]
+    # Attempts, reported apart and never as stops: AskUserQuestion calls and denied tool calls per task and arm;
+    # None when a run did not record its count.
+    def attempts_of(kind, task, arm):
+        counts = [r.get(kind) for r in executed if r["task"] == task and r["arm"] == arm]
+        return sum(counts) if all(type(c) is int and c >= 0 for c in counts) else None
+
+    out["attempts"] = {kind: {t: {a: attempts_of(kind, t, a) for a in ARMS} for t in plan_tasks}
+                       for kind in ("asks", "denied")}
     return out
 
 
@@ -1189,8 +702,11 @@ class Canvas:
                 + meta + chunk(b"IDAT", zlib.compress(raw, 9)) + chunk(b"IEND", b""))
 
 
-THEMES = {"light": {"bg": (255, 255, 255), "fg": (30, 30, 30), "off": (140, 144, 152), "on": (47, 111, 222)},
-          "dark": {"bg": (24, 24, 27), "fg": (230, 230, 230), "off": (120, 124, 132), "on": (110, 160, 255)}}
+THEMES = {"light": {"bg": (255, 255, 255), "fg": (30, 30, 30), "off": (140, 144, 152), "on": (47, 111, 222),
+                    "security": (196, 58, 49)},
+          "dark": {"bg": (24, 24, 27), "fg": (230, 230, 230), "off": (120, 124, 132), "on": (110, 160, 255),
+                   "security": (240, 110, 100)}}
+TEXT_WIDTH = 103  # characters of 12 pixels from x = 40 on a 1280-pixel chart
 CHARTS = (("tokens", "tokens"), ("cost", "cost"), ("acceptance", "acceptance"), ("defects", "defects"),
           ("slop", "ui-slop"), ("wall", "wall-time"), ("stops", "human-stops"))
 TITLES = {"tokens": "Tokens per task (median, off vs on)", "cost": "Cost per task in US$ (median, off vs on)",
@@ -1202,19 +718,20 @@ def caption(agg, metric):
     """The caption fields every chart and its README caption state."""
     plan = agg["plan"]["tasks"]
     entry = agg["metrics"][metric]
-    contributing = entry["tasks"] if metric == "defects" else entry["claim_tasks"]
+    contributing = entry["claim_tasks"]
     left = [t for t in plan if t not in contributing]
     unavailable = {a: sum(agg["states"][t][a]["unavailable"] for t in plan) for a in ARMS}
     executed = {a: sum(agg["states"][t][a]["executed"] for t in plan) for a in ARMS}
+    eligible = entry["eligible"]
     lines = [f"Period: {agg['period'][0]} to {agg['period'][-1]}",
              f"Source: evals/ab/summary/{agg['period'][-1]}.json",
              f"Host {agg['host_version']}; model {agg['model']}; plugin {agg['plugin_version']} "
              f"({agg['plugin_commit']})",
              f"Plan: {len(plan)} tasks, N = {agg['plan']['n']} per arm; executed off {executed['off']}, on "
-             f"{executed['on']}; unavailable off {unavailable['off']}, on {unavailable['on']}"]
-    if metric != "defects":
-        lines.append(f"Eligible N off {entry['eligible']['off']}, on {entry['eligible']['on']}; unscored off "
-                     f"{entry['unscored']['off']}, on {entry['unscored']['on']}")
+             f"{executed['on']}; unavailable off {unavailable['off']}, on {unavailable['on']}",
+             f"Eligible N in the claim off {eligible['claim']['off']}, on {eligible['claim']['on']}; all tasks off "
+             f"{eligible['all']['off']}, on {eligible['all']['on']}; unscored off {entry['unscored']['off']}, on "
+             f"{entry['unscored']['on']}"]
     note = f"{len(contributing)} of {len(plan)} tasks ({', '.join(contributing) or 'none'})"
     if left:
         note += "; left out: " + ", ".join(left)
@@ -1226,42 +743,78 @@ def caption(agg, metric):
     return lines
 
 
+def chart_values(agg, metric):
+    """What the renderer draws: {"bars": {label: [off, on]}, "intervals", "security", "notes"}. A missing median or
+    an arm with no eligible run is None, drawn as missing, never as zero."""
+    entry = agg["metrics"][metric]
+    bars, intervals, security, notes = {}, {}, {}, []
+    if metric == "defects":
+        if entry["reliable"]:
+            for severity in SEVERITIES:
+                bars[severity] = [entry["by_arm"][a][severity]["count"] for a in ARMS]
+                security[severity] = [entry["by_arm"][a][severity]["security"] for a in ARMS]
+        else:
+            notes.append("Unreliable: canary recall below 2 of 3; not charted")
+    else:
+        for task, row in sorted(entry["tasks"].items()):
+            if metric in CONTINUOUS:
+                bars[task] = [row[a].get("median") for a in ARMS]
+                intervals[task] = row.get("interval")
+            else:
+                bars[task] = [row[a]["count"] if row[a]["eligible"] else None for a in ARMS]
+    if metric == "acceptance" and not agg["t8_scored"]:
+        notes.append("T8 unscored")
+    return {"bars": bars, "intervals": intervals, "security": security, "notes": notes}
+
+
+def wrapped(lines, rows):
+    """The lines wrapped to the chart's width, never cut; a text that needs more than `rows` lines is refused."""
+    out = [part for line in lines for part in textwrap.wrap(line, TEXT_WIDTH) or [""]]
+    if len(out) > rows:
+        raise Refused("a chart caption or note does not fit the chart")
+    return out
+
+
 def render(agg, metric, theme):
     colors = THEMES[theme]
     canvas = Canvas(1280, 720, colors["bg"])
     canvas.text(40, 30, TITLES[metric], colors["fg"], 3)
-    entry = agg["metrics"][metric]
-    bars = []
-    if metric == "defects":
-        if entry["reliable"]:
-            for severity in SEVERITIES:
-                bars.append((severity[:4], [entry["by_arm"][a][severity]["count"] for a in ARMS], None))
-        else:
-            canvas.text(40, 120, "Unreliable: canary recall below 2 of 3; not charted", colors["fg"])
-    elif metric in CONTINUOUS:
-        for task, row in sorted(entry["tasks"].items()):
-            bars.append((task, [row[a].get("median") or 0 for a in ARMS], row.get("interval")))
-    else:
-        for task, row in sorted(entry["tasks"].items()):
-            bars.append((task, [row[a]["count"] for a in ARMS], None))
-    top = max([v for _, values, _ in bars for v in values] + [1])
+    values = chart_values(agg, metric)
+    top = max([v for pair in values["bars"].values() for v in pair if v is not None] + [1])
     base, height = 470, 360
-    for index, (label, values, bounds) in enumerate(bars):
+    for index, (label, pair) in enumerate(values["bars"].items()):
         x = 80 + index * 140
-        for offset, (arm, value) in enumerate(zip(ARMS, values)):
+        for offset, (arm, value) in enumerate(zip(ARMS, pair)):
+            left = x + offset * 50
+            if value is None:  # missing: an outline and "n/a", never a zero-height bar
+                for edge in ((left, base - 40, 44, 2), (left, base - 2, 44, 2), (left, base - 40, 2, 40),
+                             (left + 42, base - 40, 2, 40)):
+                    canvas.rect(*edge, colors["fg"])
+                canvas.text(left + 6, base - 26, "n/a", colors["fg"], 1)
+                continue
             h = height * value / top
-            canvas.rect(x + offset * 50, base - h, 44, h, colors[arm])
-        canvas.text(x, base + 10, label, colors["fg"])
+            canvas.rect(left, base - h, 44, h, colors[arm])
+            secure = values["security"].get(label)
+            if secure:
+                s = height * secure[offset] / top
+                canvas.rect(left, base - s, 44, s, colors["security"])
+        canvas.text(x, base + 10, label[:4], colors["fg"])
+        bounds = values["intervals"].get(label)
         if bounds:
             canvas.text(x, base + 30, f"{bounds[0]:.4g}..{bounds[1]:.4g}", colors["fg"], 1)
+    for index, note in enumerate(wrapped(values["notes"], 15)):
+        canvas.text(40, 90 + index * 24, note, colors["fg"])
     canvas.rect(1060, 100, 20, 20, colors["off"])
     canvas.text(1090, 104, "off", colors["fg"])
     canvas.rect(1060, 130, 20, 20, colors["on"])
     canvas.text(1090, 134, "on", colors["fg"])
+    if metric == "defects":
+        canvas.rect(1060, 160, 20, 20, colors["security"])
+        canvas.text(1090, 164, "security", colors["fg"])
     lines = caption(agg, metric)
-    for index, line in enumerate(lines):
-        canvas.text(40, 530 + index * 24, line[:105], colors["fg"])
-    return canvas.png({"Title": TITLES[metric], "Description": "\n".join(lines)})
+    for index, line in enumerate(wrapped(lines, 8)):
+        canvas.text(40, 530 + index * 24, line, colors["fg"])
+    return canvas.png({"Title": TITLES[metric], "Description": "\n".join(lines + values["notes"])})
 
 
 def cmd_charts(args):
@@ -1312,10 +865,8 @@ def parser():
         p = sub.add_parser(name, allow_abbrev=False)
         p.set_defaults(func=func)
         for option in options:
-            if option in ("--results", "--eval-dir", "--plugin-root"):
-                p.add_argument(option, default={"--eval-dir": "evals/ab", "--plugin-root": str(ROOT)}.get(option))
-            elif option == "--dry-run":
-                p.add_argument(option, action="store_true")
+            if option in ("--results", "--eval-dir"):
+                p.add_argument(option, default={"--eval-dir": "evals/ab"}.get(option))
             else:
                 p.add_argument(option, required=True)
         return p
@@ -1325,26 +876,12 @@ def parser():
     plan = add("plan", cmd_plan, "--results", "--eval-dir")
     plan.add_argument("--seed", type=int, required=True)
     plan.add_argument("--n", type=int, default=5)
-    add("prepare", cmd_prepare, "--results", "--eval-dir", "--plugin-root", "--case", "--config-dir",
-        "--owner-root", "--dry-run")
-    launch = add("launch", cmd_launch, "--results", "--eval-dir", "--plugin-root", "--case", "--target",
-                 "--config-dir", "--model", "--dry-run")
-    launch.add_argument("--arm", choices=ARMS, required=True)
-    launch.add_argument("--phase", choices=PHASES, required=True)
     iso = add("isolation-check", cmd_isolation, "--results", "--transcript", "--data-root")
     iso.add_argument("--arm", choices=ARMS, required=True)
     iso.add_argument("--start", type=float, required=True)
     iso.add_argument("--end", type=float, required=True)
     iso.add_argument("--session", default="")
-    add("accept", cmd_accept, "--results", "--eval-dir", "--case", "--workspace", "--run-id")
     add("stop-code", cmd_stop_code, "--result", "--acceptance", "--transcript", "--phrases")
-    add("packets", cmd_packets, "--results", "--eval-dir", "--case", "--workspace", "--base", "--run-id")
-    blind_cmd = add("blind", cmd_blind, "--results")
-    blind_cmd.add_argument("--canary")
-    review = add("review", cmd_review, "--results", "--eval-dir", "--plugin-root", "--packet", "--dispatch-id",
-                 "--dry-run")
-    review.add_argument("--t8-case")
-    add("t8-check", cmd_t8_check, "--results", "--eval-dir", "--case")
     add("aggregate", cmd_aggregate, "--input", "--out")
     add("charts", cmd_charts, "--aggregate", "--out")
     return top

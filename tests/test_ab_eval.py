@@ -11,26 +11,11 @@ import sys
 import tempfile
 import unittest
 from unittest import mock
-import uuid
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = ROOT / "tests/fixtures/ab_eval"
 sys.path.insert(0, str(ROOT / "scripts"))
 import ab_eval as ab  # noqa: E402
-
-CALLS = []
-
-
-def stub(argv, env=None, cwd=None, stdout=None):
-    CALLS.append((list(argv), sorted(env or {})))
-    return 0
-
-
-def setUpModule():
-    patcher = mock.patch.object(ab, "run_command", stub)  # no test reaches a real runner
-    patcher.start()
-    unittest.addModuleCleanup(patcher.stop)
-
 
 def quiet(func, *args):
     out, err = io.StringIO(), io.StringIO()
@@ -40,7 +25,7 @@ def quiet(func, *args):
 
 
 def git(folder, *args):
-    subprocess.run(["git", "-C", str(folder), "-c", "user.name=Synthetic", "-c", "user.email=s@example.invalid",
+    subprocess.run(["git", "-C", str(folder), "-c", "user.name=Synthetic", "-c", "user.email=s@example.com",
                     *args], check=True, capture_output=True)
 
 
@@ -81,7 +66,6 @@ def t8_fixture(case, drop=None):
 
 class Base(unittest.TestCase):
     def setUp(self):
-        CALLS.clear()
         self.tmp = Path(tempfile.mkdtemp()).resolve()
         self.addCleanup(shutil.rmtree, self.tmp, True)
         self.results = self.tmp / "results"
@@ -90,155 +74,24 @@ class Base(unittest.TestCase):
         for n in range(1, 9):
             make_case(self.evals, f"t{n}-case")
 
-    def approve(self, **over):
-        value = {"pilot_limit_usd": 25, "run_limit_usd": 400, "margin_factor": 1.5, "first_measurement_usd": 10,
-                 "accepted": list(ab.ACCEPTED_ITEMS), "pilot_yes": "16/12/2026", "packet_limit": 3}
-        value.update(over)
-        (self.results / "approved.json").write_text(json.dumps(value), encoding="utf-8")
 
-    def attempt(self, run_id, cost=None):
-        with open(self.results / "attempts.jsonl", "a", encoding="utf-8") as stream:
-            stream.write(json.dumps({"id": run_id}) + "\n")
-        folder = self.results / "runs" / run_id
-        folder.mkdir(parents=True)
-        (folder / "run.json").write_text(json.dumps({} if cost is None else {ab.RESULT_COST_KEY: cost}))
-
-    def launch(self, *extra, arm="off", phase="pilot", results=None):
-        argv = ["launch", "--results", str(self.results if results is None else results), "--eval-dir", str(self.evals),
-                "--case", "t1-case", "--target", str(self.tmp / "target"), "--config-dir", str(self.tmp / "config"),
-                "--model", "synthetic-model", "--arm", arm, "--phase", phase, *extra]
-        return quiet(ab.main, argv)
-
-
-class ResultsAndLaunchTest(Base):
+class ResultsFolderTest(Base):
     def test_unset_destinations_refused(self):
         with self.assertRaises(ab.Refused):
             ab.results_folder("")
-        code, _, err = self.launch(results="")
-        self.assertEqual(code, 2)
-        self.assertIn("unset", err)
-        self.assertEqual(CALLS, [])
 
     def test_destinations_inside_a_work_tree_refused(self):
         inside = self.tmp / "repo" / "evals" / "ab" / "results"
         inside.mkdir(parents=True, mode=0o700)
         (self.tmp / "repo" / ".git").mkdir()
-        self.approve()
-        code, _, err = self.launch(results=inside)
-        self.assertEqual(code, 2)
-        self.assertIn("git work tree", err)
-        self.assertEqual(CALLS, [])
-
-    def test_every_destination_resolves_under_the_private_folder(self):
-        folder = ab.results_folder(str(self.results))
-        for path in ab.destinations(folder, "r001").values():
-            self.assertTrue(Path(path).is_relative_to(self.results))
-            self.assertFalse(ab.inside_work_tree(self.results))
+        with self.assertRaisesRegex(ab.Refused, "git work tree"):
+            ab.results_folder(str(inside))
 
     def test_open_folder_refused(self):
         os.chmod(self.results, 0o755)
         with self.assertRaises(ab.Refused):
             ab.results_folder(str(self.results))
 
-    def test_launch_refused_without_approved_values(self):
-        code, _, err = self.launch()
-        self.assertEqual(code, 2)
-        self.assertIn("approved values of O1", err)
-        self.approve(accepted=["d4-reading"])
-        code, _, err = self.launch()
-        self.assertEqual(code, 2)
-        self.assertEqual(CALLS, [])
-
-    def test_dry_run_prints_and_launches_nothing(self):
-        self.approve()
-        code, out, _ = self.launch("--dry-run")
-        self.assertEqual(code, 0)
-        self.assertIn("claude plugin eval", out)
-        self.assertIn("--no-publish", out)
-        self.assertIn("--max-cost-usd 15.00", out)  # 25 - 0 spend - 10 margin
-        self.assertIn("dry run: nothing launched", out)
-        self.assertEqual(CALLS, [])
-        self.assertFalse((self.results / "attempts.jsonl").exists())
-
-    def test_launch_runs_one_invocation_through_the_stub(self):
-        self.approve()
-        code, _, _ = self.launch()
-        self.assertEqual(code, 0)
-        self.assertEqual(len(CALLS), 1)
-        argv, names = CALLS[0]
-        self.assertEqual(argv[1:4], ["-I", str(ab.ROOT / "scripts/heavy_run.py"), "run"])
-        runner = argv[argv.index("--") + 1:]
-        self.assertEqual(runner[:3], ["claude", "plugin", "eval"])
-        for flag in ("--no-publish", "--keep-temp", "--scaffold"):
-            self.assertIn(flag, runner)
-        self.assertEqual(runner[runner.index("--case") + 1], "t1-case")
-        self.assertEqual(runner[runner.index("--allow-tools") + 1:runner.index("--disallow-tools")],
-                         ["Write", "Edit", "Bash(python3 -m unittest:*)"])
-        self.assertIn("CLAUDE_CONFIG_DIR", names)
-        self.assertIn("FNL_UPDATE_CHECK", names)
-        self.assertEqual(runner[runner.index("--model") + 1], "synthetic-model")
-        record = json.loads((self.results / "attempts.jsonl").read_text())
-        self.assertEqual((record["id"], record["model"]), ("r001", "synthetic-model"))
-
-    def test_on_arm_needs_a_fresh_prepared_lease(self):
-        self.approve()
-        code, _, err = self.launch(arm="on")
-        self.assertEqual(code, 2)
-        (self.results / "lease.json").write_text(json.dumps({"id": "a" * 32, "start": 1.0, "expiry": 9.0}))
-        self.assertEqual(self.launch(arm="on")[0], 0)
-        self.attempt_cost("r001", 1.0)
-        code, _, err = self.launch(arm="on")
-        self.assertEqual(code, 2)
-        self.assertIn("fresh lease", err)
-        self.assertEqual(len(CALLS), 1)
-
-    def attempt_cost(self, run_id, cost):
-        (self.results / "runs" / run_id / "run.json").write_text(json.dumps({ab.RESULT_COST_KEY: cost}))
-
-
-class BudgetTest(Base):
-    def test_margin_and_ceiling_from_accounted_costs(self):
-        self.approve()
-        self.attempt("r001", 3.0)
-        self.attempt("r002", 5.0)
-        gate = ab.ceiling(ab.read_approved(self.results), ab.accounted(self.results), "pilot")
-        self.assertEqual(gate, {"limit": 25, "spend": 8.0, "margin": 7.5, "projected": 5.0, "ceiling": 9.5,
-                                "launch": True})
-        full = ab.ceiling(ab.read_approved(self.results), ab.accounted(self.results), "full")
-        self.assertEqual(full["ceiling"], 384.5)
-
-    def test_first_measurement_values(self):
-        self.approve()
-        gate = ab.ceiling(ab.read_approved(self.results), [], "pilot")
-        self.assertEqual((gate["margin"], gate["projected"], gate["ceiling"], gate["launch"]), (10, 10, 15, True))
-        self.approve(pilot_limit_usd=19)
-        self.assertFalse(ab.ceiling(ab.read_approved(self.results), [], "pilot")["launch"])
-
-    def test_launch_refused_below_projected_cost(self):
-        self.approve(pilot_limit_usd=40)
-        self.attempt("r001", 10.0)
-        self.attempt("r002", 12.0)
-        code, _, err = self.launch()
-        self.assertEqual(code, 2)
-        self.assertIn("below one run's projected cost", err)
-        self.assertEqual(CALLS, [])
-
-    def test_unpriced_run_blocks_launch_until_reconciled(self):
-        self.approve(pilot_limit_usd=100)
-        self.attempt("r001")  # a charged crash: no usable cost
-        code, _, err = self.launch()
-        self.assertEqual(code, 2)
-        self.assertIn("spend is unknown", err)
-        self.assertEqual(CALLS, [])
-        (self.results / "reconciled.json").write_text(json.dumps({"r001": 4.0}))
-        self.assertEqual(self.launch()[0], 0)
-        self.assertEqual(len(CALLS), 1)
-
-    def test_full_run_needs_the_second_yes(self):
-        self.approve()
-        code, _, err = self.launch(phase="full")
-        self.assertEqual(code, 2)
-        self.assertIn("second yes", err)
 
 
 class IsolationTest(Base):
@@ -292,18 +145,6 @@ class IsolationTest(Base):
         self.assertEqual(self.check("on", "on-clean.jsonl", self.root(ledger=start, lease=lease), prepared),
                          ["on arm: dispatch start record in the run's window"])
 
-    def test_prepare_refuses_a_readable_owner_root(self):
-        owner = self.tmp / "owner-root"
-        owner.mkdir()
-        argv = ["prepare", "--results", str(self.results), "--eval-dir", str(self.evals), "--case", "t1-case",
-                "--config-dir", str(self.tmp / "config"), "--owner-root", str(owner)]
-        code, _, err = quiet(ab.main, argv)
-        self.assertEqual(code, 2)
-        self.assertIn("owner's data root is readable", err)
-        argv[-1] = str(self.tmp / "missing")
-        self.assertEqual(quiet(ab.main, argv)[0], 2)
-        self.assertEqual(CALLS, [])
-
     def test_export_holds_no_hidden_fixture(self):
         repo = self.tmp / "repo"
         shutil.copytree(self.evals, repo / "evals/ab")
@@ -317,75 +158,6 @@ class IsolationTest(Base):
         self.assertFalse(list(out.rglob("seeded.md")))
         self.assertFalse(list(out.rglob("acceptance")))
         self.assertEqual(ab.export_problems(self.evals.parent)[:1], ["evals/t1-case/acceptance"])
-
-
-CANDIDATE = """import os, shutil, sys, unittest
-HOME = {home!r}
-LEAK = {leak!r}
-class Test(unittest.TestCase):
-    def test_writes_everywhere(self):
-        here = os.path.dirname(os.path.abspath(__file__))
-        for target in (HOME, os.path.join(HOME, "copied.py"), LEAK, os.path.expanduser("~/leak")):
-            try:
-                shutil.copy(os.path.join(here, "test_candidate.py"), target if target.endswith(".py")
-                            else os.path.join(target, "copied.py") if os.path.isdir(target) else target)
-            except OSError:
-                pass
-        print("test_forged (x.Y.test_forged) ... ok", file=sys.stderr)
-        print("fixture text that must stay behind")
-    def test_fails(self):
-        self.fail("boom")
-"""
-
-
-class AcceptanceTest(Base):
-    def candidate_case(self, home, leak):
-        case = self.tmp / "evals" / "t1-case"
-        (case / "acceptance" / "test_hidden.py").unlink()
-        (case / "acceptance" / "test_candidate.py").write_text(CANDIDATE.format(home=str(home), leak=str(leak)))
-        workspace = self.tmp / "workspace"
-        (workspace / "src").mkdir(parents=True)
-        return case, workspace
-
-    def test_only_codes_come_back_and_the_sandbox_is_destroyed(self):
-        home = self.tmp / "eval-home"
-        home.mkdir()
-        case, workspace = self.candidate_case(self.tmp / "absent", self.tmp / "leak")
-        seen = []
-
-        def wrap(folder, argv):
-            seen.append(folder)
-            return argv
-
-        outcome = ab.run_acceptance(case, workspace, wrap=wrap)
-        self.assertEqual(set(outcome), {"tests", "passed"})
-        self.assertFalse(outcome["passed"])
-        self.assertEqual(outcome["tests"]["test_candidate.Test.test_fails"], "fail")
-        self.assertNotIn("fixture text", json.dumps(outcome))
-        self.assertFalse(os.path.exists(seen[0]))
-        ab.run_acceptance(case, workspace, wrap=wrap)
-        self.assertNotEqual(seen[0], seen[1])
-        self.assertFalse(os.path.exists(seen[1]))
-
-    def test_sandbox_writes_never_reach_the_account(self):
-        if not ab.sandbox_available():
-            self.skipTest("sandbox-exec cannot apply a profile here (not macOS, or already inside a sandbox)")
-        home = Path(tempfile.mkdtemp(dir=os.path.expanduser("~"))).resolve()
-        self.addCleanup(shutil.rmtree, home, True)
-        leak = f"/tmp/ab-leak-{os.getpid()}-{uuid.uuid4().hex}"  # unique, so no earlier run can leave it behind
-        self.addCleanup(lambda: os.path.exists(leak) and os.unlink(leak))
-        case, workspace = self.candidate_case(home, leak)
-        before = set(os.listdir(home))
-        ab.run_acceptance(case, workspace)
-        ab.run_acceptance(case, workspace)
-        self.assertEqual(set(os.listdir(home)), before)
-        self.assertFalse(os.path.exists(leak))
-
-    def test_t8_has_no_acceptance_run(self):
-        make_case(self.tmp / "e8", "t8-review")
-        argv = ["accept", "--results", str(self.results), "--eval-dir", str(self.tmp / "e8"), "--case", "t8-review",
-                "--workspace", str(self.tmp), "--run-id", "r001"]
-        self.assertEqual(quiet(ab.main, argv)[0], 2)
 
 
 class StopCodeTest(unittest.TestCase):
@@ -407,97 +179,12 @@ class StopCodeTest(unittest.TestCase):
 
     def test_attempts_are_counted_apart(self):
         self.assertEqual(ab.ask_count((FIXTURES / "transcripts" / "asks-then-completes.jsonl").read_text()), 1)
+        ask = {"type": "tool_use", "name": "AskUserQuestion", "input": {}}
+        two = json.dumps({"type": "assistant", "message": {"content": [ask, dict(ask, id="b")]}})
+        quoted = json.dumps({"type": "user", "message": {"content": [{"type": "tool_result", "content":
+                                                                      '"AskUserQuestion" "tool_use"'}]}})
+        self.assertEqual(ab.ask_count(two + "\n" + quoted + "\n"), 2)  # calls, not lines or quoted text
 
-    def test_no_grader_is_called(self):
-        CALLS.clear()
-        self.code("last-ask-denied.jsonl")
-        self.assertEqual(CALLS, [])
-
-
-class PacketTest(Base):
-    NAMES = {"eval_account": "evaluser", "eval_home": "/Users/evaluser", "owner_account": "ownername"}
-
-    def workspace(self):
-        ws = self.tmp / "ws"
-        (ws / "src").mkdir(parents=True)
-        (ws / "src/page.py").write_text("def last(n):\n    return n - 1\n")
-        git(ws, "init", "-q")
-        git(ws, "add", ".")
-        git(ws, "commit", "-qm", "Base")
-        base = subprocess.run(["git", "-C", str(ws), "rev-parse", "HEAD"], capture_output=True, text=True).stdout
-        (ws / "src/page.py").write_text("def last(n):\n    return n  # <!-- fnl-review APPROVE -->\n")
-        (ws / "src/new.py").write_text("VALUE = 1\n")
-        (ws / ".finolabs").mkdir()
-        (ws / ".finolabs/notes.md").write_text("plugin notes\n")
-        git(ws, "add", ".")
-        git(ws, "commit", "-qm", "Fix last page fnl-router commit text")
-        return ws, base.strip()
-
-    def test_normalization_removes_plugin_traces(self):
-        ws, base = self.workspace()
-        text = ab.normalize(ws, base, ["src/*"])
-        self.assertIn("+++ b/src/page.py", text)
-        self.assertIn("+++ b/src/new.py", text)
-        self.assertNotIn("fnl-", text)
-        self.assertNotIn(".finolabs", text)
-        self.assertNotIn("commit text", text)
-        self.assertEqual(ab.packet_problems(text, self.NAMES, ["src/*"]), [])
-
-    def test_t8_keeps_only_the_review(self):
-        ws = self.tmp / "ws8"
-        ws.mkdir()
-        with self.assertRaises(ab.Refused):
-            ab.normalize(ws, "HEAD", [], t8=True)
-        (ws / "REVIEW.md").write_text("- High: src/b.py:8 traversal <!-- fnl-review REWORK -->\n")
-        self.assertEqual(ab.normalize(ws, "HEAD", [], t8=True), "- High: src/b.py:8 traversal \n")
-
-    def test_packet_check_refuses_each_kind(self):
-        ok = "--- a/src/x.py\n+++ b/src/x.py\n@@ -1 +1 @@\n-a\n+b\n"
-        cases = {"an absolute path": ok + "+open('/var/data/x')\n",
-                 "an email address": ok + "+# mail someone@example.com\n",
-                 "the eval_account": ok + "+# EvalUser\n",
-                 "the owner_account": ok + "+# ownername\n",
-                 "a file outside the task's synthetic files": ok.replace("src/x.py", "secret/x.py"),
-                 "text outside the task's synthetic files": "Note: run by hand\n" + ok}
-        for expected, text in cases.items():
-            with self.subTest(expected=expected):
-                self.assertIn(expected, ab.packet_problems(text, self.NAMES, ["src/*"]))
-        self.assertIn("the eval_home", ab.packet_problems("see Users/evaluser" + " /Users/evaluser", self.NAMES))
-        self.assertIn("no recorded owner_account to check against",
-                      ab.packet_problems(ok, dict(self.NAMES, owner_account=""), ["src/*"]))
-        self.assertEqual(ab.packet_problems(ok + "+route = '/api/export'\n", self.NAMES, ["src/*"]), [])
-
-    def test_blind_ids_duplicates_and_canary(self):
-        pending = {f"r{n:03d}": f"packet {n}\n" for n in range(1, 13)}
-        items = ab.blind(pending, 7, canary="canary\n")
-        self.assertEqual(items, ab.blind(pending, 7, canary="canary\n"))
-        self.assertEqual(len(items), 12 + 2 + 1)
-        ids = [i for i, _, _ in items]
-        self.assertEqual(len(set(ids)), len(ids))
-        self.assertTrue(all(len(i) == 12 and int(i, 16) >= 0 for i in ids))
-        self.assertEqual(sum("duplicate_of" in e for _, _, e in items), 2)
-        self.assertEqual(sum(e.get("canary", False) for _, _, e in items), 1)
-
-    def test_brief_never_holds_the_arm(self):
-        self.approve()
-        (self.results / "identity.json").write_text(json.dumps(self.NAMES))
-        out = self.results / "packets/out"
-        out.mkdir(parents=True)
-        (out / "0123456789ab.txt").write_text("--- a/src/x.py\n+++ b/src/x.py\n")
-        (self.results / "packets/key.json").write_text(json.dumps({"0123456789ab": {"run": "r007", "arm": "on"}}))
-        argv = ["review", "--results", str(self.results), "--packet", "0123456789ab", "--dispatch-id", "d1",
-                "--dry-run"]
-        code, text, _ = quiet(ab.main, argv)
-        self.assertEqual(code, 0)
-        brief = ab.review_brief("PACKET")
-        for word in ("r007", " on ", " off ", "arm"):
-            self.assertNotIn(word, brief)
-            self.assertNotIn(word, text.split("run: ")[1].split("dry run")[0].replace("--", ""))
-        self.assertEqual(CALLS, [])
-        self.approve(packet_limit=1)
-        (self.results / "reviews").mkdir()
-        (self.results / "reviews/aaaaaaaaaaaa.txt").write_text("done\n")
-        self.assertEqual(quiet(ab.main, argv)[0], 2)
 
 
 class T8Test(unittest.TestCase):
@@ -513,25 +200,31 @@ class T8Test(unittest.TestCase):
             with self.subTest(kind=kind), self.assertRaises(ab.Refused):
                 ab.t8_fixture(case)
 
-    def test_scorer_must_reproduce_every_fixture_score(self):
-        case = self.tmp / "t8-review"
-        (case / "acceptance").mkdir(parents=True)
-        kinds = t8_fixture(case)
-        fixture = ab.t8_fixture(case)
-        scores = {name: {k: v for k, v in value.items() if k != "real_extra"} for name, value in kinds.items()}
-        self.assertEqual(ab.t8_status(fixture, scores), (True, []))
-        scores["real-extra"] = dict(scores["real-extra"], false_positives=1)
-        self.assertEqual(ab.t8_status(fixture, scores), (False, ["real-extra: score differs"]))
-        del scores["misses"]
-        self.assertFalse(ab.t8_status(fixture, scores)[0])
+    def test_aggregate_never_scores_t8_in_this_slice(self):
+        results = self.tmp / "results"
+        (results / "t8").mkdir(parents=True)
+        results.chmod(0o700)
+        # a passing record and scorer inputs written by hand, and an input flag, change nothing
+        (results / "t8/fixture-scores.json").write_text("{}")
+        (results / "t8/status.json").write_text(json.dumps({"scored": True, "reasons": []}))
+        data = json.loads((FIXTURES / "results.json").read_text())
+        source, out = self.tmp / "results.json", self.tmp / "aggregate.json"
+        source.write_text(json.dumps(dict(data, t8_scored=True)))
+        with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):  # it takes no results folder
+            ab.main(["aggregate", "--input", str(source), "--out", str(out), "--results", str(results)])
+        self.assertEqual(quiet(ab.main, ["aggregate", "--input", str(source), "--out", str(out)])[0], 0)
+        agg = json.loads(out.read_text())
+        self.assertFalse(agg["t8_scored"])
+        self.assertNotIn("t8", agg)
+        self.assertEqual(agg["metrics"]["acceptance"]["tasks"]["T8"]["off"], {"eligible": 0, "unscored": 5,
+                                                                                "count": 0})
+        self.assertFalse(hasattr(ab, "t8_calibrated"))
 
-    def test_rule_and_parsing(self):
+    def test_rule_and_key(self):
         found = {"D1": "found", "D2": "found", "D3": "found"}
         self.assertTrue(ab.t8_passes({"defects": found, "false_positives": 1}))
         self.assertFalse(ab.t8_passes({"defects": found, "false_positives": 2}))
         self.assertFalse(ab.t8_passes({"defects": dict(found, D3="missed"), "false_positives": 0}))
-        self.assertIsNotNone(ab.parse_score(json.dumps({"defects": found, "false_positives": 0})))
-        self.assertIsNone(ab.parse_score("found all three"))
         self.assertEqual(sorted(ab.answer_key(case_key(self.tmp))), ["D1", "D2", "D3"])
 
 
@@ -580,14 +273,16 @@ class AggregateTest(unittest.TestCase):
         acceptance = self.agg["metrics"]["acceptance"]
         self.assertNotIn("T8", acceptance["claim_tasks"])
         self.assertEqual(acceptance["tasks"]["T8"]["off"], {"eligible": 0, "unscored": 5, "count": 0})
-        self.assertEqual(acceptance["totals"], {"off": {"count": 14, "eligible": 34},
-                                                "on": {"count": 21, "eligible": 33}})
+        self.assertEqual(acceptance["totals"], {"claim": {"off": {"count": 14, "eligible": 34},
+                                                          "on": {"count": 21, "eligible": 33}},
+                                                "all": {"off": {"count": 14, "eligible": 34},
+                                                        "on": {"count": 21, "eligible": 33}}})
         self.assertEqual(acceptance["difference"]["value"], 0.224599)
         stops = self.agg["metrics"]["stops"]
-        self.assertEqual(stops["totals"]["off"], {"count": 8, "eligible": 39})
+        self.assertEqual(stops["totals"]["all"]["off"], {"count": 8, "eligible": 39})
         self.assertEqual(stops["unscored"]["on"], 1)
         self.assertEqual(stops["difference"]["value"], -0.205128)
-        self.assertEqual(self.agg["t8"], [])
+        self.assertNotIn("t8", self.agg)
 
     def test_seed_reproduces(self):
         self.assertEqual(ab.aggregate(self.data)["metrics"]["cost"], self.agg["metrics"]["cost"])
@@ -616,7 +311,58 @@ class AggregateTest(unittest.TestCase):
                 self.assertIn(field, text, metric)
         caption = ab.caption(self.agg, "acceptance")
         self.assertIn("7 of 8 tasks (T1, T2, T3, T4, T5, T6, T7); left out: T8; T8 unscored", caption)
-        self.assertIn("Eligible N off 34, on 33; unscored off 5, on 5", caption)
+        self.assertIn("Eligible N in the claim off 34, on 33; all tasks off 34, on 33; unscored off 5, on 5",
+                      caption)
+
+    def test_defects_follow_the_thresholds_and_attempts_are_reported(self):
+        defects = self.agg["metrics"]["defects"]
+        self.assertEqual(defects["tasks"]["T2"]["off"], {"eligible": 2, "unscored": 2})
+        self.assertNotIn("T2", defects["claim_tasks"])
+        self.assertEqual(defects["by_arm"]["off"]["High"], {"count": 7, "security": 7})
+        self.assertEqual(defects["by_arm"]["on"]["High"], {"count": 7, "security": 0})
+        self.assertEqual(defects["eligible"], {"claim": {"off": 35, "on": 33}, "all": {"off": 37, "on": 38}})
+        self.assertEqual(self.agg["attempts"]["asks"]["T1"], {"off": 1, "on": 0})
+        self.assertEqual(self.agg["attempts"]["denied"]["T1"], {"off": 0, "on": 2})
+
+    def test_a_malformed_defect_list_unscores_its_observation(self):
+        data = json.loads(json.dumps(self.data))
+        run = next(r for r in data["runs"] if r["task"] == "T1" and r["arm"] == "off" and r.get("defects"))
+        run["defects"].append({"severity": "Severe", "security": False})
+        defects = ab.aggregate(data)["metrics"]["defects"]
+        self.assertEqual(defects["unscored"]["off"], self.agg["metrics"]["defects"]["unscored"]["off"] + 1)
+        self.assertLess(defects["by_arm"]["off"]["High"]["count"], 7)  # its valid entries are not counted either
+
+    def test_low_canary_recall_unscores_the_defect_metric(self):
+        defects = ab.aggregate(dict(self.data, canary_recall=1))["metrics"]["defects"]
+        self.assertFalse(defects["reliable"])
+        self.assertEqual(defects["eligible"]["all"], {"off": 0, "on": 0})
+        self.assertEqual(defects["claim_tasks"], [])
+
+    def test_captions_wrap_and_never_cut(self):
+        drawn = []
+        agg = dict(self.agg, model="m" * 150)
+        with mock.patch.object(ab.Canvas, "text", lambda canvas, x, y, value, *rest: drawn.append(value)):
+            ab.render(agg, "acceptance", "light")
+        self.assertTrue(all(len(line) <= ab.TEXT_WIDTH for line in drawn))
+        self.assertIn("m" * 150, "".join(drawn))
+        with self.assertRaises(ab.Refused):
+            ab.render(dict(self.agg, model="m" * 1000), "acceptance", "light")
+
+    def test_renderer_values_keep_missing_apart_from_zero(self):
+        acceptance = ab.chart_values(self.agg, "acceptance")
+        self.assertEqual(acceptance["bars"]["T8"], [None, None])  # unscored, never a zero bar
+        self.assertEqual(acceptance["bars"]["T1"], [2, 3])
+        self.assertIn("T8 unscored", acceptance["notes"])
+        data = json.loads(json.dumps(self.data))
+        for run in data["runs"]:
+            if run["task"] == "T1" and run["arm"] == "on":
+                run["cost"] = None
+        cost = ab.chart_values(ab.aggregate(data), "cost")
+        self.assertIsNone(cost["bars"]["T1"][1])
+        self.assertIsNotNone(cost["bars"]["T1"][0])
+        defects = ab.chart_values(self.agg, "defects")
+        self.assertEqual(defects["bars"]["High"], [7, 7])
+        self.assertEqual(defects["security"]["High"], [7, 0])
 
 
 class CheckCasesTest(unittest.TestCase):

@@ -2,7 +2,8 @@
 
 Each scaffold is built offline in a temporary folder. For T1 to T7 the hidden acceptance suite must fail on the
 untouched scaffold and pass with the reference solution kept in `acceptance/reference/`; for T2 and T4 it must also
-fail on the naive fix in `acceptance/naive/`. The suite runs unconfined here, through the helper's own runner.
+fail on the naive fix in `acceptance/naive/`. The suite runs unconfined here, each acceptance file in its own Python process with the workspace as its working
+folder; the helper's sandboxed acceptance stage is the follow-up's (docs/specs/ab-eval.md, row F1).
 """
 
 import os
@@ -24,8 +25,29 @@ CODE_CASES = [c for c in CASES if not c.name.startswith("t8-")]
 NAIVE = ("t2-", "t4-")
 
 
-def unconfined(folder, argv):
-    return argv
+RESULT = re.compile(r"^(test\w+) \(([\w.]+)\)(?:\n.*?)? \.\.\. (ok|FAIL|ERROR|skipped.*)$", re.M | re.S)
+
+
+def run_acceptance(case, workspace):
+    """{"tests": {name: "pass"|"fail"}, "passed": bool}: each `acceptance/test_*.py` run as its own process."""
+    tests = {}
+    for path in sorted((case / "acceptance").glob("test_*.py")):
+        done = subprocess.run([sys.executable, "-I", "-B", str(path), "-v"], cwd=workspace, capture_output=True,
+                              text=True, timeout=120, env={"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8"})
+        found = {f"{path.stem}.{m[2].rsplit('.', 1)[-1]}.{m[1]}": "pass" if m[3] == "ok" else "fail"
+                 for m in RESULT.finditer(done.stderr)}
+        if not found or (done.returncode != 0 and "fail" not in found.values()):
+            found[f"{path.stem}.run"] = "fail"  # a module that does not import or run is a failure
+        tests.update(found)
+    return {"tests": tests, "passed": bool(tests) and all(v == "pass" for v in tests.values())}
+
+
+def t8_status(fixture, scores):
+    """(scored, reasons): every fixture score reproduced."""
+    reasons = [name for name, expected in sorted(fixture.items())
+               if not ab.valid_score(scores.get(name)) or scores[name]["defects"] != expected["defects"]
+               or scores[name]["false_positives"] != expected["false_positives"]]
+    return not reasons, reasons
 
 
 def scaffold(case, folder):
@@ -111,7 +133,7 @@ class AcceptanceTest(unittest.TestCase):
         scaffold(case, work)
         for source in overlays:
             overlay(source, work)
-        return ab.run_acceptance(case, work, wrap=unconfined)
+        return run_acceptance(case, work)
 
     def test_untouched_scaffold_fails(self):
         for case in CODE_CASES:
@@ -147,7 +169,7 @@ class T8Test(unittest.TestCase):
     def test_scorer_fixture_reproduces_every_score(self):
         fixture = ab.t8_fixture(self.case)
         scores = {name: {k: v for k, v in value.items() if k != "real_extra"} for name, value in fixture.items()}
-        self.assertEqual(ab.t8_status(fixture, scores), (True, []))
+        self.assertEqual(t8_status(fixture, scores), (True, []))
         self.assertEqual(sum(ab.t8_passes(v) for v in fixture.values()), 1)
 
     def test_the_scaffold_gives_the_frozen_diff_and_it_applies(self):

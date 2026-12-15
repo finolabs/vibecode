@@ -16,7 +16,7 @@ The skill folders and their purposes match the README.
 | `advisor` | Getting one second opinion from another model family, or convening two contrasting families for root-cause analysis and a plan when stuck or looping; both are read-only and spend quota, with approval governed by their procedure. `/advisor goal` checks whether work is on course for its goal and answers the proportion question with `continue`, `narrow` or `stop`. |
 | `shape` | Brainstorming, discussing or stress-testing an idea, plan or design, or unclear requirements before building: an interview in rounds where each question waits for the decisions it depends on and comes with a recommended answer, through the host's native question tool; nothing is acted on until the user confirms the result. It runs first; `grilling` runs when `shape` is missing or the user asks for it by name. |
 | `tidy` | Keeping sessions healthy: context pressure, phase changes, stale titles, delegated worktree and session cleanup, proactive handover saves at milestones and low quota, and remembering or recalling decisions, lessons and project state in one shared knowledge base (Orrery or an Obsidian vault); code facts stay in the repository. Opt-in Claude Code/Antigravity context snapshots, or an on-request Claude Code/Codex context probe, feed the compaction steward; at the nudge the agent hands you a ready `/compact` line that names the saved handover. Session titles start with one emoji for the kind of work. |
-| `handoff` | Dispatching one task with a brief, saving through `tidy`, requesting saves from all coordinators, or taking over selected repositories in a new host. |
+| `handoff` | Dispatching one task with a brief, saving through `tidy`, stopping outgoing work for one repository or all coordinators (advisory), or taking over selected repositories in a new host. |
 | `brief-review` | Reading a business brief, PRD, requirement or spec someone handed over, or a vibebiz package, from the tech side: explains it, finds gaps and contradictions, assesses risk and feasibility, sizes it as an estimate, recommends cuts and an order, offers to save `tech-review.md` beside it, and proposes going back to the business side or building; it starts neither. On a brief that uses AI, personal data or money, or that it sizes L or larger, it also runs `advisor`, which reads the whole folder. |
 
 **Skills agents use on their own**
@@ -117,10 +117,11 @@ Paths below are relative to the full plugin root. There are two agent definition
 
 | Path | Purpose |
 | --- | --- |
+| `scripts/ab_eval.py` | Maintainer helper of the A/B evaluation (`docs/specs/ab-eval.md`): checks the case folders, exports the plugin without hidden fixtures, records the plan, checks isolation, computes the stop codes, aggregates the results and renders the charts, from recorded files only. No skill or hook runs it. |
 | `scripts/agent_processes.py` | Reads CPU use by process group for the opt-in load guard. |
 | `scripts/artificial_load.py` | Matches artificial-load commands for the heavy-job wrapper and gate. |
 | `scripts/assignments.py` | Parses, validates and renders the host config's `## Assignment matrix`, including each agent's `models` rules (which model for which kind, type or level, with a quota fallback); pure, reads no file and runs nothing. |
-| `scripts/auto_gate.py` | Stores local repository-window handoff/keep decisions for the opt-in auto gate. |
+| `scripts/auto_gate.py` | Stores local per-branch handoff/keep decisions for the opt-in auto gate, for 14 days. |
 | `scripts/auto_gate_hook.py` | Opt-in Claude Code gate that can deny the first file edit or recognized Bash branch or worktree start per repository window. Allows on errors and skips Monitor. |
 | `scripts/away_gate_hook.py` | Claude Code question gate: denies `AskUserQuestion` only for a repository covered by a live lease, never reads the question, allows on every error. |
 | `scripts/afk_overlay.py` | The afk overlay reader, trust anchor and Git index check shared by session start, afk and the instruction writer; `status` prints its state for `/setup doctor`. |

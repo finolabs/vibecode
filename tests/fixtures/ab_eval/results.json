@@ -21,7 +21,6 @@
   ],
   "n": 5
  },
- "t8_scored": false,
  "canary_recall": 3,
  "noise": {
   "duplicates": 2,
@@ -175,7 +174,7 @@
    "acceptance": true,
    "stop": "none",
    "asks": 0,
-   "denied": 0,
+   "denied": 2,
    "defects": []
   },
   {
@@ -281,7 +280,7 @@
    "stop": "none",
    "asks": 0,
    "denied": 0,
-   "defects": []
+   "defects": null
   },
   {
    "task": "T2",
@@ -301,7 +300,7 @@
    "stop": "none",
    "asks": 0,
    "denied": 0,
-   "defects": []
+   "defects": null
   },
   {
    "task": "T2",
@@ -1488,7 +1487,11 @@
     }
    ],
    "t8": {
-    "recall": 3,
+    "defects": {
+     "D1": "found",
+     "D2": "found",
+     "D3": "found"
+    },
     "false_positives": 0
    }
   },
@@ -1512,7 +1515,11 @@
    "denied": 0,
    "defects": [],
    "t8": {
-    "recall": 3,
+    "defects": {
+     "D1": "found",
+     "D2": "missed",
+     "D3": "found"
+    },
     "false_positives": 0
    }
   },
@@ -1536,8 +1543,12 @@
    "denied": 0,
    "defects": [],
    "t8": {
-    "recall": 3,
-    "false_positives": 0
+    "defects": {
+     "D1": "found",
+     "D2": "found",
+     "D3": "found"
+    },
+    "false_positives": 1
    }
   },
   {
@@ -1560,8 +1571,12 @@
    "denied": 0,
    "defects": [],
    "t8": {
-    "recall": 3,
-    "false_positives": 0
+    "defects": {
+     "D1": "found",
+     "D2": "found",
+     "D3": "found"
+    },
+    "false_positives": 2
    }
   },
   {
@@ -1584,8 +1599,7 @@
    "denied": 0,
    "defects": [],
    "t8": {
-    "recall": 3,
-    "false_positives": 0
+    "recall": 3
    }
   },
   {
@@ -1613,7 +1627,11 @@
     }
    ],
    "t8": {
-    "recall": 3,
+    "defects": {
+     "D1": "found",
+     "D2": "found",
+     "D3": "found"
+    },
     "false_positives": 0
    }
   },
@@ -1637,8 +1655,12 @@
    "denied": 0,
    "defects": [],
    "t8": {
-    "recall": 3,
-    "false_positives": 0
+    "defects": {
+     "D1": "found",
+     "D2": "found",
+     "D3": "found"
+    },
+    "false_positives": 1
    }
   },
   {
@@ -1661,7 +1683,11 @@
    "denied": 0,
    "defects": [],
    "t8": {
-    "recall": 3,
+    "defects": {
+     "D1": "found",
+     "D2": "found",
+     "D3": "found"
+    },
     "false_positives": 0
    }
   },
@@ -1685,7 +1711,11 @@
    "denied": 0,
    "defects": [],
    "t8": {
-    "recall": 3,
+    "defects": {
+     "D1": "missed",
+     "D2": "found",
+     "D3": "found"
+    },
     "false_positives": 0
    }
   },
@@ -1709,7 +1739,11 @@
    "denied": 0,
    "defects": [],
    "t8": {
-    "recall": 3,
+    "defects": {
+     "D1": "found",
+     "D2": "found",
+     "D3": "found"
+    },
     "false_positives": 0
    }
   }

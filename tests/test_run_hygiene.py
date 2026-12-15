@@ -14,6 +14,8 @@ MECHANICAL = {
     ('instructions_write.py', 'git_top'): ("['git', 'rev-parse', '--show-toplevel']", 'env'),
     ('nav_state.py', 'collect_git_evidence'): ("[git, '-c', 'log.showSignature=false', '-c', 'core.fsmonitor=false', '-C', os.path.abspath(repo_root), 'log', '--no-show-signature', '--no-color', '--no-ext-diff', '--no-textconv', '--format=%H%x09%s', f'--since={since}']", 'env'),
     ('post_review.py', 'gh_call'): ('[executable, *args]', 'gh_environment()'),
+    # Read process working folders with a fixed system tool and locale.
+    ('ledger.py', 'process_cwd_reason'): ("[lsof, '-nP', '-d', 'cwd', '-F0n']", "{'LC_ALL': 'C'}"),
     ('ledger.py', 'spawn_cleanup'): ("[sys.executable, '-I', str(Path(__file__).resolve()), 'clean-worktrees', '--background', '--checkout', target]", None),
     ('merge_notice_hook.py', 'start_cleanup'): ("[sys.executable, '-I', str(LEDGER), 'clean-worktrees', '--background', '--checkout', cwd]", None),
     # The shadow event drain after a dispatch ends: a fixed worker with an empty environment (docs/specs/advisor-goal-and-verify.md).
@@ -40,10 +42,14 @@ MECHANICAL = {
     ('worktree_sweep.py', 'run_gh'): ("['gh', *args]", 'env'),
     # A fixed argv in an empty repository of its own, with an environment built from PATH alone (docs/specs/review-carry.md E).
     ('review_carry.py', 'run'): ("['git', f'--git-dir={self.folder}', '-c', 'core.commitGraph=false', *argv]", 'self.env'),
+    # The route note's bounded reads: the same empty repository and environment as review carry (docs/specs/route-evidence.md C).
+    ('merge_check.py', 'route_git'): ("['git', f'--git-dir={objects.folder}', '-c', 'core.commitGraph=false', *argv]", 'objects.env'),
     # Lightweight CI's fixed local Git query, with PATH and HOME only (2fd4d5d2).
     ('checks_list.py', 'git_query'): ("['git', '-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=" + '/' + "dev/null', '-C', str(root), *args]", 'env'),
     # The up-to-date doctor's read-only `gh api` GET (b78dcea7).
     ('uptodate_doctor.py', 'run_gh'): ('["gh", "api", *args]', None),
+    # The A/B helper: Git on the owner's checkout for its export (docs/specs/ab-eval.md).
+    ('ab_eval.py', 'git'): ("['git', '-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=" + '/' + "dev/null', '-C', str(folder), *args]", 'env'),
 }
 OWN_ENV = {'quota_probe.py', 'agent_processes.py'}
 
