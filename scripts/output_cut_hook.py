@@ -24,7 +24,8 @@ MAX_INPUT = 6 * MAX_BYTES + 65536
 HOST_PREVIEW_BYTES = 2048
 WARNING = "Output cutting unavailable ({error}).\n"
 AGY_STATUS = re.compile(r"Command exited with code -?[0-9]{1,3}\.\r?\n"
-                        r"(?:[ \t]*\r?\n|If you think the failure is because of running in the sandbox, [^\r\n]+\r?\n)*"
+                        r"(?:[ \t]*\r?\n|(?:There were sandbox errors [^\r\n]*?)?"
+                        r"If you think the failure is because of running in the sandbox, [^\r\n]+\r?\n)*"
                         r"[ \t]*Command output:\r?\n")
 AGY_SAVED = re.compile(r"(?m)^The tool's output was truncated due to being too long\. "
                        r"You can find the full output in a file at file:///[A-Za-z0-9._~%/-]+\.(?=\r?$)")

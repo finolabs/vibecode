@@ -73,6 +73,16 @@ class AntigravityOutputTest(unittest.TestCase):
                 record = Path(short.split("Full output: ", 1)[1].split(" | ", 1)[0])
                 self.assertEqual(record.read_text(), body)
 
+    def test_a_sandbox_note_before_the_output_is_part_of_the_status(self):
+        advice = ("If you think the failure is because of running in the sandbox, you can run the command again with "
+                  "`BypassSandbox` set to true to request explicit user permission.\n\n")
+        for note in (advice, "There were sandbox errors that may or may not be related to the failure. " + advice):
+            header = STATUS.format(3).replace("Command output:", note + "Command output:")
+            with self.subTest(note=note[:10]):
+                short = json.loads(self.invoke(self.event(header + PADDING + "FAIL: midpoint\n" + PADDING)))["overwriteResult"]
+                self.assertTrue(short.startswith(header))
+                self.assertIn("FAIL: midpoint", short)
+
     def test_host_saved_preview_preserves_the_link_without_saving_a_copy(self):
         header = STATUS.format(0)
         preview = PADDING + "ERROR: synthetic midpoint\n" + PADDING
