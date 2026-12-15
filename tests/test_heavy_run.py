@@ -1770,6 +1770,33 @@ class TimerTest(HeavyRunBase):
         self.assertLess(self.now, 40.0)
 
 
+class VersionBatchTest(HeavyRunBase):
+    def test_full_suite_note_is_advisory_and_only_off_the_open_release_branch(self):
+        from tests.merge_check_fixture import VersionRepository
+        import project_store
+
+        repo = VersionRepository(self)
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(repo.root)
+        repo.settings()
+        test = 'import unittest\nclass T(unittest.TestCase):\n    def test_pass(self):\n        pass\n'
+        repo.commit({'tests/__init__.py': '', 'tests/test_sample.py': test, 'tests/test_other.py': test})
+        repo.git('update-ref', 'refs/remotes/origin/main', repo.base)
+        repo.git('symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main')
+        repo.git('branch', 'unit')
+        full = ('tests.test_sample', 'tests.test_other')
+        note = 'the full suite belongs to the version test stage'
+        for branch, setting, modules, count in (('unit', 'on', full, 1), ('unit', 'on', full[:1], 0),
+                                                 (repo.branch, 'on', full, 0), ('unit', 'off', full, 0)):
+            with self.subTest(branch=branch, setting=setting, modules=modules):
+                repo.git('switch', '-q', branch)
+                project_store.write_setting(repo.root, 'release-branch', setting)
+                code, out, err = self.run_cli('run', '--batch', '--', 'python3', '-m', 'unittest', *modules)
+                self.assertEqual(code, 0, err + out)
+                self.assertIn(f'=== batch: {len(modules)} modules', out)
+                self.assertEqual((out + err).count(note), count)
+
+
 class BatchTest(HeavyRunBase):
     """`run --batch`: one admission and one lock, each module its own child; synthetic modules and fake readings."""
 

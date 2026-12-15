@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """List the test modules that read a file changed since a base, grouped two per command.
 
-Usage, from the repository root: select_tests.py [--base <ref>] [--full]   (default origin/main)
+Usage, from the repository root: select_tests.py [--base <ref>] [--full] or select_tests.py --all
+The default base is origin/main. --all lists the full suite without reading a diff.
 
 A module reads a changed file when its text names the file's path, its file name (Python
 files) or its module name in an import or a quoted string. A changed file counts as changing
@@ -382,11 +383,20 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description='List test modules that read files changed since a base.')
     parser.add_argument('--base', default='origin/main')
     parser.add_argument('--full', action='store_true', help='print every module and suggested command')
+    parser.add_argument('--all', action='store_true', help='list the full suite without reading a diff')
     args = parser.parse_args(argv)
+    root = os.getcwd()
+    if args.all:
+        modules = sorted(test_modules(root))
+        if modules:
+            print(*modules, sep='\n')
+            print()
+            for group in groups(modules):
+                print('python3 -m unittest ' + ' '.join(group))
+        return 0
     if not REF.fullmatch(args.base) or '..' in args.base:
         print('select_tests: refused base', file=sys.stderr)
         return 2
-    root = os.getcwd()
     try:
         changed = changed_files(args.base, root)
     except (OSError, RuntimeError, subprocess.SubprocessError):

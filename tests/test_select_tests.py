@@ -18,6 +18,18 @@ spec.loader.exec_module(select_tests)
 
 
 class SelectTestsTest(unittest.TestCase):
+    def test_all_prints_every_module_even_above_the_report_limit(self):
+        modules = [f"tests.test_example_{i:03d}" for i in range(151)]
+        out = io.StringIO()
+        with mock.patch.object(select_tests, "test_modules", return_value=dict.fromkeys(modules)), \
+                mock.patch.object(select_tests, "changed_files", side_effect=AssertionError("read diff")), \
+                contextlib.redirect_stdout(out):
+            self.assertEqual(select_tests.main(["--all"]), 0)
+        names, commands = out.getvalue().strip().split("\n\n")
+        self.assertEqual(names.splitlines(), modules)
+        self.assertEqual(commands.splitlines(), ["python3 -m unittest " + " ".join(modules[i:i + 2])
+                                                for i in range(0, len(modules), 2)])
+
     def test_large_selection_keeps_full_commands_available(self):
         reasons = {f"tests.test_synthetic_module_{i:03d}": {"demo.py"} for i in range(80)}
         short = self.synthetic_selection(reasons, [])
