@@ -140,7 +140,7 @@ def read_holder(folder, repo):
     return record
 
 
-def holder(repo, session):
+def holder(repo, session, *, advisory=False):
     try:
         key = repository_key(repo)
         if key is not None:
@@ -149,7 +149,12 @@ def holder(repo, session):
             if record is not None:
                 if record["session"] == session_digest(session):
                     return "mine"
-                return f"other host={record['host']} since={utc(record['since'])}"
+                details = f"host={record['host']} since={utc(record['since'])}"
+                if advisory:
+                    age = time.time() - record["since"]
+                    state = "stale" if age > REPOSITORY_LIFETIME else "other"
+                    return f"{state} {details} age={int(age // 60)}m"
+                return "other " + details
     except Exception:
         pass
     return "none"

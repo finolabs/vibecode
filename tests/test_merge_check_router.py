@@ -233,6 +233,7 @@ class RouterMarkerTest(unittest.TestCase):
             "ok    security review: APPROVE (2026-11-02T01:00:00Z)\n"
             "ok    author has write access\n"
             "ok    checks: all passed\n"
+            "note  route evidence: not checked (missing object)\n"
             "MERGE OK: merge pinned to the head above\n").encode())
         self.assertEqual(result.stderr, "")
 

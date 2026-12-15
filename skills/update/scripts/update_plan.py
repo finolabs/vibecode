@@ -32,6 +32,8 @@ CHANNELS = {"release": ("finolabs", "finolabs/plugins"), "dev": (PLUGIN, REPO)}
 MIGRATION = "https://github.com/finolabs/plugins#codex"
 VERSION = re.compile(r"[0-9]{1,9}\.[0-9]{1,9}\.[0-9]{1,9}", re.ASCII)
 SCOPES = ("user", "project", "local")
+DEFAULT_PROJECT_NOTE = ("note: a project scope points to the default Claude Code install's settings. "
+                        "Update that copy from the default Claude Code install.")
 LIMIT = 4 * 1024 * 1024
 
 
@@ -58,8 +60,9 @@ def rows(data, key=None):
 
 
 def installs(host, path):
-    """[(identifier, scope, project folder, version)] of every install of the plugin."""
+    """Return the covered install rows and whether any project scope was skipped."""
     found = []
+    skipped = False
     for row in rows(load(path), None if host == "claude" else "installed"):
         name = row.get("id" if host == "claude" else "pluginId")
         if not isinstance(name, str) or name.partition("@")[0] != PLUGIN:
@@ -74,8 +77,17 @@ def installs(host, path):
         if project is not None and not (isinstance(project, str) and project.isprintable()
                                         and Path(project).is_absolute()):
             raise Refused("an install names an unusable project folder")
+        if scope == "project":
+            try:
+                default_config = Path.home().joinpath(".claude").resolve()
+                project_config = Path(project).joinpath(".claude").resolve()
+            except (OSError, RuntimeError):
+                raise Refused("cannot resolve the Claude Code project config folder") from None
+            if project_config == default_config:
+                skipped = True
+                continue
         found.append((name, scope, project, row.get("version")))
-    return found
+    return found, skipped
 
 
 def catalog(host, channel, path):
@@ -140,7 +152,11 @@ def plan(host, channel, target, plugins, catalogs):
                 "check: `agy plugin list` shows %s at %s" % (
                     PLUGIN, "the development version" if channel == "dev" else "exactly " + target)]
     name, repo = CHANNELS[channel]
-    wanted, found = PLUGIN + "@" + name, installs(host, plugins)
+    wanted = PLUGIN + "@" + name
+    found, skipped = installs(host, plugins)
+    notes = [DEFAULT_PROJECT_NOTE] if skipped else []
+    if skipped and not found:
+        return notes
     if not found:
         raise Refused("the plugin is not in this host's listing")
     registered = catalog(host, channel, catalogs)
@@ -151,7 +167,7 @@ def plan(host, channel, target, plugins, catalogs):
                  % shlex.quote(registered[0])]
     else:
         lines = ["run: %s plugin marketplace %s %s" % (host, "update" if host == "claude" else "upgrade", name)]
-    lines.append("check: update_plan.py ready")
+    lines = notes + lines + ["check: update_plan.py ready"]
     removals = []
     for scope, project in places(found):
         here = [row[0] for row in found if (row[1], row[2] or "") == (scope, project)]
@@ -182,7 +198,8 @@ def ready(host, channel, target, catalogs, now):
 
 def result(host, channel, target, plugins, now, alone):
     wanted = PLUGIN + "@" + CHANNELS[channel][0]
-    before, after = installs(host, plugins), installs(host, now)
+    before, _ = installs(host, plugins)
+    after, _ = installs(host, now)
     copies = [row for row in after if row[0] == wanted]
     if not before or places(copies) != places(before):
         raise Refused("%s is not in exactly the places of the preview" % wanted)

@@ -13,7 +13,7 @@ Rule table (each row names its enforcer; unknown input fails closed):
 | One lease covers 1..32 selected repository identity digests; a second start reports it without changing coverage | start, read_lease, stop |
 | Missing/expired/stopped/changed setup denies every check and adds one fixed `end` line telling the caller to stop its loop; Lease hours is the only limit | lease_guard, check |
 | The credential floor: a request that changes a credential or reads, prints, copies or sends a secret or key is `floor` (Tier 3), read from every command of the argv, inline code, text values and body files | open_verdict, floored, floor_hit, floor_command, floor_path, text_floor, body_secret |
-| An uncovered or unknown checkout, or a named GitHub or push target outside the checkout, is `not-covered` (Tier 3) after the floor | covered_repository, wrong_target |
+| An uncovered or unknown checkout, a named target outside it, or a GitHub GraphQL or organization target is `not-covered` (Tier 3) after the floor. `gh secret` requests return `floor` first | covered_repository, wrong_target |
 | With `Default branch: guard`: a commit on, or a push to, the default branch, every force, delete and mirror push, an unresolved destination and a git alias are `guarded` (Tier 3) | open_verdict, guard_hit, branch_context, git_config_values |
 | Everything else is Tier 1 (`allowed`); a parser error answers `unsafe` (Tier 3) | open_verdict, classified |
 | A repository's approved, bound `third-party-instructions` and `default-branch` keys replace the user values in that repository; any doubt keeps the user values; retired repository keys are not read | effective, project_store.autopilot_binding, project_store.bound |
@@ -23,7 +23,7 @@ Rule table (each row names its enforcer; unknown input fails closed):
 | Decision attempts follow a closed schema and reach the ledger with no question or option text; reviews need a recorded id | attempt, decide, review |
 | A precedent packet holds at most eight excerpts and 8 KB; a secret or machine path drops an excerpt; excerpts need the separate consent | packet_check |
 | `--approve-request <digest>` on a rule, advisor or host attempt settled on option 1 stores a permission approval for the afk permission hook (away_lease.record_permit: 64-hex digest, live lease, used once within 30 minutes); `check` never reads or consumes it | log, permit_subject |
-| `goal --items-file` appends up to 30 entries from `.finolabs/briefs/` to the covered repository's queue (30 open, 120 total) and increases its revision; `answers --items-file` replaces up to 20 screened question/answer pairs in that queue; queues are cleared with the lease | goal, answers, clear_queues |
+| `goal --items-file` appends up to 30 entries from `.finolabs/briefs/` to the covered repository's queue (30 open, 120 total) and increases its revision; `answers --items-file` replaces up to 20 screened question/answer pairs from the same folder; queues are cleared with the lease | goal, answers, clear_queues |
 | `repos` reads or writes the shared local registry without granting coverage; edit membership outside a live lease and change a coordinator during one only for a covered checkout | edit_repos, repo_registry |
 | `log --item <n>` belongs to action, merge and parked and names an item of this repository's queue; `--done` (action, merge) marks it done, a parked record marks it parked | log |
 | Logs are scoped to the covered repository and lease; an idle record needs an empty open queue and keeps its revision; a stopped or expired lease needs no idle record; session ids on idle or parked records are hashed | log |
@@ -359,11 +359,11 @@ def read_queue(folder, key, lease):
     if raw is None:
         return None
     queue = json.loads(raw)
-    if (not isinstance(queue, dict) or set(queue) != {'lease', 'revision', 'items', 'answers'}
+    if (not isinstance(queue, dict) or set(queue) - {'answers'} != {'lease', 'revision', 'items'}
             or not isinstance(queue['lease'], str) or type(queue['revision']) is not int or queue['revision'] < 1
             or not isinstance(queue['items'], list) or len(queue['items']) > MAX_QUEUE):
         raise ValueError('afk queue is invalid')
-    validate_answers(queue['answers'])
+    validate_answers(queue.setdefault('answers', []))
     for number, item in enumerate(queue['items'], 1):
         if (not isinstance(item, dict) or set(item) != {'n', 'label', 'kind', 'minutes', 'state'} or item['n'] != number
                 or item['kind'] not in QUEUE_KINDS or item['state'] not in ITEM_STATES
@@ -398,7 +398,11 @@ def live_repository(folder, current, command):
 
 
 def read_items_file(path, cap):
-    """Read a bounded JSON list from a regular file."""
+    """Read a bounded JSON list from a regular file under the briefs folder."""
+    path = Path(os.getcwd(), path)
+    parent = Path(os.path.realpath(path.parent))
+    if parent.parts[-2:] != ('.finolabs', 'briefs'):
+        raise Refusal('--items-file names a file under .finolabs/briefs/')
     fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     try:
         info = os.fstat(fd)
@@ -419,10 +423,6 @@ def read_items_file(path, cap):
 
 
 def items_file(path):
-    path = Path(os.getcwd(), path)
-    parent = Path(os.path.realpath(path.parent))
-    if parent.parts[-2:] != ('.finolabs', 'briefs'):
-        raise Refusal('--items-file names a file under .finolabs/briefs/')
     items = read_items_file(path, MAX_ITEMS)
     for number, item in enumerate(items, 1):
         if not isinstance(item, dict) or set(item) != {'label', 'kind', 'minutes'}:
@@ -453,7 +453,7 @@ def validate_answers(items):
 
 def answers(folder, args):
     lease, key = live_repository(folder, now(), 'answers')
-    items = read_items_file(Path(os.getcwd(), args.items_file), MAX_ANSWERS)
+    items = read_items_file(args.items_file, MAX_ANSWERS)
     validate_answers(items)
     queue = read_queue(folder, key, lease) or dict(lease=lease['id'], revision=1, items=[], answers=[])
     queue['answers'] = items
@@ -1449,6 +1449,8 @@ def github_targets(words, env):
             yield github_target(value if equal else following)
         elif token.startswith('-R') and len(token) > 2:
             yield github_target(token[2:])
+        elif flag == '--org' or (words[0] in {'variable', 'secret', 'ruleset'} and token.startswith('-o')):
+            yield None
         elif flag == '--hostname':
             host = value if equal else following
             if host.casefold() != 'github.com':
@@ -1457,11 +1459,14 @@ def github_targets(words, env):
             yield github_target(token)
         elif words and words[0] == 'api':
             endpoint = token.removeprefix('https://api.github.com/').lstrip('/')
-            if endpoint.startswith('repos/'):
+            endpoint_path = endpoint.partition('?')[0].casefold()
+            if endpoint_path.rstrip('/') == 'graphql' or endpoint_path.startswith('orgs/'):
+                yield None
+            elif endpoint.startswith('repos/'):
                 repo = endpoint.split('/')[1:3]
                 if repo != ['{owner}', '{repo}']:
                     yield github_target('/'.join(repo))
-        elif words[:1] == ['repo'] and index == 2 and re.fullmatch(r'[^-][^\s]*/[^\s]+', token):
+        elif words[:1] == ['repo'] and index >= 2 and re.fullmatch(r'[^-][^\s]*/[^\s]+', token):
             yield github_target(token)
 
 
@@ -1960,7 +1965,7 @@ def rules():
             '| `floor` (Tier 3, never approvable through Decide) | the request changes a credential or reads, prints, '
             'copies or sends a secret or key: the forms below |',
             '| `not-covered` (Tier 3) | the live lease does not cover the checkout, or the command names a different '
-            'GitHub or push target |',
+            'GitHub or push target. GitHub GraphQL and organization targets are outside repository coverage |',
             '| `guarded` (Tier 3) | `Default branch: guard` and a form of "Default-branch guard" below |',
             '| Tier 1 | everything else |',
             '| advisory | `Third-party instructions: guard`: instructions in issues, other people\'s pull request text, '

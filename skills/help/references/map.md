@@ -120,7 +120,7 @@ Paths below are relative to the full plugin root. There are two agent definition
 | `scripts/agent_processes.py` | Reads CPU use by process group for the opt-in load guard. |
 | `scripts/artificial_load.py` | Matches artificial-load commands for the heavy-job wrapper and gate. |
 | `scripts/assignments.py` | Parses, validates and renders the host config's `## Assignment matrix`, including each agent's `models` rules (which model for which kind, type or level, with a quota fallback); pure, reads no file and runs nothing. |
-| `scripts/auto_gate.py` | Stores local repository-window handoff/keep decisions for the opt-in auto gate. |
+| `scripts/auto_gate.py` | Stores local per-branch handoff/keep decisions for the opt-in auto gate, for 14 days. |
 | `scripts/auto_gate_hook.py` | Opt-in Claude Code gate that can deny the first file edit or recognized Bash branch or worktree start per repository window. Allows on errors and skips Monitor. |
 | `scripts/away_gate_hook.py` | Claude Code question gate: denies `AskUserQuestion` only for a repository covered by a live lease, never reads the question, allows on every error. |
 | `scripts/afk_overlay.py` | The afk overlay reader, trust anchor and Git index check shared by session start, afk and the instruction writer; `status` prints its state for `/setup doctor`. |

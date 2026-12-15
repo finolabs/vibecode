@@ -71,6 +71,7 @@ class SettingsHooksE2a(E2aRoot):
         self.repository = self.home / "repository"
         self.repository.mkdir()
         (self.repository / ".git").mkdir()
+        (self.repository / ".git/HEAD").write_text("ref: refs/heads/feature/synthetic\n")
         self.stop_transcript = (self.home / ".gemini/antigravity-cli/brain" / self.session /
                                 ".system_generated/logs/transcript_full.jsonl")
         self.stop_transcript.parent.mkdir(parents=True)
