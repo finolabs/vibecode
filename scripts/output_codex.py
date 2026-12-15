@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Cut stdout from plain Codex shell pipelines."""
+"""Cut stdout from plain Codex shell commands."""
 import sys
 from pathlib import Path
 
@@ -10,6 +10,7 @@ if __name__ == "__main__":
 import errno
 import json
 import os
+import pwd
 import re
 import select
 import time
@@ -17,7 +18,8 @@ import time
 PLAIN = re.compile(r"[a-zA-Z0-9_./,:=@%+\-]+")
 COMMAND = re.compile(r"[a-zA-Z0-9_./,:=@%+'\"&|; \t-]+")
 SESSION = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_-]{0,255}")
-OPERATORS = {"&&", "||", ";", "|"}
+OPERATORS = {"&&", "||", ";"}  # never a user's own pipe: pipefail would change its exit status
+SHELLS = {"zsh", "bash"}  # another login shell may not know pipefail
 ZSH_KEYWORDS = {"end", "foreach", "repeat", "nocorrect", "noglob"}
 BUILTINS = set("""
     . : alias autoload bg bind bindkey break builtin bye caller cd chdir command compadd comparguments
@@ -35,7 +37,7 @@ CHUNK = 65536
 
 
 def insertions(command, cwd):
-    """Find end offsets and kind hints of eligible pipelines without rebuilding any words."""
+    """Find end offsets and kind hints of eligible commands without rebuilding any words."""
     from output_bash import bash_words
     from output_cut_hook import command_kind
     from run_name_gate import ASSIGNMENT, RESERVED, tokens
@@ -43,7 +45,7 @@ def insertions(command, cwd):
     if not 0 < len(command) <= CHUNK or not COMMAND.fullmatch(command):
         return None
     items = tokens(command)
-    words, pipeline, places = [], [], []
+    words, places = [], []
     for kind, value in [*items, ("op", "")]:
         if kind == "word":
             if re.search(r"[;&|]", value.raw) or value.raw.startswith("="):
@@ -60,12 +62,9 @@ def insertions(command, cwd):
         if (not PLAIN.fullmatch(program.text) or program.text.startswith(("-", "=", "%"))
                 or ASSIGNMENT.match(program.raw) or program.raw in RESERVED or program.raw in ZSH_KEYWORDS):
             return None
-        pipeline.append(" ".join(word.text for word in words))
-        if value != "|":
-            if program.text not in BUILTINS:
-                end = words[-1].start + len(words[-1].raw)
-                places.append((end, command_kind("\n".join(pipeline))))
-            pipeline = []
+        if program.text not in BUILTINS:
+            end = words[-1].start + len(words[-1].raw)
+            places.append((end, command_kind(" ".join(word.text for word in words))))
         words = []
     if not places or bash_words(command, cwd, plain_exit=True) is None:
         return None
@@ -98,12 +97,16 @@ def decide(event):
                                    "updatedInput": {"command": "".join(updated)}}}
 
 
+def login_shell():
+    return os.path.basename(pwd.getpwuid(os.getuid()).pw_shell)
+
+
 def hook():
     try:
         from output_cut_hook import configuration, deadline
 
         with deadline(4):
-            if configuration() is not None:
+            if login_shell() in SHELLS and configuration() is not None:
                 raw = sys.stdin.buffer.read(CHUNK * 6 + 1)
                 if len(raw) <= CHUNK * 6:
                     answer = decide(json.loads(raw))

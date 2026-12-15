@@ -41,6 +41,9 @@ class CodexOutputTest(unittest.TestCase):
         self.addCleanup(env.stop)
         self.settings = self.root / "settings.json"
         self.configure({"enabled": True})
+        shell = mock.patch.object(codex, "login_shell", return_value="zsh")
+        self.shell = shell.start()
+        self.addCleanup(shell.stop)
 
     def configure(self, area):
         data = {"schema": 1, "converted": "2026-12-15"}
@@ -70,13 +73,14 @@ class CodexOutputTest(unittest.TestCase):
         accepted = (
             "ls", "ls -l", "  ls\t -a ", "git log --oneline", "git diff -- file", "cat plain.txt",
             "cat 'two words'", 'cat "two words"', "cat tw'o wor'ds", "cat ''", 'cat "single\'quote"',
-            "ls&&cat plain.txt", "ls || cat plain.txt", "ls ; cat plain.txt", "ls|cat", "ls | cat | wc -l",
-            "ls|cat;git log", "ls || cat|wc && uname", "cd sub && cat plain.txt", "cd 'two words'; ls",
+            "ls&&cat plain.txt", "ls || cat plain.txt", "ls ; cat plain.txt",
+            "ls;git log", "ls || cat plain.txt && uname", "cd sub && cat plain.txt", "cd 'two words'; ls",
             "export FLAG=yes; ls", "set -u; ls", "ls;", "ls; ", "'ls' -l", "./ls --mode=detail",
             'sh -c "exit 3"', "true && /usr/bin/false || ls", "export TEST=value; cd sub; ls",
         )
         refused = (
-            "", "ls > file", "cat < file", "ls 2>&1", "ls |& cat", "cat $(ls)", "cat `ls`", 'cat "$file"',
+            "", "ls > file", "cat < file", "ls 2>&1", "ls |& cat", "ls|cat", "ls | cat | wc -l",
+            "ls|cat;git log", "cat $(ls)", "cat `ls`", 'cat "$file"',
             "cat '$file'", "cat *.txt", "cat [xy]", "cat file?", "cat ~/file", "cat ^file", "cat =ls", "(ls)",
             "cat << END\ntext\nEND", "ls # comment", "ls&", "ls\ncat", "ls\rcat", "cat 'odd", 'cat "odd',
             "cat 'pipe|word'", 'cat "semi;colon"', "cat two\\ words", "X=foo cat plain.txt", "ls &&", "ls ||",
@@ -103,8 +107,14 @@ class CodexOutputTest(unittest.TestCase):
             with self.subTest(command=command):
                 self.assertEqual(self.invoke(self.event(command)), "")
 
-    def test_each_pipeline_has_only_its_kind_word(self):
-        command = "cd sub && python3 -m unittest suite | cat || git diff -- file; export FLAG=on; git log"
+    def test_a_shell_that_may_not_know_pipefail_is_left_alone(self):
+        for name, answers in (("bash", True), ("sh", False), ("dash", False), ("fish", False), ("", False)):
+            self.shell.return_value = name
+            with self.subTest(shell=name):
+                self.assertEqual(bool(self.invoke(self.event("ls"))), answers)
+
+    def test_each_command_has_only_its_kind_word(self):
+        command = "cd sub && python3 -m unittest suite || git diff -- file; export FLAG=on; git log"
         updated = self.rewrite(command)
         self.assertEqual(re.findall(r"--cut ([a-z-]+) synthetic-session", updated), ["test", "diff", "git-log"])
         self.assertTrue(self.invoke(self.event("cat alias.txt")))
@@ -119,7 +129,7 @@ class CodexOutputTest(unittest.TestCase):
             for command, code, rewritten in (
                 ("false", 1, False), ("/usr/bin/false", 1, True), ('sh -c "exit 3"', 3, True),
                 ("/usr/bin/false && /bin/echo skipped", 1, True),
-                ('sh -c "exit 3" | cat', 3, True), ("/bin/echo okay | /usr/bin/false", 1, True),
+                ("/usr/bin/false | cat", 0, False), ("/bin/echo okay | /usr/bin/false", 1, False),
                 ("cd sub && /bin/pwd", 0, True), ("cat absent.txt", 1, True),
             ):
                 with self.subTest(shell=shell, command=command):
@@ -127,7 +137,7 @@ class CodexOutputTest(unittest.TestCase):
                         return subprocess.run([shell, "-c", line], cwd=self.base, env=self.env,
                                               capture_output=True, timeout=5, check=False)
 
-                    baseline = run("set -o pipefail; " + command)
+                    baseline = run(command)
                     actual = run(self.rewrite(command) if rewritten else command)
                     self.assertEqual((baseline.returncode, actual.returncode), (code, code))
                     self.assertEqual((actual.stdout, actual.stderr), (baseline.stdout, baseline.stderr))
