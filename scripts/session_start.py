@@ -357,7 +357,7 @@ def main():
         if routing == "off":
             text = "\n".join(line for line in text.splitlines() if "coding-router" not in line) + "\n"
     except (OSError, UnicodeError):
-        text = ("Read skills, references, briefs, handovers and host or scoped instructions to the last line "
+        text = ("Read skills, references, briefs, handovers, host config and scoped instructions to the last line "
                 "with the file-read tool in line ranges, never through a shell command or search excerpt.\n"
                 "Invoke the delegate skill before handing work to another agent.\n")
         if routing == "on":

@@ -99,7 +99,7 @@ class SessionStartTest(SyntheticStateTest):
 
     def test_reads_whole_rules_on_startup_and_after_compaction(self):
         rule = (
-            "Read skills, references, briefs, handovers and host or scoped instructions to the last line "
+            "Read skills, references, briefs, handovers, host config and scoped instructions to the last line "
             "with the file-read tool in line ranges, never through a shell command or search excerpt."
         )
         for source in ("startup", "compact"):

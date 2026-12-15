@@ -53,7 +53,7 @@ Last step, once, after your final commit: `python3 -I <verify skill folder>/scri
 [Review and rework only. Name the production hardening and deferred items outside this run.]
 
 ## Constraints
-Read skills, references, briefs, handovers and host or scoped instructions to the last line with the file-read tool in line ranges, never through a shell command or search excerpt.
+Read skills, references, briefs, handovers, host config and scoped instructions to the last line with the file-read tool in line ranges, never through a shell command or search excerpt.
 - [Project rules that bind this task, quoted or pointed at by path]
 - [Files the agent must leave alone, e.g. the coordinator's task list or plan]
 - The smallest change that meets the acceptance criteria: no extra abstraction, options, tests or scale work, and tests run only as the Tests to run says, at checkpoints (`coding-router` "Proportion").

@@ -66,7 +66,7 @@ class BriefTest(unittest.TestCase):
         code, text = self.run_brief([CODE_FILE], "code")
         self.assertEqual(code, 0)
         self.assertIn(
-            "Read skills, references, briefs, handovers and host or scoped instructions to the last line "
+            "Read skills, references, briefs, handovers, host config and scoped instructions to the last line "
             "with the file-read tool in line ranges, never through a shell command or search excerpt.", text
         )
 
