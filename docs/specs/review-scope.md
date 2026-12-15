@@ -210,6 +210,8 @@ In "Reviews", after "Independence":
 
 Status: settled by owner decision, 10/12/2026 ("Duyệt cả gói": the whole package below, with R1 to R4 as recommended). The code lands in later pull requests: `heavy_run.py run --batch` in one dispatched separately, the rest after it. Line numbers are those of `dev/v0.4.0` at `2f28f1c9`.
 
+Replaced in part (owner decision, 15/12/2026): in a repository that uses a release branch, `version-flow.md` replaces the ready point of I1, the review kinds of unit and release pull requests and, in I5, items 2 and 4: the full run starts when every unit has merged, a unit that lands later sends the version back to its own review and merge, each cause gets its own fix pull request, a fix loop reruns only the failed and affected modules, and the full suite runs once more at the last head. It builds R2.
+
 ### I1. What changes
 
 Part C lands each spec as one unit; worker mode (`docs/specs/worker-mode.md`) makes the delegate's single `verify_claim.py` run the task layer's test evidence. 0.4.0 showed that most of the test time went to many small runs, each paying admission, and to tests repeated on every review round. Part I keeps part C's unit and moves the tests to three **test points**:
@@ -275,9 +277,9 @@ Evidence: in 0.4.0 the per-module rerun on `dev/v0.4.0` ran 61 modules in 7,698 
 ### I5. The release point
 
 1. **Owner.** The release coordinator, the session that cut the release branch.
-2. **Start.** When every unit PR of the release has merged, or earlier when the owner says so; a unit that merges later gets its own ready point and a second release-point batch over its modules.
+2. **Start** (replaced by `version-flow.md` where a release branch is used). When every unit PR of the release has merged, or earlier when the owner says so; a unit that merges later gets its own ready point and a second release-point batch over its modules.
 3. **Run.** One `heavy_run.py run --batch --baseline main` over the full module list at the release branch head. New failures are told from pre-existing ones by the baseline. A new failure is traced to its unit by bisecting over the release branch's first-parent merges (one per unit PR), about log2(N) runs of one module. A regression test that passes at the base while claiming a fix is reported as not red.
-4. **Fixes.** The test-fix work is one part C unit, `test-fix/vX.Y.Z`, cut from the release branch: one task per cluster, each a normal worker brief with its cluster's failing tests as acceptance criteria. Fixers keep worker mode in full (the final `verify_claim.py`, its receipt and the accept gate). Its pull request into the release branch gets the review kinds its files need. A second release-point batch at the new head must report no new failure.
+4. **Fixes** (replaced by `version-flow.md` where a release branch is used). The test-fix work is one part C unit, `test-fix/vX.Y.Z`, cut from the release branch: one task per cluster, each a normal worker brief with its cluster's failing tests as acceptance criteria. Fixers keep worker mode in full (the final `verify_claim.py`, its receipt and the accept gate). Its pull request into the release branch gets the review kinds its files need. A second release-point batch at the new head must report no new failure.
 5. **Pre-existing failures.** Each is recorded in the release record with the owner's disposition; a failure in a module the release touched blocks the release PR (R4).
 6. **Diagrams after fixes.** Part B's diagram pull request opens after the test-fix unit merges.
 

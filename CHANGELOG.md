@@ -4,6 +4,7 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 ## [Unreleased]
 
+- Version flow ([spec](docs/specs/version-flow.md), owner decision 15/12/2026): while a release branch is open, each unit pull request gets a code review, the full test suite runs once every unit is merged, fixes are reviewed on their own, and one security review covers the whole version before it reaches the default branch. `coding-router` holds the order.
 - Delegation and review routing skip installs or Antigravity model pools with a recorded quota failure until quota returns.
 - The run-name gate keeps working on a dispatch ledger above 4 MiB: it reads only the last 4 MiB.
 - Large worktree, merge, review, log, handover and verification reports omit routine detail. Use `--full` for the complete report. Blocking lines stay visible.
