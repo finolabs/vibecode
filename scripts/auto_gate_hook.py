@@ -434,7 +434,7 @@ def main():
             # Claude Code's documented PreToolUse JSON decision, with exit 0.
             os.write(1, b'{"hookSpecificOutput":{"hookEventName":"PreToolUse",'
                      b'"permissionDecision":"deny","permissionDecisionReason":'
-                     b'"Retrying without a recorded decision will not pass while denials remain. '
+                     b'"A retry without a recorded decision is denied. '
                      b'Record a handoff with ledger.py start --kind implement --branch <name> '
                      b'or a keep with record.py keep --branch <name>. Repeat the same call after recording the decision."}}\n')
         elif result == "exhausted":

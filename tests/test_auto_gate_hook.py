@@ -102,7 +102,7 @@ class AutoGateHookTest(unittest.TestCase):
     def test_denial_explains_retry_and_names_both_branch_commands(self):
         decision = json.loads(self.run_hook())["hookSpecificOutput"]
         reason = decision["permissionDecisionReason"]
-        self.assertIn("Retrying without a recorded decision will not pass", reason)
+        self.assertTrue(reason.startswith("A retry without a recorded decision is denied. "), reason)
         self.assertIn("ledger.py start --kind implement --branch <name>", reason)
         self.assertIn("record.py keep --branch <name>", reason)
         self.assertIn("Repeat the same call after recording the decision.", reason)
