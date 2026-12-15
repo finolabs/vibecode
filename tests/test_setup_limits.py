@@ -32,8 +32,8 @@ INVENTORY = [
     (5, "Let Antigravity run this exact test command again in this repository without asking?", "features/delegation.md"),
     (6, "Let this plugin check your AI usage limits before sharing work with helpers?", "features/quota.md"),
     (6, "Use the programs at the locations shown to check your AI usage limits?", "features/quota.md"),
-    (8, "Let your AI provider review your saved instructions during setup checks?", "features/roles.md"),
-    (9, "Set up this AI helper to post its own review comments on this repository’s pull requests?", "features/roles.md"),
+    (8, "Let your AI provider review your saved instructions during setup checks?", "features/instruction-check.md"),
+    (9, "Set up this AI helper to post its own review comments on this repository’s pull requests?", "features/review-posting.md"),
     (10, "Let this plugin keep a private record of how its skills and helpers are used on this computer?", "features/metrics.md"),
     (15, "Set up Antigravity to ask for a fresh session when a saved conversation grows too large?", "features/compaction.md"),
     (15, "Save the shown Antigravity session stop and its size limit?", "features/compaction.md"),
@@ -74,10 +74,10 @@ RETIRED = [
     "Run each task's own tests in this repository instead of deferring them to the test points?",
     "Gather a version's pull requests on one release branch?", "Save this assignment matrix", "Save this decision matrix?",
 ]
-OLD_WORDS = ["afk", "auto-merge", "companions", "compaction", "delegation", "metrics", "project", "quota", "release", "roles",
+OLD_WORDS = ["afk", "auto-merge", "companions", "compaction", "delegation", "metrics", "project", "quota", "release",
              "verify", "instructions", "convert", "rollback", "doctor", "scan", "mode [args]"]
 PREREQUISITES = {
-    "delegation": "the agent scan", "quota": "the agent scan", "roles": "the agent scan",
+    "delegation": "the agent scan", "quota": "the agent scan", "review-posting": "the agent scan", "instruction-check": "nothing",
     "metrics": "the plugin's hooks installed", "project": "metrics consent",
     "afk": "nothing", "compaction": "nothing for the native threshold", "companions": "nothing",
     "verify": "a git repository", "auto-merge": "nothing", "release": "a git repository",
@@ -95,7 +95,7 @@ class SizeLimitTests(unittest.TestCase):
         skill = (SKILL / "SKILL.md").read_text()
         self.assertLessEqual(len(skill.splitlines()), 70)
         self.assertLessEqual(len(skill.encode()), 10000)
-        self.assertEqual(len(FEATURES), 11)
+        self.assertEqual(len(FEATURES), 12)
         for path in FEATURES:
             text = path.read_text()
             self.assertLessEqual(len(text.splitlines()), 80, path.name)
@@ -323,7 +323,7 @@ class PrerequisiteTests(unittest.TestCase):
             self.assertIn(PREREQUISITES[path.stem], lines[1], path.name)
 
     def test_declining_a_prerequisite_ends_the_dependent_without_recording_consent(self):
-        for name in ("delegation", "quota", "roles"):
+        for name in ("delegation", "quota", "review-posting"):
             self.assertIn("declining it ends", (REFS / "features" / (name + ".md")).read_text())
         self.assertIn("declining it ends that step without recording any", (REFS / "features/metrics.md").read_text())
         self.assertIn("leaves this feature pending", (REFS / "features/project.md").read_text())
@@ -334,8 +334,8 @@ class PrerequisiteTests(unittest.TestCase):
                       "An old word or a sentence that names a grant opens it even when answered"):
             self.assertIn(words, core)
 
-    def test_judge_defaults_to_host_when_roles_is_never_run(self):
-        self.assertIn("If `roles` is never run the judge is `host`", (REFS / "features/roles.md").read_text())
+    def test_judge_defaults_to_host_without_an_assignment(self):
+        self.assertIn("without a matrix no role is set and the judge is `host`", (REFS / "matrix.md").read_text())
 
 
 class EntryAndVocabularyTests(unittest.TestCase):
@@ -362,9 +362,17 @@ class EntryAndVocabularyTests(unittest.TestCase):
         self.assertEqual(sorted(rows), sorted(OLD_WORDS))
         for word, procedure in rows.items():
             self.assertTrue((REFS / procedure).is_file(), word)
-        for path in FEATURES:  # `project` is now its own command, the flow of core.md
-            self.assertEqual(rows[path.stem], "core.md" if path.stem == "project" else "features/" + path.name)
+        for path in FEATURES:
+            if path.stem in ("instruction-check", "review-posting"):
+                self.assertNotIn(path.stem, rows)
+            else:
+                self.assertEqual(rows[path.stem], "core.md" if path.stem == "project" else "features/" + path.name)
         self.assertIn("with no notice", table)
+        legacy = "/setup " + "roles"
+        self.assertEqual(
+            [line for line in skill.splitlines() if legacy in line],
+            [f'For `{legacy}`, say "Roles are now part of delegation." Then run the same flow as `/setup delegation`.'],
+        )
 
     def test_three_entry_forms_and_sentence_rules(self):
         skill = (SKILL / "SKILL.md").read_text()
@@ -474,8 +482,8 @@ GRANTS = {
     7: ("heavy-gate.md", "Turn on the heavy-job gate, which stops a heavy command in Claude Code"),
     8: ("sandbox.md", "Run every delegated agent inside one shared sandbox"),
     9: ("sandbox.md", "Allow dispatches for <families> through the wrapper shown"),
-    10: ("features/roles.md", "Let your AI provider review your saved instructions during setup checks?"),
-    11: ("features/roles.md", "Set up this AI helper to post its own review comments"),
+    10: ("features/instruction-check.md", "Let your AI provider review your saved instructions during setup checks?"),
+    11: ("features/review-posting.md", "Set up this AI helper to post its own review comments"),
     12: ("security-fallback.md", "When every other AI helper that could review is out of quota"),
     13: ("features/quota.md", "Let this plugin check your AI usage limits before sharing work with helpers?"),
     14: ("features/metrics.md", "Let this plugin keep a private record of how its skills and helpers are used"),
@@ -495,7 +503,7 @@ GRANTS = {
 }
 # What each old word must reach: a phrase in its procedure, or in the file that procedure links for it.
 OLD_WORD_CONTENT = {
-    "delegation": "project_progress.py settings --set parallel=", "roles": GRANTS[11][1], "quota": GRANTS[13][1],
+    "delegation": "project_progress.py settings --set parallel=", "quota": GRANTS[13][1],
     "afk": "Which AI apps may run while you are away?", "metrics": GRANTS[14][1], "compaction": GRANTS[16][1],
     "companions": "companions.md", "instructions": GRANTS[22][1], "mode [args]": "--delegation-mode auto",
     "scan": "agent_scan.py", "project": "| Project row |", "verify": "checks_setup.py receipt on",
@@ -524,22 +532,24 @@ class SimpleSetupContractTests(unittest.TestCase):
                     for number in range(int(first), int(last or first) + 1):
                         homes.setdefault(number, set()).update(re.findall(r"`([\w/.-]+\.md)`", cells[-1]) or ["core.md"])
         project = grants.split("`/setup project` asks:", 1)[1].split("\n", 1)[0]
+        project_homes = {}
+        for numbers, home in re.findall(r"(G\d+(?:/G\d+)*)(?:(?!G\d)[^`])*`([\w/.-]+\.md)`", project):
+            for number in re.findall(r"G(\d+)", numbers):
+                project_homes.setdefault(int(number), set()).add(home)
+        self.assertEqual(homes.keys() | project_homes.keys(), GRANTS.keys())
         for number, (home, question) in GRANTS.items():
             with self.subTest(grant=number):
-                self.assertTrue(number in homes or "G%d" % number in project, number)
-                listed = homes.get(number) or set(re.findall(r"`([\w/.-]+\.md)`", project))
-                reached = set(listed)
-                for name in listed:  # the listed home, or a file it links for that grant
-                    text = (REFS / name).read_text()
-                    reached.update(str((Path(name).parent / link)).replace("features/../", "")
-                                   for link in re.findall(r"\]\(([\w./-]+\.md)(?:#[^)]*)?\)", text))
-                self.assertIn(home, reached)
+                for listed in (mapping[number] for mapping in (homes, project_homes) if number in mapping):
+                    reached = set(listed)
+                    for name in listed:  # the listed home, or a file it links for that grant
+                        text = (REFS / name).read_text()
+                        reached.update(os.path.normpath(Path(name).parent / link)
+                                       for link in re.findall(r"\]\(([\w./-]+\.md)(?:#[^)]*)?\)", text))
+                    self.assertIn(home, reached)
                 text = (REFS / home).read_text()
                 self.assertEqual(text.count(question), 1)
                 after = text[text.index(question):]
-                self.assertRegex(after[:1500], r"\bYes\b")
-                self.assertRegex(after[:1500], r"\bNo\b")
-                self.assertRegex(after[:2500], r"(?i)\bundo\b")
+                self.assertRegex(after, r"^[^\n]*\nYes: [^\n]+\nNo: [^\n]+\nUndo: [^\n]+\nChoices: [^\n]+")
                 self.assertNotIn(question, approval)
                 self.assertNotIn(question, tables)
                 self.assertNotRegex(approval, r"\bG%d\b" % number)
@@ -617,7 +627,7 @@ class SimpleSetupContractTests(unittest.TestCase):
         self.assertIn("only when the preview's list equals the argv shown", verify)
         self.assertIn("Never the scan: no helper program starts and no data folder is created before an answer", project)
         self.assertIn('else rows that need helpers say "run /setup first"', project)
-        for name in ("delegation.md", "roles.md"):
+        for name in ("delegation.md", "review-posting.md"):
             self.assertIn('"run /setup first"', (REFS / "features" / name).read_text())
         undo = next(line for line in (REFS / "features/delegation.md").read_text().splitlines()
                     if line.startswith("Undo:") and "name" in line and "handoff" in line)
@@ -649,7 +659,7 @@ class SimpleSetupContractTests(unittest.TestCase):
         core = (REFS / "core.md").read_text()
         block = section(core, "```markdown\n## Agent skills", "```")
         self.assertNotIn("may post", block)
-        posting = (REFS / "features/roles.md").read_text().split("## Review posting", 1)[1]
+        posting = (REFS / "features/review-posting.md").read_text()
         question = GRANTS[11][1]
         step = posting[:posting.index(question)]
         self.assertIn("`instructions_write.py preview", step)
@@ -661,7 +671,7 @@ class SimpleSetupContractTests(unittest.TestCase):
         for name in ("PRIVACY.md", "skills/delegate/references/agents/antigravity.md",
                      "skills/review-gate/references/reviewers.md", "skills/help/references/skills/review-gate.md"):
             text = (ROOT / name).read_text()
-            self.assertNotIn("/setup roles", text, name)
+            self.assertNotIn("/setup " + "roles", text, name)
             self.assertIn("/setup project", text, name)
 
     def test_fresh_install_records_its_version_before_the_first_write(self):

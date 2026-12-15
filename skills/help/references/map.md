@@ -61,7 +61,7 @@ The skill folders and their purposes match the README.
 | Handing one task to another agent (Claude Code, Codex, Antigravity, ZCode) with a brief, or restarting a timed-out run | `handoff`, which loads `delegate` for the route and gates | `/handoff` for a portable handoff document |
 | Briefing a review or rework run | `handoff` (proportion and out of scope, plus dispositions for rework), `review-gate` (convergence) | |
 | Giving work to another agent, splitting work across agents, choosing an agent and model, parallel dispatch, quota, a watched run that stalls | `delegate` | |
-| Which agent takes which work: who implements a work type at a level, who reviews, who plans, who advises and who judges | `delegate`, whose `route_pick.py pick` answers from `decision-matrix.json` when it is in force, else from the assignment matrix, before each dispatch (a preference, never a block); set the matrix with `/setup delegation`, convert it to `decision-matrix.json` through the `/setup doctor` fix, roles with `/setup roles` and review posting with `/setup project` | |
+| Which agent takes which work: who implements a work type at a level, who reviews, who plans, who advises and who judges | `delegate`, whose `route_pick.py pick` answers from `decision-matrix.json` when it is in force, else from the assignment matrix, before each dispatch (a preference, never a block); set the matrix with `/setup delegation`, convert it to `decision-matrix.json` through the `/setup doctor` fix, and set up review posting with `/setup project` | |
 | Stopping or switching and wanting the work continued later by a new session or another agent | `handoff` (Resume mode: writes a handover note and launches nothing) | |
 | Every coordinator should save before quota runs out | `handoff all` | Costs one turn per recipient. |
 | The coordinating host ran out of quota | Use `handoff takeover` in one checkout, or `handoff takeover all` to survey and pick repositories from any folder. | |
@@ -80,7 +80,9 @@ The skill folders and their purposes match the README.
 | Project drift, a story or spec completing, a release being prepared, or work growing past its goal | `advisor` (`/advisor goal`), sent by `coding-router` "Over signals" | |
 | Confirm outcome anchors, work records or project settings | `/setup instructions` for conventions/anchors; `/setup project` for settings, local by default | |
 | Save which checks a repository runs before a push (read from its CI, `package.json`, `pyproject.toml` or `Makefile`) | `/setup verify` (reads the files, runs nothing, saves after a yes) | |
-| Assign review families or the rework limit (the judge is always the small host model); review posting | `/setup roles`; posting in `/setup project` | |
+| Assign review or planning roles, or set the rework limit | `/setup delegation` | |
+| Allow the provider to review saved instructions during setup checks | `/setup allow instruction checks` | Its own approval |
+| Set up review posting or same-family security fallback | `/setup project` | Each has its own approval |
 | Let a pull request that passes `merge_check.py` merge without asking you | `/setup auto-merge` (off by default; user scope or this repository, which wins) | |
 | Record where this repository's tests will run: deferred to the ready point and a release branch's full suite (the default), or each task's own tests; hosted CI as a runner | `/setup release` (two project keys, each after a yes; `project_progress.py settings --show release` prints them; `verify`'s checkpoint tests still apply, whatever the value) | |
 | Gather units on one release branch or use a local development build | `/setup release` for this repository, or user setup for defaults. `dev_build.py show` reads settings and approvals. | |

@@ -19,7 +19,8 @@ class WorkTrackingSkillsTests(unittest.TestCase):
             self.assertNotIn(old, text)
 
     def test_every_feature_has_exactly_one_scope(self):
-        expected = {'delegation': 'user', 'roles': 'user', 'quota': 'user', 'afk': 'user', 'metrics': 'user',
+        expected = {'delegation': 'user', 'instruction-check': 'user', 'review-posting': 'project',
+                    'quota': 'user', 'afk': 'user', 'metrics': 'user',
                     'compaction': 'user', 'companions': 'user', 'project': 'project'}
         for name, scope in expected.items():
             heading = read('references/features/%s.md' % name).splitlines()[0]
