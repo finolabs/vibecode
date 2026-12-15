@@ -26,8 +26,8 @@ The effective `release-branch` setting is on (the approved project settings, els
 | `unit-merge` | it has them | merge on the owner's go or under auto-merge | another review or test round |
 | `version-test` | every unit is merged; the last run has no open failure and no clean full run holds at the release branch head | open the release pull request as a draft; run the full suite once | security review |
 | `test-fix` | the last run at the head has new failures, or a fix pull request is open | one fix pull request per cause; its code review covers the fix only; after the merge rerun the failed and affected modules | security review, review of the rest |
-| `version-security` | the full suite is clean at the head; no counted security approval covers it | mark the release pull request ready; one security review of the whole version | code review of covered commits |
-| `security-fix` | an open security finding has no merged fix | a fix pull request as in `test-fix`; after the merge the stage is `version-test` again at the new head, and then the next security round covers only the fix and the open finding ids | a new whole review |
+| `version-security` | the full suite is clean at the head; no counted security approval covers it, or a part of a split review has not ruled at the head yet | mark the release pull request ready; one security review of the whole version, every part of a split before any fix is merged | code review of covered commits |
+| `security-fix` | an open security finding has no merged fix, and the review that found it is complete at its head (a whole review, every part of the split, or a fix round) | a fix pull request as in `test-fix`; after the merge the stage is `version-test` again at the new head, and then the next security round covers only the fix and the open finding ids | a new whole review |
 | `release` | coverage, full suite and security review all hold at the head | merge the release pull request on the owner's go; tag per `versioning` | |
 | `unknown` | evidence is missing, unreadable or contradicts itself | the reason is printed; settle it first | any step that depends on it |
 
@@ -37,7 +37,7 @@ The effective `release-branch` setting is on (the approved project settings, els
 
 ### `release_stage.py` (new, `review-gate`)
 
-`release_stage.py [--repo <owner/name>] [--json]` prints the stage, the next action and what is missing, one line each. It reads the release branch, the open pull requests into it and the release pull request through the same host CLI calls `merge_check.py` uses, the posted review markers, the batch receipts of `heavy_run.py run --batch` and, where `hosted-ci` is on, the hosted checks of the release pull request. It decides nothing new: which reviews count is `merge_check.py`'s answer, which tests count is its batch or hosted check answer.
+`release_stage.py [--repo <owner/name>] [--json]` prints the stage, the next action and what is missing, one line each. It reads the release branch, the open pull requests into it and the release pull request through the same host CLI calls `merge_check.py` uses, the posted review markers, the batch receipts of `heavy_run.py run --batch`, the receipts of `checks.py run` and, where `hosted-ci` is on, the hosted checks of the release pull request. It decides nothing new: which reviews count is `merge_check.py`'s answer, and whether the full run is clean at the head is the answer of its version mode ("Tests" below), the receipt of a full approved check list included. `review_route.py` asks the same function before it routes a security review.
 
 It saves the last answer in the private state folder, `state/release-stage/<repository code>.json`: stage, head, version, time, counts. No title, path, finding text or branch name other than the version. Hooks read only that file.
 
@@ -69,7 +69,7 @@ A version is larger than one reviewer can read. The coordinator splits it by pil
 
 After a security fix the head moves, and the parts that approved do not run again. One **fix round** covers the version at the new head instead:
 
-- **Base.** The earlier head where every part of one `n`, or one whole review, has a counted verdict, `APPROVE` or `REWORK`. Until every part has ruled there, the missing parts come first and there is no fix round.
+- **Base.** The earlier head where every part of one `n`, or one whole review, has a counted verdict, `APPROVE` or `REWORK`. Until every part has ruled there, the missing parts come first: no security fix is merged, since a merge moves the head and a part can no longer be posted at the old one, and there is no fix round.
 - **Scope.** The difference between that head and the new one, whole and with its consumers, and every open finding id of every part. Code that did not change keeps the verdict it got at the base head.
 - **Marker.** One security review with no `part=` field. It counts for the whole version when it approves at the new head and rules on exactly the open ids of all the parts.
 - **Next rounds.** A fix round that ends in `REWORK` is itself the base of the next one.
@@ -112,7 +112,7 @@ Codex has only the session-start line. Antigravity has no plugin hooks, so `rule
 ## Acceptance
 
 1. Asked to "review this PR", "run the tests" or "is it ready to release", an agent takes the table's next action at each stage. The same three requests in a repository without a release branch, and in one whose rules ask for a security review per pull request, follow that repository's rules.
-2. `release_stage.py` names each stage from fixtures, and gives `unknown` for two release branches, a missing receipt folder and an unreadable setting.
+2. `release_stage.py` names each stage from fixtures, stays at `version-security` while one part has a `REWORK` and another has not ruled, reaches `version-security` with a full approved check list receipt and hosted checks off, and gives `unknown` for two release branches, a missing receipt folder and an unreadable setting.
 3. `review_route.py` refuses a security review on a unit pull request and an early one on the release pull request, and allows both with `add=security` and after a clean run.
 4. `merge_check.py` unit mode passes with a code review alone and still blocks on a missing docs or UI review, a `REWORK` and a failed hosted check. A pull request into a branch that only looks like a release branch, or without the setting, gets today's rules.
 5. Version mode blocks on one uncovered commit, a conflict resolution outside the changelog, a missing full run, a run at an older head and a missing security part. It passes above 300 changed files; with a fix round that rules on every open id over a complete set of parts, and blocks when a part never ruled at the base head or an id is left out; and with a full run of the approved check list at the head, hosted checks off.

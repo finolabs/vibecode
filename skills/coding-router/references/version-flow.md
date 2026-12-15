@@ -8,13 +8,13 @@ Read the table from the top and take the first row that matches.
 
 | Stage | You are here when | Do next | Leave for later |
 | --- | --- | --- | --- |
-| `security-fix` | an open security finding has no merged fix | one fix pull request per cause, with a code review of the fix only; merge; rerun the affected modules. Then `version-test`, and a security round on only the fix and the open findings | a new whole review |
+| `security-fix` | an open security finding has no merged fix, and every part of the review that found it has ruled | one fix pull request per cause, with a code review of the fix only; merge; rerun the affected modules. Then `version-test`, and a security round on only the fix and the open findings | a new whole review |
 | `test-fix` | the last test run has new failures, or a test-fix pull request is open | one fix pull request per cause, with a code review of the fix only; merge; rerun the failed and affected modules | security review |
 | `build` | a unit of the version is a draft or not in a pull request yet | finish it; its delegate runs its own targeted tests once | full suite, security review |
 | `unit-review` | a ready unit pull request lacks an approved review its content needs | one code review (docs or UI by content) | full suite, security review |
 | `unit-merge` | a reviewed unit pull request is open | merge on the owner's go or under auto-merge | another review or test round |
 | `version-test` | every unit is merged and no clean full run holds at the head | open the release pull request as a draft if there is none; run the full suite once on the release branch | security review |
-| `version-security` | the full run is clean at the head and no security approval covers it | mark the release pull request ready; one security review of the whole version, in parts by pillar | code review of covered commits |
+| `version-security` | the full run is clean at the head and no security approval covers it, or a part has not ruled yet | mark the release pull request ready; one security review of the whole version, in parts by pillar; let every part rule before you merge a fix | code review of covered commits |
 | `release` | every commit is covered by a code review, and the full run and the security approval hold at the head | merge the release pull request on the owner's go; tag (`versioning`) | |
 | `unknown` | evidence is missing or contradicts itself | settle that first | every step that depends on it |
 
