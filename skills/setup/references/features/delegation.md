@@ -18,8 +18,6 @@ Undo: Restore the previous sections or edit them through setup.
 Choices: "Yes, save the helper settings" / "No, leave the file unchanged".
 Leave unknown commands as questions in the file rather than guesses.
 
-When saved helper commands log under other names, follow [Run log names](../run-log-names.md).
-
 Offer [load guard](../load-guard.md), then [shared sandbox](../sandbox.md). On Claude Code, [heavy-job gate](../heavy-gate.md).
 Ask as free text, inside the repository being set up: "How many agent runs may work at the same time in this repository?"
 Recommend a small number such as 3; accept an integer from 1 to 32; without an answer the repository keeps the default of 3. Runs of one family share quota pools; the limit counts only this repository.

@@ -13,7 +13,7 @@ All notable changes to this plugin are documented here. The format follows [Keep
 - `ledger.py start --details` prints the run's label, slug and log stem after the id.
 - `delegate_env.py` passes the ledger label to a covered `claude -p` run as `-n`, and refuses a different run name (exit 64).
 - On Claude Code, the run-name gate denies a dispatch whose Bash description or stdout log name does not match its ledger record. `FNL_RUN_NAME_GATE=off` turns it off.
-- `run_log_names.py` lists saved headless forms without a log stem redirect and migrates them after a preview.
+- The gate checks the log name only for a host config that setup writes new in 0.4.1. An existing host config keeps its saved forms, and the gate checks only the description.
 - The host template writes every headless run's stdout to its literal log stem; the Codex log is `<log stem>.log`.
 - A handover save or take keeps the recorded coordinator when the session ID cannot be matched.
 - Single-repository and all-repository handovers share an advisory stop procedure. The replacement reuses the outgoing coordinator's recorded confirmation.
