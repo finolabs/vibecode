@@ -10,6 +10,7 @@ from output_store import RUN, STATE, STORE, TEMP_PARENT
 PROTECTED_NAMES = re.compile(
     r"skills|references|rules|agents|instructions|notes|memories|memory|briefs?|handovers?|constitution|"
     r"(?:skills?|references?|rules?|agent|instructions?|claude(?:\.local)?|agents(?:\.[a-z0-9_-]+)?|gemini|"
+    r"copilot-instructions|"
     r"host(?:-template)?|notes?|memory|memories|briefs|handovers)\.md|(?:[a-z0-9]+[-_])*(?:constitution|brief|handover)"
     r"(?:[-_][a-z0-9]+)*\.md|settings(?:\.local)?\.json|config\.toml|\.claude\.json|\.mcp\.json", re.I)
 CREDENTIAL_FILES = re.compile(
@@ -31,7 +32,7 @@ RULE_SCRIPTS = {
     "brief_check.py", "review_brief.py", "handover_state.py", "handover_survey.py",
     "instructions_write.py", "session_start.py", "precompact.py",
 }
-FILE_READERS = {"cat", "sed", "head", "tail", "less", "more", "bat", "nl", "awk"}
+FILE_READERS = {"cat", "tac", "sed", "head", "tail", "less", "more", "bat", "nl", "awk"}
 ASSIGNMENT = re.compile(r"([a-zA-Z_][a-zA-Z0-9_]*)=(.*)", re.S)
 VARIABLE = re.compile(r"\$(?:\{([a-zA-Z_][a-zA-Z0-9_]*)\}|([a-zA-Z_][a-zA-Z0-9_]*))")
 OTHER_PARAMETER = re.compile(r"\$[a-zA-Z0-9_@*#?\$!{\-]")

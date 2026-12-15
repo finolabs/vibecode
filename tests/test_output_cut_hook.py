@@ -123,7 +123,7 @@ class OutputCutTest(unittest.TestCase):
         names = (
             "skills/work/SKILL.md", "references/detail.md", "rules/local.md", "agents/reviewer.md",
             "SKILL.md", "CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", "AGENTS.afk.md", "AGENTS.override.md",
-            "GEMINI.md", "host.md", "host-template.md", "settings.json", "project-constitution.md",
+            "GEMINI.md", "copilot-instructions.md", "host.md", "host-template.md", "settings.json", "project-constitution.md",
             "dispatch-brief.md", "notes/context.md", "notes.md", "last-handover.md", "MEMORY.md", "memories/record.md",
             str(self.store / "sample" / "1-log.txt"),
         )
@@ -363,12 +363,12 @@ class OutputCutTest(unittest.TestCase):
         self.assertFalse(self.store.exists())
 
     def test_unsupported_control_is_a_pass_without_an_error(self):
-        original = PADDING + chr(0x9b) + "31m"
-        self.assertEqual(self.run_hook(self.bash(original)), "")
-        self.assertEqual(self.run_hook(self.read(content=original)), "")
+        for original in (PADDING + chr(0x9b) + "31m", PADDING + "\x1b!\x1b[31mred"):
+            self.assertEqual(self.run_hook(self.bash(original)), "")
+            self.assertEqual(self.run_hook(self.read(content=original)), "")
         self.assertFalse(self.store.exists())
         counts = json.loads((self.state / self.hook.COUNTERS).read_bytes())
-        self.assertEqual(counts, {"judged": 2, "cut": 0, "errors": 0, "consecutive_errors": 0,
+        self.assertEqual(counts, {"judged": 4, "cut": 0, "errors": 0, "consecutive_errors": 0,
                                   "last_error": ""})
 
     def test_credential_commands_files_and_scan_refusals_never_store(self):

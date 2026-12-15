@@ -399,10 +399,8 @@ def cut(item, directory=None, number=1, *, hint=None, temporary=False):
         return None
     try:
         hits = scan(content, ((start, end) for _, start, end, _ in fragments))
-    except ValueError as error:
-        if str(error) == "unsupported control":
-            return None
-        raise
+    except ValueError:
+        return None  # the scan refuses this text or reached a limit: it stays whole and is not a fault of the hook
     masked, masked_count = mask(content, hits)
     lines = lines_of(masked) if content.endswith("\n") else masked.split("\n")
     if tool == "Read":

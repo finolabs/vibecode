@@ -39,8 +39,11 @@ WINDOW = 5
 CHUNK = 65536
 
 
-def insertions(command, cwd):
-    """Find end offsets and kind hints of eligible commands without rebuilding any words."""
+def insertion(command, cwd):
+    """The end offset and kind hint of the last command of the line, when it is eligible, without rebuilding any words.
+
+    Only the last one: a pipe runs its command in a subshell, and an earlier one may be a shell function or a builtin that
+    sets up what follows (`nvm use 20 && npm test`), which no word list can tell."""
     from output_bash import bash_words
     from output_cut_hook import command_kind
     from run_name_gate import ASSIGNMENT, RESERVED, tokens
@@ -48,7 +51,7 @@ def insertions(command, cwd):
     if not 0 < len(command) <= CHUNK or not COMMAND.fullmatch(command):
         return None
     items = tokens(command)
-    words, places = [], []
+    words, place = [], None
     for kind, value in [*items, ("op", "")]:
         if kind == "word":
             if re.search(r"[;&|]", value.raw) or value.raw.startswith("="):
@@ -65,13 +68,14 @@ def insertions(command, cwd):
         if (not PLAIN.fullmatch(program.text) or program.text.startswith(("-", "=", "%"))
                 or ASSIGNMENT.match(program.raw) or program.raw in RESERVED or program.raw in ZSH_KEYWORDS):
             return None
+        place = None
         if program.text not in BUILTINS:
             end = words[-1].start + len(words[-1].raw)
-            places.append((end, command_kind(" ".join(word.text for word in words))))
+            place = end, command_kind(" ".join(word.text for word in words))
         words = []
-    if not places or bash_words(command, cwd, plain_exit=True) is None:
+    if place is None or bash_words(command, cwd, plain_exit=True) is None:
         return None
-    return places
+    return place
 
 
 def decide(event):
@@ -88,16 +92,13 @@ def decide(event):
     if any(not os.path.isabs(path) or not PLAIN.fullmatch(path) for path in (python, script)):
         return None
     command = inputs["command"]
-    places = insertions(command, Path(cwd))
-    if not places:
+    place = insertion(command, Path(cwd))
+    if place is None:
         return None
-    updated, start = ["set -o pipefail; "], 0
-    for end, hint in places:
-        updated += [command[start:end], f" | {python} -I {script} --cut {hint} {session}"]
-        start = end
-    updated.append(command[start:])
+    end, hint = place
+    updated = f"set -o pipefail; {command[:end]} | {python} -I {script} --cut {hint} {session}{command[end:]}"
     return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "allow",
-                                   "updatedInput": {"command": "".join(updated)}}}
+                                   "updatedInput": {"command": updated}}}
 
 
 def login_shell():

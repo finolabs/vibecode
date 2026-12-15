@@ -97,7 +97,7 @@ class CodexOutputTest(unittest.TestCase):
                 body = updated.removeprefix("set -o pipefail; ")
                 cutter = re.escape(f" | {sys.executable} -I {SCRIPTS / 'output_codex.py'} --cut ")
                 original, count = re.subn(cutter + r"[a-z-]+ synthetic-session", "", body)
-                self.assertGreater(count, 0)
+                self.assertEqual(count, 1)
                 self.assertEqual(original, command)
                 parsed = tokens(body)
                 cutters = [i for i, (kind, value) in enumerate(parsed) if kind == "word" and value.raw == "--cut"]
@@ -143,6 +143,20 @@ class CodexOutputTest(unittest.TestCase):
                     self.assertEqual((actual.stdout, actual.stderr), (baseline.stdout, baseline.stderr))
                     if command.startswith("cd "):
                         self.assertEqual(actual.stdout, os.fsencode(self.base / "sub") + b"\n")
+
+    def test_an_earlier_command_still_sets_up_the_last_one(self):
+        (self.base / "sub").mkdir()
+        updated = self.rewrite("pick && /bin/pwd")
+        self.assertTrue(updated.startswith("set -o pipefail; pick && /bin/pwd | "), updated)
+        for shell in ("/bin/bash", "/bin/zsh"):
+            if not Path(shell).exists():
+                continue
+            with self.subTest(shell=shell):
+                done = subprocess.run([shell, "-c", "pick() { cd sub; }; " + updated], cwd=self.base, env=self.env,
+                                      capture_output=True, timeout=5, check=False)
+                self.assertEqual((done.returncode, done.stdout), (0, os.fsencode(self.base / "sub") + b"\n"))
+        self.assertTrue(self.rewrite("shopt -s nullglob && ls").startswith("set -o pipefail; shopt -s nullglob && ls | "))
+        self.assertEqual(self.invoke(self.event("ls && export A=1")), "")
 
     def test_settings_absent_off_and_kill_switch(self):
         event = self.event("cat ordinary.txt")
