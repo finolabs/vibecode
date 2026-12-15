@@ -446,12 +446,38 @@ class GateTest(unittest.TestCase):
         self.assertIsNone(self.decide(command, "x"))
         os.unlink(self.base / "second")
         self.assertIsNotNone(self.decide(command, "x"))  # the control: a safe ledger denies
-        self.ledger.write_text(json.dumps(self.record) + "\n" + " " * run_name_gate.LEDGER_LIMIT)
-        self.assertIsNone(self.decide(command, "x"))
         self.ledger.write_text(json.dumps(self.record) + "\n" + json.dumps(self.record)[:60])
         self.assertIsNone(self.decide(command, "x"))  # truncated line of that id
         self.write(dict(self.record, task=7))
         self.assertIsNone(self.decide(command, "x"))  # malformed record of that id
+
+    def test_a_large_ledger_is_read_in_its_tail_only(self):
+        command = gate_command()
+        record = json.dumps(self.record) + "\n"
+        row = json.dumps({"event": "finish", "id": OTHER, "note": "\u00e9" * 400}, ensure_ascii=False) + "\n"
+        filler = row * (run_name_gate.LEDGER_LIMIT // len(row.encode()) + 2)
+        self.ledger.write_text(filler + record, encoding="utf-8")
+        self.assertIsNotNone(self.decide(command, "x"))  # open in the tail
+        self.ledger.write_text(record + filler, encoding="utf-8")
+        self.assertIsNone(self.decide(command, "x"))  # only before the tail
+        # A cut inside a record of that id, or inside a character, drops that line and nothing else.
+        for head in (record * 2, "\u00e9" * 200 + "\n"):
+            tail = row * ((run_name_gate.LEDGER_LIMIT - len(record) - 60) // len(row.encode()))
+            room = run_name_gate.LEDGER_LIMIT - len(tail.encode()) - len(record)
+            pad = " " * (room - 41) + "\n"
+            self.ledger.write_text(head + pad + tail + record, encoding="utf-8")
+            self.assertIsNotNone(self.decide(command, "x"))
+        # A line that starts exactly at the edge is left out, broken or not; one newline earlier it counts.
+        room = " " * (run_name_gate.LEDGER_LIMIT - len(record) - 1) + "\n"
+        self.ledger.write_text("{}\n" + record + room)
+        self.assertIsNone(self.decide(command, "x"))
+        self.ledger.write_text("{}\n" + record + room[1:])
+        self.assertIsNotNone(self.decide(command, "x"))
+        self.ledger.write_text(filler + "{broken\n" + record, encoding="utf-8")
+        self.assertIsNone(self.decide(command, "x"))  # a malformed whole line still makes no decision
+        self.ledger.write_text(filler + record, encoding="utf-8")
+        self.ledger.chmod(0o620)
+        self.assertIsNone(self.decide(command, "x"))
 
     def test_only_a_dispatch_the_wrapper_accepts_is_decided(self):
         script = f'FNL_DISPATCH_ID={IDENT} python3 -I /p/delegate_env.py'

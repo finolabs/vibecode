@@ -4,6 +4,7 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 ## [Unreleased]
 
+- The run-name gate keeps working on a dispatch ledger above 4 MiB: it reads only the last 4 MiB.
 - Large worktree, merge, review, log, handover and verification reports omit routine detail. Use `--full` for the complete report. Blocking lines stay visible.
 - Large ledger reports and start help fit a short read by default. Use `--full` for all details.
 - Coding router gives one tool table for reading files, reducing large output and running shell commands.
