@@ -8,7 +8,7 @@ Most of what enters a coding agent's context is tool output that the agent reads
 
 - The plugin builds this itself and does not integrate with [context-mode](https://github.com/mksglu/context-mode), an existing plugin for the same problem. Whole rules must never be cut, and that plugin was found to cut them, with no exemption setting found. Its license (Elastic License 2.0) is not OSI-approved, so none of its code is copied here.
 - An automatic hook is part of 0.4.1. The threshold is 4,096 bytes.
-- The result must offer every advantage of that plugin, do better, and have none of its weaknesses. No text claims this until part H is measured.
+- The result keeps every rule file and failure line whole and saves as much as it can within that limit (owner decision, 15/12/2026, replacing "offer every advantage of that plugin and do better"). Part H gives the numbers, including where that plugin saves more.
 
 - The hook is off until the user turns it on.
 - Delegated runs must be covered, the chance that a secret stays on disk must be reduced, and Codex and Antigravity must get the best form their hosts allow.
@@ -120,7 +120,7 @@ Enforcer: a test per listed script with a synthetic large case.
 | Git log | the number of commits and the first ones |
 | JSON | the top-level keys or the array length, the type of each, and one example element |
 | Page | the headings and the first part |
-| Log and other | first and last lines; equal lines in a row shown once with a count |
+| Log and other | first and last lines, at most 512 bytes of each and 160 characters of a line, the last line first; equal lines in a row shown once with a count |
 
 For every kind, the first line gives the original size, the line count, the stored file's path and the search command of part F. An output the host saved itself is different: the line gives the size and the host's file, with no search command (D10). Every line that shows a failure is kept with its line number. Failure words are one fixed list in the script, matched without regard to case. Failure lines are never dropped: when they alone make the result too large for D1, the original passes unchanged. Other fields of the tool result stay as they were, except that for an output the host saved, its two fields about that file are removed, because the first line names it.
 
@@ -191,36 +191,28 @@ Without `--session`, `find` and `list` take the repository's stored session that
 
 The existing handover stays the carrier. The text printed after a compaction gains at most five stored outputs of this session (number, kind, size) and the `find` command, within the current token ceiling. Nothing is added to later prompts.
 
-## H. Proof of being better
+## H. Measured result
 
-Measured in part on 15/12/2026 (results below the table). The first target is not met, so no text says that this hook is better (criterion 16).
+**Condition (owner decision, 15/12/2026, replacing "better than context-mode by measured proof").** No rule file is cut, no failure line is lost, and the saving is the largest possible within that limit. No text says that this hook is better than context-mode in general: context-mode keeps out more.
 
-Measured offline, by replaying the same recorded tool outputs through both programs on one machine:
-
-| Measure | Target |
-| --- | --- |
-| Net saving: bytes kept out, minus bytes opened again, minus text added | higher than context-mode |
-| Protected files cut | 0 |
-| Failure lines lost in test output | 0 |
-| Outages not reported | 0 |
-| Return to the same file within five calls | no higher than for uncut outputs; earlier figures, cut against uncut: Bash 93% and 72%, Read 92% and 64% |
-| Hook time per call | reported beside context-mode's |
-
-A first replay (15/12/2026, the four days before it, 6,196 Bash outputs above 4,096 bytes, 65 MB) set the D2 rule for Bash. Leaving every command alone that names a protected word or holds an expansion kept out 4% of the bytes. The finished hook, with the rule above, kept out 40% in a later replay of the same length (26.3 of 65.6 MB; 3,589 of 6,223 outputs cut, no error). The window moved by some hours between the two, which is why the counts differ.
-
-Side by side, 15/12/2026: the same recorded outputs above 4,096 bytes from the four days before, sent to both programs' hooks as separate processes with empty stores (context-mode 2.2.20). Bash is a random sample of 300 out of 2,740; Read is all 119 whole-file reads. Outputs the host had saved itself are left out.
+Side by side, 15/12/2026, with the finished hook. The same recorded outputs above 4,096 bytes from the four days before went to both programs' hooks as separate processes with stores of their own (context-mode 2.2.20). Bash is a random sample of 300 out of 2,740; Read is all 119 whole-file reads. Outputs the host had saved itself are left out.
 
 | Measure | This hook, Bash | context-mode, Bash | This hook, Read | context-mode, Read |
 | --- | --- | --- | --- | --- |
-| Bytes kept out, before anything is opened again | 39.7% | 93.4% | 28.1% | 98.1% |
-| Outputs cut | 162 of 300 | 300 of 300 | 34 of 119 | 119 of 119 |
+| Bytes kept out by the first cut | 41.6% | 93.4% | 28.1% | 98.1% |
+| Net, when a missing detail is found with one search of at most 4,096 bytes | 37.9% | 83.0% | 27.3% | 92.9% |
+| Net, when the whole output is read again instead | 31.9% | 66.8% | 19.3% | 71.7% |
+| Outputs cut | 168 of 300 | 300 of 300 | 34 of 119 | 119 of 119 |
+| Cut outputs that lost a detail the agent used in its next five calls | 27 of 168 (16%) | 76 of 300 (25%) | 4 of 34 (12%) | 25 of 119 (21%) |
 | Outputs that show a rule, skill, brief or memory file, cut | 0 of 42 | 42 of 42 | 0 of 75 | 75 of 75 |
 | Failure lines missing from the replacement | 0 | 52, in 7 outputs | 0 | 0 |
 | Hook time, median and 95th percentile | 123 and 193 ms | 85 and 133 ms | 104 and 122 ms | 82 and 96 ms |
 
-Failure lines and rule files were found by patterns written for this comparison, not by the hook's own lists. The outputs this hook cut held 54% of the Bash bytes and shrank by 73%. The outputs it left alone on purpose (files an agent must read whole, and commands it cannot classify) held 43%, so with the rule "never cut a protected file" its saving on Bash cannot pass about 57%. The net after reopening is not measured for either program.
+**How the net is found.** In the recorded sessions the agent saw the whole output. A detail is a path, name, number or id that appears in the output for the first time in the session. When the agent repeats it in one of its next five calls or the text beside them, and the replacement does not hold it, the agent would have had to open the output again. The two net rows price that at a search and at a full read.
 
-A replay cannot show how an agent reacts to a cut. The return rate therefore comes from a trial on real sessions. If the Read cut fails that row, it is turned off and the owner is told.
+**What this cannot show.** An agent that sees a shorter output may act differently. It may search without need, or go on without a detail it should have looked for. A detail used without being repeated, or after more than five calls, is not counted. Rule files and failure lines were found by patterns written for this comparison. Only a trial on real sessions can give the true return rate.
+
+**Where the rest of the Bash bytes are** (all 2,740 outputs, 43.7% kept out). 40% is in outputs left whole. Almost all of those commands print a file from a skill, reference, rule, brief, note or memory folder; the others hold a path the hook cannot read from the command. Of the 60% that may be cut, failure lines alone are 9%. With the 2% for the first line of each cut, the limit of a safe cut is about 49%. Shorter first and last lines brought the saving from 41.6% to 43.7%. A further 3.8% is in program files inside skill folders, which the rule text protects as part of a skill; cutting them needs a change of that text, so they stay whole.
 
 ## I. For the owner
 
@@ -274,7 +266,7 @@ The real cutter ran live on 15/12/2026, headless and interactive, from a project
 | Group 1, core | U2: D for Bash and Read with delegated runs and secrets, E1, the rule and privacy text. U3: E2, E3, F, G. U4: D for WebFetch and MCP | one integration branch; a second one only above the size limit | I1 before it is marked ready |
 | Group 2, hosts | U5: J1, Codex. U6: J2, Antigravity | one | Group 1's shared functions; for Codex, a live check for which the user trusts a test hook once |
 | Setup question | the consent question of I2 and the doctor lines | with the setup change after the 0.4.1 setup redesign | Group 1 |
-| Proof | H | a report, no product change | both groups |
+| Measurement | H | a report; only the excerpt length changed after it | both groups |
 
 All units are in 0.4.1: the owner put a complete feature before the release date (15/12/2026). Parts that share no file are written at the same time on sub-branches and tested and reviewed once per group. The trial starts after the setup question exists, through that question. A host that fails its live check goes to the owner with the evidence.
 
@@ -295,7 +287,7 @@ All units are in 0.4.1: the owner put a complete feature before the release date
 13. The existing gates judge `<heavy command> | output.py show` as they judge the heavy command alone.
 14. The added time per call is measured on small and large outputs and reported in the pull request.
 15. One live Claude Code session, with context-mode disabled only in that test setup, shows the replacement in the main session, in a subagent and in a delegated run in the shared sandbox, whose store is gone after the run.
-16. Every row of part H has a measured value before any text compares the two.
+16. On the recorded sample of part H, no rule file is cut and no failure line is lost, and every row has a measured value. No text claims a general advantage over context-mode.
 
 ## Not here
 
