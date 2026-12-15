@@ -376,6 +376,13 @@ class TokenBudgetTest(unittest.TestCase):
         required("conditional ceilings", CONDITIONAL_CEILINGS)
         self.check({p: skill_file(p) for p in CONDITIONAL_CEILINGS}, CONDITIONAL_CEILINGS)
 
+    def test_setup_upgrade_note_keeps_the_approval_model(self):
+        upgrades = json.loads((SKILLS / "update/references/upgrades.json").read_text(encoding="utf-8"))
+        note = next(entry["text"] for release in upgrades["versions"] for entry in release["items"]
+                    if entry["id"] == "0.4.1/setup-three-commands")
+        self.assertIn("One table, one yes.", note)
+        self.assertIn("A prompt per grant (/setup output).", note)
+
 
 class GuardTest(unittest.TestCase):
     def test_an_expected_hook_output_that_is_empty_fails(self):

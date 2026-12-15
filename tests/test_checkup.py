@@ -1399,6 +1399,7 @@ class CheckupTest(unittest.TestCase):
     def test_all_script_items_have_clean_results(self):
         self.index("AGENTS.md")
         self.write(self.repo / "AGENTS.md", self.clean_instruction())
+        self.write(self.repo / "CLAUDE.md", "@AGENTS.md\n")
         rows = self.instruction_rows()
         self.assertEqual({r["id"] for r in rows}, {"I" + str(n) for n in range(1, 15)})
         for ident in range(1, 15):
@@ -1535,13 +1536,31 @@ class CheckupTest(unittest.TestCase):
             for value in paths:
                 self.assertNotIn(value, output)
 
+    def test_i8_reports_missing_companion_then_accepts_the_import(self):
+        self.assertFalse(self.instruction_rows("I8", "missing-claude-companion"))
+        self.write(self.repo / "AGENTS.md", self.clean_instruction())
+        [row] = self.instruction_rows("I8", "missing-claude-companion")
+        self.assertEqual((row["file"], row["status"]), ("CLAUDE.md", "warn"))
+        self.assertIn("/setup instructions", row["reason"])
+        target = self.write(self.repo / "CLAUDE.md", "```markdown\n" "@AGENTS.md\n```\n")
+        [row] = self.instruction_rows("I8", "missing-claude-import")
+        self.assertIn("@AGENTS.md", row["reason"])
+        target.write_text("@AGENTS.md\n")
+        self.assertFalse([row for row in self.instruction_rows("I8") if row["status"] == "warn"])
+
     def test_i8_local_ignore_and_native_suppression(self):
         self.index("AGENTS.md")
         self.write(self.repo / "AGENTS.md", self.clean_instruction())
         self.write(self.repo / "CLAUDE.local.md", "Local only.")
         ignore = self.write(self.repo / ".gitignore", "CLAUDE.local.md\n")
         self.assertEqual(self.instruction_rows("I8", "local-ignore")[0]["status"], "ok")
-        self.assertEqual(len(self.instruction_rows("I8", "native-agents-suppressed")), 1)
+        [row] = self.instruction_rows("I8", "native-agents-suppressed")
+        self.assertIn("AGENTS.md is not loaded by Claude Code", row["reason"])
+        self.assertIn("/setup instructions", row["reason"])
+        self.assertFalse(self.instruction_rows("I8", "missing-claude-companion"))
+        target = self.write(self.repo / "CLAUDE.md", "@AGENTS.md\n")
+        self.assertFalse([row for row in self.instruction_rows("I8") if row["status"] == "warn"])
+        target.unlink()
         self.index("AGENTS.md", "CLAUDE.local.md")
         self.assertEqual(self.instruction_rows("I8", "local-ignore")[0]["status"], "warn")
         self.index("AGENTS.md")
@@ -1693,6 +1712,7 @@ class CheckupTest(unittest.TestCase):
 
     def test_review_directory_limit_only_affects_discovery(self):
         self.write(self.repo / "AGENTS.md", self.clean_instruction())
+        self.write(self.repo / "CLAUDE.md", "@AGENTS.md\n")
         for n in range(200):
             (self.repo / f"dir{n:03}").mkdir()
         rows = self.scan_direct()[0]["results"]
