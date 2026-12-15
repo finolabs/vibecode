@@ -1,0 +1,4 @@
+linkcheck/*
+tests/*
+README.md
+linkcheck.example.ini

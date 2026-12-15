@@ -54,8 +54,10 @@ Two gaps caused it:
   measured safe limits):** the load gate passed while the machine paged hard (about 52 MB/s of swap-out at a load below
   12). On macOS a start also needs the kernel's pressure state (`kern.memorystatus_vm_pressure_level`) normal at every
   poll for a 60-second window and swap-outs (`vm_stat`) averaging at most 5 MB/s over that window; the memory minimum
-  rises to 4 GB; total swap used has no cutoff. An unreadable pressure or swap-out reading waits and restarts the window
-  (the wait cap still ends the wait with exit 75); it never counts as a pass. Other platforms skip these two gates.
+  rises to 4 GB; total swap used has no cutoff. An unreadable required pressure or swap-out reading restarts the
+  window. An unreadable swap-out count or free-memory reading can wait until the cap. Under the owner's decision
+  of 2026-12-15, a run that requires pressure gives up admission with exit 75 after three consecutive unreadable readings.
+  A readable pressure reading resets the count. Other platforms skip the pressure and swap-out gates.
   These host-wide gates apply before admission. Each value is a `## Heavy jobs` key.
 - **Pressure update (0.3.5):** `warning` blocks a poll only when the free-memory reading is below `Memory minimum GB`.
   A `critical` reading always blocks. Acceptable pressure and the swap-out rate still have to meet the window.

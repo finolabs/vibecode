@@ -1,65 +1,101 @@
-# Core path
+# The setup flow
 
-Unavailable checks are unverified. Reads grant nothing. Scripts enforce writes; other steps are advisory (agent judgment).
+`/setup` runs it for user scope, `/setup project` for the working folder's repository. Reads grant nothing. Scripts enforce writes; the rest is advisory (agent judgment).
 
-## Machine settings conversion and recovery
+## 1. Detect
 
-Run `python3 -I <this skill folder>/scripts/settings_setup.py check` for source states and classes. If unconverted, separately offer moving `host.md` settings to the data folder's `settings.json`. Explain the backup, update every host first, and older plugins see moved sections as absent. On decline, use the requested feature's legacy preview and confirmation.
+Read only; an unread fact shows "not detected", never a guess.
+User: the data root and `host.md` (`data_root.py`), `settings_setup.py check`, `command -v claude codex agy zcode` (starts nothing), `mode.py show`, `matrix_setup.py show` and `recommend` (`--detected` while no scan is saved; `matrix.md`), the host's compaction setting, `command -v srt`, `setup_features.py show` (recorded answers and declines).
+Project: git root, default branch, `origin`, `.github/workflows` (names only), `.git/info/exclude`, instruction files and their Agent skills block, `work-tracking.md`, `checks_setup.py show`, `project_progress.py settings --show release`, `parallel_slots.py check-config`, `auto_merge.py state --repo <owner/name>`; `checks_setup.py detect` only when the checks row is in play, never for `/setup release` (its argv is the checks row); with a saved inventory, `matrix_setup.py show` and `setup_features.py show`, else rows that need helpers say "run /setup first". Never the scan: no helper program starts and no data folder is created before an answer.
 
-On acceptance, before preview or apply, read [Convert](machine-settings.md#convert). For converted writes or rollback, use its matching section. Feature changes need their own preview and yes.
+## 2. Table
 
-## User scope
+Columns: Setting, Recommended, Why or source, Saved in. A recorded value is shown and kept. Rows change by sentence; reshow the table. A last row shows grant state, never a choice.
 
-Find hosts and knowledge base. Resolve canonical `host.md` via `scripts/data_root.py`.
+| User row | Recommended from | Writer |
+| --- | --- | --- |
+| Data folder | keep current | none; moving it is G1 |
+| Settings storage | `settings.json` on a fresh install; else as recorded | `machine-settings.md` "Convert" |
+| Helpers and models | scan; tier-table ids, unverified against the account | `agent_scan.py` (`scan.md`) |
+| Assignment, review roles, plan, advisor; cost against quality | `matrix_setup.py recommend`; `balanced`. Helpers later receive task briefs and repository files through their providers | `matrix_setup.py` (`matrix.md`) |
+| Delegation mode, coding guide | recorded, else `suggest`, on | `mode.py set` (`mode.md`) |
+| Host config: how helpers start and reach | scan; unknown commands stay open | `features/delegation.md` |
+| Runtime settings passed to helpers | as recorded; names the user gives are listed, not saved | none; each new name is G4 |
+| Compaction threshold; reminder bands | the host's own (`auto`) when none is set; 85% and 95% | `compaction-details.md` |
+| Release branch default | off | `release-flow.md` |
+| Companions | missing ones (`companions.md`): install lines printed | nothing stored |
+| Instruction files | presence; "no draft now" | none; a sentence opens `instructions/procedure.md` |
+| Setup notes | inert facts, through the access the user's instructions approve (`tidy`) | that store; report a failed write |
 
-1. **Data root.** Show root/source: "Move this plugin’s saved settings and records to another folder?"
-Yes: Choose a folder; a separate copy approval precedes any file/pointer change. Nothing is sent.
-No: Keep this folder; ask later.
-Undo: Use this step to move back.
-Choices: "Yes, choose a folder" / "No, keep it here".
-Absolute path outside Git. Preview `python3 -I <this skill folder>/scripts/data_location.py preview --to <path>`. Show files and digest. Ask separately: "Copy the saved settings and records to the folder shown?"
-Yes: Copy locally, switch the pointer; source kept; nothing sent.
-No: Keep the files and location; ask later.
-Undo: Switch back to the retained source.
-Choices: "Yes, copy and switch" / "No, keep it here".
-After yes: `data_location.py apply --to <path> --yes --digest <full 64-hex digest>`. Script checks digest/target, copies privately without links, switches pointer last. Invalid pointer blocks consent writes.
-Then run `python3 -I <update skill folder>/scripts/update_check.py onboard first` (fresh root only).
-2. **Scan.** `references/scan.md`.
-3. **Mode/Routing.** `references/mode.md`.
-4. **Knowledge base.** Save judge/date, coordinators/limit/host path through the access those instructions approve; follow `tidy` "Remember or recall". It asks nothing new; no consent row; report any write that failed.
-5. **Read-back.** Nothing that grants something is in it. Ask in both scopes:
-"Save only the notes shown about this setup?"
-Yes: Save shown inert notes at listed local targets; saving sends nothing.
-No: Keep notes unchanged; answer later.
-Undo: Restore prior notes.
-Choices: "Yes, save these notes" / "No, keep current notes".
-6. **Report.** Writes, skips, pending and reasons. After your first result, offer instructions before Codex coding (skip for beginner), missing-companion reminders and `/setup doctor`. Ask what to build.
+| Project row | Recommended from | Writer |
+| --- | --- | --- |
+| Hide `.finolabs/` and `.orchestration/` from Git | yes when absent from `.git/info/exclude`; saving any project row needs it; declined, those rows stay unsaved | that file; `.gitignore` only on request |
+| Agent skills block | add or refresh in `AGENTS.md` or `CLAUDE.md` (skip importers); block and current text shown | `instructions_write.py` (below) |
+| Workflow | detected; ask "How does this repository keep its building plan and task progress?" only when two fit | the block's line |
+| Checks; local receipt; merge-tree budget | `checks_setup.py detect`; on without hosted CI; off unless the user names a budget check | `features/verify.md` |
+| Parallel runs; family caps | 3; none | `project_progress.py settings` (`features/delegation.md`) |
+| Ledger link; task file | newest tasks file; pending without metrics consent | `features/project.md` |
+| Deferred tests; release branch | on; off unless one is found | `features/release.md`, `release-flow.md` |
+| Auto-merge | read-only, shown only when on | none |
 
-## Project scope
-
-Find git root/context/excludes; [work-tracking.md](work-tracking.md).
-
-1. **Local files.** Ask: "Hide this plugin’s local working files from Git’s untracked-file list?"
-Yes: Add .finolabs/ and .orchestration/ to this repository’s local .git/info/exclude; nothing is sent.
-No: Keep the list; ask later.
-Undo: Remove those entries.
-Choices: "Yes, hide these files" / "No, keep the list".
-`.gitignore` only on request.
-2. **Agent skills block.** Offer or refresh in `AGENTS.md` or `CLAUDE.md` (skip importers):
+Agent skills block, with only the confirmed workflow line, neither when none:
 
 ```markdown
 ## Agent skills
 
-This repository uses the finolabs-vibecode skills. Routing on: use `coding-router`. In mode `auto`, use `delegate` "Keep or hand off" per task before writes, branches or worktrees. One PR per unit (`commit-messages` "Branches"). <Spec Kit line, when present: use Spec Kit.> <Work-record line, when adopted: use work records.> Pull requests follow `review-gate` "Pull requests"; reviewers may post code, security, docs and UI reviews. Help: `/finolabs-vibecode:help` (Codex `$help`).
+This repository uses the finolabs-vibecode skills. Routing on: use `coding-router`. In mode `auto`, use `delegate` "Keep or hand off" per task before writes, branches or worktrees. One PR per unit (`commit-messages` "Branches"). <Spec Kit line, when present: use Spec Kit.> <Work-record line, when adopted: use work records.> Pull requests follow `review-gate` "Pull requests". Help: `/finolabs-vibecode:help` (Codex `$help`).
 ```
 
-   Include only the confirmed workflow line, neither when none. `python3 -I <this skill folder>/scripts/instructions_write.py preview --target <file> --content-file <draft> --block "Agent skills"`; show diff/full digest. Ask: "Save these plugin rules for AI sessions in this repository?"
-Yes: Save only Agent skills in the shown file with backup; future sessions use their AI provider.
-No: Keep the file; ask later.
-Undo: Restore the backup.
-Choices: "Yes, save the rules" / "No, keep the file".
-After yes: `instructions_write.py apply --digest <full digest> --yes`. Read back. It checks target, digest, expiry; rejects symlinks, writes both atomically.
-3. **Workflow detection.** Ask: "How does this repository keep its building plan and task progress?"
-Description: Spec Kit (plan/task files), work records (goals/evidence), or neither. If undecided, keep notes and choose or correct later. Nothing sent; approve writes separately.
-Instructions owns Work tracking/open questions.
-4. **Read-back and report.** Inert facts; report as user step 6. Ledger and task-file settings: `project` feature (metrics/progress prerequisites).
+Writer: `instructions_write.py` with `--target <file> --content-file <draft> --block "Agent skills"`: preview, then `apply --digest <full digest> --yes`; read back.
+
+## 3. One approval
+
+Show each changed row's exact value read-only: no writer preview runs before the yes. Then ask once: "Save the settings shown?"
+Yes: The scan reads each present helper's `--version`; each row's own writer saves it at the listed place, with backups; nothing is sent or granted.
+No: Save and record nothing; the grants below are still asked.
+Undo: Each writer's backup or removal preview.
+Choices: "Yes, save these settings" / "No, keep current settings".
+User scope, fresh data root: right before the first approved write, the table's or a later grant's, run `update_check.py onboard first` (in `update`).
+One yes covers only the exact values shown. Then, in table order (all after storage; matrix after scan; checks after hiding files, first previewed then; receipt and merge-tree after checks), each row's writer previews, compares with the value shown and applies only an equal one with its own token or digest; `project_progress.py settings` has no preview. One that differs, changes, expires or is refused needs a new yes for that row; others stand.
+
+## 4. Grants
+
+One neutral question each, in this order, only when it can work here and no answer is recorded (a recorded decline counts). Each keeps its question, preview and wording in its home. An old word or a sentence that names a grant opens it even when answered.
+
+| # | Grant | Asked when | Home |
+| --- | --- | --- | --- |
+| G1 | Move the data root; copy records | the user changes that row | below |
+| G2, G3 | `auto` mode; auto gate | `auto` requested; effective `auto` | `mode.md` |
+| G4 | Each new runtime variable's value | the user names one | `features/delegation.md` |
+| G6, G7 | Load guard; heavy-job gate | macOS or Linux; Claude Code | `load-guard.md`, `heavy-gate.md` |
+| G8, G9 | Shared sandbox; dispatch permissions | macOS with `srt` | `sandbox.md` |
+| G10 | Instruction check | always | `features/roles.md` |
+| G13 | Quota probe | a helper family present | `features/quota.md` |
+| G14, G15 | Usage metrics; Antigravity hook | always; Antigravity and metrics on | `features/metrics.md` |
+| G16, G17 | Context reading; compaction stop | on request; Antigravity present | `features/compaction.md` |
+| G18 to G20 | afk permissions, native rules, excerpts | on request | `features/afk.md` |
+| G26 | Development build | on request | `release-flow.md` |
+| G22 | Each instruction file write | after a requested draft | `instructions/procedure.md` |
+| G27 | Auto-merge | request only; never offered | `features/auto-merge.md` |
+
+`/setup project` asks: G5 Antigravity test command (per detected command; `features/delegation.md`), G11 review posting (per family with a review role; `features/roles.md`), then G12 same-family fallback (`security-fallback.md`), G24 on GitHub with checks and no workflow (`features/verify.md`), and on request G21 (`afk-project.md`), G23, G24, G25 (`features/release.md`), G26 and G27 for this repository.
+
+**G1.** Ask: "Move this plugin’s saved settings and records to another folder?"
+Yes: Choose a folder; a second approval precedes any copy. Nothing is sent.
+No: Keep this folder; ask later.
+Undo: Use this step to move back.
+Choices: "Yes, choose a folder" / "No, keep it here".
+Absolute path outside Git. Preview `data_location.py preview --to <path>`; show files and digest. Ask separately: "Copy the saved settings and records to the folder shown?"
+Yes: Copy locally, switch the pointer; source kept; nothing sent.
+No: Keep the files and location; ask later.
+Undo: Switch back to the retained source.
+Choices: "Yes, copy and switch" / "No, keep it here".
+After yes: `data_location.py apply --to <path> --yes --digest <full digest>`.
+
+## 5. Report
+
+Written, refused, skipped, open, next. Print missing companions' install lines, offer `/setup doctor`, and in user scope say: "To adopt the review gate in a repository, run `/setup project` there."
+
+## Conversion and recovery
+
+On an unconverted install with records, writes use each feature's legacy preview. `/setup doctor` offers conversion (`convert`) and recovery (`rollback`); on acceptance, first read the matching section of [Convert](machine-settings.md#convert).

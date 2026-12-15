@@ -233,6 +233,20 @@
             "onFailure": "continue"
           }
         ]
+      },
+      {
+        "matcher": "Bash|Monitor",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "${CLAUDE_PLUGIN_ROOT}/scripts/launch_hook.sh",
+            "timeout": 5,
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/scripts/run_name_gate.py"
+            ],
+            "onFailure": "continue"
+          }
+        ]
       }
     ],
     "StopFailure": [

@@ -481,8 +481,19 @@ def band_field(bands):
     return f"Nudge bands: {first} {second}"
 
 
-def preview(host, folders, tokens, project=None, clear_models=False, model=None, bands=None):
+def preview(host, folders, tokens, project=None, clear_models=False, model=None, bands=None, keep=False):
     validate_choice(host, tokens, clear_models, model)
+    if keep:
+        # Bands alone: no native setting is read or written, so an `auto` value or any other stays as it is.
+        if bands is None or tokens is not None or clear_models or model is not None or folders or project is not None:
+            raise Refusal("invalid arguments")
+        root = dr.consent_root()
+        if root is None:
+            raise Refusal("invalid data root")
+        value = store_plan(host, None, root, [], "user", False, None, bands, [])
+        print("Native compaction settings: unchanged; every value, `auto` included, stays as it is.")
+        print("Digest: " + value)
+        return
     if project is not None:
         if host != "claude":
             raise Refusal("--project is for Claude only")
@@ -636,7 +647,8 @@ def apply(value, yes):
                                           plan.get("settings_token"))
             host_result = None if update else compaction_fields(host_raw, (compaction_bands.KEY,), [field])
         targets = plan["targets"]
-        if not isinstance(targets, list) or not 1 <= len(targets) <= (4 if plan["host"] == "claude" and scope == "user" else 1):
+        least = 0 if "bands" in plan and plan["tokens"] is None and scope == "user" else 1  # bands alone touch no native file
+        if not isinstance(targets, list) or not least <= len(targets) <= (4 if plan["host"] == "claude" and scope == "user" else 1):
             raise Refusal("invalid targets")
         outputs = plan.get("output_hashes")
         converted = plan.get("settings_token") is not None
@@ -730,7 +742,7 @@ def main():
         pre.add_argument("--clear-model-overrides", action="store_true")
         pre.add_argument("--model")
         pre.add_argument("--bands", nargs=2, type=int, metavar=("FIRST", "SECOND"))
-        choice = pre.add_mutually_exclusive_group(required=True)
+        choice = pre.add_mutually_exclusive_group()
         choice.add_argument("--tokens", type=int)
         choice.add_argument("--off", action="store_true")
         app = commands.add_parser("apply")
@@ -738,7 +750,11 @@ def main():
         app.add_argument("--yes", action="store_true")
         args = parser.parse_args()
         if args.action == "preview":
-            preview(args.host, args.folder, args.tokens, args.project, args.clear_model_overrides, args.model, args.bands)
+            keep = args.tokens is None and not args.off
+            if keep and args.bands is None:
+                raise Refusal("invalid arguments")  # neither a threshold choice nor bands
+            preview(args.host, args.folder, args.tokens, args.project, args.clear_model_overrides, args.model,
+                    args.bands, keep)
         else:
             apply(args.digest, args.yes)
         return 0

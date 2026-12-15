@@ -2,6 +2,8 @@
 
 Status: implemented; for 0.3.5: `agent_scan.py` proposes the tier table's model ids, `matrix_setup.py recommend` builds a recommended assignment; live-host interviews unverified.
 
+Narrowed by [setup-simple.md](setup-simple.md) (owner decision, 15/12/2026): the recommended assignment and the work types are rows of the setup table under one approval; where they disagree, that document wins.
+
 This document extends [agent-scan-and-consolidation.md](agent-scan-and-consolidation.md), [assignment-matrix.md](assignment-matrix.md) and [plan-kind.md](plan-kind.md). Where they disagree, this document wins.
 
 ## Why

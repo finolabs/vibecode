@@ -70,6 +70,7 @@ class ManifestTest(unittest.TestCase):
             ("PreCompact", None, "precompact.py", (), 5, None),
             ("PreToolUse", "Write|Edit|MultiEdit|NotebookEdit|Bash|Monitor", "auto_gate_hook.py", (), 5, None),
             ("PreToolUse", "AskUserQuestion", "away_gate_hook.py", (), 5, None),
+            ("PreToolUse", "Bash|Monitor", "run_name_gate.py", (), 5, None),
             ("StopFailure", None, "quota_limit_hook.py", (), 5, None),
         ])
 
