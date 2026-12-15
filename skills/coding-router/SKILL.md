@@ -44,10 +44,10 @@ On every path:
 - A spec or plan asks the user the decisions the user can settle. Date settled answers and leave only what the user cannot settle yet open, as [references/decisions.md](references/decisions.md) says. Enforcer: agent judgment, advisory.
 - A behavior change starts from a genuine red: a test or reproducer that fails for the reason the change addresses. The change is the smallest that turns it green (see "Proportion").
 - Invoke `verify` before you report work as done, fixed or passing, and before you accept a delegated run: run per criterion; it needs its receipt (enforcer: `ledger.py finish`). Advisory.
-- Every pull request needs a posted review of each kind its content needs before merge (`review-gate` "Pull requests" rule 7: code and security for code, docs alone for docs-only, UI beside them); `security-review-gate` runs in full when its triggers hit. While a release branch `dev/vX.Y.Z` is open, [references/version-flow.md](references/version-flow.md) decides which review, test or merge comes next: read it first (advisory).
+- Every pull request needs a posted review of each kind its content needs before merge (`review-gate` "Pull requests" rule 7: code and security for code, docs alone for docs-only, UI beside them); `security-review-gate` runs in full when its triggers hit. While a release branch is open, read [version-flow.md](references/version-flow.md) first: it orders reviews, tests and merges (advisory).
 - A change that touches user-facing UI (components, pages, templates, styles, design tokens, interface copy, app screens, slides, artifacts or data visualizations) also runs `ui-review-gate` beside the other reviews it needs, never instead of them. Review the images and source. `merge_check.py` requires UI review for UI files. Use `add=ui` for other UI (agent judgment).
-- Budget root and children before spawning. MIN has no implementation children. Whole task handoffs are delegations. Otherwise allow up to two light children, one nesting level and one heavy job at a time per task, subject to stricter caps. Run independent tasks up to the repository’s `delegate` limit (default 3).
-- Branch operations and commits follow `commit-messages`. Keep the main checkout on the default branch and use one worktree per branch (advisory). Versions, tags and changelogs follow `versioning`; handovers and titles follow `tidy`.
+- Budget root and children before spawning. Whole task handoffs are delegations. Otherwise allow up to two light children, one nesting level and one heavy job at a time per task, subject to stricter caps. Run independent tasks up to the `delegate` limit (default 3).
+- Branches and commits follow `commit-messages`: the main checkout stays on the default branch, one worktree per branch (advisory). Versions, tags and changelogs follow `versioning`; handovers and titles, `tidy`.
 - Before calling a story, spec or release done, ask `/advisor goal` for completeness: each planned item has proof, is unmet or is deferred by the user (advisory).
 
 ## Proportion
@@ -59,11 +59,11 @@ Bound the brief and plan to the acceptance criteria and product stage. Trace eac
 
 ## Over signals
 
-Stop adding work on any of these signals (advisory, agent judgment):
-- **Thinking**: repeated planning, exploring or asking without new evidence or decisions. Extra plan steps without a criterion or proof need.
-- **Engineering**: hunks, hardening or docs that trace to no criterion; a review round spent fixing `### Deferrable` findings no one authorized; a follow-up proposed for a risk that was there before the change or is only theoretical; a task session that starts another session the router did not direct. A large diff is not a signal by itself.
-- **Testing**: redundant proof: tests above the level `verify` chose, a second test of the same boundary, or a rerun with no new question. Several cases that prove different boundaries, and the final scoped run, are not signals.
-Use standard routing and give one short `/advisor goal` run the goal, criteria, diff stat against base, core files and plan or follow-ups. Ask for `continue` with the criterion, `narrow` with what to drop or defer, or `stop` with what waits for a failure. The user or afk "Decide" chooses. The advisor cannot widen scope. `review_route.py` prompts at a review stop or round cap (advisory).
+Stop adding work on any signal (advisory, agent judgment):
+- **Thinking**: repeated planning, exploring or asking without new evidence or decisions. Plan steps without a criterion or proof need.
+- **Engineering**: hunks, hardening or docs that trace to no criterion; a review round spent fixing `### Deferrable` findings no one authorized; a follow-up proposed for a risk that was there before the change or is only theoretical; a task session that starts another session the router did not direct. A large diff alone is not.
+- **Testing**: redundant proof: tests above the level `verify` chose, a second test of the same boundary, or a rerun with no new question. Cases that prove different boundaries, and the final scoped run, are not.
+Give one short `/advisor goal` run the goal, criteria, diff stat against base, core files and plan or follow-ups. Ask for `continue` with the criterion, `narrow` with what to drop or defer, or `stop` with what waits for a failure. The user or afk "Decide" chooses. The advisor cannot widen scope. `review_route.py` prompts at a review stop or round cap (advisory).
 
 ## Checkpoint: stop repeated local fixes
 

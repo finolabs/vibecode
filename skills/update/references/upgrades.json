@@ -772,7 +772,7 @@
         {
           "id": "0.3.7/sandbox-push",
           "kind": "setup",
-          "text": "With the shared sandbox on, rerun /setup delegation to let delegated runs push to GitHub with your gh login. Otherwise the coordinator pushes.",
+          "text": "With the shared sandbox on, rerun /setup delegation and answer yes to let delegated runs push to GitHub with your gh login. Otherwise the coordinator pushes.",
           "setup": "/setup delegation"
         },
         {
@@ -938,7 +938,7 @@
         {
           "id": "0.4.1/version-flow",
           "kind": "info",
-          "text": "With release branches on, security review runs once per version, not per unit pull request. Keep it per unit with add=security."
+          "text": "While a release branch is open, the full suite and security review run once per version, not per unit (hotfixes keep both). Keep security per unit with add=security."
         },
         {
           "id": "0.4.1/setup-three-commands",

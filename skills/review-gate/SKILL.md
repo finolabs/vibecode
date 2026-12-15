@@ -17,7 +17,7 @@ description: Gate work on an independent code review. Use when a user story or i
 - Inside a pull request, a no-runtime-impact text edit needs its checks, not a reviewer of its own.
 ## Instruments
 
-Route before starting a reviewer with `review_route.py` ([arguments](references/routing-and-posting.md)). Call the selected family directly (advisory, agent judgment). In a delegated run, do not run this skill; the coordinator does, except that a review run posts with `post_review.py` (enforcer: `review_route.py`, `merge_check.py` and `auto_merge.py` refuse in worker mode). Engines, companions, delegated runs and missing engines are covered in [reviewers.md](references/reviewers.md).
+Route before starting a reviewer with `review_route.py` ([arguments](references/routing-and-posting.md)). Call the selected family directly (advisory, agent judgment). In a delegated run, do not run this skill; the coordinator does, except that a review run posts with `post_review.py` (enforcer: `review_route.py`, `merge_check.py` and `auto_merge.py` refuse in worker mode). Engines, companions, delegated runs and missing engines: [reviewers.md](references/reviewers.md).
 ## Who reviews
 
 - **Independent**: a fresh context that did not write the code, with another model family strongly preferred (a higher model may review a lower model of its own family). Selection order, what a role grants, both kinds on one family, tier and effort: [reviewers.md](references/reviewers.md) "Who reviews".
@@ -34,9 +34,9 @@ For a pull request, start the brief from `review_brief.py` ([review-brief.md](re
 
 ## Review scope
 
-Follow [Criteria trace](references/reviewers.md#criteria-trace). Review two rings in order. Leave the rest out of scope.
+Follow [Criteria trace](references/reviewers.md#criteria-trace). Review two rings in order. The rest is out of scope.
 1. **The change**: every hunk of the diff read in its full context, meaning the whole function, class or block it sits in, and new files whole. Tests, configuration, migrations and build files in the diff count as change. Done when every changed file has been read; a file judged by its name has not been read.
-2. **The impact set**: consumers, new dependencies, contracts and covering tests of each changed symbol ([reviewers.md](references/reviewers.md) "Impact set"). Follow one hop from each changed symbol. Go further only where the hop passes the change on (a changed return shape handed to the next caller, a widened permission reused elsewhere).
+2. **The impact set**: consumers, new dependencies, contracts and covering tests of each changed symbol ([reviewers.md](references/reviewers.md) "Impact set"). Follow one hop from each. Go further only where the hop passes the change on (a changed return shape handed to the next caller, a widened permission reused elsewhere).
 
 Defects outside both rings are follow-ups under `### Deferrable`. A diff over about 1,000 changed lines or 30 files is split by seam, one reviewer per seam, each with its own rings. Report coverage as "symbol → consumers checked", with reasons for untraced paths. This bounds approval.
 ## Findings
@@ -67,4 +67,4 @@ Merge needs one `APPROVE` comment per required kind (rule 7) on the head or carr
 A reviewer that cannot post, and a relay of its comment (at most once per review run), follow [relay-and-posting-setup.md](references/relay-and-posting-setup.md) "Cannot post" and "Relay".
 Posting review comments on pull requests is part of this gate wherever the repository adopts it in its agent context file (`setup` writes that line); that adoption is the standing authority to post them. It grants no merge authority; the owner's go or auto-merge ([merge-check.md](references/merge-check.md) "Auto-merge") does.
 ## Approval
-Approval binds to the reviewed bytes: a later change to affected code reopens the gate for that change. Missing required proof stays open; an equivalent check is allowed only with its reason and evidence. Finishing a review or a development branch grants no push, merge, deploy or publish authority.
+Approval binds to the reviewed bytes: a later change to affected code reopens the gate for it. Missing required proof stays open; an equivalent check needs its reason and evidence. A finished review or branch grants no push, merge, deploy or publish authority.
