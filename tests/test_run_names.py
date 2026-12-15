@@ -548,6 +548,8 @@ class GateTest(unittest.TestCase):
                 mock.patch.object(run_name_gate.signal, "setitimer"), \
                 mock.patch.object(run_name_gate.signal, "signal"), \
                 mock.patch.object(run_name_gate.os, "write", side_effect=lambda fd, data: writes.append((fd, data))):
+            if "CLAUDE_CODE_EXPERIMENTAL_CODE_MODE" not in (environ or {}):
+                os.environ.pop("CLAUDE_CODE_EXPERIMENTAL_CODE_MODE", None)
             self.assertEqual(run_name_gate.main(), 0)
         return writes
 
@@ -559,6 +561,8 @@ class GateTest(unittest.TestCase):
         self.assertEqual((fd, answer["hookEventName"], answer["permissionDecision"]), (1, "PreToolUse", "deny"))
         self.assertNotIn("allow", data.decode())
         self.assertEqual(self.run_main(event, {"FNL_RUN_NAME_GATE": "off"}), [])
+        self.assertEqual(self.run_main(event, {"CLAUDE_CODE_EXPERIMENTAL_CODE_MODE": "1"}), [])  # outside coverage
+        self.assertEqual(len(self.run_main(event, {"CLAUDE_CODE_EXPERIMENTAL_CODE_MODE": ""})), 1)
         self.assertEqual(self.run_main(event, {"CLAUDE_PLUGIN_ROOT": str(self.base)}), [])
         self.assertEqual(self.run_main(b" " * run_name_gate.INPUT_LIMIT + event), [])
         self.assertEqual(self.run_main(b"{not json"), [])

@@ -109,11 +109,11 @@ The label is caller-supplied ledger data, so it is shown only when it is at most
 
 ### Failure rule
 
-No decision (nothing printed, exit 0) on any error, a timeout, a missing, unsafe, unreadable, oversized or malformed ledger, an unresolved data root, an unknown or closed id, malformed or oversized hook input, a missing or non-string `description`, a command it cannot classify with certainty (outside the grammar, two dispatches, two different ids, an id that is not well formed) and every tool other than `Bash`. Errors never print input-bearing text. The host's own handling of a hook that fails to start, times out or prints malformed output must also be no decision; the code pull request verifies this on the supported Claude Code modes and keeps the hook out of the manifest where it cannot establish that.
+No decision (nothing printed, exit 0) on any error, a timeout, a missing, unsafe, unreadable, oversized or malformed ledger, an unresolved data root, an unknown or closed id, malformed or oversized hook input, a missing or non-string `description`, a command it cannot classify with certainty (outside the grammar, two dispatches, two different ids, an id that is not well formed) and every tool other than `Bash`. Errors never print input-bearing text. The host's own handling of a hook that fails to start, times out or prints malformed output must also be no decision. Where that is not established (Code Mode, see Coverage), the script makes no decision: it exits at once when `CLAUDE_CODE_EXPERIMENTAL_CODE_MODE` is set to a non-empty value. It reads only whether that variable is set.
 
 ### Coverage
 
-Claude Code coordinators only. It does not cover Codex or Antigravity coordinators, a run started by another tool, or a run whose command does not name `delegate_env.py` within the grammar; those rely on parts A and B and on agent judgment.
+Claude Code coordinators only, outside Code Mode. It does not cover Codex or Antigravity coordinators, a Claude Code session with `CLAUDE_CODE_EXPERIMENTAL_CODE_MODE` set to a non-empty value, a run started by another tool, or a run whose command does not name `delegate_env.py` within the grammar; those rely on parts A and B and on agent judgment.
 
 ## D. Saved host configurations
 
@@ -143,3 +143,6 @@ Parts A to C with their tests; the hook entry in `.claude-plugin/hooks.json`; `r
 
 - Claude Code documents `description` as an optional field of the Bash tool input ([Hooks reference](https://code.claude.com/docs/en/hooks#bash)). A call without it is no decision, so a host that drops it only weakens the gate. The code pull request records a real foreground and background dispatch and whether each carried the field.
 - Whether the supported Claude Code version accepts the exec form for a plugin hook, and how it treats a hook that fails to start, times out or prints malformed output; `FNL_RUN_NAME_GATE=off` and removing the hook must restore dispatching after a restart.
+- **Known host evidence.** On 13/12/2026, headless Claude Code 2.1.346 let `Bash` go on after a missing script, a missing launcher, a timeout, non-JSON output and wrong-shape JSON, through the same launcher and `onFailure: continue` this hook uses ([auto gate host observations](auto-gate-start-of-work.md)). That run covered the auto gate's hook, not this one.
+- **Code Mode.** Experimental, off by default, interactive only, and turned on by `CLAUDE_CODE_EXPERIMENTAL_CODE_MODE`. The vendor's [Hooks reference](https://code.claude.com/docs/en/hooks) says `onFailure: continue` sends a timed-out or failed hook on to the permission checks from 2.1.329 (checked 15/12/2026). No live run proves it here, so Code Mode is outside the gate's coverage and the script makes no decision there.
+- **Still unverified.** This gate's own failure handling in a live session, interactive sessions outside Code Mode, Code Mode's fail-open, and whether a host turns Code Mode on by any means other than that variable.

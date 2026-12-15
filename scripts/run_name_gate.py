@@ -433,6 +433,9 @@ def main():
         signal.setitimer(signal.ITIMER_REAL, 1.0)
         if os.environ.get('FNL_RUN_NAME_GATE', '').lower() in {'off', '0', 'false', 'no'}:
             return 0
+        # Code Mode is outside coverage: its fail-open is unverified (docs/specs/run-names.md, Coverage).
+        if os.environ.get('CLAUDE_CODE_EXPERIMENTAL_CODE_MODE'):
+            return 0
         # Decide nothing unless this file is the plugin's own script (docs/specs/run-names.md, Launch).
         root = os.environ.get('CLAUDE_PLUGIN_ROOT')
         if not root or not os.path.isabs(root):
