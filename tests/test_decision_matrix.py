@@ -7,13 +7,17 @@ import copy
 import hashlib
 import io
 import json
+import os
 import random
 import re
+import tempfile
 import unittest
 from datetime import date, datetime, timedelta, timezone
 from itertools import product
+from pathlib import Path
 from unittest import mock
 
+from tests.data_root_fixture import account
 from tests.decision_matrix_fixture import (BASELINE_BLOBS, BASELINE_COMMIT, BASELINE_DIR, REPINNED, ROOT, advice_case,
                                            am, dm, generated, host, machine, pick_case, rc, reach, reading, resolver_advice,
                                            resolver_pick, run_baseline, section, stamp)
@@ -1207,6 +1211,132 @@ class QuotaSnapshot(unittest.TestCase):
         self.assertTrue(calls)
         for call in calls:
             self.assertIn("environment=False", call)
+
+
+class RecordedQuota(unittest.TestCase):
+    NOW = datetime(2026, 12, 15, 10, tzinfo=timezone.utc)
+    GEMINI = "gemini-4-neon"
+    CLAUDE = "claude-opus-5-5"
+
+    def setUp(self):
+        import data_root as dr
+        import review_route
+        import route_pick
+
+        folder = self.enterContext(tempfile.TemporaryDirectory())
+        self.enterContext(mock.patch.object(os, "environ", {}))
+        home = account(self, Path(folder))
+        self.dr, self.review, self.pick, self.qp = dr, review_route, route_pick, dm.quota_probe
+        self.clock = self.enterContext(mock.patch.object(self.qp, "now", return_value=self.NOW))
+        self.enterContext(mock.patch.object(self.pick, "repository", return_value=None))
+        self.enterContext(mock.patch.object(self.review, "author_evidence", return_value=({"claude"}, {})))
+        program = home / "agy"
+        digest = hashlib.sha256(str(program).encode()).hexdigest()
+        dr.write_data("host.md", (BARE + "\n## Quota probe\n\n- Quota probe: on\n- Date: 2026-12-01\n"
+                                  f"- Agents: agy\n- Executable agy: {program}\n- Resolved agy: {program}\n"
+                                  f"- Resolved digest agy: {digest}\n").encode())
+        self.rows = []
+        self.matrix(C("antigravity", self.GEMINI, "medium"), C("codexalt", "gpt-6.2-sol", "medium"))
+
+    def matrix(self, *candidates):
+        data = base()
+        data["rows"]["review.code"] = {"1-5": list(candidates)}
+        self.dr.write_data("decision-matrix.json", raw(data))
+
+    def finish(self, agent="antigravity", model=GEMINI, *, install=None, outcome="quota", at=None):
+        at = self.NOW - timedelta(minutes=10) if at is None else at
+        identity = str(len(self.rows))
+        start = {"event": "start", "id": identity, "agent": agent, "model": model,
+                 "ts": stamp(at - timedelta(minutes=1))}
+        if install:
+            start["install"] = install
+        self.rows += [start, {"event": "finish", "id": identity, "outcome": outcome, "ts": stamp(at)}]
+        self.dr.write_data("ledger.jsonl", "\n".join(map(json.dumps, self.rows)).encode())
+
+    def cache(self, measured, *groups):
+        prepared = [self.qp.group(name, window, fraction, stamp(reset)) for name, window, fraction, reset in groups]
+        with self.qp.state_folder(create=True, writer=True) as folder:
+            self.qp.write_json(folder, "quota.json", {"agy": {"default": {
+                "source": "agy-usage", "measured": stamp(measured), "groups": prepared}}})
+            self.qp.write_json(folder, "backoff.json", {"agy": {"default": {
+                "error": "unverified", "retry_after": stamp(self.NOW + timedelta(hours=1))}}})
+
+    def cli(self, router, author=("claude",)):
+        if router is self.pick:
+            argv = ["pick", "--kind", "code-review", "--level", "3"]
+            for family in author:
+                argv += ["--author", family]
+        else:
+            argv = ["--base", "a" * 40, "--kind", "code", "--level", "3"]
+        with contextlib.redirect_stdout(io.StringIO()) as output, contextlib.redirect_stderr(io.StringIO()) as error:
+            code = router.main(argv)
+        return code, output.getvalue().splitlines(), error.getvalue()
+
+    def test_old_reading_in_backoff_routes_both_commands_to_the_next_install(self):
+        reset = self.NOW + timedelta(days=1)
+        self.cache(self.NOW - timedelta(days=2), ("gemini", "5h", .7, self.NOW - timedelta(days=1, hours=22)),
+                   ("gemini", "weekly", 0, reset))
+        with mock.patch.object(self.qp, "config", return_value={"agy": {"configs": {"default": None}}}), \
+                mock.patch.object(self.qp, "program_change", return_value=None), \
+                mock.patch.object(self.qp, "command", side_effect=AssertionError("provider call")):
+            self.assertIn("backoff", self.qp.read_family("agy")[0])
+        self.finish()
+        for router in (self.pick, self.review):
+            with self.subTest(router=router.__name__):
+                code, lines, error = self.cli(router)
+                self.assertEqual((code, error), (0, ""))
+                self.assertIn("codexalt", lines[0].split())
+                self.assertIn(f"drop antigravity: out of quota until {stamp(reset)} (recorded run)", lines)
+
+    def test_known_reset_survives_stale_reading_and_expires(self):
+        reset = self.NOW + timedelta(hours=1)
+        self.cache(self.NOW - timedelta(days=2), ("gemini", "5h", 0, self.NOW - timedelta(days=1, hours=22)),
+                   ("gemini", "weekly", 0, reset))
+        self.finish()
+        self.assertIn(f"drop antigravity: out of quota until {stamp(reset)} (recorded run)", self.cli(self.pick)[1])
+        self.clock.return_value = reset
+        self.assertTrue(self.cli(self.pick)[1][0].startswith("antigravity "))
+
+    def test_unknown_reset_expires_after_five_hours_and_prints_earliest_wait(self):
+        self.finish(at=self.NOW)
+        self.finish("codex", install="codexalt", at=self.NOW - timedelta(minutes=1))
+        first = self.NOW + timedelta(hours=4, minutes=59)
+        for router in (self.pick, self.review):
+            code, lines, _ = self.cli(router)
+            self.assertEqual(code, 0 if router is self.pick else 2)
+            self.assertIn(f"wait until {stamp(first)}", lines)
+        self.clock.return_value = self.NOW + timedelta(hours=5, seconds=-1)
+        self.assertTrue(self.cli(self.pick)[1][0].startswith("codexalt "))
+        self.clock.return_value = self.NOW + timedelta(hours=5, seconds=1)
+        self.assertTrue(self.cli(self.pick)[1][0].startswith("antigravity "))
+
+    def test_newer_good_reading_and_later_successful_run_clear_the_drop(self):
+        self.finish()
+        reset = self.NOW + timedelta(hours=1)
+        self.cache(self.NOW, ("gemini", "5h", .10, reset))
+        self.assertTrue(self.cli(self.pick)[1][0].startswith("antigravity "))
+        for outcome in ("accepted", "rejected"):
+            with self.subTest(outcome=outcome):
+                at = self.NOW - timedelta(minutes=2 if outcome == "accepted" else 1)
+                self.finish(at=at)
+                self.cache(self.NOW - timedelta(minutes=5), ("gemini", "5h", .10, reset))
+                self.assertTrue(self.cli(self.pick)[1][0].startswith("codexalt "))
+                self.finish(outcome=outcome, at=at + timedelta(seconds=1))
+                self.assertTrue(self.cli(self.pick)[1][0].startswith("antigravity "))
+
+    def test_other_install_and_pool_stay_eligible_and_damage_discards_evidence(self):
+        self.matrix(C("antigravity", self.GEMINI, "medium"), C("antigravity", self.CLAUDE, "medium"),
+                    C("codexalt", "gpt-6.2-sol", "medium"), C("codex", "gpt-6.2-sol", "medium"))
+        self.finish()
+        self.finish("codex", install="codexalt")
+        lines = self.cli(self.pick, author=())[1]
+        self.assertTrue(lines[0].startswith(f"antigravity {self.CLAUDE}-medium "))
+        self.assertTrue(lines[1].startswith("codex "))
+        self.dr.write_data("ledger.jsonl", self.dr.read_data("ledger.jsonl") + b"\n{broken")
+        lines = self.cli(self.pick, author=())[1]
+        self.assertTrue(lines[0].startswith(f"antigravity {self.GEMINI}-medium "))
+        self.assertTrue(any(line.startswith("codexalt ") for line in lines))
+        self.assertFalse(any("(recorded run)" in line for line in lines))
 
 
 class RetryFirstPin(unittest.TestCase):

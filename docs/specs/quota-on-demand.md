@@ -91,6 +91,10 @@ start; any new network call by the plugin; changing which commands are run.
 None blocking. Later: a status-line feed for Claude (documented `rate_limits` fields, account-or-session scope
 unverified); whether Codex hooks expose a rate-limit event.
 
+## Recorded quota outcomes, 15/12/2026
+
+Routing also uses [recorded quota outcomes](quota-outcome.md). The existing cache can supply a reset even when the probe is in backoff or another group has already reset. A recorded outcome supplies no proof to the merge check.
+
 ## Owner decisions, 19/11/2026
 
 1. A cached install reading is fresh until its earliest group `reset_time`, provided `measured` is not in the future and each reset is at most `measured` + its window (5 hours for `5h`, 7 days for `weekly` or `unknown`) + 15 minutes; parsers reject a later reset as `ShapeError`. At or after that reset it is unverified and excludes nothing from routing; a reading with no future reset is unverified. This replaces the fixed 8-hour freshness rule everywhere, including routing, same-family fallback evidence, session startup and the dashboard.

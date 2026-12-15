@@ -202,7 +202,7 @@ Every answer, first dispatch and retry, default cell and explicit cell alike, go
 3. Modifiers (`ui`, `media`) applied to each candidate.
 4. Pools kept as one entry; each member's model and effort validated against the member (part E2).
 5. Product rules of part F checked on every candidate: level floor, volume-shape cap, unavailable models, Luna, first-pick efforts. A candidate that breaks one is dropped with its rule (`drop <install>: <rule>`), never silently changed, except the volume-shape cap, which lowers the effort to the cap and prints `capped volume`. On an `advisor.choose` row, part J2's eligibility rule normalizes every candidate here, and on a retry every generated step of D5 before its duplicate check.
-6. Then the dispatch filters: quota (with the pool spread), reachability, the lease's Hosts where the row needs them, and for review rows the independence filter of part E8.
+6. Then the dispatch filters: quota (with the pool spread and [recorded quota outcomes](quota-outcome.md)), reachability, the lease's Hosts where the row needs them, and for review rows the independence filter of part E8.
 
 ## E. Schema of `decision-matrix.json`
 

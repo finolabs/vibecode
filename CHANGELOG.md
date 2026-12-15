@@ -4,6 +4,7 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 ## [Unreleased]
 
+- Delegation and review routing skip installs or Antigravity model pools with a recorded quota failure until quota returns.
 - Runs that require memory pressure readings release their place in the queue and exit 75 after three consecutive unreadable readings.
 - Release setup explains that commands such as `sh -c` with a command string are refused.
 - Codex update plans list plugins by catalog to avoid a stalled unscoped listing.

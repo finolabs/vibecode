@@ -1,13 +1,15 @@
 # Route around recorded quota outcomes
 
+Status: implemented; for 0.4.1; owner decision 15/12/2026; live routing unverified.
+
 The owner requested this change on 15/12/2026. It applies to delegation and review routing.
 
 1. Use the local ledger. The latest finish with outcome `quota` applies to its install.
    For Antigravity it applies only to the model pool used by that run. Other installs
-   of the same family stay eligible. Use the existing install, model and finish time
-   fields. Add a field only if the ledger lacks one of those facts.
-2. Keep the install out until the cached reset for an exhausted or limiting group
-   of that install or pool, if the reset is later than the finish and still ahead.
+   of the same family stay eligible. Join the finish time to the start's install
+   and use the observed model when available, or the model from the start.
+2. Use the earliest cached reset after the finish for an exhausted or limiting
+   group of that install or pool. Keep the install out while that reset is ahead.
    Without a usable reset, use five hours from the finish. Once the wait expires,
    consider the install again. If quota is still exhausted, the next run can record
    a new `quota` outcome.
@@ -22,5 +24,5 @@ The owner requested this change on 15/12/2026. It applies to delegation and revi
    Report the earliest retry time among the quota drops.
 6. Recorded outcomes steer routing only. The merge check retains its existing
    requirements for same-family security fallback evidence.
-7. If the ledger is missing, damaged or unreadable, route using the other evidence
-   as usual. A ledger read failure does not cause a routing error.
+7. If the ledger is missing, damaged or unreadable, omit the recorded-run filter.
+   The filter never adds a routing error.
