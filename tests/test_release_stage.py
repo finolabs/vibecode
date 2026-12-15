@@ -16,11 +16,19 @@ class ReleaseStageTest(unittest.TestCase):
     def setUp(self):
         self.repo = VersionRepository(self)
         self.repo.settings()
+        self.hosted_head = self.repo.base
         self.enterContext(patch.object(Path, "cwd", return_value=self.repo.root))
         self.enterContext(patch.object(stage, "gate", mc))
-        self.enterContext(patch.multiple(mc, gh=self.repo.gh, permission=lambda *_: True,
+        self.enterContext(patch.multiple(mc, gh=self.gh, permission=lambda *_: True,
                                         adoption_at=lambda *_: (False, False), ledger_walk=lambda *_: None))
         self.code = stage.test_summary.checkout_code(str(self.repo.root))
+
+    def gh(self, *args):
+        if args == ("api", f"repos/{self.repo.slug}/git/ref/heads/{self.repo.branch}", "--jq", ".object.sha"):
+            if self.hosted_head is None:
+                raise mc.Unknown("the hosted ref lookup failed")
+            return self.hosted_head + "\n"
+        return self.repo.gh(*args)
 
     def assert_stage(self, expected, missing=None):
         out = io.StringIO()
@@ -33,6 +41,43 @@ class ReleaseStageTest(unittest.TestCase):
         if missing:
             self.assertEqual(lines[2], f"missing: {missing}", lines)
         self.assertEqual(result, 2 if expected == "unknown" else 0, lines)
+
+    def test_unit_bases_do_not_choose_the_release_head(self):
+        older = self.repo.unit(2, {"older.py": "older\n"})
+        older["isDraft"] = True
+        head = self.repo.land(self.repo.unit(3, {"landed.py": "landed\n"}))
+        newer = self.repo.unit(4, {"newer.py": "newer\n"})
+        self.repo.git("update-ref", f"refs/remotes/origin/{self.repo.branch}", self.repo.base)
+        self.hosted_head = head
+
+        for release_open in (False, True):
+            if release_open:
+                self.repo.release([])
+                self.hosted_head = None  # The release PR already gives the head.
+            for older_base, newer_base in ((head, head), (self.repo.base, head), (self.repo.base, self.repo.base)):
+                with self.subTest(release_open=release_open, older_base=older_base, newer_base=newer_base):
+                    older["baseRefOid"], newer["baseRefOid"] = older_base, newer_base
+                    self.assert_stage("build", "draft unit pull requests")
+                    saved = json.loads(stage.data_root.read_data(f"state/release-stage/{self.code}.json"))
+                    self.assertEqual(saved["head"], head)
+                    self.assertEqual(saved["counts"], {"units": 2, "uncovered": 0})
+
+    def test_unavailable_hosted_release_head_is_unknown(self):
+        self.repo.unit(2, {"code.py": "unit\n"})
+        for head in (None, "", "not-a-sha"):
+            with self.subTest(head=head):
+                self.hosted_head = head
+                self.assert_stage("unknown", "the hosted release branch head could not be read")
+
+        self.repo.release([])["headRefOid"] = ""
+        self.assert_stage("unknown", "the release head or base could not be read")
+
+    def test_release_head_missing_locally_is_unknown(self):
+        self.repo.unit(2, {"code.py": "unit\n"})
+        self.hosted_head = "f" * 40
+        self.assert_stage("unknown", "the local release commits could not be read")
+        self.repo.release([])["headRefOid"] = self.hosted_head
+        self.assert_stage("unknown", "the local release commits could not be read")
 
     def test_stages_follow_the_release_evidence(self):
         unit = self.repo.unit(2, {"code.py": "unit\n"})
