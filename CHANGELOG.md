@@ -5,6 +5,7 @@ All notable changes to this plugin are documented here. The format follows [Keep
 ## [Unreleased]
 
 - The opt-in Claude Code output hook shortens eligible Bash, Read, WebFetch and MCP text. It masks detected secrets in saved text and points to `output.py find` for details.
+- For Bash output already saved by Claude Code, the hook shows failure lines from the first 30,000 characters and points to the host's file. Shortened Read results label original failure line numbers and give the exact offset to continue.
 - Runs that require memory pressure readings release their place in the queue and exit 75 after three consecutive unreadable readings.
 - Release setup explains that commands such as `sh -c` with a command string are refused.
 - Codex update plans list plugins by catalog to avoid a stalled unscoped listing.

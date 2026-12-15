@@ -20,6 +20,7 @@ from output_store import COUNTERS, MAX_BYTES, THRESHOLD, counter_bytes
 from secret_patterns import ANSI
 
 MAX_INPUT = 6 * MAX_BYTES + 65536
+HOST_PREVIEW_BYTES = 2048
 WARNING = "Output cutting unavailable ({error}).\n"
 
 FAILURE_WORDS = (
@@ -105,9 +106,14 @@ def candidate(event, protected_servers=()):
         if (not isinstance(command, str) or not command or len(command) > 65536 or "\0" in command
                 or response.get("interrupted") is not False or response.get("isImage") is not False
                 or response.get("exitCode", 0) != 0 or inputs.get("run_in_background", False) is not False
-                or "backgroundTaskId" in response or "persistedOutputPath" in response
+                or "backgroundTaskId" in response
                 or not isinstance(out, str) or not isinstance(err, str)):
             return None
+        if "persistedOutputPath" in response or "persistedOutputSize" in response:
+            path, size = response.get("persistedOutputPath"), response.get("persistedOutputSize")
+            if (not isinstance(path, str) or not os.path.isabs(path) or re.search(r"[\x00-\x1f\x7f-\x9f]", path)
+                    or type(size) is not int or size <= 0):
+                return None
         content = out + err
     elif tool == "WebFetch" and isinstance(response, dict):
         if (any(not isinstance(response.get(key), str) for key in ("result", "codeText", "url"))
@@ -328,23 +334,29 @@ def cut(item, directory=None, number=1):
     masked, masked_count = mask(content, hits)
     lines = lines_of(masked) if content.endswith("\n") else masked.split("\n")
     if tool == "Read":
-        note = f"Output: {size} bytes, {len(raw_lines)} lines. Continue reading with offset and limit."
+        note = f"Output: {size} bytes, {len(raw_lines)} lines."
         if masked_count:
             note += f" Masked values: {masked_count}."
-        budget = THRESHOLD - bytes_used(note) - 1
-        budget -= sum(bytes_used(row) + 1 for row in numbered(lines, failures))
+        continuation = " Continue reading with offset {} and limit."
+        budget = THRESHOLD - bytes_used(note + continuation.format(len(lines))) - 1
+        label = "Failure lines below use original file line numbers."
+        tail = {i: f"Original line {i + 1}: {lines[i]}" for i in sorted(failures)}
+        if tail:
+            budget -= bytes_used(label) + 1 + sum(bytes_used(row) + 1 for row in tail.values())
         head = []
-        for i, line in enumerate(lines):
-            if i in failures:
-                head.append(f"{i + 1}: {line}")
-                continue  # already reserved
-            budget -= bytes_used(line) + 1
-            if budget < 0:
+        for i in range(len(lines) - 1):
+            line = lines[i]
+            cost = bytes_used(line) + 1
+            if i in tail:
+                cost -= bytes_used(tail[i]) + 1
+            elif cost > budget:
                 break
+            budget -= cost
             head.append(line)
-        tail = numbered(lines, {i for i in failures if i >= len(head)})
-        excerpt = "\n".join([*head, *tail])
-        text = "\n".join([*head, *tail, note])
+            tail.pop(i, None)
+        excerpt = "\n".join([*head, *tail.values()])
+        failure_section = [label, *tail.values()] if tail else []
+        text = "\n".join([*head, *failure_section, note + continuation.format(len(head) + 1)])
         if short_enough(text, size):
             return (dict(response, file=dict(response["file"], content=text)), None,
                     (size - bytes_used(excerpt), 0, bytes_used(text) - bytes_used(excerpt)))
@@ -362,6 +374,18 @@ def cut(item, directory=None, number=1):
         summary = "\n".join(SUMMARIES[kind](lines, failures))
     if not short_enough(summary, size):
         return None
+    if tool == "Bash" and "persistedOutputPath" in response:
+        updated = dict(response, stderr="")
+        path = updated.pop("persistedOutputPath")
+        full_size = updated.pop("persistedOutputSize")
+        header = f"Output: {full_size} bytes. Checked the first 30,000 characters. Read this file for the rest: {path}"
+        if masked_count:
+            header += f" | Masked values: {masked_count}."
+        text = header + "\n" + summary
+        if not short_enough(text, size):
+            return None
+        updated["stdout"] = text
+        return updated, None, (0, 0, max(0, bytes_used(text) - HOST_PREVIEW_BYTES))
     if directory is None:
         directory = parent_path() / STORE / session_name(cwd, session)
     path = directory / record_name(number, kind)

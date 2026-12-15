@@ -166,7 +166,7 @@ class OutputCutTest(unittest.TestCase):
             with self.subTest(command=command):
                 self.replacement(self.bash(command=command))
         result = self.replacement(self.read("scripts/agents_table.py"))
-        self.assertIn("Continue reading with offset and limit.", result["file"]["content"])
+        self.assertIn("Continue reading with offset ", result["file"]["content"])
         for command in ("cat 'ordinary.txt", "printf sample <<END\nunterminated\n", "printf sample |"):
             with self.subTest(command=command):
                 self.assertEqual(self.run_hook(self.bash(command=command)), "")
@@ -240,14 +240,21 @@ class OutputCutTest(unittest.TestCase):
                 self.assertLessEqual(len(data.encode()) * 4, len(original.encode()) * 3)
 
     def test_read_limits_files_without_storing_and_preserves_shape(self):
-        text = "First line\nFaTaL first\n" + PADDING + "Error: late problem\n"
+        lines = ["First line", "FaTaL first", *PADDING.splitlines()[:198], "Error: late problem",
+                 *PADDING.splitlines()[:200]]
+        text = "\n".join(lines) + "\n"
         event = self.read(content=text)
         event["tool_response"]["file"]["extra"] = {"keep": True}
         result = self.replacement(event)
         excerpt = result["file"]["content"]
-        self.assertTrue(excerpt.startswith("First line\n2: FaTaL first\n"))
-        self.assertIn(f"{len(text.splitlines())}: Error: late problem", excerpt)
-        self.assertIn("Continue reading with offset and limit.", excerpt)
+        head, label, failure, note = excerpt.rsplit("\n", 3)
+        head_lines = head.splitlines()
+        self.assertEqual(head_lines, lines[:len(head_lines)])
+        self.assertGreaterEqual(len(head_lines), 2)
+        self.assertEqual(label, "Failure lines below use original file line numbers.")
+        self.assertEqual(failure, "Original line 201: Error: late problem")
+        self.assertEqual(note, f"Output: {len(text.encode())} bytes, 401 lines. "
+                               f"Continue reading with offset {len(head_lines) + 1} and limit.")
         self.assertLessEqual(len(excerpt.encode()), 4096)
         self.assertEqual(result, {"type": "text", "file": dict(event["tool_response"]["file"], content=excerpt)})
         for key, value in (("offset", 0), ("limit", 500), ("pages", "1")):
@@ -421,6 +428,10 @@ class OutputCutTest(unittest.TestCase):
         cases = (
             b"{", [], self.bash(isImage=True), self.bash(interrupted=True),
             self.bash(backgroundTaskId="synthetic"), self.bash(persistedOutputPath="/synthetic/output"),
+            self.bash(persistedOutputSize=42000),
+            self.bash(persistedOutputPath="synthetic/output", persistedOutputSize=42000),
+            self.bash(persistedOutputPath="/synthetic/output\n", persistedOutputSize=42000),
+            self.bash(persistedOutputPath="/synthetic/output\x85", persistedOutputSize=42000),
             dict(self.bash(), tool_response={"stdout": PADDING, "stderr": ""}),
             dict(self.bash(), tool_response=PADDING),
             dict(self.bash(), tool_input={"command": "printf sample", "run_in_background": True}),
@@ -433,6 +444,38 @@ class OutputCutTest(unittest.TestCase):
             with self.subTest(case=index):
                 self.assertEqual(self.run_hook(event), "")
         self.assertFalse(self.state.exists())
+
+    def test_host_retained_bash_keeps_late_failure_without_storing(self):
+        from output_store import savings_totals
+
+        path = self.cwd / "host output.txt"
+        added = 0
+        for detail in ("", " detail" * 320):
+            with self.subTest(detail_length=len(detail)):
+                failure = "Error: late problem" + detail
+                prefix = "café row.\n" * 2000 + failure + "\n" + PADDING
+                prefix = prefix[:30000]
+                event = self.bash(prefix, noOutputExpected=False, persistedOutputPath=str(path),
+                                  persistedOutputSize=42000)
+                result = self.replacement(event)
+                summary = result["stdout"]
+                self.assertEqual(prefix.index(failure), 20000)
+                self.assertIn(f"2001: {failure}\n", summary + "\n")
+                self.assertEqual(summary.splitlines()[0], f"Output: 42000 bytes. Checked the first 30,000 "
+                                                          f"characters. Read this file for the rest: {path}")
+                self.assertEqual(result, {"stdout": summary, "stderr": "", "interrupted": False,
+                                          "isImage": False, "noOutputExpected": False})
+                added += max(0, len(summary.encode()) - 2048)
+                self.assertEqual(savings_totals("synthetic-session"), ((0, 0, added), (0, 0, added)))
+                self.assertFalse(self.store.exists())
+
+    def test_host_retained_bash_keeps_host_preview_for_protected_commands(self):
+        fields = {"persistedOutputPath": "/synthetic/output", "persistedOutputSize": 42000}
+        for command in ("cat AGENTS.md", "cat .env.local", "printenv"):
+            with self.subTest(command=command):
+                self.assertEqual(self.run_hook(self.bash(command=command, **fields)), "")
+        self.assertTrue(self.run_hook(self.bash(command="cat ordinary.txt", **fields)))
+        self.assertFalse(self.store.exists())
 
     def test_webfetch_keeps_page_headings_and_failure_and_preserves_metadata(self):
         content = "# Overview\nFirst paragraph.\n" + PADDING + "## Later heading\nFailure marker.\n"
