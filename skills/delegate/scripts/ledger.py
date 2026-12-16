@@ -604,14 +604,21 @@ def cmd_start(args):
     snapshot = quota_snapshot(args.agent, args.install, args.model)  # never raises; None leaves the key out
     with finish_lock():  # the uniqueness check and the append happen under the finish writers' lock
         # The identity is read under the lock: a cleanup claims and renames a worktree under this same lock, so
-        # this start either records the checkout before the claim (and the claim keeps it) or finds no checkout.
+        # this start only takes cleanup ownership of a checkout it observed before a claim.
+        future_checkout = False
         try:
             from record import checkout_identity
-            checkout_id = checkout_identity(args.checkout)
+            checkout = Path(args.checkout)
+            future_checkout = not os.path.lexists(checkout) and checkout.parent.is_dir()
+            if future_checkout:
+                # A handoff can precede git worktree add. Bind the future receipt without claiming this instance.
+                checkout_id = hashlib.sha256(os.fsencode(checkout.resolve())).hexdigest()
+            else:
+                checkout_id = checkout_identity(args.checkout)
         except (ImportError, OSError, ValueError, subprocess.SubprocessError):
             checkout_id = None  # non-code tasks can still end through the explicit escape hatch
         instance = None
-        if checkout_id is not None:
+        if checkout_id is not None and not future_checkout:
             from record import git as record_git
             try:
                 top = record_git(args.checkout, "rev-parse", "--show-toplevel")
@@ -649,7 +656,8 @@ def cmd_start(args):
             from mode import effective
             from auto_gate import enabled, bucket, write_decision
             if enabled(effective):
-                key = bucket(args.checkout, args.branch)
+                # Before the worktree exists, Bash claims the new branch in the coordinator's checkout.
+                key = bucket("." if future_checkout and args.branch else args.checkout, args.branch)
                 if key:
                     write_decision(key, "handoff")
         except Exception:

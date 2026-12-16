@@ -133,7 +133,7 @@ class SettingsHooksE2a(E2aRoot):
     def assert_answers(self, fault, *, on):
         auto = self.run_hook("auto_gate_hook", fault, {
             "hook_event_name": "PreToolUse", "tool_name": "Write", "cwd": str(self.repository),
-            "tool_input": {"file_path": "synthetic.txt"},
+            "tool_input": {"file_path": str(self.repository / "synthetic.txt")},
         })
         heavy = self.run_hook("heavy_gate_hook", fault, {
             "tool_name": "Bash", "tool_input": {"command": "synthetic work"},
