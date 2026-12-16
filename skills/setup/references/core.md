@@ -43,20 +43,20 @@ Agent skills block. Use only the confirmed workflow line:
 ```markdown
 ## Agent skills
 
-This repository uses the finolabs-vibecode skills. Routing on: use `coding-router`. In `auto`, the host builds context, writes the spec, briefs, routes and accepts, and delegates planning, task lists, implementation, tests, reviews, fixes, audio, video, HTML and office documents (minor edit: one existing file, at most two calls), asking for an exception for one task in that turn only when there is no usable agent, with owner or afk approval (`delegate` "Keep or hand off"). One PR per unit (`commit-messages` "Branches"). <Spec Kit line, when present: use Spec Kit.> <Work-record line, when adopted: use work records.> Pull requests follow `review-gate` "Pull requests". Help: `/finolabs-vibecode:help` (Codex `$help`).
+This repository uses the finolabs-vibecode skills. Routing on: use `coding-router`. In `auto` the host builds context, writes the spec, briefs, routes and accepts, delegating planning, task lists, implementation, tests, reviews, fixes, audio, video, HTML and office documents (minor edit: one existing file, at most two calls) and asking for approval of one task in that turn only when there is no usable agent (`delegate` "Keep or hand off"). One PR per unit (`commit-messages` "Branches"). <Spec Kit line, when present: use Spec Kit.> <Work-record line, when adopted: use work records.> Pull requests follow `review-gate` "Pull requests". Help: `/finolabs-vibecode:help` (Codex `$help`).
 ```
 
 Writer: `instructions_write.py` with `--target <file> --content-file <draft> --block "Agent skills"`: preview, then `apply --digest <full digest> --yes`; read back.
 
 ## 3. One approval
 
-Show changed values read-only; no writer preview runs before the yes. Ask once: "Save the settings shown?"
-Yes: Scan present helpers' `--version`. Each writer saves its row with a backup. Nothing is sent or granted.
+Show each changed row's exact value read-only; no writer preview runs before the yes. Ask once: "Save the settings shown?"
+Yes: The scan reads each present helper's `--version`; each row's own writer saves it at the listed place, with backups; nothing is sent or granted.
 No: Save and record nothing; the grants below are still asked.
-Undo: Writer backup or removal preview.
+Undo: Each writer's backup or removal preview.
 Choices: "Yes, save these settings" / "No, keep current settings".
 User scope, fresh data root: right before the first approved write, the table's or a later grant's, run `update_check.py onboard first` (in `update`).
-One yes covers only the exact values shown. Preview in table order (after storage; matrix after scan; checks after hiding files, first previewed then; receipt and merge-tree after checks). Apply a matching value with its own token or digest. `project_progress.py settings` has no preview. A row that differs, changes, expires or is refused needs a new yes; others stand.
+One yes covers only the exact values shown. Then, in table order (all after storage; matrix after scan; checks after hiding files, first previewed then; receipt and merge-tree after checks), each row's writer previews, compares with the value shown and applies only an equal one with its own token or digest; `project_progress.py settings` has no preview. One that differs, changes, expires or is refused needs a new yes for that row; others stand.
 
 ## 4. Grants
 
@@ -82,7 +82,7 @@ Ask one neutral question per grant in order, only when it can work here and no a
 `/setup project` asks: G5 Antigravity test command (per detected command; `features/delegation.md`), G11 review posting (per family with a review role; `features/review-posting.md`), then G12 same-family fallback (`security-fallback.md`), G24 on GitHub with checks and no workflow (`features/verify.md`), and on request G21 (`afk-project.md`), G23/G24 (`features/verify.md`), G25 (`features/release.md`), G26 (`release-flow.md`) and G27 (`features/auto-merge.md`) for this repository.
 
 **G1.** Ask: "Move this plugin’s saved settings and records to another folder?"
-Yes: Choose a folder; a second approval precedes any copy. Nothing is sent.
+Yes: Choose a folder. Copying needs its own approval and stays local.
 No: Keep this folder; ask later.
 Undo: Move back here.
 Choices: "Yes, choose a folder" / "No, keep it here".
@@ -95,7 +95,7 @@ After yes: `data_location.py apply --to <path> --yes --digest <full digest>`.
 
 ## 5. Report
 
-Report written, refused, skipped and open. Give missing companion commands and `/setup doctor`. At user scope say: "To adopt the review gate in a repository, run `/setup project` there."
+Report outcomes, missing companion commands and `/setup doctor`. At user scope say: "To adopt the review gate in a repository, run `/setup project` there."
 
 ## Conversion and recovery
 

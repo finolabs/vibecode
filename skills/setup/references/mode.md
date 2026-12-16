@@ -2,7 +2,7 @@
 
 Follow `interview.md` for neutral choices and explicit consent.
 1. Run `python3 -I <this skill folder>/scripts/mode.py show` for values and sources. `FNL_DELEGATION_MODE`/`FNL_ROUTING` override host config.
-2. After the one approval (`core.md`), preview the requested flags in `mode.py set --delegation-mode <manual|suggest> --routing <on|off>`. With `ORCHESTRATION_HOST_CONFIG`, preview the mode (that file) and Routing (canonical) as two commands; one approval binds both. On request, preview `set --delegation-mode auto` alone for each target and name the file (an override shows no token). Explain the limit to a minor office edit or a separately approved one-task exception, then ask G2 for each: "Let the lead AI coordinate and hand off tasks to other AI helpers without asking each time?"
+2. After the one approval (`core.md`), preview the requested flags in `mode.py set --delegation-mode <manual|suggest> --routing <on|off>`. With `ORCHESTRATION_HOST_CONFIG`, preview the mode (that file) and Routing (canonical) as two commands; one approval binds both. On request, preview `set --delegation-mode auto` alone for each target and name the file (override: no token). Explain the minor office edit and one-task exception, then ask G2 for each: "Let the lead AI coordinate and hand off tasks to other AI helpers without asking each time?"
 Yes: Save auto. The lead coordinates and helpers receive tasks via providers.
 No: Keep the mode; ask later.
 Undo: /setup mode manual or suggest.
