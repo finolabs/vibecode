@@ -13,8 +13,8 @@ def read(file='SKILL.md', skill='setup'):
 class WorkTrackingSkillsTests(unittest.TestCase):
     def test_the_command_chooses_the_scope(self):
         text = read()
-        self.assertIn("| none | User scope: the flow in `references/core.md` |", text)
-        self.assertIn("| `project` | The same flow for the repository holding the working folder |", text)
+        self.assertIn("| none | Default or Advanced for user settings |", text)
+        self.assertIn("| `project` | Default or Advanced for the repository holding the working folder |", text)
         for old in ('one scope question', 'Start with only the essential setup questions?', 'Set up, or check what is already set up?'):
             self.assertNotIn(old, text)
 

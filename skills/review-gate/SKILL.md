@@ -65,6 +65,6 @@ Merge needs one `APPROVE` comment per required kind (rule 7) on the head or carr
 
 ## Cannot post and relay
 A reviewer that cannot post, and a relay of its comment (at most once per review run), follow [relay-and-posting-setup.md](references/relay-and-posting-setup.md) "Cannot post" and "Relay".
-Posting review comments on pull requests is part of this gate wherever the repository adopts it in its agent context file (`setup` writes that line); that adoption is the standing authority to post them. It grants no merge authority; the owner's go or auto-merge ([merge-check.md](references/merge-check.md) "Auto-merge") does.
+Posting review comments on pull requests is part of this gate wherever the repository adopts it in its agent context file (`setup` writes that line); that adoption is the standing authority to post them. Merge authority comes separately from the owner's go, auto-merge, or `LIGHT UNIT MERGE OK` at a light unit's head for the coordinator to merge it into the release branch ([merge-check.md](references/merge-check.md)).
 ## Approval
 Approval binds to the reviewed bytes: a later change to affected code reopens the gate for it. Missing required proof stays open; an equivalent check needs its reason and evidence. A finished review or branch grants no push, merge, deploy or publish authority.
