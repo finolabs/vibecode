@@ -5,16 +5,16 @@ description: Route coding by workflow, depth, gates and proof before edits. Use 
 
 # Coding router
 
-Start coding work here. For comparable non-code risks (live queries, infrastructure, dashboards, reports, forecasts), read [references/non-code-work.md](references/non-code-work.md).
+For live queries, infrastructure, dashboards, reports or forecasts, read [references/non-code-work.md](references/non-code-work.md).
 **Advisory (agent judgment):** Talk to the user in the language they are using, including questions and option labels; keep command names, flags, file paths, skill names and other technical names unchanged. When starting a task in a session the user opened by hand, run `python3 -I <this skill folder>/scripts/record.py task --id <id>` to validate and record its ID.
 
 ## 1. Inspect before acting
 
 - In `auto`, the host builds context, interviews, writes the spec, briefs, routes and accepts. Delegate planning, task lists, implementation, writing and running tests, reviews, fixes, audio, video and HTML. Delegate office documents first except a minor edit to one existing file in at most two calls. Ask only when the matrix leaves no usable agent. A yes covers one task in that turn only. `needs-context`, `brief-costs-more` and `hard-grade` are no reasons to keep work or ask. The owner can type `/delegate host <task>` in Claude Code. See `delegate` "Keep or hand off" (advisory).
 - In `suggest` or `manual`, route several independent tasks with clear tests or any coordinator-opened task (advisory).
-- Before branching or opening a pull request, identify the unit (spec phase or workflow equivalent). Join its open integration branch or create one integration branch and open one draft pull request for the unit. Follow `commit-messages` "Branches" (advisory).
+- Before branching or opening a pull request, identify the unit. Join its open integration branch or create a branch and draft pull request for it (`commit-messages` "Branches", advisory).
 
-Read goal, criteria, scoped instructions (`AGENTS.md`, `CLAUDE.md`, constitution), ownership, diff, accepted artifacts and decisions, failures, findings and proof. Flag conflicts without preferring recency. Missing sources pause dependent work only. See [Tool choice](references/tool-choice.md) for reads, large output and shell. Keep a short receipt: source, task, workflow path, depth, gaps, evidence limits. Receipts prove no behavior.
+Read goal, criteria, scoped instructions, ownership, diff, prior evidence and decisions. Flag conflicts without preferring recency. Pause only work that needs a missing source. See [Tool choice](references/tool-choice.md) for reads, output and shell. Keep a short receipt: source, task, workflow path, depth, gaps, evidence limits. Receipts prove no behavior.
 Once the task is known, name or rename the session in the title format the session-start rules give (`tidy` "Titles" if absent), and again when the phase changes (advisory, agent judgment).
 
 ## 2. Pick the workflow path
@@ -29,14 +29,14 @@ Read [references/proportion.md](references/proportion.md) before choosing a work
 | Nothing above | [none.md](references/workflows/none.md) |
 A user-only pack without an adoption rule supplies tools on the none.md path. If two packs qualify, ask one question to choose. Adapters choose a skill per step and preserve depth, gates and proof. To add one, include detect, steps, what yields and gaps in `references/workflows/<name>.md`, plus a row here.
 Review-only requests use `review-gate`, plus `security-review-gate` when its triggers hit and `ui-review-gate` when it touches user-facing UI, on every path.
-Use the evidence and adapter to name the path, phase, depth and next activity. If needed, ask one deciding question (advisory, agent judgment).
+Name the path, phase, depth and next activity from the evidence and adapter. Ask one deciding question if needed (advisory).
 
 ## 3. Choose the depth
 - **MIN**: a bounded, reversible seam with known consumers and no unexplained failure, blocking finding, or contract, security, privacy, permission, runtime, dependency or migration risk. Use one pass, delegated in `auto`. Skip optional specs, plans, interviews and broad reruns. Required gates apply. Run applicable text checks and assess risks for instruction, executable configuration, auth and data edits.
 - **NORMAL**: understood behavior and integration.
 - **DEEP**: consequential uncertainty, unknown consumers, sensitive boundaries or irreversible effects. Also: logic that combines several calculations whose errors compound, a prediction or forecast, and user input that is itself ambiguous.
 Depth sets effort inside the chosen path and decides its optional ceremony, whatever a workflow skill's own trigger says; in a Spec Kit repository it bypasses nothing except through the Spec Kit depth gate. Upgrade before dependent work. Downgrade only future ceremony when evidence allows, never acceptance, gates, findings or failure counters. File count alone does not set depth.
-Record the receipt with `python3 -I <this skill's folder>/scripts/record.py router --depth <MIN|NORMAL|DEEP> --trigger <trigger>`. `record.py` prints the receipt and, in `auto`, points to `delegate` "Keep or hand off" before code reads (advisory). With metrics on, the hook records it. The trigger is what set the depth: `none`, `contract`, `security`, `privacy`, `permission`, `migration`, `dependency`, `uncertainty`, `consumers`, `irreversible`, `calculation`, `prediction`, `input`.
+Record depth and trigger with `python3 -I <this skill's folder>/scripts/record.py router --depth <MIN|NORMAL|DEEP> --trigger <trigger>`. `record.py` prints the receipt and, in `auto`, points to `delegate` "Keep or hand off" before code reads (advisory). With metrics on, the hook records it. Triggers: `none`, `contract`, `security`, `privacy`, `permission`, `migration`, `dependency`, `uncertainty`, `consumers`, `irreversible`, `calculation`, `prediction`, `input`.
 A pull request body carries the same depth and trigger in one `fnl-router` marker line, written when you open it and updated before merge if the depth changed: [references/pr-marker.md](references/pr-marker.md) gives the format and the `add=` suffix (enforcer: `merge_check.py`).
 
 ## 4. Work, then gate
