@@ -11,7 +11,7 @@ Typed by the user, or loaded by the agent when the task matches.
 ## Tips
 
 - Follow `tidy` "Cleanup" for your repository's delegated worktrees and the idle sessions you started. It reports what was removed, archived or kept. `ledger.py clean-worktrees --dry-run` previews the worktrees, and repeatable `--worktree <path>` adds a linked worktree even if no finished dispatch names it.
-- A ledger `start` or `finish` can start background cleanup. It skips removal if cleanup is off or an away lease is live. When copying out a `.env` or similar file, keep its contents out of tool and chat output.
+- A handoff recorded before its worktree exists gives the cleaner no checkout instance to remove. A ledger `start` or `finish` can start background cleanup. It skips removal if cleanup is off or an away lease is live. When copying out a `.env` or similar file, keep its contents out of tool and chat output.
 - The cleaner accepts remote default or approved release ancestry, or a merged pull request at the exact head with remote base ancestry. It preserves ignored regular files from `.finolabs/` and `evals/results/` in the main checkout. Removing the worktree deletes ignored files outside those folders. After previewing, copy out files you need or lock the worktree with `git worktree lock <path>`.
 
 - In a delegated run, `tidy` is the coordinator's. `context_snapshot.py probe`, `quota_probe.py read` and `handover_state.py write`, `take` and `survey` refuse with `coordinator-only; report to the coordinator`.

@@ -8,7 +8,7 @@ Setup now uses one settings table per scope and a separate question for each per
 
 ## Already merged
 
-First-parent merges in `v0.4.0..3fd3cb41`, in landing order.
+First-parent merges in `v0.4.0..e17be166`, in landing order.
 
 | PR | Merge | What users see |
 | --- | --- | --- |
@@ -37,6 +37,8 @@ First-parent merges in `v0.4.0..3fd3cb41`, in landing order.
 | #621 | `80df9a69` | Release gates count unit reviews, require full-suite evidence at the release head and accept split security reviews and qualifying fix rounds. Review carry understands ungrouped changelog entries. |
 | #622 | `95cf9e95` | Hooks and briefs show the release stage, brief validation checks the stage and review kinds, `select_tests.py --all` lists the suite, and unit pull requests into release branches skip the test shards in this repository. |
 | #623 | `3fd3cb41` | Project instructions preview a separate Claude companion importing `AGENTS.md`. Doctor flags a missing companion or import. |
+| #625 | `646a5724` | The stage check uses the open release pull request's head or reads the hosted release branch head before the pull request opens. Each unit keeps its own base for reviews. The stage is unknown if the hosted head or required local commits cannot be read. |
+| #627 | `e17be166` | The opt-in Claude Code auto gate shares up to three denials per branch in 14 days. A keep permits writes and recognized Bash starts. A handoff permits those starts and subagent writes. The host needs a keep in the edited file's checkout. The latest decision clears the count. After the cap, normal permissions apply with a notice. A handoff can bind a receipt to a future worktree under an existing parent. |
 
 ## Release gate
 
@@ -48,55 +50,71 @@ First-parent merges in `v0.4.0..3fd3cb41`, in landing order.
 
 ## Drift review
 
-Each surface was screened against all 25 first-parent merge diffs. The PR numbers in each row identify the changes that reach that surface. `matches` and `fixed here` refer to repository evidence. Host execution at this release head is not verified. The output-cutting spec records earlier host trials. [Output cutting](output-cut.md)
+Each surface was screened against all 27 first-parent merge diffs. The PR numbers in each row identify the changes that reach that surface. `matches` and `fixed here` refer to repository evidence. Host execution at this release head is not verified. The output-cutting spec records earlier host trials. [Output cutting](output-cut.md)
 
 | Surface | PRs and what was checked | Result |
 | --- | --- | --- |
-| README skill table and workflow | #599, #600, #607, #608, #613, #615, #617, #618, #621–#623. Setup companion, dispatch label and release review exceptions. Routing, handover and report guidance. | fixed here |
-| README setup table | #599, #614, #615, #619, #623. Settings approval, assignment writer order and opt-in output cutting. | fixed here |
-| README release section and hook inventory | #598, #599, #604, #607, #608, #614, #617–#623. Move the release-stage entry into 0.4.1, summarize the upcoming release and list the Codex output hook. Stable install pins still match 0.4.0. | fixed here |
-| README diagram alt text and links | #599, #600, #604, #607, #608, #614, #615, #617–#623. Refresh the descriptions with the corresponding images in the diagram pull request. The existing links point to the current renders. | open |
-| Help skill `afk` | #604, #607. GitHub target bounds, away queue and coordinator roles. | matches |
-| Help skill `coding-router` | #600, #613, #618, #621, #622. Clarify which gates enforce the version order. Per-task routing and whole reads already match. | fixed here |
+| README skill table and workflow | #599, #600, #607, #608, #613, #615, #617, #618, #621–#623, #627. Setup companion, dispatch label and release review exceptions. Routing, handover and report guidance. Align the request-to-merge and sequence introductions with #626. The merged auto-gate guidance covers host and subagent writes, future worktrees and the shared cap. | fixed here |
+| README setup table | #599, #614, #615, #619, #623, #627. Settings approval, assignment writer order and opt-in output cutting. The separate auto-gate grant remains available through setup mode. | fixed here |
+| README release section and hook inventory | #598, #599, #604, #607, #608, #614, #617–#623, #625. Move the release-stage entry into 0.4.1, summarize the upcoming release and list the Codex output hook. Stable install pins still match 0.4.0. Name the stage check's hosted head source. | fixed here |
+| README diagram alt text and links | #599, #600, #604, #607, #608, #614, #615, #617–#623, #627. #626 updates all ten descriptions and publishes both themes. The task lifecycle alt text has the same auto-gate gaps as the diagram below. | open |
+| Help skill `afk` | #604, #607, #627. GitHub target bounds, away queue and coordinator roles. Explain that the branch decision and denial limit still apply during a lease. | fixed here |
+| Help skill `coding-router` | #600, #613, #618, #621, #622, #625, #627. Clarify which gates enforce the version order. Per-task routing and whole reads already match. The stage table uses the stage check. The per-task routing step still applies before any write. | fixed here |
 | Help skill `commit-messages` | #604, #613, #618. Cleanup, branch and release branch flow. | matches |
-| Help skill `delegate` | #600, #604, #607, #608, #612, #613, #616, #617. Add memory-read and recorded-quota behavior and clarify when the gate checks the log name. Proof and cleanup already described. | fixed here |
-| Help skill `handoff` | #604, #607, #613, #622. Name the stage and the scope of fix reviews in the brief. Stop procedure and reconstruction already match. | fixed here |
+| Help skill `delegate` | #600, #604, #607, #608, #612, #613, #616, #617, #627. Add memory-read and recorded-quota behavior and clarify when the gate checks the log name. Proof and cleanup already described. Explain the handoff permissions and the future checkout's receipt binding and cleanup limit. | fixed here |
+| Help skill `handoff` | #604, #607, #613, #622, #625. Name the stage and the scope of fix reviews in the brief. Stop procedure and reconstruction already match. The brief names the stage without choosing the head itself. | fixed here |
 | Help skill `plugin-packaging` | #606, #613. Split skill counts and short reports. | matches |
-| Help skill `review-gate` | #604, #615, #617, #618, #621, #622. Version review coverage and split security beside ordinary deferred checks. | fixed here |
+| Help skill `review-gate` | #604, #615, #617, #618, #621, #622, #625. Version review coverage and split security beside ordinary deferred checks. The stage check uses the release head to assess version evidence. | fixed here |
 | Help skill `security-review-gate` | #618, #621. Security review criteria apply to the version review. Routing and timing are described by the review gate. | matches |
-| Help skill `setup` | #599, #600, #606, #614, #615, #618, #619, #621–#623. Clarify eligible output, role shortcut and assignment approval order. | fixed here |
+| Help skill `setup` | #599, #600, #606, #614, #615, #618, #619, #621–#623, #627. Clarify eligible output, role shortcut and assignment approval order. The merged setup guidance covers the handoff split, cap, notices and in-memory inputs. | fixed here |
 | Help skill `status` | #613, #614, #620. Output saving, time window and purge. | matches |
-| Help skill `tidy` | #604, #607, #608, #613. Cleanup preserves archived results and respects busy worktrees. Takeover uses recorded confirmation. | matches |
+| Help skill `tidy` | #604, #607, #608, #613, #627. Cleanup preserves archived results and respects busy worktrees. Takeover uses recorded confirmation. Explain that a handoff recorded before worktree creation gives cleanup no checkout instance. | fixed here |
 | Help skill `ui-review-gate` | #615, #618, #621. Assignment and UI review when the change calls for it. | matches |
-| Help skill `update` | #606, #615, #623. Catalog-scoped and non-redundant updates. Current-version actions are in the upgrade checklist. | matches |
-| Help skill `verify` | #605, #613, #618, #621, #622. Require full-suite evidence at the release head. | fixed here |
+| Help skill `update` | #606, #615, #623, #625, #627. Catalog-scoped and non-redundant updates. Current-version actions are in the upgrade checklist. The current-version notices carry the stage and gate changes. | matches |
+| Help skill `verify` | #605, #613, #618, #621, #622, #625. Require full-suite evidence at the release head. The proof reminder uses the saved stage. | fixed here |
 | Help skill `versioning` | #618, #621, #622. Checked release prerequisites and owner go. | fixed here |
-| Help map | #599, #600, #608, #609, #612–#615, #617–#623. Test points, recorded quota, memory refusal and output retrieval. | fixed here |
+| Help map | #599, #600, #608, #609, #612–#615, #617–#623, #625, #627. Test points, recorded quota, memory refusal and output retrieval. Name the stage head source and the reset on a new gate decision. | fixed here |
 | Help tips | #607, #613, #619. Recommended assignment approval and writer preview order. Handover advice already matches. | fixed here |
-| Help troubleshooting | #600, #604, #606–#608, #612–#617, #621–#623. Explain the memory refusal and version-stage refresh. Quota, run names and Claude companion already covered. | fixed here |
-| Setup Check | #599, #600, #604, #607, #608, #613, #614, #616, #622, #623. Describe the run-name tail and log condition, stale holders and output-cutting file evidence. | fixed here |
-| Upgrade notes | #599, #600, #607, #614, #615, #618, #621, #623. Keep the setup, branch and handover actions, clarify the roles move and require the final-head suite before version security. | fixed here |
-| Privacy | #600, #604, #607, #608, #614, #616, #620–#623. Add the companion write and backup, the proof hook's stage read and the Codex checker exemption. | fixed here |
-| Host comparison | #600, #604, #607, #618, #621, #622. Correct review and test enforcement, branch gate timing and the away lease's GitHub scope. | fixed here |
-| Spec index | #598, #559, #609–#611, #614, #618, #620–#622. Index 0.4.1, update the 0.4.0 tag and mark the version-flow and output work implemented. | fixed here |
-| Changelog `Unreleased` | All 25 PRs above. Add the assignment writer order (#619), ungrouped-entry carry (#621) and release-stage brief validation (#622). Spec-only and test-only changes are recorded above where they add no product behavior. | fixed here |
+| Help troubleshooting | #600, #604, #606–#608, #612–#617, #621–#623, #625, #627. Explain the memory refusal and version-stage refresh. Quota, run names and Claude companion already covered. Describe what to check for an unknown stage and which decision to record before retrying a denied gate call. | fixed here |
+| Setup Check | #599, #600, #604, #607, #608, #613, #614, #616, #622, #623, #625, #627. Describe the run-name tail and log condition, stale holders and output-cutting file evidence. Name the stage head source and retain the merged auto-gate description. | fixed here |
+| Upgrade notes | #599, #600, #607, #614, #615, #618, #621, #623, #625, #627. Keep the setup, branch and handover actions, clarify the roles move and require the final-head suite before version security. Name the stage head source and the gate's count reset. | fixed here |
+| Privacy | #600, #604, #607, #608, #614, #616, #620–#623, #625, #627. Add the companion write and backup, the proof hook's stage read and the Codex checker exemption. Document the hosted head lookup. The merged text records in-memory target paths, the denial count and the future checkout hash. | fixed here |
+| Host comparison | #600, #604, #607, #618, #621, #622, #625, #627. Correct review and test enforcement, branch gate timing and the away lease's GitHub scope. Name the stage head source, subagent writes after handoff and the same opt-in gate during an away lease. | fixed here |
+| Spec index | #598, #559, #609–#611, #614, #618, #620–#622, #625, #627. Index 0.4.1, update the 0.4.0 tag and mark the version-flow and output work implemented. Name the stage head source, shared cap, reset and handoff permissions. | fixed here |
+| Changelog `Unreleased` | All 27 PRs above. Add the assignment writer order (#619), ungrouped-entry carry (#621) and release-stage brief validation (#622). Spec-only and test-only changes are recorded above where they add no product behavior. Name the hosted head source (#625) and retain the merged auto-gate entry (#627). | fixed here |
+| Version flow spec | #625. Defines the hosted branch head and uses unit bases for unit evidence. | matches |
+| Route evidence, auto-gate and token-budget specs | #627. Documents the branch decision, cap, checkout lookup, exemptions and future checkout, including the sizes of the two denial messages and notices. | matches |
+| `CLAUDE.md` auto-gate rule | #627. Describes the target checkout, memory-only inputs, decision types, cap, reset and notices. | matches |
+| Delegation references | #627. Coordinator sessions, delegation mode, dispatch, keep receipt, ledger, modes and route describe the required decision, future checkout and receipt binding. | matches |
+| Away lease rules | #627. The opt-in gate keeps its normal decision and limit under a lease. | matches |
+| Setup Mode | #627. The opt-in preview describes eligible tools, the decision types, the shared count and notices. | matches |
 | `CLAUDE.md` output-hook exception | #614, #620. Its storage rule says every non-Read cut stores the original. Host-saved Bash output keeps the host's link and does not store a second original. The Codex cutter receives stdout while stderr goes directly to the host. | open |
 | Phase-0 version rule | #600. The route evidence spec assigns the change to 0.4.1. A `record.py keep --reason needs-context` call valid in 0.4.0 now exits 2 without `--missing`. The versioning skill calls for a minor bump for incompatible documented CLI changes. A compatibility fix or versioning exception is not verified. | open |
 | Plugin manifests and Claude marketplace | #599, #613, #614, #618. Version strings agree on `0.4.1-dev`. The release bump is pending. The README checklist's D1 fails because `.claude-plugin/marketplace.json` says about 2,300 startup tokens and `.claude-plugin/plugin.json` says about 2,400. | open |
 
 ### Diagrams
 
-Light and dark sources have the same labels. Open rows cover their published renders and README descriptions as well.
+The light and dark sources on the #626 branch have the same labels. Results refer to that branch's sources, renders and README descriptions. The release gate stays open until the diagram pull request merges and any remaining drift is fixed or deferred by the owner.
 
 | Files | PRs and panel checked | Result |
 | --- | --- | --- |
-| `afk-mechanism-light.html`, `afk-mechanism-dark.html` | #604, #607. “Before each covered action” and “Tier 1: everything else” omit the GitHub target refusals. | open |
-| `assignment-matrix-light.html`, `assignment-matrix-dark.html` | #615, #617. The example cells still illustrate delegation roles. The quota footer should show the recorded-run exclusion at install or Antigravity pool level. | open |
-| `away-decision-sequence-light.html`, `away-decision-sequence-dark.html` | #604, #607. “Before each covered action” and the Tier 3 list omit GitHub organization, GraphQL and out-of-repository targets. | open |
-| `delegation-sequence-light.html`, `delegation-sequence-dark.html` | #604, #607, #608, #613, #616, #618, #621. The dispatch lane needs `start --details`, the enforced labels and log names, and the worker brief rule. The proof and review lanes should show where a version unit merges before the full suite and security review. | open |
-| `host-vs-vibecode-light.html`, `host-vs-vibecode-dark.html` | #618, #621, #622. The proof, review and merge boxes show only the ordinary pull request path. Add the version-level gate. | open |
-| `request-to-merge-light.html`, `request-to-merge-dark.html` | #600, #618, #621, #622. Verify and Required reviews still show ready-point batch proof and reviews by changed files for all pull requests. Release needs the reviewed-unit, full-suite and version-security path. | open |
-| `session-health-light.html`, `session-health-dark.html` | #607, #608, #613, #614, #622. The compact-hook pane omits saved output and release-stage reminders. The takeover pane omits the shared stop procedure and verified coordinator identity. | open |
-| `settings-scopes-light.html`, `settings-scopes-dark.html` | #599, #614, #615, #619, #623. “You, in setup” shows one generic approval. Show the settings table and separate grants, including user-scope output cutting and project review posting. | open |
-| `skills-architecture-light.html`, `skills-architecture-dark.html` | #599, #614, #615, #618, #621–#623. Setup still says Quick and Advanced. Show the three commands and separate grants. Refresh output cutting and the release-stage links in the hook and gate areas. | open |
-| `task-lifecycle-light.html`, `task-lifecycle-dark.html` | #600, #618, #621, #622. The opt-in gate caption lacks the shared branch window. Proof, Review and Released need the unit/version split and the focused fix loop. | open |
+| `afk-mechanism-light.html`, `afk-mechanism-dark.html` | #604, #607. The action flow puts GitHub organization, GraphQL and out-of-repository targets in Tier 3. | fixed in #626 |
+| `assignment-matrix-light.html`, `assignment-matrix-dark.html` | #615, #617. Shows review and planning roles with the assignment rows, and skips an exhausted install or Antigravity model pool after a recorded quota finish. | fixed in #626 |
+| `away-decision-sequence-light.html`, `away-decision-sequence-dark.html` | #604, #607. The action check and Tier 3 list include GitHub organization, GraphQL and out-of-repository targets. | fixed in #626 |
+| `delegation-sequence-light.html`, `delegation-sequence-dark.html` | #604, #607, #608, #613, #616, #618, #621. Shows `start --details`, the run label and log stem, the worker brief rule and unit merges before full-suite proof and version security. | fixed in #626 |
+| `host-vs-vibecode-light.html`, `host-vs-vibecode-dark.html` | #618, #621, #622. Shows standalone proof and the version gate for reviewed units, full-suite proof and security. | fixed in #626 |
+| `request-to-merge-light.html`, `request-to-merge-dark.html` | #600, #618, #621, #622. Shows the keep-or-handoff routing step and separates standalone checks from reviewed units, the full suite and version security. | fixed in #626 |
+| `session-health-light.html`, `session-health-dark.html` | #607, #608, #613, #614, #622, #625. The compact pane shows saved outputs and the saved stage. Takeover checks the stop procedure and confirms the coordinator identity. | fixed in #626 |
+| `settings-scopes-light.html`, `settings-scopes-dark.html` | #599, #614, #615, #619, #623. Shows the settings table and separate grants for user output cutting and project review posting. | fixed in #626 |
+| `skills-architecture-light.html`, `skills-architecture-dark.html` | #599, #614, #615, #618, #621–#623, #625. Shows the three setup commands, separate grants, output cutting and the release-stage hook and gate. | fixed in #626 |
+| `task-lifecycle-light.html`, `task-lifecycle-dark.html` | #600, #618, #621, #622, #627. Shows the unit/version split, focused fix loop and cap. The caption and description omit the 14-day window and that a handoff also permits subagent writes. | open |
+
+## Deferred to 0.4.2
+
+1. Parallel edits on one branch can spend all three denials at once.
+2. A worktree created after its handoff was recorded has no `checkout_instance`, so cleanup never removes it.
+3. A submodule or a folder with a stray `.git` makes no gate decision for files inside it.
+4. A keep recorded from another repository's folder does not open the edited file's repository. The denial message does not explain the mismatch.
+5. A burst of gated calls can cause a keep or handoff to lose the state lock. The denial cap bounds the burst of denials.
+6. A future worktree with a missing parent folder stores no checkout ID.
+7. Make `merge_check.py` block a commit that no dispatch range or keep covers after a handoff. First make the route evidence check work above 2,000 ledger records and measure its false-positive rate.

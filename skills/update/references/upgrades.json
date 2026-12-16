@@ -928,7 +928,7 @@
         {
           "id": "0.4.1/auto-gate-branch",
           "kind": "info",
-          "text": "Claude Code auto gate: handoff opens starts and subagent edits. Host edits need a keep in the target checkout. Paths stay in memory. After 3 denials per branch in 14 days, calls pass with a notice."
+          "text": "Claude Code auto gate: handoff opens starts and subagent edits. Host edits need a keep in the target checkout. Paths stay in memory. After 3 denials per branch in 14 days, calls pass with a notice. A new decision resets the count."
         },
         {
           "id": "0.4.1/keep-missing",
@@ -938,7 +938,7 @@
         {
           "id": "0.4.1/version-flow",
           "kind": "info",
-          "text": "Version flow: full suite at the release head, then security. Hotfixes and one-unit releases keep both. Unit security: add=security."
+          "text": "Version flow: full suite at the release head, then security. The stage uses the release PR head or the hosted branch head before the PR opens. Hotfixes and one-unit releases keep both. Unit security: add=security."
         },
         {
           "id": "0.4.1/setup-three-commands",

@@ -236,7 +236,7 @@ The data root's `settings.json` holds the user defaults on converted installs. T
 
 The private record in `state/dev-build/<repository code>.json` holds the commit, branch, time, outcome word and previous good commit. The record is written atomically and omits command text, output and paths.
 
-`release_stage.py` writes the latest result atomically to `state/release-stage/<repository code>.json` in the private data folder. It holds the stage, release head commit, version, time and counts of units and uncovered commits. It contains no pull request titles, paths, finding text or other branch names. The release reminders read this record and local Git metadata. They send nothing.
+`release_stage.py` reads the head from GitHub using the open release pull request, or queries the hosted release branch ref directly when that pull request has not opened. It writes the latest result atomically to `state/release-stage/<repository code>.json` in the private data folder. It holds the stage, release head commit, version, time and counts of units and uncovered commits. It contains no pull request titles, paths, finding text or other branch names. The release reminders read this record and local Git metadata. They send nothing.
 
 ## What the plugin stores on your machine
 
