@@ -35,7 +35,7 @@ HANDOVER_TITLE = ("\nHandover before compaction (saved by an earlier turn of thi
 
 
 def code_prompt(saved):
-    code = hashlib.sha256(saved.encode()).hexdigest()[:8]
+    code = hashlib.sha256(saved.rstrip().encode()).hexdigest()[:8]
     return f" Code {code}. State it with your next action in your first message (advisory)."
 
 
@@ -270,6 +270,16 @@ class SessionStartTest(SyntheticStateTest):
         saved = "Saved next action\n"
         self.assertEqual(out, self.after_compact() + (HANDOVER_TITLE + code_prompt(saved) + "\n" + saved).encode())
         reader.assert_called_once_with("synthetic", strict=True)
+
+    def test_compact_code_ignores_trailing_whitespace_but_keeps_it_in_output(self):
+        raw = json.dumps({"source": "compact", "session_id": "synthetic"}).encode()
+        body = "  Verify the result."
+        for suffix in ("", " \t\n\n"):
+            with self.subTest(suffix=suffix):
+                saved = body + suffix
+                out, _ = self.run_hook(raw, reader=mock.Mock(return_value=(0, saved)))
+                expected = HANDOVER_TITLE + code_prompt(body) + "\n" + saved
+                self.assertEqual(out, self.after_compact() + expected.encode())
 
     def compact_output(self, *, claude=False, reader=None):
         raw = json.dumps({"source": "compact", "session_id": self.SESSION}).encode()

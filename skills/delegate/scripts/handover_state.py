@@ -53,7 +53,7 @@ HANDOVER_MARKER = re.compile(
     r"^(" + "|".join(map(re.escape, (HANDOVER_TITLE, INCOMPLETE_TITLE, INCOMPLETE_NOTICE,
                                    UNREADABLE_HANDOVER))) + "|" + re.escape(NO_HANDOVER)
     + r"(?=\n|\Z))", re.MULTILINE)
-CODE_LINE = re.compile(r" Code ([0-9a-f]{8})" + re.escape(CODE_PROMPT) + "\n")
+CODE_LINE = re.compile(r" Code ([0-9a-f]{8})" + re.escape(CODE_PROMPT) + r"(?:\n|\Z)")
 BOUNDARY_RECORD = re.compile(rb'"type"\s*:\s*"system"')
 HOOK_RECORD = re.compile(rb'"type"\s*:\s*"attachment"')
 ASSISTANT_RECORD = re.compile(rb'"type"\s*:\s*"assistant"')
@@ -70,7 +70,8 @@ def filename(session):
 
 
 def handover_code(text):
-    return hashlib.sha256(text.encode("utf-8")).hexdigest()[:8]
+    """Hash the handover as delivered, independent of trailing whitespace."""
+    return hashlib.sha256(text.rstrip().encode("utf-8")).hexdigest()[:8]
 
 
 @contextmanager
