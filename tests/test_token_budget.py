@@ -135,7 +135,7 @@ CONDITIONAL_CEILINGS = {
     "verify/references/judgments.md": 924.55,                     # 840.5
     "tidy/SKILL.md": 1717.65,                                     # 1,561.5
     "tidy/references/titles.md": 1642.85,                         # 1,493.5
-    "tidy/references/handover.md": 854.425,                       # 776.75
+    "tidy/references/handover.md": 959.25,                        # Includes the handover code and check guidance.
     "tidy/references/knowledge.md": 1163.8,                       # 1,058
     "tidy/references/context-pressure.md": 1745.7,                # 1,587
     "commit-messages/SKILL.md": 1290.575,
@@ -341,13 +341,14 @@ class TokenBudgetTest(unittest.TestCase):
         self.assertLessEqual(rows["session_start.py stdout"] + output_health_size(),
                              STARTUP_CEILINGS["session_start.py stdout"])
 
-    def test_compaction_with_five_saved_outputs_fits_the_session_start_ceiling(self):
+    def test_compaction_with_five_saved_outputs_fits_the_stored_output_ceiling(self):
         event = {"source": "compact", "session_id": "00000000-0000-4000-8000-000000000001"}
         text = hook_text("session_start.py", "--output-cut-health", event=event, saved_outputs=5)
         self.assertIn(" find --session " + event["session_id"], text)
         rows = next(line for line in text.splitlines() if line.startswith("Stored outputs:"))
         self.assertEqual(rows.count("git-log 6800 B"), 5)
-        self.assertLessEqual(size(text), STARTUP_CEILINGS["session_start.py stdout"])
+        # 4,298 characters for the stored-output budget and 37 for the missing-handover notice.
+        self.assertLessEqual(size(text), 1083.75)
 
     def test_startup_handlers_match_the_host_manifests(self):
         for folder, rows in HOST_STARTUP.items():

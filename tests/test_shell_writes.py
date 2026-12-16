@@ -112,6 +112,20 @@ class ShellWritesTest(unittest.TestCase):
             with self.subTest(command=command):
                 self.assert_writes(command, opaque=True)
 
+    def test_arithmetic_command_body_quotes_are_unreadable(self):
+        for command in (
+            "(( 1 ' )) ; echo hi > src/a.py ; : ' ))  # '",
+            "(( 1 $' )) ; : ' ))",
+            '(( value"quoted" ))',
+            r"(( 1 \' ))",
+        ):
+            with self.subTest(command=command):
+                self.assert_writes(command, opaque=True)
+
+    def test_quoted_words_in_other_expressions_keep_their_existing_read(self):
+        self.assertTrue(self.assert_writes("echo $(( 1 '2' ))").harmless)
+        self.assertTrue(self.assert_writes("[[ a == 'a' ]]").harmless)
+
     def test_sed_bsd_and_gnu_in_place(self):
         for options in (
             "-i ''", "-i .bak", "-i", "-i.bak", "--in-place", "--in-place=.bak", "-Eni.bak",
