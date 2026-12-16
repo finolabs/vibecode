@@ -86,7 +86,8 @@ SCENARIOS = {
         "verify/SKILL.md",
         "verify/references/proportion.md",
     ]),
-    "delegated code review through delegate, then review-gate": (44190.025, [
+    # Combined 5-hour routing, handover, and host-role guidance.
+    "delegated code review through delegate, then review-gate": (44192.5, [
         "delegate/SKILL.md",
         "delegate/references/entry.md",
         "delegate/references/delegation-mode.md",
