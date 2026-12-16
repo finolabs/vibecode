@@ -14,10 +14,10 @@ svg{width:100%;min-width:900px;display:block}
 </style></head><body><div class="frame">
 <p class="eyebrow">Scopes · finolabs-vibecode</p>
 <h1>Where your settings live: user scope and project scope</h1>
-<p class="sub">User settings supply defaults. The project folder holds repository settings, checks and development build commands. Each project file counts while it matches its approved digest.</p>
+<p class="sub">Setup shows a settings table and asks once to save it. Each grant has its own approval. User settings supply defaults. The project folder holds repository settings and commands bound to approved digests.</p>
 <svg viewBox="0 0 1280 808" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="settings-scopes-dark-title settings-scopes-dark-desc">
 <title id="settings-scopes-dark-title">Where your settings live: user scope and project scope</title>
-<desc id="settings-scopes-dark-desc">User scope holds settings.json for machine options and defaults on a converted install, including away guards, apps, lease hours, the release branch and development builds; before conversion the machine options are read from host.md, and the release defaults need conversion. It also holds decision-matrix.json, host.md with its prose and legacy assignment, and approved digests. Project scope holds checks.json, dev-build.json with approved commands, and settings.json for ledger, tasks, parallel limits and caps, auto-merge, deferred tests, hosted CI, release branch, development builds, an optional decision-matrix override and the two away guards. Project files count while their bytes match the approved digests.</desc>
+<desc id="settings-scopes-dark-desc">/setup covers user scope, /setup project covers the current repository, and /setup doctor diagnoses and offers fixes. One approval saves the exact settings shown in the table. Each grant has its own question and no default. User scope holds settings.json for machine options and defaults on a converted install, including away guards, apps, lease hours, the release branch and development builds; before conversion the machine options are read from host.md, and the release defaults need conversion. It also holds decision-matrix.json, host.md with its prose and legacy assignment, and approved digests. Project scope holds checks.json, dev-build.json with approved commands, and settings.json for ledger, tasks, parallel limits and caps, auto-merge, deferred tests, hosted CI, release branch, development builds, an optional decision-matrix override and the two away guards. Output cutting is a separate user-scope grant. Project setup asks separately about review posting per family and can preview a Claude Code companion import for its own approval. Project files count while their bytes match the approved digests.</desc>
 <defs><marker id="settings-scopes-dark-default" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#BCBCD0"/></marker><marker id="settings-scopes-dark-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#E5D2F4"/></marker><marker id="settings-scopes-dark-link" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#87D3E1"/></marker></defs>
 <rect width="100%" height="100%" fill="#050510"/>
 <rect x="40" y="160" width="520" height="416" rx="12" fill="rgba(255,255,255,0.02)" stroke="rgba(255,255,255,0.14)" stroke-width="1"/>
@@ -41,19 +41,21 @@ svg{width:100%;min-width:900px;display:block}
 <g class="node">
 <rect x="72" y="32" width="456" height="80" rx="8" fill="#050510"/>
 <rect x="72" y="32" width="456" height="80" rx="8" fill="rgba(188,188,208,0.10)" stroke="#8B8BA6" stroke-width="1" stroke-dasharray="4,3"/>
-<text x="300" y="68" fill="#FFFFFF" font-size="16" font-weight="600" font-family="'Space Grotesk', system-ui, sans-serif" text-anchor="middle">You, in setup</text>
-<text x="300" y="92" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">it previews, then waits for your yes</text>
+<text x="300" y="57" fill="#FFFFFF" font-size="16" font-weight="600" font-family="'Space Grotesk', system-ui, sans-serif" text-anchor="middle">You, in setup</text>
+<text x="300" y="78" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">settings table · one yes for shown rows</text>
+<text x="300" y="98" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">grants: one question each, no default</text>
 </g>
 <g class="node">
-<rect x="72" y="232" width="400" height="152" rx="8" fill="#050510"/>
-<rect x="72" y="232" width="400" height="152" rx="8" fill="#16162A" stroke="rgba(255,255,255,0.55)" stroke-width="1"/>
-<text x="272" y="260" fill="#FFFFFF" font-size="16" font-weight="600" font-family="'Space Grotesk', system-ui, sans-serif" text-anchor="middle">settings.json · decision-matrix.json</text>
-<text x="272" y="284" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">converted install: machine settings</text>
-<text x="272" y="302" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">before conversion: in host.md</text>
-<text x="272" y="320" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">host.md: prose · legacy assignment</text>
-<text x="272" y="338" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">away guards · apps · lease hours</text>
-<text x="272" y="356" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">delegation mode · routing</text>
-<text x="272" y="374" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">release · dev build (converted)</text>
+<rect x="72" y="232" width="400" height="156" rx="8" fill="#050510"/>
+<rect x="72" y="232" width="400" height="156" rx="8" fill="#16162A" stroke="rgba(255,255,255,0.55)" stroke-width="1"/>
+<text x="272" y="256" fill="#FFFFFF" font-size="16" font-weight="600" font-family="'Space Grotesk', system-ui, sans-serif" text-anchor="middle">settings.json · decision-matrix.json</text>
+<text x="272" y="276" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">converted install: machine settings</text>
+<text x="272" y="293" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">before conversion: in host.md</text>
+<text x="272" y="310" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">host.md: prose · legacy assignment</text>
+<text x="272" y="327" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">away guards · apps · lease hours</text>
+<text x="272" y="344" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">delegation mode · routing</text>
+<text x="272" y="361" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">release · dev build (converted)</text>
+<text x="272" y="378" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">separate grant: output cutting</text>
 </g>
 <g class="node">
 <rect x="72" y="400" width="456" height="96" rx="8" fill="#050510"/>
@@ -69,14 +71,16 @@ svg{width:100%;min-width:900px;display:block}
 <text x="980" y="292" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">repository checks · approved build commands</text>
 </g>
 <g class="node">
-<rect x="752" y="352" width="456" height="164" rx="8" fill="#050510"/>
-<rect x="752" y="352" width="456" height="164" rx="8" fill="rgba(127,226,206,0.14)" stroke="#BFF0E3" stroke-width="1"/>
-<text x="980" y="388" fill="#FFFFFF" font-size="16" font-weight="600" font-family="'Space Grotesk', system-ui, sans-serif" text-anchor="middle">settings.json</text>
-<text x="980" y="412" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">ledger · tasks · parallel · decision-matrix</text>
-<text x="980" y="432" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">parallel-caps · auto-merge · deferred-tests · hosted-ci</text>
-<text x="980" y="452" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">release-branch · dev-build</text>
-<text x="980" y="472" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">away guard overrides</text>
-<text x="980" y="492" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">third-party instructions · default-branch guard</text>
+<rect x="752" y="352" width="456" height="184" rx="8" fill="#050510"/>
+<rect x="752" y="352" width="456" height="184" rx="8" fill="rgba(127,226,206,0.14)" stroke="#BFF0E3" stroke-width="1"/>
+<text x="980" y="376" fill="#FFFFFF" font-size="16" font-weight="600" font-family="'Space Grotesk', system-ui, sans-serif" text-anchor="middle">settings.json</text>
+<text x="980" y="397" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">ledger · tasks · parallel · decision-matrix</text>
+<text x="980" y="416" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">parallel-caps · auto-merge · deferred-tests · hosted-ci</text>
+<text x="980" y="435" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">release-branch · dev-build</text>
+<text x="980" y="454" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">away guards: third-party instructions</text>
+<text x="980" y="473" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">and default branch</text>
+<text x="980" y="492" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">project setup: separate review posting grants</text>
+<text x="980" y="511" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">per family with a review role</text>
 </g>
 <text x="64" y="660" fill="#FFFFFF" font-size="16" font-weight="400" font-family="'Space Grotesk', system-ui, sans-serif" text-anchor="start">A project file counts only while its exact bytes match the digest you approved, so a branch or pull request cannot change it.</text>
 <text x="64" y="684" fill="#FFFFFF" font-size="16" font-weight="400" font-family="'Space Grotesk', system-ui, sans-serif" text-anchor="start">Unapproved, edited, missing or broken: it stops counting and nothing widens.</text>
