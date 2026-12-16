@@ -21,10 +21,10 @@ svg { width: 100%; min-width: 900px; display: block; }
 <div class="frame">
 <p class="eyebrow">Architecture · finolabs-vibecode</p>
 <h1>How the skills work together</h1>
-<p class="sub">Setup is one skill with Quick, Advanced and subcommands. The hook points the agent at the router; the router hands work to delegation (parallel pools), gates, and session and git skills; setup manages configuration, including the release branch and development builds. You or your agent can ask status for repository progress in chat. Handoff handles requested saves and takeover. Tidy maintains sessions as work progresses.</p>
+<p class="sub">/setup covers user scope, /setup project covers the current repository, and /setup doctor diagnoses and offers fixes. One approval saves the exact settings shown in the table. Each grant has its own question and no default. Hooks point the coordinator to the router and remind it of the saved release stage. Opt-in output cutting retains failure lines and a way to open the full result.</p>
 <svg viewBox="0 0 1280 1324" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="skills-architecture-light-title skills-architecture-light-desc">
 <title id="skills-architecture-light-title">How the finolabs-vibecode skills work together</title>
-<desc id="skills-architecture-light-desc">A session-start hook points to the coding router, which sends open ideas to shape and routes work to delegation via the decision matrix, verification, review gates, and session and delivery skills. The handoff skill dispatches, saves on request, and supports saves and takeover across repositories. The tidy skill maintains titles, saves proactively and cleans up eligible delegated worktrees and sessions the coordinator started. Light test modules run in parallel and heavy batches run serially. Advisor goal checks completeness at story or spec close and release preparation. Status reports tasks, open pull requests, delegated runs and the recorded development build in chat. Its seven-day kept-task count uses existing consented events. Agents can load it. Setup covers the decision matrix, conversion, release branch and development builds, and instructions for other installs.</desc>
+<desc id="skills-architecture-light-desc">A session-start hook points to the coding router, which sends open ideas to shape and routes work to delegation via the decision matrix, verification, review gates, and session and delivery skills. The handoff skill dispatches, saves on request, and supports saves and takeover across repositories. The tidy skill maintains titles, saves proactively and cleans up eligible delegated worktrees and sessions the coordinator started. Light test modules run in parallel and heavy batches run serially. Advisor goal checks completeness at story or spec close and release preparation. Status reports tasks, open pull requests, delegated runs and the recorded development build in chat. Its seven-day kept-task count uses existing consented events. Agents can load it. /setup covers user scope, /setup project covers the current repository, and /setup doctor diagnoses and offers fixes. One approval saves the exact settings shown in the table. Each grant has its own question and no default. User setup can grant output cutting. Project setup asks about review posting per family and can preview the Claude Code instruction import for separate approval. The output hook keeps failure lines and saves eligible full output locally. After compaction the session-start hook can list stored outputs and show the saved release stage. release_stage.py names what comes next: unit reviews and merges, full suite, then version security before the release merge.</desc>
 <defs>
 <marker id="arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#5B5B79"/></marker>
 <marker id="arrow-link" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#14627A"/></marker>
@@ -46,7 +46,7 @@ svg { width: 100%; min-width: 900px; display: block; }
 <path d="M840 112 H752" fill="none" stroke="#5B5B79" stroke-width="1.2" marker-end="url(#arrow)"/>
 <path d="M572 148 V168 Q572 176 564 176 H240 Q232 176 232 184 V252" fill="none" stroke="#5B5B79" stroke-width="1.2" marker-end="url(#arrow)"/>
 <path d="M632 148 V252" fill="none" stroke="#5B5B79" stroke-width="1.2" marker-end="url(#arrow)"/>
-<path d="M692 148 V168 Q692 176 700 176 H1032 Q1040 176 1040 184 V200" fill="none" stroke="#5B5B79" stroke-width="1.2" marker-end="url(#arrow)"/>
+<path d="M716 148 V182 Q716 192 726 192 H1032 Q1040 192 1040 196 V200" fill="none" stroke="#5B5B79" stroke-width="1.2" marker-end="url(#arrow)"/>
 <path d="M140 324 V364" fill="none" stroke="#5B5B79" stroke-width="1.2" marker-end="url(#arrow)"/>
 <path d="M324 324 V364" fill="none" stroke="#5B5B79" stroke-width="1.2" marker-end="url(#arrow)"/>
 <path d="M400 288 H480" fill="none" stroke="#5B5B79" stroke-width="1.2" marker-end="url(#arrow)"/>
@@ -63,8 +63,8 @@ svg { width: 100%; min-width: 900px; display: block; }
 <text x="476" y="103" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">SHAPE</text>
 <rect x="358" y="156" width="88" height="16" rx="2" fill="#F7F7FB"/>
 <text x="402" y="168" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">HAND OFF</text>
-<rect x="810" y="155" width="112" height="16" rx="2" fill="#F7F7FB"/>
-<text x="866" y="167" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">SESSION+GIT</text>
+<rect x="724" y="169" width="112" height="16" rx="2" fill="#F7F7FB"/>
+<text x="780" y="181" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">SESSION+GIT</text>
 <rect x="644" y="179" width="64" height="16" rx="2" fill="#F7F7FB"/>
 <text x="676" y="191" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">GATES</text>
 <rect x="408" y="267" width="72" height="16" rx="2" fill="#F7F7FB"/>
@@ -94,12 +94,14 @@ svg { width: 100%; min-width: 900px; display: block; }
 <text x="340.0" y="116" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">open idea · decisions</text>
 <text x="340.0" y="132" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">builds after</text>
 <text x="340.0" y="146" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">your confirmation</text>
-<rect x="840" y="76" width="200" height="72" rx="8" fill="#F7F7FB"/>
-<rect x="840" y="76" width="200" height="72" rx="8" fill="#FFFFFF" stroke="rgba(11,11,23,0.7)" stroke-width="1"/>
+<rect x="840" y="76" width="200" height="108" rx="8" fill="#F7F7FB"/>
+<rect x="840" y="76" width="200" height="108" rx="8" fill="#FFFFFF" stroke="rgba(11,11,23,0.7)" stroke-width="1"/>
 <rect x="848" y="82" width="57" height="16" rx="2" fill="none" stroke="#5B5B79" stroke-opacity="0.5" stroke-width="0.8"/>
 <text x="876.5" y="94" fill="#5B5B79" font-size="12" font-weight="500" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">HOOK</text>
 <text x="940.0" y="114" fill="#0B0B17" font-size="12" font-weight="600" font-family="'Space Grotesk', system-ui, sans-serif" text-anchor="middle">session-start hook</text>
 <text x="940.0" y="132" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">scripts/session_start.py</text>
+<text x="940.0" y="148" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">saved release stage</text>
+<text x="940.0" y="164" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">compact: saved outputs</text>
 <rect x="64" y="252" width="336" height="72" rx="8" fill="#F7F7FB"/>
 <rect x="64" y="252" width="336" height="72" rx="8" fill="#EDDFF7" stroke="#4B1E73" stroke-width="1.2"/>
 <rect x="72" y="258" width="65" height="16" rx="2" fill="none" stroke="#4B1E73" stroke-opacity="0.5" stroke-width="0.8"/>
@@ -121,21 +123,22 @@ svg { width: 100%; min-width: 900px; display: block; }
 <rect x="480" y="252" width="304" height="96" rx="8" fill="#F7F7FB"/>
 <rect x="480" y="252" width="304" height="96" rx="8" fill="#FFFFFF" stroke="rgba(11,11,23,0.7)" stroke-width="1"/>
 <text x="632.0" y="284" fill="#0B0B17" font-size="12" font-weight="600" font-family="'Space Grotesk', system-ui, sans-serif" text-anchor="middle">verify</text>
-<text x="632" y="302" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">verify_claim.py · judge</text>
+<text x="632" y="302" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">verify_claim.py · worker receipt</text>
 <text x="632" y="318" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">light modules in parallel</text>
 <text x="632" y="334" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">heavy batches run serially</text>
 <rect x="480" y="364" width="304" height="72" rx="8" fill="#F7F7FB"/>
 <rect x="480" y="364" width="304" height="72" rx="8" fill="#FFFFFF" stroke="rgba(11,11,23,0.7)" stroke-width="1"/>
-<text x="632.0" y="396" fill="#0B0B17" font-size="12" font-weight="600" font-family="'Space Grotesk', system-ui, sans-serif" text-anchor="middle">review-gate</text>
-<text x="632.0" y="413" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">agent: reviewer · review_route.py</text>
-<text x="632.0" y="426" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">post_review.py · merge_check.py</text>
+<text x="632.0" y="383" fill="#0B0B17" font-size="12" font-weight="600" font-family="'Space Grotesk', system-ui, sans-serif" text-anchor="middle">review-gate</text>
+<text x="632.0" y="400" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">release_stage.py · next action</text>
+<text x="632.0" y="416" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">review_route.py · post_review.py</text>
+<text x="632.0" y="430" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">merge_check.py · unit/version</text>
 <rect x="480" y="476" width="304" height="88" rx="8" fill="#F7F7FB"/>
 <rect x="480" y="476" width="304" height="88" rx="8" fill="#FFFFFF" stroke="rgba(11,11,23,0.7)" stroke-width="1"/>
 <rect x="488" y="482" width="106" height="16" rx="2" fill="none" stroke="#5B5B79" stroke-opacity="0.5" stroke-width="0.8"/>
 <text x="541" y="494" fill="#5B5B79" font-size="12" font-weight="500" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">SPECIALIST</text>
 <text x="632.0" y="517" fill="#0B0B17" font-size="12" font-weight="600" font-family="'Space Grotesk', system-ui, sans-serif" text-anchor="middle">security-review-gate · ui-review-gate</text>
 <text x="632.0" y="534" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">security-reviewer · UI snippets</text>
-<text x="632.0" y="550" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">review_route.py · post_review.py</text>
+<text x="632.0" y="550" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">version security after clean tests</text>
 <rect x="864" y="252" width="352" height="72" rx="8" fill="#F7F7FB"/>
 <rect x="864" y="252" width="352" height="72" rx="8" fill="#FFFFFF" stroke="rgba(11,11,23,0.7)" stroke-width="1"/>
 <text x="1040.0" y="269" fill="#0B0B17" font-size="12" font-weight="600" font-family="'Space Grotesk', system-ui, sans-serif" text-anchor="middle">tidy</text>
@@ -192,27 +195,30 @@ svg { width: 100%; min-width: 900px; display: block; }
 <text x="1072.0" y="840" fill="#0B0B17" font-size="12" font-weight="600" font-family="'Space Grotesk', system-ui, sans-serif" text-anchor="middle">open-source-review</text>
 <rect x="68" y="992" width="148" height="136" rx="8" fill="#F7F7FB"/>
 <rect x="68" y="992" width="148" height="136" rx="8" fill="rgba(11,11,23,0.02)" stroke="rgba(11,11,23,0.35)" stroke-width="1" stroke-dasharray="4,3"/>
-<text x="142" y="1016" fill="#0B0B17" font-size="12" font-weight="600" font-family="'Space Grotesk', system-ui, sans-serif" text-anchor="middle">setup</text>
-<text x="142" y="1032" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">Quick / Advanced</text>
-<text x="142" y="1048" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">delegation:</text>
-<text x="142" y="1064" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">decision matrix</text>
-<text x="142" y="1080" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">convert · release</text>
-<text x="142" y="1096" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">release branch</text>
-<text x="142" y="1112" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">dev builds</text>
-<rect x="234" y="992" width="148" height="100" rx="8" fill="#F7F7FB"/>
-<rect x="234" y="992" width="148" height="100" rx="8" fill="rgba(11,11,23,0.02)" stroke="rgba(11,11,23,0.35)" stroke-width="1" stroke-dasharray="4,3"/>
-<text x="308.0" y="1016" fill="#0B0B17" font-size="12" font-weight="600" font-family="'Space Grotesk', system-ui, sans-serif" text-anchor="middle">setup scan · mode</text>
-<text x="308.0" y="1033" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">scan: inventory</text>
-<text x="308.0" y="1050" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">mode: delegation</text>
-<text x="308.0" y="1067" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">and routing</text>
+<text x="142" y="1016" fill="#0B0B17" font-size="12" font-weight="600" font-family="'Space Grotesk', system-ui, sans-serif" text-anchor="middle">/setup</text>
+<text x="142" y="1032" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">user scope</text>
+<text x="142" y="1048" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">settings table</text>
+<text x="142" y="1064" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">one table yes</text>
+<text x="142" y="1080" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">separate grants</text>
+<text x="142" y="1096" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">e.g. output cut</text>
+<text x="142" y="1112" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">no default yes</text>
+<rect x="234" y="992" width="148" height="136" rx="8" fill="#F7F7FB"/>
+<rect x="234" y="992" width="148" height="136" rx="8" fill="rgba(11,11,23,0.02)" stroke="rgba(11,11,23,0.35)" stroke-width="1" stroke-dasharray="4,3"/>
+<text x="308.0" y="1016" fill="#0B0B17" font-size="12" font-weight="600" font-family="'Space Grotesk', system-ui, sans-serif" text-anchor="middle">/setup project</text>
+<text x="308.0" y="1032" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">repository scope</text>
+<text x="308.0" y="1048" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">settings table</text>
+<text x="308.0" y="1064" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">one table yes</text>
+<text x="308.0" y="1080" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">separate grants</text>
+<text x="308.0" y="1096" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">review posting</text>
+<text x="308.0" y="1112" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">by family</text>
 <rect x="400" y="992" width="148" height="112" rx="8" fill="#F7F7FB"/>
 <rect x="400" y="992" width="148" height="112" rx="8" fill="rgba(11,11,23,0.02)" stroke="rgba(11,11,23,0.35)" stroke-width="1" stroke-dasharray="4,3"/>
-<text x="474" y="1016" fill="#0B0B17" font-size="12" font-weight="600" font-family="'Space Grotesk', system-ui, sans-serif" text-anchor="middle">setup instructions</text>
-<text x="474" y="1032" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">CLAUDE.md</text>
-<text x="474" y="1048" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">AGENTS.md</text>
-<text x="474" y="1064" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">contracts</text>
-<text x="474" y="1080" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">tracking</text>
-<text x="474" y="1096" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">other installs</text>
+<text x="474" y="1016" fill="#0B0B17" font-size="12" font-weight="600" font-family="'Space Grotesk', system-ui, sans-serif" text-anchor="middle">/setup doctor</text>
+<text x="474" y="1032" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">check setup</text>
+<text x="474" y="1048" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">one fix at a time</text>
+<text x="474" y="1064" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">own approval</text>
+<text x="474" y="1080" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">e.g. conversion</text>
+<text x="474" y="1096" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">missing imports</text>
 <rect x="732" y="992" width="148" height="104" rx="8" fill="#F7F7FB"/>
 <rect x="732" y="992" width="148" height="104" rx="8" fill="rgba(11,11,23,0.02)" stroke="rgba(11,11,23,0.35)" stroke-width="1" stroke-dasharray="4,3"/>
 <text x="806.0" y="1016" fill="#0B0B17" font-size="12" font-weight="600" font-family="'Space Grotesk', system-ui, sans-serif" text-anchor="middle">advisor · shape</text>
@@ -240,8 +246,9 @@ svg { width: 100%; min-width: 900px; display: block; }
 <text x="308.0" y="1164" fill="#0B0B17" font-size="12" font-weight="600" font-family="'Space Grotesk', system-ui, sans-serif" text-anchor="middle">handoff</text>
 <text x="308.0" y="1182" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">save · take over</text>
 <text x="308.0" y="1200" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">all repositories</text>
-<text x="410" y="1172" fill="#5B5B79" font-size="13" font-style="italic" font-family="'Space Grotesk', system-ui, sans-serif">Typed by you, and loaded by agents too:</text>
-<text x="410" y="1192" fill="#5B5B79" font-size="13" font-style="italic" font-family="'Space Grotesk', system-ui, sans-serif">advisor, shape, status, tidy, handoff, brief-review.</text>
+<text x="410" y="1164" fill="#5B5B79" font-size="13" font-style="italic" font-family="'Space Grotesk', system-ui, sans-serif">User output cutting keeps failure lines and a link to eligible full output saved locally.</text>
+<text x="410" y="1184" fill="#5B5B79" font-size="13" font-style="italic" font-family="'Space Grotesk', system-ui, sans-serif">Project setup can preview the Claude Code instruction import for its own approval.</text>
+<text x="410" y="1204" fill="#5B5B79" font-size="13" font-style="italic" font-family="'Space Grotesk', system-ui, sans-serif">Agents can also load advisor, shape, status, tidy, handoff and brief-review.</text>
 <line x1="40" y1="1268" x2="1240" y2="1268" stroke="rgba(11,11,23,0.12)" stroke-width="0.8"/>
 <text x="40" y="1288" fill="#5B5B79" font-size="12" font-weight="500" font-family="'JetBrains Mono', ui-monospace, monospace" letter-spacing="0.18em">LEGEND</text>
 <rect x="40" y="1300" width="24" height="12" rx="4" fill="#EDDFF7" stroke="#4B1E73" stroke-width="1.2"/>
