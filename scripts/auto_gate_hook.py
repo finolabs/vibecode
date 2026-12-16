@@ -611,26 +611,31 @@ def participating(gate, bash, cwd, reading):
     return checkouts
 
 
-def paused(gate, folder, turn, state, runs):
-    pause = state.get("pause")
-    if not pause or pause["count"] >= 3:
+def paused(gate, folder, turn, state, runs, actor):
+    pauses = state.get("agent_pauses", {}) if actor else state
+    key = actor or "pause"
+    pause = pauses.get(key)
+    if not pause or pause["count"] >= gate.MAX_DENIALS:
         return False
-    branches = pause["branches"]
-    outstanding = [branch for branch in branches if not gate.handoff_after(runs, branch, pause["since"])
+    handed_off = {run["branch"] for run in runs if "closed" not in run or run["opened"] > pause["since"]}
+    outstanding = [branch for branch in pause["branches"] if branch not in handed_off
                    and not exception_covers(gate, state, branch, runs, claim=False)]
-    if not outstanding:
-        previous = deepcopy(state)
-        del state["pause"]
-        store_turn(gate, folder, turn, previous, state)
-        return False
-    if len(outstanding) == 1 and state.get("exception", {}).get("branch") == "":
-        return False  # an owner-typed exception can claim this branch at the next held write
-    pause["count"] += 1
-    gate.save_role(folder, "turn", turn, state)
-    return True
+    # An owner-typed exception can claim the host's remaining branch at the next held write.
+    claimable = not actor and len(outstanding) == 1 and state.get("exception", {}).get("branch") == ""
+    denied = bool(outstanding) and not claimable
+    previous = deepcopy(state)
+    pause["branches"] = outstanding
+    if denied:
+        pause["count"] += 1
+    if not outstanding or pause["count"] == gate.MAX_DENIALS:
+        del pauses[key]
+        if actor and not pauses:
+            del state["agent_pauses"]
+    store_turn(gate, folder, turn, previous, state)
+    return denied
 
 
-def before_bash(gate, bash, event, command, cwd, reading, turn, call, control):
+def before_bash(gate, bash, command, cwd, reading, turn, call, control, actor):
     if not control and (branch := starts_work(command)):
         current = gate.checkout(os.fspath(cwd))
         if current and current.ref and not gate.start_allowed(current.branch(branch)):
@@ -643,7 +648,7 @@ def before_bash(gate, bash, event, command, cwd, reading, turn, call, control):
         runs = gate.run_records(folder)
         if not control:
             state = gate.read_role(folder, "turn", turn) if turn else None
-            if state and not subagent(event) and paused(gate, folder, turn, state, runs):
+            if state and paused(gate, folder, turn, state, runs, actor):
                 return "permissionDecisionReason", PAUSE
             previous = deepcopy(state)
             for folder_path in reading.applies:
@@ -651,7 +656,7 @@ def before_bash(gate, bash, event, command, cwd, reading, turn, call, control):
                 checkout = gate.checkout(os.fspath(target)) if target else None
                 if not checkout or not checkout.ref:
                     continue
-                if subagent(event):
+                if actor:
                     allowed = gate.subagent_open(runs, checkout.branch())
                 else:
                     allowed = state is not None and exception_covers(gate, state, checkout.branch(), runs, claim=True)
@@ -664,7 +669,7 @@ def before_bash(gate, bash, event, command, cwd, reading, turn, call, control):
                 evidence = path_evidence(gate, bash, target, checkout)
                 if evidence is None:
                     continue
-                if not may_change(gate, state, checkout, runs, evidence, subagent(event)):
+                if not may_change(gate, state, checkout, runs, evidence, bool(actor)):
                     return "permissionDecisionReason", WRITE
                 prepaid.append(evidence[0])
             store_turn(gate, folder, turn, previous, state)
@@ -684,7 +689,7 @@ def before_bash(gate, bash, event, command, cwd, reading, turn, call, control):
     return None
 
 
-def after_bash(gate, bash, event, cwd, reading, turn, call):
+def after_bash(gate, bash, event, cwd, reading, turn, call, actor):
     if not call or reading.harmless or reading.moves:
         return None
     with gate.role_state() as folder:
@@ -713,13 +718,19 @@ def after_bash(gate, bash, event, cwd, reading, turn, call):
             for evidence in changes:
                 if evidence[0] in saved["prepaid"]:
                     continue
-                if not may_change(gate, state, checkout, runs, evidence, subagent(event)):
+                if not may_change(gate, state, checkout, runs, evidence, bool(actor)):
                     violations.add(checkout.branch())
                     if state is not None:
                         remember_new(gate, state, *evidence)
-        if state is not None:
-            if violations:
-                state["pause"] = {"count": 0, "since": gate.clock(), "branches": sorted(violations)}
+        if state is not None and violations:
+            pause = {"count": 0, "since": gate.clock(), "branches": sorted(violations)}
+            if actor:
+                pauses = state.setdefault("agent_pauses", {})
+                if actor not in pauses and len(pauses) == gate.AGENT_PAUSES:
+                    del pauses[min(pauses, key=lambda key: pauses[key]["since"])]
+                pauses[actor] = pause
+            else:
+                state["pause"] = pause
         store_turn(gate, folder, turn, previous, state)
     return ("additionalContext", OBSERVED) if violations else None
 
@@ -736,12 +747,15 @@ def bash_event(gate, bash, event, kind, data, cwd, root, turn):
     control = None if reading.harmless else bash.control_call(command, cwd, root)
     if control and kind == "PostToolUse":
         afk_answer(gate, control, turn, event)
+    actor = gate.digest(event["agent_id"]) if subagent(event) else None
     call = event_digest(gate, event, "session_id", "tool_use_id")
     if call is None and (session := event_digest(gate, event, "session_id")):
         call = gate.digest(session + (turn or "") + gate.digest(cwd) + gate.digest(command))
+    if call and actor:
+        call = gate.digest(call + actor)
     if kind == "PreToolUse":
-        return before_bash(gate, bash, event, command, cwd, reading, turn, call, control)
-    return after_bash(gate, bash, event, cwd, reading, turn, call)
+        return before_bash(gate, bash, command, cwd, reading, turn, call, control, actor)
+    return after_bash(gate, bash, event, cwd, reading, turn, call, actor)
 
 
 def handle(event, root):

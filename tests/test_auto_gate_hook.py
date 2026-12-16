@@ -1231,7 +1231,7 @@ raise SystemExit(0)
 
     def question(self, code, *, turn="fixture-turn-1", ident="question", answer="Host does it",
                  header="Host role", options=("Host does it", "Hand off"), multi=False, forged=False,
-                 pre=True, post_setup="", include_response=True):
+                 pre=True, pre_setup="", post_setup="", include_response=True):
         message = "May the host do this task? " + code
         data = {"questions": [{"header": header, "question": message, "multiSelect": multi,
                                "options": [{"label": word, "description": "Fixture"} for word in options]}]}
@@ -1241,7 +1241,7 @@ raise SystemExit(0)
             response = {"tool_response": {"answers": {message: answer}}} if include_response else {}
             return self.payload("AskUserQuestion", data, kind=kind, turn=turn, ident=ident, **response)
         if pre:
-            self.assertEqual(self.hook(event("PreToolUse")), {})
+            self.assertEqual(self.hook(event("PreToolUse"), pre_setup), {})
         self.assertEqual(self.hook(event("PostToolUse"), post_setup), {})
 
     def test_question_accepts_only_a_current_unused_native_choice_for_one_branch(self):
@@ -1434,6 +1434,74 @@ route_pick.routing_evidence = lambda text: ([{evidence!r}], {{"codex": {{"defaul
         self.start()
         self.assertEqual(self.bash("fixture-other"), {})
         self.deny(self.bash("printf example > " + shlex.quote(str(target))))
+
+    def test_observed_bash_pause_belongs_to_the_actor_in_the_shared_turn(self):
+        agent = {"agent_id": "fixture-agent"}
+        other = {"agent_id": "fixture-other-agent"}
+        for turn, writer, readers in (
+            ("agent-writes", agent, ({}, other)),
+            ("host-writes", {}, (agent, other)),
+        ):
+            with self.subTest(turn=turn):
+                command = "fixture-script"
+                setup = "import auto_gate\nauto_gate.clock = lambda: 1000000"
+                event = {"turn": turn, "setup": setup, **writer}
+                self.assertEqual(self.bash(command, ident=turn, **event), {})
+                warning = self.bash(command, ident=turn, kind="PostToolUse", **event,
+                                    tool_response={"bashEditDiff": {"changedFiles": ["tracked.txt"]}})
+                self.assertIn("Bash changed a file", warning["additionalContext"])
+                for reader in readers:
+                    self.assertEqual(self.bash("fixture-next", turn=turn, **reader), {})
+                for _ in range(3):
+                    self.assertIn("before continuing", self.deny(self.bash("fixture-next", **event)))
+                self.assertEqual(self.bash("fixture-next", **event), {})
+
+        turn = "overlapping-calls"
+        response = {"bashEditDiff": {"changedFiles": ["tracked.txt"]}}
+        for actor in ({}, agent, other):
+            self.assertEqual(self.bash("fixture-script", turn=turn, ident=None, **actor), {})
+        for actor in ({}, agent, other):
+            warning = self.bash("fixture-script", turn=turn, ident=None, kind="PostToolUse",
+                                tool_response=response, **actor)
+            self.assertIn("Bash changed a file", warning["additionalContext"])
+        for actor in ({}, agent, other):
+            self.assertIn("before continuing", self.deny(self.bash("fixture-next", turn=turn, **actor)))
+
+    def test_subagent_pause_releases_on_handoff_exception_or_new_turn(self):
+        agent = {"agent_id": "fixture-agent"}
+        response = {"bashEditDiff": {"changedFiles": ["tracked.txt"]}}
+        for index, turn in enumerate(("open-handoff", "later-handoff", "exception", "new-turn"), 1):
+            with self.subTest(turn=turn):
+                observed = index * 3000000
+                clock = f"import auto_gate\nauto_gate.clock = lambda: {observed}"
+                event = {"turn": turn, "setup": clock, **agent}
+                command = "fixture-script"
+                self.assertEqual(self.bash(command, ident=turn, **event), {})
+                warning = self.bash(command, ident=turn, kind="PostToolUse", tool_response=response, **event)
+                self.assertIn("Bash changed a file", warning["additionalContext"])
+                self.assertIn("before continuing", self.deny(self.bash("fixture-next", **event)))
+                if turn == "new-turn":
+                    self.assertEqual(self.bash("fixture-next", **{**event, "turn": "fresh"}), {})
+                    self.assertIn("before continuing", self.deny(self.bash("fixture-next", **event)))
+                elif turn == "exception":
+                    self.question(self.seed_code(setup=clock), turn=turn, pre_setup=clock, post_setup=clock)
+                    self.assertEqual(self.bash("fixture-next", **event), {})
+                    self.deny(self.bash("printf example > tracked.txt", **event))
+                else:
+                    opened = observed - 1000000 if turn == "open-handoff" else observed + 1000000
+                    seed = f'''import auto_gate
+checkout = auto_gate.checkout(os.getcwd())
+auto_gate.clock = lambda: {opened}
+auto_gate.open_run("fixture-handoff", checkout.branch(), checkout.identity, True)
+'''
+                    close = 'auto_gate.close_run("fixture-handoff")\n'
+                    setup = seed + (close if turn == "later-handoff" else "") + "raise SystemExit(0)"
+                    result = self.run_script("ledger.py", setup=setup)
+                    self.assertEqual((result.returncode, result.stderr), (0, ""))
+                    self.assertEqual(self.bash("fixture-next", **event), {})
+                    if turn == "open-handoff":
+                        result = self.run_script("ledger.py", setup=clock + "\n" + close + "raise SystemExit(0)")
+                        self.assertEqual((result.returncode, result.stderr), (0, ""))
 
     def test_git_commit_of_existing_content_merge_and_open_run_are_quiet(self):
         target = self.repo / "tracked.txt"

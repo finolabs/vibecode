@@ -372,6 +372,7 @@ RECORD_CAP = 256  # per record type
 CODE_SECONDS = 15 * 60
 OBSERVED_CHECKOUTS = 4
 OBSERVED_FILES = 600
+AGENT_PAUSES = 16
 
 
 def digest(value):
@@ -439,9 +440,10 @@ def valid_role(kind, state):
                 and digest_list(state["prepaid"], OBSERVED_FILES * OBSERVED_CHECKOUTS)
                 and isinstance(state["checkouts"], dict) and 0 < len(state["checkouts"]) <= OBSERVED_CHECKOUTS
                 and all(matches(DIGEST, key) and valid_observation(item) for key, item in state["checkouts"].items()))
-    if kind != "turn" or set(state) - {"exception", "minor", "made", "pause"}:
+    if kind != "turn" or set(state) - {"exception", "minor", "made", "pause", "agent_pauses"}:
         return False
-    exception, minor, pause = state.get("exception"), state.get("minor"), state.get("pause")
+    exception, minor = state.get("exception"), state.get("minor")
+    agents = state.get("agent_pauses", {})
     return (
         ("exception" not in state or
          (isinstance(exception, dict) and set(exception) == {"branch", "granted"}
@@ -451,12 +453,17 @@ def valid_role(kind, state):
              (isinstance(minor, list) and len(minor) == 2 and matches(DIGEST, minor[0])
               and type(minor[1]) is int and minor[1] in (1, 2)))
         and ("made" not in state or digest_list(state["made"], OBSERVED_FILES))
-        and ("pause" not in state or
-             (isinstance(pause, dict) and set(pause) == {"count", "since", "branches"}
-              and type(pause["count"]) is int and 0 <= pause["count"] <= 3 and ticks(pause["since"])
-              and isinstance(pause["branches"], list) and 0 < len(pause["branches"]) <= OBSERVED_CHECKOUTS
-              and all(valid_branch(item) for item in pause["branches"])))
+        and ("pause" not in state or valid_pause(state["pause"]))
+        and isinstance(agents, dict) and len(agents) <= AGENT_PAUSES
+        and all(matches(DIGEST, actor) and valid_pause(pause) for actor, pause in agents.items())
     )
+
+
+def valid_pause(pause):
+    return (isinstance(pause, dict) and set(pause) == {"count", "since", "branches"}
+            and type(pause["count"]) is int and 0 <= pause["count"] <= MAX_DENIALS and ticks(pause["since"])
+            and isinstance(pause["branches"], list) and 0 < len(pause["branches"]) <= OBSERVED_CHECKOUTS
+            and all(valid_branch(item) for item in pause["branches"]))
 
 
 def valid_observation(item):
