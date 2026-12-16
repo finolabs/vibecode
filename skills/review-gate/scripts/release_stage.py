@@ -58,7 +58,7 @@ def plan_count(pr, label, default=None):
 def unit_diff(git, unit):
     """The changed lines and paths from the unit's own merge base."""
     entries, base, head = gate.unit_numstat(git, unit)
-    return sum(size for size, _ in entries), {path for _, names in entries for path in names}, base, head
+    return sum(size for size, _, _ in entries), {path for _, names, _ in entries for path in names}, base, head
 
 
 def excess_tests(root, git, unit, paths, merge_base, head):
@@ -216,6 +216,8 @@ def inspect(root, repo, settings, report, over=None):
             light = unit_review(root)[0] == "light"
             levels = [gate.unit_level(git, unit) if light else None for unit in units]
             for unit, level in zip(units, levels):
+                if level and gate.unit_open_reviews(unit, can_write, history):
+                    return "unit-review", "open unit review findings", None
                 if level in ("Tiny", "Small") and not gate.added_kinds(unit["body"]):
                     continue
                 approved, _ = gate.unit_reviews(unit, repo, root, git, can_write, history=history, level=level)

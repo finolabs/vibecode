@@ -193,6 +193,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from collections import Counter
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from fnmatch import fnmatchcase
@@ -1338,6 +1339,15 @@ def standalone_approval(pr, verdict, walk, kind, heads):
         return False
 
 
+def unit_open_reviews(pr, can_write, history):
+    """Kinds with counted findings still open on a light unit, whether or not the level needs that kind."""
+    from review_pr import kind_state
+
+    check_review_pages(pr.get("comments"), pr.get("reviews"))
+    return [kind for kind in KIND_ORDER
+            if any(kind_state(pr["comments"], can_write, kind, history).values())]
+
+
 def version_fix_problem(pr, can_write, root, cid):
     """Require a qualified baseline and independent posting for an unsplit security fix round."""
     import review_pr
@@ -1600,6 +1610,23 @@ def evaluate_reviews(pr, can_write, kinds, *, independent=False, families=None, 
 def review_kinds(pr, floor, allow_add, *, light=False):
     kinds = floor | (added_kinds(pr.get("body")) if allow_add else set())
     return kinds - {"docs"} if not light and "code" in kinds else kinds
+
+
+def owner_exception_approval(lines):
+    return any(line.startswith("ok    ") and " review: owner exception " in line for line in lines)
+
+
+def light_review_problem(pr, can_write, kinds):
+    if not kinds:
+        return None
+    families = independent_families(pr, kinds)
+    ok, lines, _, _ = evaluate_reviews(pr, can_write, kinds, independent=True, families=families)
+    if not ok:
+        blocked = [line.removeprefix("BLOCK ") for line in lines if line.startswith("BLOCK ")]
+        return next((line for line in blocked if line.startswith("independent ")), blocked[0])
+    if owner_exception_approval(lines):
+        return "a review counts only as an owner exception"
+    return None
 
 
 def evaluate(pr, can_write, lane_ok=None, *, adopted, independent=False, families=None, local_receipt=None,
@@ -1874,36 +1901,73 @@ def local_compare(git, pr):
 
 
 def unit_numstat(git, pr):
-    """Changed line totals and both names of any rename, at the unit's own merge base."""
+    """Changed line totals, both names of renames, and binary or gitlink changes at the unit's merge base."""
     base, head = release_refs(pr)
     bases = git.words("merge-base", "--all", base, head)
     if len(bases) != 1:
         raise Unknown("the unit has no single merge base")
-    raw = git.run("diff-tree", "-r", "-z", "--numstat", "--no-commit-id", "--find-renames",
-                  "--no-ext-diff", "--no-textconv", bases[0], head)[1]
+    raw = git.run("diff-tree", "-r", "-z", "--raw", "--numstat", "--no-commit-id", "--find-renames",
+                  "--no-ext-diff", "--no-textconv", "--ignore-submodules=none", bases[0], head)[1]
     rows = iter(raw.split(b"\0")[:-1])
+    gitlinks, mode_only = set(), set()
+    row = next(rows, b"")
+    # Git emits all raw mode and object records before the numstat records.
+    while row.startswith(b":"):
+        old_mode, new_mode, old_blob, new_blob, status = row[1:].split()
+        names = (next(rows), next(rows)) if status.startswith((b"R", b"C")) else (next(rows),)
+        if b"160000" in (old_mode, new_mode):
+            gitlinks.update(names)
+        if status == b"M" and old_blob == new_blob and old_mode != new_mode:
+            mode_only.update(names)
+        row = next(rows, b"")
     entries = []
-    for row in rows:
+    while row:
         added, removed, path = row.split(b"\t", 2)
-        names = (path,) if path else (next(rows, b""), next(rows, b""))
-        entries.append((sum(int(count) for count in (added, removed) if count != b"-"),
-                        tuple(os.fsdecode(name) for name in names if name)))
+        names = (path,) if path else (next(rows), next(rows))
+        counts = added, removed
+        opaque = bool(gitlinks.intersection(names)) or (b"-" in counts and not mode_only.issuperset(names))
+        entries.append((sum(int(count) for count in counts if count != b"-"),
+                        tuple(os.fsdecode(name) for name in names), opaque))
+        row = next(rows, b"")
     return entries, bases[0], head
 
 
 UNIT_LEVELS = ("Tiny", "Small", "Large")
+UNIT_POLICY = re.compile(r"^(?:Unit reviews|Unit review level|Sensitive unit path|Test policy):")
 UNIT_SENSITIVE = re.compile(
-    r"(?:^|[/._-])(?:auth|authn|authz|authentication|authorization|sign[-_]?in|log[-_]?in|oauth2?|sso|"
+    r"(?:^|/)\.env[^/]*|(?:^|[/._-])(?:auths?|authn|authz|authentication|authorization|sign[-_]?in|log[-_]?in|oauth2?|sso|"
     r"passwords?|permissions?|access[-_]control|rbac|acl|payments?|billing|pii|personal[-_]data|privacy|"
-    r"migrate|migrations?|secrets?|credentials?|api[-_]keys?)(?:$|[/._-])")
+    r"migrate|migrations?|secrets?|credentials?|api[-_]?keys?|tokens?|roles?|jwts?|cryptos?)(?:$|[/._-])")
+# Split camel case and acronym prefixes, keeping a final plural s with its acronym.
+UNIT_CAMEL_BOUNDARY = re.compile(r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])(?![A-Z]s(?:$|[/._A-Z-]))")
+UNIT_DEPENDENCY = re.compile(r"(?:^|/)(?:requirements|constraints)[^/]*$|(?:^|/)requirements/.+\.txt$")
 UNIT_UNCOUNTED = re.compile(
-    r"(?:^|/)(?:docs?|documentation|tests?|__tests__|specs?|evals|generated|__generated__|_generated|dist)(?:/|$)"
-    r"|(?:^|/)(?:test_|conftest\.|(?:readme|changelog|license|notice|authors)(?:\.|$))"
+    r"(?:^|/)(?:tests?|__tests__|evals|generated|__generated__|_generated|dist)/"
+    r"|(?:^|/)(?:conftest\.py|readme|changelog|license|notice|authors)$"
     r"|(?:^|/)(?:package-lock\.json|npm-shrinkwrap\.json|pnpm-lock\.ya?ml|go\.sum)$"
-    r"|\.(?:lockb?|lock\.(?:hcl|json)|mdx?|markdown|rst|adoc)$"
-    r"|(?:^|/)(?!(?:requirements(?:-dev)?|constraints)\.txt$)[^/]+\.txt$"
-    r"|(?:\.spec|\.test|_test|\.pb|(?:^|[/._-])(?:generated|gen|min))\.[^/]+$"
+    r"|\.(?:lockb?|lock\.(?:hcl|json))$"
+    r"|(?:\.spec|\.test|_test|\.pb|\.gen|\.min|(?:^|[/._-])generated)\.[^/]+$"
     r"|_pb2(?:_grpc)?\.py$")
+
+
+def unit_counts_path(path):
+    folded = path.casefold()
+    if instruction_path(path) or UNIT_DEPENDENCY.search(folded):
+        return True
+    return "docs" not in path_class(path)[1] and not UNIT_UNCOUNTED.search(folded)
+
+
+def unit_context(git, tree):
+    """Policy lines by root instruction file, preserving duplicates for the removal check."""
+    context = {}
+    for mode, name, blob in git.root(tree):
+        if name not in (b"CLAUDE.md", b"AGENTS.md"):
+            continue
+        if mode not in (b"100644", b"100755") or int(git.words("cat-file", "-s", blob)[0]) > ADOPTION_CAP:
+            raise Unknown("the root unit instructions could not be read")
+        lines = git.run("cat-file", "blob", blob)[1].decode("utf-8").splitlines()
+        context[name] = Counter(line for line in lines if UNIT_POLICY.match(line))
+    return context
 
 
 def unit_level(git, pr):
@@ -1914,25 +1978,25 @@ def unit_level(git, pr):
         return None
     try:
         base, _ = release_refs(pr)
-        context = {}
-        for mode, name, blob in git.root(base):
-            if name not in (b"CLAUDE.md", b"AGENTS.md"):
-                continue
-            if mode not in (b"100644", b"100755") or int(git.words("cat-file", "-s", blob)[0]) > ADOPTION_CAP:
-                return None
-            context[name] = git.run("cat-file", "blob", blob)[1].decode("utf-8").splitlines()
+        context = unit_context(git, base)
         rules = {line for lines in context.values() for line in lines}
         if not context or {"Unit reviews: full", "Test policy: on request"} & rules:
             return None
-        entries, _, _ = unit_numstat(git, pr)
-    except (Unreadable, Unknown, OSError, ValueError, IndexError):
+        entries, merge_base, head = unit_numstat(git, pr)
+        original = context if merge_base == base else unit_context(git, merge_base)
+        if any(original.values()):
+            proposed = unit_context(git, head)
+            if any(lines - proposed.get(name, Counter()) for name, lines in original.items()):
+                return None
+    except (Unreadable, Unknown, OSError, ValueError, IndexError, StopIteration):
         return None
     custom = [line.removeprefix("Sensitive unit path: ") for line in rules if line.startswith("Sensitive unit path: ")]
-    paths = {path for _, names in entries for path in names}
-    sensitive = any(UNIT_SENSITIVE.search(re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "-", path).lower())
+    paths = {path for _, names, _ in entries for path in names}
+    sensitive = any(UNIT_SENSITIVE.search(UNIT_CAMEL_BOUNDARY.sub("-", path).casefold())
                     or any(fnmatchcase(path, pattern) for pattern in custom) for path in paths)
-    code = sum(count for count, names in entries if any(not UNIT_UNCOUNTED.search(path.lower()) for path in names))
-    automatic = 2 if sensitive or code > 500 else 1 if code > 50 else 0
+    counted = [(count, opaque) for count, names, opaque in entries if any(unit_counts_path(path) for path in names)]
+    code = sum(count for count, _ in counted)
+    automatic = 2 if sensitive or any(opaque for _, opaque in counted) or code > 500 else 1 if code > 50 else 0
     raised = re.findall(r"^Unit review level: (Small|Large)$", pr["body"], re.MULTILINE)
     requested = max((UNIT_LEVELS.index(level) for level in raised), default=0)
     return UNIT_LEVELS[max(automatic, requested)]
@@ -2194,7 +2258,8 @@ def run_gate(args):
     can_write = None
     try:
         context = release_context(args.repo)
-        pr = read_pull_request(args.number, args.repo, FIELDS + PR_SCOPE + (",isCrossRepository" if context else ""), gh)
+        fields = FIELDS + PR_SCOPE + (",isCrossRepository,isDraft" if context else "")
+        pr = read_pull_request(args.number, args.repo, fields, gh)
         mode = version_mode(pr, args.repo, context)
         if not (args.kinds or args.lane) and args.ci_context is None:
             flow_note = release_flow_note(pr, args.repo) if mode is None else None
@@ -2332,6 +2397,16 @@ def run_gate(args):
         if coverage_lines:
             lines[2:2] = coverage_lines
             ok = ok and not any(line.startswith("BLOCK ") for line in coverage_lines)
+        light_merge = (ok and light_level and pr.get("isDraft") is False
+                       and not (args.independent or args.ci_context or args.preflight)
+                       and not owner_exception_approval(lines))
+        if light_merge:
+            open_kinds = unit_open_reviews(pr, can_write, history)
+            problem = (f"open review findings ({', '.join(open_kinds)})" if open_kinds
+                       else light_review_problem(pr, can_write, kinds))
+            if problem:
+                lines.append(f"note  light unit: {problem}. The merge needs the owner's go.")
+                light_merge = False
         note = diagram_note(files_cache[0][0]) if files_cache else None
         if note:
             lines.append(note)
@@ -2362,8 +2437,7 @@ def run_gate(args):
         return 3
     # A review that counts only as an owner exception is manual-only evidence: under --independent (the away merge
     # gate) and --auto-merge it is never MERGE OK and records no away receipt (docs/specs/review-scope.md D1 rule 4).
-    owner_only = ok and args.independent and any(line.startswith("ok    ") and " review: owner exception " in line
-                                                 for line in lines)
+    owner_only = ok and args.independent and owner_exception_approval(lines)
     if ok and args.preflight and not owner_only:
         print("PREFLIGHT OK: run the merge gate again before merging")
         return 0
@@ -2390,8 +2464,7 @@ def run_gate(args):
         for note in merge_order_notes(args.repo, args.number, changed_files(), can_write, pr.get("baseRefName")):
             print(note)
         print("AUTO-MERGE OK: merge pinned to the head above without asking")
-    if ok and light_level and not (args.independent or args.ci_context) and not any(
-            line.startswith("ok    ") and " review: owner exception " in line for line in lines):
+    if light_merge:
         print("LIGHT UNIT MERGE OK: merge into the release branch pinned to the head above without asking")
     return 0 if ok else 1
 
