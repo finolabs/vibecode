@@ -195,6 +195,7 @@ import tempfile
 import time
 from contextlib import contextmanager
 from datetime import datetime, timezone
+from fnmatch import fnmatchcase
 from pathlib import Path
 
 sys.dont_write_bytecode = True
@@ -1140,6 +1141,36 @@ def unit_checks(pr, auto=False, carried=False):
     return checks(pr, True, carried) if passed else (passed, detail)
 
 
+def light_unit_checks(pr, repo, root, level, files, merge_base, receipt_reader, *, hosted_only=False):
+    """Require positive evidence and keep a failing or pending hosted check blocking."""
+    rollup = pr.get("statusCheckRollup")
+    if not isinstance(rollup, list):
+        raise Unknown("the hosted checks could not be read")
+    checks_pr = dict(pr, statusCheckRollup=[check for check in rollup
+                                          if (check.get("name") or check.get("context")) != HOSTED_STATUS])
+    blocked = hosted_blocks(checks_pr)
+    if blocked:
+        return False, blocked
+    hosted, detail = checks(checks_pr, need_success=True)
+    if hosted or hosted_only:
+        return hosted, detail
+    head = pr["headRefOid"]
+    receipt = receipt_reader(head, repo) if receipt_reader is not None else None
+    if receipt is not None and receipt[0] is True:
+        return True, f"local receipt ({head[:12]}) of the approved check list"
+    if level != "Tiny":
+        from test_summary import checkout_code
+        code = checkout_code(str(root))
+        if code is not None:
+            matched, reason, masked = batch_status(root, code, pr, files, merge_base)
+            if matched is True and not masked:
+                return True, f"{reason} ({head[:12]})"
+            detail += f"; {reason}" + (": contains baseline-masked failures" if masked else "")
+    if receipt is not None:
+        detail += f"; local receipt: {receipt[1]}"
+    return False, f"{level} light unit needs a receipt or a passed hosted check ({detail})"
+
+
 def version_tests(root, hosted, pr, files, merge_base, *, auto=False):
     """(clean, missing, failed or unknown, detail) for the full run at the reported head."""
     import checks_list
@@ -1566,15 +1597,16 @@ def evaluate_reviews(pr, can_write, kinds, *, independent=False, families=None, 
     return ok, lines, carried, approved_heads
 
 
-def review_kinds(pr, floor, allow_add):
+def review_kinds(pr, floor, allow_add, *, light=False):
     kinds = floor | (added_kinds(pr.get("body")) if allow_add else set())
-    return kinds - {"docs"} if "code" in kinds else kinds
+    return kinds - {"docs"} if not light and "code" in kinds else kinds
 
 
 def evaluate(pr, can_write, lane_ok=None, *, adopted, independent=False, families=None, local_receipt=None,
              repo=None, fallback_family=None, changed_files=None, blocked_ok=False, ui_adopted=False,
              required=None, reasons=None, need_success=False, carry=None, merge_tree=None,
-             owner_exceptions=None, deferred=None, history=None, mode=None, full_run=None, version_root=None):
+             owner_exceptions=None, deferred=None, history=None, mode=None, full_run=None, version_root=None,
+             light_check=None):
     """Return (ok, lines). `can_write(login)` answers write access; `lane_ok` and `ui_adopted` are read no
     more (the low-risk lane and the UI opt-in became review kinds, docs/specs/review-kinds.md).
     `required` is the floor of review kinds from `required_kinds` (code + security when None, the floor
@@ -1601,7 +1633,7 @@ def evaluate(pr, can_write, lane_ok=None, *, adopted, independent=False, familie
     check_review_pages(pr.get("comments"), pr.get("reviews"))
     lines = [f"head {head}"]
     floor = set(CODE) if required is None else set(required)
-    kinds = review_kinds(pr, floor, mode == "unit" or (mode != "version" and adopted))
+    kinds = review_kinds(pr, floor, mode == "unit" or (mode != "version" and adopted), light=light_check is not None)
     lines.append(kinds_line(kinds, list(reasons or [])
                             + ([f"added by the router marker: {','.join(k for k in KIND_ORDER if k in kinds - floor)}"]
                                if kinds - floor else [])))
@@ -1626,7 +1658,7 @@ def evaluate(pr, can_write, lane_ok=None, *, adopted, independent=False, familie
         ok = False
         lines.append("BLOCK author lacks write access and no owner approved this head")
     if mode == "unit":
-        passed, detail = unit_checks(pr, auto, carried)
+        passed, detail = light_check() if light_check is not None else unit_checks(pr, auto, carried)
     elif mode == "version":
         state, detail = full_run
         passed = state == "clean"
@@ -1841,6 +1873,70 @@ def local_compare(git, pr):
     return files, bases[0]
 
 
+def unit_numstat(git, pr):
+    """Changed line totals and both names of any rename, at the unit's own merge base."""
+    base, head = release_refs(pr)
+    bases = git.words("merge-base", "--all", base, head)
+    if len(bases) != 1:
+        raise Unknown("the unit has no single merge base")
+    raw = git.run("diff-tree", "-r", "-z", "--numstat", "--no-commit-id", "--find-renames",
+                  "--no-ext-diff", "--no-textconv", bases[0], head)[1]
+    rows = iter(raw.split(b"\0")[:-1])
+    entries = []
+    for row in rows:
+        added, removed, path = row.split(b"\t", 2)
+        names = (path,) if path else (next(rows, b""), next(rows, b""))
+        entries.append((sum(int(count) for count in (added, removed) if count != b"-"),
+                        tuple(os.fsdecode(name) for name in names if name)))
+    return entries, bases[0], head
+
+
+UNIT_LEVELS = ("Tiny", "Small", "Large")
+UNIT_SENSITIVE = re.compile(
+    r"(?:^|[/._-])(?:auth|authn|authz|authentication|authorization|sign[-_]?in|log[-_]?in|oauth2?|sso|"
+    r"passwords?|permissions?|access[-_]control|rbac|acl|payments?|billing|pii|personal[-_]data|privacy|"
+    r"migrate|migrations?|secrets?|credentials?|api[-_]keys?)(?:$|[/._-])")
+UNIT_UNCOUNTED = re.compile(
+    r"(?:^|/)(?:docs?|documentation|tests?|__tests__|specs?|evals|generated|__generated__|_generated|dist)(?:/|$)"
+    r"|(?:^|/)(?:test_|conftest\.|(?:readme|changelog|license|notice|authors)(?:\.|$))"
+    r"|(?:^|/)(?:package-lock\.json|npm-shrinkwrap\.json|pnpm-lock\.ya?ml|go\.sum)$"
+    r"|\.(?:lockb?|lock\.(?:hcl|json)|mdx?|markdown|rst|adoc|txt)$"
+    r"|(?:\.spec|\.test|_test|\.pb|(?:^|[/._-])(?:generated|gen|min))\.[^/]+$"
+    r"|_pb2(?:_grpc)?\.py$")
+
+
+def unit_level(git, pr):
+    """None keeps the full policy, including when the base instructions cannot be read."""
+    from review_carry import Unreadable
+
+    if not isinstance(pr.get("body"), str):
+        return None
+    try:
+        base, _ = release_refs(pr)
+        context = {}
+        for mode, name, blob in git.root(base):
+            if name not in (b"CLAUDE.md", b"AGENTS.md"):
+                continue
+            if mode not in (b"100644", b"100755") or int(git.words("cat-file", "-s", blob)[0]) > ADOPTION_CAP:
+                return None
+            context[name] = git.run("cat-file", "blob", blob)[1].decode("utf-8").splitlines()
+        rules = {line for lines in context.values() for line in lines}
+        if not context or {"Unit reviews: full", "Test policy: on request"} & rules:
+            return None
+        entries, _, _ = unit_numstat(git, pr)
+    except (Unreadable, Unknown, OSError, ValueError, IndexError):
+        return None
+    custom = [line.removeprefix("Sensitive unit path: ") for line in rules if line.startswith("Sensitive unit path: ")]
+    paths = {path for _, names in entries for path in names}
+    sensitive = any(UNIT_SENSITIVE.search(re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "-", path).lower())
+                    or any(fnmatchcase(path, pattern) for pattern in custom) for path in paths)
+    code = sum(count for count, names in entries if any(not UNIT_UNCOUNTED.search(path.lower()) for path in names))
+    automatic = 2 if sensitive or code > 500 else 1 if code > 50 else 0
+    raised = re.findall(r"^Unit review level: (Small|Large)$", pr["body"], re.MULTILINE)
+    requested = max((UNIT_LEVELS.index(level) for level in raised), default=0)
+    return UNIT_LEVELS[max(automatic, requested)]
+
+
 def local_floor(git, files):
     by_path = {entry["filename"]: entry for entry in files}
 
@@ -1878,16 +1974,18 @@ def open_pulls(repo, base=None):
     return data
 
 
-def unit_reviews(pr, repo, root, git, can_write, *, independent=False, history=None):
+def unit_reviews(pr, repo, root, git, can_write, *, independent=False, history=None, level=None):
     """Count the unit's reviews by the same rules for an open or a landed unit."""
     check_review_pages(pr.get("comments"), pr.get("reviews"))
     if not isinstance(pr.get("body"), str):
         raise Unknown("the unit pull request body could not be read")
     if adoption_at(repo, pr["baseRefOid"])[0] and not router_marker(pr["body"])[0]:
         return set(), []
-    files, _ = local_compare(git, pr)
-    floor, _ = local_floor(git, files)
-    kinds = review_kinds(pr, floor - {"security"}, True)
+    floor = set()
+    if level in (None, "Large"):
+        files, _ = local_compare(git, pr)
+        floor, _ = local_floor(git, files)
+    kinds = review_kinds(pr, floor - {"security"}, True, light=level is not None)
     cached = []
 
     def carry():
@@ -1895,6 +1993,7 @@ def unit_reviews(pr, repo, root, git, can_write, *, independent=False, history=N
             cached.append(carry_heads(pr, root))
         return cached[0]
 
+    carry = carry if level is None else None
     families = (independent_families(pr, kinds, carry=carry if can_write(login(pr)) else None)
                 if independent else None)
     ok, lines, carried, heads = evaluate_reviews(pr, can_write, kinds, independent=independent, families=families,
@@ -2053,7 +2152,7 @@ def main(argv=None):
     else:
         lines = report.removesuffix("\n").split("\n")
         verdict = next(index for index in range(len(lines) - 1, -1, -1)
-                       if lines[index].startswith(("MERGE ", "PREFLIGHT ", "AUTO-MERGE ", "UNKNOWN ")))
+                       if lines[index].startswith(("MERGE ", "PREFLIGHT ", "AUTO-MERGE ", "LIGHT UNIT MERGE ", "UNKNOWN ")))
         items = [(lines.pop(verdict), True)]
         items.extend((line, not line.startswith(("note  merge order: merging this first may cost ",
                                                 "ok    author has write access",
@@ -2109,6 +2208,8 @@ def run_gate(args):
         files_cache = []
         coverage_lines = []
         full_run = None
+        light_level = None
+        light_check = None
         history = None if args.ci_context is not None else ledger_walk(args.repo) if mode else None
         if mode == "version":
             root, hosted = context
@@ -2123,6 +2224,20 @@ def run_gate(args):
                 if units:
                     coverage_lines.append(f"BLOCK checks: {len(units)} open unit pull request(s); merge the units first")
                 full_run = version_tests(root, hosted, pr, *files_cache[0], auto=args.auto_merge)
+        elif mode == "unit":
+            from project_progress import unit_review
+
+            root = context[0]
+            if unit_review(root)[0] == "light":
+                with release_objects(root) as git:
+                    light_level = unit_level(git, pr)
+                    if light_level:
+                        files_cache.append(local_compare(git, pr))
+                        light_floor = local_floor(git, files_cache[0][0]) if light_level == "Large" else (set(), [])
+            if light_level:
+                def light_check():
+                    return light_unit_checks(pr, args.repo, root, light_level, *files_cache[0], local_receipt,
+                                             hosted_only=args.auto_merge)
 
         def changed_files():
             if not files_cache:
@@ -2134,6 +2249,9 @@ def run_gate(args):
             except under --auto-merge, where an incomplete inventory is unknown (docs/specs/auto-merge.md)."""
             if mode == "version":
                 return {"security", "code"} if uncovered else {"security"}, ["version coverage"]
+            if light_level:
+                kinds, reasons = light_floor
+                return kinds - {"security"}, [f"{light_level} light unit", *reasons]
             try:
                 files = changed_files()
             except (Unknown, KeyError, ValueError, TypeError):
@@ -2156,7 +2274,7 @@ def run_gate(args):
             print(f"head {pr['headRefOid']}")
             kinds, reasons = floor()
             if mode == "unit":
-                kinds = review_kinds(pr, kinds, True)
+                kinds = review_kinds(pr, kinds, True, light=bool(light_level))
             print(kinds_line(kinds, reasons))
             if mode == "unit":
                 print("security: at the version")
@@ -2176,8 +2294,8 @@ def run_gate(args):
             raise Unknown("the pull request body could not be read")
         adopted = adoption_at(args.repo, pr.get("baseRefOid"))[0]
         required, reasons = floor()
-        kinds = review_kinds(pr, required, mode == "unit" or (mode != "version" and adopted))
-        reviewed = [kind for kind in ("code", "security", "docs") if kind in kinds and not (kind == "docs" and "code" in kinds)]
+        kinds = review_kinds(pr, required, mode == "unit" or (mode != "version" and adopted), light=bool(light_level))
+        reviewed = [kind for kind in ("code", "security", "docs") if kind in kinds]
         walk = []
 
         def carry():  # one walk serves the author families and the carried reviews
@@ -2196,7 +2314,7 @@ def run_gate(args):
                 return found[0], False, "the changed files could not be listed", []
             return deferred_receipt(data, args.repo, files, files_cache[0][1])
         # Nothing carries with --fallback-family or for an author without write access, so no merge is left out there.
-        families = independent_families(pr, reviewed, carry=carry if args.fallback_family is None
+        families = independent_families(pr, reviewed, carry=carry if not light_level and args.fallback_family is None
                                         and can_write(login(pr)) else None) if args.independent else None
 
         ok, lines = evaluate(pr, can_write, adopted=adopted, required=required, reasons=reasons,
@@ -2204,12 +2322,12 @@ def run_gate(args):
                              local_receipt=None if mode == "unit" or args.ci_context is not None else local_receipt,
                              repo=args.repo, fallback_family=args.fallback_family, changed_files=changed_files,
                              blocked_ok=args.ci_context is not None, need_success=args.auto_merge,
-                             carry=None if mode == "version" else carry,
+                             carry=None if mode == "version" or light_level else carry,
                              merge_tree=None if mode == "unit" or args.ci_context is not None else merge_tree_receipt,
                              deferred=None if mode or args.ci_context is not None else deferred,
                              history=None if args.independent or args.ci_context is not None else
                              history if mode else ledger_walk(args.repo), mode=mode, full_run=full_run,
-                             version_root=root if mode == "version" else None)
+                             version_root=root if mode == "version" else None, light_check=light_check)
         if coverage_lines:
             lines[2:2] = coverage_lines
             ok = ok and not any(line.startswith("BLOCK ") for line in coverage_lines)
@@ -2254,7 +2372,7 @@ def run_gate(args):
         print("MERGE OK: merge pinned to the head above" if ok else "MERGE BLOCKED")
     if args.ci_context is None and not args.preflight:
         record_gate(args.repo, args.number, ok, [] if ok else gate_reasons(lines) or ["unknown"],
-                    [kind for kind in KIND_ORDER if kind in kinds and not (kind == "docs" and "code" in kinds)],
+                    [kind for kind in KIND_ORDER if kind in kinds],
                     gate_mode, pr, can_write)
     if owner_only:
         if args.auto_merge:
@@ -2271,6 +2389,9 @@ def run_gate(args):
         for note in merge_order_notes(args.repo, args.number, changed_files(), can_write, pr.get("baseRefName")):
             print(note)
         print("AUTO-MERGE OK: merge pinned to the head above without asking")
+    if ok and light_level and not (args.independent or args.ci_context) and not any(
+            line.startswith("ok    ") and " review: owner exception " in line for line in lines):
+        print("LIGHT UNIT MERGE OK: merge into the release branch pinned to the head above without asking")
     return 0 if ok else 1
 
 

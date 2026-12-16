@@ -4,6 +4,8 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 ## [Unreleased]
 
+- `/setup` offers Default with one approval or Advanced with separate grants. Default uses light release units where supported. Tiny, Small and Large units need evidence at their head before they can merge into the release branch.
+
 - `related_places.py` names folded copies, suggests narrower searches when rows are omitted, and exits with an error when Git fails. Targeted test selection covers skill Markdown, new scripts, and spec Markdown. Release-stage reporting continues when advisory checks fail.
 - Among equally eligible installs of a family, routing prefers a fresh cached 5-hour window with at least 10% left when the other install has a fresh reading with no 5-hour window. The resolver prints `5h-window-first` when it promotes an install.
 - Give saved handovers an eight-character code. On Claude Code, `handover_state.py check --session <id>` checks delivery after the latest compaction and whether the agent stated the code in its first message.

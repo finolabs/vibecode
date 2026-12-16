@@ -67,6 +67,20 @@ class ReleaseStageTest(unittest.TestCase):
         self.assertEqual(out.getvalue().splitlines()[0], f"stage: {expected_stage}")
         return [line.removeprefix("over: ") for line in out.getvalue().splitlines() if line.startswith("over: ")]
 
+    def test_only_a_light_unit_without_reviews_due_skips_unit_review(self):
+        self.repo.commit({"AGENTS.md": "# Repository instructions\n"})
+        unit = self.repo.unit(2, {"code.py": "unit\n"})
+        unit["comments"] = []
+        self.assert_stage("unit-review")
+        stage.project_store.write_setting(self.repo.root, "unit-review", "light")
+        self.assert_stage("unit-merge", "passing checks or a receipt at the unit head")
+        unit["statusCheckRollup"] = [{"name": "build", "conclusion": "SUCCESS"}]
+        self.assert_stage("unit-merge", "unit merges")
+        unit["body"] = "<!-- fnl-router depth=MIN trigger=none add=code -->"
+        self.assert_stage("unit-review")
+        unit.update(body="", headRefOid=self.repo.unit(3, {"payments.py": "line\n"})["headRefOid"])
+        self.assert_stage("unit-review")
+
     def test_size_exceeds_limit_and_stays_advisory(self):
         self.enable_scale()
         unit = self.repo.unit(2, {"large.py": "line\n" * 1501})

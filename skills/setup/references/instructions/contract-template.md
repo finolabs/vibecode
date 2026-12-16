@@ -71,5 +71,6 @@ Each rule line says who enforces it: a host setting, a hook, the review gate, or
 
 Applies to a project-scope instruction file, not the user contract.
 
+- Unit review policy, when the owner requires every unit to follow full reviews: add a standalone `Unit reviews: full` to the project context. To use Advanced's tests on request, add `Test policy: on request` and say which repository and hosted checks still run. The base commit controls both lines for unit merges.
 - Starting check: one existing command to run before calling work done, written first among the commands (for example "Starting check: `make test`"). Advisory (agent judgment).
 - Fill it only when the repository's own files or the owner identify one clear command; omit the field when there is none or the choice is unclear, and never write a command the repository does not already have.

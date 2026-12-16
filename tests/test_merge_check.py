@@ -35,6 +35,95 @@ class VersionFlowTest(unittest.TestCase):
         self.assertEqual(result, status, text)
         self.assertIn(phrase, text)
 
+    def light_settings(self):
+        import project_store
+        self.repo.settings()
+        project_store.write_setting(self.repo.root, "unit-review", "light")
+        self.repo.commit({"AGENTS.md": "# Repository instructions\n"})
+
+    def test_light_unit_levels_count_only_code_and_raise_for_sensitive_paths(self):
+        self.light_settings()
+        for number, size, path, expected in (
+                (2, 50, "src/code.py", "Tiny"), (3, 51, "src/code.py", "Small"),
+                (4, 500, "src/code.py", "Small"), (5, 501, "src/code.py", "Large"),
+                (6, 1, "src/personal_data.py", "Large")):
+            with self.subTest(size=size, path=path):
+                unit = self.repo.unit(number, {path: "line\n" * size, **{
+                    name: "line\n" * 600 for name in (
+                        "docs/examples.py", "test_code.py", "tests/data.txt", "package-lock.json",
+                        "pnpm-lock.yaml", ".terraform.lock.hcl", "src/protocol.pb.go",
+                        "src/generated.ts", "generated/schema.py", "README.md", "manual.txt")}})
+                self.assert_gate(0, f"{expected} light unit", unit["number"], ("--kinds",))
+
+    def test_light_units_need_head_evidence_and_keep_explicit_reviews(self):
+        self.light_settings()
+        unit = self.repo.unit(2, {"code.py": "unit\n"})
+        unit["comments"] = []
+        self.assert_gate(1, "BLOCK checks", 2)
+        with patch.object(mc, "local_receipt", return_value=(True, "passed")) as receipt:
+            self.assert_gate(0, "LIGHT UNIT MERGE OK", 2)
+            receipt.assert_called_with(unit["headRefOid"], self.repo.slug)
+            unit["body"] = "<!-- fnl-router depth=MIN trigger=none add=code -->"
+            self.assert_gate(1, "BLOCK code review", 2)
+            unit["body"] = ""
+        unit["statusCheckRollup"] = [{"name": "build", "conclusion": "SUCCESS"}]
+        self.assert_gate(0, "LIGHT UNIT MERGE OK", 2)
+
+    def test_light_unit_keeps_explicit_kinds_and_reads_empty_context(self):
+        self.light_settings()
+        self.repo.commit({"AGENTS.md": ""})
+        unit = self.repo.unit(2, {"code.py": "unit\n"})
+        unit["body"] = "<!-- fnl-router depth=MIN trigger=none add=code,docs,ui -->"
+        result, text = self.gate(2, "--kinds")
+        self.assertEqual(result, 0, text)
+        self.assertIn("Tiny light unit", text)
+        self.assertIn("kinds: code docs ui", text)
+
+    def test_each_light_level_requires_its_evidence_and_large_needs_review(self):
+        self.light_settings()
+        for number, size in ((2, 60), (3, 501)):
+            unit = self.repo.unit(number, {"code.py": "line\n" * size})
+            unit["comments"] = []
+            self.repo.receipt(unit["headRefOid"])
+            if size > 500:
+                self.assert_gate(1, "BLOCK code review", number)
+                unit["comments"] = [comment(report("code", "APPROVE", unit["headRefOid"]))]
+            self.assert_gate(0, "LIGHT UNIT MERGE OK", number)
+
+    def test_full_units_keep_their_reviews_and_optional_hosted_checks(self):
+        import project_store
+        self.light_settings()
+        for number, context in ((2, None), (3, "Unit reviews: full\n"), (4, None)):
+            if number == 2:
+                project_store.write_setting(self.repo.root, "unit-review", "full")
+            if number == 3:
+                project_store.write_setting(self.repo.root, "unit-review", "light")
+            if context:
+                self.repo.commit({"CLAUDE.md": context})
+            if number == 4:
+                (self.repo.root / "CLAUDE.md").write_bytes(b"\xff")
+                self.repo.git("add", "CLAUDE.md")
+                self.repo.git("commit", "-qm", "Unreadable context")
+            unit = self.repo.unit(number, {"code.py": "unit\n", **({"CLAUDE.md": "# Changed at head\n"} if context else {})})
+            with patch.object(mc, "compare", return_value=([{"filename": "code.py", "status": "modified"}],
+                                                            unit["baseRefOid"])):
+                result, out = self.gate(number)
+                self.assertEqual(result, 0, out)
+                self.assertNotIn("LIGHT UNIT", out)
+                self.assertIn("no hosted checks reported", out)
+                unit["comments"] = []
+                self.assert_gate(1, "BLOCK code review", number)
+
+    def test_unreviewed_light_unit_stays_uncovered_in_version(self):
+        self.light_settings()
+        unit = self.repo.unit(2, {"code.py": "unit\n"})
+        unit["comments"] = []
+        self.repo.land(unit)
+        self.repo.receipt()
+        self.repo.release()
+        self.assert_gate(1, f"uncovered commit: {unit['headRefOid'][:12]}")
+        self.assert_gate(1, "BLOCK code review")
+
     def test_unit_checks_code_docs_ui_and_hosted_checks_without_receipts(self):
         self.repo.settings()
         self.repo.approved_checks(merge_tree={"first"})

@@ -45,6 +45,7 @@ SETTINGS_APPROVED = 'state/settings-approved'
 RELEASE_FLOW_KEYS = ('release-branch', 'dev-build')
 RELEASE_BASE = 'release-base'
 RELEASE_SCALE = 'release-scale'
+UNIT_REVIEW = 'unit-review'
 SCALE_FIELDS = {
     'users-and-load': 'Users and load (now and expected)',
     'stage': 'Stage',
@@ -54,7 +55,7 @@ SCALE_FIELDS = {
 }
 # The retired 'label' key is still valid in approved files written before 0.4.0.
 SETTING_KEYS = ('ledger', 'tasks', 'parallel', 'parallel-caps', 'label', 'autopilot', 'auto-merge',
-                'decision-matrix', 'deferred-tests', 'hosted-ci', RELEASE_BASE, RELEASE_SCALE, *RELEASE_FLOW_KEYS)
+                'decision-matrix', 'deferred-tests', 'hosted-ci', RELEASE_BASE, RELEASE_SCALE, UNIT_REVIEW, *RELEASE_FLOW_KEYS)
 # The release keys of docs/specs/review-scope.md I8, `on` or `off`, with the value an absent key means in an approved
 # file (or with no file at all); an unreadable or unapproved file means `off` for both.
 RELEASE_DEFAULTS = {'deferred-tests': 'on', 'hosted-ci': 'off'}
@@ -479,6 +480,8 @@ def valid_setting(key, value):
         return True
     if key == 'auto-merge':
         return value in ('on', 'off')  # docs/specs/auto-merge.md
+    if key == UNIT_REVIEW:
+        return value in ('light', 'full')
     if key in RELEASE_DEFAULTS or key in RELEASE_FLOW_KEYS:
         return value in ('on', 'off')
     if key == RELEASE_BASE:

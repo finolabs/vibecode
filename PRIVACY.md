@@ -71,7 +71,7 @@ An unset file uses the folder name for the ledger, no task file, and a parallel 
 `## Project settings`, `## Project labels` and the global `Ledger project:`/`Task file:` lines left in
 `host.md` are never read. Checkup flags an unmatched ledger mapping without disclosing project names.
 
-`ledger` and `tasks` are local join and path inputs. Purge leaves the project settings files and host config alone.
+`ledger` and `tasks` are local join and path inputs. The approved project settings can also store the `unit-review` choice (Light or Full). The user default lives in the machine settings file. The merge check reads the base agent context and the local diff to apply it without saving their text or adding a separate merge record. Purge leaves the project settings files and host config alone.
 
 ## Project progress
 
@@ -266,7 +266,7 @@ The private record in `state/dev-build/<repository code>.json` holds the commit,
 
 ## Auto-merge
 
-Off unless you turn it on in `/setup auto-merge`: `reviews.auto_merge` on with its date in the canonical machine settings (before conversion, one line `- Auto-merge: on (YYYY-MM-DD)` under `## Reviews` of the canonical host config), or `"auto-merge": "on"` in a repository's approved project settings file. After each merge made without asking you, `auto_merge.py record` appends one record to `<data root>/state/auto-merge/merges.jsonl` (file mode `0600`, folder mode `0700`, at most 500 records, the oldest dropped): the time, the first 16 hex characters of the SHA-256 of the repository's `owner/name` (never the name), the pull request number, the head and merge commit SHAs and the review kinds counted. No title, body, branch, author, path, command or review text is kept. It runs `gh pr view` for that pull request to see the merge; the plugin sends nothing else and the record never leaves your machine. It is not a usage event. Deleting the file removes the history.
+Off unless you turn it on in `/setup auto-merge`: `reviews.auto_merge` on with its date in the canonical machine settings (before conversion, one line `- Auto-merge: on (YYYY-MM-DD)` under `## Reviews` of the canonical host config), or `"auto-merge": "on"` in a repository's approved project settings file. After a merge made through that auto-merge setting, `auto_merge.py record` appends one record to `<data root>/state/auto-merge/merges.jsonl` (file mode `0600`, folder mode `0700`, at most 500 records, the oldest dropped): the time, the first 16 hex characters of the SHA-256 of the repository's `owner/name` (never the name), the pull request number, the head and merge commit SHAs and the review kinds counted. No title, body, branch, author, path, command or review text is kept. It runs `gh pr view` for that pull request to see the merge; the plugin sends nothing else and the record never leaves your machine. It is not a usage event. Deleting the file removes the history.
 
 ## Merge and heavy-job metrics
 

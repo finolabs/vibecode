@@ -148,7 +148,7 @@ CONDITIONAL_CEILINGS = {
     "review-gate/references/routing-and-posting.md": 5318.775,
     "review-gate/references/reviewers.md": 3230,
     "review-gate/references/convergence.md": 1036.75,             # 942.5
-    "review-gate/references/merge-check.md": 5630,
+    "review-gate/references/merge-check.md": 5786.75,  # Light units add 627 characters.
     "security-review-gate/SKILL.md": 1571.35,                     # 1,428.5
     "ui-review-gate/SKILL.md": 2979.9,
     "delegate/references/agents/claude-code.md": 1366.75,         # 1,242.5
