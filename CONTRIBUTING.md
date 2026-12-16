@@ -32,6 +32,8 @@ python3 -I scripts/check-references.py .
 
 ## Review and merge
 
+Before marking a pull request that changes a skill, hook, script or rule ready, run `python3 scripts/related_places.py --base <base> --words '<the words of the changed rule>'` from the repository checkout. The report lists related untouched files and the host files (`rules/AGENTS.md`, each `SKILL.md`, and `CLAUDE.md`). Name each reported file in the pull request body as changed or as checked with the reason. Checking the files is advisory and calls for agent judgment.
+
 Reviews are posted as pull request comments with the gate's current-head markers; `merge_check.py --kinds` reports which kinds a pull request needs from its changed files: code and security for code and instruction files, one docs review for a docs-only change, and a UI review beside them for UI files. The repository ruleset requires the `validate` check and zero GitHub approving reviews; `skills/review-gate/scripts/merge_check.py` enforces the separate comment-based review gate, passing checks and any required router marker before merge. A contributor without write access also needs an owner's approving review on the current head; changed bytes need fresh review.
 
 ## Adding a host

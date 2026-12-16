@@ -35,6 +35,12 @@ The effective `release-branch` setting is on (the approved project settings, els
 
 ## Scripts
 
+### `scripts/related_places.py`
+
+Before marking a pull request that changes a skill, hook, script or rule ready, run `python3 scripts/related_places.py --base <base> --words '<the words of the changed rule>'` from the repository checkout. The report lists related untouched files and the host files (`rules/AGENTS.md`, each `SKILL.md`, and `CLAUDE.md`). Name each reported file in the pull request body as changed or as checked with the reason. Checking the files is advisory and calls for agent judgment.
+
+The repository rule applies with or without a release branch. The script reads the committed tree at `HEAD` and compares it with the merge base of `--base` and `HEAD`. It finds regex matches and references to touched skills in tracked text, folds word matches in identical same-named copies, and caps ordinary results and matching line numbers. Git reads use fixed arguments and local objects. An unreadable comparison is reported as advisory. Invalid command usage or an invalid regex exits 2.
+
 ### `release_stage.py` (new, `review-gate`)
 
 `release_stage.py [--repo <owner/name>] [--json]` prints the stage, the next action and what is missing, one line each. It reads the release branch, the open pull requests into it and the release pull request through the same host CLI calls `merge_check.py` uses, the posted review markers, the batch receipts of `heavy_run.py run --batch`, the receipts of `checks.py run` and, where `hosted-ci` is on, the hosted checks of the release pull request. It decides nothing new: which reviews count is `merge_check.py`'s answer, and whether the full run is clean at the head is the answer of its version mode ("Tests" below), the receipt of a full approved check list included. `review_route.py` asks the same function before it routes a security review.
