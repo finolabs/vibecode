@@ -4,6 +4,7 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 ## [Unreleased]
 
+- Among equally eligible installs of a family, routing prefers a fresh cached 5-hour window with at least 10% left when the other install has a fresh reading with no 5-hour window. The resolver prints `5h-window-first` when it promotes an install.
 - Give saved handovers an eight-character code. On Claude Code, `handover_state.py check --session <id>` checks delivery after the latest compaction and whether the agent stated the code in its first message.
 - After compaction, the session-start hook fits the saved handover into 9,500 UTF-8 bytes of output on Claude Code and Codex. It drops the stored-output list first, then marks a shortened handover and gives the exact command to read it in full. It keeps the live afk overlay, reports missing or unreadable handovers, and reminds agents to send reviews to another family when available.
 - The shell write reader treats quotes in a standalone arithmetic command as unreadable, without reporting a write target from the ambiguous text.

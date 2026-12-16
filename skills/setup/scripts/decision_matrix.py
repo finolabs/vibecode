@@ -495,9 +495,8 @@ def spread_key(lines, counts, order):
 
 def legacy_runs(text, lines, kind, level, work_type=None, dispatcher=None, retry=False, configured=None,
                 reach=True, author=None):
-    """`run_choice.runs`, unchanged: matrix order, the runnable plan holder or pinned review holder first, and a holder
-    out of quota or below its weekly floor handing off to the first eligible matching line of its family. No spread
-    (owner decision, 08/12/2026). `reach=False` skips the reachability rule (for `configured`)."""
+    """Assignment order with plan and pinned review role precedence, quota handoff and the 5-hour preference.
+    `reach=False` skips the reachability rule (for `configured`)."""
     base_merge = kind == "base-merge"
     if base_merge and author not in config.FAMILIES:
         raise ValueError("base-merge requires --author")
@@ -544,6 +543,16 @@ def legacy_runs(text, lines, kind, level, work_type=None, dispatcher=None, retry
         if twin is not None:
             found.remove(twin)
             found.insert(0, twin)
+
+    def describe(run):
+        if run.drop is None:
+            return (run.agent, False, run.model, run.effort, matrix.agents[run.agent]["levels"],
+                    kind.endswith("-review") and run.agent == holder and run.pinned)
+        return None
+
+    found, promoted = prefer_short_window(found, lines, describe)
+    for index in promoted:
+        found[index].why += ",5h-window-first"
     return found
 
 
@@ -610,9 +619,8 @@ def legacy_author_drop(run_family, model, kind, authors):
 
 def legacy_pick(text, kind, level, work_type=None, authors=None, lines=(), dispatcher=None, retry=False,
                 reach=True, author=None, configured=None, independent=False):
-    """`route_pick.pick`, unchanged apart from taking several author families, each with its own author model:
-    (state, entries, drops). Reviews spend a weekly reserve only when no ordinary install of that family is left, and
-    only the first eligible install of each family survives (owner decision, 08/12/2026)."""
+    """`route_pick.pick` on legacy rows: (state, entries, drops). Reviews spend a weekly reserve only when no
+    ordinary install of that family is left, and only the first eligible install of each family survives."""
     matrix = am.parse(text)
     state = "absent" if matrix.state == "absent" else "valid" if config.usable(matrix) else "invalid"
     if state != "valid":
@@ -1751,17 +1759,53 @@ def reserve_member(ctx, row, cand, member, fell_back, reserved, drops):
         reserved.append((cand, member, fell_back))
 
 
-def first_per_family(runnable, data=None):
+def prefer_short_window(runnable, lines, describe):
+    """Keep the family's slot and use a later, equal install if cached readings favor its 5-hour window."""
+    if not any(quota_probe.FRESH_CACHED.fullmatch(line) for line in lines):
+        return runnable, set()
+    ordered, first, promoted = list(runnable), {}, set()
+    for index, item in enumerate(runnable):
+        candidate = describe(item)
+        if candidate is None:
+            continue
+        member, is_gateway, model, effort, band, protected = candidate
+        family = family_of(member)
+        signature = (model, effort, band) if not protected else None
+        at, incumbent, original = first.setdefault((family, is_gateway), (index, member, signature))
+        if incumbent == member or signature is None or signature != original or at in promoted:
+            continue
+        pool = quota_pool(family, model)
+        if (quota_probe.short_window_state(lines, family, install_labels(member), pool) is True
+                and quota_probe.short_window_state(lines, family, install_labels(incumbent), pool) is False):
+            ordered[at], ordered[index] = ordered[index], ordered[at]
+            promoted.add(at)
+    return ordered, promoted
+
+
+def first_per_family(ctx, row, runnable, cands):
     """Part F: new runs use the first eligible install of each family; an install of a family an earlier candidate
     already holds is dropped (owner decision, 08/12/2026). A repeated install is not another install, the members of
-    one pool candidate stay in their spread order, and gateway installs count apart from the family's own program."""
+    one pool candidate stay in their spread order, and gateway installs count apart from the family's own program.
+    A fresh 5-hour window can move an equally eligible install into the family's first slot (16/12/2026)."""
+    data = ctx.data
+    pins = first_explicits(cands) if row and row.startswith("review.") else {}
+
+    def describe(item):
+        cand, member, _ = item
+        pinned = is_first_explicit(pins, cand, member, cand.model, cand.effort)
+        return (member, gateway(data, member), printed(member, cand.model, cand.effort), cand.effort,
+                data["installs"][member]["levels"], pinned or cand.pool or pool_of(data, member))
+
+    runnable, promoted = prefer_short_window(runnable, ctx.lines, describe)
     kept, drops, first = [], [], {}
-    for item in runnable:
+    for index, item in enumerate(runnable):
         cand, member = item[0], item[1]
         holder = first.setdefault((family_of(member), gateway(data, member)), (cand, member))
         if holder[1] != member and not (cand.pool and holder[0] is cand):
             drops.append((member, "earlier eligible install of the same family"))
             continue
+        if index in promoted:
+            cand.why.append("5h-window-first")
         kept.append(item)
     return kept, drops
 
@@ -1856,7 +1900,7 @@ def dispatch_advice(ctx, row, cands, level_drops):
     picks = [cand for cand in cands if "pick" in cand.why]
     # The independent pick sees levels, reach and quota. Only its surviving lines enter the advice family filter.
     picked, pick_drops = dispatch(ctx, None, picks)
-    picked, family_drops = first_per_family(picked, ctx.data)
+    picked, family_drops = first_per_family(ctx, None, picked, picks)
     pick_drops += family_drops
     for cand, member, fell_back in picked:
         if member in seen:
@@ -2390,7 +2434,7 @@ def matrix_answer(ctx, row, level, work_type=None, ui=False):
         else:
             runnable, more = dispatch(ctx, row, cands)
             if row not in ADVICE:
-                runnable, family_drops = first_per_family(runnable, ctx.data)
+                runnable, family_drops = first_per_family(ctx, row, runnable, cands)
                 more += family_drops
             phase_drops = install_order(ctx, dedupe_drops(level_drops + more))
         drops += phase_drops
