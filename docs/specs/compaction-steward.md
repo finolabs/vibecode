@@ -70,6 +70,17 @@ the first line, followed by the away instructions and overlay, with any room
 left used for whole lines of the rules. Missing and unreadable handovers get
 distinct notices, with a retry command for an unreadable one. The hook uses no
 network and leaves output for other sources unchanged.
+
+The handover heading, or the incomplete notice when it appears alone, gives
+the first eight hex characters of the saved text's SHA-256 digest. It asks the
+agent to state the code and next action in its first message (advisory).
+`handover_state.py check --session <id>` reads the local Claude Code transcript
+on demand. After the latest compact boundary it checks the plugin's received
+SessionStart content and the first main-agent message with text. It returns
+`not saved` for the missing notice, `cut` when delivery is incomplete, and
+`received` or `not stated` for a complete handover depending on the reply.
+Unavailable evidence exits 2 with a fixed message on stderr.
+
 On the same `compact` input, when Delegation mode is not `manual`,
 it first prints one fixed reminder of at most 500 characters and no data: under
 `auto`, apply `delegate` "Keep or hand off" to each implementation task before code

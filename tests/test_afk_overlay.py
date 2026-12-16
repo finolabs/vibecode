@@ -259,7 +259,9 @@ class LoadingTest(OverlayTest):
         handover_state.write(session, body)
         overlay = self.hook_state()
         self.assertIn(data.decode(), overlay)
-        expected = (f"Handover incomplete: 0 of 8192 bytes shown. Read all: python3 -I "
+        code = handover_state.handover_code(body)
+        expected = (f"finolabs-vibecode: Handover incomplete: 0 of 8192 bytes shown. Code {code}. "
+                    "State it with your next action in your first message (advisory). Read all: python3 -I "
                     f"{ROOT / 'scripts/handover_state.py'} read --session {session}")
         for args in ([], ["--output-cut-health"]):
             out = io.StringIO()

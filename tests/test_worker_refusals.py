@@ -33,6 +33,7 @@ REFUSED = {
     "quota_probe read": (ROOT / "scripts/quota_probe.py", ["read", "--family", "claude"]),
     "context_snapshot probe": (ROOT / "scripts/context_snapshot.py", ["probe"]),
     "handover_state write": (ROOT / "scripts/handover_state.py", ["write", "--session", "s"]),
+    "handover_state check": (ROOT / "scripts/handover_state.py", ["check", "--session", "s"]),
     "afk": (DELEGATE / "afk.py", []),
     "post_review": (ROOT / "scripts/post_review.py", ["1"]),
 }

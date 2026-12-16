@@ -135,7 +135,7 @@ CONDITIONAL_CEILINGS = {
     "verify/references/judgments.md": 924.55,                     # 840.5
     "tidy/SKILL.md": 1717.65,                                     # 1,561.5
     "tidy/references/titles.md": 1642.85,                         # 1,493.5
-    "tidy/references/handover.md": 917.5,                         # Includes compact recovery guidance.
+    "tidy/references/handover.md": 959.25,                        # Includes the handover code and check guidance.
     "tidy/references/knowledge.md": 1163.8,                       # 1,058
     "tidy/references/context-pressure.md": 1745.7,                # 1,587
     "commit-messages/SKILL.md": 1290.575,
