@@ -24,6 +24,7 @@ START = ("Record a handoff with ledger.py start --kind implement --branch <name>
          "or an eligible keep with record.py keep --branch <name>, then retry. "
          "Use the command's --help for required fields and pass the routed options for a handoff.")
 WRITE = "Host role: another agent writes this file. "
+SPLIT_BRANCH_WRITE = "Host role: Start the branch in its own Bash call, then write the file in the next call."
 SUBAGENT_WRITE = "Host role: no open handoff names a subagent on this branch. "
 SKILL = "Host role: the delegate runs this skill. "
 SUBAGENT_SKILL = "Host role: this skill needs an open subagent handoff. "
@@ -699,7 +700,7 @@ def before_bash(gate, bash, command, cwd, reading, turn, call, control, actor):
             previous = deepcopy(state)
             if start_branch and not exception_covers(gate, state, start_branch, runs, claim=True):
                 return "permissionDecisionReason", START
-            write = SUBAGENT_WRITE if actor else WRITE
+            write_reason = SPLIT_BRANCH_WRITE if start_branch else recovery(SUBAGENT_WRITE if actor else WRITE, actor)
             for folder_path in reading.applies:
                 target = absolute(os.fspath(folder_path))
                 checkout = gate.checkout(os.fspath(target)) if target else None
@@ -710,7 +711,7 @@ def before_bash(gate, bash, command, cwd, reading, turn, call, control, actor):
                 else:
                     allowed = state is not None and exception_covers(gate, state, checkout.branch(), runs, claim=True)
                 if not allowed:
-                    return "permissionDecisionReason", recovery(write, actor)
+                    return "permissionDecisionReason", write_reason
             source, placement = (None, None) if actor else bash.finished_transfer(reading, targets)
             for target in targets:
                 checkout = gate.checkout(os.fspath(target), file_target=True)
@@ -722,7 +723,7 @@ def before_bash(gate, bash, command, cwd, reading, turn, call, control, actor):
                 placed = target == placement and not instruction_path(target.relative_to(checkout.root))
                 if not may_change(gate, state, checkout, runs, evidence, bool(actor),
                                   placed=placed, removing=target == source):
-                    return "permissionDecisionReason", recovery(write, actor)
+                    return "permissionDecisionReason", write_reason
                 prepaid.append(evidence[0])
             store_turn(gate, folder, turn, previous, state)
 

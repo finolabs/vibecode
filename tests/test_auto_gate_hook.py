@@ -1273,6 +1273,30 @@ class HostRoleGateTest(unittest.TestCase):
                 self.prompt("/delegate host switch the fixture", turn=verb)
                 self.assertEqual(self.bash(f"{verb} other-branch", turn=verb), {})
 
+    def test_typed_exception_requires_separate_calls_for_branch_start_and_held_write(self):
+        start = "git switch -c fixture-new"
+        write = "printf x > LICENSE"
+        self.prompt("/delegate host update the fixture")
+        key = hashlib.sha256(b"fixture-session\0fixture-turn-1").hexdigest()
+        state = self.state / f"turn-{key}.json"
+        before = state.read_bytes()
+
+        self.assertEqual(self.deny(self.bash(f"{start} && {write}")),
+                         "Host role: Start the branch in its own Bash call, then write the file in the next call.")
+        self.assertEqual(state.read_bytes(), before)
+
+        self.assertEqual(self.bash(start), {})
+        self.execute_bash(start)
+        self.assertEqual(self.bash(write), {})
+        self.execute_bash(write)
+        self.assertEqual((self.repo / "LICENSE").read_text(), "x")
+
+    def test_branch_start_and_held_write_without_exception_keeps_start_denial(self):
+        self.assertEqual(self.deny(self.bash("git switch -c fixture-new && printf x > LICENSE")),
+                         "Record a handoff with ledger.py start --kind implement --branch <name> --checkout <path> "
+                         "or an eligible keep with record.py keep --branch <name>, then retry. "
+                         "Use the command's --help for required fields and pass the routed options for a handoff.")
+
     def test_typed_exception_without_prompt_id_cannot_claim_a_start(self):
         for text in ("/delegate host fix fixture",
                      "<command-message>delegate</command-message>\n<command-name>/delegate</command-name>\n"
