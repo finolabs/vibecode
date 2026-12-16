@@ -3,6 +3,8 @@ import re
 import unittest
 from pathlib import Path
 
+# select-tests: reads scripts/*
+# select-tests: reads skills/*/scripts/*
 ROOT = Path(__file__).resolve().parent.parent
 MAP = ROOT / "skills/help/references/map.md"
 

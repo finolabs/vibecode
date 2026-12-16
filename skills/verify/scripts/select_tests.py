@@ -9,6 +9,8 @@ files) or its module name in an import or a quoted string. A changed file counts
 every copy of it: a file of the same name in another `scripts/` or `references/` folder. A
 changed test module selects itself. A module that builds paths at run time declares the folders it
 reads with a line `# select-tests: reads <folder>/`; a changed file under that folder selects it.
+In a declaration, `*/` matches one folder, `**/` matches zero or more folders, and a final
+`*` or `*.ext` matches files directly in the resulting folder.
 A changed file no module names prints as
 `no test names: <path>`. The only commands run are `git diff --name-only`, `git merge-base` and
 `git cat-file blob`, with a fixed argv and no shell; no test runs. Untracked files are not seen.
@@ -49,7 +51,8 @@ WHOLE_MODULE = {'setUpModule', 'tearDownModule', 'load_tests'}
 # Neither variable lets a partial clone contact its remote for an object it lacks (older git knows only the second).
 OFFLINE = {'GIT_NO_LAZY_FETCH': '1', 'GIT_ALLOW_PROTOCOL': ''}
 SEGMENT = r'(?!\.{1,2}/)[A-Za-z0-9._-]+'
-READS = re.compile(r'^# select-tests: reads (' + SEGMENT + r'/(?:' + SEGMENT + r'/)*)[ \t]*$', re.M)
+READ_FOLDER = rf'(?:{SEGMENT}|\*\*?)/'
+READS = re.compile(rf'^# select-tests: reads ({SEGMENT}/(?:{READ_FOLDER})*(?:\*(?:\.[A-Za-z0-9]+)?)?)[ \t]*$', re.M)
 REF = re.compile(r'[A-Za-z0-9][A-Za-z0-9._/@{}^~-]{0,199}')
 
 
@@ -109,11 +112,18 @@ def select(root, changed):
     return sorted(reasons), unnamed
 
 
+def read_patterns(text):
+    for selector in READS.findall(text):
+        glob = re.escape(selector).replace(r'\*\*/', r'(?:[^/]+/)*').replace(r'\*', r'[^/]*')
+        yield re.compile(r'\A' + glob + ('' if selector.endswith('/') else r'\Z'))
+
+
 def selected(root, changed, modules=None, index=None):
     """Return ({module name: changed paths that selected it}, changed paths no module names). `modules` and `index`
     default to the working folder's test modules and copy index; `selected_at` passes a commit's."""
     modules = test_modules(root) if modules is None else modules
     index = copy_index(root) if index is None else index
+    reads = {name: tuple(read_patterns(text)) for name, text in modules.items()}
     chosen, unnamed = {}, []
     for path in changed:
         pure = PurePosixPath(path)
@@ -124,8 +134,8 @@ def selected(root, changed, modules=None, index=None):
         every = copies(path, index)
         checks = [p for copy in every for p in patterns(copy)]
         hits.update(name for name, text in modules.items() if any(c.search(text) for c in checks))
-        hits.update(name for name, text in modules.items()
-                    if any(copy.startswith(folder) for folder in READS.findall(text) for copy in every))
+        hits.update(name for name, folders in reads.items()
+                    if any(folder.match(copy) for folder in folders for copy in every))
         for name in hits:
             chosen.setdefault(name, []).append(path)
         if not hits:

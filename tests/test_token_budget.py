@@ -17,6 +17,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+# select-tests: reads skills/**/*.md
 ROOT = Path(__file__).resolve().parent.parent
 SCRIPTS = ROOT / "scripts"
 SKILLS = ROOT / "skills"
