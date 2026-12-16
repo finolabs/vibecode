@@ -10,11 +10,74 @@ from unittest.mock import patch
 from scripts import shell_writes
 
 
+READ_ONLY_CASES = (
+    ("sed -n '1,4p; /write/p' input", "sed -ni '1,4p' input"),
+    ("sed -ne 's/e/w/p' -e '/x/{p;d;}' input", "sed -n 's/x/y/w out' input"),
+    ("sed --expression='s#x#y#g' input", "sed --expression='s#x#y#e' input"),
+    ("sed -n '/write/p' -- input", "sed -n '/write/W out' input"),
+    ("sed -n '1p' input", "sed -n '1e touch out' input"),
+    ("sed -n '1p' -- \"$file\"", "sed -f commands input"),
+    ("sed -n 's/^[[:space:]]*/_/p' input", "sed -n '/x/{p;w out;}' input"),
+    ("for f in a b; do head \"$f\"; done", "for f in a b; do head \"$f\" >out; done"),
+    ("for f in *.txt; do head \"$f\"; done", "for f in *.txt; do rm \"$f\"; done"),
+    ("for f; do cat \"$f\"; done", "for f; do cp \"$f\" out; done"),
+    ("if [ -f input ]; then head input; elif test -d dir; then ls dir; else pwd; fi",
+     "if [ -f input ]; then head input; else touch out; fi"),
+    ("file=input; cd /work && cat \"$file\"", "file=out; cd /work && printf x >\"$file\""),
+    ('cd "$folder" && cat input', 'cd "$folder" || cp input out'),
+    ('if cd "$folder"; then ls; else pwd; fi', 'if cd /work; then ls; else cp input out; fi'),
+    ('head "$(git rev-parse --show-toplevel)/input"', 'head "$(touch out)"'),
+    ('head "`git rev-parse --show-toplevel`/input"', 'head "`touch out`"'),
+    ('file=$(head source); printf "%s\\n" "$file"', 'file=$(python3 script.py); head "$file"'),
+    ("printf '%s\\n' \"$(date)\"", "printf '%s\\n' \"$(cat <(touch out))\""),
+    ("uptime; date -u '+%F'; sleep 0; ps -o pid; pgrep -f worker",
+     "uptime; pkill -f worker"),
+    ("umask -S; cut -d, -f1 input | sort -u | uniq -c | head", "umask 077"),
+    ("sort -k2,2 input", "sort -uoout input"),
+    ("sort -- input", "sort --compress-program=helper input"),
+    ('sort -- "$file"', "sort ./$inputs"),
+    ("uniq -c input", "uniq -c input output"),
+    ("awk -F, '{print $1}' input", "awk '{print $1 > \"out\"}' input"),
+    ("awk '$1 > 2 || $2 == 1 {print ($1 > $2)}' input", "awk '{print ($1) > \"out\"}' input"),
+    ("awk 'NR < 10 {printf \"%s\\n\", $1}' input", "awk '{print $1 | \"cat >out\"}' input"),
+    ("awk '{ print \"system\" }' input", "awk 'BEGIN { system(\"touch out\") }' input"),
+    ("awk '/term/ {print $1}' input", "awk '/term#mark/ {system(\"touch out\")}' input"),
+    ("awk 'END {print NR}' input", 'awk "$program" input'),
+    ("find . -type f -name '*.md' -print", "find . -type f -delete"),
+    ("find . -name '-exec' -print", "find . -exec touch out {} +"),
+    ("find . -name '*.md'", "find . -name $pattern"),
+    ("find . -ls", "find . -ok touch out {} \\;"),
+    ("find . -print0", "find . -fprint0 out"),
+    ("find . -ls", "find . -fls out"),
+    ("gh pr view 42 --json title", "gh pr edit 42 --title updated"),
+    ("gh pr list --state open", "gh pr checkout 42"),
+    ("gh api repos/group/project/pulls --paginate -X GET", "gh api -X PATCH repos/group/project"),
+    ("gh api --method=GET repos/group/project", "gh api -X GET repos/group/project -f title=new"),
+    ("gh api repos/group/project", "gh api repos/group/project --input data.json"),
+    ("gh api repos/group/project", "gh api graphql"),
+    ("git branch --show-current; git branch --list 'topic/*'", "git branch topic"),
+    ("git worktree list --porcelain", "git worktree add sibling"),
+    ("git fetch --all --prune", "git fetch --update-head-ok origin"),
+    ("git -C /work grep -n term", "git -C /work grep --open-files-in-pager=helper term"),
+    ("git grep -h term", "git grep -h -Ohelper term"),
+    ("git grep -n -- term", 'git grep "$options" term'),
+    ("git diff --no-ext-diff", "git diff --output=out"),
+    ("git diff --no-ext-diff", "git diff --out=out"),
+    ('git -C "$folder" status', "git -C $folder status"),
+    ("GIT_OPTIONAL_LOCKS=0 git status", "PATH=./tools git status"),
+    ("git diff --no-ext-diff", 'git diff "$options"'),
+    ("git status >/dev/null 2>&1", "git status >/dev/other"),
+    ("cat <input 2>&1", "cat <>input"),
+    ("cat input", "python3 script.py"),
+    ("head input", "node script.js"),
+)
+
+
 class ShellWritesTest(unittest.TestCase):
     def read(self, command, isdir=None):
         if isdir is None:
             isdir = {"/checkout/dir", "/checkout", "/output", "/work/dir"}.__contains__
-        return shell_writes.read(command, "/checkout", "/home/example", isdir)
+        return shell_writes.read(command, "/checkout", "/fixture-home", isdir)
 
     def assert_writes(self, command, *targets, opaque=False):
         result = self.read(command)
@@ -63,7 +126,7 @@ class ShellWritesTest(unittest.TestCase):
     def test_tee_dd_redirections_and_heredocs(self):
         self.assert_writes("echo text | tee -a -- a.txt b.txt >/dev/null",
                            "/checkout/a.txt", "/checkout/b.txt")
-        self.assert_writes("dd if=/input of=old.img bs=512 of=~/disk.img", "/home/example/disk.img")
+        self.assert_writes("dd if=/input of=old.img bs=512 of=~/disk.img", "/fixture-home/disk.img")
         self.assert_writes("echo data >a; echo more >>b; git status 2>errors",
                            "/checkout/a", "/checkout/b", "/checkout/errors")
         self.assert_writes("echo data 42>fd; echo argument 2 >&other; echo data &>>all; >|forced",
@@ -362,7 +425,7 @@ git -C .. -C sibling apply change.diff; >six.py
 cd /output | cat; >seven.py
 if-not-a-shell-keyword /outside/project/input
 """,
-            "/work/one.py", "/home/example/two.py", "/nested/three.py", "/home/example/four.py",
+            "/work/one.py", "/fixture-home/two.py", "/nested/three.py", "/fixture-home/four.py",
             "/work/dir/five.py", "/work/dir/six.py", "/work/dir/seven.py",
         )
         self.assertEqual(actual.applies, ["/work/sibling"])
@@ -380,8 +443,8 @@ export BASE=~/work; cd "$BASE"
 for x in 'one a' two; do printf x >"$x.py"; done
 printf x >'~/literal'
 """,
-            "/inside", "/output/a b", "/home/example/work/one a.py",
-            "/home/example/work/two.py", "/home/example/work/~/literal",
+            "/inside", "/output/a b", "/fixture-home/work/one a.py",
+            "/fixture-home/work/two.py", "/fixture-home/work/~/literal",
         )
         self.assert_writes("M=/work; M=/output echo text; >$M", "/work")
         self.assert_writes("for d in /output /work; do (cd \"$d\"; >file); done; >file",
@@ -424,6 +487,12 @@ printf x >'~/literal'
             with self.subTest(command=command):
                 result = self.read(command)
                 self.assertEqual((result.moves, result.harmless), (moves, harmless))
+
+    def test_read_only_commands_and_near_misses(self):
+        for reading, near_miss in READ_ONLY_CASES:
+            for command, expected in ((reading, True), (near_miss, False)):
+                with self.subTest(command=command):
+                    self.assertEqual(self.read(command).harmless, expected)
 
     def test_only_copy_destination_is_probed(self):
         probes = []

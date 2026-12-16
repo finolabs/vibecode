@@ -728,7 +728,7 @@ def bash_event(gate, bash, event, kind, data, cwd, root, turn):
     command = data.get("command")
     if not cwd or not isinstance(command, str) or not command or len(command) >= INPUT_LIMIT or set(data) - BASH_KEYS:
         return None
-    from shell_writes import read  # independent command reader, optional until installed
+    from shell_writes import read
 
     reading = read(command, os.fspath(cwd), os.fspath(gate.dr.account_home()))
     if reading is None:

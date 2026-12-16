@@ -68,6 +68,7 @@ class Word:
     text: str
     bare: bool
     assignment: str = ""
+    splits: bool = False
 
     def keyword(self, text):
         return self.bare and self.text == text
@@ -86,6 +87,7 @@ class Lexer:
         self.source = source
         self.pos = 0
         self.dynamic = False
+        self.substitutions = []
 
     def skip_space(self):
         source = self.source
@@ -114,9 +116,12 @@ class Lexer:
         prefix = VARIABLE if quoted else UNQUOTED
         self.pos += 1
         if source.startswith("(", self.pos):
+            if source.startswith("((", self.pos):
+                self.dynamic = True
             self.pos += 1
-            self.dynamic = True
-            self.scan([], substitution=True, depth=depth + 1)
+            tokens = []
+            self.scan(tokens, substitution=True, depth=depth + 1)
+            self.substitutions.append(tokens)
             return UNKNOWN
         if source.startswith("{", self.pos):
             start = self.pos + 1
@@ -176,6 +181,7 @@ class Lexer:
         source = self.source
         start = self.pos
         parts, quote, bare, brace, assignment = [], "", True, False, ""
+        splits = False
         while self.pos < len(source):
             char = source[self.pos]
             pair = source[self.pos:self.pos + 2]
@@ -197,7 +203,9 @@ class Lexer:
                     quote, bare = '"', False
                     self.pos += 2
                 else:
-                    parts.append(self.dollar(depth, bool(quote)))
+                    expansion = self.dollar(depth, bool(quote))
+                    parts.append(expansion)
+                    splits |= not quote and expansion != "$"
                 continue
             self.pos += 1
             if char == quote:
@@ -217,9 +225,20 @@ class Lexer:
                         bare = False
             elif not delimiter and quote != "'" and char == "`":
                 self.pos -= 1
-                self.dynamic = True
+                backtick = self.pos
                 self.skip_backticks()
+                content = source[backtick + 1:self.pos - 1]
+                if "\\" in content:
+                    self.dynamic = True
+                else:
+                    nested = Lexer(content)
+                    tokens = []
+                    nested.scan(tokens, depth=depth + 1)
+                    self.dynamic |= nested.dynamic
+                    self.substitutions.extend(nested.substitutions)
+                    self.substitutions.append(tokens)
                 parts.append(UNKNOWN)
+                splits |= not quote
             elif not delimiter and not quote:
                 if char in "*?[":
                     parts.append(UNKNOWN)
@@ -239,9 +258,11 @@ class Lexer:
         if quote or self.pos == start:
             raise Unreadable
         value = "".join(parts)
+        if source[start:self.pos] == "[":
+            value = "["  # The test builtin has no closing glob bracket.
         if brace and any("," in match[1] or ".." in match[1] for match in re.finditer(r"\{([^{}]*)\}", value)):
             value += UNKNOWN
-        return Word(value, bare, assignment)
+        return Word(value, bare, assignment, splits)
 
     def here_documents(self, pending):
         source = self.source
@@ -329,6 +350,7 @@ class Command:
     loop: list = None
     negate: bool = False
     subshell: bool = False
+    branches: list = None
 
 
 class Parser:
@@ -353,19 +375,41 @@ class Parser:
         while self.peek() == "\n":
             self.take()
 
-    def group(self, end, depth):
+    def group(self, end, depth, *alternatives):
         self.newlines()
         program = []
-        while self.peek() is not None and self.peek() != end and not self.keyword(end):
+        while (self.peek() is not None and self.peek() != end
+               and not any(self.keyword(word) for word in (end, *alternatives))):
             program.append(self.link(depth))
-        if self.take() is None or (program and program[-1][1] in ("&&", "||", "|", "|&")):
+        if self.peek() is None or (program and program[-1][1] in PIPES | CONDITIONAL):
             raise Unreadable
+        if not alternatives:
+            self.take()
         return program
+
+    def if_branches(self, depth):
+        self.take()  # if
+        branches = []
+        while True:
+            condition = self.group("then", depth)
+            body = self.group("fi", depth, "elif", "else")
+            if not condition or not condition[-1][1] or not body or not body[-1][1]:
+                raise Unreadable
+            branches.append((condition, body))
+            ending = self.take().text
+            if ending == "fi":
+                return branches
+            if ending == "else":
+                body = self.group("fi", depth)
+                if not body or not body[-1][1]:
+                    raise Unreadable
+                return [*branches, (None, body)]
 
     def command(self, depth):
         if depth > DEPTH_LIMIT:
             raise Unreadable
         words, redirects, group, loop = [], [], None, None
+        branches = None
         negate = self.keyword("!")
         if negate:
             self.take()
@@ -383,12 +427,13 @@ class Parser:
             variable = self.take()
             if not isinstance(variable, Word) or not variable.bare or not NAME.fullmatch(variable.text):
                 raise Unreadable
-            if not self.keyword("in"):
-                raise Unreadable
-            self.take()
-            values = []
-            while isinstance(self.peek(), Word):
-                values.append(self.take())
+            if self.keyword("in"):
+                self.take()
+                values = []
+                while isinstance(self.peek(), Word):
+                    values.append(self.take())
+            else:
+                values = [Word(UNKNOWN, False)]  # The positional arguments are unknown.
             if self.take() not in (";", "\n"):
                 raise Unreadable
             self.newlines()
@@ -399,22 +444,24 @@ class Parser:
             if not group or not group[-1][1]:
                 raise Unreadable
             loop = (variable.text, values)
+        elif self.keyword("if"):
+            branches = self.if_branches(depth + 1)
         elif isinstance(self.peek(), Word) and self.peek().bare and self.peek().text in UNSUPPORTED:
             raise Unreadable
 
         while isinstance(self.peek(), (Word, Redirect)):
             token = self.take()
             if isinstance(token, Word):
-                if group is not None:
+                if group is not None or branches is not None:
                     raise Unreadable
                 words.append(token)
             else:
                 redirects.append(token)
-        if not words and not redirects and group is None:
+        if not words and not redirects and group is None and branches is None:
             raise Unreadable
         if any(redirect.op in ("<<", "<<-") and redirect.body is None for redirect in redirects):
             raise Unreadable
-        return Command(words, redirects, group, loop, negate, subshell)
+        return Command(words, redirects, group, loop, negate, subshell, branches)
 
     def link(self, depth=0):
         command = self.command(depth)
@@ -463,13 +510,19 @@ def absolute(path, cwd):
 READ_ONLY = {
     ":", "true", "false", "echo", "printf", "pwd", "cat", "head", "tail", "wc", "grep",
     "egrep", "fgrep", "cut", "tr", "ls", "stat", "file", "diff", "cmp", "readlink",
-    "realpath", "which", "uname", "test", "[",
+    "realpath", "which", "uname", "test", "[", "uptime", "sleep", "pgrep", "ps",
 }
 GIT_MOVERS = {"am", "checkout", "cherry-pick", "clean", "merge", "pull", "rebase",
               "reset", "restore", "revert", "stash", "switch"}
 GIT_READ_ONLY = {"blame", "cat-file", "check-attr", "check-ignore", "describe", "diff", "diff-files",
                  "diff-index", "diff-tree", "for-each-ref", "grep", "log", "ls-files", "ls-remote",
                  "ls-tree", "merge-base", "rev-list", "rev-parse", "show", "show-ref", "status"}
+GIT_READ_EFFECTS = ("--output", "--ext-diff", "--textconv", "--open-files-in-pager",
+                    "--upload-pack", "--exec", "--filters", "--show-signature")
+EXECUTION_VARIABLE = re.compile(
+    r"^(?:PATH|BASH_ENV|ENV|CDPATH|PAGER|GH_PAGER|GIT_PAGER|GIT_EXTERNAL_DIFF|"
+    r"GIT_SSH(?:_COMMAND)?|GIT_PROXY_COMMAND|GIT_CONFIG(?:_[A-Z0-9_]+)?|(?:LD|DYLD)_.*)$"
+)
 HEREDOC_EXPANSION = re.compile(r"\\([$\x60\\])|\$([A-Za-z_][A-Za-z_0-9]*)|\$\{([A-Za-z_][A-Za-z_0-9]*)\}"
                                r"|\$(?=[{('\x22$@*#?!0-9-])|\x60")
 
@@ -509,6 +562,8 @@ class Reader:
         for word in words:
             key = word.assignment
             if key:
+                if EXECUTION_VARIABLE.fullmatch(key):
+                    self.result.harmless = False
                 value = self.word(word.text[len(key) + 1:], state.bind(values), assignment=True)
                 values[key] = value
         return state.bind(values) if values else state
@@ -593,8 +648,11 @@ class Reader:
             word = self.word(redirect.word.text, state)
             op, fd = redirect.op, redirect.fd
             if op in OUTPUT:
-                if op == ">&" and (word == "-" or re.fullmatch(r"[0-9]+-?", word)):
+                descriptor = word == "-" or re.fullmatch(r"[0-9]+-?", word)
+                if op == ">&" and descriptor:
                     continue
+                if word != "/dev/null":
+                    self.result.harmless = False
                 if op == ">&" and fd and fd != "1":
                     self.uncertain()
                     continue
@@ -638,6 +696,11 @@ class Reader:
                 if end == "&":
                     ok, bad, background = current, None, True
             else:
+                if self.result.harmless and not self.proves_read_only(
+                    [(item, "|" if offset < len(pipeline) - 1 else end)
+                     for offset, item in enumerate(pipeline)], joined(success, failure) or start
+                ):
+                    self.result.harmless = False
                 ok, bad = None, None
             success = joined(success if previous == "||" else None, ok)
             failure = joined(failure if previous == "&&" else None, bad)
@@ -646,23 +709,44 @@ class Reader:
             self.result.harmless = False
         return success, failure
 
+    def proves_read_only(self, program, start):
+        probe = Reader(start.cwd, self.home, lambda _: False)
+        probe.budget = self.budget
+        probe.program(program, start)
+        return probe.result.harmless
+
     def execute(self, command, state, stdin):
         self.budget.step(1 + len(command.words) + len(command.redirects))
         body, output = self.redirects(command.redirects, state, stdin)
         if command.loop is not None:
             var, words = command.loop
+            if EXECUTION_VARIABLE.fullmatch(var):
+                self.result.harmless = False
             values = [self.word(word.text, state) for word in words[:LIST_LIMIT]]
             if len(words) > LIST_LIMIT:
                 self.uncertain()
             ok, bad, produced = state, None, None
             for value in values:
                 self.budget.step()
-                if UNKNOWN in value:
-                    self.uncertain()
                 current = joined(ok, bad).bind({var: value})
                 ok, bad = self.program(command.group, current)
+            if any(UNKNOWN in value for value in values) and not self.result.harmless:
+                self.uncertain()
             if len(words) > LIST_LIMIT:
                 return State(None), State(None), None
+        elif command.branches is not None:
+            pending, ok, bad, produced = state, None, None, None
+            for condition, branch in command.branches:
+                if condition:
+                    ready, rejected = self.program(condition, pending)
+                    # Check both arms, even when the abstract shell state only
+                    # knows how to follow one outcome of the condition.
+                    ready, pending = ready or pending, rejected or pending
+                else:
+                    ready, pending = pending, None
+                branch_ok, branch_bad = self.program(branch, ready)
+                ok, bad = joined(ok, branch_ok), joined(bad, branch_bad)
+            ok = joined(ok, pending)  # No matching condition is a successful if.
         elif command.group is not None:
             ok, bad = self.program(command.group, state)
             if command.subshell:
@@ -691,6 +775,8 @@ class Reader:
             start += 1
         if start == len(words):
             return self.assignments(words, state), None, None
+        if any(EXECUTION_VARIABLE.fullmatch(word.assignment) for word in words[:start]):
+            self.result.harmless = False
         args = [self.word(word.text, state) for word in words[start:]]
         index = 0
         while index + 1 < len(args) and args[index] in ("command", "builtin", "exec"):
@@ -714,20 +800,31 @@ class Reader:
             return state, state, None
         name = os.path.basename(cmd)
         cwd = state.cwd
+        operands = words[start + index + 1:]
+        if name in CHECKED_READS or name in ("awk", "git", "sed"):
+            if any(word.splits and UNKNOWN in arg for word, arg in zip(operands, args)):
+                self.result.harmless = False
+        if "/" in cmd and cmd not in (f"/bin/{name}", f"/usr/bin/{name}"):
+            self.result.harmless = False
         if name == "cd":
             operands = args[1:] if args[:1] in (["--"], ["-L"], ["-P"]) else args
             folder = self.home if not operands else (
                 self.path(operands[0], cwd) if len(operands) == 1 and not operands[0].startswith("-") else None
             )
             if folder is None:
-                self.uncertain()
+                if len(operands) > 1 or (operands and operands[0].startswith("-") and operands[0] != "-"):
+                    self.uncertain()
                 return State(None, state.variables), state, None
             self.paths.add(folder)
             # A literal cd supplies the lexical directory for subsequent links.
             return State(folder, state.variables), None, None
         if name in ("export", "readonly", "local", "declare", "typeset") and start == 0:
+            if any(not word.assignment and not NAME.fullmatch(word.text) for word in words[1:]):
+                self.result.harmless = False
             return self.assignments(words[1:], state), None, None
         if name in ("unset", "read"):
+            if any(not NAME.fullmatch(arg) or EXECUTION_VARIABLE.fullmatch(arg) for arg in args):
+                self.result.harmless = False
             return state.bind({arg: UNKNOWN for arg in args if NAME.fullmatch(arg)}), state, None
         if name in ("source", ".", "eval", "pushd", "popd"):
             self.uncertain()
@@ -742,6 +839,12 @@ class Reader:
             self.git(args, cwd)
         elif name == "sed":
             self.sed(args, cwd)
+        elif name == "awk":
+            if not read_awk(args, operands):
+                self.result.harmless = False
+        elif name in CHECKED_READS:
+            if not CHECKED_READS[name](args):
+                self.result.harmless = False
         elif name in ("cp", "mv", "install"):
             self.copy_command(name, args, cwd)
         elif name == "tee":
@@ -767,12 +870,16 @@ class Reader:
             output = stdin
         elif name == "printf" and args[:1] == ["-v"]:
             if len(args) >= 2 and NAME.fullmatch(args[1]):
+                if EXECUTION_VARIABLE.fullmatch(args[1]):
+                    self.result.harmless = False
                 state = state.bind({args[1]: UNKNOWN})
             else:
                 self.uncertain()
                 state = State(state.cwd)
         elif name in ("echo", "printf"):
             output = literal_output(name, args)
+        elif name in ("test", "[") and set(args) & {"-v", "-R"}:
+            self.result.harmless = False
         elif name not in READ_ONLY:
             self.result.harmless = False
             if "/" in cmd:
@@ -837,27 +944,39 @@ class Reader:
                     return
                 if option in ("--git-dir", "--work-tree"):
                     self.path(args[index], cwd)
+                if option in ("-c", "--config-env"):
+                    self.result.harmless = False
                 index += 1
             elif option not in ("--no-pager", "--paginate", "--no-optional-locks", "--bare", "-p", "-P") and not option.startswith(
                 ("--git-dir=", "--work-tree=", "--namespace=", "--config-env=", "-c")
             ):
                 self.result.harmless = False
                 return
+            elif option in ("--paginate", "-p") or option.startswith(("--config-env=", "-c")):
+                self.result.harmless = False
 
         verb = args[index] if index < len(args) else ""
         operands = args[index + 1:]
         flags = operands[:operands.index("--")] if "--" in operands else operands
-        help_only = "-h" in flags or "--help" in flags
+        help_only = operands in (["-h"], ["--help"])
         read_stash = verb == "stash" and operands[:1] in (["list"], ["show"])
         if verb in GIT_MOVERS and not read_stash and not help_only:
             self.result.moves = True
         if help_only:
             return
+        read_effects = any(
+            UNKNOWN in flag and flag.startswith(("-", UNKNOWN))
+            or flag.startswith("--") and len(flag) > 2
+            and any(option.startswith(flag.partition("=")[0]) for option in GIT_READ_EFFECTS)
+            or verb == "grep" and re.match(r"^-[^-]*O", flag) for flag in flags
+        )
         if read_stash:
-            if any(flag == "--output" or flag.startswith("--output=") for flag in flags):
+            if read_effects:
                 self.result.harmless = False
             return
         if verb == "apply":
+            if read_effects:
+                self.result.harmless = False
             if "--apply" in flags or not set(flags) & {"--check", "--stat", "--dry-run", "--numstat", "--summary"}:
                 self.apply(cwd)
         elif verb == "mv":
@@ -867,11 +986,10 @@ class Reader:
             if not dry_run:
                 self.result.moves = True
                 self.copy_command("mv", operands, cwd, git=True)
-        elif verb in ("branch", "tag") and (not operands or set(flags) <= {"--list", "-l", "-v", "-vv", "--verbose"}):
-            return
-        elif verb not in GIT_READ_ONLY or any(
-            flag in ("--output", "--ext-diff") or flag.startswith("--output=") for flag in flags
-        ):
+        elif verb in ("branch", "tag", "worktree", "fetch"):
+            if not read_git(verb, operands):
+                self.result.harmless = False
+        elif verb not in GIT_READ_ONLY or read_effects:
             self.result.harmless = False
             if UNKNOWN in verb:
                 self.uncertain()
@@ -901,6 +1019,7 @@ class Reader:
 
     def sed(self, args, cwd):
         inplace, script, files, index = False, False, [], 0
+        expressions, external, ambiguous = [], False, False
         while index < len(args):
             option = args[index]
             index += 1
@@ -908,15 +1027,23 @@ class Reader:
                 files.extend(args[index:])
                 break
             if option in ("--help", "--version"):
+                if inplace:
+                    self.result.harmless = False
                 return
             if option == "--in-place" or option.startswith("--in-place="):
                 inplace = True
             elif option in ("--expression", "--file", "--line-length"):
                 if index == len(args):
                     raise Unreadable
+                if option == "--expression":
+                    expressions.append(args[index])
+                external |= option == "--file"
                 index += 1
                 script |= option != "--line-length"
             elif option.startswith(("--expression=", "--file=", "--line-length=")):
+                if option.startswith("--expression="):
+                    expressions.append(option.partition("=")[2])
+                external |= option.startswith("--file=")
                 script |= not option.startswith("--line-length=")
             elif option.startswith("--"):
                 if option not in {"--quiet", "--silent", "--regexp-extended", "--posix", "--unbuffered",
@@ -937,19 +1064,24 @@ class Reader:
                     if not attached:
                         if index == len(args):
                             raise Unreadable
+                        attached = args[index]
                         index += 1
+                    if mode == "e":
+                        expressions.append(attached)
+                    external |= mode == "f"
                     script = True
                 elif mode == "l" and not attached and index < len(args) and args[index].isdigit():
                     index += 1
             else:
                 files.append(option)
+                ambiguous |= option.startswith(UNKNOWN)
         if inplace:
             self.result.harmless = False
             for path in files if script else files[1:]:
                 if path != "-":
                     self.target(path, cwd)
-        else:
-            # A sed script may itself open files or run commands.
+        elif (external or ambiguous
+              or not read_sed("\n".join(expressions if script else files[:1]))):
             self.result.harmless = False
 
     def interpreter(self, name, args, cwd, stdin):
@@ -1071,6 +1203,241 @@ def parse_options(args, short, long, parameters):
     if None in values.values():
         raise Unreadable
     return operands, flags, values
+
+
+SED_BRACKET = re.compile(r"\[\^?\]?(?:\[:[A-Za-z]+:\]|[^][\\\n]|\[(?![:.=]))+\]")
+SED_DIGITS = re.compile(r"[0-9]+")
+SED_FLAGS = re.compile(r"[gpiImM0-9]*")
+SED_SPACE = re.compile(r"[ \t]*")
+
+
+def read_sed(source):
+    """Recognize addresses and literal sed commands that have no write effect."""
+    if UNKNOWN in source:
+        return False
+    # A regex field accepts a complete bracket expression, so a delimiter in
+    # that expression cannot be mistaken for the end of the field.
+    index = 0
+    while index < len(source):
+        if source[index] in " \t;\n":
+            index += 1
+            continue
+        if source[index] == "#":
+            newline = source.find("\n", index)
+            index = len(source) if newline < 0 else newline + 1
+            continue
+        for _ in range(2):
+            index = SED_SPACE.match(source, index).end()
+            char = source[index:index + 1]
+            if char == "/":
+                index = sed_field(source, index + 1, "/", regex=True)
+                if source[index:index + 1] in ("I", "M"):
+                    index += 1
+            elif char == "$":
+                index += 1
+            elif number := SED_DIGITS.match(source, index):
+                index = number.end()
+            index = SED_SPACE.match(source, index).end()
+            if source[index:index + 1] != ",":
+                break
+            index += 1
+        if source[index:index + 1] == "!":
+            index = SED_SPACE.match(source, index + 1).end()
+        verb = source[index:index + 1]
+        index += 1
+        if verb in ("{", "}"):
+            continue
+        if verb in ("s", "y"):
+            delimiter = source[index:index + 1]
+            if not delimiter or delimiter in "\\\n\r" or not delimiter.isascii():
+                return False
+            index = sed_field(source, index + 1, delimiter, regex=verb == "s")
+            index = sed_field(source, index, delimiter)
+            if verb == "s":
+                index = SED_FLAGS.match(source, index).end()
+        elif verb in ("q", "Q"):
+            index = SED_SPACE.match(source, index).end()
+            if number := SED_DIGITS.match(source, index):
+                index = number.end()
+        elif verb not in ("=", "d", "D", "g", "G", "h", "H", "l", "n", "N", "p", "P", "x", "z"):
+            return False
+        index = SED_SPACE.match(source, index).end()
+        if index < len(source) and source[index] not in ";\n}":
+            return False
+    return True
+
+
+def sed_field(source, index, delimiter, *, regex=False):
+    while index < len(source):
+        char = source[index]
+        if char == delimiter:
+            return index + 1
+        if char == "\\":
+            index += 2
+        elif regex and char == "[":
+            match = SED_BRACKET.match(source, index)
+            if not match:
+                raise Unreadable
+            index = match.end()
+        else:
+            index += 1
+    raise Unreadable
+
+
+AWK_EFFECT = re.compile(r"\bsystem\b|[>|@]")
+AWK_TOKEN = re.compile(r'"(?:\\.|[^"\\])*"|#[^\n]*|\b(?:print|printf|system)\b|\|\||>>|[>|@"();{}]')
+
+
+def read_awk(args, words):
+    index = 0
+    while index < len(args):
+        option = args[index]
+        if option == "--":
+            index += 1
+            break
+        if not option.startswith("-"):
+            break
+        if option[:2] not in ("-F", "-v") or UNKNOWN in option:
+            return False
+        index += 2 if len(option) == 2 else 1
+    if index >= len(args):
+        return False
+    program = args[index]
+    if program != words[index].text or UNKNOWN in program:
+        return False
+    if not all(arg == "-" or not arg.startswith(("-", UNKNOWN)) for arg in args[index + 1:]):
+        return False
+    # Regex literals can contain quote and comment characters. In that case
+    # require the effect tokens to be absent even before skipping strings.
+    if "/" in program:
+        return not AWK_EFFECT.search(program)
+    depth, printing = 0, None
+    for match in AWK_TOKEN.finditer(program.replace("\\\n", "")):
+        token = match[0]
+        if token in ("system", "|", ">>", "@", '"'):
+            return False
+        if token in ("print", "printf"):
+            printing = depth
+        elif token == ">" and printing is not None and depth <= printing:
+            return False
+        elif token in (";", "{", "}") and printing is not None and depth <= printing:
+            printing = None
+        depth += (token == "(") - (token == ")")
+    return True
+
+
+def read_find(args):
+    words = iter(args)
+    for word in words:
+        if UNKNOWN in word or word.startswith(("-exec", "-ok", "-delete", "-fprint", "-fls")):
+            return False
+        if word in ("-name", "-iname", "-path", "-ipath", "-regex", "-iregex", "-lname", "-ilname"):
+            if UNKNOWN in next(words, ""):
+                return False
+    return True
+
+
+def read_sort(args):
+    parse_options(
+        args, {"-" + flag for flag in "bcCdfghimMnsruVz"},
+        {"--check", "--merge", "--unique", "--ignore-leading-blanks", "--dictionary-order",
+         "--ignore-case", "--general-numeric-sort", "--human-numeric-sort", "--ignore-nonprinting",
+         "--month-sort", "--numeric-sort", "--reverse", "--stable", "--version-sort", "--zero-terminated"},
+        {"-k": "key", "-t": "sep", "--key": "key", "--field-separator": "sep", "--sort": "type"},
+    )
+    flags = args[:args.index("--")] if "--" in args else args
+    return not any(arg.startswith(UNKNOWN) for arg in flags)
+
+
+def read_uniq(args):
+    operands, _, _ = parse_options(
+        args, {"-" + flag for flag in "cdiuz"},
+        {"--count", "--repeated", "--ignore-case", "--unique", "--zero-terminated"},
+        {"-f": "fields", "-s": "chars", "-w": "width", "--skip-fields": "fields",
+         "--skip-chars": "chars", "--check-chars": "width"},
+    )
+    return len(operands) <= 1 and not any(UNKNOWN in arg for arg in operands)
+
+
+def read_date(args):
+    operands, _, _ = parse_options(
+        args, {"-u", "-j"}, {"--utc", "--universal", "--rfc-3339", "--rfc-email", "--iso-8601"},
+        {"-r": "reference", "--reference": "reference", "--date": "time"},
+    )
+    return len(operands) <= 1 and all(arg.startswith("+") for arg in operands)
+
+
+def read_gh(args):
+    if not args or any(UNKNOWN in arg for arg in args):
+        return False
+    if args[0] == "api":
+        operands, _, values = parse_options(
+            args[1:], {"-i"}, {"--include", "--paginate", "--slurp", "--silent"},
+            {"-X": "method", "--method": "method", "-H": "header", "--header": "header",
+             "-q": "jq", "--jq": "jq", "-t": "template", "--template": "template",
+             "--hostname": "host"},
+        )
+        # Repeated methods are resolved by gh; require each one to be GET.
+        return (len(operands) == 1 and operands[0] != "graphql" and values.get("method", "GET") == "GET"
+                and not any(arg.startswith("-i") and arg != "-i" for arg in args[1:])
+                and sum(arg.startswith(("-X", "--method")) for arg in args[1:]) <= 1
+                and sum(arg.startswith(("-H", "--header")) for arg in args[1:]) <= 1
+                and ("header" not in values or values["header"].partition(":")[0].lower()
+                     in ("accept", "x-github-api-version")))
+    verbs = {
+        "pr": {"view", "list", "status", "checks", "diff"},
+        "issue": {"view", "list", "status"},
+        "repo": {"view", "list"},
+        "run": {"view", "list", "watch"},
+        "release": {"view", "list"},
+        "search": {"code", "commits", "issues", "prs", "repos"},
+    }
+    if len(args) < 2 or args[1] not in verbs.get(args[0], ()):
+        return False
+    parse_options(
+        args[2:], set(),
+        {"--comments", "--draft", "--fail-fast", "--required", "--watch", "--patch",
+         "--name-only", "--exit-status", "--log", "--log-failed"},
+        {flag: flag for flag in ("--json", "--jq", "--template", "--repo", "-R", "--state",
+                                 "--limit", "-L", "--search", "-S", "--author", "-A", "--assignee",
+                                 "-a", "--base", "-B", "--head", "-H", "--label", "-l", "--interval", "-i",
+                                 "--job", "-j", "-q", "-t")},
+    )
+    return True
+
+
+def read_git(verb, args):
+    if any(arg.startswith(UNKNOWN) for arg in args):
+        return False
+    if verb == "worktree":
+        return args[:1] == ["list"] and set(args[1:]) <= {"--porcelain", "--verbose", "-v", "-z"}
+    if verb == "fetch":
+        parse_options(
+            args, {"-" + flag for flag in "afkPpqtv"},
+            {"--all", "--append", "--atomic", "--dry-run", "--force", "--keep", "--multiple", "--no-tags",
+             "--no-recurse-submodules", "--prune", "--prune-tags", "--quiet", "--tags", "--verbose",
+             "--no-write-fetch-head", "--no-auto-maintenance"},
+            {flag: flag for flag in ("--depth", "--deepen", "--shallow-since", "--shallow-exclude")},
+        )
+        return True
+    if verb == "branch" and args == ["--show-current"]:
+        return True
+    operands, flags, _ = parse_options(
+        args, {"-v", "-l", "-a", "-r"},
+        {"--list", "--all", "--remotes", "--verbose", "--no-color", "--ignore-case"},
+        {flag: flag for flag in ("--sort", "--format", "--points-at")},
+    )
+    return not operands or "--list" in flags or verb == "tag" and "-l" in flags
+
+
+CHECKED_READS = {
+    "date": read_date,
+    "find": read_find,
+    "gh": read_gh,
+    "sort": read_sort,
+    "uniq": read_uniq,
+    "umask": lambda args: args in ([], ["-S"], ["-p"]),
+}
 
 
 def literal_output(name, args):
@@ -1699,6 +2066,22 @@ def literal_calls(reader, language, source, cwd):
                     reader.target(path, cwd)
 
 
+def shell_program(tokens, reader):
+    parser, program = Parser(tokens), []
+    parser.newlines()
+    try:
+        while parser.peek() is not None:
+            link = parser.link()
+            if parser.peek() is not None and not link[1]:
+                raise Unreadable
+            program.append(link)
+        if program and program[-1][1] in PIPES | CONDITIONAL:
+            reader.uncertain()
+    except Unreadable:
+        reader.uncertain()
+    return program
+
+
 def read(command, cwd, home, isdir=os.path.isdir):
     """Return literal write files and patch directories plus checkout discovery hints.
 
@@ -1724,19 +2107,10 @@ def read(command, cwd, home, isdir=os.path.isdir):
                 tokens.pop()
         if lexer.dynamic:
             reader.uncertain()
-        parser, program = Parser(tokens), []
-        parser.newlines()
-        try:
-            while parser.peek() is not None:
-                link = parser.link()
-                if parser.peek() is not None and not link[1]:
-                    raise Unreadable
-                program.append(link)
-            if program and program[-1][1] in PIPES | CONDITIONAL:
+        reader.program(shell_program(tokens, reader), reader.state)
+        for substitution in lexer.substitutions:
+            if not reader.proves_read_only(shell_program(substitution, reader), reader.state):
                 reader.uncertain()
-        except Unreadable:
-            reader.uncertain()
-        reader.program(program, reader.state)
     except Exception:
         reader.uncertain()
     reader.result.targets = sorted(reader.targets)

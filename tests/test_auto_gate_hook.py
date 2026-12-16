@@ -1068,7 +1068,7 @@ class HostRoleGateTest(unittest.TestCase):
 
     def git(self, *args, cwd=None):
         proc = subprocess.run(
-            ["/usr/bin/git", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test",
+            ["/usr/bin/git", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.com",
              "-c", "core.hooksPath=/dev/null", *args],
             cwd=cwd or self.repo, env=self.env, capture_output=True, text=True, timeout=5,
         )
@@ -1413,8 +1413,15 @@ route_pick.routing_evidence = lambda text: ([{evidence!r}], {{"codex": {{"defaul
             self.assertEqual(self.bash(invocation, ident=f"control-{index}", kind="PostToolUse"), {})
         dispatch = shlex.join(["cd", str(self.worktree)]) + " && " + shlex.join(["python3", "-I", str(controls[-1])])
         self.assertEqual(self.bash(dispatch, ident="relative-dispatch"), {})
-        self.assertEqual(self.bash("git status", setup="import auto_gate_bash\nauto_gate_bash.git = lambda *a, **k: os._exit(98)"), {})
-        for _ in range(3):
+        for reading in ("git status", "sed -n '1,2p' tracked.txt",
+                        'for f in tracked.txt existing.csv; do head -n 1 "$f"; done'):
+            with self.subTest(reading=reading):
+                no_snapshot = "import auto_gate_bash\nauto_gate_bash.git = lambda *a, **k: os._exit(98)"
+                self.assertEqual(self.bash(reading, setup=no_snapshot), {})
+                self.execute_bash(reading)
+                self.assertEqual(self.bash(reading, kind="PostToolUse", setup=no_snapshot), {})
+        self.assertIn("before continuing", self.deny(self.bash(command)))
+        for _ in range(2):
             self.assertIn("before continuing", self.deny(self.bash("fixture-other")))
         self.assertEqual(self.bash("fixture-other", ident="fourth"), {})
         self.deny(self.bash("printf example > " + shlex.quote(str(target))))
@@ -1431,7 +1438,7 @@ route_pick.routing_evidence = lambda text: ([{evidence!r}], {{"codex": {{"defaul
     def test_git_commit_of_existing_content_merge_and_open_run_are_quiet(self):
         target = self.repo / "tracked.txt"
         target.write_text("Existing work already on disk\n")
-        command = "git -c user.name=Fixture -c user.email=fixture@example.test commit -qam update"
+        command = "git -c user.name=Fixture -c user.email=fixture@example.com commit -qam update"
         self.assertEqual(self.bash(command), {})
         self.execute_bash(command)
         self.assertEqual(self.bash(command, kind="PostToolUse"), {})
@@ -1455,7 +1462,7 @@ route_pick.routing_evidence = lambda text: ([{evidence!r}], {{"codex": {{"defaul
         script = self.home / "fixture-write.py"
         script.write_text("from pathlib import Path\nPath('tracked.txt').write_text('New bytes created during the call\\n')\n")
         command = shlex.join([sys.executable, str(script)]) + (
-            " && git -c user.name=Fixture -c user.email=fixture@example.test commit -qam update")
+            " && git -c user.name=Fixture -c user.email=fixture@example.com commit -qam update")
         self.assertEqual(self.bash(command, cwd=self.worktree), {})
         self.execute_bash(command, cwd=self.worktree)
         warning = self.bash(command, cwd=self.worktree, kind="PostToolUse")
