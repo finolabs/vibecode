@@ -1,9 +1,9 @@
 # Delegation mode and Routing (`/setup mode`)
 
-Offer neutral Yes and No choices with none preselected or recommended. A default, timeout or auto-selection never counts as yes (`interview.md`).
-1. Run `python3 -I <this skill folder>/scripts/mode.py show` and report values and sources. `FNL_DELEGATION_MODE`/`FNL_ROUTING` override host config.
-2. After the one approval (`core.md`), preview `mode.py set --delegation-mode <manual|suggest> --routing <on|off>` (requested flags only). With `ORCHESTRATION_HOST_CONFIG`, preview the mode (that file) and Routing (canonical) as two commands; one approval binds both. `auto` is never a row value. On request, preview `set --delegation-mode auto` alone for each target. Name its file (override: no token). Explain the minor office edit and one-task exception, then ask G2 for each: "Let the lead AI coordinate and hand off tasks to other AI helpers without asking each time?"
-Yes: Save auto in the named target. The lead coordinates. Helpers get tasks via providers.
+Offer neutral Yes and No choices with none preselected or marked recommended; a default, a timeout or an auto-selected option never counts as the yes. See `interview.md`.
+1. Report values and sources from `python3 -I <this skill folder>/scripts/mode.py show`. `FNL_DELEGATION_MODE`/`FNL_ROUTING` override host config.
+2. After one approval (`core.md`), preview `mode.py set --delegation-mode <manual|suggest> --routing <on|off>` (requested flags only). With `ORCHESTRATION_HOST_CONFIG`, preview the mode (that file) and Routing (canonical) as two commands; one approval binds both. `auto` is never a row value. If asked, preview `set --delegation-mode auto` alone for each target. Name its file (override: no token). Explain the minor office edit and one-task exception, then ask G2 for each: "Let the lead AI coordinate and hand off tasks to other AI helpers without asking each time?"
+Yes: Save auto to that target. The lead coordinates. Helpers get tasks via providers.
 No: Keep the mode; ask later.
 Undo: /setup mode manual or suggest.
 Choices: "Yes, allow handoffs" / "No, keep the mode".
@@ -11,5 +11,5 @@ Choices: "Yes, allow handoffs" / "No, keep the mode".
 Yes: Save it.
 No: Keep that setting; ask later.
 Undo: /setup mode auto-gate off.
-Choices: "Yes, turn on the gate" / "No, keep the setting". Errors allow silently. Hand off denied work or follow `delegate` "Keep or hand off".
-4. After a yes, repeat exactly the previewed command with `--yes --token <full token>` (canonical) or `--yes` (mode override); a changed preview needs a new yes. Verify with `show`. Report refusals and overrides.
+Choices: "Yes, turn on the gate" / "No, keep the setting". Errors allow silently. Hand off denied work or use `delegate` "Keep or hand off".
+4. If yes, repeat exactly the previewed command with `--yes --token <full token>` (canonical) or `--yes` (mode override). Preview changes need a new yes. Verify with `show`. Report refusals and overrides.
