@@ -36,6 +36,7 @@ Columns: Setting, Recommended, Why or source, Saved in. Keep recorded values; re
 | Parallel runs; family caps | 3; none | `project_progress.py settings` (`features/delegation.md`) |
 | Ledger link; task file | newest tasks file; pending without metrics consent | `features/project.md` |
 | Deferred tests; release branch | on; off unless one is found | `features/release.md`, `release-flow.md` |
+| Release scale | the smallest design for the version's expected users, load, stage and failure cost | `features/project.md` first, `features/release.md` on each new release branch |
 | Auto-merge | read-only, shown only when on | none |
 
 Agent skills block, with only the confirmed workflow line, neither when none:
@@ -43,7 +44,9 @@ Agent skills block, with only the confirmed workflow line, neither when none:
 ```markdown
 ## Agent skills
 
-This repository uses the finolabs-vibecode skills. Routing on: use `coding-router`. In `auto`, the host builds context, writes specs and ordinary Markdown (including plans and tasks), routes and accepts. Delegate long documents, code, tests, reviews, fixes, audio, video, HTML and office files (two calls per turn for one existing file or plain `cp`/`mv` of a finished file). If no usable agent, seek approval for one task in that turn. Follow `delegate` "Keep or hand off" before writes, branches or worktrees. One PR per unit (`commit-messages` "Branches"). <Spec Kit line, when present: use Spec Kit.> <Work-record line, when adopted: use work records.> Pull requests follow `review-gate` "Pull requests". Help: `/finolabs-vibecode:help` (Codex `$help`).
+This repository uses the finolabs-vibecode skills. Routing on: use `coding-router`. In `auto`, the host builds context, writes specs and ordinary Markdown (including plans and tasks), routes and accepts. Delegate long documents, code, tests, reviews, fixes, audio, video, HTML and office files. The host may make a minor edit in at most two calls per turn for one existing office file or to place one finished office file by plain `cp` or `mv`. If no usable agent, seek approval for one task in that turn. Follow `delegate` "Keep or hand off" before writes, branches or worktrees. One PR per unit (`commit-messages` "Branches"). <Spec Kit line, when present: use Spec Kit.> <Work-record line, when adopted: use work records.> Pull requests follow `review-gate` "Pull requests". Help: `/finolabs-vibecode:help` (Codex `$help`).
+
+Read the release scale before planning (see `coding-router` "Proportion").
 ```
 
 Writer: `instructions_write.py` with `--target <file> --content-file <draft> --block "Agent skills"`: preview, then `apply --digest <full digest> --yes`; read back.

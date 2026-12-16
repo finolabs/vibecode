@@ -4,6 +4,12 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 ## [Unreleased]
 
+- `related_places.py` names folded copies, suggests narrower searches when rows are omitted, and exits with an error when Git fails. Targeted test selection covers skill Markdown, new scripts, and spec Markdown. Release-stage reporting continues when advisory checks fail.
+- Among equally eligible installs of a family, routing prefers a fresh cached 5-hour window with at least 10% left when the other install has a fresh reading with no 5-hour window. The resolver prints `5h-window-first` when it promotes an install.
+- Give saved handovers an eight-character code. On Claude Code, `handover_state.py check --session <id>` checks delivery after the latest compaction and whether the agent stated the code in its first message.
+- After compaction, the session-start hook fits the saved handover into 9,500 UTF-8 bytes of output on Claude Code and Codex. It drops the stored-output list first, then marks a shortened handover and gives the exact command to read it in full. It keeps the live afk overlay, reports missing or unreadable handovers, and reminds agents to send reviews to another family when available.
+- The shell write reader treats quotes in a standalone arithmetic command as unreadable, without reporting a write target from the ambiguous text.
+- Record an approved five-line release scale in project settings, carry it in unit briefs, and show advisory `over:` signals in `release_stage.py` for size, test scope, plan growth and overlapping units.
 - The review brief checker refuses an unknown release stage or review kinds that do not fit the named stage.
 - Setup shows the recommended assignment rows before the settings approval, then prepares the writer preview after the approved scan is saved.
 - Review carry can preserve approvals on a base merge that keeps both sides' `Unreleased` entries, including bullets before the first subsection.

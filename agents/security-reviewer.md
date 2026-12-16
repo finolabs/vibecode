@@ -15,6 +15,8 @@ Read skills, references, briefs, handovers, host config and scoped instructions 
 
 The reviewer packet built by `review_route.py` from local git facts and coordinator-supplied acceptance criteria, decisions and known consumers, completed by `review-gate`, with the pull request number when there is one, with the triggered boundaries named. When the packet names none, find them yourself from the triggers in `security-review-gate` and list them first.
 
+Use the brief's release scale when rating whether work matters at this release's load. The same security, privacy, data-loss protections and owner rules apply at every scale.
+
 ## Steps
 
 Follow `security-review-gate`. On a re-review, use the last reviewed head as the base for the engine and the change. Confirm closure of the earlier findings.

@@ -124,7 +124,7 @@ class Lexer:
         if source.startswith("(", self.pos):
             if source.startswith("((", self.pos):
                 self.pos += 2
-                self.expression(depth + 1, arithmetic=True)
+                self.expression(depth + 1, "$((")
                 return UNKNOWN
             self.pos += 1
             tokens = []
@@ -185,7 +185,7 @@ class Lexer:
             parts.append(char)
         raise Unreadable
 
-    def word(self, depth, delimiter=False, *, arithmetic=False):
+    def word(self, depth, delimiter=False, *, expression=""):
         source = self.source
         start = self.pos
         parts, quote, bare, brace, assignment = [], "", True, False, ""
@@ -193,7 +193,10 @@ class Lexer:
         while self.pos < len(source):
             char = source[self.pos]
             pair = source[self.pos:self.pos + 2]
-            if not quote and not delimiter and not arithmetic and pair in ("<(", ">("):
+            # zsh arithmetic commands can close at )) even after a quote that shell word parsing would consume.
+            if expression == "((" and (char in "'\"" or pair in ("$'", '$"', "\\'", '\\"')):
+                raise Unreadable
+            if not quote and not delimiter and expression in ("", "[[") and pair in ("<(", ">("):
                 self.pos += 2
                 self.dynamic = True
                 self.scan([], substitution=True, depth=depth + 1)
@@ -272,10 +275,11 @@ class Lexer:
             value += UNKNOWN
         return Word(value, bare, assignment, splits)
 
-    def expression(self, depth, *, arithmetic):
+    def expression(self, depth, opening):
         """Read the expression's delimiters and expansions without lexing redirections."""
         if depth > DEPTH_LIMIT:
             raise Unreadable
+        arithmetic = opening != "[["
         source, parentheses = self.source, 0
         while self.pos < len(source):
             self.skip_space()
@@ -286,7 +290,7 @@ class Lexer:
             if not char or char == ";" or (not arithmetic and char == "#"):
                 break
             if char not in ";&|<>()\n" or (not arithmetic and source.startswith(("<(", ">("), self.pos)):
-                word = self.word(depth, arithmetic=arithmetic)
+                word = self.word(depth, expression=opening)
                 if not arithmetic and not parentheses and word.keyword("]]"):
                     return
                 continue
@@ -346,7 +350,7 @@ class Lexer:
                 following = source[self.pos + 2:self.pos + 3]
                 if opening == "((" or (opening == "[[" and following in " \t\n;&|<>()"):
                     self.pos += 2
-                    self.expression(depth + 1, arithmetic=opening == "((")
+                    self.expression(depth + 1, opening)
                     tokens.append(opening)
                     command_start = False
                     continue

@@ -24,6 +24,7 @@ BOOT = '''import pwd, runpy, sys
 from types import SimpleNamespace
 account_home = sys.argv.pop(1)
 import os
+real_getpwuid = pwd.getpwuid
 pwd.getpwuid = lambda uid: SimpleNamespace(pw_dir=account_home)
 sys.dont_write_bytecode = True
 script = sys.argv.pop(1)
@@ -1349,6 +1350,89 @@ class HostRoleGateTest(unittest.TestCase):
         self.deny(self.file(target))
         self.deny(self.hook(self.payload("Skill", {"skill": controlled[0]})))
 
+    def test_typed_exception_accepts_exact_tagged_host_command(self):
+        def tagged(name, args, *, message=None):
+            return (f"<command-message>{name if message is None else message}</command-message>\n"
+                    f"<command-name>/{name}</command-name>\n<command-args>{args}</command-args>")
+
+        prompts = (
+            (tagged("delegate", "host fix fixture"), True),
+            (tagged("finolabs-vibecode:delegate", "host fix fixture"), True),
+            (tagged("review", "host fix fixture"), False),
+            (tagged("delegate", "fix fixture"), False),
+            (tagged("delegate", "host \t"), False),
+            (tagged("delegate", "host fix fixture", message="review"), False),
+            ("Read this:\n" + tagged("delegate", "host fix fixture"), False),
+            (tagged("delegate", "host fix fixture") + "\nMore text", False),
+        )
+        for index, (prompt, allowed) in enumerate(prompts):
+            with self.subTest(index=index):
+                turn = f"tagged-{index}"
+                self.prompt(prompt, turn=turn)
+                key = hashlib.sha256(f"fixture-session\0{turn}".encode()).hexdigest()
+                state = self.state / f"turn-{key}.json"
+                self.assertEqual(state.exists(), allowed)
+                if allowed:
+                    self.assertEqual(json.loads(state.read_text())["exception"]["branch"], "")
+
+    def test_typed_exception_claims_a_literal_start_for_the_host_only(self):
+        new_worktree = self.home / "typed-fixture"
+        source = "git worktree add -b typed-branch " + shlex.quote(str(new_worktree))
+        self.deny(self.bash(source))
+        self.prompt("/delegate host update the fixture")
+        self.deny(self.bash(source, agent_id="fixture-subagent"))
+        self.assertEqual(self.bash(source), {})
+        self.git("worktree", "add", "-b", "typed-branch", str(new_worktree))
+        command = "sed -i.bak 's/original/revised/' tracked.txt"
+        self.deny(self.bash(command, cwd=self.repo))
+        self.deny(self.bash(command, cwd=new_worktree, agent_id="fixture-subagent"))
+        self.assertEqual(self.bash(command, cwd=new_worktree), {})
+        self.execute_bash(command, cwd=new_worktree)
+        self.assertEqual(self.bash(command, cwd=new_worktree, kind="PostToolUse"), {})
+        self.assertEqual((new_worktree / "tracked.txt").read_text(), "revised\n")
+        for verb in ("git switch -c", "git checkout -b"):
+            with self.subTest(verb=verb):
+                self.deny(self.bash(f"{verb} other-branch"))
+                self.prompt("/delegate host switch the fixture", turn=verb)
+                self.assertEqual(self.bash(f"{verb} other-branch", turn=verb), {})
+
+    def test_typed_exception_requires_separate_calls_for_branch_start_and_held_write(self):
+        start = "git switch -c fixture-new"
+        write = "printf x > LICENSE"
+        self.prompt("/delegate host update the fixture")
+        key = hashlib.sha256(b"fixture-session\0fixture-turn-1").hexdigest()
+        state = self.state / f"turn-{key}.json"
+        before = state.read_bytes()
+
+        self.assertEqual(self.deny(self.bash(f"{start} && {write}")),
+                         "Host role: Start the branch in its own Bash call, then write the file in the next call.")
+        self.assertEqual(state.read_bytes(), before)
+
+        self.assertEqual(self.bash(start), {})
+        self.execute_bash(start)
+        self.assertEqual(self.bash(write), {})
+        self.execute_bash(write)
+        self.assertEqual((self.repo / "LICENSE").read_text(), "x")
+
+    def test_branch_start_and_held_write_without_exception_keeps_start_denial(self):
+        self.assertEqual(self.deny(self.bash("git switch -c fixture-new && printf x > LICENSE")),
+                         "Record a handoff with ledger.py start --kind implement --branch <name> --checkout <path> "
+                         "or an eligible keep with record.py keep --branch <name>, then retry. "
+                         "Use the command's --help for required fields and pass the routed options for a handoff.")
+
+    def test_typed_exception_without_prompt_id_cannot_claim_a_start(self):
+        for text in ("/delegate host fix fixture",
+                     "<command-message>delegate</command-message>\n<command-name>/delegate</command-name>\n"
+                     "<command-args>host fix fixture</command-args>"):
+            event = json.loads(self.payload(None, {}, kind="UserPromptSubmit", prompt=text))
+            event.pop("prompt_id")
+            self.assertEqual(self.hook(json.dumps(event)), {})
+        self.assertFalse(self.state.exists())
+        for command in ("git switch -c no-prompt", "sed -i.bak 's/original/revised/' tracked.txt"):
+            event = json.loads(self.payload("Bash", {"command": command}))
+            event.pop("prompt_id")
+            self.deny(self.hook(json.dumps(event)))
+
     def seed_code(self, branch="fixture-main", setup=""):
         seed = '''import auto_gate
 print(auto_gate.issue_code(auto_gate.bucket(os.getcwd(), sys.argv[1], symbolic=True)))
@@ -1404,6 +1488,46 @@ raise SystemExit(0)
         self.question(self.seed_code(), answer="Hand off")
         self.deny(self.file(first))
 
+    def test_native_answer_follows_the_tool_call_when_the_prompt_id_changes(self):
+        target = self.repo / "README.md"
+        target.write_text("original\n")
+        for followup in (False, True):
+            with self.subTest(followup=followup):
+                before, after = f"asked-{followup}", f"answered-{followup}"
+                message = "May the host update the fixture? " + self.seed_code()
+                data = {"questions": [{"header": "Host role", "question": message, "multiSelect": False,
+                                       "options": [{"label": "Host does it"}, {"label": "Hand off"}]}]}
+                self.assertEqual(self.hook(self.payload("AskUserQuestion", data, turn=before)), {})
+                self.deny(self.file(target, tool="Edit", turn=before))
+                response = {"questions": data["questions"], "answers": {message: "Host does it"}}
+                self.assertEqual(self.hook(self.payload("AskUserQuestion", data, kind="PostToolUse",
+                                                        turn=after, tool_response=response)), {})
+                if followup:
+                    self.prompt("A follow-up message", turn=after)
+                command = "sed -i.bak 's/original/revised/' README.md"
+                self.assertEqual(self.bash(command, turn=after), {})
+                self.assertEqual(self.file(target, tool="Edit", turn=after), {})
+                self.deny(self.file(self.worktree / target.name, tool="Edit", turn=after))
+                self.deny(self.file(target, tool="Edit", turn=before))
+                self.deny(self.file(target, tool="Edit", turn="different-turn"))
+
+    def test_native_answer_without_prompt_id_does_not_grant_an_exception(self):
+        code = self.seed_code()
+        message = "May the host update the fixture? " + code
+        data = {"questions": [{"header": "Host role", "question": message, "multiSelect": False,
+                               "options": [{"label": "Host does it"}, {"label": "Hand off"}]}]}
+        response = {"questions": data["questions"], "answers": {message: "Host does it"}}
+        for kind in ("PreToolUse", "PostToolUse"):
+            event = json.loads(self.payload("AskUserQuestion", data, kind=kind, tool_response=response))
+            event.pop("prompt_id")
+            self.assertEqual(self.hook(json.dumps(event)), {})
+        target = self.repo / "README.md"
+        self.deny(self.file(target, tool="Edit"))
+        self.question(code)
+        event = json.loads(self.file_event(target, tool="Edit"))
+        event.pop("prompt_id")
+        self.deny(self.hook(json.dumps(event)))
+
     def test_record_exception_routes_against_candidates_and_quota_freshness(self):
         from tests.test_route_pick import MACHINE
 
@@ -1449,29 +1573,60 @@ route_pick.routing_evidence = lambda text: ([{evidence!r}], {{"codex": {{"defaul
     def test_afk_log_binds_only_under_live_covering_lease_on_bash_completion(self):
         from tests.test_afk import ORIGIN_CONFIG, ROWS, SETUP
 
-        self.config.write_text(self.config.read_text() + "\n" + SETUP)
+        # Model a fixture placed under a writable system temp directory. The Git
+        # checkout stays outside this synthetic ancestor to isolate the state check.
+        shared = self.home / "shared"
+        shared.mkdir()
+        shared.chmod(0o1777)
+        config_text = self.config.read_text()
+        self.home = shared / "private/home"
+        self.config = self.home / ".finolabs/vibecode/host.md"
+        self.config.parent.mkdir(parents=True)
+        self.config.write_text(config_text + "\n" + SETUP)
+        self.config.chmod(0o600)
+        self.env["HOME"] = str(self.home)
+        self.state = self.home / ".finolabs/vibecode/state/host-role-gate"
         with (self.repo / ".git/config").open("a") as stream:
             stream.write("\n" + ORIGIN_CONFIG)
+
+        unsafe_state = "afk refused: setup or private state is missing, invalid, unsafe or already active"
+        raw = self.run_script("afk.py", "start")
+        self.assertEqual(raw.returncode, 3)
+        self.assertTrue(raw.stdout.splitlines() == [unsafe_state], "expected the private-state refusal")
+
+        # Match tests.test_afk: exempt only the writable ancestors of the synthetic home.
+        account_setup = (f"sys.path.insert(0, {str(ROOT)!r})\n"
+                         "pwd.getpwuid = real_getpwuid\n"
+                         "from tests.data_root_fixture import account\n"
+                         "from unittest import TestCase\n"
+                         "account(TestCase(), account_home)\n")
+
+        def run_afk(*args):
+            return self.run_script("afk.py", *args, setup=account_setup)
+
         code = self.seed_code()
         row = ROWS["host yes"][0]
         args = ("log", "--kind", "decision", "--project", "fixture", "--topic", "fixture",
                 "--precedents", "0", *row, "--host-task", code)
         command = "python3 -I " + shlex.join([str(ROOT / "skills/delegate/scripts/afk.py"), *args])
-        self.assertEqual(self.run_script("afk.py", *args).returncode, 3)
+        self.assertEqual(run_afk(*args).returncode, 3)
         self.assertEqual(self.bash(command, kind="PostToolUse"), {})
         self.deny(self.file(self.repo / "tracked.txt"))
-        started = self.run_script("afk.py", "start")
-        self.assertEqual(started.returncode, 0, started.stdout)
-        self.assertIn("Covered by this lease: yes", started.stdout)
+        started = run_afk("start")
+        refusal = next((line for line in started.stdout.splitlines()
+                        if line in {unsafe_state, "afk refused: start outside a repository needs --repo"}),
+                       "afk start did not emit a known refusal")
+        self.assertEqual(started.returncode, 0, refusal)
+        self.assertTrue("Covered by this lease: yes" in started.stdout.splitlines(), "expected coverage by the lease")
         handoff_args = list(args)
         handoff_args[handoff_args.index("--option") + 1] = "2"
-        refused = self.run_script("afk.py", *handoff_args)
+        refused = run_afk(*handoff_args)
         self.assertEqual(refused.returncode, 3)
         self.assertIn("Host does it (option 1)", refused.stdout)
         self.assertNotIn(code, refused.stderr + refused.stdout)
         self.deny(self.file(self.repo / "tracked.txt"))
         self.assertEqual(self.bash(command), {})
-        logged = self.run_script("afk.py", *args)
+        logged = run_afk(*args)
         self.assertEqual(logged.returncode, 0, (logged.stdout, logged.stderr))
         self.assertNotIn(code, logged.stdout)
         self.deny(self.file(self.repo / "tracked.txt"))

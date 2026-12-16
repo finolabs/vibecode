@@ -30,8 +30,9 @@ Each rule line says who enforces it: a host setting, a hook, the review gate, or
 ## 4. How work is done (required)
 
 - Surgical changes in the existing style; no unsolicited refactors or features.
+- Read the release scale before planning (see `coding-router` "Proportion").
 - Entry (advisory): Load `coding-router` before coding work or producing or editing office documents, audio, video or HTML in a coordinating session. Follow `commit-messages` "Branches" for one pull request per unit.
-- In `auto`, the host builds context, writes specs and ordinary Markdown (including plans and tasks), routes and accepts. Delegate long documents, code, tests, reviews, fixes, audio, video, HTML and office files (two calls per turn for one existing file or plain `cp`/`mv` of a finished file). With no usable agent, owner or live afk approval covers one task in that turn. Follow `delegate` "Keep or hand off" before any write or branch or worktree creation.
+- In `auto`, the host builds context, writes specs and ordinary Markdown (including plans and tasks), routes and accepts. Delegate long documents, code, tests, reviews, fixes, audio, video, HTML and office files. The host may make a minor edit in at most two calls per turn for one existing office file or to place one finished office file by plain `cp` or `mv`. With no usable agent, owner or live afk approval covers one task in that turn. Follow `delegate` "Keep or hand off" before any write or branch or worktree creation.
 - Status words for reports: drafted, verified, integrated, delivered, parked.
 - Test scope (recommended: targeted tests for changed code and its consumers; full suites only on request; independent tests run in parallel, and only tests that share state or an order share one runner, as `verify` says).
 - Commits and versions: point to `commit-messages` and `versioning`; add only the user's own deviations.

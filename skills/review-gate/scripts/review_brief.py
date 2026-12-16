@@ -9,8 +9,9 @@ docs/specs/review-scope.md I7: each changed file and the files that consume it, 
 the head), Depth, Criteria, Earlier findings, Budget and Fixed rules, then a placeholder for the coordinator's own paragraph. It reports what the gate
 scripts decide and changes nothing: the required set and the counted approvals come from `merge_check.py`
 (`required_kinds`, `added_kinds`, `evaluate` with --independent and review carry), read the way it reads them, from
-a local clone in the working folder. It makes only the `gh` reads `merge_check.py` makes, plus `git ls-tree` and
-`git cat-file --batch` of the head in that clone for the Impact list, and writes no file.
+a local clone in the working folder. It includes an approved scale from the matching checkout when a review
+is needed. It uses the same GitHub reads as `merge_check.py` and reads the checkout's origin and local objects for the
+scale and the Impact list. It writes no file.
 
 Exits 0 when a requested kind needs a review, 1 when every requested kind is `not needed` or `covered by code`
 (only the Need section is printed then), and 2 on a usage error, when the pull request cannot be read or when its
@@ -32,6 +33,8 @@ from pathlib import Path, PurePosixPath
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import merge_check as mc
+import project_progress
+import project_store
 import review_pr
 import review_route
 import select_tests
@@ -500,6 +503,12 @@ def main(argv=None):
                 out.append("Router adds security.")
         out += ["", "## Need", *need]
         if wanted:
+            root = context[0] if context else project_progress.find_root(Path.cwd())
+            if root is not None and (context or mc.checkout_origin(root) == tuple(args.repo.lower().split("/"))):
+                scale = project_store.read_release_scale(root)
+                if scale is not None:
+                    out += ["", "## Release scale"]
+                    out += [f"- {label}: {literal(scale[key])}" for key, label in project_store.SCALE_FIELDS.items()]
             out += brief(pr, wanted, entries, files, commits, can_write, text, version_root)
     except (mc.Unknown, ValueError, KeyError, TypeError, AttributeError) as error:
         print(f"UNKNOWN {error}")

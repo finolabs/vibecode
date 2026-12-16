@@ -139,8 +139,41 @@ class SizeLimitTests(unittest.TestCase):
         links = re.findall(r"\]\(([^)#]+\.md)(?:#[^)]*)?\)", "\n".join(prose))
         self.assertEqual(links, ["machine-settings.md"])  # read only on an accepted conversion
         total = sum(len(p.read_bytes()) for p in loaded)
-        # 0.4.1: the Markdown role and consent expand the setup entry to the measured size.
-        self.assertLessEqual(total, 16948, {str(p.relative_to(SKILL)): p.stat().st_size for p in loaded})
+        # 0.4.1: the auto-gate consent and release-scale setup row need this space.
+        self.assertLessEqual(total, 17056, {str(p.relative_to(SKILL)): p.stat().st_size for p in loaded})
+
+    def test_release_scale_questions_show_recommendations_before_asking(self):
+        for feature, question in (
+            ("project", "What scale should this release serve?"),
+            ("release", "Is this scale still right for this release?"),
+        ):
+            with self.subTest(feature=feature):
+                text = (ROOT / f"skills/setup/references/features/{feature}.md").read_text()
+                self.assertIn("recommended five lines first", text)
+                self.assertIn(question, text)
+                self.assertLess(text.index("recommended five lines first"), text.index(question))
+                self.assertIn("constitution already states the scale", text)
+                self.assertIn("approval", text[text.index(question):])
+
+    def test_release_scale_is_read_before_planning_and_carried_to_review(self):
+        router = ROOT / "skills/coding-router"
+        proportion = (router / "references/proportion.md").read_text()
+        cases = (
+            ("router entry", (router / "SKILL.md").read_text(), "Read the release scale before planning."),
+            ("source precedence", proportion, "instruction file or constitution that already states it wins"),
+            ("missing scale", proportion, "propose the smallest scale that fits the repository and keep working"),
+            ("bands", proportion, "in bands such as under 100 users"),
+            ("version and unit briefing", proportion, "once in the version plan or release record and copy them into each"),
+            ("defer above scale", proportion, "matters only above this scale, with the same revisit condition"),
+            ("floor", proportion, "Security, privacy, data-loss protections and owner rules always set the floor."),
+            ("implementation handoff", (ROOT / "skills/handoff/references/brief-template.md").read_text(),
+             "copy all five lines from the version plan or release record"),
+            ("review", (ROOT / "agents/reviewer.md").read_text(), "give the stated revisit condition"),
+            ("security review", (ROOT / "agents/security-reviewer.md").read_text(), "apply at every scale"),
+        )
+        for rule, text, expected in cases:
+            with self.subTest(rule=rule):
+                self.assertIn(expected, text)
 
     def test_threshold_row_budget(self):
         # The threshold and band rows load the compaction feature and its details on top of the bare run; this
