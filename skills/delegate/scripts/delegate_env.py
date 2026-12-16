@@ -120,8 +120,14 @@ def stop_group(child, *, hard_cap):
         return False
     time.sleep(10)
     if hard_cap:
-        with suppress(ProcessLookupError):
+        try:
             os.killpg(child.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        except PermissionError:
+            # macOS can refuse a group with only its exited leader left. No signals follow this poll.
+            if child.poll() is None:
+                raise
     else:
         with suppress(Exception):  # A failed load sample never authorizes escalation.
             from agent_processes import group_load
