@@ -16,7 +16,7 @@ In `auto`, follow the [host role](route.md#keep-or-hand-off) on every host (advi
 - **Starts and skills.** The hook requires a keep or handoff for recognized Bash branch or worktree starts. The latest branch decision governs starts for 14 days. The hook denies covered planning, task and implementation Skill calls by the host. A subagent follows the same write rules unless an open implementation dispatch on the branch names a subagent.
 - **Denied calls.** Hand off the work or use the [Host exception](route.md#host-exception). A retry without the required decision stays denied. Read-only calls and plugin dispatch and acceptance commands pass. A write detected after Bash can pause later Bash calls; the pause ending grants no write permission. See the `help` skill's troubleshooting reference for coverage limits.
 
-The hook reads paths and commands in memory only. It allows silently on errors, detached or unreadable `HEAD` and worker mode. Events of 64 KiB or more make no decision. A hook killed during a state write may leave a `.auto-gate-<hex>` temporary file that can be removed by hand when no writer is active.
+The hook reads paths and commands in memory only. It allows silently on errors, detached or unreadable `HEAD` and worker mode. Events of 64 KiB or more make no decision. A hook killed during a state write may leave a `.auto-gate-<hex>` temporary file in the state folder. It makes no decision or denial and can be removed by hand when no writer is active.
 
 Turn the gate off with `/setup mode auto-gate off` or `FNL_AUTO_GATE=off`.
 

@@ -5,7 +5,7 @@ description: Check a repository's open source readiness, with evidence. Use befo
 
 # Open source review
 
-A read-only review. In `auto`, the host sets the scope, routes the review and accepts its report. Fixes, history rewrites, visibility changes and releases each need the owner's explicit authority. After a repository is public, run the review before each MINOR release and whenever `SECURITY.md`, CI or the repository settings change; a patch release does not need one.
+A read-only review that finds and reports issues. In `auto`, the host sets the scope, routes the review and accepts its report. Fixes, history rewrites, visibility changes and releases each need the owner's explicit authority. After a repository is public, run the review before each MINOR release and whenever `SECURITY.md`, CI or the repository settings change; a patch release does not need one.
 
 ## 1. Fix the scope
 

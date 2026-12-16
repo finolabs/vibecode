@@ -45,7 +45,7 @@ Never print, dump, log or assert on the process environment; test synthetic mapp
 
 ## Accepting someone else's work
 
-Before accepting, verify branch, base, criteria and the delegate's receipt. The delegate writes the receipt `ledger.py finish` checks with `checks.py run --dispatch <id>` for approved lists or `<this skill folder>/scripts/verify_claim.py`. The host runs either command only for a check the delegate's sandbox cannot run (advisory, agent judgment). See [references/accepting.md](references/accepting.md).
+Before accepting, verify branch, base, criteria per hunk, delegate test output and receipt without rerunning tests (advisory, agent judgment). The delegate writes the receipt `ledger.py finish` checks with `checks.py run --dispatch <id>` for approved lists or `<this skill folder>/scripts/verify_claim.py`. The host runs either command only for a check the delegate's sandbox cannot run (advisory, agent judgment). See [references/accepting.md](references/accepting.md).
 
 ## Claims
 

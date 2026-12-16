@@ -1,20 +1,20 @@
 ---
 name: coding-router
-description: Route coding by workflow, depth, gates and proof before edits. Use when starting, resuming or redirecting features, fixes or refactors, for code brainstorming, Spec Kit tasks or repeated invariant failures. In coordinating sessions, use before producing or editing office documents, audio, video or HTML for the user.
+description: Route coding by workflow, depth, gates and proof. Use before edits, when starting, resuming or redirecting code, for code brainstorming, before a Spec Kit story skips speckit-tasks or when fixes fail on one invariant. In coordinating sessions, use before producing or editing office documents, audio, video or HTML.
 ---
 
 # Coding router
 
-For live queries, infrastructure, dashboards, reports or forecasts, read [references/non-code-work.md](references/non-code-work.md).
+For comparable non-code risks (live queries, infrastructure, dashboards, reports or forecasts), read [references/non-code-work.md](references/non-code-work.md).
 **Advisory (agent judgment):** Talk to the user in the language they are using, including questions and option labels; keep command names, flags, file paths, skill names and other technical names unchanged. When starting a task in a session the user opened by hand, run `python3 -I <this skill folder>/scripts/record.py task --id <id>` to validate and record its ID.
 
 ## 1. Inspect before acting
 
-- In `auto`, the host builds context, interviews, writes the spec, briefs, routes and accepts. Delegate planning, task lists, implementation, writing and running tests, reviews, fixes, audio, video and HTML. Delegate office documents first except a minor edit to one existing file in at most two calls. Ask only when the matrix leaves no usable agent. A yes covers one task in that turn only. `needs-context`, `brief-costs-more` and `hard-grade` are no reasons to keep work or ask. The owner can type `/delegate host <task>` in Claude Code. See `delegate` "Keep or hand off" (advisory).
-- In `suggest` or `manual`, route several independent tasks with clear tests or any coordinator-opened task (advisory).
-- Before branching or opening a pull request, identify the unit. Join its open integration branch or create a branch and draft pull request for it (`commit-messages` "Branches", advisory).
+- In `auto`, the host builds context, writes the spec, routes and accepts. Delegate planning, task lists, implementation, tests, reviews, fixes, audio, video, HTML and office files (minor edit: one existing file, at most two calls). With no usable agent, approval covers one task in that turn only. `needs-context`, `brief-costs-more` and `hard-grade` do not qualify. The owner can type `/delegate host <task>`. Apply `delegate` "Keep or hand off" to each task before any write or branch or worktree creation (advisory, agent judgment).
+- In `suggest` or `manual`, route several independent tasks with clear tests or any coordinator-opened task (advisory, agent judgment).
+- Before branching or opening a pull request, identify the unit (spec phase or workflow equivalent). Join its open integration branch or create one branch and draft pull request for it (`commit-messages` "Branches", advisory).
 
-Read goal, criteria, scoped instructions, ownership, diff, prior evidence and decisions. Flag conflicts without preferring recency. Pause only work that needs a missing source. See [Tool choice](references/tool-choice.md) for reads, output and shell. Keep a short receipt: source, task, workflow path, depth, gaps, evidence limits. Receipts prove no behavior.
+Read goal, criteria, scoped instructions (`AGENTS.md`, `CLAUDE.md`, constitution), ownership, diff, accepted artifacts and decisions, failures, findings and proof. Flag conflicts without preferring recency. Pause only work that needs a missing source. See [Tool choice](references/tool-choice.md) for reads, large output and shell. Keep a short receipt: source, task, workflow path, depth, gaps, evidence limits. Receipts prove no behavior.
 Once the task is known, name or rename the session in the title format the session-start rules give (`tidy` "Titles" if absent), and again when the phase changes (advisory, agent judgment).
 
 ## 2. Pick the workflow path
@@ -29,10 +29,10 @@ Read [references/proportion.md](references/proportion.md) before choosing a work
 | Nothing above | [none.md](references/workflows/none.md) |
 A user-only pack without an adoption rule supplies tools on the none.md path. If two packs qualify, ask one question to choose. Adapters choose a skill per step and preserve depth, gates and proof. To add one, include detect, steps, what yields and gaps in `references/workflows/<name>.md`, plus a row here.
 Review-only requests use `review-gate`, plus `security-review-gate` when its triggers hit and `ui-review-gate` when it touches user-facing UI, on every path.
-Name the path, phase, depth and next activity from the evidence and adapter. Ask one deciding question if needed (advisory).
+Name the path, phase, depth and next activity from the evidence and adapter. Ask one deciding question if needed (advisory, agent judgment).
 
 ## 3. Choose the depth
-- **MIN**: a bounded, reversible seam with known consumers and no unexplained failure, blocking finding, or contract, security, privacy, permission, runtime, dependency or migration risk. Use one pass, delegated in `auto`. Skip optional specs, plans, interviews and broad reruns. Required gates apply. Run applicable text checks and assess risks for instruction, executable configuration, auth and data edits.
+- **MIN**: a bounded, reversible seam with known consumers and no unexplained failure, blocking finding, or contract, security, privacy, permission, runtime, dependency or migration risk. Use one serial pass, delegated in `auto`, with no implementation children. Skip optional specs, plans, interviews and broad reruns. Required acceptance, checks and specialist gates still apply. A no-runtime-impact text edit needs its applicable checks, not a new reviewer per edit. Text that changes instructions, executable configuration, auth or data is not automatically harmless.
 - **NORMAL**: understood behavior and integration.
 - **DEEP**: consequential uncertainty, unknown consumers, sensitive boundaries or irreversible effects. Also: logic that combines several calculations whose errors compound, a prediction or forecast, and user input that is itself ambiguous.
 Depth sets effort inside the chosen path and decides its optional ceremony, whatever a workflow skill's own trigger says; in a Spec Kit repository it bypasses nothing except through the Spec Kit depth gate. Upgrade before dependent work. Downgrade only future ceremony when evidence allows, never acceptance, gates, findings or failure counters. File count alone does not set depth.
@@ -43,10 +43,10 @@ A pull request body carries the same depth and trigger in one `fnl-router` marke
 On every path:
 - A spec or plan asks the user the decisions the user can settle. Date settled answers and leave only what the user cannot settle yet open, as [references/decisions.md](references/decisions.md) says. Enforcer: agent judgment, advisory.
 - A behavior change starts from a genuine red: a test or reproducer that fails for the reason the change addresses. The change is the smallest that turns it green (see "Proportion").
-- Invoke `verify` before you report work as done, fixed or passing, and before you accept a delegated run. Check each criterion against its evidence and the delegate's receipt (`ledger.py finish` checks the receipt).
+- Invoke `verify` before you report work as done, fixed or passing, and before you accept a delegated run. Check each criterion against its evidence and the delegate's receipt (advisory, agent judgment; enforcer for the receipt: `ledger.py finish`).
 - Every pull request needs a posted review of each kind its content needs before merge (`review-gate` "Pull requests" rule 7: code and security for code, docs alone for docs-only, UI beside them); `security-review-gate` runs in full when its triggers hit. While a release branch is open, read [version-flow.md](references/version-flow.md) first: it orders reviews, tests and merges (advisory).
 - A change that touches user-facing UI (components, pages, templates, styles, design tokens, interface copy, app screens, slides, artifacts or data visualizations) also runs `ui-review-gate` beside the other reviews it needs, never instead of them. Review the images and source. `merge_check.py` requires UI review for UI files. Use `add=ui` for other UI (agent judgment).
-- Budget the host and delegates before dispatch. For helper calls within a task, allow two light children, one nesting level and one heavy job at a time, subject to stricter caps. Run independent tasks up to the `delegate` limit (default 3).
+- Budget the host and delegates before dispatch. Whole task handoffs are delegations. Otherwise allow up to two light children, one nesting level and one heavy job at a time per task, subject to stricter caps. Run independent tasks up to the `delegate` limit (default 3).
 - Branches and commits follow `commit-messages`: the main checkout stays on the default branch, one worktree per branch (advisory). Versions, tags and changelogs follow `versioning`; handovers and titles, `tidy`.
 - Before calling a story, spec or release done, ask `/advisor goal` for completeness: each planned item has proof, is unmet or is deferred by the user (advisory).
 

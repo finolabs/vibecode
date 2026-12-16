@@ -10,7 +10,7 @@ The pack's skills are installed for this repository, or the repository's or the 
 
 Use an implementation-plan phase as the pull request unit, with the fallback in none.md.
 
-In `auto`, the host clarifies and writes the spec. Delegate plan, tasks, red test, change and review. See [none.md](none.md).
+In `auto`, the host clarifies and writes the spec. Delegate plan, tasks, tests, change and review.
 
 | Step in none.md | Carried by |
 | --- | --- |
@@ -21,7 +21,7 @@ In `auto`, the host clarifies and writes the spec. Delegate plan, tasks, red tes
 | 6. Review | `review-gate`, plus `security-review-gate` when its triggers hit and `ui-review-gate` when the change touches user-facing UI; `requesting-code-review` and `receiving-code-review` feed it. |
 | Branches | `using-git-worktrees` and `finishing-a-development-branch`, within `commit-messages` "Branches". |
 
-The router's depth decides the ceremony, including where a skill of this pack says it must always run first. At MIN, go straight to step 3 given clear criteria.
+The router's depth decides the ceremony, including where a skill of this pack says it must always run first. At MIN, go straight to step 3 with the criteria already clear: no brainstorming or written plan.
 
 ## What yields
 

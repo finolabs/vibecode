@@ -8,7 +8,7 @@ The pack's skills are installed for this repository (for example under `.claude/
 
 ## Steps
 
-In `auto`, the host clarifies and writes the spec (`to-spec` when used). Delegate plan, tickets, red test, change and review. See [none.md](none.md) for proof and enforcement.
+In `auto`, the host clarifies and writes the spec. Delegate plan, tickets, red test, change and review. See [none.md](none.md).
 
 | Step in none.md | Carried by |
 | --- | --- |
@@ -21,7 +21,7 @@ In `auto`, the host clarifies and writes the spec (`to-spec` when used). Delegat
 
 Advisory (agent judgment): when none.md calls for a work record, `grilling` fills Goal and acceptance; `to-spec` and `to-tickets` feed Plan and Tasks when the repository also uses an issue tracker; `tdd` and `implement` carry the work; `code-review` and `pr` fill Evidence; a missing tool falls back to none.md.
 
-Use a spec or ticket-plan phase as the pull request unit. At MIN, go straight to step 3 given clear criteria.
+Use a spec or ticket-plan phase as the pull request unit, with the fallback in none.md. At MIN, go straight to step 3 with the criteria already clear: no grilling, spec or tickets.
 
 ## What yields
 

@@ -130,8 +130,8 @@ class SizeLimitTests(unittest.TestCase):
         links = re.findall(r"\]\(([^)#]+\.md)(?:#[^)]*)?\)", "\n".join(prose))
         self.assertEqual(links, ["machine-settings.md"])  # read only on an accepted conversion
         total = sum(len(p.read_bytes()) for p in loaded)
-        # 0.4.1: one flow; kept at the 0.4.0 limit (16172 bytes measured then, with the beginner path).
-        self.assertLessEqual(total, 16200, {str(p.relative_to(SKILL)): p.stat().st_size for p in loaded})
+        # 0.4.1: the host role and retained consent rules raise the 16200-byte ceiling to the measured size.
+        self.assertLessEqual(total, 16477, {str(p.relative_to(SKILL)): p.stat().st_size for p in loaded})
 
     def test_threshold_row_budget(self):
         # The threshold and band rows load the compaction feature and its details on top of the bare run; this

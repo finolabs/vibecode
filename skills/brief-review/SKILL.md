@@ -6,7 +6,7 @@ argument-hint: "<path to the brief, PRD, spec or idea folder>"
 
 # Brief review
 
-Turns a brief someone else wrote into a tech reading: what it asks for, what is unclear, what it risks and costs, and what to do next. The user decides the next step. In `auto`, the host briefs a reviewer for the assessment below and relays the result. The reviewer reports whenever a second opinion needs routing by the host.
+Turns a brief someone else wrote into a tech reading: what it asks for, what is unclear, what it risks and costs, and what to do next. It builds nothing and starts no implementation. The user decides the next step. In `auto`, the host briefs a reviewer for the assessment below and relays the result. The reviewer reports whenever a second opinion needs routing by the host.
 
 **Brief:** $ARGUMENTS
 

@@ -1,6 +1,6 @@
 # Render the status report
 
-In `auto`, report with the Markdown tables in chat and delegate any requested HTML widget. In `suggest` and `manual`, use one inline widget when the host offers one and follow its widget rules, or use the Markdown tables. Write the report in the user's language.
+In `auto`, report with the Markdown tables in chat and delegate any requested HTML widget. In `suggest` and `manual`, use one inline widget when the host offers one and follow its widget rules, or use the Markdown tables. Keep the report in chat and write it in the user's language.
 
 ## What goes where
 

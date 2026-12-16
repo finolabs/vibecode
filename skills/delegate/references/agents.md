@@ -41,7 +41,7 @@ A delegate the coordinator cannot reach is **unavailable** for routing; record i
 
 ## In-session subagents
 
-Use in-session subagents for advice, committee work and read-only lookups. Background runners normally own implementation because subagent state lasts one turn. The Claude Code gate applies the host write policy to a subagent unless an open implementation dispatch on that branch names `--agent subagent`. In `auto`, route broad research to a headless run of another family (`--kind advisor`) when it has quota (advisory, agent judgment).
+Use in-session subagents for advice, committee work and read-only lookups, with results returned to the coordinator's turn. Background runners own implementation because subagent state lasts one turn. The Claude Code gate applies the host write policy to a subagent unless an open implementation dispatch on that branch names `--agent subagent`. In `auto`, route broad research or investigation that reads many files to a headless run of another family (`--kind advisor`) when it has quota (advisory, agent judgment).
 
 `delegate_env.py --claude-config-dir` and `--codex-home` accept only an absolute user-owned directory with no `..` or
 symlink components, no group/world write permission and no git work tree at it or an ancestor, matching

@@ -29,7 +29,7 @@ For reviews, route reviews with `review_route.py`; the reference retains reachab
 
 ### Keep or hand off
 
-Follow the [host role and dispatch rules](references/route.md#keep-or-hand-off) and the coordinator matrix in `coding-router` "Proportion".
+Follow the [host role and dispatch rules](references/route.md#keep-or-hand-off) for the accounting rule and the coordinator matrix in `coding-router` "Proportion" (advisory, agent judgment).
 
 ## Capabilities and budget
 
