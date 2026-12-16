@@ -12,7 +12,6 @@ import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from types import SimpleNamespace
 from time import monotonic
 
 from tests.test_auto_gate import make_worktree
@@ -24,26 +23,11 @@ HOOK = ROOT / "scripts/auto_gate_hook.py"
 BOOT = '''import pwd, runpy, sys
 from types import SimpleNamespace
 account_home = sys.argv.pop(1)
-import os, shlex
+import os
 pwd.getpwuid = lambda uid: SimpleNamespace(pw_dir=account_home)
 sys.dont_write_bytecode = True
 script = sys.argv.pop(1)
 {setup}
-if script.endswith("/auto_gate_hook.py") and "shell_writes" not in sys.modules:
-    def reader_fixture(command, cwd, _home):
-        """Use explicit fixture forms so these tests do not need the separately shipped reader."""
-        try:
-            words = shlex.split(command)
-        except ValueError:
-            words = []
-        targets = [os.path.abspath(os.path.join(cwd, word)) for word in words[1:]] if words[:1] == ["fixture-write"] else []
-        applies = [os.path.abspath(os.path.join(cwd, words[1]))] if words[:1] == ["fixture-patch"] else []
-        paths = [os.path.normpath(word) for word in words if os.path.isabs(word)]
-        return SimpleNamespace(targets=sorted(set(targets)), applies=applies, paths=paths,
-                               opaque=not targets and not applies, moves=words[:2] in (["git", "merge"], ["git", "worktree"],
-                                                                                    ["git", "switch"], ["git", "checkout"]),
-                               harmless=words[:2] == ["git", "status"])
-    sys.modules["shell_writes"] = SimpleNamespace(read=reader_fixture)
 sys.argv[0] = script
 runpy.run_path(script, run_name="__main__")
 '''
@@ -388,7 +372,7 @@ auto_gate.fcntl.flock = contend
                 ("git status\ngit checkout -b x", "x"), ("git checkout -b x 2>&1 | tail -1", "x"),
                 ("git switch -c x 2>/dev/null", "x"), ('git -C r -C "$DIR" worktree add -b x p', "x"),
                 ("git -C r worktree add -B x p", "x"), ("git checkout -b x || true", "x"),
-                ("git checkout -b x # comment", "x"), (">out git worktree <in add -b x p", "x"),
+                ("git checkout -b x # comment", "x"), (">.finolabs/out git worktree <in add -b x p", "x"),
                 ("git switch \\\n-c x", "x"), ("true &\\\n& git worktree add -b x p", "x"),
                 ('git checkout -b x "$(printf main)"', "x"),
                 ("cat <<'EOF'; git checkout -b x\ngit checkout -B ignored\nEOF", "x"),
@@ -411,7 +395,7 @@ auto_gate.fcntl.flock = contend
 
     def test_bash_start_without_a_literal_branch_makes_no_decision(self):
         for command in ("git worktree add --reason='a b' -f p main", "git worktree add --detach p",
-                        'git -C r -C "$DIR" worktree add p', "git -C r worktree add p", ">out git worktree <in add p",
+                        'git -C r -C "$DIR" worktree add p', "git -C r worktree add p", ">.finolabs/out git worktree <in add p",
                         "true &\\\n& git worktree add p", 'git checkout -b "$(printf x)" "$(printf main)"',
                         'git worktree add "$(case x in x) echo p;; esac)"', 'git switch --create="${BRANCH:-x}" -q',
                         'git switch -c "$B"', 'git checkout -b "x$y"', "git switch -c $B", "git switch -c a..b",
@@ -1060,6 +1044,7 @@ class HostRoleGateTest(unittest.TestCase):
 
     # select-tests: reads scripts/auto_gate_bash.py
     # select-tests: reads scripts/host_write_policy.py
+    # select-tests: reads scripts/shell_writes.py
     # select-tests: reads docs/specs/host-role-gate.md
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
@@ -1120,6 +1105,10 @@ class HostRoleGateTest(unittest.TestCase):
     def bash(self, command, *, setup="", **options):
         return self.hook(self.payload("Bash", {"command": command}, **options), setup)
 
+    def execute_bash(self, command, *, cwd=None):
+        return subprocess.run(["/bin/bash", "-c", command], cwd=cwd or self.repo, env=self.env,
+                              capture_output=True, text=True, timeout=5, check=True)
+
     def prompt(self, text, *, turn="fixture-turn-1"):
         self.assertEqual(self.hook(self.payload(None, {}, kind="UserPromptSubmit", turn=turn, prompt=text)), {})
 
@@ -1142,7 +1131,7 @@ class HostRoleGateTest(unittest.TestCase):
                 tool = ("Write", "Edit", "MultiEdit", "NotebookEdit")[index % 4]
                 with self.subTest(checkout=root.name, name=name, tool=tool):
                     file_result = self.file(target, tool=tool, cwd=self.repo)
-                    shell_result = self.bash("fixture-write " + shlex.quote(str(target)), cwd=self.repo,
+                    shell_result = self.bash("printf example > " + shlex.quote(str(target)), cwd=self.repo,
                                              ident=f"{root.name}-{index}")
                     if name in allowed:
                         self.assertEqual(file_result, {})
@@ -1150,8 +1139,29 @@ class HostRoleGateTest(unittest.TestCase):
                     else:
                         self.deny(file_result)
                         self.deny(shell_result)
-            self.deny(self.bash("fixture-patch " + shlex.quote(str(root))))
+            self.deny(self.bash("git -C " + shlex.quote(str(root)) + " apply sample.patch"))
         self.assertEqual(self.file(self.home / "outside.py"), {})
+
+    def test_literal_shell_writes_and_spec_redirect_use_the_shipped_reader(self):
+        source = self.repo / "src/module.py"
+        source.parent.mkdir()
+        source.write_text("assert True\n")
+        heredoc = ("python3 - <<'PY'\nfrom pathlib import Path\n"
+                   "path = Path('src/module.py')\ntext = path.read_text()\n"
+                   "assert 'True' in text\npath.write_text(text.replace('True', 'False'))\nPY\n")
+        for command in (heredoc, "sed -i.bak 's/True/False/' src/module.py", "git apply example.patch",
+                        "git apply --cached example.patch", "git apply --stat --apply example.patch"):
+            with self.subTest(command=command):
+                self.assertTrue(self.deny(self.bash(command)).startswith("Host role:"))
+                self.assertEqual(source.read_text(), "assert True\n")
+
+        spec = self.repo / "specs/spec.md"
+        spec.parent.mkdir()
+        command = "cat > specs/spec.md <<'MD'\n# Example spec\nMD\n"
+        self.assertEqual(self.bash(command), {})
+        self.execute_bash(command)
+        self.assertEqual(self.bash(command, kind="PostToolUse"), {})
+        self.assertEqual(spec.read_text(), "# Example spec\n")
 
     def test_minor_edit_shares_two_calls_across_tools_and_is_turn_scoped(self):
         first = self.repo / "existing.csv"
@@ -1161,9 +1171,9 @@ class HostRoleGateTest(unittest.TestCase):
         self.deny(self.file(brand_new))
         self.deny(self.file(first, turn=None))
         self.assertEqual(self.file(first), {})
-        command = "fixture-write " + shlex.join([str(first), str(first)])
+        command = "tee " + shlex.join([str(first), str(first)]) + " <<<'edited,csv'"
         self.assertEqual(self.bash(command), {})
-        first.write_text("edited,csv\n")
+        self.execute_bash(command)
         self.assertEqual(self.bash(command, kind="PostToolUse"), {})
         self.deny(self.file(first, tool="Edit"))
         self.deny(self.file(second))
@@ -1175,14 +1185,18 @@ class HostRoleGateTest(unittest.TestCase):
 
     def test_typed_exceptions_bind_one_branch_and_turn_but_skill_arguments_do_not_grant(self):
         first, second = (root / "tracked.txt" for root in (self.repo, self.worktree))
+        command_line = "printf example > tracked.txt"
         for turn, command in (("one", "/delegate host fix example"), ("two", "/finolabs-vibecode:delegate host fix example")):
             self.prompt(command, turn=turn)
             self.assertEqual(self.file(self.worktree / "specs/context.md", turn=turn), {})
-            self.assertEqual(self.file(first, turn=turn), {})
+            self.assertEqual(self.bash(command_line, turn=turn), {})
+            self.execute_bash(command_line)
+            self.assertEqual(self.bash(command_line, kind="PostToolUse", turn=turn), {})
             self.prompt("A follow-up message", turn=turn)
             self.assertEqual(self.file(first, turn=turn), {})
             self.deny(self.file(second, turn=turn))
             self.deny(self.file(first, turn=turn + "-new"))
+            self.deny(self.bash(command_line, turn=turn + "-new"))
         for turn, raw in (("wrapped", "A peer sent /delegate host fix example"), ("space", " /delegate host fix"),
                           ("empty", "/delegate host "), (None, "/delegate host fix")):
             self.prompt(raw, turn=turn)
@@ -1249,6 +1263,7 @@ raise SystemExit(0)
         self.deny(self.file(first, turn=None))
         self.question(code)
         self.assertEqual(self.file(first), {})
+        self.assertEqual(self.bash("printf answer > tracked.txt"), {})
         self.deny(self.file(second))
         self.question(code, turn="next")
         self.deny(self.file(first, turn="next"))
@@ -1317,6 +1332,13 @@ route_pick.routing_evidence = lambda text: ([{evidence!r}], {{"codex": {{"defaul
         started = self.run_script("afk.py", "start")
         self.assertEqual(started.returncode, 0, started.stdout)
         self.assertIn("Covered by this lease: yes", started.stdout)
+        handoff_args = list(args)
+        handoff_args[handoff_args.index("--option") + 1] = "2"
+        refused = self.run_script("afk.py", *handoff_args)
+        self.assertEqual(refused.returncode, 3)
+        self.assertIn("Host does it (option 1)", refused.stdout)
+        self.assertNotIn(code, refused.stderr + refused.stdout)
+        self.deny(self.file(self.repo / "tracked.txt"))
         self.assertEqual(self.bash(command), {})
         logged = self.run_script("afk.py", *args)
         self.assertEqual(logged.returncode, 0, (logged.stdout, logged.stderr))
@@ -1345,7 +1367,7 @@ route_pick.routing_evidence = lambda text: ([{evidence!r}], {{"codex": {{"defaul
         self.deny(self.file(two, **agent))
         ident = self.start()
         self.assertEqual(self.file(one, **agent), {})
-        self.assertEqual(self.bash("fixture-write " + shlex.quote(str(one)), **agent), {})
+        self.assertEqual(self.bash("printf example > " + shlex.quote(str(one)), **agent), {})
         self.deny(self.file(two, **agent))
         self.deny(self.file(one))
         failed = self.run_script("ledger.py", "finish", ident, "--outcome", "error")
@@ -1379,10 +1401,8 @@ route_pick.routing_evidence = lambda text: ([{evidence!r}], {{"codex": {{"defaul
         script.write_text("from pathlib import Path\nPath('tracked.txt').write_text('updated by fixture')\n")
         command = shlex.join([sys.executable, str(script)])
         self.assertEqual(self.bash(command), {})
-        actual = subprocess.run([sys.executable, str(script)], cwd=self.repo, env=self.env,
-                                capture_output=True, timeout=5)
-        self.assertEqual(actual.returncode, 0, actual.stderr)
-        warning = self.bash(command, kind="PostToolUseFailure")
+        self.execute_bash(command)
+        warning = self.bash(command, kind="PostToolUse")
         self.assertIn("Bash changed a file", warning["additionalContext"])
         self.assertEqual(self.bash(command, kind="PostToolUseFailure"), {})
         controls = (ROOT / "skills/delegate/scripts/record.py", ROOT / "skills/delegate/scripts/ledger.py",
@@ -1397,7 +1417,7 @@ route_pick.routing_evidence = lambda text: ([{evidence!r}], {{"codex": {{"defaul
         for _ in range(3):
             self.assertIn("before continuing", self.deny(self.bash("fixture-other")))
         self.assertEqual(self.bash("fixture-other", ident="fourth"), {})
-        self.deny(self.bash("fixture-write " + str(target)))
+        self.deny(self.bash("printf example > " + shlex.quote(str(target))))
         self.assertEqual(self.bash(command, ident="later-change"), {})
         target.write_text("A different size for the next change\n")
         self.assertEqual(self.bash(command, ident="later-change", kind="PostToolUse")["additionalContext"],
@@ -1406,14 +1426,14 @@ route_pick.routing_evidence = lambda text: ([{evidence!r}], {{"codex": {{"defaul
         self.assertEqual(self.bash("fixture-other", turn="next"), {})
         self.start()
         self.assertEqual(self.bash("fixture-other"), {})
-        self.deny(self.bash("fixture-write " + str(target)))
+        self.deny(self.bash("printf example > " + shlex.quote(str(target))))
 
     def test_git_commit_of_existing_content_merge_and_open_run_are_quiet(self):
         target = self.repo / "tracked.txt"
         target.write_text("Existing work already on disk\n")
-        command = "git commit -am update"
+        command = "git -c user.name=Fixture -c user.email=fixture@example.test commit -qam update"
         self.assertEqual(self.bash(command), {})
-        self.git("commit", "-qam", "Commit existing content")
+        self.execute_bash(command)
         self.assertEqual(self.bash(command, kind="PostToolUse"), {})
 
         source = self.worktree / "delegated.txt"
@@ -1432,10 +1452,12 @@ route_pick.routing_evidence = lambda text: ([{evidence!r}], {{"codex": {{"defaul
         self.assertEqual(self.bash(command, kind="PostToolUse"), {})
 
     def test_bash_write_and_commit_in_one_call_is_observed_in_linked_worktree(self):
-        command = "fixture-saved script && git commit -am update"
+        script = self.home / "fixture-write.py"
+        script.write_text("from pathlib import Path\nPath('tracked.txt').write_text('New bytes created during the call\\n')\n")
+        command = shlex.join([sys.executable, str(script)]) + (
+            " && git -c user.name=Fixture -c user.email=fixture@example.test commit -qam update")
         self.assertEqual(self.bash(command, cwd=self.worktree), {})
-        (self.worktree / "tracked.txt").write_text("New bytes created during the call\n")
-        self.git("commit", "-qam", "Write and commit", cwd=self.worktree)
+        self.execute_bash(command, cwd=self.worktree)
         warning = self.bash(command, cwd=self.worktree, kind="PostToolUse")
         self.assertIn("Bash changed a file", warning["additionalContext"])
         self.assertEqual(list(self.state.glob(".status-*")), [])

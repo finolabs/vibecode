@@ -858,11 +858,8 @@ class Reader:
                 self.result.harmless = False
             return
         if verb == "apply":
-            if not set(flags) & {"--check", "--stat", "--dry-run", "--numstat", "--summary"}:
-                if "--cached" in flags:
-                    self.result.harmless = False
-                else:
-                    self.apply(cwd)
+            if "--apply" in flags or not set(flags) & {"--check", "--stat", "--dry-run", "--numstat", "--summary"}:
+                self.apply(cwd)
         elif verb == "mv":
             dry_run = "--dry-run" in flags or any(
                 flag.startswith("-") and not flag.startswith("--") and "n" in flag[1:] for flag in flags

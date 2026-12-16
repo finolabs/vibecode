@@ -1805,8 +1805,9 @@ def log(folder, args):
         raise Refusal('decision fields (--rung, --settled, --precedents, --topic, --project, --decision and the row fields) belong to --kind decision only')
     if host_task is not None:
         from auto_gate import CODE
-        if args.kind != 'decision' or args.settled != 'yes' or not CODE.fullmatch(host_task):
-            raise Refusal('--host-task needs a settled yes decision and a current host role code')
+        if (args.kind != 'decision' or args.rung not in ('rule', 'advisor', 'host')
+                or args.settled != 'yes' or args.option != '1' or not CODE.fullmatch(host_task)):
+            raise Refusal('--host-task needs Host does it (option 1) on a settled yes decision and a current host role code')
     current = now()
     code, lease, _ = lease_guard(folder, current)
     if args.kind == 'idle' and code in {'expired', 'stopped', 'setup-changed'}:

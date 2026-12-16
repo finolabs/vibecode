@@ -85,6 +85,9 @@ class ShellWritesTest(unittest.TestCase):
         for flag in ("--check", "--stat", "--numstat", "--summary", "--dry-run"):
             with self.subTest(flag=flag):
                 self.assertEqual(self.assert_writes(f"git apply {flag} edits.diff").applies, [])
+        for flags in ("--cached", "--stat --apply"):
+            with self.subTest(flags=flags):
+                self.assertEqual(self.assert_writes(f"git apply {flags} edits.diff").applies, ["/checkout"])
         for flag in ("-C", "--dry-run", "--check", "--stat"):
             with self.subTest(flag=flag):
                 self.assertEqual(self.assert_writes(f"patch -d /work {flag} -p1 < edits.diff").applies, [])
