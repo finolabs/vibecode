@@ -1,0 +1,345 @@
+"""Test the lexical reader with synthetic paths and no shell or file writes."""
+
+import unittest
+from pathlib import PurePosixPath
+from unittest.mock import patch
+
+from scripts import shell_writes
+
+
+class ShellWritesTest(unittest.TestCase):
+    def read(self, command, isdir=None):
+        if isdir is None:
+            isdir = {"/checkout/dir", "/checkout", "/output", "/work/dir"}.__contains__
+        return shell_writes.read(command, "/checkout", "/home/example", isdir)
+
+    def assert_writes(self, command, *targets, opaque=False):
+        result = self.read(command)
+        self.assertEqual(result.targets, sorted(targets))
+        self.assertEqual(result.opaque, opaque)
+        if targets or opaque:
+            self.assertFalse(result.harmless)
+        return result
+
+    def test_sed_bsd_and_gnu_in_place(self):
+        for options in (
+            "-i ''", "-i .bak", "-i", "-i.bak", "--in-place", "--in-place=.bak", "-Eni.bak",
+        ):
+            with self.subTest(options=options):
+                self.assert_writes(f"sed {options} 's/a/b/' b.py 'a b.py'",
+                                   "/checkout/a b.py", "/checkout/b.py")
+        self.assert_writes("sed -i '' -e 's/a/b/' -- '-x.py'", "/checkout/-x.py")
+        self.assert_writes("sed -i -fscripts/rules.sed code.py", "/checkout/code.py")
+        self.assert_writes("sed -i.bak --file scripts/rules.sed code.py", "/checkout/code.py")
+
+    def test_perl_in_place(self):
+        for options in ("-pi -e", "-pi.bak -e", "-p -i -e", "-i.bak -pe"):
+            with self.subTest(options=options):
+                self.assert_writes(f"perl {options} 's/a/b/g' old.py", "/checkout/old.py")
+        self.assert_writes("perl -i -p -- rewrite.pl source.py", "/checkout/source.py")
+
+    def test_copy_and_move_destinations(self):
+        self.assert_writes("cp -- source.py 'new name.py'", "/checkout/new name.py")
+        self.assert_writes("cp -p a.py dir; cp b.py dir/", "/checkout/dir/a.py", "/checkout/dir/b.py")
+        self.assert_writes("cp a.py b.py /output", "/output/a.py", "/output/b.py")
+        self.assert_writes("cp -t /output a.py b.py; cp --target-directory=/output c.py",
+                           "/output/a.py", "/output/b.py", "/output/c.py")
+        self.assert_writes("cp -T source.py dir", "/checkout/dir")
+        self.assert_writes("mv -f source.py dir/; mv dir/a.py new.py",
+                           "/checkout/source.py", "/checkout/dir/source.py",
+                           "/checkout/dir/a.py", "/checkout/new.py")
+        self.assert_writes("cp source.py /", "/source.py")
+        self.assert_writes("cp /unknown.py destination", "/checkout/destination")
+
+    def test_install_flags_and_numeric_names(self):
+        self.assert_writes("install -m 0755 -o example -g staff 0444 dir",
+                           "/checkout/dir/0444")
+        self.assert_writes("install -Dm644 original out.txt", "/checkout/out.txt")
+        self.assert_writes("install --mode=0644 --target-directory=/output original", "/output/original")
+
+    def test_tee_dd_redirections_and_heredocs(self):
+        self.assert_writes("echo text | tee -a -- a.txt b.txt >/dev/null",
+                           "/checkout/a.txt", "/checkout/b.txt")
+        self.assert_writes("dd if=/input of=old.img bs=512 of=~/disk.img", "/home/example/disk.img")
+        self.assert_writes("echo data >a; echo more >>b; git status 2>errors",
+                           "/checkout/a", "/checkout/b", "/checkout/errors")
+        self.assert_writes("echo data 42>fd; echo argument 2 >&other; echo data &>>all; >|forced",
+                           "/checkout/fd", "/checkout/other", "/checkout/all", "/checkout/forced")
+        self.assert_writes("cat <>rw <input", "/checkout/rw")
+        self.assert_writes("cat >new.py <<'EOF'\ntee decoy\nEOF\nprintf x >done\n",
+                           "/checkout/new.py", "/checkout/done")
+        self.assert_writes("cat <<-EOF >>tabs\n\ttee decoy\n\tEOF\n", "/checkout/tabs")
+        self.assert_writes("echo 'literal' > './with space'; echo data > 'x*$y'",
+                           "/checkout/with space", "/checkout/x*$y")
+
+    def test_git_and_patch(self):
+        result = self.assert_writes(
+            "cd /work; git -C dir -C .. -c color.ui=never apply edits.diff; "
+            "patch -d ./dir -p1 < edits.diff; patch --directory=/another --strip=1 -i input.diff"
+        )
+        self.assertEqual(result.applies, ["/another", "/work", "/work/dir"])
+        self.assertFalse(result.harmless)
+        for flag in ("--check", "--stat", "--numstat", "--summary", "--dry-run"):
+            with self.subTest(flag=flag):
+                self.assertEqual(self.assert_writes(f"git apply {flag} edits.diff").applies, [])
+        for flag in ("-C", "--dry-run", "--check", "--stat"):
+            with self.subTest(flag=flag):
+                self.assertEqual(self.assert_writes(f"patch -d /work {flag} -p1 < edits.diff").applies, [])
+        self.assert_writes("patch -d /work --output=out -i changes.diff", "/work/out")
+        result = self.assert_writes("git -C /work mv old.py dir", "/work/old.py", "/work/dir/old.py")
+        self.assertTrue(result.moves)
+        self.assertFalse(self.assert_writes("git mv -nv old.py new.py").moves)
+
+    def test_python_file_apis(self):
+        self.assert_writes(
+            """python3 -I -c 'from pathlib import Path as P
+import os, shutil
+from os import replace
+p = P("generated")
+with open(file=p / "text.txt", mode="w") as handle:
+    handle.write("data")
+(p / "a.py").write_text("text")
+p.joinpath("b.bin").write_bytes(b"data")
+(p / "append").open("a")
+shutil.copy("source.py", "dir")
+shutil.copy2("source.py", "copy.py")
+shutil.copyfile("source.py", "copy-file.py")
+shutil.move("source.py", "moved.py")
+os.rename("old.py", "new.py")
+replace("left.py", "right.py")
+open("edit", "r+")
+open("read-only")
+'""",
+            "/checkout/generated/text.txt", "/checkout/generated/a.py", "/checkout/generated/b.bin",
+            "/checkout/generated/append", "/checkout/dir/source.py", "/checkout/copy.py", "/checkout/copy-file.py",
+            "/checkout/source.py", "/checkout/moved.py", "/checkout/old.py", "/checkout/new.py",
+            "/checkout/left.py", "/checkout/right.py", "/checkout/edit",
+        )
+
+    def test_python_literal_loops_and_local_calls(self):
+        self.assert_writes(
+            """python3 - <<'PYTHON'
+from pathlib import Path
+import os, sys
+def emit(folder, name, suffix=".py"):
+    Path(os.path.join(folder, f"{name}{suffix}")).write_text("data")
+def unused():
+    Path("unused").write_text("data")
+items = ["one", "two"]
+for name in items:
+    emit("/output", name)
+emit("dir", name="three", suffix=".txt")
+PYTHON""",
+            "/output/one.py", "/output/two.py", "/checkout/dir/three.txt",
+        )
+        self.assert_writes(
+            """python3 -c 'import sys; open(sys.argv[1], "w")' ./direct.py""", "/checkout/direct.py"
+        )
+
+    def test_each_inline_language_and_same_call_script(self):
+        cases = (
+            ("python3", "-c", "from pathlib import Path; Path(\"out.py\").write_text(\"x\")", "out.py"),
+            ("node", "-e", "require(\"fs\").writeFileSync(\"out.js\", \"x\")", "out.js"),
+            ("ruby", "-e", "File.write(\"out.rb\", \"x\")", "out.rb"),
+            ("perl", "-e", 'open my $out, ">", "out.pl"; print {$out} "x";', "out.pl"),
+        )
+        for executable, flag, source, target in cases:
+            with self.subTest(language=executable):
+                self.assert_writes(f"{executable} {flag} '{source}'", f"/checkout/{target}")
+                self.assert_writes(f"{executable} - <<'CODE'\n{source}\nCODE\n", f"/checkout/{target}")
+                self.assert_writes(f"cat <<'CODE' > /output/create\n{source}\nCODE\n{executable} /output/create",
+                                   "/output/create", f"/checkout/{target}")
+        self.assert_writes(
+            """tee /output/create >/dev/null <<'CODE'
+require("fs").appendFileSync("out.js", "x")
+CODE
+node /output/create""",
+            "/output/create", "/checkout/out.js",
+        )
+        self.assert_writes(
+            """printf '%s\\n' 'from pathlib import Path' 'Path("out").write_text("x")' > make.py
+python3 make.py""",
+            "/checkout/make.py", "/checkout/out",
+        )
+        self.assert_writes(
+            """cat <<'CODE' | python3
+open("piped", "w")
+CODE""",
+            "/checkout/piped",
+        )
+        self.assert_writes(
+            """cat <<'CODE' > ./make
+#!/usr/bin/env python3
+open("from-shebang", "w")
+CODE
+chmod +x ./make
+./make""",
+            "/checkout/make", "/checkout/from-shebang",
+        )
+        self.assert_writes("python3 /output/existing.py /checkout/argument.py")
+        self.assert_writes("./existing.py /checkout/argument.py")
+
+    def test_other_literal_calls(self):
+        self.assert_writes(
+            """node --eval 'fs.copyFileSync("old", "new"); fs.rename("a", "b", cb)'""",
+            "/checkout/new", "/checkout/a", "/checkout/b",
+        )
+        self.assert_writes("""ruby -e 'File.open "new", "wb" do |f|; end'""", "/checkout/new")
+        self.assert_writes("""perl -e 'open($out, ">>new");'""", "/checkout/new")
+        self.assert_writes("""perl -e 'open($out, "+<", "edit");'""", "/checkout/edit")
+
+    def test_read_only_text_is_never_a_target(self):
+        commands = (
+            "echo 'cd /other; sed -i bad x.py >a.py'",
+            "grep \"sed -i\" named.py",
+            "git commit -m 'mv a.py b.py; >decoy.py' README.md",
+            "git status 2>&1 >/dev/null",
+            "grep hello 2>&1-",
+            "cat <<'EOF'\ncp source decoy.py\nEOF\n",
+            "grep hello <<-'EOF'\n\ttee decoy.py\n\tEOF\n",
+            "git apply --check changes.diff",
+            "sed -n '1p' named.py",
+            """python3 -c 'print("open(\\"decoy\\", \\"w\\")")'""",
+            """node -e 'console.log("fs.writeFileSync(\\"decoy\\", data)"); // fs.writeFileSync("x", data)'""",
+            """ruby -e 'puts "File.write(\\"decoy\\", data)" # File.write("x", data)'""",
+            """perl -e 'print "open DATA, q(>), q(decoy)"; # open DATA, ">", "x"'""",
+            """perl -e 'print q{open DATA, ">", "x"}'""",
+            """ruby -e 'puts %q{File.write("x", data)}'""",
+            """node -e 'const pattern = /fs.writeFileSync("x", data)/;'""",
+            'echo $"quoted > decoy; echo > decoy"',
+        )
+        for command in commands:
+            with self.subTest(command=command):
+                self.assert_writes(command)
+
+    def test_cwd_across_shell_links_and_subshells(self):
+        actual = self.assert_writes(
+            """M=/work; cd $M && cp a.py one.py; false || cd dir
+( cd ~/ && tee two.py; (cd /nested; > three.py); >four.py ); >five.py
+git -C .. -C sibling apply change.diff; >six.py
+cd /output | cat; >seven.py
+if-not-a-shell-keyword /outside/project/input
+""",
+            "/work/one.py", "/home/example/two.py", "/nested/three.py", "/home/example/four.py",
+            "/work/dir/five.py", "/work/dir/six.py", "/work/dir/seven.py",
+        )
+        self.assertEqual(actual.applies, ["/work/sibling"])
+        self.assertIn("/outside/project/input", actual.paths)
+        self.assertIn("/work/sibling", actual.paths)
+        self.assertNotIn("/work/dir/two.py", actual.paths)
+        self.assert_writes("cd /output; (cd /work); cd dir; >one", "/output/dir/one")
+        self.assert_writes("true || >skip; false && >skip; true && >actual", "/checkout/actual")
+        self.assert_writes("git status || cd /other; >unknown-cwd; >/output/known", "/output/known", opaque=True)
+
+    def test_assignments_tilde_and_loop_resolution(self):
+        self.assert_writes(
+            """M='/output/a b'; (M=/inside; > "$M"); > "${M}"
+export BASE=~/work; cd "$BASE"
+for x in 'one a' two; do printf x >"$x.py"; done
+printf x >'~/literal'
+""",
+            "/inside", "/output/a b", "/home/example/work/one a.py",
+            "/home/example/work/two.py", "/home/example/work/~/literal",
+        )
+        self.assert_writes("M=/work; M=/output echo text; >$M", "/work")
+        self.assert_writes("for d in /output /work; do (cd \"$d\"; >file); done; >file",
+                           "/output/file", "/work/file", "/checkout/file")
+        self.assert_writes("printf -v M %s /real; >\"$M\"", opaque=True)
+        result = shell_writes.read(">/repo/./a; >../repo/a; >~/b", PurePosixPath("/repo"), PurePosixPath("/home"))
+        self.assertEqual(result.targets, ["/home/b", "/repo/a"])
+
+    def test_opaque_forms_keep_other_literal_targets(self):
+        self.assert_writes("rm /output/a; ln -s /output/b link; >known", "/checkout/known", opaque=True)
+        self.assert_writes("tee $UNKNOWN known; dd of=${MISSING}", "/checkout/known", opaque=True)
+        self.assert_writes("cp a.py *.py; echo x >\"$(choose_name)\"; >known",
+                           "/checkout/known", opaque=True)
+        self.assert_writes("mv source.py \"$UNKNOWN\"", "/checkout/source.py", opaque=True)
+        self.assert_writes(
+            """python3 -c 'import os; open(os.getenv("OUTPUT_PATH"), "w"); open("known", "w")'""",
+            "/checkout/known", opaque=True,
+        )
+        self.assert_writes("""node -e 'fs.writeFileSync(process.argv[1], data)'""", opaque=True)
+        self.assert_writes("cat 3<<EOF\n$(command)\nEOF\n>known", "/checkout/known", opaque=True)
+        result = self.assert_writes(
+            """python3 -c 'from pathlib import Path; Path("/outside/other").joinpath(name).write_text("x")'""",
+            opaque=True,
+        )
+        self.assertIn("/outside/other", result.paths)
+
+    def test_moves_and_harmless(self):
+        for command, moves, harmless in (
+            ("git merge main", True, False),
+            ("git status", False, True),
+            ("git status; git merge main", True, False),
+            ("git -C /output status | grep 'modified'", False, True),
+            ("git status | mystery", False, False),
+            ("git commit -m 'Update'", False, False),
+            ("git stash list", False, True),
+            ("git stash push", True, False),
+            ("git status >/dev/null 2>&1", False, True),
+            ("git status >output", False, False),
+        ):
+            with self.subTest(command=command):
+                result = self.read(command)
+                self.assertEqual((result.moves, result.harmless), (moves, harmless))
+
+    def test_only_copy_destination_is_probed(self):
+        probes = []
+        def isdir(path):
+            probes.append(path)
+            if path == "/checkout/bad":
+                raise OSError
+            return path == "/output"
+
+        result = self.read("cd dir; cp source /output; git -C /other apply p; "
+                           "cp source /checkout/bad; >known", isdir)
+        self.assertEqual(result.targets, ["/checkout/dir/known", "/output/source"])
+        self.assertEqual(result.applies, ["/other"])
+        self.assertTrue(result.opaque)
+        self.assertEqual(probes, ["/output", "/checkout/bad"])
+
+    def test_parse_failures_preserve_complete_links(self):
+        self.assert_writes("tee /output/first; echo 'bad", "/output/first", opaque=True)
+        self.assert_writes(">first\ncat <<'EOF'\nunterminated", "/checkout/first", opaque=True)
+        self.assert_writes(">first; ( echo 'missing close'", "/checkout/first", opaque=True)
+        self.assert_writes(">first; python3 -c 'open('", "/checkout/first", opaque=True)
+        self.assert_writes('>first; node -e \'fs.writeFileSync("broken"\'', "/checkout/first", opaque=True)
+
+    def test_input_and_nesting_bounds_count_parser_steps(self):
+        with patch.object(shell_writes.Lexer, "scan", side_effect=AssertionError) as scan:
+            self.assert_writes("a" * (shell_writes.INPUT_LIMIT + 1), opaque=True)
+            self.assert_writes("é" * (shell_writes.INPUT_LIMIT // 2 + 1), opaque=True)
+            scan.assert_not_called()
+        command = shell_writes.Parser.command
+        with patch.object(shell_writes.Parser, "command", autospec=True, side_effect=command) as parse:
+            self.assert_writes("(" * 2000 + ">deep" + ")" * 2000, opaque=True)
+            self.assertLessEqual(parse.call_count, shell_writes.DEPTH_LIMIT + 2)
+
+    def test_nested_expansion_bounds_count_work(self):
+        steps = []
+        step = shell_writes.Budget.step
+
+        def count(budget, amount=1):
+            steps.append(amount)
+            step(budget, amount)
+
+        loop = "for {} in a b c d e f g h; do "
+        command = "".join(loop.format(var) for var in "wxyz") + "tee \"$w$x$y$z\"; done; done; done; done"
+        with patch.object(shell_writes.Budget, "step", count), patch.object(shell_writes, "STEP_LIMIT", 100):
+            result = self.read(command)
+        self.assertTrue(result.opaque)
+        self.assertIn("/checkout/aaaa", result.targets)
+        self.assertLess(len(result.targets), 8 ** 4)
+        self.assertGreater(sum(steps), 100)
+        self.assertLessEqual(sum(steps[:-1]), 100)
+
+    def test_literal_list_limits(self):
+        command = "for x in " + " ".join(str(i) for i in range(80)) + "; do >\"$x\"; done"
+        result = self.read(command)
+        self.assertTrue(result.opaque)
+        self.assertEqual(result.targets, sorted(f"/checkout/{i}" for i in range(shell_writes.LIST_LIMIT)))
+
+    def test_heredoc_expansion_spends_budget_before_building_text(self):
+        command = "V='" + "x" * 10000 + "'; >first\ncat <<EOF\n" + "$V " * 20 + "\nEOF"
+        with patch.object(shell_writes, "STEP_LIMIT", 500):
+            self.assert_writes(command, "/checkout/first", opaque=True)
