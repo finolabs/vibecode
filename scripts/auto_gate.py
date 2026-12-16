@@ -369,6 +369,7 @@ DIGEST = re.compile(r"[0-9a-f]{64}")
 RECORD_NAME = re.compile(r"(turn|bash|question|code|run)-[0-9a-f]{64}\.json")
 RECORD_LIMIT = 512 * 1024
 RECORD_CAP = 256  # per record type
+RUN_LIFETIME_US = 24 * 60 * 60 * 1_000_000
 CODE_SECONDS = 15 * 60
 OBSERVED_CHECKOUTS = 4
 OBSERVED_FILES = 600
@@ -561,17 +562,25 @@ def afk_code(code, location, lease):
 RUNS = digest("implementation dispatches")
 
 
+def is_run_open(run, now, *, since=None):
+    """Within its lifetime, a run that closed during an observed call still covers the call."""
+    return (0 <= now - run["opened"] < RUN_LIFETIME_US
+            and ("closed" not in run or (since is not None and run["closed"] >= since)))
+
+
 def open_run(ident, branch, checkout_id, subagent):
     if not valid_branch(branch) or not matches(DIGEST, checkout_id):
         raise ValueError("invalid implementation dispatch")
     with role_state(create=True) as folder:
         runs = read_role(folder, "run", RUNS)
+        now = clock()
         if len(runs) >= RECORD_CAP:
-            closed = [(run["closed"], key) for key, run in runs.items() if "closed" in run]
+            closed = [(run.get("closed", run["opened"]), key) for key, run in runs.items()
+                      if not is_run_open(run, now)]
             if not closed:
                 raise ValueError("implementation dispatch state is full")
             del runs[min(closed)[1]]
-        runs[digest(ident)] = {"branch": branch, "checkout": checkout_id, "opened": clock(),
+        runs[digest(ident)] = {"branch": branch, "checkout": checkout_id, "opened": now,
                                "agent": "subagent" if subagent else "delegate"}
         save_role(folder, "run", RUNS, runs)
 
@@ -594,10 +603,10 @@ def handoff_after(runs, branch, since):
 
 
 def subagent_open(runs, branch):
-    return any(run["branch"] == branch and run["agent"] == "subagent" and "closed" not in run for run in runs)
+    now = clock()
+    return any(run["branch"] == branch and run["agent"] == "subagent" and is_run_open(run, now) for run in runs)
 
 
 def run_open(runs, checkout_id, *, since=None):
-    return any(run["checkout"] == checkout_id and
-               ("closed" not in run or (since is not None and run["closed"] >= since))
-               for run in runs)
+    now = clock()
+    return any(run["checkout"] == checkout_id and is_run_open(run, now, since=since) for run in runs)

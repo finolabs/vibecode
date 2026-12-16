@@ -176,6 +176,22 @@ class AutoGateStateTest(unittest.TestCase):
                                         {"made": [self.gate.digest(str(i)) for i in range(10)]})
             self.assertEqual(os.listdir(folder), names)
 
+    def test_run_cap_evicts_expired_records(self):
+        day = 24 * 60 * 60 * 1000000
+        checkout = self.gate.checkout(self.repo)
+        with mock.patch.object(self.gate, "RECORD_CAP", 2), mock.patch.object(self.gate, "clock") as clock:
+            clock.return_value = day
+            for ident in ("first", "second"):
+                self.gate.open_run(ident, checkout.branch(), checkout.identity, True)
+            clock.return_value = 2 * day - 1
+            with self.assertRaisesRegex(ValueError, "state is full"):
+                self.gate.open_run("next", checkout.branch(), checkout.identity, True)
+            clock.return_value = 2 * day
+            self.gate.open_run("next", checkout.branch(), checkout.identity, True)
+            with self.gate.role_state() as folder:
+                runs = list(self.gate.run_records(folder))
+        self.assertEqual(sorted(run["opened"] for run in runs), [day, 2 * day])
+
     def test_decoy_home_and_state_environment_ignored(self):
         with mock.patch.dict(os.environ, {"HOME": str(self.repo), "FNL_STATE_DIR": str(self.repo),
                                           "XDG_STATE_HOME": str(self.repo)}, clear=True):

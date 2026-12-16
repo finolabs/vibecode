@@ -617,7 +617,9 @@ def paused(gate, folder, turn, state, runs, actor):
     pause = pauses.get(key)
     if not pause or pause["count"] >= gate.MAX_DENIALS:
         return False
-    handed_off = {run["branch"] for run in runs if "closed" not in run or run["opened"] > pause["since"]}
+    now = gate.clock()
+    handed_off = {run["branch"] for run in runs
+                  if gate.is_run_open(run, now) or pause["since"] < run["opened"] <= now}
     outstanding = [branch for branch in pause["branches"] if branch not in handed_off
                    and not exception_covers(gate, state, branch, runs, claim=False)]
     # An owner-typed exception can claim the host's remaining branch at the next held write.

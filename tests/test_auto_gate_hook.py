@@ -1381,6 +1381,43 @@ route_pick.routing_evidence = lambda text: ([{evidence!r}], {{"codex": {{"defaul
         self.assertEqual(json.loads(ledger.read_text().splitlines()[-1])["exit"], 7)
         self.assertNotEqual(ident, other)
 
+    def test_run_age_controls_bash_observation_subagent_writes_and_pause(self):
+        day = 24 * 60 * 60 * 1000000
+        now = 2 * day
+        clock = f"import auto_gate\nauto_gate.clock = lambda: {now}"
+        agent = {"agent_id": "fixture-agent"}
+        target = self.repo / "tracked.txt"
+        command = "fixture-script"
+        for label, age, is_open in (
+            ("expired", day, False),
+            ("older", day + 1, False),
+            ("future", -1, False),
+            ("fresh", day - 1, True),
+        ):
+            with self.subTest(run=label):
+                self.assertEqual(self.bash(command, setup=clock, turn=label), {})
+                seed = f'''import auto_gate
+checkout = auto_gate.checkout(os.getcwd())
+auto_gate.clock = lambda: {now - age}
+auto_gate.open_run("fixture-age", checkout.branch(), checkout.identity, True)
+raise SystemExit(0)
+'''
+                result = self.run_script("ledger.py", setup=seed)
+                self.assertEqual((result.returncode, result.stderr), (0, ""))
+                target.write_text(label + "\n")
+                observed = self.bash(command, setup=clock, turn=label, kind="PostToolUse")
+                write = self.hook(self.file_event(target, turn=label, **agent), clock)
+                if is_open:
+                    self.assertEqual(observed, {})
+                    self.assertEqual(write, {})
+                else:
+                    with self.subTest(check="after Bash"):
+                        self.assertIn("Bash changed a file", observed.get("additionalContext", ""))
+                    with self.subTest(check="subagent write"):
+                        self.deny(write)
+                    with self.subTest(check="Bash pause"):
+                        self.assertIn("before continuing", self.deny(self.bash(command, setup=clock, turn=label)))
+
     def test_keep_refuses_four_reasons_and_only_opens_starts(self):
         for kind in ("plan", "implement"):
             for reason in ("needs-context", "brief-costs-more", "hard-grade", "no-delegate"):
@@ -1498,7 +1535,8 @@ auto_gate.open_run("fixture-handoff", checkout.branch(), checkout.identity, True
                     setup = seed + (close if turn == "later-handoff" else "") + "raise SystemExit(0)"
                     result = self.run_script("ledger.py", setup=setup)
                     self.assertEqual((result.returncode, result.stderr), (0, ""))
-                    self.assertEqual(self.bash("fixture-next", **event), {})
+                    after = f"import auto_gate\nauto_gate.clock = lambda: {max(observed, opened)}"
+                    self.assertEqual(self.bash("fixture-next", **{**event, "setup": after}), {})
                     if turn == "open-handoff":
                         result = self.run_script("ledger.py", setup=clock + "\n" + close + "raise SystemExit(0)")
                         self.assertEqual((result.returncode, result.stderr), (0, ""))
