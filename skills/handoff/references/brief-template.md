@@ -55,7 +55,7 @@ Last step, once, after your final commit: `python3 -I <verify skill folder>/scri
 ## Constraints
 Read skills, references, briefs, handovers, host config and scoped instructions to the last line with the file-read tool in line ranges, never through a shell command or search excerpt.
 - [Project rules that bind this task, quoted or pointed at by path]
-- [Files the agent must leave alone, e.g. the coordinator's task list or plan]
+- [Files the agent must leave alone. A Spec Kit implementation run ticks only its assigned IDs in `tasks.md` in its last commit.]
 - The smallest change that meets the acceptance criteria: no extra abstraction, options, tests or scale work, and tests run only as the Tests to run says, at checkpoints (`coding-router` "Proportion").
 - No secrets in code, commands or commits; never read env or credential files; never print, dump, log or assert on the process environment or any credential; tests build a synthetic environment and compare only variable names.
 - A delegated run does not run `merge_check.py`, `gh pr` or post reviews; pushing and gates stay with the coordinator unless the brief says otherwise.

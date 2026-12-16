@@ -176,8 +176,9 @@ class SessionStartTest(SyntheticStateTest):
         raw = json.dumps({"source": "compact", "session_id": "synthetic"}).encode()
         for mode in ("suggest", "auto", None):
             out, _ = self.run_hook(raw, delegation=mode)
-            self.assertIn(b'apply the delegate skill\'s "Keep or hand off"', out)
-            self.assertIn(b"another agent family", out)
+            self.assertIn(b'delegate "Keep or hand off"', out)
+            self.assertIn(b"delegate plans, task lists, code, tests, reviews and fixes", out)
+            self.assertIn(b"verify_claim.py or checks.py run --dispatch only if the delegate's sandbox cannot", out)
         out, _ = self.run_hook(raw, delegation="manual")
         self.assertNotIn(hook.COMPACT_DELEGATION.encode(), out)
         for source in ("startup", "resume", "clear"):

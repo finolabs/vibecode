@@ -124,8 +124,8 @@ Paths below are relative to the full plugin root. There are two agent definition
 | `scripts/agent_processes.py` | Reads CPU use by process group for the opt-in load guard. |
 | `scripts/artificial_load.py` | Matches artificial-load commands for the heavy-job wrapper and gate. |
 | `scripts/assignments.py` | Parses, validates and renders the host config's `## Assignment matrix`, including each agent's `models` rules (which model for which kind, type or level, with a quota fallback); pure, reads no file and runs nothing. |
-| `scripts/auto_gate.py` | Stores the latest local per-branch keep or handoff and up to three shared denials for the 14-day auto gate. A new decision clears the count. |
-| `scripts/auto_gate_hook.py` | Opt-in Claude Code gate for file edits and recognized Bash branch or worktree starts. Denies up to three times per branch without a decision, then adds a notice and continues through normal permissions. Errors allow silently. Skips Monitor. |
+| `scripts/auto_gate.py` | Stores the local branch decision for recognized Bash starts and state for the host role gate. |
+| `scripts/auto_gate_hook.py` | Implements the opt-in Claude Code host role gate for covered writes and Skill calls, and requires a decision for recognized Bash branch or worktree starts. |
 | `scripts/output.py` | Finds, lists, shows and purges saved tool output, and filters a command's output through a pipe. |
 | `scripts/output_bash.py` | Reads a shell command lexically to choose or refuse an output cut; runs nothing. |
 | `scripts/output_codex.py` | Codex shell hook and cutter for opt-in output cutting: passes the output of plain commands through a pipe; `FNL_OUTPUT_CUT=off` turns it off. |
