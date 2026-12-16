@@ -10,12 +10,11 @@ Start coding work here. For comparable non-code risks (live queries, infrastruct
 
 ## 1. Inspect before acting
 
-- Under Delegation mode `auto`, the host builds context, interviews, writes the spec, briefs, routes and accepts on receipts. Delegate planning, task lists, implementation, writing and running tests, reviews, fixes, audio, video and HTML. Delegate office documents first, except a minor edit to one existing file in at most two calls. Ask for an exception only when the decision matrix leaves no usable agent. A yes covers one task in that turn only. `needs-context`, `brief-costs-more` and `hard-grade` are no reasons to keep work or to ask. The owner can type `/delegate host <task>` in Claude Code. Follow `delegate` "Keep or hand off" for the procedure (advisory on every host).
+- In `auto`, the host builds context, interviews, writes the spec, briefs, routes and accepts. Delegate planning, task lists, implementation, writing and running tests, reviews, fixes, audio, video and HTML. Delegate office documents first except a minor edit to one existing file in at most two calls. Ask only when the matrix leaves no usable agent. A yes covers one task in that turn only. `needs-context`, `brief-costs-more` and `hard-grade` are no reasons to keep work or ask. The owner can type `/delegate host <task>` in Claude Code. See `delegate` "Keep or hand off" (advisory).
 - In `suggest` or `manual`, route several independent tasks with clear tests or any coordinator-opened task (advisory).
 - Before branching or opening a pull request, identify the unit (spec phase or workflow equivalent). Join its open integration branch or create one integration branch and open one draft pull request for the unit. Follow `commit-messages` "Branches" (advisory).
 
-Read goal, criteria, scoped instructions (`AGENTS.md`, `CLAUDE.md`, constitution), ownership, diff, accepted artifacts and decisions, failures, findings and proof. Flag conflicts without preferring recency. Missing sources pause dependent work only. See [Tool choice](references/tool-choice.md) for reads, large output and shell.
-Keep a short receipt: source, task, workflow path, depth, gaps, evidence limits. Receipts prove no behavior.
+Read goal, criteria, scoped instructions (`AGENTS.md`, `CLAUDE.md`, constitution), ownership, diff, accepted artifacts and decisions, failures, findings and proof. Flag conflicts without preferring recency. Missing sources pause dependent work only. See [Tool choice](references/tool-choice.md) for reads, large output and shell. Keep a short receipt: source, task, workflow path, depth, gaps, evidence limits. Receipts prove no behavior.
 Once the task is known, name or rename the session in the title format the session-start rules give (`tidy` "Titles" if absent), and again when the phase changes (advisory, agent judgment).
 
 ## 2. Pick the workflow path

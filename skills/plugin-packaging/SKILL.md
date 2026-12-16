@@ -5,9 +5,7 @@ description: Package agent skills as one plugin for Claude Code, Codex and Antig
 
 # Plugin packaging
 
-One repository, one `skills/` folder, one manifest per host. This skill holds the decisions that stay stable across hosts. Field-level schemas change often, so read them from each host's own tools and docs at the time you package (the **authority** column below) instead of copying them into the repository.
-
-In `auto`, the coordinator briefs and routes package edits, asset production, validation and review, then accepts the receipts. Publication and portal actions still require owner authority.
+One repository, one `skills/` folder, one manifest per host. Read current schemas from the authorities below. In `auto`, route package edits, asset production, validation and review, then accept the receipts. Publication and portal actions require owner authority.
 
 | Host | Manifest | Catalog | Authority for fields and checks |
 | --- | --- | --- | --- |
