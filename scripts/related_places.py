@@ -16,7 +16,11 @@ from select_tests import blob_texts, git_text, tree_files
 HOST_FILES = {'CLAUDE.md', 'rules/AGENTS.md'}
 TEXT_FOLDERS = {'agents', 'docs', 'hooks', 'rules', 'scripts', 'skills'}
 TEXT_SUFFIXES = {'.md', '.py', '.json', '.js', '.sh', '.yaml', '.yml', '.toml'}
-SKILL_REFERENCE = re.compile(r'`[/$]?([\w-]+)`')
+SKILL_REFERENCE = re.compile(r'''
+    (?:`[/$]?|(?<![\w./:$-])(?:/|(?=finolabs-vibecode:)))
+    (?:finolabs-vibecode:)?([\w-]+)
+    (?=$|[\s`"'),;!?\]}>]|\.(?![\w./]))
+''', re.VERBOSE)
 ROW_LIMIT = 60
 LINE_LIMIT = 8
 

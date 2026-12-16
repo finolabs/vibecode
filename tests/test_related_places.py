@@ -32,6 +32,12 @@ class RelatedPlacesTest(unittest.TestCase):
             'skills/check/SKILL.md': 'apply the rule\n',
             'skills/other/SKILL.md': 'Use the `check` skill.\n',
             'skills/other/references/detail.md': 'See `/check` first.\n',
+            'skills/other/references/namespaced-command.md': 'Use `/finolabs-vibecode:check host <task>`.\n',
+            'skills/other/references/namespaced-name.md': 'Use `finolabs-vibecode:check`.\n',
+            'skills/other/references/command-arguments.md': 'Use `/check compaction`.\n',
+            'skills/other/references/span-arguments.md': 'Use `check compaction`.\n',
+            'skills/other/references/upgrades.json': '{"setup": "/check compaction"}\n',
+            'skills/other/references/plain.md': 'Run a check before making changes.\n',
             'scripts/touched.py': '# apply the rule\n',
             'scripts/shared.py': '# apply the rule\n',
             'skills/other/scripts/shared.py': '# apply the rule\n',
@@ -81,6 +87,15 @@ class RelatedPlacesTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         for path in ('skills/other/SKILL.md', 'skills/other/references/detail.md'):
             self.assertIn(f'{path}: references check', result.stdout)
+
+    def test_untouched_skill_references_recognize_commands_and_namespaced_names(self):
+        result = self.run_report('unmatched')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        for name in ('namespaced-command.md', 'namespaced-name.md', 'command-arguments.md',
+                     'span-arguments.md', 'upgrades.json'):
+            with self.subTest(name=name):
+                self.assertIn(f'skills/other/references/{name}: references check', result.stdout)
+        self.assertNotIn('skills/other/references/plain.md: references check', result.stdout)
 
     def test_bad_regex_is_a_usage_error(self):
         result = self.run_report('[')
