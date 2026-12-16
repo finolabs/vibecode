@@ -87,6 +87,31 @@ class ShellWritesTest(unittest.TestCase):
             self.assertFalse(result.harmless)
         return result
 
+    def test_expression_operators_are_not_redirections(self):
+        for command in (
+            "(( count > 5 )) && echo big",
+            "if (( $(wc -l < src/a.py) > 100 )); then echo long; fi",
+            "[[ a > b ]] && echo y",
+            "(( a >> 2 ))",
+            'echo "$((count > 5))"',
+        ):
+            with self.subTest(command=command):
+                self.assertTrue(self.assert_writes(command).harmless)
+        for command in (
+            "[[ a > b ]] > out.txt",
+            "(( a > 1 )) && echo x > out.txt",
+        ):
+            with self.subTest(command=command):
+                self.assert_writes(command, "/checkout/out.txt")
+
+    def test_expression_writes_that_need_observation(self):
+        for command in (
+            "(( $(echo 1 | tee out.txt) > 0 ))",
+            "((echo a) > out.txt)",
+        ):
+            with self.subTest(command=command):
+                self.assert_writes(command, opaque=True)
+
     def test_sed_bsd_and_gnu_in_place(self):
         for options in (
             "-i ''", "-i .bak", "-i", "-i.bak", "--in-place", "--in-place=.bak", "-Eni.bak",

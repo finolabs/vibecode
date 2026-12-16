@@ -117,7 +117,9 @@ class Lexer:
         self.pos += 1
         if source.startswith("(", self.pos):
             if source.startswith("((", self.pos):
-                self.dynamic = True
+                self.pos += 2
+                self.expression(depth + 1, arithmetic=True)
+                return UNKNOWN
             self.pos += 1
             tokens = []
             self.scan(tokens, substitution=True, depth=depth + 1)
@@ -177,7 +179,7 @@ class Lexer:
             parts.append(char)
         raise Unreadable
 
-    def word(self, depth, delimiter=False):
+    def word(self, depth, delimiter=False, *, arithmetic=False):
         source = self.source
         start = self.pos
         parts, quote, bare, brace, assignment = [], "", True, False, ""
@@ -185,7 +187,7 @@ class Lexer:
         while self.pos < len(source):
             char = source[self.pos]
             pair = source[self.pos:self.pos + 2]
-            if not quote and not delimiter and pair in ("<(", ">("):
+            if not quote and not delimiter and not arithmetic and pair in ("<(", ">("):
                 self.pos += 2
                 self.dynamic = True
                 self.scan([], substitution=True, depth=depth + 1)
@@ -264,6 +266,32 @@ class Lexer:
             value += UNKNOWN
         return Word(value, bare, assignment, splits)
 
+    def expression(self, depth, *, arithmetic):
+        """Read the expression's delimiters and expansions without lexing redirections."""
+        if depth > DEPTH_LIMIT:
+            raise Unreadable
+        source, parentheses = self.source, 0
+        while self.pos < len(source):
+            self.skip_space()
+            char = source[self.pos:self.pos + 1]
+            if arithmetic and not parentheses and source.startswith("))", self.pos):
+                self.pos += 2
+                return
+            if not char or char == ";" or (not arithmetic and char == "#"):
+                break
+            if char not in ";&|<>()\n" or (not arithmetic and source.startswith(("<(", ">("), self.pos)):
+                word = self.word(depth, arithmetic=arithmetic)
+                if not arithmetic and not parentheses and word.keyword("]]"):
+                    return
+                continue
+            if char == ")" and not parentheses:
+                break  # A single close may belong to a nested shell command.
+            parentheses += (char == "(") - (char == ")")
+            if depth + parentheses > DEPTH_LIMIT:
+                break
+            self.pos += 1
+        raise Unreadable
+
     def here_documents(self, pending):
         source = self.source
         for redirect in pending:
@@ -297,6 +325,7 @@ class Lexer:
         if depth > DEPTH_LIMIT:
             raise Unreadable
         source, pending, parentheses = self.source, [], 0
+        command_start = True
         while self.pos < len(source):
             self.skip_space()
             if self.pos == len(source):
@@ -306,6 +335,15 @@ class Lexer:
                 end = source.find("\n", self.pos)
                 self.pos = len(source) if end < 0 else end
                 continue
+            if command_start:
+                opening = source[self.pos:self.pos + 2]
+                following = source[self.pos + 2:self.pos + 3]
+                if opening == "((" or (opening == "[[" and following in " \t\n;&|<>()"):
+                    self.pos += 2
+                    self.expression(depth + 1, arithmetic=opening == "((")
+                    tokens.append(opening)
+                    command_start = False
+                    continue
             if char not in ";&|<>()\n" or source.startswith(("<(", ">("), self.pos):
                 word = self.word(depth)
                 if (word.bare and word.text.isascii() and word.text.isdigit()
@@ -314,10 +352,13 @@ class Lexer:
                     self.redirection(tokens, pending, depth, word.text)
                 else:
                     tokens.append(word)
+                command_start = (command_start and word.bare and
+                                 word.text in {"!", "{", "if", "then", "elif", "else", "while", "until", "do"})
                 continue
             op = next(op for op in OPERATORS if source.startswith(op, self.pos))
             if op in REDIRECTS:
                 self.redirection(tokens, pending, depth, "")
+                command_start = False
                 continue
             self.pos += len(op)
             if op == ")" and substitution and not parentheses and not pending:
@@ -326,6 +367,7 @@ class Lexer:
             if op == "\n" and pending:
                 self.here_documents(pending)
             tokens.append(op)
+            command_start = op in PIPES | CONDITIONAL | LIST_END or op == "("
         if substitution or pending:
             raise Unreadable
 
@@ -351,6 +393,7 @@ class Command:
     negate: bool = False
     subshell: bool = False
     branches: list = None
+    expression: bool = False
 
 
 class Parser:
@@ -414,7 +457,10 @@ class Parser:
         if negate:
             self.take()
         subshell = self.peek() == "("
-        if subshell:
+        expression = self.peek() in ("((", "[[")
+        if expression:
+            self.take()
+        elif subshell:
             self.take()
             group = self.group(")", depth + 1)
         elif self.keyword("{"):
@@ -452,16 +498,16 @@ class Parser:
         while isinstance(self.peek(), (Word, Redirect)):
             token = self.take()
             if isinstance(token, Word):
-                if group is not None or branches is not None:
+                if group is not None or branches is not None or expression:
                     raise Unreadable
                 words.append(token)
             else:
                 redirects.append(token)
-        if not words and not redirects and group is None and branches is None:
+        if not words and not redirects and group is None and branches is None and not expression:
             raise Unreadable
         if any(redirect.op in ("<<", "<<-") and redirect.body is None for redirect in redirects):
             raise Unreadable
-        return Command(words, redirects, group, loop, negate, subshell, branches)
+        return Command(words, redirects, group, loop, negate, subshell, branches, expression)
 
     def link(self, depth=0):
         command = self.command(depth)
@@ -753,6 +799,8 @@ class Reader:
                 ok = state if ok is not None else None
                 bad = state if bad is not None else None
             produced = None
+        elif command.expression:
+            ok, bad, produced = state, state, None
         else:
             try:
                 ok, bad, produced = self.simple(command.words, state, body)
