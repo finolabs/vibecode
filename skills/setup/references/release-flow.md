@@ -2,8 +2,6 @@
 
 Use [interview.md](interview.md) for the previews and decisions below (advisory, agent judgment). Use the selected user or project scope for questions 1 and 2. Questions 3 and 4 need a repository. Pending answers grant nothing.
 
-Before marking a pull request that changes a skill, hook, script or rule ready, run `python3 scripts/related_places.py --base <base> --words '<the words of the changed rule>'` from the repository checkout. The report lists related untouched files and the host files (`rules/AGENTS.md`, each `SKILL.md`, and `CLAUDE.md`). Name each reported file in the pull request body as changed or as checked with the reason. Checking the files is advisory and calls for agent judgment.
-
 From a checkout, `dev_build.py show` (in the `verify` skill) reads both effective values, their sources and the approved commands. Both switches default to off. An approved project value wins over the user value. Unapproved or unreadable project settings read as off.
 
 For each switch, preview the old and new value at the selected location. At user scope change only that field of `release_flow` in the data root's `settings.json` with `settings_setup.py set release_flow` as in the core conversion procedure. It uses booleans and requires conversion. Start with both off when the area is absent.

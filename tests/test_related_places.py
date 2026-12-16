@@ -20,8 +20,8 @@ class RelatedPlacesTest(unittest.TestCase):
             'GIT_CONFIG_NOSYSTEM': '1',
             'GIT_AUTHOR_NAME': 'Test',
             'GIT_COMMITTER_NAME': 'Test',
-            'GIT_AUTHOR_EMAIL': 'test@example.invalid',
-            'GIT_COMMITTER_EMAIL': 'test@example.invalid',
+            'GIT_AUTHOR_EMAIL': 'synthetic@example.com',
+            'GIT_COMMITTER_EMAIL': 'synthetic@example.com',
         }
         self.git('init', '-q')
         for path, content in {

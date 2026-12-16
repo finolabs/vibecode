@@ -58,7 +58,6 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 ### Added
 
-- Before marking a pull request that changes a skill, hook, script or rule ready, run the maintainer script `scripts/related_places.py` to list related untouched files and the host files. Name each reported file in the pull request body as changed or as checked with the reason. Checking is advisory.
 - `output.py` finds, lists and purges saved tool output and filters piped text or JSON.
 - `/setup output` asks before it turns output cutting on, and can install or remove the Antigravity hook.
 - Opt-in output cutting covers Claude Code text results, Codex stdout from plain shell commands and Antigravity `run_command` results. The Antigravity installer previews the hook and backs up the user's hooks file before applying it.
