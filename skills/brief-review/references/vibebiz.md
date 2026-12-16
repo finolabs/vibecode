@@ -18,4 +18,4 @@ vibebiz packages a business idea for a board and a tech team. Its idea folder ke
 
 A folder without `spec.md` is not a packaged idea: read what is there as a plain brief and say the package is incomplete.
 
-Write `tech-review.md` at the top of the idea folder, beside `spec.md`, after the user's yes.
+After the user's yes, save `tech-review.md` at the top of the idea folder beside `spec.md`. In `auto`, give that edit to a delegate.

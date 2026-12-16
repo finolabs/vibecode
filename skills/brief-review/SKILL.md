@@ -6,7 +6,7 @@ argument-hint: "<path to the brief, PRD, spec or idea folder>"
 
 # Brief review
 
-Turns a brief someone else wrote into a tech reading: what it asks for, what is unclear, what it risks and costs, and what to do next. It builds nothing and starts nothing; the user decides the next step.
+Turns a brief someone else wrote into a tech reading: what it asks for, what is unclear, what it risks and costs, and what to do next. The user decides the next step. In `auto`, the host briefs a reviewer for the assessment below and relays the result. The reviewer reports whenever a second opinion needs routing by the host.
 
 **Brief:** $ARGUMENTS
 
@@ -36,7 +36,7 @@ When the brief uses AI, handles personal customer data, moves money or takes pay
 ## 4. Write the review
 
 - Show the summary in chat: the verdict (ready to build, ready after the blocking questions, or not ready), the three most important findings, the estimate and the recommended next step.
-- Ask the user once whether to save the full review as `tech-review.md` beside the brief, in the layout of [references/template.md](references/template.md). On a yes, write it; when one exists, show what changes and ask before replacing it. On a no, write nothing.
+- Ask the user once whether to save the full review as `tech-review.md` beside the brief, in the layout of [references/template.md](references/template.md). On a yes, save it through a delegate in `auto`. In `suggest` and `manual`, follow the usual route. When one exists, show what changes and ask before replacing it. On a no, write nothing.
 - Write in the brief's language. Keep IDs (FR-###, SC-###, user story numbers), file names and technical names as written.
 
 ## 5. Propose the next step

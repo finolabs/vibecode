@@ -7,6 +7,8 @@ description: Package agent skills as one plugin for Claude Code, Codex and Antig
 
 One repository, one `skills/` folder, one manifest per host. This skill holds the decisions that stay stable across hosts. Field-level schemas change often, so read them from each host's own tools and docs at the time you package (the **authority** column below) instead of copying them into the repository.
 
+In `auto`, the coordinator briefs and routes package edits, asset production, validation and review, then accepts the receipts. Publication and portal actions still require owner authority.
+
 | Host | Manifest | Catalog | Authority for fields and checks |
 | --- | --- | --- | --- |
 | Claude Code | `.claude-plugin/plugin.json` | `.claude-plugin/marketplace.json` | [plugin manifest reference](https://code.claude.com/docs/en/plugins/manifest-reference.md), [marketplace reference](https://code.claude.com/docs/en/plugins/marketplace-reference.md), `claude plugin validate . --profile directory --strict` (well-formedness only: the directory portal's **Validate** runs more checks); the `plugin-dev` and `skill-creator` skills for authoring |

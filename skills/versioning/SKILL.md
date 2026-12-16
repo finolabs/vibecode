@@ -20,6 +20,7 @@ One standard for every repository: applications, libraries, CLIs, services, plug
 
 ## Cadence
 
+- In `auto`, the host coordinates version bumps, changelog entries, release records and documentation fixes through delegates, and accepts their checks on receipts. Tags, releases and merges stay with the host with the owner's go.
 - One bump per release, never per commit, PR, task or amendment. Unreleased changes accumulate into one pending bump, and its release notes (or a Sync Impact Report for a governance document) list every change in it.
 - An agent never cuts a release on its own. A release usually follows each finished spec: propose one when a spec is merged, summarizing what has accumulated, and let the owner decide. In phase 0 a spec's compatible changes bump the last digit; MINOR only when something breaks.
 - **Check the backlog first.** When preparing or proposing a version, run `/advisor goal` with its completeness question over everything planned for it, on the commit to release. Put the verdicts in the proposal; the user settles each item not met before the tag (advisory).
@@ -29,7 +30,7 @@ One standard for every repository: applications, libraries, CLIs, services, plug
   2. Before the release tag, one pull request redesigns every diagram the drift review lists, against the repository at that time, and changes only those diagrams, their published renders, and the alt text and links that describe them.
   3. One UI review pass covers every redesigned diagram and its renders.
   4. An open diagram row blocks the release until that pull request merges or the owner defers the row.
-- In a plugin or skill repository, that review includes the README checklist of `plugin-packaging` (its `references/readme.md` and `readme_check.py`): run it on the release branch, fix each failure or record why not, list the owner decisions left in the proposal, and rerun it on the commit you tag (advisory, agent judgment).
+- In a plugin or skill repository, that review includes the README checklist of `plugin-packaging` (its `references/readme.md` and `readme_check.py`): run it on the release branch, fix each failure or record why not, and rerun it on the commit that will be tagged. In `auto`, delegate those checks and fixes. List the remaining owner decisions in the proposal (advisory, agent judgment).
 - A product release is a tag. A governance document is released when it merges to the default branch. A release is two pull requests: the release (version and dated changelog), then the bump to the next `-dev`, so the default branch never carries a released version as its build.
 - Between releases, builds report the next expected version with `-dev` (`0.4.0-dev`); build metadata such as `+<short-sha>` may follow and never affects precedence.
 - Pre-releases use `-alpha.N`, `-beta.N`, `-rc.N`, N from 1. A release candidate is the final bytes except the version string; any other change makes a new candidate.
