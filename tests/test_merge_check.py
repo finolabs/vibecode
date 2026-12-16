@@ -64,6 +64,48 @@ class VersionFlowTest(unittest.TestCase):
                 unit = self.repo.unit(number, {path: "line\n" * 51})
                 self.assert_gate(0, f"{expected} light unit", unit["number"], ("--kinds",))
 
+    def test_light_sizing_checks_both_names_of_renames(self):
+        self.light_settings()
+        original = "".join(f"existing line {index}\n" for index in range(150))
+        self.repo.commit({"auth/client.py": "client\n", "src/code.py": original})
+        for number, source, target, content, level in (
+                (2, "auth/client.py", "src/client.py", "client\n", "Large"),
+                (3, "src/code.py", "docs/example.md", original + "new line\n" * 51, "Small")):
+            with self.subTest(source=source, target=target):
+                unit = self.repo.unit(number, {target: content})
+                self.repo.git("switch", "-q", unit["headRefName"])
+                self.repo.git("rm", "--", source)
+                self.repo.git("commit", "-qm", "Remove original name")
+                unit["headRefOid"] = self.repo.git("rev-parse", "HEAD")
+                self.repo.git("switch", "-q", self.repo.branch)
+                self.assert_gate(0, f"{level} light unit", number, ("--kinds",))
+
+    def test_light_level_can_be_raised_in_the_pull_request(self):
+        self.light_settings()
+        unit = self.repo.unit(2, {"code.py": "unit\n"})
+        for level in ("Small", "Large"):
+            with self.subTest(level=level):
+                unit["body"] = f"Unit review level: {level}\n"
+                self.assert_gate(0, f"{level} light unit", 2, ("--kinds",))
+
+    def test_light_sizing_applies_custom_sensitive_pattern_at_base(self):
+        self.light_settings()
+        self.repo.commit({"AGENTS.md": "Sensitive unit path: adapters/*/submit.py\n"})
+        unit = self.repo.unit(2, {"adapters/sync/submit.py": "unit\n"})
+        self.assert_gate(0, "Large light unit", unit["number"], ("--kinds",))
+
+    def test_base_test_policy_on_request_keeps_full_unit_behavior(self):
+        self.light_settings()
+        self.repo.commit({"AGENTS.md": "Test policy: on request\n"})
+        unit = self.repo.unit(2, {"code.py": "unit\n"})
+        with patch.object(mc, "compare", return_value=([{"filename": "code.py", "status": "modified"}],
+                                                        unit["baseRefOid"])):
+            status, out = self.gate(2)
+            self.assertEqual(status, 0, out)
+            self.assertIn("ok    code review: APPROVE", out)
+            self.assertIn("no hosted checks reported", out)
+            self.assertNotIn("LIGHT UNIT MERGE OK", out)
+
     def test_light_units_need_head_evidence_and_keep_explicit_reviews(self):
         self.light_settings()
         unit = self.repo.unit(2, {"code.py": "unit\n"})
