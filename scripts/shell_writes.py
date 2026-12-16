@@ -44,6 +44,11 @@ class Writes:
     moves: bool = False
     harmless: bool = True
     placement: tuple | None = None
+    unlisted: bool = False
+
+    @property
+    def complete_targets(self):
+        return not (self.opaque or self.unlisted)
 
 
 class Unreadable(ValueError):
@@ -588,6 +593,11 @@ class Reader:
         self.result.opaque = True
         self.result.harmless = False
 
+    def unlisted_writes(self):
+        """The shell syntax is known, but the command can write beyond its listed targets."""
+        self.result.unlisted = True
+        self.result.harmless = False
+
     def word(self, text, state, assignment=False):
         def replace(match):
             if match[0] == TILDE:
@@ -890,10 +900,10 @@ class Reader:
             self.sed(args, cwd)
         elif name == "awk":
             if not read_awk(args, operands):
-                self.result.harmless = False
+                self.unlisted_writes()
         elif name in CHECKED_READS:
             if not CHECKED_READS[name](args):
-                self.result.harmless = False
+                self.unlisted_writes()
         elif name in ("cp", "mv", "install"):
             self.copy_command(name, args, cwd)
         elif name == "tee":
@@ -929,12 +939,15 @@ class Reader:
             output = literal_output(name, args)
         elif name in ("test", "[") and set(args) & {"-v", "-R"}:
             self.result.harmless = False
+        elif name == "mkdir":
+            self.result.harmless = False
         elif name not in READ_ONLY:
             self.result.harmless = False
-            if "/" in cmd:
-                script = self.path(cmd, cwd)
-                if script in self.scripts:
-                    self.direct_script(self.scripts[script], cwd, [cmd, *args])
+            script = self.path(cmd, cwd) if "/" in cmd else None
+            if script in self.scripts:
+                self.direct_script(self.scripts[script], cwd, [cmd, *args])
+            else:
+                self.unlisted_writes()
         return state, state, output
 
     def copy_command(self, name, args, cwd, git=False):
@@ -1169,7 +1182,7 @@ class Reader:
                     self.target(path, cwd)
         elif (external or ambiguous
               or not read_sed("\n".join(expressions if script else files[:1]))):
-            self.result.harmless = False
+            self.unlisted_writes()
 
     def interpreter(self, name, args, cwd, stdin):
         self.result.harmless = False
@@ -1203,6 +1216,7 @@ class Reader:
             elif name in ("perl", "ruby") and re.fullmatch(r"-[0-9anlpwW]*i.*", option, re.S):
                 inplace = True
             elif python and option == "-m":
+                self.unlisted_writes()
                 return
             elif option in ("-I", "-M", "-X", "-W", "-r", "--require", "--import", "--input-type") and (
                 not python or option in ("-X", "-W")
@@ -1227,6 +1241,8 @@ class Reader:
             program, argv = self.scripts.get(path), rest
         if program is not None:
             self.inline(name, program, cwd, argv)
+        else:
+            self.unlisted_writes()
 
     def direct_script(self, body, cwd, argv):
         if body == UNKNOWN:

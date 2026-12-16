@@ -10,7 +10,7 @@ The pack's skills are installed for this repository, or the repository's or the 
 
 Use an implementation-plan phase as the pull request unit, with the fallback in none.md.
 
-In `auto`, the host clarifies and writes the spec. Delegate plan, tasks, tests, change and review.
+In `auto`, the host clarifies and writes the spec, plan and tasks. Delegate long documents, tests, code and review.
 
 | Step in none.md | Carried by |
 | --- | --- |

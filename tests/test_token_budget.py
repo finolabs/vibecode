@@ -123,8 +123,8 @@ SCENARIOS = {
 # The scenarios' explicit conditional paths: measured on their own, never added to a scenario total.
 CONDITIONAL_CEILINGS = {
     "coding-router/references/workflows/speckit.md": 1891.725,    # 1,719.75
-    "coding-router/references/workflows/mattpocock.md": 722.975,  # 657.25
-    "coding-router/references/workflows/superpowers.md": 657.25,  # 597.5
+    "coding-router/references/workflows/mattpocock.md": 724.25,  # Measured with the Markdown role.
+    "coding-router/references/workflows/superpowers.md": 661.0,  # Measured with the Markdown role.
     "coding-router/references/decisions.md": 187,                 # 170
     "coding-router/references/checkpoint.md": 269.775,            # 245.25
     "coding-router/references/pr-marker.md": 411.125,             # 373.75
@@ -326,6 +326,7 @@ def measure_hooks():
             size(auto["START"]),
             size(auto["SKILL"] + auto["HOST_STEP"] + auto["START_HELP"] + auto["SKILL_ROUTE"]),
             size(auto["SUBAGENT_SKILL"] + subagent + auto["SKILL_ROUTE"]),
+            size(auto["MARKDOWN_NOTICE"] + auto["START_HELP"]),
             *(size(auto[key] + host) for key in ("WRITE", "PAUSE", "OBSERVED")),
             *(size(auto[key] + subagent) for key in ("SUBAGENT_WRITE", "PAUSE", "OBSERVED")),
         ),

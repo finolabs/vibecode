@@ -2,7 +2,7 @@
 
 Read this when the repository uses neither Spec Kit nor a workflow skill pack. These steps need no other skill. A tool the session does offer (a debugging or test-first skill) may carry the step it fits; the step's done-condition still holds. Keep accepted decisions and existing artifacts, and fill only what is missing. The router's depth, gates, "Proportion" and checkpoint still apply.
 
-In `auto`, the host clarifies and writes the spec. Delegate steps 2–4 (plan and task list, red test and change) and the review. The delegate runs tests for proof; the host accepts on receipts. The opt-in Claude Code gate checks covered writes and Skill calls. Phase ownership outside its coverage is advisory (agent judgment).
+In `auto`, the host clarifies and writes the spec, plan and task list. Delegate long documents, code, test writing and runs, and review. The host accepts on receipts. The opt-in Claude Code gate checks covered writes and Skill calls. Other phase assignments are advisory (agent judgment).
 
 ## Work record
 

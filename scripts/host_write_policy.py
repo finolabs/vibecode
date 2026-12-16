@@ -4,6 +4,7 @@ from pathlib import Path
 
 MINOR_EXTENSIONS = {".pdf", ".docx", ".xlsx", ".pptx", ".csv"}
 PLAN_FILES = {"plan.md", "tasks.md", "research.md", "data-model.md", "quickstart.md"}
+HOST_INSTRUCTIONS = {"CLAUDE.md", "AGENTS.md"}
 INSTRUCTION = re.compile(r"(?:agents?(?:\.[^.]+)?|claude(?:\.local)?|gemini(?:\.local)?|skill|constitution|"
                          r"copilot-instructions|.+\.instructions)\.md|\.(?:cursor|windsurf|cline)rules", re.I)
 INSTRUCTION_DIRS = {
@@ -22,20 +23,28 @@ def instruction_path(relative):
                    for i in range(len(folders))))
 
 
-def may_write(path, checkout, ignored):
+def write_policy(path, checkout, ignored):
     """The fixed path classes. Ask Git only if no earlier rule settles the path."""
     relative = Path(path).relative_to(checkout)
-    if instruction_path(relative):
-        return False
     name, folders = relative.name, relative.parts[:-1]
-    if folders and folders[0] == ".finolabs":
-        return True
-    if name == "CONTEXT.md":
-        return True
-    if name.lower().endswith(".md"):
-        if ("specs" in folders and name.lower() not in PLAN_FILES
-                and "contracts" not in folders[folders.index("specs") + 1:]):
-            return True
-        if folders[:2] == (".specify", "memory") or {"adr", "decisions", "context"}.intersection(folders):
-            return True
-    return ignored(relative)
+    markdown = name.lower().endswith(".md")
+    if name in HOST_INSTRUCTIONS:
+        return "allow"
+    if markdown and ".git" in folders:
+        return "hold"
+    if markdown and (name.lower() == "skill.md" or any(folder.lower() in ("rules", "agents") for folder in folders)):
+        return "instruction"
+    if markdown or not instruction_path(relative):
+        if (folders and folders[0] == ".finolabs") or name == "CONTEXT.md":
+            return "allow"
+        if markdown:
+            if "specs" in folders:
+                if name.lower() not in PLAN_FILES and "contracts" not in folders[folders.index("specs") + 1:]:
+                    return "allow"
+            elif folders[:2] == (".specify", "memory") or {"adr", "decisions", "context"}.intersection(folders):
+                return "allow"
+        if ignored(relative):
+            return "allow"
+    if markdown:
+        return "markdown"
+    return "document" if relative.suffix.lower() in MINOR_EXTENSIONS else "hold"

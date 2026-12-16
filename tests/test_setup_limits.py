@@ -24,9 +24,11 @@ MARKDOWN = [SKILL / "SKILL.md", *sorted(REFS.rglob("*.md"))]
 GATE_CONSENT = (
     "Turn on the Claude Code gate for file edits and recognized Bash branch or worktree starts? "
     "It also denies recognized writes inside Bash commands to files the host may not write and checks covered "
-    "planning, task and implementation Skill calls. It runs read-only Git checks before and after some Bash calls and can pause "
+    "implementation Skill calls. The Markdown write that reaches 12,000 characters in a turn passes. "
+    "The next counted write needs a handoff. "
+    "It runs read-only Git checks before and after some Bash calls and can pause "
     "the next Bash calls. It reads the `Host role` answer and the start of typed prompts for exceptions. "
-    "Paths and Bash commands are read only in memory. The gate keeps digests and times in the private state folder."
+    "Paths and Bash commands are read only in memory. The gate keeps digests, counts and times in the private state folder."
 )
 
 # (inventory row, consent sentence, home file under references/ or SKILL.md). Each sentence appears exactly once
@@ -137,8 +139,8 @@ class SizeLimitTests(unittest.TestCase):
         links = re.findall(r"\]\(([^)#]+\.md)(?:#[^)]*)?\)", "\n".join(prose))
         self.assertEqual(links, ["machine-settings.md"])  # read only on an accepted conversion
         total = sum(len(p.read_bytes()) for p in loaded)
-        # 0.4.1: the expanded auto-gate consent raises the 16477-byte ceiling to the measured size.
-        self.assertLessEqual(total, 16797, {str(p.relative_to(SKILL)): p.stat().st_size for p in loaded})
+        # 0.4.1: the Markdown role and consent expand the setup entry to the measured size.
+        self.assertLessEqual(total, 16948, {str(p.relative_to(SKILL)): p.stat().st_size for p in loaded})
 
     def test_threshold_row_budget(self):
         # The threshold and band rows load the compaction feature and its details on top of the bare run; this

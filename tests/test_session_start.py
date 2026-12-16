@@ -177,7 +177,8 @@ class SessionStartTest(SyntheticStateTest):
         for mode in ("suggest", "auto", None):
             out, _ = self.run_hook(raw, delegation=mode)
             self.assertIn(b'`delegate` "Keep or hand off"', out)
-            self.assertIn(b"Delegate planning, task lists, implementation, tests, reviews, fixes, audio, video and HTML", out)
+            self.assertIn(b"writes specs, plans, tasks and ordinary Markdown", out)
+            self.assertIn(b"Delegate long documents, code, tests, reviews, fixes, audio, video, HTML and office files", out)
             self.assertIn(b"follow the auto host role above", out)
             self.assertIn(b"verify_claim.py or checks.py run --dispatch only if the delegate's sandbox cannot", out)
         out, _ = self.run_hook(raw, delegation="manual")

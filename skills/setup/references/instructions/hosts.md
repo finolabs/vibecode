@@ -33,7 +33,7 @@ Documented on 2026-11-05, read through a page summarizer and not run on any host
 
 The 150-line figure in `procedure.md` is a house rule with no vendor source; 200 lines is Anthropic's documented target for Claude Code. `/setup doctor` measures these limits after a write.
 
-Use `AGENTS.md` as the sole repository source, with only the include and Claude-specific lines in `CLAUDE.md`. Keep committed content generic: no personal, customer or organization names or machine paths. Tell the user to keep `CLAUDE.local.md` and backups out of git. The `## Agent skills` block and review-gate adoption line belong to the core path of `/setup`; preserve them once in the source, and point to `/setup` for missing entries.
+Use `AGENTS.md` as the sole repository source, with only the include and Claude-specific lines in `CLAUDE.md`. Keep committed content generic: no personal, customer or organization names or machine paths. Tell the user to keep `CLAUDE.local.md` and backups out of git. The `## Agent skills` block and review-gate adoption line belong to the core path of `/setup`; preserve them once in the source, and point to `/setup` for missing entries. Refresh an installed host role through `/setup instructions`.
 
 Setup omits `GEMINI.md` because Antigravity App, CLI and IDE read it cumulatively with `AGENTS.md` (docs checked 15/12/2026).
 
