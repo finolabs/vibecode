@@ -7,7 +7,7 @@ Yes: Save auto in the named target. The lead coordinates. Helpers get tasks via 
 No: Keep the mode; ask later.
 Undo: /setup mode manual or suggest.
 Choices: "Yes, allow handoffs" / "No, keep the mode".
-3. In auto, preview `set --auto-gate on|off`. Ask G3: "Turn on the Claude Code gate for file edits and recognized Bash branch or worktree starts? It also checks covered planning, task and implementation Skill calls. Paths and Bash commands are read only in memory."
+3. In auto, preview `set --auto-gate on|off`. Ask G3: "Turn on the Claude Code gate for file edits and recognized Bash branch or worktree starts? It also denies recognized writes inside Bash commands to files the host may not write and checks covered planning, task and implementation Skill calls. It runs read-only Git checks before and after some Bash calls and can pause the next Bash calls. It reads the `Host role` answer and the start of typed prompts for exceptions. Paths and Bash commands are read only in memory. The gate keeps digests and times in the private state folder."
 Yes: Save it.
 No: Keep that setting; ask later.
 Undo: /setup mode auto-gate off.
