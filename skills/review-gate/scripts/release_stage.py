@@ -58,7 +58,7 @@ def plan_count(pr, label, default=None):
 def unit_diff(git, unit):
     """The changed lines and paths from the unit's own merge base."""
     entries, base, head = gate.unit_numstat(git, unit)
-    return sum(size for size, _ in entries), {path for _, names in entries for path in names}, base, head
+    return sum(size for size, _, _ in entries), {path for _, names, _ in entries for path in names}, base, head
 
 
 def excess_tests(root, git, unit, paths, merge_base, head):
