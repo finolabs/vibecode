@@ -449,9 +449,14 @@ def record_ended(code, ident):
         import away_lease  # the plugin's safe ledger append: no-follow, owner-checked, one appended line
         away_lease.append_ledger({'event': 'ended', 'id': ident,
                                   'ts': datetime.now(timezone.utc).isoformat(timespec='seconds'), 'exit': code})
-        return True
     except Exception:
         return False
+    try:
+        from auto_gate import close_run
+        close_run(ident)
+    except Exception:
+        pass  # the child's exit and the existing ended line still stand
+    return True
 
 
 def stage_event_drain(sandbox=None):

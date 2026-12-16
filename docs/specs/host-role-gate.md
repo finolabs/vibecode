@@ -27,7 +27,7 @@ A role-policy sample of 13,014 main-session Bash calls and accompanying file too
 
 The owner can choose `Host does it` in the host's single-choice question with header `Host role`, the code in its question text and exactly two labels, `Host does it` and `Hand off`. The hook consumes the native answer from the completed question response. Free text and answers supplied as tool input confer no exception. The owner can also type `/delegate host <task>` or `/finolabs-vibecode:delegate host <task>` at the beginning of a prompt. That opens an exception whose first otherwise-held write claims the branch. A Skill invocation or a message containing the command elsewhere confers no exception. A settled afk decision under a live lease covering the repository can record `afk.py log --kind decision ... --host-task <code>`. The Bash completion binds the marked code to that turn.
 
-The hook keys the exception and minor-edit count by a digest of `session_id` and `prompt_id`. A message that preserves `prompt_id` preserves the current turn. A new id starts fresh and requires routing again. Without a prompt id, neither allowance is available. `Hand off` and a subsequent implementation handoff on the branch terminate the exception. A keep opens starts only. With the gate enabled, `record.py keep` refuses `needs-context`, `brief-costs-more`, `hard-grade` and `no-delegate` for implementation and planning.
+The hook keys the exception and minor-edit count by a digest of `session_id` and `prompt_id`. A message that preserves `prompt_id` preserves the current turn. A new id starts fresh and requires routing again. Without a prompt id, neither allowance nor the same-turn Bash pause is available. The post hook can still report an observed change. `Hand off` and a subsequent implementation handoff on the branch terminate the exception. A keep opens starts only. With the gate enabled, `record.py keep` refuses `needs-context`, `brief-costs-more`, `hard-grade` and `no-delegate` for implementation and planning.
 
 ## Advisory rules and limits
 
@@ -38,7 +38,7 @@ The owner accepted these 0.4.1 limits:
 - The first opaque write from a saved script can occur before the hook observes it. A background write after the post hook can escape it. Another writer can cause an observed change in a checkout with no open dispatch.
 - Checkouts reached only through shell variables or a script's internal paths, files outside Git, MCP tools that run code and Codex or Antigravity hosts are outside coverage.
 - The hook cannot tell who supplied a new session's initial prompt when it begins with the typed exception command. A user-typed planning slash command can load without a model Skill call. Its subsequent writes still use the ordinary path policy.
-- Instruction files are recognized by conventional names and locations. The file tools do not inspect contents.
+- Instruction files are recognized by conventional names and locations. The file tools do not inspect contents. A file tool targeting the Git metadata needed to identify its branch allows silently to avoid reading the target itself.
 - Status, the hook payload and retained observations are bounded. Missing or unreadable data and timeouts allow silently.
 
 Platform scope is Claude Code on macOS, where the underlying hook events were probed, and Linux through fixtures and CI. Native Windows is planned for 0.5.0.

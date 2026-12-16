@@ -1799,9 +1799,14 @@ def packet_check(args):
 
 
 def log(folder, args):
+    host_task = getattr(args, 'host_task', None)
     decision_flags = ('rung', 'settled', 'precedents', 'topic', 'project', 'decision', *FIELDS, 'approve_request')
     if args.kind != 'decision' and any(getattr(args, key) is not None for key in decision_flags):
         raise Refusal('decision fields (--rung, --settled, --precedents, --topic, --project, --decision and the row fields) belong to --kind decision only')
+    if host_task is not None:
+        from auto_gate import CODE
+        if args.kind != 'decision' or args.settled != 'yes' or not CODE.fullmatch(host_task):
+            raise Refusal('--host-task needs a settled yes decision and a current host role code')
     current = now()
     code, lease, _ = lease_guard(folder, current)
     if args.kind == 'idle' and code in {'expired', 'stopped', 'setup-changed'}:
@@ -1856,20 +1861,29 @@ def log(folder, args):
     if args.kind == 'decision' and args.approve_request is not None:
         attempt(args)  # the row itself must be valid before the approval is stored
         permit = permit_subject(args)
-    if args.item is not None:
-        fields['item'] = mark_item(folder, args, current)  # the last refusal before anything is written
-    # Every other check passes before the decision line reaches the ledger.
-    identifier = decide(args, current, lease, repository) if args.kind == 'decision' else None
-    if identifier:
-        fields['decision'] = identifier
-    append_log(folder, dict(time=current, tier=KINDS[args.kind], kind=args.kind, **fields, note=note), current)
-    if permit is not None:
-        import away_lease
-        if not away_lease.record_permit(permit, current):
-            raise Refusal('--approve-request needs a live lease')
-        # A record for the user's return; `check` never reads or consumes this kind.
-        append_log(folder, dict(time=current, tier=2, kind='permit', subject=permit, decision=identifier, note=''),
-                   current)
+    from contextlib import nullcontext
+
+    approval = nullcontext(True)
+    if host_task is not None:
+        from auto_gate import afk_code
+        approval = afk_code(host_task, os.getcwd(), lease['id'])
+    with approval as live:
+        if not live:
+            raise Refusal('--host-task needs a current host role code for this repository')
+        if args.item is not None:
+            fields['item'] = mark_item(folder, args, current)  # the last refusal before anything is written
+        # Every other check passes before the decision line reaches the ledger.
+        identifier = decide(args, current, lease, repository) if args.kind == 'decision' else None
+        if identifier:
+            fields['decision'] = identifier
+        append_log(folder, dict(time=current, tier=KINDS[args.kind], kind=args.kind, **fields, note=note), current)
+        if permit is not None:
+            import away_lease
+            if not away_lease.record_permit(permit, current):
+                raise Refusal('--approve-request needs a live lease')
+            # A record for the user's return; `check` never reads or consumes this kind.
+            append_log(folder, dict(time=current, tier=2, kind='permit', subject=permit, decision=identifier, note=''),
+                       current)
     print(identifier if identifier else 'afk action logged')
 
 
@@ -2155,6 +2169,7 @@ def main(argv=None):
     for key in ('task', 'pr', 'run', 'head', 'note', 'decision', 'rung', 'settled', 'precedents', 'topic', 'project', *FIELDS):
         record.add_argument('--' + key)
     record.add_argument('--approve-request')
+    record.add_argument('--host-task')
     record.add_argument('--session')
     record.add_argument('--item')
     record.add_argument('--done', action='store_true')

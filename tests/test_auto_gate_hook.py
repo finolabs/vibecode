@@ -1,16 +1,18 @@
 """Exercise actual hook stdout and exits, using only a synthetic account home."""
 
-import fcntl
 import hashlib
 import json
 import os
+import re
+import select
+import shlex
 import subprocess
 import sys
 import tempfile
 import unittest
-from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from types import SimpleNamespace
 from time import monotonic
 
 from tests.test_auto_gate import make_worktree
@@ -22,10 +24,26 @@ HOOK = ROOT / "scripts/auto_gate_hook.py"
 BOOT = '''import pwd, runpy, sys
 from types import SimpleNamespace
 account_home = sys.argv.pop(1)
+import os, shlex
 pwd.getpwuid = lambda uid: SimpleNamespace(pw_dir=account_home)
 sys.dont_write_bytecode = True
 script = sys.argv.pop(1)
 {setup}
+if script.endswith("/auto_gate_hook.py") and "shell_writes" not in sys.modules:
+    def reader_fixture(command, cwd, _home):
+        """Use explicit fixture forms so these tests do not need the separately shipped reader."""
+        try:
+            words = shlex.split(command)
+        except ValueError:
+            words = []
+        targets = [os.path.abspath(os.path.join(cwd, word)) for word in words[1:]] if words[:1] == ["fixture-write"] else []
+        applies = [os.path.abspath(os.path.join(cwd, words[1]))] if words[:1] == ["fixture-patch"] else []
+        paths = [os.path.normpath(word) for word in words if os.path.isabs(word)]
+        return SimpleNamespace(targets=sorted(set(targets)), applies=applies, paths=paths,
+                               opaque=not targets and not applies, moves=words[:2] in (["git", "merge"], ["git", "worktree"],
+                                                                                    ["git", "switch"], ["git", "checkout"]),
+                               harmless=words[:2] == ["git", "status"])
+    sys.modules["shell_writes"] = SimpleNamespace(read=reader_fixture)
 sys.argv[0] = script
 runpy.run_path(script, run_name="__main__")
 '''
@@ -43,16 +61,21 @@ class AutoGateHookTest(unittest.TestCase):
         (self.repo / ".git/HEAD").write_text("ref: refs/heads/x\n")
         self.config = self.home / ".finolabs/vibecode/host.md"
         self.config.parent.mkdir(parents=True)
+        self.init_git(self.repo)
         self.config.write_text("## Delegation mode\nauto\n## Auto gate\non\n")
         self.folder = self.home / ".finolabs/vibecode/state/auto-gate"
         self.common = hashlib.sha256(os.fsencode(self.repo / ".git")).hexdigest()[:12]
         self.key = self.branch_key("x")
         self.state = self.folder / (self.key + ".json")
-        self.env = {"HOME": str(self.home / "decoy"), "ORCHESTRATION_HOST_CONFIG": str(self.config),
+        self.env = {"PATH": "/usr/bin:/bin", "HOME": str(self.home / "decoy"), "ORCHESTRATION_HOST_CONFIG": str(self.config),
                     "FNL_STATE_DIR": str(self.home / "decoy"), "XDG_STATE_HOME": str(self.home / "decoy"),
                     "CLAUDE_PLUGIN_ROOT": str(ROOT)}
         self.payload = self.file_call(self.repo / "synthetic.txt")
         self.setup = 'sys.path.insert(0, ' + repr(str(ROOT / 'scripts')) + ')'
+
+    def init_git(self, repo):
+        subprocess.run(["/usr/bin/git", "init", "-q", str(repo)], check=True,
+                       env={"HOME": str(self.home), "PATH": "/usr/bin:/bin"}, capture_output=True)
 
     def file_call(self, path, tool="Write", cwd=None, **event):
         field = "notebook_path" if tool == "NotebookEdit" else "file_path"
@@ -85,48 +108,6 @@ class AutoGateHookTest(unittest.TestCase):
         decision = json.loads(output)["hookSpecificOutput"]
         self.assertEqual(decision["hookEventName"], "PreToolUse")
         self.assertEqual(decision["permissionDecision"], "deny")
-
-    def assert_exhausted(self, output):
-        self.assertEqual(len(output.splitlines()), 1)
-        self.assertEqual(json.loads(output), {"hookSpecificOutput": {
-            "hookEventName": "PreToolUse",
-            "additionalContext": "Auto gate: No keep or handoff decision recorded for this branch after three denials."}})
-
-    def assert_handoff_deny(self, output):
-        self.assert_deny(output)
-        reason = json.loads(output)["hookSpecificOutput"]["permissionDecisionReason"]
-        self.assertIn("handed off", reason)
-        self.assertIn("record.py keep --branch <name>", reason)
-        self.assertIn("reason", reason)
-        self.assertIn("repeat the same call", reason.lower())
-        self.assertIn("retry without", reason.lower())
-
-    def assert_handoff_exhausted(self, output):
-        self.assertEqual(len(output.splitlines()), 1)
-        self.assertEqual(json.loads(output), {"hookSpecificOutput": {
-            "hookEventName": "PreToolUse",
-            "additionalContext": "Auto gate: Three denials. No keep recorded after the handoff for this branch."}})
-
-    def test_each_write_tool_denies_three_times_then_adds_context(self):
-        for tool in ("Write", "Edit", "MultiEdit", "NotebookEdit"):
-            with self.subTest(tool=tool):
-                self.state.unlink(missing_ok=True)
-                payload = self.file_call(self.repo / "synthetic.txt", tool)
-                for _ in range(3):
-                    self.assert_deny(self.run_hook(payload))
-                capped = self.state.read_bytes()
-                for _ in range(2):
-                    self.assert_exhausted(self.run_hook(payload))
-                    self.assertEqual(self.state.read_bytes(), capped)
-        self.assertFalse((self.home / "decoy").exists())
-
-    def test_denial_explains_retry_and_names_both_branch_commands(self):
-        decision = json.loads(self.run_hook())["hookSpecificOutput"]
-        reason = decision["permissionDecisionReason"]
-        self.assertTrue(reason.startswith("A retry without a recorded decision is denied. "), reason)
-        self.assertIn("ledger.py start --kind implement --branch <name> --checkout <path>", reason)
-        self.assertIn("record.py keep --branch <name>", reason)
-        self.assertIn("Repeat the same call after recording the decision.", reason)
 
     def decoy_config(self, source):
         self.config.unlink()
@@ -232,6 +213,7 @@ class AutoGateHookTest(unittest.TestCase):
         setup = self.setup + f"""
 import settings
 from pathlib import Path
+from types import SimpleNamespace
 from time import monotonic
 real_load = settings.load
 real_delegation = settings.delegation
@@ -266,6 +248,7 @@ settings.delegation = delegation
         setup = self.setup + f"""
 import settings
 from pathlib import Path
+from types import SimpleNamespace
 from time import monotonic
 settings._TEST_JSON_PATH = True
 real_delegation = settings.delegation
@@ -362,52 +345,6 @@ auto_gate.fcntl.flock = contend
         self.assertEqual(self.run_hook(json.dumps({"hook_event_name": "PreToolUse", "tool_name": "Write", "cwd": str(self.home)})), "")
         self.assertFalse(self.folder.exists())
 
-    def test_stale_decision_and_denial_deny_again(self):
-        old = (datetime.now(timezone.utc) - timedelta(days=15)).isoformat()
-        recent = datetime.now(timezone.utc).isoformat()
-        self.seed(json.dumps({"decision": "keep", "decided": old, "denied": recent, "denial_count": 2}))
-        self.assert_deny(self.run_hook())
-        self.assert_exhausted(self.run_hook())
-        self.seed(json.dumps({"decision": "keep", "decided": old, "denied": old, "denial_count": 3}))
-        for _ in range(3):
-            self.assert_deny(self.run_hook())
-        self.assert_exhausted(self.run_hook())
-
-    def test_legacy_state_honors_decision_or_counts_one_denial(self):
-        recent = datetime.now(timezone.utc).isoformat()
-        self.seed(json.dumps({"decision": "keep", "decided": recent}))
-        self.assertEqual(self.run_hook(), "")
-        self.seed(json.dumps({"decision": "handoff", "decided": recent}))
-        self.assertEqual(self.run_hook(self.bash("git switch -c x")), "")
-        self.assert_handoff_deny(self.run_hook())
-        for count in ({}, {"denial_count": 1}):
-            with self.subTest(count=count):
-                self.seed(json.dumps({"denied": recent, **count}))
-                self.assert_deny(self.run_hook())
-                self.assertEqual(json.loads(self.state.read_text()), {"denied": recent, "denial_count": 2})
-                self.assert_deny(self.run_hook())
-                self.assert_exhausted(self.run_hook())
-
-    def test_file_calls_use_the_enclosing_checkout_of_the_target(self):
-        worktree = self.repo / ".finolabs/worktrees/fixture"
-        worktree.parent.mkdir(parents=True)
-        make_worktree(self.repo, worktree, "ref: refs/heads/fixture-worktree\n")
-        self.run_writer("keep")
-        target = worktree / "new/folders/fixture.txt"
-        self.assert_deny(self.run_hook(self.file_call(target)))
-        self.assertNotIn("denial_count", json.loads(self.state.read_text()))
-        branch_state = self.folder / (self.branch_key("fixture-worktree") + ".json")
-        self.assertEqual(json.loads(branch_state.read_text())["denial_count"], 1)
-        self.assertEqual(self.run_hook(self.file_call(self.repo / "fixture.txt", cwd=worktree)), "")
-
-        link = self.repo / "fixture-link"
-        link.symlink_to(target)
-        self.assert_deny(self.run_hook(self.file_call(link)))
-        folder_link = self.repo / "fixture-folder-link"
-        folder_link.symlink_to(worktree, target_is_directory=True)
-        self.assert_deny(self.run_hook(self.file_call(folder_link / "new/fixture.txt")))
-        self.assert_exhausted(self.run_hook(self.file_call(target)))
-
     def test_file_calls_without_a_valid_checkout_target_allow(self):
         for target in (self.home / "outside.txt", "relative.txt", None, 42, str(self.repo / "x") + "\0", "/" * 4097):
             with self.subTest(target=target):
@@ -416,165 +353,6 @@ auto_gate.fcntl.flock = contend
         notebook["tool_name"] = "NotebookEdit"
         self.assertEqual(self.run_hook(json.dumps(notebook)), "")
         self.assertFalse(self.folder.exists())
-
-    def test_file_exemptions_use_resolved_target_under_its_checkout_root(self):
-        for folder in ("briefs", "notes", "logs"):
-            (self.repo / ".finolabs" / folder).mkdir(parents=True)
-        source = self.repo / "fixture.py"
-        source.touch()
-        link = self.repo / ".finolabs/briefs/link.py"
-        link.symlink_to(source)
-        for after_handoff in (False, True):
-            with self.subTest(after_handoff=after_handoff):
-                if after_handoff:
-                    self.run_writer("implement")
-                for folder in ("briefs", "notes", "logs"):
-                    self.assertEqual(self.run_hook(self.file_call(self.repo / ".finolabs" / folder / "new/x.md")), "")
-                deny = self.assert_handoff_deny if after_handoff else self.assert_deny
-                for target in (self.repo / ".finolabs/other/x", link):
-                    deny(self.run_hook(self.file_call(target)))
-                self.assertEqual(json.loads(self.state.read_text())["denial_count"], 2)
-
-    def test_file_target_branch_and_content_stay_out_of_gate_state_and_output(self):
-        branch = "synthetic-private-branch"
-        target = self.repo / "synthetic-private-file"
-        content = "synthetic-private-content"
-        (self.repo / ".git/HEAD").write_text("ref: refs/heads/" + branch + "\n")
-        target.write_text(content)
-        payload = self.file_call(target)
-        event = json.loads(payload)
-        event["tool_input"]["content"] = content
-        payload = json.dumps(event)
-        setup = self.setup + f"""
-import os, sys
-def check_open(event, args):
-    if event == "open" and args[0] == {str(target)!r}:
-        os._exit(99)
-sys.addaudithook(check_open)
-"""
-        self.run_writer("implement")
-        outputs = [self.run_hook(payload, setup=setup) for _ in range(4)]
-        for output in outputs[:3]:
-            self.assert_handoff_deny(output)
-        self.assert_handoff_exhausted(outputs[3])
-        [state] = self.folder.iterdir()
-        for value in (str(target), target.name, branch, content):
-            self.assertNotIn(value, state.name + state.read_text() + "".join(outputs))
-
-    def test_subagent_bypasses_handoff_only_and_shares_the_undecided_count(self):
-        target = self.repo / "fixture.txt"
-        subagent = self.file_call(target, agent_id="synthetic-agent")
-        desktop = self.file_call(target, agent_type="synthetic-profile")
-        self.assert_deny(self.run_hook(subagent))
-        self.assert_deny(self.run_hook(desktop))
-        self.assert_deny(self.run_hook())
-        self.assert_exhausted(self.run_hook(subagent))
-        self.run_writer("implement")
-        self.assertEqual(self.run_hook(subagent), "")
-        self.assert_handoff_deny(self.run_hook(desktop))
-        for invalid in ("", 42):
-            self.assert_handoff_deny(self.run_hook(self.file_call(target, agent_id=invalid)))
-        self.assertEqual(self.run_hook(subagent), "")
-
-    def test_malformed_and_oversized_state_allow(self):
-        recent = datetime.now(timezone.utc).isoformat()
-        invalid_count = json.dumps({"decision": "keep", "decided": recent, "denied": recent, "denial_count": 4})
-        for data in ("{", "{}", "null", "x" * 4097, '{"denied":"bad"}', invalid_count):
-            with self.subTest(data=data[:40]):
-                self.seed(data)
-                self.assertEqual(self.run_hook(), "")
-                self.assertEqual(self.state.read_text(), data)
-
-    def test_symlinked_folder_allows(self):
-        self.folder.parent.mkdir(parents=True, exist_ok=True)
-        self.folder.symlink_to(self.repo, target_is_directory=True)
-        self.assertEqual(self.run_hook(), "")
-        self.assertFalse((self.repo / self.state.name).exists())
-
-    def test_symlinked_file_and_fifo_allow(self):
-        self.folder.mkdir(parents=True, mode=0o700)
-        self.state.symlink_to(self.config)
-        self.assertEqual(self.run_hook(), "")
-        self.state.unlink()
-        os.mkfifo(self.state)
-        self.assertEqual(self.run_hook(), "")
-
-    def test_foreign_owned_file_allows(self):
-        self.seed('{"denied":"2000-01-01T00:00:00+00:00"}')
-        info = self.state.stat()
-        setup = self.setup + f'''
-import os
-from types import SimpleNamespace
-original = os.fstat
-def foreign_state(fd):
-    info = original(fd)
-    if (info.st_dev, info.st_ino) == {(info.st_dev, info.st_ino)!r}:
-        return SimpleNamespace(st_uid=os.getuid() + 1, st_mode=info.st_mode, st_size=info.st_size)
-    return info
-os.fstat = foreign_state
-'''
-        self.assertEqual(self.run_hook(setup=setup), "")
-
-    def test_unreadable_state_allows(self):
-        if os.getuid() == 0:
-            self.skipTest("root bypasses mode-bit read restrictions")
-        self.seed('{"denied":"2000-01-01T00:00:00+00:00"}')
-        self.state.chmod(0)
-        self.addCleanup(self.state.chmod, 0o600)
-        self.assertEqual(self.run_hook(), "")
-
-    def test_unwritable_folder_allows(self):
-        self.folder.mkdir(parents=True, mode=0o700)
-        self.folder.chmod(0o500)
-        self.addCleanup(self.folder.chmod, 0o700)
-        self.assertEqual(self.run_hook(), "")
-        self.assertFalse(self.state.exists())
-
-    def test_failed_publish_or_readback_allows(self):
-        for function in ("write_state", "read_state"):
-            setup = self.setup + '\nimport auto_gate\n'
-            if function == "read_state":
-                setup += 'original = auto_gate.read_state\ncalls = 0\ndef fail(*a):\n global calls\n calls += 1\n if calls > 1: raise PermissionError()\n return original(*a)\nauto_gate.read_state = fail'
-            else:
-                setup += 'def fail(*a, **k): raise PermissionError()\nauto_gate.write_state = fail'
-            self.assertEqual(self.run_hook(setup=setup), "")
-
-    def test_lock_or_update_failure_allows_without_consuming_next_denial(self):
-        self.assert_deny(self.run_hook())
-        saved = self.state.read_bytes()
-        for target in ("auto_gate.fcntl.flock", "auto_gate.write_state"):
-            with self.subTest(target=target):
-                setup = self.setup + f'\nimport auto_gate\ndef fail(*a, **k): raise OSError()\n{target} = fail'
-                self.assertEqual(self.run_hook(setup=setup), "")
-                self.assertEqual(self.state.read_bytes(), saved)
-        self.assert_deny(self.run_hook())
-        self.assert_deny(self.run_hook())
-        self.assert_exhausted(self.run_hook())
-
-    def test_parallel_writes_claim_exactly_three_denials(self):
-        for stale in (False, True):
-            if stale:
-                self.seed('{"denied":"2000-01-01T00:00:00+00:00"}')
-            with ThreadPoolExecutor(max_workers=8) as pool:
-                outputs = list(pool.map(lambda _: self.run_hook(), range(8)))
-            denials = [output for output in outputs if '"permissionDecision"' in output]
-            self.assertEqual(len(denials), 3)
-            for output in denials:
-                self.assert_deny(output)
-            for output in outputs:
-                if output not in denials:
-                    self.assert_exhausted(output)
-            self.assertEqual(json.loads(self.state.read_bytes())["denial_count"], 3)
-
-    def test_alarm_allows_a_held_state_lock(self):
-        self.folder.mkdir(parents=True, mode=0o700)
-        fd = os.open(self.folder, os.O_RDONLY | os.O_DIRECTORY)
-        try:
-            fcntl.flock(fd, fcntl.LOCK_EX)
-            self.assertEqual(self.run_hook(), "")
-            self.assertFalse(self.state.exists())
-        finally:
-            os.close(fd)
 
     def test_alarm_allows_a_hung_input(self):
         proc = subprocess.Popen([sys.executable, "-I", "-c", BOOT.format(setup=self.setup),
@@ -600,8 +378,8 @@ os.fstat = foreign_state
             if path.is_file() and not path.is_symlink():
                 self.assertNotIn(command.encode(), path.read_bytes(), path)
 
-    def test_bash_start_of_work_denies_until_branch_limit(self):
-        # The claim is for the literal new branch; the fixture checkout is on x, so a file write there shares it.
+    def test_bash_start_denials_never_open_a_start(self):
+        # A deny leaves no state; a decision must name the literal new branch.
         for command, branch in (
                 ("git worktree add -b x p", "x"), ("cd r && git switch -c x", "x"), ("git checkout -B x", "x"),
                 ("git switch --create x; git status", "x"), ("cd 'r' && git checkout -b feature/x ;", "feature/x"),
@@ -619,15 +397,17 @@ os.fstat = foreign_state
                 ("git switch -c a..b; git switch -c x", "x"), ("git switch -c x{1,2} || git checkout -b x", "x"),
                 ("git switch -c 'x{1,2}'", "x{1,2}")):
             with self.subTest(command=command):
-                self.clear()
-                self.assert_deny(self.run_hook(self.bash(command)))
-                self.assertEqual([p.name for p in self.folder.iterdir()], [self.branch_key(branch) + ".json"])
-                self.assert_deny(self.run_hook(self.bash(command)))
-                self.assert_deny(self.run_hook() if branch == "x" else self.run_hook(self.bash(command)))
-                self.assert_exhausted(self.run_hook(self.bash(command)))
+                for _ in range(4):
+                    self.assert_deny(self.run_hook(self.bash(command)))
+                self.assertFalse(self.folder.exists())
+                current = json.dumps({"decision": "keep", "decided": datetime.now(timezone.utc).isoformat()})
+                self.folder.mkdir(parents=True, exist_ok=True, mode=0o700)
+                state = self.folder / (self.branch_key(branch) + ".json")
+                state.write_text(current)
+                self.assertEqual(self.run_hook(self.bash(command)), "")
                 self.assert_no_command_text(command)
-                for path in self.folder.iterdir():
-                    self.assertNotIn(("refs/heads/" + branch).encode(), path.read_bytes())
+                state.unlink()
+                self.folder.rmdir()
 
     def test_bash_start_without_a_literal_branch_makes_no_decision(self):
         for command in ("git worktree add --reason='a b' -f p main", "git worktree add --detach p",
@@ -639,33 +419,6 @@ os.fstat = foreign_state
             with self.subTest(command=command):
                 self.assertEqual(self.run_hook(self.bash(command)), "")
                 self.assertFalse(self.folder.exists())
-
-    def test_bash_claim_for_a_new_branch_then_writes_in_its_worktree(self):
-        # A dispatch records the branch first. The start passes and a host write needs a keep.
-        admin = self.repo / ".git/worktrees/p"
-        admin.mkdir(parents=True)
-        (admin / "commondir").write_text("../..\n")
-        (admin / "HEAD").write_text("ref: refs/heads/y\n")
-        worktree = self.home / "p"
-        worktree.mkdir()
-        (worktree / ".git").write_text("gitdir: %s\n" % admin)
-        self.run_writer("implement", extra=["--branch", "y"])
-        self.assertEqual(self.run_hook(self.bash("git worktree add -b y p")), "")
-        write = self.file_call(worktree / "synthetic.txt", cwd=worktree)
-        self.assert_handoff_deny(self.run_hook(write))
-        self.run_writer("keep", extra=["--branch", "y"])
-        self.assertEqual(self.run_hook(write), "")
-        # Another branch gets its own count; linked worktrees share a branch's count.
-        for _ in range(3):
-            self.assert_deny(self.run_hook())
-        self.assert_exhausted(self.run_hook())
-        (admin / "HEAD").write_text("ref: refs/heads/z\n")
-        self.assert_deny(self.run_hook(write))
-        self.assert_deny(self.run_hook(write))
-        (self.repo / ".git/HEAD").write_text("ref: refs/heads/z\n")
-        self.assert_deny(self.run_hook())
-        self.assert_exhausted(self.run_hook(write))
-        self.assertEqual(len(list(self.folder.iterdir())), 3)
 
     def test_no_decision_on_detached_head_unreadable_git_or_worker_mode(self):
         (self.repo / ".git/HEAD").write_text("0" * 40 + "\n")
@@ -722,16 +475,6 @@ os.fstat = foreign_state
                 self.assertEqual(self.run_hook(self.bash(command)), "")
                 self.assertFalse(self.folder.exists())
 
-    def test_bash_and_file_denials_share_one_count(self):
-        for first, second in ((self.bash("git worktree add -b x p"), self.payload),
-                              (self.payload, self.bash("git worktree add -b x p"))):
-            with self.subTest(first=first[:40]):
-                self.state.unlink(missing_ok=True)
-                self.assert_deny(self.run_hook(first))
-                self.assert_deny(self.run_hook(second))
-                self.assert_deny(self.run_hook(first))
-                self.assert_exhausted(self.run_hook(second))
-
     def test_bash_decision_in_window_and_bad_input_allow(self):
         self.seed(json.dumps({"decision": "keep", "decided": datetime.now(timezone.utc).isoformat()}))
         self.assertEqual(self.run_hook(self.bash("git switch -c x")), "")
@@ -778,7 +521,10 @@ os.fstat = foreign_state
         inside = json.dumps({"hook_event_name": "PreToolUse", "tool_name": "Bash", "cwd": str(sub),
                              "tool_input": {"command": "cd %s && git switch -c x" % other}})
         self.assert_deny(self.run_hook(inside))
-        self.assertEqual([p.name for p in self.folder.iterdir()], [self.state.name])
+        self.assertFalse(self.folder.exists())
+        now = datetime.now(timezone.utc).isoformat()
+        self.seed(json.dumps({"decision": "keep", "decided": now}))
+        self.assertEqual(self.run_hook(inside), "")
 
     def test_script_outside_plugin_root_makes_no_decision(self):
         for value in (None, str(self.home)):
@@ -862,10 +608,14 @@ os.fstat = foreign_state
         entries = [(event, group) for event, groups in manifest.items() for group in groups
                    if any("auto_gate_hook.py" in hook.get("command", "") + json.dumps(hook.get("args", []))
                           for hook in group["hooks"])]
-        self.assertEqual(len(entries), 1)
-        event, group = entries[0]
-        self.assertEqual((event, group["matcher"]), ("PreToolUse", "Write|Edit|MultiEdit|NotebookEdit|Bash|Monitor"))
-        self.assertEqual([hook.get("onFailure") for hook in group["hooks"]], ["continue"])
+        self.assertCountEqual([(event, group.get("matcher")) for event, group in entries], [
+            ("PreToolUse", "Write|Edit|MultiEdit|NotebookEdit|Bash|Monitor|Skill|AskUserQuestion"),
+            ("PostToolUse", "Bash|AskUserQuestion"),
+            ("PostToolUseFailure", "Bash"),
+            ("UserPromptSubmit", None),
+        ])
+        for _, group in entries:
+            self.assertEqual([hook.get("onFailure") for hook in group["hooks"]], ["continue"])
 
     def manifest_hook(self):
         hooks = json.loads((ROOT / ".claude-plugin/hooks.json").read_text())["hooks"]["PreToolUse"]
@@ -946,21 +696,21 @@ os.fstat = foreign_state
 
     def test_keep_line_holds_exactly_the_part_b_fields(self):
         self.routed_config("claude")
-        result = self.keep("--reason", "hard-grade", "--branch", "feature/kept")
+        result = self.keep("--reason", "never-delegated", "--branch", "feature/kept")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stderr, "")
         line = self.ledger_lines()[-1]
         self.assertEqual(set(line), {"event", "ts", "project", "kind", "level", "tasks", "reason", "route_by", "head",
                                      "branch", "checkout_id", "coord_session"})
         self.assertEqual((line["event"], line["kind"], line["level"], line["tasks"], line["reason"], line["route_by"]),
-                         ("keep", "implement", 2, 1, "hard-grade", "table"))
+                         ("keep", "implement", 2, 1, "never-delegated", "table"))
         self.assertEqual(line["branch"], self.branch_key("feature/kept").split("-")[1])
         self.assertIsNone(line["head"])  # the fixture checkout has no commit
         state = self.folder / (self.branch_key("feature/kept") + ".json")
         self.assertEqual(json.loads(state.read_text())["decision"], "keep")
         self.assertFalse(self.state.exists())
         self.routed_config("codex")
-        result = self.keep("--reason", "needs-context", "--missing", "live-state")
+        result = self.keep("--reason", "needs-context", "--missing", "live-state", "--kind", "advisor")
         self.assertEqual(result.returncode, 0, result.stderr)
         line = self.ledger_lines()[-1]
         self.assertEqual((line["reason"], line["missing"], line["branch"]),
@@ -985,7 +735,7 @@ os.fstat = foreign_state
     def test_failed_keep_line_writes_no_decision_and_no_receipt(self):
         self.routed_config("claude")
         (self.home / ".finolabs/vibecode/ledger.jsonl").mkdir(parents=True)  # the line cannot be appended
-        result = self.keep("--reason", "hard-grade")
+        result = self.keep("--reason", "never-delegated")
         self.assertNotEqual(result.returncode, 0)
         self.assertNotIn("keep receipt", result.stdout)
         self.assertEqual(result.stderr.count("\n"), 1, result.stderr)
@@ -1003,22 +753,23 @@ os.fstat = foreign_state
 
     def test_brief_costs_more_is_accepted_for_one_level_1_task_only(self):
         self.routed_config("codex")
+        self.env["FNL_AUTO_GATE"] = "off"
         result = self.keep_raw("--tasks", "1", "--level", "1", "--reason", "brief-costs-more")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertRegex(result.stdout, r"\Akeep route: codex \S+\nkeep receipt: tasks=1 reason=brief-costs-more "
                                         r"route_by=table\n\Z")
-        self.assertTrue(self.state.exists())
-        self.clear()
+        self.assertFalse(self.state.exists())
         for args in (("--tasks", "2", "--level", "1"), ("--tasks", "1", "--level", "2")):
             with self.subTest(args=args):
                 result = self.keep_raw(*args, "--reason", "brief-costs-more")
                 self.assertEqual(result.returncode, 2)
                 self.assertIn("record: keep refused", result.stderr)
-        self.assertEqual(list(self.folder.iterdir()), [])
+        self.assertFalse(self.folder.exists())
         self.assertEqual(len(self.ledger_lines()), 1)
 
     def test_keep_against_another_family_route_is_refused(self):
         self.routed_config("codex")
+        self.env["FNL_AUTO_GATE"] = "off"
         for reason in ("hard-grade", "brief-costs-more", "no-delegate", "user-choice"):
             with self.subTest(reason=reason):
                 result = self.keep("--reason", reason)
@@ -1030,8 +781,8 @@ os.fstat = foreign_state
 
     def test_keep_override_with_allowed_reason_writes_decision(self):
         self.routed_config("codex")
-        for args in (("--reason", "needs-context", "--missing", "too-large"), ("--reason", "never-delegated"),
-                     ("--reason", "user-choice", "--route-by", "user"), ("--reason", "needs-context", "--missing", "too-large", "--kind", "advisor")):
+        for args in (("--reason", "never-delegated"), ("--reason", "user-choice", "--route-by", "user"),
+                     ("--reason", "needs-context", "--missing", "too-large", "--kind", "advisor")):
             with self.subTest(args=args):
                 self.state.unlink(missing_ok=True)
                 result = self.keep(*args)
@@ -1045,11 +796,11 @@ os.fstat = foreign_state
 
     def test_keep_on_own_family_route_is_allowed(self):
         self.routed_config("claude")
-        result = self.keep("--reason", "hard-grade")
+        result = self.keep("--reason", "never-delegated")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertRegex(result.stdout, r"\Akeep route: claude \S+\nkeep receipt: tasks=1 reason=hard-grade route_by=table\n\Z")
+        self.assertRegex(result.stdout, r"\Akeep route: claude \S+\nkeep receipt: tasks=1 reason=never-delegated route_by=table\n\Z")
         self.assertTrue(self.state.exists())
-        result = self.keep("--reason", "hard-grade", "--coordinator", "codex")
+        result = self.keep("--reason", "user-choice", "--coordinator", "codex")
         self.assertEqual(result.returncode, 2)
 
     def test_keep_compares_the_exact_coordinator_install(self):
@@ -1057,26 +808,26 @@ os.fstat = foreign_state
         self.config.write_text("## Delegation mode\nauto\n## Auto gate\non\n\n" + MACHINE + "## Assignment matrix\n\n"
                                "- Consent: yes (2026-11-09)\n- Judge: host\n- claudealt: levels 1-5\n"
                                "- claude: levels 1-5\n- codex: levels 1-5\n\n")
-        result = self.keep("--reason", "hard-grade")
+        result = self.keep("--reason", "user-choice")
         self.assertEqual(result.returncode, 2)
         self.assertRegex(result.stderr, r"\Arecord: keep refused: the route picks claudealt \S+;")
         self.assertFalse(self.folder.exists())
-        result = self.keep_tasks(2, "--reason", "needs-context", "--missing", "too-large")
+        result = self.keep_tasks(2, "--reason", "never-delegated")
         self.assertEqual(result.returncode, 2)
         self.assertIn("route picks another install", result.stderr)
         self.assertFalse(self.folder.exists())
-        result = self.keep("--reason", "hard-grade", "--coordinator-install", "claudealt")
+        result = self.keep("--reason", "user-choice", "--coordinator-install", "claudealt")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertRegex(result.stdout, r"\Akeep route: claudealt \S+\nkeep receipt: tasks=1 reason=hard-grade route_by=table\n\Z")
+        self.assertRegex(result.stdout, r"\Akeep route: claudealt \S+\nkeep receipt: tasks=1 reason=user-choice route_by=table\n\Z")
         self.assertTrue(self.state.exists())
 
     def test_keep_routing_error_fails_open_with_warning(self):
         self.routed_config("codex")
-        result = self.keep("--reason", "hard-grade", setup="import route_pick\ndef fail(*a, **k): raise OSError()\n"
+        result = self.keep("--reason", "never-delegated", setup="import route_pick\ndef fail(*a, **k): raise OSError()\n"
                                                            "route_pick.answer = fail")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stderr, "record: keep route unavailable; recorded without the route check\n")
-        self.assertEqual(result.stdout, "keep receipt: tasks=1 reason=hard-grade route_by=table\n")
+        self.assertEqual(result.stdout, "keep receipt: tasks=1 reason=never-delegated route_by=table\n")
         self.assertTrue(self.state.exists())
 
     def test_keep_requires_level(self):
@@ -1096,7 +847,7 @@ os.fstat = foreign_state
 
     def test_keep_of_many_tasks_against_another_family_is_refused_under_auto(self):
         self.routed_config("codex")
-        result = self.keep_tasks(2, "--reason", "needs-context", "--missing", "too-large")
+        result = self.keep_tasks(2, "--reason", "never-delegated")
         self.assertEqual(result.returncode, 2)
         self.assertEqual(result.stdout, "")
         self.assertEqual(result.stderr, "record: keep refused: under Delegation mode auto the route picks another "
@@ -1110,22 +861,22 @@ os.fstat = foreign_state
         override = self.home / "override.md"
         override.write_text(self.config.read_text().replace("## Delegation mode\nauto", "## Delegation mode\nsuggest"))
         self.env["ORCHESTRATION_HOST_CONFIG"] = str(override)
-        result = self.keep_tasks(2, "--reason", "needs-context", "--missing", "too-large")
+        result = self.keep_tasks(2, "--reason", "never-delegated")
         self.assertEqual(result.returncode, 2)
         self.assertEqual(result.stdout, "")
         self.assertIn("route picks another install", result.stderr)
         self.assertFalse(self.folder.exists())
         # The environment may only turn the gate off: then no decision is written either way.
         self.env["FNL_DELEGATION_MODE"] = "suggest"
-        result = self.keep_tasks(2, "--reason", "needs-context", "--missing", "too-large")
+        result = self.keep_tasks(2, "--reason", "never-delegated")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertFalse(self.folder.exists())
 
     def test_keep_count_cap_allows_one_task_user_choice_own_family_and_suggest(self):
-        cases = (("codex", "auto", 1, ("--reason", "needs-context", "--missing", "too-large")),
+        cases = (("codex", "auto", 1, ("--reason", "never-delegated")),
                  ("codex", "auto", 3, ("--reason", "user-choice", "--route-by", "user")),
-                 ("claude", "auto", 3, ("--reason", "hard-grade")),
-                 ("codex", "suggest", 3, ("--reason", "needs-context", "--missing", "too-large")))
+                 ("claude", "auto", 3, ("--reason", "never-delegated")),
+                 ("codex", "suggest", 3, ("--reason", "never-delegated")))
         for first, mode, tasks, args in cases:
             with self.subTest(first=first, mode=mode, tasks=tasks):
                 self.state.unlink(missing_ok=True)
@@ -1181,7 +932,7 @@ os.fstat = foreign_state
         folder = ROOT / "skills/delegate/scripts"
         if kind == "keep":
             script = folder / "record.py"
-            args = ["keep", "--tasks", "1", "--reason", "needs-context", "--missing", "too-large", "--level", "2"]
+            args = ["keep", "--tasks", "1", "--reason", "never-delegated", "--level", "2"]
         else:
             script = folder / "ledger.py"
             args = ["start", "--project", "fixture", "--task", "fixture", "--kind", kind,
@@ -1205,41 +956,10 @@ os.fstat = foreign_state
                                         r"(record: keep route unavailable; recorded without the route check\n)?"
                                         r"(record: keep line not recorded in the ledger\n)?\Z")
         if kind == "keep":
-            self.assertEqual(result.stdout.splitlines()[-1], "keep receipt: tasks=1 reason=needs-context route_by=table")
+            self.assertEqual(result.stdout.splitlines()[-1], "keep receipt: tasks=1 reason=never-delegated route_by=table")
         else:
             self.assertRegex(result.stdout, r"^d\d{8}-\d{6}-[0-9a-f]{4}\n$")
         return result.stdout
-
-    def test_handoff_opens_start_and_level_one_keep_opens_host_write(self):
-        self.run_writer("implement", extra=["--branch", "x"])
-        self.assertEqual(self.run_hook(self.bash("git switch -c x")), "")
-        self.assert_handoff_deny(self.run_hook())
-        self.routed_config("codex")
-        result = self.keep_raw("--branch", "x", "--tasks", "1", "--level", "1", "--reason", "brief-costs-more")
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertRegex(result.stdout, r"\Akeep route: codex \S+\nkeep receipt: tasks=1 reason=brief-costs-more "
-                                        r"route_by=table\n\Z")
-        self.assertEqual(self.run_hook(), "")
-        self.assertEqual(self.run_hook(self.bash("git switch -c x")), "")
-
-    def test_latest_decision_resets_the_denial_count(self):
-        self.assert_deny(self.run_hook())
-        self.run_writer("keep")
-        self.assertEqual(self.run_hook(), "")
-        self.run_writer("implement")
-        for count in (1, 2):
-            self.assert_handoff_deny(self.run_hook())
-            self.assertEqual(json.loads(self.state.read_text())["denial_count"], count)
-        self.run_writer("implement")
-        state = json.loads(self.state.read_text())
-        self.assertEqual(state.keys(), {"decision", "decided"})
-        for count in (1, 2, 3):
-            self.assert_handoff_deny(self.run_hook())
-            after = json.loads(self.state.read_text())
-            if count == 1:
-                denied = after["denied"]
-            self.assertEqual(after, {**state, "denied": denied, "denial_count": count})
-        self.assert_handoff_exhausted(self.run_hook())
 
     def test_handoff_before_worktree_creation_binds_the_receipt_to_that_checkout(self):
         def git(*args):
@@ -1315,7 +1035,7 @@ os.fstat = foreign_state
 
     def test_keep_route_still_prints_when_gate_state_write_fails(self):
         self.routed_config("claude")
-        self.assert_deny(self.run_hook())
+        self.seed(json.dumps({"decision": "handoff", "decided": datetime.now(timezone.utc).isoformat()}))
         saved = self.state.read_bytes()
         setup = 'import auto_gate\ndef fail(*a, **k): raise PermissionError()\nauto_gate.write_state = fail'
         output = self.run_writer("keep", setup, extra=["--branch", "x"])
@@ -1323,39 +1043,6 @@ os.fstat = foreign_state
         self.assertEqual(self.state.read_bytes(), saved)
         self.assert_deny(self.run_hook())
         self.assert_deny(self.run_hook())
-        self.assert_exhausted(self.run_hook())
-        self.assert_exhausted(self.run_hook())
-
-    def test_live_away_lease_has_no_effect_on_gate(self):
-        from tests.test_afk import ORIGIN_CONFIG, SCRIPT, SETUP
-
-        self.config.write_text(self.config.read_text() + "\n" + SETUP)
-        (self.repo / ".git/config").write_text(ORIGIN_CONFIG)
-        (self.repo / ".git/refs/heads").mkdir(parents=True)
-
-        def calls():
-            self.run_writer("implement", extra=["--branch", "x"])
-            decision = json.loads(self.state.read_text())
-            outputs = [self.run_hook() for _ in range(4)]
-            capped = json.loads(self.state.read_text())
-            self.assertEqual({k: capped[k] for k in decision}, decision)
-            self.assertEqual(capped["denial_count"], 3)
-            self.run_writer("keep", extra=["--branch", "x"])
-            return outputs + [self.run_hook()]
-
-        without = calls()
-        self.state.unlink()
-        result = subprocess.run([sys.executable, "-I", "-c", BOOT.format(setup=""), str(self.home),
-                                 str(SCRIPT), "start"], cwd=self.repo, env=self.env, capture_output=True,
-                                text=True, timeout=5)
-        self.assertEqual(result.returncode, 0, result.stderr or result.stdout)
-        self.assertIn("afk started\n", result.stdout)
-        self.assertIn("Covered by this lease: yes\n", result.stdout)
-        self.assertEqual(calls(), without)
-        for output in without[:3]:
-            self.assert_handoff_deny(output)
-        self.assert_handoff_exhausted(without[3])
-        self.assertEqual(without[4], "")
 
     def test_writers_only_write_when_gate_enabled(self):
         for config, env in (("## Delegation mode\nauto\n", {}),
@@ -1366,3 +1053,523 @@ os.fstat = foreign_state
             self.run_writer("keep")
             self.run_writer("implement")
             self.assertFalse(self.state.exists())
+
+
+class HostRoleGateTest(unittest.TestCase):
+    """Exercise the standalone hook against real Git checkouts and synthetic host settings."""
+
+    # select-tests: reads scripts/auto_gate_bash.py
+    # select-tests: reads scripts/host_write_policy.py
+    # select-tests: reads docs/specs/host-role-gate.md
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.home = Path(temporary.name).resolve()
+        self.repo = self.home / "main-fixture"
+        self.env = {"HOME": str(self.home), "PATH": "/usr/bin:/bin", "CLAUDE_PLUGIN_ROOT": str(ROOT)}
+        self.config = self.home / ".finolabs/vibecode/host.md"
+        self.config.parent.mkdir(parents=True)
+        self.config.write_text("## Delegation mode\nauto\n## Auto gate\non\n")
+        self.state = self.home / ".finolabs/vibecode/state/host-role-gate"
+        self.repo.mkdir()
+        self.git("init", "-q", "-b", "fixture-main")
+        (self.repo / ".gitignore").write_text("ignored/\nAGENTS.override.md\n")
+        (self.repo / "tracked.txt").write_text("original\n")
+        (self.repo / "existing.csv").write_text("x,y\n")
+        self.git("add", ".")
+        self.git("commit", "-qm", "Initial fixture")
+        self.worktree = self.home / "linked-fixture"
+        self.git("worktree", "add", "-qb", "fixture-linked", str(self.worktree))
+
+    def git(self, *args, cwd=None):
+        proc = subprocess.run(
+            ["/usr/bin/git", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test",
+             "-c", "core.hooksPath=/dev/null", *args],
+            cwd=cwd or self.repo, env=self.env, capture_output=True, text=True, timeout=5,
+        )
+        self.assertEqual(proc.returncode, 0, (args, proc.stderr, proc.stdout))
+        return proc.stdout.strip()
+
+    def argv(self, script, setup=""):
+        bootstrap = f"sys.path.insert(0, {str(script.parent)!r})\n" + setup
+        return [sys.executable, "-I", "-c", BOOT.format(setup=bootstrap), str(self.home), str(script)]
+
+    def run_script(self, name, *args, cwd=None, setup=""):
+        script = ROOT / "skills/delegate/scripts" / name
+        return subprocess.run([*self.argv(script, setup), *args], cwd=cwd or self.repo,
+                              env=self.env, capture_output=True, text=True, timeout=8)
+
+    def payload(self, tool, data, *, cwd=None, kind="PreToolUse", turn="fixture-turn-1", ident="fixture-call", **values):
+        return json.dumps({"hook_event_name": kind, "tool_name": tool, "cwd": str(cwd or self.repo),
+                           "tool_input": data, "session_id": "fixture-session", "prompt_id": turn,
+                           "tool_use_id": ident, **values})
+
+    def hook(self, payload, setup=""):
+        proc = subprocess.run(self.argv(HOOK, setup), input=payload, env=self.env,
+                              capture_output=True, text=True, timeout=5)
+        self.assertEqual((proc.returncode, proc.stderr), (0, ""))
+        return json.loads(proc.stdout)["hookSpecificOutput"] if proc.stdout else {}
+
+    def file(self, path, *, tool="Write", **options):
+        return self.hook(self.file_event(path, tool=tool, **options))
+
+    def file_event(self, path, *, tool="Write", **options):
+        field = "notebook_path" if tool == "NotebookEdit" else "file_path"
+        return self.payload(tool, {field: str(path)}, **options)
+
+    def bash(self, command, *, setup="", **options):
+        return self.hook(self.payload("Bash", {"command": command}, **options), setup)
+
+    def prompt(self, text, *, turn="fixture-turn-1"):
+        self.assertEqual(self.hook(self.payload(None, {}, kind="UserPromptSubmit", turn=turn, prompt=text)), {})
+
+    def deny(self, output):
+        self.assertEqual(output.get("permissionDecision"), "deny", output)
+        return output["permissionDecisionReason"]
+
+    def test_path_policy_all_file_tools_and_bash_in_main_and_worktree(self):
+        allowed = (".finolabs/anything.json", "packages/docs/specs/overview.md", ".specify/memory/architecture.md",
+                   "notes/adr/0001.md", "decisions/design.md", "docs/context/terms.md", "docs/CONTEXT.md",
+                   "ignored/draft.py")
+        denied = ("src/module.py", "README.md", "CHANGELOG.md", "docs/file.md", "specs/plan.md", "specs/tasks.md",
+                  "specs/research.md", "specs/data-model.md", "specs/quickstart.md", "specs/contracts/tracked.md",
+                  "specs/ui.html", "samples/voice.wav", "samples/video.mp4", "data/new.csv", "specs/CLAUDE.md",
+                  "ignored/AGENTS.override.md", ".finolabs/AGENTS.md", "specs/rules/extra.md",
+                  ".specify/memory/constitution.md", "specs/SKILL.md")
+        for root in (self.repo, self.worktree):
+            for index, name in enumerate((*allowed, *denied)):
+                target = root / name
+                tool = ("Write", "Edit", "MultiEdit", "NotebookEdit")[index % 4]
+                with self.subTest(checkout=root.name, name=name, tool=tool):
+                    file_result = self.file(target, tool=tool, cwd=self.repo)
+                    shell_result = self.bash("fixture-write " + shlex.quote(str(target)), cwd=self.repo,
+                                             ident=f"{root.name}-{index}")
+                    if name in allowed:
+                        self.assertEqual(file_result, {})
+                        self.assertEqual(shell_result, {})
+                    else:
+                        self.deny(file_result)
+                        self.deny(shell_result)
+            self.deny(self.bash("fixture-patch " + shlex.quote(str(root))))
+        self.assertEqual(self.file(self.home / "outside.py"), {})
+
+    def test_minor_edit_shares_two_calls_across_tools_and_is_turn_scoped(self):
+        first = self.repo / "existing.csv"
+        second = self.repo / "another.docx"
+        second.touch()
+        brand_new = self.repo / "new.csv"
+        self.deny(self.file(brand_new))
+        self.deny(self.file(first, turn=None))
+        self.assertEqual(self.file(first), {})
+        command = "fixture-write " + shlex.join([str(first), str(first)])
+        self.assertEqual(self.bash(command), {})
+        first.write_text("edited,csv\n")
+        self.assertEqual(self.bash(command, kind="PostToolUse"), {})
+        self.deny(self.file(first, tool="Edit"))
+        self.deny(self.file(second))
+        self.assertEqual(self.file(second, turn="fixture-turn-2"), {})
+        for extension in ("pdf", "docx", "xlsx", "pptx", "csv"):
+            document = self.worktree / ("existing." + extension)
+            document.touch()
+            self.assertEqual(self.file(document, turn=extension), {})
+
+    def test_typed_exceptions_bind_one_branch_and_turn_but_skill_arguments_do_not_grant(self):
+        first, second = (root / "tracked.txt" for root in (self.repo, self.worktree))
+        for turn, command in (("one", "/delegate host fix example"), ("two", "/finolabs-vibecode:delegate host fix example")):
+            self.prompt(command, turn=turn)
+            self.assertEqual(self.file(self.worktree / "specs/context.md", turn=turn), {})
+            self.assertEqual(self.file(first, turn=turn), {})
+            self.prompt("A follow-up message", turn=turn)
+            self.assertEqual(self.file(first, turn=turn), {})
+            self.deny(self.file(second, turn=turn))
+            self.deny(self.file(first, turn=turn + "-new"))
+        for turn, raw in (("wrapped", "A peer sent /delegate host fix example"), ("space", " /delegate host fix"),
+                          ("empty", "/delegate host "), (None, "/delegate host fix")):
+            self.prompt(raw, turn=turn)
+            self.deny(self.file(first, turn=turn))
+        self.assertEqual(self.hook(self.payload("Skill", {"skill": "finolabs-vibecode:delegate", "args": "host fix"})), {})
+        self.deny(self.file(first))
+
+    def test_held_skills_and_later_handoff(self):
+        controlled = ("speckit-plan", "speckit-tasks", "speckit-implement", "speckit-converge",
+                      "writing-plans", "executing-plans", "test-driven-development")
+        for skill in controlled:
+            self.deny(self.hook(self.payload("Skill", {"skill": "plugin:" + skill})))
+        self.assertEqual(self.hook(self.payload("Skill", {"skill": "speckit-specify"})), {})
+        self.prompt("/delegate host implement example")
+        target = self.repo / "tracked.txt"
+        self.assertEqual(self.file(target), {})
+        self.assertEqual(self.hook(self.payload("Skill", {"skill": controlled[0]})), {})
+        self.start()
+        self.deny(self.file(target))
+        self.deny(self.hook(self.payload("Skill", {"skill": controlled[0]})))
+
+    def seed_code(self, branch="fixture-main", setup=""):
+        seed = '''import auto_gate
+print(auto_gate.issue_code(auto_gate.bucket(os.getcwd(), sys.argv[1], symbolic=True)))
+raise SystemExit(0)
+'''
+        proc = self.run_script("record.py", branch, setup=setup + "\n" + seed)
+        self.assertEqual((proc.returncode, proc.stderr), (0, ""))
+        code = proc.stdout.strip()
+        self.assertRegex(code, r"^[0-9a-f]{12}$")
+        return code
+
+    def question(self, code, *, turn="fixture-turn-1", ident="question", answer="Host does it",
+                 header="Host role", options=("Host does it", "Hand off"), multi=False, forged=False,
+                 pre=True, post_setup="", include_response=True):
+        message = "May the host do this task? " + code
+        data = {"questions": [{"header": header, "question": message, "multiSelect": multi,
+                               "options": [{"label": word, "description": "Fixture"} for word in options]}]}
+        if forged:
+            data["answers"] = {message: "Host does it"}
+        def event(kind):
+            response = {"tool_response": {"answers": {message: answer}}} if include_response else {}
+            return self.payload("AskUserQuestion", data, kind=kind, turn=turn, ident=ident, **response)
+        if pre:
+            self.assertEqual(self.hook(event("PreToolUse")), {})
+        self.assertEqual(self.hook(event("PostToolUse"), post_setup), {})
+
+    def test_question_accepts_only_a_current_unused_native_choice_for_one_branch(self):
+        first, second = self.repo / "tracked.txt", self.worktree / "tracked.txt"
+        code = self.seed_code()
+        self.question(code, forged=True)
+        self.deny(self.file(first))
+        self.question(code, pre=False)
+        self.deny(self.file(first))
+        self.question(code, answer="yes, go ahead")
+        self.deny(self.file(first))
+        self.question(code, include_response=False)
+        self.question(code, multi=True)
+        self.question(code, options=("Host does it", "Later"))
+        self.question(code, header="Other")
+        self.question("0" * 12)
+        self.deny(self.file(first))
+        self.question(code, turn=None)
+        self.deny(self.file(first, turn=None))
+        self.question(code)
+        self.assertEqual(self.file(first), {})
+        self.deny(self.file(second))
+        self.question(code, turn="next")
+        self.deny(self.file(first, turn="next"))
+        old = self.seed_code(setup="import auto_gate\nauto_gate.clock = lambda: 1")
+        self.question(old, turn="later")
+        self.deny(self.file(first, turn="later"))
+        self.question(self.seed_code(), answer="Hand off")
+        self.deny(self.file(first))
+
+    def test_record_exception_routes_against_candidates_and_quota_freshness(self):
+        from tests.test_route_pick import MACHINE
+
+        self.config.write_text(self.config.read_text() + "\n" + MACHINE + "\n## Assignment matrix\n\n"
+                               "- Consent: yes (2026-11-09)\n- Judge: host\n- codex: levels 1-5\n\n")
+        args = ("exception", "--branch", "fixture-main", "--kind", "implement", "--level", "2")
+        offered = self.run_script("record.py", *args)
+        self.assertEqual((offered.returncode, offered.stdout), (2, ""))
+        self.assertIn("the route picks codex ", offered.stderr)
+        shared = subprocess.run([*self.argv(ROOT / "scripts/record.py"), *args], cwd=self.repo,
+                                env=self.env, capture_output=True, text=True, timeout=8)
+        self.assertEqual((shared.returncode, shared.stdout, shared.stderr),
+                         (offered.returncode, offered.stdout, offered.stderr))
+        for measured, expected in (("11:00:00", 2), ("11:16:00", 0)):
+            reading = f"Quota codex/default: measured 2026-12-16T{measured}Z; main session: 1% remaining, resets 2026-12-16T13:00:00Z"
+            setup = f'''import quota_probe, route_pick
+from datetime import datetime, timezone
+quota_probe.now = lambda: datetime(2026, 12, 16, 11, 30, tzinfo=timezone.utc)
+route_pick.routing_evidence = lambda text: ([{reading!r}], {{"codex": {{"default"}}}})
+'''
+            result = self.run_script("record.py", *args, setup=setup)
+            self.assertEqual(result.returncode, expected, (result.stdout, result.stderr))
+            if expected:
+                self.assertEqual(result.stdout, "")
+                self.assertIn("quota_probe.py read --family codex", result.stderr)
+            else:
+                code, reason = result.stdout.splitlines()
+                self.assertRegex(code, r"^[0-9a-f]{12}$")
+                self.assertEqual(reason, "drop codex: out of quota")
+                self.question(code, turn="fresh")
+                self.assertEqual(self.file(self.repo / "tracked.txt", turn="fresh"), {})
+        for evidence in ("Quota codex: rate-limit marker 2026-12-16T10:00:00Z; out of quota until 2026-12-16T13:00:00Z (advisory)",
+                         "Recorded quota codex - 2026-12-16T13:00:00Z"):
+            setup = f'''import quota_probe, route_pick
+from datetime import datetime, timezone
+quota_probe.now = lambda: datetime(2026, 12, 16, 11, 30, tzinfo=timezone.utc)
+route_pick.routing_evidence = lambda text: ([{evidence!r}], {{"codex": {{"default"}}}})
+'''
+            result = self.run_script("record.py", *args, setup=setup)
+            self.assertEqual(result.returncode, 0, (result.stdout, result.stderr))
+            self.assertIn("drop codex: out of quota", result.stdout)
+
+    def test_afk_log_binds_only_under_live_covering_lease_on_bash_completion(self):
+        from tests.test_afk import ORIGIN_CONFIG, ROWS, SETUP
+
+        self.config.write_text(self.config.read_text() + "\n" + SETUP)
+        with (self.repo / ".git/config").open("a") as stream:
+            stream.write("\n" + ORIGIN_CONFIG)
+        code = self.seed_code()
+        row = ROWS["host yes"][0]
+        args = ("log", "--kind", "decision", "--project", "fixture", "--topic", "fixture",
+                "--precedents", "0", *row, "--host-task", code)
+        command = "python3 -I " + shlex.join([str(ROOT / "skills/delegate/scripts/afk.py"), *args])
+        self.assertEqual(self.run_script("afk.py", *args).returncode, 3)
+        self.assertEqual(self.bash(command, kind="PostToolUse"), {})
+        self.deny(self.file(self.repo / "tracked.txt"))
+        started = self.run_script("afk.py", "start")
+        self.assertEqual(started.returncode, 0, started.stdout)
+        self.assertIn("Covered by this lease: yes", started.stdout)
+        self.assertEqual(self.bash(command), {})
+        logged = self.run_script("afk.py", *args)
+        self.assertEqual(logged.returncode, 0, (logged.stdout, logged.stderr))
+        self.assertNotIn(code, logged.stdout)
+        self.deny(self.file(self.repo / "tracked.txt"))
+        self.assertEqual(self.bash(command, kind="PostToolUseFailure"), {})
+        self.deny(self.file(self.repo / "tracked.txt"))
+        self.assertEqual(self.bash(command, kind="PostToolUse"), {})
+        self.assertEqual(self.file(self.repo / "tracked.txt"), {})
+        self.deny(self.file(self.worktree / "tracked.txt", cwd=self.worktree))
+        self.assertEqual(self.bash(command, kind="PostToolUse", turn="next"), {})
+        self.deny(self.file(self.repo / "tracked.txt", turn="next"))
+
+    def start(self, agent="subagent", *, cwd=None):
+        result = self.run_script("ledger.py", "start", "--project", "fixture", "--task", "fixture",
+                                 "--kind", "implement", "--grade", "easy", "--agent", agent, "--budget", "5",
+                                 "--level", "1", cwd=cwd)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result.stdout.strip()
+
+    def test_subagent_needs_matching_open_implementation_and_finish_or_ended_closes(self):
+        one, two = self.repo / "tracked.txt", self.worktree / "tracked.txt"
+        agent = {"agent_id": "fixture-agent"}
+        self.deny(self.file(one, **agent))
+        other = self.start(agent="claude", cwd=self.worktree)
+        self.deny(self.file(two, **agent))
+        ident = self.start()
+        self.assertEqual(self.file(one, **agent), {})
+        self.assertEqual(self.bash("fixture-write " + shlex.quote(str(one)), **agent), {})
+        self.deny(self.file(two, **agent))
+        self.deny(self.file(one))
+        failed = self.run_script("ledger.py", "finish", ident, "--outcome", "error")
+        self.assertEqual(failed.returncode, 0, failed.stderr)
+        self.deny(self.file(one, **agent))
+        ident = self.start()
+        end = self.run_script("delegate_env.py", setup=f"import delegate_env\nassert delegate_env.record_ended(7, {ident!r})\nraise SystemExit(0)")
+        self.assertEqual((end.returncode, end.stdout, end.stderr), (0, "", ""))
+        self.deny(self.file(one, **agent))
+        ledger = self.home / ".finolabs/vibecode/ledger.jsonl"
+        self.assertEqual(json.loads(ledger.read_text().splitlines()[-1])["exit"], 7)
+        self.assertNotEqual(ident, other)
+
+    def test_keep_refuses_four_reasons_and_only_opens_starts(self):
+        for kind in ("plan", "implement"):
+            for reason in ("needs-context", "brief-costs-more", "hard-grade", "no-delegate"):
+                result = self.run_script("record.py", "keep", "--tasks", "1", "--kind", kind, "--level", "1",
+                                         "--reason", reason)
+                self.assertEqual((result.returncode, result.stdout), (2, ""))
+                self.assertIn("record.py exception", result.stderr)
+        self.deny(self.bash("git switch -c fixture-branch"))
+        result = self.run_script("record.py", "keep", "--branch", "fixture-branch", "--tasks", "1", "--level", "1",
+                                 "--reason", "never-delegated")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.bash("git switch -c fixture-branch"), {})
+        self.deny(self.file(self.repo / "tracked.txt"))
+
+    def test_saved_bash_write_post_failure_and_three_call_pause(self):
+        target = self.repo / "tracked.txt"
+        script = self.home / "fixture-saved.py"
+        script.write_text("from pathlib import Path\nPath('tracked.txt').write_text('updated by fixture')\n")
+        command = shlex.join([sys.executable, str(script)])
+        self.assertEqual(self.bash(command), {})
+        actual = subprocess.run([sys.executable, str(script)], cwd=self.repo, env=self.env,
+                                capture_output=True, timeout=5)
+        self.assertEqual(actual.returncode, 0, actual.stderr)
+        warning = self.bash(command, kind="PostToolUseFailure")
+        self.assertIn("Bash changed a file", warning["additionalContext"])
+        self.assertEqual(self.bash(command, kind="PostToolUseFailure"), {})
+        controls = (ROOT / "skills/delegate/scripts/record.py", ROOT / "skills/delegate/scripts/ledger.py",
+                    ROOT / "skills/verify/scripts/verify_claim.py", ROOT / "skills/delegate/scripts/delegate_env.py")
+        for index, (tool, args) in enumerate(zip(controls, (["exception"], ["start"], [], []))):
+            invocation = shlex.join(["python3", "-I", str(tool), *args])
+            self.assertEqual(self.bash(invocation, ident=f"control-{index}"), {})
+            self.assertEqual(self.bash(invocation, ident=f"control-{index}", kind="PostToolUse"), {})
+        dispatch = shlex.join(["cd", str(self.worktree)]) + " && " + shlex.join(["python3", "-I", str(controls[-1])])
+        self.assertEqual(self.bash(dispatch, ident="relative-dispatch"), {})
+        self.assertEqual(self.bash("git status", setup="import auto_gate_bash\nauto_gate_bash.git = lambda *a, **k: os._exit(98)"), {})
+        for _ in range(3):
+            self.assertIn("before continuing", self.deny(self.bash("fixture-other")))
+        self.assertEqual(self.bash("fixture-other", ident="fourth"), {})
+        self.deny(self.bash("fixture-write " + str(target)))
+        self.assertEqual(self.bash(command, ident="later-change"), {})
+        target.write_text("A different size for the next change\n")
+        self.assertEqual(self.bash(command, ident="later-change", kind="PostToolUse")["additionalContext"],
+                         warning["additionalContext"])
+        self.deny(self.bash("fixture-other"))
+        self.assertEqual(self.bash("fixture-other", turn="next"), {})
+        self.start()
+        self.assertEqual(self.bash("fixture-other"), {})
+        self.deny(self.bash("fixture-write " + str(target)))
+
+    def test_git_commit_of_existing_content_merge_and_open_run_are_quiet(self):
+        target = self.repo / "tracked.txt"
+        target.write_text("Existing work already on disk\n")
+        command = "git commit -am update"
+        self.assertEqual(self.bash(command), {})
+        self.git("commit", "-qam", "Commit existing content")
+        self.assertEqual(self.bash(command, kind="PostToolUse"), {})
+
+        source = self.worktree / "delegated.txt"
+        source.write_text("Merge from another branch\n")
+        self.git("add", "delegated.txt", cwd=self.worktree)
+        self.git("commit", "-qm", "Change branch content", cwd=self.worktree)
+        command = "git merge --no-edit fixture-linked"
+        self.assertEqual(self.bash(command), {})
+        self.git("merge", "--no-edit", "fixture-linked")
+        self.assertEqual(self.bash(command, kind="PostToolUse"), {})
+
+        self.start()
+        command = "fixture-saved script"
+        self.assertEqual(self.bash(command), {})
+        target.write_text("A delegate may be writing now\n")
+        self.assertEqual(self.bash(command, kind="PostToolUse"), {})
+
+    def test_bash_write_and_commit_in_one_call_is_observed_in_linked_worktree(self):
+        command = "fixture-saved script && git commit -am update"
+        self.assertEqual(self.bash(command, cwd=self.worktree), {})
+        (self.worktree / "tracked.txt").write_text("New bytes created during the call\n")
+        self.git("commit", "-qam", "Write and commit", cwd=self.worktree)
+        warning = self.bash(command, cwd=self.worktree, kind="PostToolUse")
+        self.assertIn("Bash changed a file", warning["additionalContext"])
+
+    def test_bash_diff_adds_paths_and_an_opaque_new_document_does_not_become_minor(self):
+        target = self.repo / "new.pdf"
+        command = "fixture-saved script"
+        self.assertEqual(self.bash(command), {})
+        target.write_bytes(b"sample PDF bytes")
+        response = {"bashEditDiff": {"changedFiles": [{"filePath": str(target)}]}}
+        self.assertIn("Bash changed a file", self.bash(command, kind="PostToolUse", tool_response=response)["additionalContext"])
+        self.deny(self.file(target))
+        self.assertEqual(self.file(target, turn="next"), {})
+
+        # An ignored instruction never appears in status. The host's native list can still name it.
+        path = self.repo / "AGENTS.override.md"
+        self.assertEqual(self.bash(command, turn="next"), {})
+        path.write_text("Fixture instructions\n")
+        response = {"bashEditDiff": {"changedFiles": [str(path)]}}
+        self.assertIn("Bash changed a file",
+                      self.bash(command, turn="next", kind="PostToolUse", tool_response=response)["additionalContext"])
+
+    def test_absolute_argument_observes_another_checkout_and_snapshot_skips_error(self):
+        command = "fixture-saved " + shlex.quote(str(self.worktree / "tracked.txt"))
+        self.assertEqual(self.bash(command), {})
+        (self.worktree / "tracked.txt").write_text("An absolute path in a linked checkout\n")
+        self.assertIn("Bash changed a file", self.bash(command, kind="PostToolUse")["additionalContext"])
+        self.assertEqual(self.bash(command, turn="next",
+                                   setup="import auto_gate_bash\ndef fail(*a, **k): raise OSError()\nauto_gate_bash.snapshot = fail"), {})
+        self.assertEqual(self.bash(command, turn="next", kind="PostToolUse"), {})
+
+    def concurrent_hooks(self, events):
+        """Release two hook processes at the lock boundary without a sleep."""
+        ready_read, ready_write = os.pipe()
+        go_read, go_write = os.pipe()
+        for fd in (ready_read, ready_write, go_read, go_write):
+            self.addCleanup(os.close, fd)
+        setup = f'''import auto_gate
+from contextlib import contextmanager
+original = auto_gate.role_state
+@contextmanager
+def barrier(*args, **kwargs):
+    os.write({ready_write}, b"r")
+    if os.read({go_read}, 1) != b"g":
+        os._exit(95)
+    with original(*args, **kwargs) as state:
+        yield state
+auto_gate.role_state = barrier
+'''
+        processes = [subprocess.Popen(self.argv(HOOK, setup), env=self.env, stdin=subprocess.PIPE,
+                                      stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                      pass_fds=(ready_write, go_read), text=True) for _ in events]
+        try:
+            for proc, payload in zip(processes, events):
+                proc.stdin.write(payload)
+                proc.stdin.close()
+                proc.stdin = None
+            arrived = b""
+            while len(arrived) < len(processes):
+                self.assertTrue(select.select([ready_read], [], [], 2)[0], "the hook did not reach its lock")
+                arrived += os.read(ready_read, len(processes) - len(arrived))
+            os.write(go_write, b"g" * len(processes))
+            results = []
+            for proc in processes:
+                stdout, stderr = proc.communicate(timeout=5)
+                self.assertEqual((proc.returncode, stderr), (0, ""))
+                results.append(json.loads(stdout)["hookSpecificOutput"] if stdout else {})
+            return results
+        finally:
+            for proc in processes:
+                if proc.poll() is None:
+                    proc.kill()
+                proc.communicate(timeout=5)
+
+    def test_parallel_branch_claim_and_minor_counts_are_serialized(self):
+        self.prompt("/delegate host one example")
+        paths = [self.repo / "tracked.txt", self.worktree / "tracked.txt"]
+        answers = self.concurrent_hooks([self.file_event(path, ident=str(i)) for i, path in enumerate(paths)])
+        self.assertEqual(sum(answer.get("permissionDecision") == "deny" for answer in answers), 1)
+        target = self.repo / "existing.csv"
+        answers = self.concurrent_hooks([self.file_event(target, turn="minor", ident=str(i)) for i in range(2)])
+        self.assertEqual(answers, [{}, {}])
+        self.deny(self.file(target, turn="minor"))
+
+    def test_parallel_native_answers_cannot_use_the_same_code_twice(self):
+        code = self.seed_code()
+        message = "May the host take the fixture? " + code
+        data = {"questions": [{"header": "Host role", "question": message, "multiSelect": False,
+                               "options": [{"label": "Host does it"}, {"label": "Hand off"}]}]}
+        events = []
+        for turn in ("first", "second"):
+            self.assertEqual(self.hook(self.payload("AskUserQuestion", data, turn=turn)), {})
+            events.append(self.payload("AskUserQuestion", data, turn=turn, kind="PostToolUse",
+                                       tool_response={"answers": {message: "Host does it"}}))
+        self.assertEqual(self.concurrent_hooks(events), [{}, {}])
+        answers = [self.file(self.repo / "tracked.txt", turn=turn) for turn in ("first", "second")]
+        self.assertEqual(sum(answer.get("permissionDecision") == "deny" for answer in answers), 1)
+
+    def test_errors_allow_and_private_state_never_keeps_raw_inputs(self):
+        target = self.repo / "tracked.txt"
+        command = "fixture-saved synthetic-command-text"
+        code = self.seed_code()
+        self.question(code, answer="free-form synthetic answer")
+        self.question(code)
+        self.assertEqual(self.file(target), {})
+        self.prompt("/delegate host synthetic typed task", turn="typed")
+        self.assertEqual(self.bash(command, turn="typed"), {})
+        hidden = ("fixture-main", "fixture-session", "fixture-turn-1", str(target), str(self.repo), command,
+                  "free-form synthetic answer", "synthetic typed task", code)
+        for path in self.state.glob("*.json"):
+            self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+            data = path.read_text()
+            for sensitive in hidden:
+                self.assertNotIn(sensitive, data)
+                self.assertNotIn(sensitive, path.name)
+        for setup in ('''import auto_gate
+def fail(*args, **kwargs): raise OSError()
+auto_gate.role_state = fail''', '''import auto_gate_bash
+def fail(*args, **kwargs): raise TimeoutError()
+auto_gate_bash.git = fail'''):
+            self.assertEqual(self.hook(self.file_event(target, turn="next"), setup), {})
+        self.assertEqual(self.bash("git switch -c fixture-branch", setup='sys.modules["shell_writes"] = None'), {})
+        self.assertEqual(self.bash("git switch -c fixture-branch",
+                                   setup='sys.modules["shell_writes"] = SimpleNamespace(read=lambda *a: 1/0)'), {})
+        invalid = self.state / ("turn-" + hashlib.sha256(b"fixture-session\0invalid").hexdigest() + ".json")
+        invalid.write_text('{"unrecognized":true}')
+        invalid.chmod(0o600)
+        self.assertEqual(self.file(target, turn="invalid"), {})
+
+    def test_approved_bullet_and_shared_copies(self):
+        bullet, = [line for line in (ROOT / "CLAUDE.md").read_bytes().splitlines()
+                   if line.startswith(b"- One scoped exception to that hook rule")]
+        self.assertEqual(hashlib.sha256(bullet).hexdigest(), "a341fe9bc165a7d674198370a73efa52da0dcf390c8f56e946736a41b42498f2")
+        for file, skills in (("auto_gate.py", ("delegate",)), ("delegate_env.py", ("delegate",)),
+                             ("record.py", ("coding-router", "delegate", "review-gate", "verify"))):
+            expected = (ROOT / "scripts" / file).read_bytes()
+            for skill in skills:
+                self.assertEqual((ROOT / "skills" / skill / "scripts" / file).read_bytes(), expected)

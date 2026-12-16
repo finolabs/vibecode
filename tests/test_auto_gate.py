@@ -132,7 +132,7 @@ class AutoGateStateTest(unittest.TestCase):
         for i in range(self.gate.CAP):
             (self.folder / ("%s-%012x.json" % (repository, i))).write_text(
                 json.dumps({"denied": (recent + timedelta(seconds=i)).isoformat()}))
-        self.assertEqual(self.gate.claim_denial(self.key), "deny")
+        self.gate.write_decision(self.key, "handoff")
         names = {p.name for p in self.folder.iterdir()}
         ours = [n for n in names if n.startswith(repository + "-")]
         self.assertEqual(len(ours), self.gate.CAP)
@@ -144,51 +144,37 @@ class AutoGateStateTest(unittest.TestCase):
         self.gate.write_decision(self.key, "keep")
         self.assertEqual(len([n for n in os.listdir(self.folder) if n.startswith(repository + "-")]), self.gate.CAP)
 
-    def test_denial_needs_retirement_and_proven_room(self):
-        self.folder.mkdir(parents=True, mode=0o700)
-        with mock.patch.object(self.gate, "retire", side_effect=OSError("synthetic")):
-            self.assertIsNone(self.gate.claim_denial(self.key))
-        self.assertFalse(self.path.exists())
-        repository = self.key.split("-")[0]
-        for i in range(self.gate.CAP):  # unsafe files stay, so no room can be proved
-            (self.folder / ("%s-%012x.json" % (repository, i))).write_text("{")
-        self.assertIsNone(self.gate.claim_denial(self.key))
-        self.assertFalse(self.path.exists())
-        self.gate.write_decision(self.key, "keep")  # a decision is still written
-        self.assertTrue(self.path.exists())
-
-    def test_new_decision_clears_denials_and_expired_state_denies_again(self):
-        self.assertEqual(self.gate.claim_denial(self.key), "deny")
+    def test_legacy_count_remains_readable_but_only_decision_opens_starts(self):
+        self.gate.write_decision(self.key, "handoff")
+        original = self.read()
+        decided = datetime.fromisoformat(original["decided"])
+        self.path.write_text(json.dumps({**original, "denied": decided.isoformat(), "denial_count": 3}))
+        with mock.patch.object(self.gate, "datetime", wraps=datetime) as clock:
+            clock.now.return_value = decided + timedelta(days=13)
+            self.assertTrue(self.gate.start_allowed(self.key))
+            clock.now.return_value = decided + timedelta(days=14)
+            self.assertFalse(self.gate.start_allowed(self.key))
         self.gate.write_decision(self.key, "keep")
         self.assertEqual(self.read().keys(), {"decision", "decided"})
-        self.assertEqual(self.read()["decision"], "keep")
-        self.assertIsNone(self.gate.claim_denial(self.key))
-        self.assertTrue(self.gate.in_lifetime(
-            {"denied": (datetime.now(timezone.utc) - timedelta(days=13)).isoformat()}))
-        old = (datetime.now(timezone.utc) - timedelta(days=15)).isoformat()
-        self.path.write_text(json.dumps({"decision": "handoff", "decided": old, "denied": old}))
-        self.assertEqual(self.gate.claim_denial(self.key), "deny")
-        state = self.read()
-        self.assertEqual(state["decision"], "handoff")
-        self.assertEqual(state["decided"], old)
-        self.assertNotEqual(state["denied"], old)
-        self.assertEqual(state["denial_count"], 1)
+        self.assertTrue(self.gate.start_allowed(self.key))
         self.assertEqual(self.folder.stat().st_mode & 0o777, 0o700)
         self.assertEqual(self.path.stat().st_mode & 0o777, 0o600)
 
-    def test_handoff_expires_independently_of_its_denials(self):
-        self.gate.write_decision(self.key, "handoff")
-        state = self.read()
-        decided = datetime.fromisoformat(state["decided"])
-        near_expiry = decided + timedelta(days=13)
-        with mock.patch.object(self.gate, "datetime", wraps=datetime) as clock:
-            clock.now.return_value = near_expiry
-            self.assertIsNone(self.gate.claim_denial(self.key))
-            self.assertEqual(self.gate.claim_denial(self.key, host_write=True), "deny-handoff")
-            self.assertEqual(self.read(), {**state, "denied": near_expiry.isoformat(), "denial_count": 1})
-            clock.now.return_value = decided + timedelta(days=14)
-            self.assertEqual(self.gate.claim_denial(self.key), "deny")
-            self.assertEqual(self.read(), {**state, "denied": near_expiry.isoformat(), "denial_count": 2})
+    def test_role_state_is_private_and_bounded(self):
+        with mock.patch.object(self.gate, "RECORD_CAP", 2), self.gate.role_state(create=True) as folder:
+            for i in range(3):
+                self.gate.save_role(folder, "turn", self.gate.digest(str(i)),
+                                    {"minor": [self.gate.digest(str(i)), 1]})
+            names = os.listdir(folder)
+            self.assertEqual(len(names), 2)
+            self.assertEqual(os.fstat(folder).st_mode & 0o777, 0o700)
+            for name in names:
+                self.assertEqual(os.stat(name, dir_fd=folder).st_mode & 0o777, 0o600)
+            with self.assertRaises(ValueError):
+                with mock.patch.object(self.gate, "RECORD_LIMIT", 100):
+                    self.gate.save_role(folder, "turn", self.gate.digest("big"),
+                                        {"made": [self.gate.digest(str(i)) for i in range(10)]})
+            self.assertEqual(os.listdir(folder), names)
 
     def test_decoy_home_and_state_environment_ignored(self):
         with mock.patch.dict(os.environ, {"HOME": str(self.repo), "FNL_STATE_DIR": str(self.repo),
@@ -214,13 +200,6 @@ class AutoGateStateTest(unittest.TestCase):
         self.assertEqual(sleep.call_args_list, [mock.call(0.05)] * 2)
         self.assertFalse(self.path.exists())
 
-    def test_hook_takes_blocking_lock_and_propagates_failure(self):
-        with mock.patch.object(self.gate.fcntl, "flock", side_effect=OSError()) as lock:
-            with self.assertRaises(OSError):
-                self.gate.claim_denial(self.key)
-        lock.assert_called_once_with(mock.ANY, self.gate.fcntl.LOCK_EX)
-        self.assertFalse(self.path.exists())
-
     def test_exclusive_publish_loser_preserves_winner(self):
         with self.gate.state_folder() as folder:
             state = {"denied": datetime.now(timezone.utc).isoformat()}
@@ -236,18 +215,18 @@ class AutoGateStateTest(unittest.TestCase):
             with self.subTest(data=data[:40]):
                 self.path.write_bytes(data)
                 with self.assertRaises((ValueError, TypeError)):
-                    self.gate.claim_denial(self.key)
+                    self.gate.start_allowed(self.key)
                 self.assertEqual(self.path.read_bytes(), data)
         self.path.unlink()
         target = self.home / "target"
         target.write_text("{}")
         self.path.symlink_to(target)
         with self.assertRaises(OSError):
-            self.gate.claim_denial(self.key)
+            self.gate.start_allowed(self.key)
         self.path.unlink()
         os.mkfifo(self.path)
         with self.assertRaises(ValueError):
-            self.gate.claim_denial(self.key)
+            self.gate.start_allowed(self.key)
 
     def test_denial_count_must_be_bounded_integer_with_timestamp(self):
         with self.gate.state_folder():
@@ -269,5 +248,5 @@ class AutoGateStateTest(unittest.TestCase):
         self.folder.parent.mkdir(parents=True)
         self.folder.symlink_to(self.repo, target_is_directory=True)
         with self.assertRaises(OSError):
-            self.gate.claim_denial(self.key)
+            self.gate.start_allowed(self.key)
         self.assertFalse((self.repo / (self.key + ".json")).exists())

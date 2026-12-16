@@ -133,7 +133,7 @@ class SettingsHooksE2a(E2aRoot):
     def assert_answers(self, fault, *, on):
         auto = self.run_hook("auto_gate_hook", fault, {
             "hook_event_name": "PreToolUse", "tool_name": "Write", "cwd": str(self.repository),
-            "tool_input": {"file_path": str(self.repository / "synthetic.txt")},
+            "tool_input": {"file_path": str(self.repository / "CLAUDE.md")},
         })
         heavy = self.run_hook("heavy_gate_hook", fault, {
             "tool_name": "Bash", "tool_input": {"command": "synthetic work"},
@@ -156,7 +156,7 @@ class SettingsHooksE2a(E2aRoot):
         events = sorted(self.state.glob("events-*.jsonl"))
         if on:
             self.assertEqual(json.loads(auto)["hookSpecificOutput"]["permissionDecision"], "deny")
-            self.assertEqual(len(list(self.auto_state.glob("*.json"))), 1)
+            self.assertFalse(self.auto_state.exists())
             self.assertEqual(self.stop_mark.read_text(), "60000")
             self.assertEqual(stat.S_IMODE(self.stop_mark.stat().st_mode), 0o600)
             self.assertEqual(len(events), 1)

@@ -1,0 +1,232 @@
+"""In-memory Bash evidence for the host role gate."""
+import os
+import re
+import stat
+import subprocess
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+import auto_gate as gate
+from host_write_policy import MINOR_EXTENSIONS, may_write
+
+GIT = ("/usr/bin/git", "/bin/git", "/opt/homebrew/bin/git", "/usr/local/bin/git")
+CHECKOUTS = gate.OBSERVED_CHECKOUTS
+FILES = gate.OBSERVED_FILES
+GIT_OUTPUT = 512 * 1024
+PYTHON = re.compile(r"python3(?:\.[0-9]+)?")
+CONTROL = {
+    "record.py": {"keep", "exception", "verify"},
+    "ledger.py": {"start", "finish", "bind-head"},
+    "delegate_env.py": None,
+    "route_pick.py": None,
+    "route_task.py": None,
+    "decision_matrix.py": {"resolve", "retry"},
+    "quota_probe.py": {"read", "status"},
+    "afk.py": {"log", "check"},
+    "verify_claim.py": None,
+    "checks.py": {"run"},
+}
+
+
+def git(checkout, *args, overlay=None, allowed=(0,)):
+    program = next((path for path in GIT if os.access(path, os.X_OK)), None)
+    if program is None:
+        raise OSError("no Git")
+    env = {"HOME": str(gate.dr.account_home()), "PATH": "/usr/bin:/bin", "LC_ALL": "C",
+           "GIT_TERMINAL_PROMPT": "0", "GIT_NO_LAZY_FETCH": "1", "GIT_ALLOW_PROTOCOL": ""}
+    if overlay:
+        env.update(overlay)
+    result = subprocess.run(
+        [program, "--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "core.untrackedCache=false",
+         "-c", "core.hooksPath=/dev/null", "-C", os.fspath(checkout.root), *args],
+        env=env, capture_output=True, timeout=0.65,
+    )
+    if result.returncode not in allowed or len(result.stdout) > GIT_OUTPUT:
+        raise ValueError("Git observation failed")
+    return result
+
+
+def ignored(checkout, relative):
+    return git(checkout, "check-ignore", "-q", "--", "./" + os.fspath(relative),
+               allowed=(0, 1)).returncode == 0
+
+
+def signature(path):
+    try:
+        info = os.lstat(path)
+    except FileNotFoundError:
+        return "", False
+    return gate.digest(f"{info.st_mode}:{info.st_size}:{info.st_mtime_ns}:{info.st_ctime_ns}"), stat.S_ISREG(info.st_mode)
+
+
+def head(checkout):
+    value = git(checkout, "rev-parse", "--verify", "HEAD", allowed=(0, 128))
+    if value.returncode == 128 and value.stderr == b"fatal: Needed a single revision\n":
+        return ""  # a symbolic, unborn HEAD
+    oid = value.stdout.strip().decode("ascii")
+    if not gate.HASH.fullmatch(oid):
+        raise ValueError("invalid HEAD")
+    return oid
+
+
+def checkout_path(checkout, relative):
+    path = Path(os.fsdecode(relative))
+    if path.is_absolute() or not path.parts or any(part in ("..", ".git") for part in path.parts):
+        raise ValueError("invalid status path")
+    return checkout.root / path
+
+
+def status(checkout, overlay=None):
+    result = git(checkout, "status", "--porcelain", "-z", "--untracked-files=all", "--no-renames",
+                 "--ignore-submodules=dirty", overlay=overlay)
+    entries = result.stdout.split(b"\0")
+    if len(entries) - 1 > FILES or entries[-1]:
+        raise ValueError("status outside its bounds")
+    paths = set()
+    for line in entries[:-1]:
+        if len(line) < 4 or line[2:3] != b" ":
+            raise ValueError("invalid status entry")
+        paths.add(checkout_path(checkout, line[3:]))
+    return paths
+
+
+def status_against(checkout, previous_head):
+    """Compare the current index/worktree to the old HEAD without changing either."""
+    # Git only needs a private detached HEAD and, through its environment,
+    # the existing object store, index and worktree. It cannot update the index.
+    with TemporaryDirectory(prefix="host-role-status-") as scratch:
+        with open(Path(scratch) / "HEAD", "w", encoding="ascii",
+                  opener=lambda path, flags: os.open(path, flags, 0o600)) as stream:
+            stream.write((previous_head or "ref: refs/heads/host-role-unborn") + "\n")
+        return status(checkout, {"GIT_DIR": scratch, "GIT_COMMON_DIR": str(checkout.common),
+                                 "GIT_INDEX_FILE": str(checkout.git / "index"),
+                                 "GIT_WORK_TREE": str(checkout.root)})
+
+
+def in_checkout(path, checkout):
+    return path.is_relative_to(checkout.root) and path.resolve().is_relative_to(checkout.root)
+
+
+def snapshot(checkout, targets):
+    before = head(checkout)
+    listed = status(checkout)
+    paths = listed | {path for path in targets if in_checkout(path, checkout)}
+    if len(paths) > FILES:
+        raise ValueError("too many observed paths")
+    files = {}
+    for path in paths:
+        sig, regular = signature(path)
+        # Git only lists tracked or non-ignored paths here.
+        policy = ("allow" if may_write(path, checkout.root, lambda _: False)
+                  else "document" if path.suffix.lower() in MINOR_EXTENSIONS else "hold")
+        files[gate.digest(path)] = [sig, regular, policy, path in listed]
+    if head(checkout) != before:
+        raise ValueError("HEAD changed during observation")
+    return {"head": before, "branch": checkout.branch(), "files": files}
+
+
+def changed_paths(response, cwd):
+    if not isinstance(response, dict) or not isinstance(response.get("bashEditDiff"), dict):
+        return ()
+    files = response["bashEditDiff"].get("changedFiles")
+    if isinstance(files, dict):
+        files = list(files)
+    if not isinstance(files, list):
+        return ()
+    if len(files) > FILES:
+        raise ValueError("too many reported paths")
+    paths = []
+    for item in files:
+        values = (item.get(field) for field in ("path", "file", "filePath", "file_path", "oldPath", "newPath")
+                  ) if isinstance(item, dict) else (item,)
+        for value in values:
+            if isinstance(value, str) and 0 < len(value) <= 4096 and "\x00" not in value:
+                paths.append(Path(os.path.abspath(cwd / value)))
+    return paths
+
+
+def changes(checkout, before, reported):
+    """Yield path digests, policy and prior existence for observed changes."""
+    after = head(checkout)
+    listed = status(checkout)
+    if before["head"] != after:
+        listed.update(status_against(checkout, before["head"]))
+    candidates = listed | {path for path in reported if in_checkout(path, checkout)}
+    if len(candidates) > FILES:
+        raise ValueError("too many observed changes")
+    seen = set()
+    for path in sorted(candidates):
+        found = gate.checkout(str(path), file_target=True)
+        if found != checkout or not in_checkout(path, checkout):
+            continue
+        token = gate.digest(path)
+        seen.add(token)
+        old = before["files"].get(token)
+        if old is not None and signature(path)[0] == old[0]:
+            continue
+        if may_write(path, checkout.root, lambda relative: ignored(checkout, relative)):
+            continue
+        document = path.suffix.lower() in MINOR_EXTENSIONS
+        existed = document and (old[1] if old is not None else before["head"] and git(
+            checkout, "rev-parse", "--verify", before["head"] + ":" + os.fspath(path.relative_to(checkout.root)),
+            allowed=(0, 128)).returncode == 0)
+        yield token, document, bool(existed)
+    for token, (_, regular, policy, listed) in before["files"].items():
+        # A formerly dirty file can become clean or disappear entirely.
+        if listed and token not in seen and policy != "allow":
+            yield token, policy == "document", regular
+    if head(checkout) != after:
+        raise ValueError("HEAD changed during observation")
+
+
+def control_call(command, cwd, root):
+    """Trust only a literal invocation of a known script in this plugin."""
+    from output_bash import links
+    from auto_gate_hook import BRACE, OPAQUE
+
+    try:
+        commands = list(links(command))
+    except ValueError:
+        return None
+    if len(commands) == 2:
+        leading, redirects = commands[0]
+        if redirects or len(leading) != 2 or leading[0][0] != "cd":
+            return None
+        folder, spelling = leading[1]
+        # Only a successfully completed literal cd can change the script's cwd.
+        if (not folder or OPAQUE in folder or BRACE in folder
+                or not re.match(r"^\s*cd[ \t]+" + re.escape(spelling) + r"[ \t]*&&", command)):
+            return None
+        cwd = (cwd / folder).resolve()
+        commands.pop(0)
+    if len(commands) != 1:
+        return None
+    words, redirects = commands[0]
+    words = [word for word, _ in words]
+    if not words or any(OPAQUE in word or BRACE in word for word in words):
+        return None
+    if any(OPAQUE in word or BRACE in word
+           or (not incoming and not (cwd / word).resolve().is_relative_to(cwd / ".finolabs"))
+           for word, _, incoming in redirects):
+        return None
+    if re.fullmatch(r"FNL_DISPATCH_ID=d[0-9]{8}-[0-9]{6}-[0-9a-f]{4}", words[0]):
+        words.pop(0)
+    if words and PYTHON.fullmatch(Path(words[0]).name):
+        command_path = words.pop(0)
+        if "/" in command_path and (not os.path.isabs(command_path) or Path(command_path).parent not in
+                                    (Path("/usr/bin"), Path("/usr/local/bin"), Path("/opt/homebrew/bin"))):
+            return None
+        while words and words[0] in ("-I", "-B", "-IB", "-BI", "--"):
+            words.pop(0)
+    if not words:
+        return None
+    script = (cwd / words[0]).resolve()
+    args = words[1:]
+    if script.name not in CONTROL or not script.is_relative_to(root):
+        return None
+    relative = script.relative_to(root).parts
+    if relative[:-1] != ("scripts",) and not (len(relative) == 4 and relative[0] == "skills"
+                                              and relative[2] == "scripts"):
+        return None
+    verbs = CONTROL[script.name]
+    return (script.name, args, cwd) if verbs is None or (args and args[0] in verbs) else None

@@ -436,11 +436,16 @@ class SessionStartTest(SyntheticStateTest):
                 (None, 'proof_nudge.py', ['start'], 5, False),
             ],
             "PostToolUse": [
+                ('Bash|AskUserQuestion', 'auto_gate_hook.py', [], 5, False),
                 ('Skill|Agent|Edit|Write|NotebookEdit|Bash', 'metrics_hook.py', [], 5, True),
                 ('Bash', 'merge_notice_hook.py', [], 5, False),
                 ('^(Bash|Read|WebFetch|mcp__.+__.+)$', 'output_cut_hook.py', [], 5, False),
             ],
+            "PostToolUseFailure": [
+                ('Bash', 'auto_gate_hook.py', [], 5, False),
+            ],
             "UserPromptSubmit": [
+                (None, 'auto_gate_hook.py', [], 5, False),
                 (None, 'metrics_hook.py', [], 5, True),
                 (None, 'open_dispatch_nudge.py', [], 5, False),
                 (None, 'compact_nudge.py', [], 5, False),
@@ -456,7 +461,7 @@ class SessionStartTest(SyntheticStateTest):
                 (None, 'precompact.py', [], 5, False),
             ],
             "PreToolUse": [
-                ('Write|Edit|MultiEdit|NotebookEdit|Bash|Monitor', 'auto_gate_hook.py', [], 5, False),
+                ('Write|Edit|MultiEdit|NotebookEdit|Bash|Monitor|Skill|AskUserQuestion', 'auto_gate_hook.py', [], 5, False),
                 ('AskUserQuestion', 'away_gate_hook.py', [], 5, False),
                 ('Bash|Monitor', 'run_name_gate.py', [], 5, False),
             ],

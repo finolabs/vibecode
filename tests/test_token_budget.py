@@ -313,19 +313,14 @@ def measure_hooks():
     merge, _ = constants("merge_notice_hook.py")
     away, _ = constants("away_gate_hook.py")
     heavy, _ = constants("heavy_gate_hook.py")
-    _, auto = constants("auto_gate_hook.py")
-    auto_reasons = [deny_reason(raw) for raw in auto if b"permissionDecisionReason" in raw]
-    auto_notices = [json.loads(raw)["hookSpecificOutput"]["additionalContext"]
-                    for raw in auto if b'"additionalContext"' in raw]
-    if len(auto_reasons) != 2 or len(auto_notices) != 2:
-        raise AssertionError("auto_gate_hook.py: expected two denial and two notice literals")
+    auto, _ = constants("auto_gate_hook.py")
     return {
         "compact_nudge.py (Claude Code prompt)": size(nudge["MESSAGE"].format("90", "400K", nudge["ASSUMED"])),
         "compact_nudge.py --host codex (Codex prompt)": size(nudge["MESSAGE"].format("90", "1.25M", nudge["THRESHOLD"])),
         "open_dispatch_nudge.py fixed text": size(dispatch["LINE"].replace("{count}", "").replace("{ids}", "")),
         "metrics_hook.py router reminder": size(constants("metrics_hook.py")[0]["REMINDER"]),
         "merge_notice_hook.py": max(size(merge[k]) for k in ("LINE", "MANUAL_LINE", "OFF_LINE")),
-        "auto_gate_hook.py": max(map(size, auto_reasons + auto_notices)),
+        "auto_gate_hook.py": max(size(auto[key]) for key in ("START", "WRITE", "PAUSE", "OBSERVED")),
         "away_gate_hook.py": size(deny_reason(away["MESSAGE"])),
         "heavy_gate_hook.py": size(deny_reason(heavy["MESSAGE"])),
         "compact_stop_hook.py": size(constants("compact_stop_hook.py")[0]["MESSAGE"]),
