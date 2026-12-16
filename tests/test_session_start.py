@@ -72,7 +72,8 @@ class SessionStartTest(SyntheticStateTest):
     SESSION = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
     COMPACT_LIMIT = 9500
 
-    def run_hook(self, raw, routing="on", reader=None, delegation=None, holder=None, claude=False):
+    def run_hook(self, raw, routing="on", reader=None, delegation=None, holder=None, claude=False,
+                 handover_module=hs):
         out = io.StringIO()
         quota = mock.Mock()
         mode = mock.Mock()
@@ -80,7 +81,7 @@ class SessionStartTest(SyntheticStateTest):
         if delegation:
             mode.effective.return_value["delegation_mode"] = delegation
         snapshot = reader or mock.Mock(return_value=(0, "Saved next action\n"))
-        with mock.patch.dict(sys.modules, {"quota_probe": quota, "mode": mode, "handover_state": hs}), \
+        with mock.patch.dict(sys.modules, {"quota_probe": quota, "mode": mode, "handover_state": handover_module}), \
                 mock.patch.multiple(hs, session_snapshot=snapshot, holder=holder or mock.Mock(return_value="none")), \
                 mock.patch.object(sys, "stdin", io.TextIOWrapper(io.BytesIO(raw), encoding="utf-8")), \
                 contextlib.redirect_stdout(out):
@@ -437,6 +438,25 @@ class SessionStartTest(SyntheticStateTest):
         self.assertLessEqual(len(out), self.COMPACT_LIMIT)
         self.assertTrue(out.decode("utf-8").endswith(
             f"Saved handover could not be read. Retry: {self.read_command()}\n"))
+
+    def test_compact_with_unencodable_session_keeps_rules_state_and_away_text(self):
+        session = "ab\ud800cd"
+        hs.write("synthetic", "Saved next action\n")
+        with mock.patch.object(hook, "away_line", return_value=hook.AWAY_LINE):
+            baseline, _ = self.run_hook(json.dumps({"source": "startup", "session_id": session}).encode())
+            out, _ = self.run_hook(json.dumps({"source": "compact", "session_id": session}).encode(),
+                                   reader=hs.session_snapshot)
+        self.assertIn(hook.AWAY_LINE.encode(), baseline)
+        self.assertEqual(out, baseline)
+
+    def test_compact_with_handover_import_error_keeps_rules_state_and_away_text(self):
+        with mock.patch.object(hook, "away_line", return_value=hook.AWAY_LINE):
+            baseline, _ = self.run_hook(json.dumps({"source": "startup", "session_id": self.SESSION}).encode(),
+                                        handover_module=None)
+            out, _ = self.run_hook(json.dumps({"source": "compact", "session_id": self.SESSION}).encode(),
+                                   handover_module=None)
+        self.assertIn(hook.AWAY_LINE.encode(), baseline)
+        self.assertEqual(out, baseline + f"\nSaved handover could not be read. Retry: {self.read_command()}\n".encode())
 
     def test_real_store_reinjection_and_unsafe_file_suppression(self):
         root = self.root

@@ -367,9 +367,19 @@ def byte_size(text):
     return len(text.encode("utf-8"))
 
 
+def handover_read_command(session):
+    script = Path(__file__).resolve().with_name("handover_state.py")
+    return f"python3 -I {shlex.quote(str(script))} read --session {shlex.quote(session)}"
+
+
+def unreadable_handover(command):
+    # Keep the transcript marker in handover_state.py in sync. This also handles a failed import of that module.
+    return f"\nSaved handover could not be read. Retry: {command}\n"
+
+
 def compact_output(rules, state, away, session, cwd):
     from handover_state import (CODE_PROMPT, HANDOVER_TITLE, INCOMPLETE_NOTICE, INCOMPLETE_TITLE,
-                                NO_HANDOVER, RECOVERY_PREFIX, UNREADABLE_HANDOVER, handover_code, session_snapshot)
+                                NO_HANDOVER, RECOVERY_PREFIX, handover_code, session_snapshot)
 
     reminders = COMPACT_TITLE
     if delegation_word() != "manual":
@@ -381,8 +391,7 @@ def compact_output(rules, state, away, session, cwd):
         snapshot = None
         unreadable = True
 
-    script = Path(__file__).resolve().with_name("handover_state.py")
-    command = f"python3 -I {shlex.quote(str(script))} read --session {shlex.quote(session)}"
+    command = handover_read_command(session)
     heading = code = ""
     if snapshot is not None:
         handover = snapshot[1]
@@ -390,7 +399,7 @@ def compact_output(rules, state, away, session, cwd):
         heading = f"\n{HANDOVER_TITLE}{code}\n"
         full = heading + handover
     elif unreadable:
-        full = f"\n{UNREADABLE_HANDOVER}{command}\n"
+        full = unreadable_handover(command)
     else:
         full = f"\n{NO_HANDOVER}\n"
 
@@ -524,7 +533,17 @@ def main(argv=()):
     fixed = state + health + identity + advisory
     output = text + fixed
     if compact:
-        output = compact_output(text, fixed, away, session, cwd)
+        try:
+            print(compact_output(text, fixed, away, session, cwd), end="")
+            return 0
+        except Exception:
+            try:
+                notice = unreadable_handover(handover_read_command(session))
+                byte_size(notice)  # A malformed session id cannot be used in the retry command.
+                print(output + notice, end="")
+                return 0
+            except Exception:
+                pass  # Keep the startup text even when the notice cannot be printed.
     elif valid_session:
         try:
             from context_snapshot import read as read_context
@@ -536,7 +555,7 @@ def main(argv=()):
             pass
     try:
         print(output, end="")
-    except (OSError, UnicodeError):
+    except Exception:
         pass
     return 0
 
