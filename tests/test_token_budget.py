@@ -89,8 +89,8 @@ SCENARIOS = {
         "verify/references/proportion.md",
     ]),
     # Combined 5-hour routing, handover, and host-role guidance.
-    # The release scale section adds to the handoff brief.
-    "delegated code review through delegate, then review-gate": (44277.25, [
+    # The release scale section adds to the handoff brief, and the review gate states light-unit merge authority.
+    "delegated code review through delegate, then review-gate": (44297.5, [
         "delegate/SKILL.md",
         "delegate/references/entry.md",
         "delegate/references/delegation-mode.md",
@@ -148,7 +148,7 @@ CONDITIONAL_CEILINGS = {
     "review-gate/references/routing-and-posting.md": 5318.775,
     "review-gate/references/reviewers.md": 3230,
     "review-gate/references/convergence.md": 1036.75,             # 942.5
-    "review-gate/references/merge-check.md": 5630,
+    "review-gate/references/merge-check.md": 5796.75,  # The auto-merge procedure points to the separate light-unit gate.
     "security-review-gate/SKILL.md": 1571.35,                     # 1,428.5
     "ui-review-gate/SKILL.md": 2979.9,
     "delegate/references/agents/claude-code.md": 1366.75,         # 1,242.5

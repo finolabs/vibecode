@@ -4,4 +4,4 @@ interface:
   icon_small: "./assets/icon.svg"
   icon_large: "./assets/icon.svg"
   brand_color: "#9750C4"
-  default_prompt: "Explain the skills and reviewer, security-reviewer; use setup for recommended settings in one table, project for a repository, and doctor for checks."
+  default_prompt: "Explain the skills, reviewer and security-reviewer. Use setup or setup project for Default or Advanced, and setup doctor for checks."

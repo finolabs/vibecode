@@ -8,7 +8,7 @@ The skill folders and their purposes match the README.
 
 | Skill | Use it when |
 | --- | --- |
-| `setup` | Three commands: `/setup` shows one table of recommended user settings under one yes, then asks each permission on its own; `/setup project` does the same for the repository; `/setup doctor` changes no setting and offers one fix per finding. A sentence changes one thing; older words (`scan`, `mode`, `instructions`, the feature names) still work. `instructions` drafts instruction files with approval per file; setup installs nothing. |
+| `setup` | Three commands: `/setup` and `/setup project` offer Default (one screen and one yes) and Advanced (settings table and separate grants); `/setup doctor` changes no setting and offers one fix per finding. A sentence changes one thing; older words (`scan`, `mode`, `instructions`, the feature names) still work. `instructions` drafts instruction files with approval per file; setup installs nothing. |
 | `update` | Showing installed and cached available versions, updating through the host to the official release by default (the development build only on request, `/update dev`) after a clear yes and walking the new version's setup checklist, showing what is new, targeting a chosen or pinned version, skipping a release, or stopping update notices. |
 | `status` | Reporting this repository’s progress in chat: tasks done and total per feature, what unfinished work waits on, open pull requests and open delegated runs. The agent may run it when asked about progress. The report writes and publishes nothing. |
 | `help` | Plugin help: you are new and do not know where to start, want to know what the plugin holds, or have a question about a skill, agent or script; it gives the first steps, lists the contents, explains the piece you name, or maps your situation to the next command, including companion skills from other packs. It answers questions; it does not ask another agent. |
@@ -86,6 +86,7 @@ The skill folders and their purposes match the README.
 | Let a pull request that passes `merge_check.py` merge without asking you | `/setup auto-merge` (off by default; user scope or this repository, which wins) | |
 | Record where this repository's tests will run: the full suite at the release head in version flow, or the ordinary deferred or per-task checks elsewhere; hosted CI as a runner | `/setup release` (two project keys, each after a yes; `project_progress.py settings --show release` prints them; `verify`'s checkpoint tests still apply, whatever the value) | |
 | Gather units on one release branch or use a local development build | `/setup release` for this repository, or user setup for defaults. `dev_build.py show` reads settings and approvals. | |
+| Set Full or Light unit reviews or tests on request | Advanced in `/setup release`; `project_progress.py settings --show release` shows the saved policy | |
 | Set the five-line release scale | `/setup project` first and `/setup release` on each new release branch. `project_progress.py settings --show release` shows the approved scale. | |
 | Set concurrent-run total and optional family caps, or the assignment matrix | `/setup delegation` | |
 | Read how much quota each agent has left before routing, or stop using one install before its week runs out | `/setup quota` (opt-in, off by default; `--weekly-floor` per install) | |

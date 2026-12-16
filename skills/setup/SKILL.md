@@ -1,6 +1,6 @@
 ---
 name: setup
-description: User-run finolabs-vibecode host configuration and instruction files for Claude Code, Codex and Antigravity; one table of recommended settings under one approval, each grant its own question; project scope; doctor.
+description: User-run finolabs-vibecode host configuration and instruction files for Claude Code, Codex and Antigravity; Default with one approval or Advanced with separate grants; project scope; doctor.
 disable-model-invocation: true
 argument-hint: "[project | doctor | <what to change>]"
 ---
@@ -9,8 +9,8 @@ argument-hint: "[project | doctor | <what to change>]"
 
 | Command (Codex: `$setup <word>`) | Does |
 | --- | --- |
-| none | User scope: the flow in `references/core.md` |
-| `project` | The same flow for the repository holding the working folder |
+| none | Default or Advanced for user settings |
+| `project` | Default or Advanced for the repository holding the working folder |
 | `doctor` | `references/check.md`: the checks, then one fix per finding, each with its own approval; stop |
 | `<what to change>` | A sentence: selects rows or grants; the flow runs over those |
 | `add <x>` / `check` | no alias; say: "The syntax is now `/setup <x>`." (`check`: `/setup doctor`); stop |
@@ -19,7 +19,7 @@ A plain sentence selects rows or grants; it never answers a consent question. "T
 
 **Advisory (agent judgment):** Talk to the user in the language they are using, including questions and option labels; keep command names, flags, file paths, skill names and other technical names unchanged. All questions: native question tool/shape in `references/interview.md`. Plain words on request: `plain-language.md`.
 
-Show the data root before any approval. The table holds only settings that grant nothing; each grant is asked on its own, with no default.
+For `/setup` or `/setup project`, ask first “Default or Advanced?” Default uses `references/default.md` for one screen and one approval. In Advanced, `references/core.md` holds the settings that grant nothing. Ask each grant separately, with no default. A targeted sentence opens the relevant Advanced rows or grants. Show the data root before any approval.
 
 ## Old words
 

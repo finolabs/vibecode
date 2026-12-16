@@ -2,13 +2,15 @@
 
 Typed by the user only.
 
-**What it does.** Three commands. `/setup` reads the machine, shows one table of recommended user settings and saves them after one yes, then asks each permission on its own; `/setup project` does the same for the repository; `/setup doctor` checks and offers one fix per finding. A sentence after `/setup` changes one thing, and the older words below still work. It writes only what you confirm and installs nothing.
+**What it does.** Three commands. `/setup` and `/setup project` ask Default or Advanced. Default shows the changes the machine or repository can use and saves them with one approval. Advanced shows the settings table and asks for grants separately; `/setup doctor` checks and offers one fix per finding. A sentence after `/setup` changes one thing, and the older words below still work. It writes only what you confirm and installs nothing.
 
 **When to use it.** The first time on a machine (`/setup`) or in a repository (`/setup project`), to change one thing, or to check what is set up (`/setup doctor`).
 
 **Type:** Claude Code `/finolabs-vibecode:setup` or `/setup`; Codex `$setup`; Antigravity `/setup`. Arguments: `[project | doctor | <what to change>]`. Older words still work: `afk`, `auto-merge`, `companions`, `compaction`, `delegation`, `metrics`, `quota`, `release`, `roles`, `verify`, `output`, `instructions`, `convert`, `rollback`, `scan`, `mode [args]`.
 
 ## Tips
+
+- In Default a missing helper, eligible reviewer or required program keeps the affected feature off. Light units still need check evidence at their head. Use Advanced to choose full reviews or “Test only when asked”.
 
 - `/setup doctor` reads local settings and compares recorded plugin versions. Run `/update` in each install that differs.
 - Project-scope `/setup instructions` previews a separate `CLAUDE.md` with an `@AGENTS.md` import and asks for its own approval. It offers the import for an existing file too. `/setup doctor` flags a missing companion or import.

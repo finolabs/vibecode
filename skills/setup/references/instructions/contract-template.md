@@ -14,7 +14,7 @@ Each rule line says who enforces it: a host setting, a hook, the review gate, or
 
 ## 2. Authority and approvals (required)
 
-- Actions that always need the user's explicit yes: push, merge, deploy, publish, send messages, delete or overwrite data, change shared settings or other people's work; except what an `afk` lease records as the user's standing yes (next bullet), which this list must say so it does not override the lease.
+- Actions that need the user's explicit yes: push, merge, deploy, publish, send messages, delete or overwrite data, change shared settings or other people's work. Keep the standing yes from an `afk` lease (next bullet). If the user approves an exception for light units, record that the coordinator may merge one into the release branch on `LIGHT UNIT MERGE OK` at its head.
 - Whether repository or organization ownership grants access by itself (recommended: no).
 - How to handle conflicting instructions (recommended: expose the conflict; a newer instruction does not win by being newer).
 - Other sessions and agents: may the agent message, rename or stop sessions it did not start? (recommended: only with authority).
@@ -71,5 +71,6 @@ Each rule line says who enforces it: a host setting, a hook, the review gate, or
 
 Applies to a project-scope instruction file, not the user contract.
 
+- Unit review policy, when the owner requires every unit to follow full reviews: add a standalone `Unit reviews: full` to the project context. To use Advanced's tests on request, add `Test policy: on request` and say which repository and hosted checks still run. The base commit controls both lines for unit merges.
 - Starting check: one existing command to run before calling work done, written first among the commands (for example "Starting check: `make test`"). Advisory (agent judgment).
 - Fill it only when the repository's own files or the owner identify one clear command; omit the field when there is none or the choice is unclear, and never write a command the repository does not already have.

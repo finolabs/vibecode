@@ -943,7 +943,7 @@
         {
           "id": "0.4.1/setup-three-commands",
           "kind": "info",
-          "text": "/setup, /setup project, /setup doctor. One table, one yes. A prompt per grant (/setup output). Rerun /setup instructions to import AGENTS.md in project CLAUDE.md."
+          "text": "Default shows one screen for one yes. In Advanced, settings come first. One table, one yes. A prompt per grant (/setup output). Rerun /setup instructions."
         },
         {
           "id": "0.4.1/handover-coordinator",

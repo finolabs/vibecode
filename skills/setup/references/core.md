@@ -1,6 +1,6 @@
-# The setup flow
+# The setup flow in Advanced
 
-`/setup` covers user scope, `/setup project` the current repository. Scripts enforce writes; the rest is advisory.
+`/setup` covers user scope, `/setup project` the current repository. Scripts enforce writes; the rest is advisory. Default uses its own screen, then this guide only for the named detection and onboarding steps.
 
 ## 1. Detect
 
@@ -22,7 +22,8 @@ Columns: Setting, Recommended, Why or source, Saved in. Keep recorded values; re
 | Host config: how helpers start and reach | scan; unknown commands stay open | `features/delegation.md` |
 | Runtime settings passed to helpers | as recorded; names given are listed, not saved | none; a new name is G4 |
 | Compaction threshold; reminder bands | the host's own (`auto`) when none is set; 85% and 95% | `compaction-details.md` |
-| Release branch default | off | `release-flow.md` |
+| Release branch and unit review defaults | recorded, else off and full | `release-flow.md`, `features/release.md` |
+| Rework limit; blocking findings | recorded; show the current review rules | `features/delegation.md`; review briefs |
 | Companions | missing ones (`companions.md`): install lines printed | nothing stored |
 | Instruction files | presence; "no draft now" | none; `instructions/procedure.md` on request |
 | Setup notes | inert facts, through the access the user's instructions approve (`tidy`) | that store; report a failed write |
@@ -35,7 +36,7 @@ Columns: Setting, Recommended, Why or source, Saved in. Keep recorded values; re
 | Checks; local receipt; merge-tree budget | `checks_setup.py detect`; on without hosted CI; off unless the user names a budget check | `features/verify.md` |
 | Parallel runs; family caps | 3; none | `project_progress.py settings` (`features/delegation.md`) |
 | Ledger link; task file | newest tasks file; pending without metrics consent | `features/project.md` |
-| Deferred tests; release branch | on; off unless one is found | `features/release.md`, `release-flow.md` |
+| Test policy; release branch; unit reviews | deferred tests on; release branch off unless found; unit reviews full unless set | `features/release.md`, `release-flow.md` |
 | Release scale | the smallest design for the version's expected users, load, stage and failure cost | `features/project.md` first, `features/release.md` on each new release branch |
 | Auto-merge | read-only, shown only when on | none |
 
