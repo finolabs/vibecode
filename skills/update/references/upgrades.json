@@ -928,7 +928,7 @@
         {
           "id": "0.4.1/auto-gate-branch",
           "kind": "info",
-          "text": "Claude Code auto gate checks covered host writes and skill calls. Hand off denied work or use the host exception. Type /delegate host <task> for one task this turn."
+          "text": "Rerun /setup instructions to refresh the auto host role. Claude Code gates covered host writes and Skill calls. Type /delegate host <task> to approve one task this turn."
         },
         {
           "id": "0.4.1/keep-missing",

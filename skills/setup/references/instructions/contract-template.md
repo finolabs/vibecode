@@ -30,7 +30,8 @@ Each rule line says who enforces it: a host setting, a hook, the review gate, or
 ## 4. How work is done (required)
 
 - Surgical changes in the existing style; no unsolicited refactors or features.
-- Coding entry (advisory): Load `coding-router` before coding work. Under Delegation mode `auto`, coordinate and route work to other agents under `delegate` "Keep or hand off". Follow `commit-messages` "Branches" for one pull request per unit.
+- Entry (advisory): Load `coding-router` before coding work or producing or editing office documents, audio, video or HTML in a coordinating session. Follow `commit-messages` "Branches" for one pull request per unit.
+- Under Delegation mode `auto` the host builds context, writes the spec, briefs, routes and accepts, and delegates planning, task lists, implementation, tests, reviews, fixes, audio, video, HTML and office documents except a minor edit to one existing file in at most two calls, with an exception for one task in that turn only when requested because the decision matrix leaves no usable agent and the owner or live afk lease approves it (`delegate` "Keep or hand off").
 - Status words for reports: drafted, verified, integrated, delivered, parked.
 - Test scope (recommended: targeted tests for changed code and its consumers; full suites only on request; independent tests run in parallel, and only tests that share state or an order share one runner, as `verify` says).
 - Commits and versions: point to `commit-messages` and `versioning`; add only the user's own deviations.

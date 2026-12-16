@@ -1,6 +1,6 @@
 ---
 name: coding-router
-description: Route coding work by depth (MIN, NORMAL, DEEP), gates, proof and workflow (Spec Kit, another pack, none) before substantive edits. Use when starting, resuming or redirecting a feature, fix or refactor, brainstorming code before building, before a Spec Kit story skips speckit-tasks, or when fixes fail on one invariant.
+description: Route coding by workflow, depth, gates and proof before edits. Use when starting, resuming or redirecting features, fixes or refactors, for code brainstorming, Spec Kit tasks or repeated invariant failures. In coordinating sessions, use before producing or editing office documents, audio, video or HTML for the user.
 ---
 
 # Coding router
@@ -10,7 +10,8 @@ Start coding work here. For comparable non-code risks (live queries, infrastruct
 
 ## 1. Inspect before acting
 
-- In `auto`, the host builds context, interviews, writes the spec, briefs, routes and accepts. Delegate plans, tasks, code, tests, reviews, fixes, audio, video and HTML. See [`delegate` "Keep or hand off"](../delegate/references/route.md#keep-or-hand-off) for exceptions and documents. In `suggest` or `manual`, route several independent tasks with clear tests or any coordinator-opened task (advisory).
+- Under Delegation mode `auto`, the host builds context, interviews, writes the spec, briefs, routes and accepts on receipts. Delegate planning, task lists, implementation, writing and running tests, reviews, fixes, audio, video and HTML. Delegate office documents first, except a minor edit to one existing file in at most two calls. Ask for an exception only when the decision matrix leaves no usable agent. A yes covers one task in that turn only. `needs-context`, `brief-costs-more` and `hard-grade` are no reasons to keep work or to ask. The owner can type `/delegate host <task>` in Claude Code. Follow `delegate` "Keep or hand off" for the procedure (advisory on every host).
+- In `suggest` or `manual`, route several independent tasks with clear tests or any coordinator-opened task (advisory).
 - Before branching or opening a pull request, identify the unit (spec phase or workflow equivalent). Join its open integration branch or create one integration branch and open one draft pull request for the unit. Follow `commit-messages` "Branches" (advisory).
 
 Read goal, criteria, scoped instructions (`AGENTS.md`, `CLAUDE.md`, constitution), ownership, diff, accepted artifacts and decisions, failures, findings and proof. Flag conflicts without preferring recency. Missing sources pause dependent work only. See [Tool choice](references/tool-choice.md) for reads, large output and shell.

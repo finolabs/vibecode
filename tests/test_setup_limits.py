@@ -27,7 +27,7 @@ MARKDOWN = [SKILL / "SKILL.md", *sorted(REFS.rglob("*.md"))]
 INVENTORY = [
     (1, "Move this plugin’s saved settings and records to another folder?", "core.md"),
     (1, "Copy the saved settings and records to the folder shown?", "core.md"),
-    (3, "Let the lead AI keep or hand off each task to other AI helpers without asking each time?", "mode.md"),
+    (3, "Let the lead AI coordinate and hand off tasks to other AI helpers without asking each time?", "mode.md"),
     (3, "Turn on the Claude Code gate for file edits and recognized Bash branch or worktree starts?", "mode.md"),
     (5, "Let Antigravity run this exact test command again in this repository without asking?", "features/delegation.md"),
     (6, "Let this plugin check your AI usage limits before sharing work with helpers?", "features/quota.md"),
@@ -475,7 +475,7 @@ class EntryAndVocabularyTests(unittest.TestCase):
 # Each grant (docs/specs/setup-simple.md): its home and the start of its own question there.
 GRANTS = {
     1: ("core.md", "Move this plugin’s saved settings and records to another folder?"),
-    2: ("mode.md", "Let the lead AI keep or hand off each task to other AI helpers without asking each time?"),
+    2: ("mode.md", "Let the lead AI coordinate and hand off tasks to other AI helpers without asking each time?"),
     3: ("mode.md", "Turn on the Claude Code gate for file edits and recognized Bash branch or worktree starts?"),
     4: ("features/delegation.md", "Let <agent family> receive the value of <VARIABLE_NAME> when it starts?"),
     5: ("features/delegation.md", "Let Antigravity run this exact test command again in this repository without asking?"),

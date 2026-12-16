@@ -43,7 +43,7 @@ Agent skills block, with only the confirmed workflow line, neither when none:
 ```markdown
 ## Agent skills
 
-This repository uses the finolabs-vibecode skills. Routing on: use `coding-router`. In mode `auto`, coordinate and hand off work under `delegate` "Keep or hand off". One PR per unit (`commit-messages` "Branches"). <Spec Kit line, when present: use Spec Kit.> <Work-record line, when adopted: use work records.> Pull requests follow `review-gate` "Pull requests". Help: `/finolabs-vibecode:help` (Codex `$help`).
+This repository uses the finolabs-vibecode skills. Routing on: use `coding-router`. Under Delegation mode `auto` the host builds context, writes the spec, briefs, routes and accepts, and delegates planning, task lists, implementation, tests, reviews, fixes, audio, video, HTML and office documents except a minor edit to one existing file in at most two calls, with an exception for one task in that turn only when requested because the decision matrix leaves no usable agent and the owner or live afk lease approves it (`delegate` "Keep or hand off"). One PR per unit (`commit-messages` "Branches"). <Spec Kit line, when present: use Spec Kit.> <Work-record line, when adopted: use work records.> Pull requests follow `review-gate` "Pull requests". Help: `/finolabs-vibecode:help` (Codex `$help`).
 ```
 
 Writer: `instructions_write.py` with `--target <file> --content-file <draft> --block "Agent skills"`: preview, then `apply --digest <full digest> --yes`; read back.
