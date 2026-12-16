@@ -1611,6 +1611,23 @@ def review_kinds(pr, floor, allow_add, *, light=False):
     return kinds - {"docs"} if not light and "code" in kinds else kinds
 
 
+def owner_exception_approval(lines):
+    return any(line.startswith("ok    ") and " review: owner exception " in line for line in lines)
+
+
+def light_review_problem(pr, can_write, kinds):
+    if not kinds:
+        return None
+    families = independent_families(pr, kinds)
+    ok, lines, _, _ = evaluate_reviews(pr, can_write, kinds, independent=True, families=families)
+    if not ok:
+        blocked = [line.removeprefix("BLOCK ") for line in lines if line.startswith("BLOCK ")]
+        return next((line for line in blocked if line.startswith("independent ")), blocked[0])
+    if owner_exception_approval(lines):
+        return "a review counts only as an owner exception"
+    return None
+
+
 def evaluate(pr, can_write, lane_ok=None, *, adopted, independent=False, families=None, local_receipt=None,
              repo=None, fallback_family=None, changed_files=None, blocked_ok=False, ui_adopted=False,
              required=None, reasons=None, need_success=False, carry=None, merge_tree=None,
@@ -2341,11 +2358,15 @@ def run_gate(args):
         if coverage_lines:
             lines[2:2] = coverage_lines
             ok = ok and not any(line.startswith("BLOCK ") for line in coverage_lines)
-        light_merge = ok and light_level and not (args.independent or args.ci_context or args.preflight) and not any(
-            line.startswith("ok    ") and " review: owner exception " in line for line in lines)
-        if light_merge and (open_kinds := unit_open_reviews(pr, can_write, history)):
-            lines.append(f"note  light unit has open review findings ({', '.join(open_kinds)}). Merge needs the owner's go.")
-            light_merge = False
+        light_merge = (ok and light_level and not (args.independent or args.ci_context or args.preflight)
+                       and not owner_exception_approval(lines))
+        if light_merge:
+            open_kinds = unit_open_reviews(pr, can_write, history)
+            problem = (f"open review findings ({', '.join(open_kinds)})" if open_kinds
+                       else light_review_problem(pr, can_write, kinds))
+            if problem:
+                lines.append(f"note  light unit: {problem}. The merge needs the owner's go.")
+                light_merge = False
         note = diagram_note(files_cache[0][0]) if files_cache else None
         if note:
             lines.append(note)
@@ -2376,8 +2397,7 @@ def run_gate(args):
         return 3
     # A review that counts only as an owner exception is manual-only evidence: under --independent (the away merge
     # gate) and --auto-merge it is never MERGE OK and records no away receipt (docs/specs/review-scope.md D1 rule 4).
-    owner_only = ok and args.independent and any(line.startswith("ok    ") and " review: owner exception " in line
-                                                 for line in lines)
+    owner_only = ok and args.independent and owner_exception_approval(lines)
     if ok and args.preflight and not owner_only:
         print("PREFLIGHT OK: run the merge gate again before merging")
         return 0

@@ -97,7 +97,36 @@ class VersionFlowTest(unittest.TestCase):
             if size > 500:
                 self.assert_gate(1, "BLOCK code review", number)
                 unit["comments"] = [comment(report("code", "APPROVE", unit["headRefOid"]))]
-            self.assert_gate(0, "LIGHT UNIT MERGE OK", number)
+            with patch.object(mc, "independent_families", return_value=fam("claude", posted=("codex",))):
+                self.assert_gate(0, "LIGHT UNIT MERGE OK", number)
+
+    def test_plain_light_verdict_needs_recorded_independent_approvals_of_each_kind(self):
+        self.light_settings()
+        unit = self.repo.unit(2, {"code.py": "line\n" * 501})
+        unit["body"] = "<!-- fnl-router depth=MIN trigger=none add=ui -->"
+        unit["statusCheckRollup"] = [{"name": "build", "conclusion": "SUCCESS"}]
+        unit["comments"].append(comment(report("ui", "APPROVE", unit["headRefOid"], reviewer="antigravity")))
+
+        for families, detail in (
+                (fam("antigravity", posted=("codex", "antigravity")), "same family as the pull request author"),
+                (fam("claude", posted=("codex",)), "no accepted antigravity review dispatch at this head"),
+                (None, "the author families or the posting records cannot be determined")):
+            def walk(_item, kind, _head):
+                return "pending" if kind == "ui" and families and "antigravity" not in families["posted"] else True
+
+            with self.subTest(detail=detail), patch.object(mc, "independent_families", return_value=families), \
+                    patch.object(mc, "ledger_walk", return_value=walk):
+                status, out = self.gate(2)
+                self.assertEqual(status, 0, out)
+                self.assertIn("ok    ui review: APPROVE", out)
+                self.assertIn("MERGE OK: merge pinned", out)
+                self.assertNotIn("LIGHT UNIT MERGE OK", out)
+                explanation = [line for line in out.splitlines() if "merge needs the owner's go" in line]
+                self.assertEqual(len(explanation), 1, out)
+                self.assertIn(detail, explanation[0])
+
+        with patch.object(mc, "independent_families", return_value=fam("claude", posted=("codex", "antigravity"))):
+            self.assert_gate(0, "LIGHT UNIT MERGE OK", 2)
 
     def test_full_units_keep_their_reviews_and_optional_hosted_checks(self):
         import project_store
