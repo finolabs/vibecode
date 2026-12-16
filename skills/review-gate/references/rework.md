@@ -26,7 +26,7 @@ A finding is cross-cutting when its invariant is shared by code outside the diff
 
 In the first round, the coordinator:
 
-1. Opens one local work item: the shared boundary, the known consumers, an owner, the ordering against other work and a link to the finding. The item and the finding link each other, and the finding's disposition in the brief or report links the item.
+1. Opens one local work item: the shared boundary, the known consumers, an owner, the ordering against other work and a link to the finding. In `auto`, use a decision note for the coordinator's record and delegate any task-list edit. The item and the finding link each other, and the finding's disposition in the brief or report links the item.
 2. Reuses that item on a repeated sighting, adding the new consumer and link instead of opening another. The round count, stop and checkpoint above are unchanged.
 3. Keeps a pull request that introduces or worsens the defect blocked (`REWORK`) until the shared fix lands and is verified, or the pull request removes its dependency on the boundary and the gate approves that head. A finding the pull request only exposes, or that stays inside one changed consumer, follows "Findings" in `SKILL.md`. Splitting is not a waiver.
 
