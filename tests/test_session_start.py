@@ -182,8 +182,9 @@ class SessionStartTest(SyntheticStateTest):
             with self.subTest(path=path):
                 self.assertIn(rule, (ROOT / path).read_text(encoding="utf-8"))
 
-    def after_compact(self):
-        return self.baseline("on") + hook.COMPACT_TITLE.encode() + hook.COMPACT_DELEGATION.encode()
+    def after_compact(self, *, saved=True):
+        title = hook.COMPACT_TITLE_WITH_HANDOVER if saved else hook.COMPACT_TITLE
+        return self.baseline("on") + title.encode() + hook.COMPACT_DELEGATION.encode()
 
     def test_compact_reminds_about_delegation_unless_mode_is_manual_and_startup_never_does(self):
         raw = json.dumps({"source": "compact", "session_id": "synthetic"}).encode()
@@ -206,6 +207,9 @@ class SessionStartTest(SyntheticStateTest):
         raw = json.dumps({"source": "compact", "session_id": "synthetic"}).encode()
         for mode in ("manual", "suggest", "auto", None):
             out, _ = self.run_hook(raw, delegation=mode)
+            self.assertIn(b"session-start title format", out)
+            self.assertIn(b"rename a stale title", out)
+            out, _ = self.run_hook(raw, delegation=mode, reader=mock.Mock(return_value=None))
             self.assertIn(b"session-start title format", out)
             self.assertIn(b"rename it", out)
         for source in ("startup", "resume", "clear"):
@@ -357,18 +361,17 @@ class SessionStartTest(SyntheticStateTest):
 
     def test_short_title_keeps_excerpt_of_overlong_vietnamese_line(self):
         body = "Saved handover plan\n" + "Việt " * 1000
-        scripts = self.fixture_plugin()
         # The path in the read command takes space from the excerpt.
-        with mock.patch.object(hook, "__file__", str(scripts / "session_start.py")):
+        command = self.read_command(Path("/fixture/scripts/handover_state.py"))
+        with mock.patch.object(hook, "handover_read_command", return_value=command):
             out = self.compact_output(reader=mock.Mock(return_value=(0, body)))
         self.assertLessEqual(len(out), self.COMPACT_LIMIT)
         _, heading, rest = out.decode("utf-8").partition("Handover before compaction (incomplete,")
         self.assertTrue(heading)
         excerpt, notice = rest.split("\n", 1)[1].rsplit("\nHandover incomplete: ", 1)
         shown = len(excerpt.encode())
-        self.assertGreater(shown, 4000)
+        self.assertEqual(shown, 4436)  # Measured at 5627b4cd with this read command.
         self.assertTrue(body.startswith(excerpt))
-        command = self.read_command(scripts / "handover_state.py")
         self.assertEqual(notice, f"{shown} of 7020 bytes shown. Read all: {command}\n")
 
     def test_stored_outputs_give_way_to_handover(self):
@@ -517,7 +520,7 @@ class SessionStartTest(SyntheticStateTest):
                                  b"Context: 62% of a 200000 window, read 0s ago (status line)\n")
             raw = json.dumps({"source": "compact", "session_id": "synthetic"}).encode()
             out, _ = self.run_hook(raw, reader=mock.Mock(return_value=None))
-            self.assertEqual(out, self.after_compact() + NO_HANDOVER)
+            self.assertEqual(out, self.after_compact(saved=False) + NO_HANDOVER)
             for event in ({"source": "startup", "session_id": "another"}, {}, {"session_id": 1}):
                 out, _ = self.run_hook(json.dumps(event).encode())
                 self.assertEqual(out, self.baseline("on"))

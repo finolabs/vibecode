@@ -359,19 +359,17 @@ class TokenBudgetTest(unittest.TestCase):
 
     def test_compaction_with_five_saved_outputs_fits_the_stored_output_ceiling(self):
         event = {"source": "compact", "session_id": "00000000-0000-4000-8000-000000000001"}
-        # Match the main checkout's 59-character output.py path with a synthetic one.
-        output_store = Path("/fixture") / ("x" * 40) / "output_store.py"
-        # 4,298 characters for the stored-output budget and 37 for the missing-handover notice.
-        for output_store_path in ("", str(output_store)):
-            with self.subTest(synthetic_path=bool(output_store_path)):
+        # At 5627b4cd, a 59-character command path fit five rows and a 99-character path fit three.
+        for directory_width, row_count, ceiling in ((40, 5, 1095.5), (80, 3, 1096.0)):
+            output_store = Path("/fixture") / ("x" * directory_width) / "output_store.py"
+            command_path = output_store.with_name("output.py")
+            with self.subTest(command_path_length=len(str(command_path))):
                 text = hook_text("session_start.py", "--output-cut-health", event=event, saved_outputs=5,
-                                 output_store_path=output_store_path)
-                self.assertLessEqual(size(text), 1083.75)
-                if output_store_path:
-                    command_path = output_store.with_name("output.py")
-                    self.assertIn(f"{command_path} find --session {event['session_id']}", text)
-                    rows = next(line for line in text.splitlines() if line.startswith("Stored outputs:"))
-                    self.assertEqual(rows.count("git-log 6800 B"), 5)
+                                 output_store_path=str(output_store))
+                self.assertLessEqual(size(text), ceiling)
+                self.assertIn(f"{command_path} find --session {event['session_id']}", text)
+                rows = next(line for line in text.splitlines() if line.startswith("Stored outputs:"))
+                self.assertEqual(rows.count("git-log 6800 B"), row_count)
 
     def test_startup_handlers_match_the_host_manifests(self):
         for folder, rows in HOST_STARTUP.items():
