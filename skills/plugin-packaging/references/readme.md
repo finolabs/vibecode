@@ -124,7 +124,7 @@ A house style (colours, catalog, wording rules of an organization) belongs in th
 
 ## In a release
 
-In `auto`, delegate the checklist, fixes and rerun. The host brings the findings and open decisions to the release proposal.
+In `auto`, delegate the checks and fixes below.
 
 1. Run the script and walk the agent items above on the release branch.
 2. Fix each FAIL in the release pull request. For an item you do not fix, write one line in the pull request body: the item id, why not, and who decides.

@@ -7,7 +7,7 @@ description: Version and tag releases by SemVer. Use before any version bump, re
 
 **Advisory (agent judgment):** Talk to the user in the language they are using, including questions and option labels; keep command names, flags, file paths, skill names and other technical names unchanged.
 
-One standard for every repository: applications, libraries, CLIs, services, plugins and skill packages, API and tool contracts, and versioned governance documents (constitutions, policies). A repository's own documented policy or a hard ecosystem requirement may differ: expose the conflict and follow the stricter rule or ask.
+Use this standard for software, contracts and governance documents. If repository policy or an ecosystem requirement conflicts, state the conflict and follow the stricter rule or ask.
 
 ## Version numbers
 
@@ -20,9 +20,9 @@ One standard for every repository: applications, libraries, CLIs, services, plug
 
 ## Cadence
 
-- In `auto`, the host coordinates version bumps, changelog entries, release records and documentation fixes through delegates, and accepts their checks on receipts. Tags, releases and merges stay with the host with the owner's go.
+- In `auto`, delegate version bumps, changelog and release record edits, docs fixes and checks. The host accepts receipts and handles tags, releases and merges with the owner's go.
 - One bump per release, never per commit, PR, task or amendment. Unreleased changes accumulate into one pending bump, and its release notes (or a Sync Impact Report for a governance document) list every change in it.
-- An agent never cuts a release on its own. A release usually follows each finished spec: propose one when a spec is merged, summarizing what has accumulated, and let the owner decide. In phase 0 a spec's compatible changes bump the last digit; MINOR only when something breaks.
+- After merging a spec, summarize the changes and propose a release for the owner to decide. In phase 0, compatible changes bump PATCH and breaking changes bump MINOR.
 - **Check the backlog first.** When preparing or proposing a version, run `/advisor goal` with its completeness question over everything planned for it, on the commit to release. Put the verdicts in the proposal; the user settles each item not met before the tag (advisory).
 - Before proposing a release, review what describes the product against what ships: diagrams, README, docs, in-product help and its feature map. Update drift or say in the proposal why not (advisory).
 - **Diagrams drift into one pull request per release** (advisory):
@@ -30,7 +30,7 @@ One standard for every repository: applications, libraries, CLIs, services, plug
   2. Before the release tag, one pull request redesigns every diagram the drift review lists, against the repository at that time, and changes only those diagrams, their published renders, and the alt text and links that describe them.
   3. One UI review pass covers every redesigned diagram and its renders.
   4. An open diagram row blocks the release until that pull request merges or the owner defers the row.
-- In a plugin or skill repository, that review includes the README checklist of `plugin-packaging` (its `references/readme.md` and `readme_check.py`): run it on the release branch, fix each failure or record why not, and rerun it on the commit that will be tagged. In `auto`, delegate those checks and fixes. List the remaining owner decisions in the proposal (advisory, agent judgment).
+- For a plugin or skill repository, run the `plugin-packaging` README checklist on the release branch and again at the commit to tag. Fix failures or record why and list the remaining owner decisions (advisory, agent judgment).
 - A product release is a tag. A governance document is released when it merges to the default branch. A release is two pull requests: the release (version and dated changelog), then the bump to the next `-dev`, so the default branch never carries a released version as its build.
 - Between releases, builds report the next expected version with `-dev` (`0.4.0-dev`); build metadata such as `+<short-sha>` may follow and never affects precedence.
 - Pre-releases use `-alpha.N`, `-beta.N`, `-rc.N`, N from 1. A release candidate is the final bytes except the version string; any other change makes a new candidate.
