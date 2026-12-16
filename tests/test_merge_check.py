@@ -55,6 +55,15 @@ class VersionFlowTest(unittest.TestCase):
                         "src/generated.ts", "generated/schema.py", "README.md", "manual.txt")}})
                 self.assert_gate(0, f"{expected} light unit", unit["number"], ("--kinds",))
 
+    def test_light_units_count_dependency_lists_but_skip_other_text_files(self):
+        self.light_settings()
+        for number, (path, expected) in enumerate((
+                ("requirements.txt", "Small"), ("requirements-dev.txt", "Small"),
+                ("config/constraints.txt", "Small"), ("config/notes.txt", "Tiny")), start=2):
+            with self.subTest(path=path):
+                unit = self.repo.unit(number, {path: "line\n" * 51})
+                self.assert_gate(0, f"{expected} light unit", unit["number"], ("--kinds",))
+
     def test_light_units_need_head_evidence_and_keep_explicit_reviews(self):
         self.light_settings()
         unit = self.repo.unit(2, {"code.py": "unit\n"})

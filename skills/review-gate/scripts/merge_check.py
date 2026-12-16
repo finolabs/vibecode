@@ -1900,7 +1900,8 @@ UNIT_UNCOUNTED = re.compile(
     r"(?:^|/)(?:docs?|documentation|tests?|__tests__|specs?|evals|generated|__generated__|_generated|dist)(?:/|$)"
     r"|(?:^|/)(?:test_|conftest\.|(?:readme|changelog|license|notice|authors)(?:\.|$))"
     r"|(?:^|/)(?:package-lock\.json|npm-shrinkwrap\.json|pnpm-lock\.ya?ml|go\.sum)$"
-    r"|\.(?:lockb?|lock\.(?:hcl|json)|mdx?|markdown|rst|adoc|txt)$"
+    r"|\.(?:lockb?|lock\.(?:hcl|json)|mdx?|markdown|rst|adoc)$"
+    r"|(?:^|/)(?!(?:requirements(?:-dev)?|constraints)\.txt$)[^/]+\.txt$"
     r"|(?:\.spec|\.test|_test|\.pb|(?:^|[/._-])(?:generated|gen|min))\.[^/]+$"
     r"|_pb2(?:_grpc)?\.py$")
 
