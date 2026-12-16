@@ -4,6 +4,10 @@
 
 Every compaction, fresh session or writer change carries: goal and acceptance, decisions, work in progress, evidence and its limits, and the next action. Unresolved decisions are recorded before dependent work starts.
 
+Put the current state, next action and constraints that must carry over first. About 4,000 bytes can reach the next context whole. After compaction, if the hook marks the handover incomplete, run its read command before any other step (advisory, agent judgment).
+
+After compaction, state the handover code and next action first (advisory, agent judgment). On Claude Code, `handover_state.py check --session <id>` checks delivery.
+
 Use the `handoff` brief template for a reader without context (or its headings: Task, Checkout, Context, Relevant files, Current state, What was tried, Acceptance criteria, Tests to run, Constraints, Report), with these changes: drop **Budget**, add an ordered **Next steps** list under Current state (checkable, next step first), and fill **Waiting on** and **Linked runs or sessions** when they apply. Under Current state add one **Delegation state** line: the Delegation mode, the agent families present, the open dispatches, and the reviews still owed by another family, for the next session.
 
 1. **Save it** as a note in the knowledge base the user's instructions name (the Remember or recall procedure above), titled `<project> handoff <date>` and tagged `handoff` plus the project name. Without a knowledge base, save it as `<slug>.md` in `.finolabs/briefs/` at the main checkout's root, never in the project's committed documentation folder: a handover holds absolute paths, run ids and names. Check that `.finolabs/` is listed in the repository's `.git/info/exclude` and add the line when it is missing, so a later `git add -A` cannot stage it. The note holds no secrets, no credentials and no personal data, including in any run output, log or error text copied into it. The agent's own native memory holds at most a one-line pointer to the note, because another agent cannot read it.

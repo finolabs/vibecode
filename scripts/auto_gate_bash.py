@@ -62,6 +62,40 @@ def signature(path):
     return gate.digest(f"{info.st_mode}:{info.st_size}:{info.st_mtime_ns}:{info.st_ctime_ns}"), stat.S_ISREG(info.st_mode)
 
 
+def finished_transfer(reading, targets):
+    """Resolve the file a plain copy/move would place, using only current filesystem metadata."""
+    if reading.placement is None:
+        return None, None
+    source, destination, move, directories = reading.placement
+    try:
+        source_info = os.lstat(source)
+        if not stat.S_ISREG(source_info.st_mode) or source_info.st_nlink != 1:
+            return None, None
+        extension = Path(source).suffix.lower()
+        if extension not in MINOR_EXTENSIONS:
+            return None, None
+        if os.path.isdir(destination):
+            destination = os.path.join(destination, os.path.basename(source))
+        elif destination.endswith(("/", "/.", "/..")):
+            return None, None
+        try:
+            old = os.lstat(destination)
+        except FileNotFoundError:
+            old = None
+        if old is not None and (not stat.S_ISREG(old.st_mode) or old.st_nlink != 1):
+            return None, None
+        target = Path(destination).resolve()
+        source = Path(source).resolve()
+        if (target.suffix.lower() != extension or target == source
+                or any(Path(folder).resolve().is_relative_to(target) for folder in directories)):
+            return None, None
+    except (OSError, RuntimeError, ValueError):
+        return None, None
+    if set(targets) != ({source, target} if move else {target}):
+        return None, None
+    return (source if move else None), target
+
+
 def head(checkout):
     value = git(checkout, "rev-parse", "--verify", "HEAD", allowed=(0, 128))
     if value.returncode == 128 and value.stderr == b"fatal: Needed a single revision\n":
