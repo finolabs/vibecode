@@ -57,7 +57,7 @@ Each surface was screened against all 27 first-parent merge diffs. The PR number
 | README skill table and workflow | #599, #600, #607, #608, #613, #615, #617, #618, #621–#623, #627. Setup companion, dispatch label and release review exceptions. Routing, handover and report guidance. Align the request-to-merge and sequence introductions with #626. The merged auto-gate guidance covers host and subagent writes, future worktrees and the shared cap. | fixed here |
 | README setup table | #599, #614, #615, #619, #623, #627. Settings approval, assignment writer order and opt-in output cutting. The separate auto-gate grant remains available through setup mode. | fixed here |
 | README release section and hook inventory | #598, #599, #604, #607, #608, #614, #617–#623, #625. Move the release-stage entry into 0.4.1, summarize the upcoming release and list the Codex output hook. Stable install pins still match 0.4.0. Name the stage check's hosted head source. | fixed here |
-| README diagram alt text and links | #599, #600, #604, #607, #608, #614, #615, #617–#623, #627. #626 updates all ten descriptions and publishes both themes. The task lifecycle alt text has the same auto-gate gaps as the diagram below. | open |
+| README diagram alt text and links | #599, #600, #604, #607, #608, #614, #615, #617–#623, #627. #626 updates all ten descriptions and publishes both themes. The task lifecycle description summarizes the auto gate. | fixed in #626 |
 | Help skill `afk` | #604, #607, #627. GitHub target bounds, away queue and coordinator roles. Explain that the branch decision and denial limit still apply during a lease. | fixed here |
 | Help skill `coding-router` | #600, #613, #618, #621, #622, #625, #627. Clarify which gates enforce the version order. Per-task routing and whole reads already match. The stage table uses the stage check. The per-task routing step still applies before any write. | fixed here |
 | Help skill `commit-messages` | #604, #613, #618. Cleanup, branch and release branch flow. | matches |
@@ -107,7 +107,7 @@ The light and dark sources on the #626 branch have the same labels. Results refe
 | `session-health-light.html`, `session-health-dark.html` | #607, #608, #613, #614, #622, #625. The compact pane shows saved outputs and the saved stage. Takeover checks the stop procedure and confirms the coordinator identity. | fixed in #626 |
 | `settings-scopes-light.html`, `settings-scopes-dark.html` | #599, #614, #615, #619, #623. Shows the settings table and separate grants for user output cutting and project review posting. | fixed in #626 |
 | `skills-architecture-light.html`, `skills-architecture-dark.html` | #599, #614, #615, #618, #621–#623, #625. Shows the three setup commands, separate grants, output cutting and the release-stage hook and gate. | fixed in #626 |
-| `task-lifecycle-light.html`, `task-lifecycle-dark.html` | #600, #618, #621, #622, #627. Shows the unit/version split, focused fix loop and cap. The caption and description omit the 14-day window and that a handoff also permits subagent writes. | open |
+| `task-lifecycle-light.html`, `task-lifecycle-dark.html` | #600, #618, #621, #622, #627. Shows the unit/version split, focused fix loop and cap. The auto-gate summary covers keep or handoff for writes and starts, handoff opening the start, host writes requiring a keep, and up to three denials per decision. The README, help and spec cover the 14-day window and subagent writes. | fixed in #626 |
 
 ## Deferred to 0.4.2
 
