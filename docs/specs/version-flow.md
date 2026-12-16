@@ -39,6 +39,8 @@ The effective `release-branch` setting is on (the approved project settings, els
 
 `release_stage.py [--repo <owner/name>] [--json]` prints the stage, the next action and what is missing, one line each. It reads the release branch, the open pull requests into it and the release pull request through the same host CLI calls `merge_check.py` uses, the posted review markers, the batch receipts of `heavy_run.py run --batch`, the receipts of `checks.py run` and, where `hosted-ci` is on, the hosted checks of the release pull request. It decides nothing new: which reviews count is `merge_check.py`'s answer, and whether the full run is clean at the head is the answer of its version mode ("Tests" below), the receipt of a full approved check list included. `review_route.py` asks the same function before it routes a security review.
 
+The stage uses the head of the open release pull request, or the hosted release branch head when no release pull request is open. Unit base commits are used for each unit's own review evidence.
+
 It saves the last answer in the private state folder, `state/release-stage/<repository code>.json`: stage, head, version, time, counts. No title, path, finding text or branch name other than the version. Hooks read only that file.
 
 Two release branches open at once, a missing object, an unreadable setting or a failed read gives `unknown` with its reason.

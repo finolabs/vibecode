@@ -56,7 +56,7 @@ No bundled hook adds model-facing text on every prompt or on every tool call. Th
 | Claude Code prompt and matched tools | `metrics_hook.py` | 42 | 46.2 | Prompt handling is silent. The router reminder is limited to an eligible first edit without a router receipt (62.5 stdout with JSON). |
 | Codex matched tools | `metrics_hook.py --host codex` | 0 | — | No tool-event message on Codex. |
 | Claude Code after Bash | `merge_notice_hook.py` | 104.5 | 114.95 | The manual cleanup variant after a recognized successful merge is longest (125 stdout with JSON). |
-| Claude Code auto gate | `auto_gate_hook.py` | 13.5 | 14.85 | Measured on a file tool. A denial on a file edit or Bash branch/worktree start uses the same fixed output (41.5 stdout with JSON) and repository window. |
+| Claude Code auto gate | `auto_gate_hook.py` | 58.25 | 66.275 | The longest of two fixed denials is 86.25 with JSON. The handoff-specific denial is 45.75 (73.75 with JSON). At the cap the undecided notice is 21 (40.25 with JSON), and the handoff-specific notice is 19.25 (38.5 with JSON). |
 | Claude Code before a question | `away_gate_hook.py` | 38 | 41.8 | Denial during a live away lease (66.5 stdout with JSON). |
 | Claude Code before Bash, opt-in installation | `heavy_gate_hook.py` | 54 | 59.4 | Denial of an unwrapped heavy job (82 stdout with JSON). |
 | Antigravity, opt-in pre-invocation hook | `compact_stop_hook.py` | 25.75 | 28.325 | User-facing stop message only when the size rule trips, not recurring model context. |
@@ -186,6 +186,8 @@ Full-file sizes from the shipped instruction surfaces (`skills/*/SKILL.md`, file
 ## Targets
 
 Each ceiling is this baseline plus 10% headroom (owner decision 08/12/2026). Raising a ceiling is a visible number change in the pull request that needs it. The baseline of `delegate/references/heavy-jobs.md` was re-measured after pull request 494 grew the file (09/12/2026), from 142.75 to 349.5, and its ceiling is now 384.45. `review-gate/references/convergence.md` (pull request 504) and `ui-review-gate/SKILL.md` (pull request 506) were re-measured on 09/12/2026, from 493.5 to 598.25 and from 2,408.5 to 2,709, and their ceilings are now 658.075 and 2,979.9; the delegated code review scenario total moves from 38,979.75 to 39,084.5 and its ceiling to 42,992.95. The review rounds first slice (`docs/specs/review-rounds.md`) re-measured `review-gate/references/convergence.md`, `routing-and-posting.md` and `merge-check.md` on 09/12/2026, from 598.25 to 942.5, from 4,091.25 to 4,835.25 and from 3,930.25 to 4,498, and their ceilings are now 1,036.75, 5,318.775 and 4,947.8; the delegated code review scenario total moves from 39,084.5 to 40,172.75 and its ceiling to 44,190.025.
+
+For 0.4.1, the auto gate ceiling stays at 66.275 tokens. The longest denial is now 58.25 tokens and names both branch-specific commands. The handoff denial names the keep and reason required before retrying. The release scenario ceiling stays at 16,792.6.
 
 ## CI follow-up
 

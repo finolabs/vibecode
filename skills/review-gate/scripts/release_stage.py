@@ -68,19 +68,26 @@ def inspect(root, repo, settings, report):
         pr = gate.read_pull_request(str(item["number"]), repo, gate.FIELDS + gate.PR_SCOPE + ",isDraft", gate.gh)
         if pr.get("state") != "OPEN" or any(pr.get(key) != item[key] for key in ("baseRefName", "headRefName", "isDraft")):
             raise gate.Unknown("an open pull request changed while it was read")
-        gate.release_refs(pr)
         return pr
 
     release = read(releases[0]) if releases else None
     units = [read(pr) for pr in pulls if pr["baseRefName"] == branch]
+    for unit in units:
+        gate.release_refs(unit)
     report["counts"]["units"] = len(units)
-    unit_bases = {pr["baseRefOid"] for pr in units}
-    heads = unit_bases | ({release["headRefOid"]} if release else set())
-    if len(heads) > 1:
-        return "unknown", "the release head differs between pull requests", None
-    head = next(iter(heads), local.get(branch))
-    pr = release or dict(headRefOid=head, baseRefOid=refs.get(default), headRefName=branch, statusCheckRollup=[])
-    base, head = gate.release_refs(pr)
+    pr = release
+    if pr is None:
+        try:
+            head = gate.gh("api", f"repos/{repo}/git/ref/heads/{branch}", "--jq", ".object.sha").strip()
+        except (gate.Unknown, OSError):
+            head = ""
+        if not gate.SHA.fullmatch(head):
+            return "unknown", "the hosted release branch head could not be read", None
+        pr = dict(headRefOid=head, baseRefOid=refs.get(default), headRefName=branch, statusCheckRollup=[])
+    try:
+        base, head = gate.release_refs(pr)
+    except gate.Unknown as error:
+        return "unknown", str(error), None
     report["head"] = head
     can_write = gate.writer_check(repo, gate.permission)
     history = gate.ledger_walk(repo)
@@ -91,7 +98,7 @@ def inspect(root, repo, settings, report):
     fix_units = [unit for unit in units if gate.security_fix_unit(unit, branch)]
     with gate.release_objects(root) as git:
         for oid in (base, head):
-            if git.words("cat-file", "-t", oid) != ["commit"]:
+            if git.run("cat-file", "-t", oid, codes=(0, 128)) != (0, b"commit\n"):
                 return "unknown", "the local release commits could not be read", None
         if rework and fix_units:
             return "security-fix", "open fix pull requests", "Finish and merge the fix pull requests."
