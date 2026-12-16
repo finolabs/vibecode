@@ -44,7 +44,7 @@ class SkillFiringTest(unittest.TestCase):
         [claim] = [l for l in self.rules.splitlines() if l.startswith("A report is a claim")]
         for phrase in ("before saying work is done, fixed or passing", "run the targeted tests yourself",
                        "read the output", "BLOCKED, not PASS", "use the delegate's run and matching receipt",
-                       "your own work in `suggest` or `manual`"):
+                       "your own work in `suggest`, in `manual` or under an exception in `auto`"):
             self.assertIn(phrase, claim)
         self.assertNotIn("coding-router", claim)
 
