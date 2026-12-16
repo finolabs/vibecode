@@ -24,6 +24,7 @@ BOOT = '''import pwd, runpy, sys
 from types import SimpleNamespace
 account_home = sys.argv.pop(1)
 import os
+real_getpwuid = pwd.getpwuid
 pwd.getpwuid = lambda uid: SimpleNamespace(pw_dir=account_home)
 sys.dont_write_bytecode = True
 script = sys.argv.pop(1)
@@ -1450,29 +1451,60 @@ route_pick.routing_evidence = lambda text: ([{evidence!r}], {{"codex": {{"defaul
     def test_afk_log_binds_only_under_live_covering_lease_on_bash_completion(self):
         from tests.test_afk import ORIGIN_CONFIG, ROWS, SETUP
 
-        self.config.write_text(self.config.read_text() + "\n" + SETUP)
+        # Model a fixture placed under a writable system temp directory. The Git
+        # checkout stays outside this synthetic ancestor to isolate the state check.
+        shared = self.home / "shared"
+        shared.mkdir()
+        shared.chmod(0o1777)
+        config_text = self.config.read_text()
+        self.home = shared / "private/home"
+        self.config = self.home / ".finolabs/vibecode/host.md"
+        self.config.parent.mkdir(parents=True)
+        self.config.write_text(config_text + "\n" + SETUP)
+        self.config.chmod(0o600)
+        self.env["HOME"] = str(self.home)
+        self.state = self.home / ".finolabs/vibecode/state/host-role-gate"
         with (self.repo / ".git/config").open("a") as stream:
             stream.write("\n" + ORIGIN_CONFIG)
+
+        unsafe_state = "afk refused: setup or private state is missing, invalid, unsafe or already active"
+        raw = self.run_script("afk.py", "start")
+        self.assertEqual(raw.returncode, 3)
+        self.assertTrue(raw.stdout.splitlines() == [unsafe_state], "expected the private-state refusal")
+
+        # Match tests.test_afk: exempt only the writable ancestors of the synthetic home.
+        account_setup = (f"sys.path.insert(0, {str(ROOT)!r})\n"
+                         "pwd.getpwuid = real_getpwuid\n"
+                         "from tests.data_root_fixture import account\n"
+                         "from unittest import TestCase\n"
+                         "account(TestCase(), account_home)\n")
+
+        def run_afk(*args):
+            return self.run_script("afk.py", *args, setup=account_setup)
+
         code = self.seed_code()
         row = ROWS["host yes"][0]
         args = ("log", "--kind", "decision", "--project", "fixture", "--topic", "fixture",
                 "--precedents", "0", *row, "--host-task", code)
         command = "python3 -I " + shlex.join([str(ROOT / "skills/delegate/scripts/afk.py"), *args])
-        self.assertEqual(self.run_script("afk.py", *args).returncode, 3)
+        self.assertEqual(run_afk(*args).returncode, 3)
         self.assertEqual(self.bash(command, kind="PostToolUse"), {})
         self.deny(self.file(self.repo / "tracked.txt"))
-        started = self.run_script("afk.py", "start")
-        self.assertEqual(started.returncode, 0, started.stdout)
-        self.assertIn("Covered by this lease: yes", started.stdout)
+        started = run_afk("start")
+        refusal = next((line for line in started.stdout.splitlines()
+                        if line in {unsafe_state, "afk refused: start outside a repository needs --repo"}),
+                       "afk start did not emit a known refusal")
+        self.assertEqual(started.returncode, 0, refusal)
+        self.assertTrue("Covered by this lease: yes" in started.stdout.splitlines(), "expected coverage by the lease")
         handoff_args = list(args)
         handoff_args[handoff_args.index("--option") + 1] = "2"
-        refused = self.run_script("afk.py", *handoff_args)
+        refused = run_afk(*handoff_args)
         self.assertEqual(refused.returncode, 3)
         self.assertIn("Host does it (option 1)", refused.stdout)
         self.assertNotIn(code, refused.stderr + refused.stdout)
         self.deny(self.file(self.repo / "tracked.txt"))
         self.assertEqual(self.bash(command), {})
-        logged = self.run_script("afk.py", *args)
+        logged = run_afk(*args)
         self.assertEqual(logged.returncode, 0, (logged.stdout, logged.stderr))
         self.assertNotIn(code, logged.stdout)
         self.deny(self.file(self.repo / "tracked.txt"))
