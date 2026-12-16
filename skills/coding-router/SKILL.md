@@ -6,7 +6,7 @@ description: Route code by workflow, depth, gates and proof. Use before edits, w
 # Coding router
 
 For comparable non-code risks (live queries, infrastructure, dashboards, reports or forecasts), read [references/non-code-work.md](references/non-code-work.md).
-**Advisory (agent judgment):** Use the user's language for replies, questions and option labels. Preserve commands, flags, paths, skills and other technical names. In a user-opened session, validate and record each task ID at start with `python3 -I <this skill folder>/scripts/record.py task --id <id>`.
+**Advisory (agent judgment):** Talk to the user in the language they are using, including questions and option labels; keep command names, flags, file paths, skill names and other technical names unchanged. In a user-opened session, validate and record each task ID at start with `python3 -I <this skill folder>/scripts/record.py task --id <id>`.
 
 ## 1. Inspect before acting
 
