@@ -330,6 +330,18 @@ class SessionStartTest(SyntheticStateTest):
         self.assertEqual(notice, f"{len(excerpt.encode())} of {len(body.encode())} bytes shown. "
                                  f"Read all: {self.read_command()}\n")
 
+    def test_short_title_keeps_excerpt_of_overlong_vietnamese_line(self):
+        body = "Saved handover plan\n" + "Việt " * 1000
+        out = self.compact_output(reader=mock.Mock(return_value=body))
+        self.assertLessEqual(len(out), self.COMPACT_LIMIT)
+        _, heading, rest = out.decode("utf-8").partition("Handover before compaction (incomplete,")
+        self.assertTrue(heading)
+        excerpt, notice = rest.split("\n", 1)[1].rsplit("\nHandover incomplete: ", 1)
+        shown = len(excerpt.encode())
+        self.assertGreater(shown, 4000)
+        self.assertTrue(body.startswith(excerpt))
+        self.assertEqual(notice, f"{shown} of 7020 bytes shown. Read all: {self.read_command()}\n")
+
     def test_stored_outputs_give_way_to_handover(self):
         row = "\nStored outputs: #1 log 16 B\nFind: example\n"
         with mock.patch("output_store.compact_outputs", return_value=row) as outputs:

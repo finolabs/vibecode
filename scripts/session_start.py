@@ -425,10 +425,11 @@ def compact_output(rules, state, away, session, cwd):
         if room >= 500:
             clipped = raw[:room]
             end = clipped.rfind(b"\n")
-            excerpt = (clipped[:end + 1] if end >= 0 else clipped[:-1]).decode("utf-8", errors="ignore")
+            use_line_end = 2 * (end + 1) >= room
+            excerpt = (clipped[:end + 1] if use_line_end else clipped[:-1]).decode("utf-8", errors="ignore")
             shown = byte_size(excerpt)
             if shown >= 500:
-                return fixed + heading + excerpt + ("\n" if end < 0 else "") + incomplete(shown)
+                return fixed + heading + excerpt + ("" if use_line_end else "\n") + incomplete(shown)
         notice = "\n" + incomplete(0)
     if byte_size(fixed + notice) <= COMPACT_BYTE_LIMIT:
         return fixed + notice

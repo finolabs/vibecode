@@ -60,10 +60,11 @@ reads the hook input from stdin (bounded, 64 KiB); when `source` is `compact` an
 a `session_id` is present it reads that session's saved handover. The whole compact
 output fits 9,500 UTF-8 bytes. The stored-output list gives way first. When the
 handover fits it appears verbatim under `Handover before compaction`. Otherwise
-the heading marks it incomplete, and the hook prints a prefix ending at a line
-boundary (a character boundary for an overlong first line), the byte count
-shown and a command to read the original. When less than 500 bytes of handover
-fit, only the notice and command appear. A live afk overlay stays whole. If
+the heading marks it incomplete, and the hook prints a prefix, the byte count
+shown and a command to read the original. The prefix ends at the last line
+boundary that fits if it uses at least half the available room, or at the last
+character boundary that fits. When less than 500 bytes of handover fit, only
+the notice and command appear. A live afk overlay stays whole. If
 the fixed output already exceeds the budget, the notice and read command go on
 the first line, followed by the away instructions and overlay, with any room
 left used for whole lines of the rules. Missing and unreadable handovers get
