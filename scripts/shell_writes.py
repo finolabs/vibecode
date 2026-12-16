@@ -3,6 +3,7 @@
 import ast
 import os
 import re
+import warnings
 from dataclasses import dataclass, field
 
 
@@ -1030,11 +1031,14 @@ class Reader:
             self.uncertain()
         elif name.startswith("python"):
             try:
-                tree = ast.parse(body)
-            except (SyntaxError, RecursionError):
+                with warnings.catch_warnings():
+                    warnings.simplefilter("ignore", SyntaxWarning)
+                    warnings.simplefilter("ignore", DeprecationWarning)
+                    tree = ast.parse(body)
+            except (SyntaxError, ValueError, RecursionError):
                 self.uncertain()
             else:
-                Python(self, cwd, argv).block(tree.body)
+                Python(self, cwd, argv).visit(tree.body)
         else:
             literal_calls(self, name, body, cwd)
 
@@ -1086,242 +1090,409 @@ def literal_output(name, args):
     return None
 
 
+class PythonRef(str):
+    """A recognized name, separate from a literal string."""
+
+
+@dataclass(eq=False)
+class PythonFunction:
+    node: ast.AST
+    defaults: dict
+
+
+class PythonPath(str):
+    """A path constructed by a recognized pathlib expression."""
+
+
+PYTHON_NAMES = {"open", "print", "str", "Path", "pathlib", "os", "sys", "shutil", "io", "builtins"}
+PYTHON_OPEN = {"open", "io.open", "builtins.open"}
+PYTHON_FILE = PythonRef("file")
+
+
 class Python:
-    """Interpret a bounded subset of Python expressions as literal values."""
+    """Walk Python for writes, keeping only values derived from literal input."""
 
     def __init__(self, reader, cwd, argv):
         self.reader, self.cwd, self.argv = reader, cwd, argv
-        self.values, self.aliases, self.functions = {}, {}, {}
-        self.calls = 0
+        self.values, self.active = {}, set()
+        self.depth, self.shared = 0, set()
 
-    def name(self, node, depth=0):
-        if depth > DEPTH_LIMIT:
-            raise Unreadable
-        if isinstance(node, ast.Name):
-            return self.aliases.get(node.id, node.id)
-        if isinstance(node, ast.Attribute):
-            return self.name(node.value, depth + 1) + "." + node.attr
-        return ""
+    def unknown(self):
+        self.reader.uncertain()
+        return UNKNOWN
 
-    def value(self, node, depth=0):
-        self.reader.budget.step()
-        if depth > DEPTH_LIMIT:
-            raise Unreadable
-        def value(child):
-            return self.value(child, depth + 1)
-
+    def visit(self, node):
+        if isinstance(node, list):
+            for item in node:
+                self.visit(item)
+            return UNKNOWN
         if node is None:
             return UNKNOWN
+        self.reader.budget.step()
+        if self.depth >= DEPTH_LIMIT:
+            return self.unknown()
+        self.depth += 1
+        try:
+            return self.walk(node)
+        finally:
+            self.depth -= 1
+
+    def walk(self, node):
         if isinstance(node, ast.Constant):
             if isinstance(node.value, str) and node.value.startswith("/"):
                 self.reader.path(node.value, None)
-            return node.value if isinstance(node.value, (str, int)) else UNKNOWN
+            return node.value
         if isinstance(node, ast.Name):
-            return self.values.get(node.id, UNKNOWN)
-        if isinstance(node, (ast.List, ast.Tuple)):
-            if len(node.elts) > LIST_LIMIT:
-                self.reader.uncertain()
-                return UNKNOWN
-            return tuple(value(item) for item in node.elts)
-        if isinstance(node, ast.Subscript):
-            index = value(node.slice)
-            sequence = self.argv if self.name(node.value) == "sys.argv" else value(node.value)
-            if isinstance(sequence, (tuple, list)) and isinstance(index, int) and -len(sequence) <= index < len(sequence):
-                return sequence[index]
-            return UNKNOWN
-        if isinstance(node, ast.BinOp):
-            left, right = value(node.left), value(node.right)
-            if isinstance(left, str) and isinstance(right, str):
-                self.reader.budget.step((len(left) + len(right)) // 64)
-                if isinstance(node.op, ast.Add):
-                    return left + right
-                if isinstance(node.op, ast.Div) and UNKNOWN not in (left, right):
-                    return os.path.join(left, right)
-            return UNKNOWN
-        if isinstance(node, ast.JoinedStr):
-            parts = []
-            for part in node.values:
-                if isinstance(part, ast.FormattedValue):
-                    item = value(part.value)
-                    simple = isinstance(item, (str, int)) and part.conversion == -1 and part.format_spec is None
-                    parts.append(str(item) if simple else UNKNOWN)
-                else:
-                    parts.append(value(part))
-            self.reader.budget.step(sum(len(part) for part in parts) // 64)
-            return "".join(parts)
+            if node.id in self.values:
+                return self.values[node.id]
+            if node.id in PYTHON_NAMES:
+                return PythonRef(node.id)
+            return self.unknown()
+        if isinstance(node, ast.Attribute):
+            return self.attribute(self.visit(node.value), node.attr)
         if isinstance(node, ast.Call):
-            return self.call(node, value)
-        if isinstance(node, ast.Attribute) and node.attr == "parent":
-            path = value(node.value)
-            if isinstance(path, str) and UNKNOWN not in path:
-                return os.path.dirname(path) or "."
-            return UNKNOWN
-        if isinstance(node, (ast.Lambda, ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp, ast.NamedExpr)):
-            self.reader.uncertain()
-            return UNKNOWN
-        for child in ast.iter_child_nodes(node):
-            value(child)
+            return self.call(node)
+        if isinstance(node, (ast.Tuple, ast.List, ast.Dict)):
+            return self.collection(node)
+        if isinstance(node, ast.Subscript):
+            seq, index = self.visit(node.value), self.visit(node.slice)
+            if isinstance(seq, (tuple, list)) and type(index) is int and -len(seq) <= index < len(seq):
+                return seq[index]
+            if isinstance(seq, dict) and type(index) in (str, int) and index in seq:
+                return seq[index]
+            return self.unknown()
+        if isinstance(node, ast.BinOp):
+            left, right = self.visit(node.left), self.visit(node.right)
+            if self.text(left) and self.text(right):
+                self.reader.budget.step((len(left) + len(right)) // 64)
+                if isinstance(node.op, ast.Add) and type(left) is type(right) is str:
+                    return left + right
+                if isinstance(node.op, ast.Div) and isinstance(left, PythonPath):
+                    return PythonPath(os.path.join(left, right))
+            return self.unknown()
+        if isinstance(node, ast.JoinedStr):
+            parts = [self.visit(part) for part in node.values]
+            if all(self.text(part) for part in parts):
+                self.reader.budget.step(sum(map(len, parts)) // 64)
+                return "".join(parts)
+            return self.unknown()
+        if isinstance(node, ast.FormattedValue):
+            value = self.visit(node.value)
+            self.visit(node.format_spec)
+            if node.conversion == -1 and node.format_spec is None and (self.text(value) or type(value) is int):
+                return str(value)
+            return self.unknown()
+        if isinstance(node, (ast.Import, ast.ImportFrom)):
+            for alias in node.names:
+                self.reader.budget.step()
+                head = alias.name.partition(".")[0]
+                if isinstance(node, ast.Import):
+                    self.values[alias.asname or head] = PythonRef(alias.name if alias.asname else head)
+                elif node.module and not node.level and alias.name != "*":
+                    self.values[alias.asname or alias.name] = PythonRef(node.module + "." + alias.name)
+                else:
+                    self.unknown()
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
+            return self.define(node)
+        elif isinstance(node, (ast.Assign, ast.AnnAssign, ast.NamedExpr, ast.AugAssign)):
+            value = self.visit(node.value)
+            if isinstance(node, ast.AnnAssign):
+                self.visit(node.annotation)
+                if node.value is None:
+                    return UNKNOWN
+            if isinstance(node, ast.AugAssign):
+                value = self.unknown()
+            for target in node.targets if isinstance(node, ast.Assign) else [node.target]:
+                self.bind(target, value)
+            return value
+        elif isinstance(node, (ast.If, ast.IfExp, ast.While)):
+            self.visit(node.test)
+            start = self.state()
+            left, taken = self.branch(node.body, start)
+            # A while body can run zero times before its else suite.
+            if isinstance(node, ast.While):
+                self.join(start, taken)
+                self.visit(node.orelse)
+                return self.unknown()
+            right, skipped = self.branch(node.orelse, start)
+            self.join(taken, skipped)
+            if isinstance(node, ast.IfExp):
+                return left if self.same(left, right) else self.unknown()
+        elif isinstance(node, (ast.For, ast.AsyncFor)):
+            items = self.visit(node.iter)
+            if isinstance(items, dict):
+                items = tuple(items)
+            if isinstance(items, tuple):
+                for item in items:
+                    self.reader.budget.step()
+                    self.bind(node.target, item)
+                    self.visit(node.body)
+            else:
+                start = self.state()
+                self.values = self.copy(self.values)
+                self.bind(node.target, self.unknown())
+                self.visit(node.body)
+                self.join(start, self.state())
+            self.visit(node.orelse)
+        elif isinstance(node, (ast.With, ast.AsyncWith)):
+            for item in node.items:
+                value = self.visit(item.context_expr)
+                self.bind(item.optional_vars, value if value is PYTHON_FILE else UNKNOWN)
+            self.visit(node.body)
+        elif isinstance(node, (ast.Try, getattr(ast, "TryStar", ast.Try))):
+            self.try_block(node)
+        elif isinstance(node, ast.ExceptHandler):
+            self.visit(node.type)
+            if node.name:
+                self.values[node.name] = UNKNOWN
+            self.visit(node.body)
+            if node.name:
+                self.values[node.name] = UNKNOWN
+        elif isinstance(node, (ast.Global, ast.Nonlocal)):
+            # A shared binding may have changed when this call returns.
+            self.shared.update(node.names)
+            self.unknown()
+        elif isinstance(node, (ast.Expr, ast.Return)):
+            return self.visit(node.value)
+        elif isinstance(node, ast.Delete):
+            for target in node.targets:
+                self.bind(target, UNKNOWN)
+        elif isinstance(node, (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)):
+            cwd, outer = self.state()
+            self.values = self.copy(outer)
+            for generator in node.generators:
+                self.visit(generator.iter)
+                self.bind(generator.target, UNKNOWN)
+                self.visit(generator.ifs)
+            self.visit([node.key, node.value] if isinstance(node, ast.DictComp) else node.elt)
+            self.values = outer
+            if cwd != self.cwd:
+                self.cwd = None
+            self.unknown()
+        elif isinstance(node, ast.ClassDef):
+            self.visit([*node.decorator_list, *node.bases, *node.keywords])
+            start = self.state()
+            self.branch(node.body, start)
+            self.values = start[1]
+            self.values[node.name] = self.unknown()
+        elif not isinstance(node, ast.Pass):
+            for child in ast.iter_child_nodes(node):
+                self.visit(child)
+            self.unknown()
         return UNKNOWN
 
-    def call(self, call, value):
-        fn = self.name(call.func)
-        method = call.func.attr if isinstance(call.func, ast.Attribute) else ""
-        args = [value(item) for item in call.args]
-        keywords = {kw.arg: value(kw.value) for kw in call.keywords}
+    @staticmethod
+    def text(value):
+        return type(value) in (str, PythonPath) and UNKNOWN not in value
+
+    def attribute(self, receiver, attr):
+        if isinstance(receiver, PythonRef):
+            if receiver == "sys" and attr == "argv":
+                return self.argv
+            self.reader.budget.step(len(receiver) // 64)
+            return PythonRef(receiver + "." + attr)
+        if isinstance(receiver, PythonPath) and attr == "parent":
+            return PythonPath(os.path.dirname(receiver) or ".")
+        return self.unknown()
+
+    def collection(self, node):
+        if isinstance(node, ast.Dict):
+            pairs = [(self.visit(key), self.visit(value)) for key, value in zip(node.keys, node.values)]
+            if len(pairs) <= LIST_LIMIT and all(type(key) in (str, int) and key != UNKNOWN for key, _ in pairs):
+                return dict(pairs)
+        else:
+            items = tuple(self.visit(item) for item in node.elts)
+            if len(items) <= LIST_LIMIT:
+                return items
+        return self.unknown()
+
+    def call(self, node):
+        if isinstance(node.func, ast.Attribute):
+            method = node.func.attr
+            receiver = self.visit(node.func.value)
+            fn = self.attribute(receiver, method) if isinstance(receiver, PythonRef) else UNKNOWN
+        else:
+            method, receiver = "", UNKNOWN
+            fn = self.visit(node.func)
+        args = [self.visit(item) for item in node.args]
+        keywords = {kw.arg: self.visit(kw.value) for kw in node.keywords}
+
+        if isinstance(fn, PythonFunction):
+            unpacked = None in keywords or any(isinstance(item, ast.Starred) for item in node.args)
+            return self.local_call(fn, args, keywords, unpacked)
+        name = fn if isinstance(fn, PythonRef) else ""
+
         def arg(index, key, default=UNKNOWN):
             return args[index] if index < len(args) else keywords.get(key, default)
 
-        receiver = value(call.func.value) if isinstance(call.func, ast.Attribute) else UNKNOWN
-        if isinstance(call.func, ast.Name) and call.func.id in self.functions:
-            function, defaults = self.functions[call.func.id]
-            self.local_call(function, defaults, args, keywords)
-            return UNKNOWN
-        if fn in ("Path", "pathlib.Path", "pathlib.PosixPath", "pathlib.PurePath",
-                  "pathlib.PurePosixPath", "os.path.join") or method == "joinpath":
+        joinpath = method == "joinpath" and isinstance(receiver, PythonPath)
+        if joinpath or name in ("Path", "pathlib.Path", "pathlib.PosixPath", "pathlib.PurePath",
+                                "pathlib.PurePosixPath", "os.path.join"):
             parts = [receiver, *args] if method == "joinpath" else args
-            if all(isinstance(part, str) and UNKNOWN not in part for part in parts):
+            if not keywords and all(self.text(part) for part in parts):
                 self.reader.budget.step(sum(map(len, parts)) // 64)
-                return os.path.join(*parts) if parts else "."
-            return UNKNOWN
-        if fn in ("Path.cwd", "pathlib.Path.cwd", "os.getcwd"):
-            return self.cwd or UNKNOWN
-        if fn in ("Path.home", "pathlib.Path.home"):
-            return self.reader.home or UNKNOWN
-        if fn in ("str", "os.fspath") and args:
-            return args[0]
+                path = os.path.join(*parts) if parts else "."
+                return path if name == "os.path.join" else PythonPath(path)
+            return self.unknown()
+        if name in ("Path.cwd", "pathlib.Path.cwd", "Path.home", "pathlib.Path.home", "os.getcwd"):
+            path = self.reader.home if name.endswith(".home") else self.cwd
+            return (path if name == "os.getcwd" else PythonPath(path)) if path is not None else self.unknown()
+        if name in ("str", "os.fspath") and args and self.text(args[0]):
+            return str(args[0])
+        if isinstance(receiver, dict) and method == "items" and not (args or keywords):
+            return tuple(receiver.items())
         if method in ("write_text", "write_bytes"):
-            self.target(receiver)
-        elif fn in ("open", "io.open", "builtins.open") or method == "open" and fn != "os.open":
-            if fn in ("open", "io.open", "builtins.open"):
+            self.target(receiver if isinstance(receiver, PythonPath) else UNKNOWN)
+        elif name in PYTHON_OPEN or method == "open" and not name:
+            if name in PYTHON_OPEN:
                 path, mode = arg(0, "file"), arg(1, "mode", "r")
             else:
-                path, mode = receiver, arg(0, "mode", "r")
-            if mode == UNKNOWN:
-                self.reader.uncertain()
-            elif isinstance(mode, str) and any(flag in mode for flag in "wax+"):
+                path = receiver if isinstance(receiver, PythonPath) else UNKNOWN
+                mode = arg(0, "mode", "r")
+            flags = set(mode) if self.text(mode) and len(mode) <= 3 else set()
+            if (len(flags & set("rwax")) != 1 or len(flags) != len(mode) or
+                    flags - set("rwax+bt") or {"b", "t"} <= flags or None in keywords):
+                self.unknown()
+            elif flags & set("wax+"):
                 self.target(path)
-            elif isinstance(path, str):
+            elif self.text(path):
                 self.reader.path(path, self.cwd)
-            return UNKNOWN
-        elif fn in ("shutil.copy", "shutil.copy2", "shutil.move"):
+            return PYTHON_FILE
+        elif name in ("shutil.copy", "shutil.copy2", "shutil.move"):
             src, dst = arg(0, "src"), arg(1, "dst")
-            self.reader.transfer([src if isinstance(src, str) else UNKNOWN],
-                                 dst if isinstance(dst, str) else UNKNOWN, self.cwd, move=fn == "shutil.move")
-        elif fn in ("shutil.copyfile", "shutil.copymode", "shutil.copystat"):
-            src = arg(0, "src")
-            if isinstance(src, str):
+            self.reader.transfer([src if self.text(src) else UNKNOWN], dst if self.text(dst) else UNKNOWN,
+                                 self.cwd, move=name == "shutil.move")
+        elif name in ("shutil.copyfile", "shutil.copymode", "shutil.copystat", "shutil.copytree"):
+            src, dst = arg(0, "src"), arg(1, "dst")
+            if self.text(src):
                 self.reader.path(src, self.cwd)
-            self.target(arg(1, "dst"))
-        elif fn == "shutil.copytree":
-            self.reader.uncertain()  # descendant names are not supplied by the command
-        elif fn in ("os.rename", "os.replace"):
-            if "src_dir_fd" in keywords or "dst_dir_fd" in keywords:
-                self.reader.uncertain()
+            if name == "shutil.copytree":
+                if self.text(dst):
+                    self.reader.path(dst, self.cwd)
+                self.unknown()  # The descendant names are not supplied in the command.
+            else:
+                self.target(dst)
+        elif name in ("os.rename", "os.replace"):
+            if {"src_dir_fd", "dst_dir_fd", None} & keywords.keys():
+                self.unknown()
             else:
                 self.target(arg(0, "src"))
                 self.target(arg(1, "dst"))
-        elif fn == "os.chdir":
+        elif name == "os.chdir":
             path = arg(0, "path")
-            self.cwd = self.reader.path(path, self.cwd) if isinstance(path, str) else None
+            self.cwd = self.reader.path(path, self.cwd) if self.text(path) else None
             if self.cwd is None:
-                self.reader.uncertain()
-        elif fn in ("eval", "exec", "os.open"):
-            self.reader.uncertain()
+                self.unknown()
+        elif name not in ("print", "builtins.print", "file.write", "file.writelines", "file.close"):
+            self.unknown()
         return UNKNOWN
 
     def target(self, value):
-        self.reader.target(value if isinstance(value, str) else UNKNOWN, self.cwd)
+        if self.text(value):
+            self.reader.budget.step(len(value) // 64)
+            self.reader.target(value, self.cwd)
+        else:
+            self.unknown()
 
-    def bind(self, target, value):
-        if isinstance(target, (ast.Name, ast.arg)):
-            name = target.id if isinstance(target, ast.Name) else target.arg
-            self.values[name] = value
-            self.aliases.pop(name, None)
-            self.functions.pop(name, None)
+    def bind(self, target, value, depth=0):
+        if target is None:
+            return
+        self.reader.budget.step()
+        if depth >= DEPTH_LIMIT:
+            self.unknown()
+            return
+        if isinstance(target, ast.Name):
+            self.values[target.id] = value
         elif isinstance(target, (ast.Tuple, ast.List)):
             items = value if isinstance(value, tuple) and len(value) == len(target.elts) else (UNKNOWN,) * len(target.elts)
             for child, item in zip(target.elts, items):
-                self.bind(child, item)
+                self.bind(child, item, depth + 1)
+        else:
+            self.visit(target)
+            if isinstance(target, (ast.Attribute, ast.Subscript)) and isinstance(target.value, ast.Name):
+                self.values[target.value.id] = UNKNOWN
+            self.unknown()
 
-    def local_call(self, function, defaults, values, keywords):
-        if self.calls >= DEPTH_LIMIT or None in keywords:
-            self.reader.uncertain()
-            return
-        args = function.args
+    def define(self, node):
+        args = node.args
         positional = args.posonlyargs + args.args
-        previous = self.values, self.aliases, self.functions
-        self.reader.budget.step(len(self.values) + len(self.aliases) + len(self.functions))
-        self.values, self.aliases, self.functions = (mapping.copy() for mapping in previous)
-        defaults, kw_defaults = defaults
-        defaults = [UNKNOWN] * (len(positional) - len(defaults)) + defaults
-        for index, param in enumerate(positional):
-            self.bind(param, values[index] if index < len(values) else keywords.get(param.arg, defaults[index]))
-        for param, default in zip(args.kwonlyargs, kw_defaults):
-            self.bind(param, keywords.get(param.arg, default))
-        self.calls += 1
-        try:
-            self.block(function.body)
-        finally:
-            self.calls -= 1
-            self.values, self.aliases, self.functions = previous
+        defaults = {param.arg: self.visit(value) for param, value in zip(
+            positional[len(positional) - len(args.defaults):], args.defaults)}
+        defaults.update((param.arg, self.visit(value)) for param, value in zip(args.kwonlyargs, args.kw_defaults)
+                        if value is not None)
+        function = PythonFunction(node, defaults)
+        if isinstance(node, ast.Lambda):
+            return function
+        annotations = [param.annotation for param in ast.iter_child_nodes(args) if isinstance(param, ast.arg)]
+        self.visit([*node.decorator_list, *annotations, node.returns])
+        self.values[node.name] = function if not node.decorator_list else self.unknown()
+        return UNKNOWN
 
-    def block(self, statements, depth=0):
-        if depth > DEPTH_LIMIT:
-            raise Unreadable
-        for statement in statements:
-            self.reader.budget.step()
-            if isinstance(statement, (ast.Import, ast.ImportFrom)):
-                for alias in statement.names:
-                    if isinstance(statement, ast.ImportFrom) and statement.module and not statement.level:
-                        self.aliases[alias.asname or alias.name] = statement.module + "." + alias.name
-                    elif isinstance(statement, ast.Import):
-                        head = alias.name.split(".")[0]
-                        self.aliases[alias.asname or head] = alias.name if alias.asname else head
-            elif isinstance(statement, ast.FunctionDef):
-                args = statement.args
-                defaults = ([self.value(item) for item in args.defaults],
-                            [self.value(item) for item in args.kw_defaults])
-                self.functions[statement.name] = statement, defaults
-            elif isinstance(statement, (ast.Assign, ast.AnnAssign)):
-                targets = statement.targets if isinstance(statement, ast.Assign) else [statement.target]
-                value = self.value(statement.value)
-                for target in targets:
-                    self.bind(target, value)
-            elif isinstance(statement, ast.AugAssign):
-                self.value(statement.value)
-                self.bind(statement.target, UNKNOWN)
-            elif isinstance(statement, ast.For):
-                items = self.value(statement.iter)
-                if not isinstance(items, tuple):
-                    raise Unreadable
-                for item in items:
-                    self.reader.budget.step()
-                    self.bind(statement.target, item)
-                    if self.block(statement.body, depth + 1):
-                        return True
-                if self.block(statement.orelse, depth + 1):
-                    return True
-            elif isinstance(statement, ast.With):
-                for item in statement.items:
-                    self.value(item.context_expr)
-                    self.bind(item.optional_vars, UNKNOWN)
-                if self.block(statement.body, depth + 1):
-                    return True
-            elif isinstance(statement, ast.If):
-                test = self.value(statement.test)
-                if test == UNKNOWN:
-                    # Effects of an unsupported branch may change later names or cwd.
-                    raise Unreadable
-                if self.block(statement.body if test else statement.orelse, depth + 1):
-                    return True
-            elif isinstance(statement, (ast.Return, ast.Raise)):
-                self.value(statement.value if isinstance(statement, ast.Return) else statement.exc)
-                return True
-            elif isinstance(statement, ast.Expr):
-                self.value(statement.value)
-            elif not isinstance(statement, ast.Pass):
-                raise Unreadable
-        return False
+    def local_call(self, function, passed, keywords, unpacked):
+        node = function.node
+        if node in self.active:
+            return self.unknown()
+        args = node.args
+        positional = args.posonlyargs + args.args
+        saved, shared = self.values, self.shared
+        self.values, self.shared = self.copy(saved), set()
+        self.active.add(node)
+        try:
+            for index, param in enumerate(positional + args.kwonlyargs):
+                value = passed[index] if index < min(len(passed), len(positional)) else keywords.get(
+                    param.arg, function.defaults.get(param.arg, UNKNOWN))
+                self.values[param.arg] = UNKNOWN if unpacked else value
+            for param in (args.vararg, args.kwarg):
+                if param is not None:
+                    self.values[param.arg] = UNKNOWN
+            if isinstance(node, ast.Lambda):
+                return self.visit(node.body)
+            if len(node.body) == 1 and isinstance(node.body[0], ast.Return):
+                return self.visit(node.body[0])
+            return self.visit(node.body)
+        finally:
+            for name in self.shared:
+                saved[name] = UNKNOWN
+            shared.update(self.shared)
+            self.values, self.shared = saved, shared
+            self.active.remove(node)
+
+    def state(self):
+        return self.cwd, self.values
+
+    def copy(self, values):
+        self.reader.budget.step(len(values))
+        return values.copy()
+
+    def same(self, left, right):
+        if isinstance(left, str) and isinstance(right, str) and left is not right:
+            self.reader.budget.step(min(len(left), len(right)) // 64)
+        return left is right or (type(left) is type(right) and isinstance(left, (str, int)) and left == right)
+
+    def join(self, left, right):
+        self.cwd = left[0] if left[0] == right[0] else None
+        a, b = left[1], right[1]
+        self.reader.budget.step(len(a) + len(b))
+        self.values = {key: a[key] if key in a and self.same(a[key], b.get(key, UNKNOWN)) else UNKNOWN
+                       for key in a.keys() | b.keys()}
+
+    def branch(self, nodes, start):
+        self.cwd, values = start
+        self.values = self.copy(values)
+        return self.visit(nodes), self.state()
+
+    def try_block(self, node):
+        start = self.state()
+        _, body = self.branch(node.body, start)
+        _, success = self.branch(node.orelse, body)
+        self.join(start, body)
+        failure = self.state()
+        for handler in node.handlers:
+            _, handled = self.branch(handler, failure)
+            self.join(success, handled)
+            success = self.state()
+        self.cwd, self.values = success
+        self.visit(node.finalbody)
 
 
 @dataclass

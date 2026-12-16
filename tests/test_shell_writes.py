@@ -1,6 +1,9 @@
 """Test the lexical reader with synthetic paths and no shell or file writes."""
 
 import unittest
+import warnings
+from contextlib import redirect_stderr, redirect_stdout
+from io import StringIO
 from pathlib import PurePosixPath
 from unittest.mock import patch
 
@@ -135,6 +138,142 @@ PYTHON""",
         self.assert_writes(
             """python3 -c 'import sys; open(sys.argv[1], "w")' ./direct.py""", "/checkout/direct.py"
         )
+
+    def test_python_assertions_preserve_literal_targets(self):
+        cases = (
+            (
+                """p='a.py'; s=open(p).read(); assert s.count('x')==1,'x'; open(p,'w').write(s)""",
+                ("/checkout/a.py",),
+            ),
+            (
+                """def rep(p,a,b):
+    s=open(p).read(); assert s.count(a)==1,(p,a); open(p,'w').write(s.replace(a,b))
+rep('a.py','x','y')
+rep('b.py','x','y')""",
+                ("/checkout/a.py", "/checkout/b.py"),
+            ),
+            (
+                """p='a.py'
+s=open(p).read()
+def r(a,b):
+    global s
+    assert s.count(a)==1,a
+    s=s.replace(a,b)
+r('x','y')
+r('y','z')
+open(p,'w').write(s)""",
+                ("/checkout/a.py",),
+            ),
+        )
+        for source, targets in cases:
+            with self.subTest(source=source):
+                self.assert_writes(f"python3 - <<'E'\n{source}\nE", *targets, opaque=True)
+
+    def test_python_visits_control_flow_and_unknown_loop_bodies(self):
+        cases = (
+            ("s=open('a.py').read()\nif 'x' in s:\n    open('a.py','w').write(s)", True),
+            ("try:\n    open('a.py','w').write('x')\nexcept:\n    pass", False),
+            ("while more():\n    open('a.py','w').write('x')", True),
+            ("for p in paths():\n    open(p,'w')\n    open('a.py','w')", True),
+        )
+        for source, opaque in cases:
+            with self.subTest(source=source):
+                self.assert_writes(f"python3 - <<'E'\n{source}\nE", "/checkout/a.py", opaque=opaque)
+        self.assert_writes(
+            """python3 - <<'E'
+if test():
+    p = 'a.py'
+    open(p, 'w')
+else:
+    open(p + '-sibling.py', 'w')
+    p = 'b.py'
+    open(p, 'w')
+open(p + '-merged.py', 'w')
+try:
+    open('body.py', 'w')
+except FirstError:
+    open('first.py', 'w')
+except SecondError:
+    open('second.py', 'w')
+else:
+    open('else.py', 'w')
+finally:
+    open('finally.py', 'w')
+E""",
+            "/checkout/a.py", "/checkout/b.py", "/checkout/body.py", "/checkout/first.py",
+            "/checkout/second.py", "/checkout/else.py", "/checkout/finally.py", opaque=True,
+        )
+
+    def test_python_literal_dict_items_and_lambda(self):
+        self.assert_writes(
+            """python3 - <<'E'
+for p,a in {'a.py':'x','b.py':'y'}.items(): open(p,'w').write(a)
+E""",
+            "/checkout/a.py", "/checkout/b.py",
+        )
+        self.assert_writes(
+            """python3 - <<'E'
+w=lambda p,s: open(p,'w').write(s)
+w('a.py','x')
+E""",
+            "/checkout/a.py",
+        )
+
+    def test_python_walks_unsupported_expressions_and_keeps_unknown_paths_opaque(self):
+        self.assert_writes(
+            """python3 - <<'E'
+from pathlib import Path
+import os
+undefined = os.getenv('OUTPUT_PATH')
+open(undefined, 'w')
+assert verify(Path('a.py').write_text('x'))
+sink[open('b.py', 'w')] = data
+result = open('c.py', 'w') if condition else open('d.py', 'w')
+E
+>later.py""",
+            "/checkout/a.py", "/checkout/b.py", "/checkout/c.py", "/checkout/d.py",
+            "/checkout/later.py", opaque=True,
+        )
+
+    def test_python_parse_warnings_are_silent_and_local(self):
+        stdout, stderr = StringIO(), StringIO()
+        with warnings.catch_warnings(record=True) as emitted, redirect_stdout(stdout), redirect_stderr(stderr):
+            warnings.simplefilter("always")
+            self.assert_writes(
+                r"""python3 - <<'E'
+import re
+re.compile("\.")
+open('a.py', 'w')
+E""",
+                "/checkout/a.py", opaque=True,
+            )
+            self.assertEqual(emitted, [])
+            warnings.warn("outer filter", SyntaxWarning)
+            self.assertEqual(len(emitted), 1)
+        self.assertEqual((stdout.getvalue(), stderr.getvalue()), ("", ""))
+
+    def test_python_call_and_expansion_bounds_keep_partial_targets(self):
+        self.assert_writes(
+            """python3 - <<'E'
+def repeat(p):
+    repeat(p)
+    open(p, 'w')
+repeat('a.py')
+open('b.py', 'w')
+E""",
+            "/checkout/a.py", "/checkout/b.py", opaque=True,
+        )
+        command = """python3 - <<'E'
+for a in ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h']:
+    for b in ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h']:
+        for c in ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h']:
+            open(a+b+c, 'w')
+E"""
+        with patch.object(shell_writes, "STEP_LIMIT", 160):
+            result = self.read(command)
+        self.assertTrue(result.opaque)
+        self.assertIn("/checkout/aaa", result.targets)
+        self.assertLess(len(result.targets), 8 ** 3)
 
     def test_each_inline_language_and_same_call_script(self):
         cases = (
