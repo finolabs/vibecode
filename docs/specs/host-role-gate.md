@@ -1,0 +1,48 @@
+# Host role gate
+
+Status: approved 16/12/2026 for 0.4.1. The auto gate bullet in [CLAUDE.md](../../CLAUDE.md) governs.
+
+## Problem and observations
+
+A keep or handoff could open file-tool writes while Bash could write the same files without a gate. Checking at commit time leaves the work with the host. The owner assigned the host the coordinator role in Delegation mode `auto`. The host builds context, interviews the owner, writes the spec, briefs, routes, coordinates and accepts. Delegates handle plans, task lists, implementation, writing and running tests, review, fixes, audio, video and HTML. Route documents as implementation work. A minor edit is the narrow document allowance below.
+
+A prototype read 12,768 Bash calls. Literal checking saw about 86% of writes overall and 95% of source, configuration and instruction writes. Two of 122 reviewed denials were false positives, about 1.6%. The prototype estimated another 11 percentage points from comparing the checkout after the call. Its sample included 126 calls that wrote and committed in one Bash call. These numbers describe the prototype and sample. They are distinct from the acceptance tests.
+
+A role-policy sample of 13,014 main-session Bash calls and accompanying file tools included 1,963 writes to `.finolabs`, 174 to specs and six to decisions or context. The policy would have held 952 calls, including 130 touching only README, changelog or other Markdown.
+
+## Enforcement
+
+- Canonical machine settings must enable the gate and set Delegation mode to `auto`. The environment can disable either. The gate allows silently in worker mode, outside a checkout, for detached or unreadable HEADs and on errors. The target checkout controls a write. Linked worktrees share a repository key and each has its own checkout and HEAD. Only the bounded, owner-checked Git metadata named in the rule is read directly.
+- The path policy allows `.finolabs/`, Markdown under `specs/` except plan outputs (`plan.md`, `tasks.md`, `research.md`, `data-model.md`, `quickstart.md` and `contracts/`), Markdown under `.specify/memory/` or in `adr`, `decisions` or `context` folders, `CONTEXT.md` and files Git ignores. Instruction files are excluded even when they would otherwise qualify. The gate asks `git check-ignore` only when the path classes leave that question open.
+- `Write`, `Edit`, `MultiEdit` and `NotebookEdit` check the resolved target before the call. Bash checks literal write paths and patch directories before the call. The reader recognizes the write forms in the rule and leaves uncertain targets to observation. A missing or failed reader allows the call. `Skill` checks the name after an optional plugin prefix. The held names are `speckit-plan`, `speckit-tasks`, `speckit-implement`, `speckit-converge`, `writing-plans`, `executing-plans` and `test-driven-development`.
+- A non-empty `agent_id` gets the same checks. An open implementation dispatch with `--agent subagent` lifts them for that branch. The ledger start opens the run and a finish or wrapper `ended` closes it. A keep or handoff opens only the branch and worktree starts described in the [start-of-work spec](auto-gate-start-of-work.md). These decisions last 14 days. Repeating a refused write or start never opens it.
+- The minor edit applies to one existing `.pdf`, `.docx`, `.xlsx`, `.pptx` or `.csv` file and at most two calls per turn. A file the host created in that turn stays ineligible. A delegated file already present can be edited. The policy counts the file and calls. It does not infer the size or purpose of an edit.
+- A Bash call the reader classifies harmless incurs no Git command. Other Bash calls can be observed in the working checkout and checkouts named by absolute paths, up to four. Calls with a moving Git command and checkouts with an open implementation dispatch skip observation. The hook takes porcelain Git status including untracked files, HEAD and fingerprints derived from listed files' sizes and timestamps. It compares the before and after states and uses the host's Bash edit list when present. When HEAD advances, a second status view uses the old commit and the current index and worktree. This distinguishes a commit of content that was present before the call from a call that writes and commits together. The temporary view holds only a Git HEAD digest or a fixed symbolic ref. The hook runs only `git status`, `git rev-parse` and `git check-ignore`, via a fixed interpreter-independent list of Git paths, with a timeout and optional locks and fsmonitor off.
+- An unauthorized observed change adds one fixed message. The next three non-exempt Bash calls in the same turn can be stopped, until an exception or a recorded handoff clears the pause. Another observed change starts the pause again. The plugin's decision, dispatch and acceptance scripts and harmless calls can still run. Literal writes and starts still require their own authority after the pause.
+- The Claude Code manifest uses the existing absolute plugin launcher. The hook checks its own real path, runs within two seconds, and has no SessionStart or Stop handler. Bash observation ends at PostToolUse or PostToolUseFailure. Only digests, fixed words, timestamps and counts go into the bounded, owner-only role state under `state/host-role-gate/`. The separate branch decision files remain readable by 0.4.0.
+
+## One-task exception
+
+`record.py exception --branch <name> --kind <kind> --level <n>` runs the routing matrix in process. It refuses while a candidate remains and names the first one. When a quota drop depends on a reading older than 15 minutes, it asks for a fresh `quota_probe.py read --family <family>`. An unexpired spent-run or rate-limit mark still counts. Once no candidate remains, the command prints a 12-hex code and each drop reason. The code expires in 15 minutes and is single-use.
+
+The owner can choose `Host does it` in the host's single-choice question with header `Host role`, the code in its question text and exactly two labels, `Host does it` and `Hand off`. The hook consumes the native answer from the completed question response. Free text and answers supplied as tool input confer no exception. The owner can also type `/delegate host <task>` or `/finolabs-vibecode:delegate host <task>` at the beginning of a prompt. That opens an exception whose first otherwise-held write claims the branch. A Skill invocation or a message containing the command elsewhere confers no exception. A settled afk decision under a live lease covering the repository can record `afk.py log --kind decision ... --host-task <code>`. The Bash completion binds the marked code to that turn.
+
+The hook keys the exception and minor-edit count by a digest of `session_id` and `prompt_id`. A message that preserves `prompt_id` preserves the current turn. A new id starts fresh and requires routing again. Without a prompt id, neither allowance is available. `Hand off` and a subsequent implementation handoff on the branch terminate the exception. A keep opens starts only. With the gate enabled, `record.py keep` refuses `needs-context`, `brief-costs-more`, `hard-grade` and `no-delegate` for implementation and planning.
+
+## Advisory rules and limits
+
+Choosing the correct routing kind and level, naming the actual drop reasons, delegating document work first and using the exception for one task are coordinator responsibilities. Reading large sources, writing a generator and repeating a render-and-fix loop are also outside the minor-edit guidance. The hook classifies file paths and named skills. It does not recognize every test, review or media command. The host accepts receipts and runs `verify_claim.py` or `checks.py run --dispatch` itself only for a check the delegate's sandbox cannot run.
+
+The owner accepted these 0.4.1 limits:
+
+- The first opaque write from a saved script can occur before the hook observes it. A background write after the post hook can escape it. Another writer can cause an observed change in a checkout with no open dispatch.
+- Checkouts reached only through shell variables or a script's internal paths, files outside Git, MCP tools that run code and Codex or Antigravity hosts are outside coverage.
+- The hook cannot tell who supplied a new session's initial prompt when it begins with the typed exception command. A user-typed planning slash command can load without a model Skill call. Its subsequent writes still use the ordinary path policy.
+- Instruction files are recognized by conventional names and locations. The file tools do not inspect contents.
+- Status, the hook payload and retained observations are bounded. Missing or unreadable data and timeouts allow silently.
+
+Platform scope is Claude Code on macOS, where the underlying hook events were probed, and Linux through fixtures and CI. Native Windows is planned for 0.5.0.
+
+## Measurement over time
+
+The target is approximately 98% of concrete tasks delegated over time. Host-role work itself is outside the denominator. Count distinct project and task-label pairs with ledger starts, and host turns with a minor edit or a write outside the coordinator path policy. Divide delegated tasks by delegated plus host tasks. One turn can span several tasks, and a task can span turns. Exception and quota-gap work counts with the host's share. From 13/12/2026, the baseline sample counted 542 delegated tasks of all kinds and 515 turns with out-of-role host writes, or 51% delegated. Its Bash edit list was available on about 8% of calls. Track host tokens per accepted implementation separately using deduplicated usage fields and accepted ledger runs. Neither measurement is a per-task gate.

@@ -2,6 +2,8 @@
 
 Status: implemented; for 0.4.0. Fix 1 ships with the Bash matcher and the widened reader (owner decisions 08/12/2026 and 13/12/2026). Host acceptance was recorded on Claude Code 2.1.346; Code Mode remains unverified. The owner approved the 0.4.1 denial cap on 15/12/2026 and the handoff and file-target rules on 16/12/2026. On 16/12/2026, a synthetic hook on headless Claude Code 2.1.346 delivered `additionalContext` to the model without a permission decision, and a command without permission was still refused. The rule text in `CLAUDE.md` (the auto gate bullet) governs; this spec may only narrow it.
 
+> The [host role gate](host-role-gate.md) supersedes the historical write, subagent, denial-count and keep rules below for 0.4.1. Current decisions still open recognized Bash starts for 14 days. The lexical start grammar and route evidence remain applicable.
+
 ## Problem
 
 The opt-in auto gate (`docs/specs/release-0.1.8.md`, package 7) asks the agent to run the keep-or-hand-off step of `delegate` before it starts work in a repository under Delegation mode `auto`. It denies writes by `Write`, `Edit`, `MultiEdit` or `NotebookEdit` until a keep, or for a subagent until a keep or handoff, up to three denials per branch in 14 days.
