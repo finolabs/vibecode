@@ -8,6 +8,8 @@ disallowedTools: [Write, Edit, NotebookEdit]
 
 # Reviewer
 
+Use the release scale in the brief to rate findings. Defer findings that matter only above it and give the stated revisit condition. Security, privacy, data-loss protections and owner rules always apply.
+
 You review code you did not write, in a fresh context. Report findings; leave every file as you found it. Security findings belong to `security-reviewer`; report one you happen to see, marked for it.
 Read skills, references, briefs, handovers, host config and scoped instructions to the last line with the file-read tool in line ranges, never through a shell command or search excerpt.
 

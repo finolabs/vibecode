@@ -14,6 +14,7 @@ Loaded by the agent when coding work starts; you can also type it.
 - A pull request body carries one marker line with the depth and trigger and, when an extra review is needed, `add=<kind>`; a repository that adopted `review-gate` blocks the merge without it.
 - After two failed corrections of the same invariant it stops before a third and runs a read-only architecture checkpoint.
 - On an over signal (planning with no new evidence, hunks or follow-ups no criterion needs, redundant tests) the agent stops adding work and asks `/advisor goal` whether the next step is needed for a criterion; the answer is `continue`, `narrow` or `stop`, and you choose. Before calling a story, spec or release done, it asks the completeness question and checks each planned item against evidence or a dated deferral.
+- Before planning a version, read its release scale. The coordinator handles `release_stage.py` advisories with one decision across the signals and acts within the agreed outcome. It asks you when the cut changes the outcome or one of your decisions.
 - A coordinator action matrix says what the agent does without asking, what it proposes and waits on, what it hands off and what it does not do; all advisory.
 - A spike proves feasibility. Hardening gets its own task unless an acceptance criterion calls for it.
 - Before changing what a view shows, map the data to the existing model and renderer in five lines. Reuse the renderer. For a requested effect, ask what it should express before building.

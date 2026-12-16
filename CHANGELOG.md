@@ -4,6 +4,7 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 ## [Unreleased]
 
+- Record an approved five-line release scale in project settings, carry it in unit briefs, and show advisory `over:` signals in `release_stage.py` for size, test scope, plan growth and overlapping units.
 - The review brief checker refuses an unknown release stage or review kinds that do not fit the named stage.
 - Setup shows the recommended assignment rows before the settings approval, then prepares the writer preview after the approved scan is saved.
 - Review carry can preserve approvals on a base merge that keeps both sides' `Unreleased` entries, including bullets before the first subsection.

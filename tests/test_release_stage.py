@@ -12,6 +12,15 @@ from tests.merge_check_fixture import VersionRepository, comment, mc, report
 import release_stage as stage
 
 
+SCALE = {
+    "users-and-load": "Now under 100 users and light load. Expected under 200 users and light load.",
+    "stage": "internal use",
+    "failure-cost": "cheap to undo",
+    "simple-answer": "Keep one integration branch.",
+    "revisit-when": "Two teams need separate release dates.",
+}
+
+
 class ReleaseStageTest(unittest.TestCase):
     def setUp(self):
         self.repo = VersionRepository(self)
@@ -41,6 +50,143 @@ class ReleaseStageTest(unittest.TestCase):
         if missing:
             self.assertEqual(lines[2], f"missing: {missing}", lines)
         self.assertEqual(result, 2 if expected == "unknown" else 0, lines)
+
+    def enable_scale(self):
+        stage.project_store.write_setting(self.repo.root, "release-scale", SCALE)
+
+    def advisories(self, expected_stage="build", *, machine=False):
+        out = io.StringIO()
+        with redirect_stdout(out):
+            self.assertEqual(stage.main(["--json"] if machine else []), 0)
+        if machine:
+            report = json.loads(out.getvalue())
+            self.assertEqual(report["stage"], expected_stage)
+            saved = json.loads(stage.data_root.read_data(f"state/release-stage/{self.code}.json"))
+            self.assertNotIn("over", saved)
+            return report.get("over", [])
+        self.assertEqual(out.getvalue().splitlines()[0], f"stage: {expected_stage}")
+        return [line.removeprefix("over: ") for line in out.getvalue().splitlines() if line.startswith("over: ")]
+
+    def test_size_exceeds_limit_and_stays_advisory(self):
+        self.enable_scale()
+        unit = self.repo.unit(2, {"large.py": "line\n" * 1501})
+        unit["isDraft"] = True
+        expected = ["#2 changes 1501 lines (PR size limit 1500)."]
+        self.assertEqual(self.advisories(), expected)
+        self.assertEqual(self.advisories(machine=True), expected)
+        unit["isDraft"] = False
+        self.assertEqual(self.advisories("unit-merge"), expected)
+
+    def test_size_at_limit_stays_quiet(self):
+        self.enable_scale()
+        self.repo.unit(2, {"at_limit.py": "line\n" * 1500})["isDraft"] = True
+        self.assertEqual(self.advisories(), [])
+
+    def test_a_pure_rename_does_not_count_as_changed_lines(self):
+        self.enable_scale()
+        contents = "line\n" * 1501
+        before = self.repo.commit({"old.py": contents})
+        self.hosted_head = before
+        unit = self.repo.unit(2, {"new.py": contents})
+        self.repo.git("switch", "-q", unit["headRefName"])
+        self.repo.git("rm", "-q", "old.py")
+        self.repo.git("commit", "-qm", "Finish rename")
+        unit.update(headRefOid=self.repo.git("rev-parse", "HEAD"), isDraft=True, body="Planned changed lines: 0")
+        self.repo.git("switch", "-q", self.repo.branch)
+        self.assertEqual(self.advisories(), [])
+
+    def test_test_plan_excess_uses_head_selection(self):
+        self.enable_scale()
+        unit = self.repo.unit(2, {"new.py": "value = 1\n", "tests/test_new.py": "# covers new.py\n"})
+        unit.update(isDraft=True, body="Planned test modules: 7\nRepository-required extra modules: 1")
+        self.assertEqual(self.advisories(), ["#2 plans 6 test modules after required extras (1 selected)."])
+
+    def test_test_plan_allows_required_extras_and_small_differences(self):
+        self.enable_scale()
+        unit = self.repo.unit(2, {"new.py": "value = 1\n", "tests/test_new.py": "# covers new.py\n"})
+        for body in ("Planned test modules: 7\nRepository-required extra modules: 2",
+                     "Planned test modules: 7\nPlanned test modules: 8",
+                     "Planned test modules: 2\nRepository-required extra modules: 3",
+                     "Planned test modules: 7\nRepository-required extra modules: unknown",
+                     "Planned test modules: 7\nTest plan base: bad",
+                     "Planned test modules: unknown"):
+            with self.subTest(body=body):
+                unit.update(isDraft=True, body=body)
+                self.assertEqual(self.advisories(), [])
+
+    def test_release_unit_count_includes_landed_pull_requests(self):
+        self.enable_scale()
+        landed = self.repo.unit(2, {"first.py": "first\n"})
+        self.repo.git("merge", "-q", "--no-ff", "-m", "Merge pull request #2 from demo/unit-2", landed["headRefName"])
+        landed["state"] = "MERGED"
+        self.repo.unit(3, {"second.py": "second\n"})["isDraft"] = True
+        self.repo.release([])["body"] = "Planned units: 1"
+        self.assertEqual(self.advisories(), ["release has at least 2 units (1 planned)."])
+
+    def test_release_unit_count_at_plan_stays_quiet(self):
+        self.enable_scale()
+        self.repo.unit(2, {"one.py": "one\n"})["isDraft"] = True
+        self.repo.release([])["body"] = "Planned units: 1"
+        self.assertEqual(self.advisories(), [])
+
+    def test_release_unit_count_before_release_pull_request_uses_the_agreed_plan(self):
+        self.enable_scale()
+        self.repo.unit(2, {"one.py": "one\n"}).update(isDraft=True, body="Planned units: 1")
+        other = self.repo.unit(3, {"two.py": "two\n"})
+        self.assertEqual(self.advisories(), ["release has at least 2 units (1 planned)."])
+        other["body"] = "Planned units: 2"
+        self.assertEqual(self.advisories(), [])
+
+    def test_unit_grows_past_its_plan(self):
+        self.enable_scale()
+        unit = self.repo.unit(2, {"new.py": "two\nlines\n"})
+        unit.update(isDraft=True, body="Planned changed lines: 1")
+        self.assertEqual(self.advisories(), ["#2 changes 2 lines (1 planned)."])
+
+    def test_unit_within_its_plan_stays_quiet(self):
+        self.enable_scale()
+        unit = self.repo.unit(2, {"new.py": "one\n"})
+        unit.update(isDraft=True, body="Planned changed lines: 1")
+        self.assertEqual(self.advisories(), [])
+
+    def test_small_pull_requests_in_the_same_area_can_join(self):
+        self.enable_scale()
+        self.repo.unit(2, {"src/area/first.py": "one\n"})["isDraft"] = True
+        self.repo.unit(3, {"src/area/second.py": "two\n"})["isDraft"] = True
+        self.assertEqual(self.advisories(), ["#2 and #3 touch the same area. Consider joining them."])
+
+    def test_small_pull_requests_outside_the_same_area_stay_quiet(self):
+        self.enable_scale()
+        self.repo.unit(2, {"src/one/first.py": "one\n"})["isDraft"] = True
+        self.repo.unit(3, {"src/two/second.py": "two\n"})["isDraft"] = True
+        self.repo.unit(4, {"src/one/large.py": "line\n" * 1500})["isDraft"] = True
+        self.assertEqual(self.advisories(), [])
+
+    def test_missing_scale_leaves_all_checks_quiet(self):
+        unit = self.repo.unit(2, {"large.py": "line\n" * 1501})
+        unit.update(isDraft=True, body="Planned changed lines: 1\nPlanned test modules: 50")
+        self.assertEqual(self.advisories(), [])
+        self.enable_scale()
+        with patch.object(stage.project_store, "read_release_scale", return_value=None):
+            self.assertEqual(self.advisories(machine=True), [])
+
+    def test_release_replay_flags_the_large_gate_and_keeps_the_small_unit_quiet(self):
+        # Replay the recorded release counts in a disposable repository, including the fix-specific test delta.
+        self.enable_scale()
+        original = {"gate.py": "gate\n" * 5606, "tests/test_original.py": "# covers gate.py\n"}
+        gate = self.repo.unit(2, original)
+        before_fix = gate["headRefOid"]
+        self.repo.git("switch", "-q", gate["headRefName"])
+        changed = {f"tests/test_fix_{i}.py": "# covers fix.py\n" for i in range(23)}
+        gate.update(headRefOid=self.repo.commit(changed), isDraft=True,
+                    body=f"Planned test modules: 98\nTest plan base: {before_fix}")
+        self.repo.git("switch", "-q", self.repo.branch)
+        small = self.repo.unit(3, {"docs/notes.md": "line\n" * 243})
+        small.update(body="Planned changed lines: 243", isDraft=True)
+        self.assertEqual(self.advisories(), [
+            "#2 changes 5630 lines (PR size limit 1500).",
+            "#2 plans 98 test modules after required extras (23 selected).",
+        ])
 
     def test_unit_bases_do_not_choose_the_release_head(self):
         older = self.repo.unit(2, {"older.py": "older\n"})

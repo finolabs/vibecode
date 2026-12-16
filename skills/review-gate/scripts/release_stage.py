@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Report the current release stage from effective settings, pull requests and test evidence."""
 import argparse
+from itertools import combinations
 import json
+import os
 from pathlib import Path
 import re
 import sys
@@ -13,6 +15,8 @@ import data_root
 import merge_check as gate
 from project_progress import RELEASE_STAGE_FOLDER, RELEASE_STAGE_NEXT
 import project_store
+from review_limits import pr_size_limit
+import select_tests
 import test_summary
 
 
@@ -39,7 +43,113 @@ def local_refs(root, default):
     return heads | tracking
 
 
-def inspect(root, repo, settings, report):
+def plan_value(pr, label, default=None):
+    body = pr.get("body")
+    rows = re.findall(rf"^{label}:([^\r\n]*)", body, re.MULTILINE) if isinstance(body, str) else []
+    if not rows:
+        return default
+    return rows[0].strip() if len(rows) == 1 else None
+
+
+def plan_count(pr, label, default=None):
+    value = plan_value(pr, label, default)
+    return int(value) if value is not None and re.fullmatch(r"[0-9]{1,9}", value) else None
+
+
+def unit_diff(git, unit):
+    """The changed lines and paths from the unit's own merge base."""
+    base, head = gate.release_refs(unit)
+    bases = git.words("merge-base", "--all", base, head)
+    if len(bases) != 1:
+        raise gate.Unknown("the unit has no single merge base")
+    raw = git.run("diff-tree", "-r", "-z", "--numstat", "--no-commit-id", "--find-renames",
+                  "--no-ext-diff", "--no-textconv", bases[0], head)[1]
+    size, paths = 0, set()
+    rows = iter(raw.split(b"\0")[:-1])
+    for row in rows:
+        added, removed, path = row.split(b"\t", 2)
+        size += sum(int(count) for count in (added, removed) if count != b"-")
+        names = (path,) if path else (next(rows, b""), next(rows, b""))
+        paths.update(os.fsdecode(name) for name in names if name)
+    return size, paths, bases[0], head
+
+
+def excess_tests(root, git, unit, paths, merge_base, head):
+    planned = plan_count(unit, "Planned test modules")
+    required = plan_count(unit, "Repository-required extra modules", "0")
+    if planned is None or required is None:
+        return None
+    optional = planned - required
+    if optional < 5:
+        return None
+    base = plan_value(unit, "Test plan base", merge_base)
+    if base != merge_base:
+        if (not base or not gate.SHA.fullmatch(base) or base == head
+                or not git.is_ancestor(merge_base, base) or not git.is_ancestor(base, head)):
+            return None
+        paths = git.changed(base, head)
+    selected = len(select_tests.selected_at(root, head, paths)[0])
+    if optional - selected >= 5 and optional > 2 * selected:
+        return f"#{unit['number']} plans {optional} test modules after required extras ({selected} selected)."
+    return None
+
+
+def planned_unit_count(release, units):
+    if release is not None:
+        return plan_count(release, "Planned units")
+    # The release PR usually opens at version-test. Use an agreed count from the open units until then.
+    counts = {plan_count(unit, "Planned units") for unit in units} - {None}
+    return counts.pop() if len(counts) == 1 else None
+
+
+def proportion(root, release, units, base, head, over):
+    """Append advisory signals using local objects and the already-read pull requests."""
+    from review_carry import Unreadable
+
+    small = []
+    try:
+        limit = pr_size_limit()
+        with gate.release_objects(root) as git:
+            planned_units = planned_unit_count(release, units)
+            if planned_units is not None:
+                try:
+                    # This workflow lands units with GitHub merge commits. Skip unknown merge subjects.
+                    subjects = git.run("log", "--first-parent", "--merges", "-z", "--format=%s", f"{base}..{head}")[1]
+                    landed = set(re.findall(rb"(?:^|\x00)Merge pull request #([1-9][0-9]*) from ", subjects))
+                    count = len(landed | {str(unit["number"]).encode() for unit in units})
+                except Unreadable:
+                    count = len(units)
+                if count > planned_units:
+                    over.append(f"release has at least {count} units ({planned_units} planned).")
+            for unit in sorted(units, key=lambda pr: pr["number"]):
+                try:
+                    size, paths, merge_base, unit_head = unit_diff(git, unit)
+                except (gate.Unknown, Unreadable, ValueError):
+                    continue
+                number = unit["number"]
+                if size > limit:
+                    over.append(f"#{number} changes {size} lines (PR size limit {limit}).")
+                else:
+                    areas = {path[:path.rfind("/") + 1] or path for path in paths}
+                    small.append((number, size, areas))
+                planned = plan_count(unit, "Planned changed lines")
+                if planned is not None and size > planned:
+                    over.append(f"#{number} changes {size} lines ({planned} planned).")
+                try:
+                    warning = excess_tests(root, git, unit, paths, merge_base, unit_head)
+                except (Unreadable, OSError, ValueError):
+                    continue
+                if warning:
+                    over.append(warning)
+    except (gate.Unknown, OSError, ValueError):
+        pass
+    for (first, size, areas), (second, other_size, other_areas) in combinations(small, 2):
+        if size + other_size <= limit and not areas.isdisjoint(other_areas):
+            over.append(f"#{first} and #{second} touch the same area. Consider joining them.")
+            break
+
+
+def inspect(root, repo, settings, report, over=None):
     """Update the report's binding and counts as they become known. Return the stage, missing item and action."""
     default = gate.default_branch(repo)
     pulls = gate.open_pulls(repo)
@@ -68,7 +178,7 @@ def inspect(root, repo, settings, report):
         pr = gate.read_pull_request(str(item["number"]), repo, gate.FIELDS + gate.PR_SCOPE + ",isDraft", gate.gh)
         if pr.get("state") != "OPEN" or any(pr.get(key) != item[key] for key in ("baseRefName", "headRefName", "isDraft")):
             raise gate.Unknown("an open pull request changed while it was read")
-        return pr
+        return dict(pr, number=item["number"])
 
     release = read(releases[0]) if releases else None
     units = [read(pr) for pr in pulls if pr["baseRefName"] == branch]
@@ -89,6 +199,8 @@ def inspect(root, repo, settings, report):
     except gate.Unknown as error:
         return "unknown", str(error), None
     report["head"] = head
+    if over is not None and project_store.read_release_scale(root) is not None:
+        proportion(root, release, units, base, head, over)
     can_write = gate.writer_check(repo, gate.permission)
     history = gate.ledger_walk(repo)
     missing_part, rework = None, False
@@ -158,7 +270,7 @@ def main(argv=None):
     if args.repo is not None and not re.fullmatch(r"[\w.-]+/[\w.-]+", args.repo):
         parser.error("--repo needs owner/name")
     report = {"version": None, "head": None, "time": int(time.time()), "counts": {"units": 0, "uncovered": 0}}
-    code = None
+    code, over = None, []
     stage, missing, action = "unknown", "the checkout origin or project settings could not be read", None
     try:
         root, repo, settings = gate.release_checkout(args.repo)
@@ -172,7 +284,7 @@ def main(argv=None):
             missing = "the checkout code could not be read"
         else:
             missing = "the pull requests, local objects or receipts could not be read"
-            stage, missing, action = inspect(root, repo, settings, report)
+            stage, missing, action = inspect(root, repo, settings, report, over)
     except (gate.Unknown, OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError):
         pass
     report["stage"] = stage
@@ -185,10 +297,14 @@ def main(argv=None):
             missing, action = "the private stage record could not be saved", None
     lines = {"stage": stage, "next": action or RELEASE_STAGE_NEXT[stage], "missing": missing}
     if args.json:
+        if over:
+            lines["over"] = over
         print(json.dumps(report | lines))
     else:
         for name, value in lines.items():
             print(f"{name}: {value}")
+        for warning in over:
+            print(f"over: {warning}")
     return 2 if stage == "unknown" else 0
 
 

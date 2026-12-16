@@ -4,7 +4,7 @@ Enforcers: `project_progress.py` for the project settings file, its approval and
 
 **Configuration is local by default.** Save plugin and agent configuration in the data root or in untracked local files. Use a tracked file only when the owner names it. Advisory (agent judgment).
 
-Proceed only when recorded metrics consent and project progress are on, including `FNL_METRICS=off` and `FNL_PROGRESS=off` overrides. If metrics consent is missing, ask through the metrics feature first. If project progress is off, report the effective source. The report itself needs no metrics consent. In a run that covers both scopes, finish the user scope's metrics consent and its `usage.py consent` write before the settings step even though the project questions come earlier in the interview; agreement alone is not recorded consent. A No, skipped step, missing script capability or unresolved prerequisite leaves these settings pending; never write the settings file by hand to bypass the script (a hand-written file nobody approved reads as never configured, and hand-editing an approved file breaks it until the reset below).
+For work tracking, proceed only when recorded metrics consent and project progress are on, including `FNL_METRICS=off` and `FNL_PROGRESS=off` overrides. If metrics consent is missing, ask through the metrics feature first. If project progress is off, report the effective source. The report itself needs no metrics consent. In a run that covers both scopes, finish the user scope's metrics consent and its `usage.py consent` write before the settings step even though the project questions come earlier in the interview; agreement alone is not recorded consent. A No, skipped step, missing script capability or unresolved prerequisite leaves these settings pending; never write the settings file by hand to bypass the script (a hand-written file nobody approved reads as never configured, and hand-editing an approved file breaks it until the reset below).
 
 To change the saved project progress switch on request, run `python3 -I <this skill folder>/scripts/project_progress.py on --dry-run` (or `off --dry-run`). Show the preview and repeat the same choice with `--yes --token <preview token>` after approval. It writes `project_progress.enabled` in the canonical machine settings, or `## Project progress` in legacy `host.md`. `FNL_PROGRESS=off` also stops task reading.
 
@@ -19,5 +19,19 @@ Pass each complete `ledger=<name>` or `tasks=<relative path>` as one argument us
 Three states: never configured (no approval record) means the defaults, the folder name as the ledger name and no task file; approved means the file's values; broken is described below. Settings saved before 0.2.5 under `## Project settings` or as global `Ledger project:` and `Task file:` lines in `host.md` are no longer read: set them again here, then the user deletes those lines by hand. The status report takes these settings from the approved project settings file.
 
 Broken settings: an approved file that is later edited, deleted, unsafe or unreadable makes capacity and the ledger join unknown, and every setter, refuses with a fixed message that names the reset, so no partial update drops the other keys. The one recovery is `settings --reset`.
-Preview it before the yes: it discards every project setting of this repository (ledger, tasks, parallel, parallel-caps, legacy label, auto-merge, the away guards, decision-matrix, deferred-tests and hosted-ci; afterwards deferred tests read on and hosted CI off) by removing the settings file and its approval record, and the repository then reads as never configured until each is set again. Ask neutral Yes and No through the native question tool, none preselected.
+Preview it before the yes: it discards every project setting of this repository (ledger, tasks, parallel, parallel-caps, legacy label, auto-merge, the away guards, decision-matrix, deferred-tests, hosted-ci and release-scale; afterwards deferred tests read on and hosted CI off) by removing the settings file and its approval record, and the repository then reads as never configured until each is set again. Ask neutral Yes and No through the native question tool, none preselected.
 Only after the explicit yes run `python3 -I <this skill folder>/scripts/project_progress.py settings --reset` from inside this repository; it takes the setters' lock and records no usage data. Then repeat the questions above and the limits in [features/delegation.md](features/delegation.md).
+
+## Release scale
+
+The approved `release-scale` key holds the current version's five lines. It uses the same project file, owner-only atomic writer and digest as the other release keys. This key needs no metrics consent. `project_progress.py settings --show release` shows the approved value when present. If it is missing or unreadable, the automatic proportion check stays quiet.
+
+| Field | Value |
+| --- | --- |
+| `users-and-load` | Now and expected for this release. Describe numbers in bands, for example "under 100 users", "up to 10 orders per hour" or "100 to 200 users". |
+| `stage` | `trial`, `internal use`, `public` or `critical` |
+| `failure-cost` | `cheap to undo`, `costs money or time` or `loses data or trust` |
+| `simple-answer` | The simplest design that serves this scale |
+| `revisit-when` | The number or event that calls for a different design |
+
+All five fields are required and each value is a printable line of up to 200 characters. Preview the exact JSON and location. After the existing explicit approval, run `project_progress.py settings --set 'release-scale=<JSON object>'`. Pass the complete assignment as one safely quoted argument. To remove the key after approval, use `settings --clear release-scale`. Never copy the values into generated instructions. Use bands and omit exact customer numbers.

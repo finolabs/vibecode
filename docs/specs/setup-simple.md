@@ -106,6 +106,7 @@ GitHub `origin`, default branch `main`, `.github/workflows/ci.yml` present, `.sp
 | Task file for status | `specs/001-cart/tasks.md` | newest Spec Kit tasks file | project settings |
 | Deferred tests | on | product default | project settings |
 | Release branch | off | no release branch found | project settings |
+| Release scale | the smallest design that fits the version | repository evidence and earlier answers | approved project settings |
 | Local receipt | off | hosted CI present | project settings |
 | Grants (state) | review posting for codex: not set; hosted CI runner: off (auto-merge is no row) | see "Questions that remain" | each its own area |
 
