@@ -86,7 +86,8 @@ SCENARIOS = {
         "verify/SKILL.md",
         "verify/references/proportion.md",
     ]),
-    "delegated code review through delegate, then review-gate": (44190.025, [
+    # Combined 5-hour routing, handover, and host-role guidance.
+    "delegated code review through delegate, then review-gate": (44192.5, [
         "delegate/SKILL.md",
         "delegate/references/entry.md",
         "delegate/references/delegation-mode.md",
@@ -164,10 +165,12 @@ CONDITIONAL_CEILINGS = {
 # a literal environment, `{}` on stdin, and an installed version fixture with no detached fetch.
 CHILD = (
     "import importlib, os, pwd, runpy, sys\n"
-    "home, scripts, script = sys.argv[1:4]\n"
+    "home, scripts, script, output_store_path = sys.argv[1:5]\n"
     "pwd.getpwuid = lambda uid: pwd.struct_passwd(('demo', '', uid, os.getgid(), '', home, '/bin/sh'))\n"
     "sys.path.insert(0, scripts)\n"
-    "sys.argv = [script, *sys.argv[4:]]\n"
+    "sys.argv = [script, *sys.argv[5:]]\n"
+    "if output_store_path:\n"
+    "    importlib.import_module('output_store').__file__ = output_store_path\n"
     "if script.endswith('/update_check.py'):\n"
     "    module = importlib.import_module('update_check')\n"
     "    module.start_fetch = lambda: None\n"
@@ -211,7 +214,7 @@ def checkout_free_base(candidates=None):
     raise AssertionError("no temporary folder outside a checkout")
 
 
-def hook_text(script, *args, event=None, saved_outputs=0):
+def hook_text(script, *args, event=None, saved_outputs=0, output_store_path=""):
     with tempfile.TemporaryDirectory(dir=checkout_free_base()) as home:
         if saved_outputs:
             store = Path(home) / ".finolabs/vibecode/state/output"
@@ -224,7 +227,8 @@ def hook_text(script, *args, event=None, saved_outputs=0):
                 record.write_bytes(b"synthetic output\n" * 400)
                 record.chmod(0o600)
         env = {"HOME": home, "PATH": "/usr/bin:/bin", "CLAUDE_PLUGIN_ROOT": str(ROOT)}
-        done = subprocess.run([sys.executable, "-I", "-S", "-c", CHILD, home, str(SCRIPTS), str(SCRIPTS / script), *args],
+        done = subprocess.run([sys.executable, "-I", "-S", "-c", CHILD, home, str(SCRIPTS), str(SCRIPTS / script),
+                               output_store_path, *args],
                               input=json.dumps(event or {}), capture_output=True, text=True,
                               env=env, cwd=home, timeout=30)
     if done.returncode != 0:
@@ -351,12 +355,19 @@ class TokenBudgetTest(unittest.TestCase):
 
     def test_compaction_with_five_saved_outputs_fits_the_stored_output_ceiling(self):
         event = {"source": "compact", "session_id": "00000000-0000-4000-8000-000000000001"}
-        text = hook_text("session_start.py", "--output-cut-health", event=event, saved_outputs=5)
-        self.assertIn(" find --session " + event["session_id"], text)
-        rows = next(line for line in text.splitlines() if line.startswith("Stored outputs:"))
-        self.assertEqual(rows.count("git-log 6800 B"), 5)
+        # Match the main checkout's 59-character output.py path with a synthetic one.
+        output_store = Path("/fixture") / ("x" * 40) / "output_store.py"
         # 4,298 characters for the stored-output budget and 37 for the missing-handover notice.
-        self.assertLessEqual(size(text), 1083.75)
+        for output_store_path in ("", str(output_store)):
+            with self.subTest(synthetic_path=bool(output_store_path)):
+                text = hook_text("session_start.py", "--output-cut-health", event=event, saved_outputs=5,
+                                 output_store_path=output_store_path)
+                self.assertLessEqual(size(text), 1083.75)
+                if output_store_path:
+                    command_path = output_store.with_name("output.py")
+                    self.assertIn(f"{command_path} find --session {event['session_id']}", text)
+                    rows = next(line for line in text.splitlines() if line.startswith("Stored outputs:"))
+                    self.assertEqual(rows.count("git-log 6800 B"), 5)
 
     def test_startup_handlers_match_the_host_manifests(self):
         for folder, rows in HOST_STARTUP.items():

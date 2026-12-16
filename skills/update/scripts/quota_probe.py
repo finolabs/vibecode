@@ -1123,6 +1123,26 @@ def quota_state(lines, family, *, pool=None, labels=None, configured=None, curre
 # state. Every state this cannot read as plainly successful leaves the family not out.
 FRESH_EVIDENCE = timedelta(minutes=15)
 BACKOFF_ERRORS = {"", "unfinished", "unverified", "no-limits", "prompt", "timeout", "output-limit", "execution"}
+FRESH_CACHED = re.compile(r"Fresh cached quota (claude|codex|agy)/([^:]+): (.+)")
+
+
+def quota_changed_at(snap):
+    if snap.source is not None:
+        revision = machine_settings.quota_revision(snap)
+        return timestamp(revision) if revision else None
+    try:
+        with dr.data_folder(".") as root:
+            return datetime.fromtimestamp(os.stat("host.md", dir_fd=root, follow_symlinks=False).st_mtime,
+                                          timezone.utc)
+    except FileNotFoundError:
+        return None
+
+
+def fresh_evidence(entry, record, current, changed):
+    if entry is None or record is None or record["error"] != "" or changed is None:
+        return False
+    measured = timestamp(entry["measured"])
+    return current - FRESH_EVIDENCE <= measured <= current and measured > changed and fresh(entry, current)
 
 
 def live_evidence(current=None):
@@ -1154,16 +1174,7 @@ def live_evidence(current=None):
             for label, entry in labels.items():
                 backoff_record(label, entry)
         markers = limit_markers(folder)
-        if snap.source is not None:
-            revision = machine_settings.quota_revision(snap)
-            changed = timestamp(revision) if revision else None
-        else:
-            try:
-                with dr.data_folder(".") as root:
-                    changed = datetime.fromtimestamp(os.stat("host.md", dir_fd=root, follow_symlinks=False).st_mtime,
-                                                     timezone.utc)
-            except FileNotFoundError:
-                changed = None
+        changed = quota_changed_at(snap)
     return {"current": current, "configs": configs, "cache": cache, "backoffs": backoffs, "markers": markers,
             "config_changed": changed, "refused": refused}
 
@@ -1190,11 +1201,7 @@ def live_out(evidence, family, pool=None, installs=()):
     for label in labels:
         entry = evidence["cache"].get(agent, {}).get(label)
         record = evidence["backoffs"].get(agent, {}).get(label)
-        if entry is None or record is None or record["error"] != "":
-            return False
-        measured = timestamp(entry["measured"])
-        if (not current - FRESH_EVIDENCE <= measured <= current or not fresh(entry, current)
-                or measured <= changed):  # strictly after the config's last change
+        if not fresh_evidence(entry, record, current, changed):
             return False
         groups = entry["groups"]
         if agent == "claude":
@@ -1237,22 +1244,60 @@ def percent_text(fraction):
     return f"{tenths // 10}%" if tenths % 10 == 0 else f"{tenths // 10}.{tenths % 10}%"
 
 
-def status_lines(strict=False, *, snap=None, environment=True, include_expired=False):
-    """The status lines every quota consumer reads. `strict` (the merge check's fallback evidence) raises ValueError
-    on unreadable or malformed state, so it never reads as no reading; a missing state folder is still no reading."""
+def short_window_state(lines, family, labels, pool=None):
+    """True for a fresh usable 5h window, False for a fresh reading without one, or None without either."""
+    if not labels:
+        return None
+    agent, current = _agent(family), now()
+    verified = {match.groups() for line in lines if (match := FRESH_CACHED.fullmatch(line))}
+    states = set()
+    for line in lines:
+        unlimited = UNLIMITED.fullmatch(line)
+        if agent == "claude" and unlimited and unlimited[1] in labels:
+            return None
+        match = READING.fullmatch(line)
+        if not match or match[1] != agent or match[2] not in labels:
+            continue
+        if (match.groups()[:3] not in verified or timestamp(match[3]) < current - FRESH_EVIDENCE
+                or install_state(match[4], match[3], family, pool, current) != "ok"):
+            return None
+        groups = [group for part in match[4].split("; ") if (group := POOL.fullmatch(part))]
+        short = [float(group[3]) for group in groups if group[2] == "5h"]
+        if short and max(short) < OUT_PERCENT:
+            return None
+        states.add(bool(short))
+    return states.pop() if len(states) == 1 else None
+
+
+def routing_fresh(entry, agent, label, backoffs, current, changed):
     try:
-        with state_folder(read_only=True) as folder:
+        record = backoff_record(label, backoffs.get(agent, {}).get(label))
+        return fresh_evidence(entry, record, current, changed)
+    except (AttributeError, ValueError, TypeError):
+        return False
+
+
+def status_lines(strict=False, *, snap=None, environment=True, include_expired=False, routing=False):
+    """The status lines every quota consumer reads. `strict` (the merge check's fallback evidence) raises ValueError
+    on unreadable or malformed state, so it never reads as no reading; a missing state folder is still no reading.
+    Routing can corroborate timestamps with backoff records from the same locked cache snapshot."""
+    try:
+        with state_folder(read_only=not routing, shared=routing) as folder:
             cache = read_cache(folder, strict=strict)
             limits = limit_markers(folder)
             unlimited = no_limits(folder, snap)
             try:
-                backoffs = read_json(folder, "backoff.json") if limits else {}
+                backoffs = read_json(folder, "backoff.json") if limits or routing else {}
             except FileNotFoundError:
                 backoffs = {}
             except (OSError, ValueError, OverflowError):
                 if strict:
                     raise
                 backoffs = {}
+        try:
+            changed = quota_changed_at(snap) if routing else None
+        except (OSError, ValueError, OverflowError):
+            changed = None
         lines = [f"Quota claude/{label}: no plan limits (no reading)" for label in sorted(unlimited)]
         for agent, marked in limits.items():
             end = limited_until(agent, marked, cache, now(), backoffs)
@@ -1271,10 +1316,14 @@ def status_lines(strict=False, *, snap=None, environment=True, include_expired=F
                 lines.append(f"Quota {agent}/{label}: measured {entry['measured']}; {pools}" +
                              (f"; weekly floor {floor}%" if floor else "") +
                              (" (unverified: reset passed or future measurement)" if not fresh(entry, current) else ""))
+                if changed is not None and routing_fresh(entry, agent, label, backoffs, current, changed):
+                    lines.append(f"Fresh cached quota {agent}/{label}: {entry['measured']}")
         return lines or ["Quota: unverified (no reading)."]
     except FileNotFoundError:
         return ["Quota: unverified (no reading)."]
     except (OSError, ValueError, TypeError, KeyError) as error:
+        if routing and isinstance(error, BlockingIOError):
+            return status_lines(strict, snap=snap, environment=environment, include_expired=include_expired)
         if strict:
             raise ValueError("quota state unreadable") from error
         return ["Quota: unverified (no reading)."]
@@ -1289,8 +1338,7 @@ def routing_evidence(*, environment=True, snap=None, include_expired=False):
     Recorded outcomes use expired groups to recognize that their wait has ended.
     """
     before = snap if snap is not None else machine_settings.load(canonical_only=True)
-    lines = (status_lines(snap=before, environment=environment, include_expired=True) if include_expired
-             else status_lines(snap=before, environment=environment))
+    lines = status_lines(snap=before, environment=environment, include_expired=include_expired, routing=True)
     after = machine_settings.load(canonical_only=True)
 
     def binding(snap):

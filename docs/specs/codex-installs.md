@@ -10,7 +10,7 @@ An extra Claude Code install (a command such as `claudealt`: a shell function th
 
 Treat `codex<suffix>` exactly as `claude<suffix>` is treated, nothing more.
 
-One install per family (owner decision, 08/12/2026, replacing quota-based spreading of 07/12/2026). See [Choose one install per family](../../skills/delegate/references/parallel-dispatch.md#choose-one-install-per-family). `run_choice.py` and `route_pick.py` choose the first eligible line after role precedence, and `ledger.py start` enforces the survivor set.
+One install per family (owner decision, 08/12/2026, replacing quota-based spreading of 07/12/2026). See [Choose one install per family](../../skills/delegate/references/parallel-dispatch.md#choose-one-install-per-family). `route_pick.py` uses the resolver's eligible order after role precedence, with a fresh 5-hour window with quota left first among equals when the other fresh reading has no such window. `ledger.py start` enforces the survivor set.
 
 ## Acceptance
 
