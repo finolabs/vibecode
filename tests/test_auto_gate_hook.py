@@ -1438,6 +1438,7 @@ route_pick.routing_evidence = lambda text: ([{evidence!r}], {{"codex": {{"defaul
         self.git("commit", "-qam", "Write and commit", cwd=self.worktree)
         warning = self.bash(command, cwd=self.worktree, kind="PostToolUse")
         self.assertIn("Bash changed a file", warning["additionalContext"])
+        self.assertEqual(list(self.state.glob(".status-*")), [])
 
     def test_bash_diff_adds_paths_and_an_opaque_new_document_does_not_become_minor(self):
         target = self.repo / "new.pdf"

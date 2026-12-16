@@ -4,7 +4,6 @@ import re
 import stat
 import subprocess
 from pathlib import Path
-from tempfile import TemporaryDirectory
 
 import auto_gate as gate
 from host_write_policy import MINOR_EXTENSIONS, may_write
@@ -92,15 +91,38 @@ def status(checkout, overlay=None):
 
 def status_against(checkout, previous_head):
     """Compare the current index/worktree to the old HEAD without changing either."""
-    # Git only needs a private detached HEAD and, through its environment,
-    # the existing object store, index and worktree. It cannot update the index.
-    with TemporaryDirectory(prefix="host-role-status-") as scratch:
-        with open(Path(scratch) / "HEAD", "w", encoding="ascii",
-                  opener=lambda path, flags: os.open(path, flags, 0o600)) as stream:
-            stream.write((previous_head or "ref: refs/heads/host-role-unborn") + "\n")
-        return status(checkout, {"GIT_DIR": scratch, "GIT_COMMON_DIR": str(checkout.common),
-                                 "GIT_INDEX_FILE": str(checkout.git / "index"),
-                                 "GIT_WORK_TREE": str(checkout.root)})
+    # The fixed Git commands share the real object store and index. Only a private
+    # HEAD file is temporary, and it follows the same data root as the observation.
+    root = gate.dr.consent_root()
+    if root is None:
+        raise ValueError("no data root")
+    directory = root / gate.ROLE_FOLDER
+    name = ".status-" + os.urandom(12).hex()
+    with gate.dr.data_folder(gate.ROLE_FOLDER, private=True) as folder:
+        observed = os.stat(directory, follow_symlinks=False)
+        opened = os.fstat(folder)
+        if (observed.st_dev, observed.st_ino) != (opened.st_dev, opened.st_ino):
+            raise ValueError("role state folder changed")
+        if sum(item.startswith(".status-") for item in os.listdir(folder)) >= gate.RECORD_CAP:
+            raise ValueError("too many Git status views")
+        os.mkdir(name, 0o700, dir_fd=folder)
+        try:
+            view = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=folder)
+            try:
+                ref = previous_head or "ref: refs/host-role-gate/unborn"
+                gate.dr.atomic_write(view, "HEAD", (ref + "\n").encode("ascii"))
+                return status(checkout, {"GIT_DIR": str(directory / name), "GIT_COMMON_DIR": str(checkout.common),
+                                         "GIT_INDEX_FILE": str(checkout.git / "index"),
+                                         "GIT_WORK_TREE": str(checkout.root)})
+            finally:
+                try:
+                    os.unlink("HEAD", dir_fd=view)
+                except FileNotFoundError:
+                    pass
+                finally:
+                    os.close(view)
+        finally:
+            os.rmdir(name, dir_fd=folder)
 
 
 def in_checkout(path, checkout):
