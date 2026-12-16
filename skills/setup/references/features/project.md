@@ -1,6 +1,6 @@
 # Feature: project (project scope)
 
-Work tracking needs metrics consent and project progress on. The report and release scale need no metrics consent. Ask for metrics consent through the `metrics` feature, never bundled or assumed. A declined or missing prerequisite leaves work tracking pending. In a run that covers both scopes, finish metrics consent and its `usage.py consent` write before writing work tracking settings. There is no user-scope default workflow.
+Needs: metrics consent and project progress on for work tracking. The report and release scale need no metrics consent. Ask for metrics consent through the `metrics` feature, never bundled or assumed. A declined or missing prerequisite leaves this feature pending for work tracking. In a run that covers both scopes, finish metrics consent and its `usage.py consent` write before writing work tracking settings. There is no user-scope default workflow.
 
 Every question follows [interview.md](../interview.md): native question tool, neutral approvals, explicit yes; fallback only as stated there (advisory, agent judgment).
 
