@@ -28,6 +28,10 @@ CONTROL = {
 
 
 def git(checkout, *args, overlay=None, allowed=(0,)):
+    if not args or args[0] not in ("status", "rev-parse", "check-ignore"):
+        raise ValueError("unsupported Git observation")
+    if overlay is not None and set(overlay) != {"GIT_DIR", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "GIT_WORK_TREE"}:
+        raise ValueError("unsupported Git status view")
     program = next((path for path in GIT if os.access(path, os.X_OK)), None)
     if program is None:
         raise OSError("no Git")
