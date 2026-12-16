@@ -79,11 +79,9 @@ def transcript(session):
     """Open the unique Claude Code project transcript without following any path component."""
     if not session or session in (".", "..") or "/" in session or "\0" in session:
         raise ValueError("invalid Claude Code session")
-    if HERE.parent.name == "delegate":
-        sys.path.insert(1, str(HERE.parents[2] / "scripts"))
-    from compact_nudge import config_dir
-
-    projects = config_dir(os.environ) / "projects"
+    config = os.environ.get("CLAUDE_CONFIG_DIR", "")
+    config_dir = Path(config) if os.path.isabs(config) else dr.account_home() / ".claude"
+    projects = config_dir / "projects"
     if not projects.is_absolute() or ".." in projects.parts:
         raise ValueError("invalid projects path")
     directory = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW

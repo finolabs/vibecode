@@ -6,6 +6,7 @@ import io
 import json
 import os
 from pathlib import Path
+import shutil
 import stat
 import sys
 import subprocess
@@ -100,6 +101,12 @@ class HandoverCheckTest(unittest.TestCase):
         self.records(self.BOUNDARY, self.hook(), user, tool_only, self.agent("Continuing."),
                      self.agent(self.CODE), self.agent("Later.", message_id="two"))
         self.assertEqual(self.check(), (0, "received\n", ""))
+
+    def test_check_with_standalone_delegate_skill(self):
+        installed = self.config.parent / "skills/delegate"
+        shutil.copytree(ROOT / "skills/delegate", installed)
+        self.records(self.BOUNDARY, self.hook(), self.agent(self.CODE))
+        self.assertEqual(self.check(script=installed / "scripts/handover_state.py"), (0, "received\n", ""))
 
     def test_unavailable_evidence(self):
         self.assertEqual(self.check(), self.REFUSAL)
