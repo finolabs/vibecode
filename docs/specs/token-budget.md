@@ -58,7 +58,7 @@ No bundled hook adds model-facing text on every prompt or on every tool call. Th
 | Claude Code prompt and matched tools | `metrics_hook.py` | 42 | 46.2 | Prompt handling is silent. The router reminder is limited to an eligible first edit without a router receipt (62.5 stdout with JSON). |
 | Codex matched tools | `metrics_hook.py --host codex` | 0 | — | No tool-event message on Codex. |
 | Claude Code after Bash | `merge_notice_hook.py` | 104.5 | 114.95 | The manual cleanup variant after a recognized successful merge is longest (125 stdout with JSON). |
-| Claude Code auto gate | `auto_gate_hook.py` | 58.25 | 66.275 | The longest of two fixed denials is 86.25 with JSON. The handoff-specific denial is 45.75 (73.75 with JSON). At the cap the undecided notice is 21 (40.25 with JSON), and the handoff-specific notice is 19.25 (38.5 with JSON). |
+| Claude Code auto gate | `auto_gate_hook.py` | 92.25 | 92.25 | The subagent Skill denial is longest, including the planning handoff option. |
 | Claude Code before a question | `away_gate_hook.py` | 38 | 41.8 | Denial during a live away lease (66.5 stdout with JSON). |
 | Claude Code before Bash, opt-in installation | `heavy_gate_hook.py` | 54 | 59.4 | Denial of an unwrapped heavy job (82 stdout with JSON). |
 | Antigravity, opt-in pre-invocation hook | `compact_stop_hook.py` | 25.75 | 28.325 | User-facing stop message only when the size rule trips, not recurring model context. |
