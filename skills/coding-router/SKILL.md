@@ -10,7 +10,7 @@ Start coding work here. For comparable non-code risks (live queries, infrastruct
 
 ## 1. Inspect before acting
 
-- In `auto`, the host builds context, interviews, writes the spec, briefs, routes and accepts; delegate plans, task lists, code, tests, reviews and fixes at every depth, plus audio, video and HTML. Follow [`delegate` "Keep or hand off"](../delegate/references/route.md#keep-or-hand-off) for documents and one-task exceptions. In `suggest` or `manual`, apply it before multiple independent tasks with clear tests or any coordinator-opened task (advisory).
+- In `auto`, the host builds context, interviews, writes the spec, briefs, routes and accepts. Delegate plans, tasks, code, tests, reviews, fixes, audio, video and HTML. See [`delegate` "Keep or hand off"](../delegate/references/route.md#keep-or-hand-off) for exceptions and documents. In `suggest` or `manual`, route several independent tasks with clear tests or any coordinator-opened task (advisory).
 - Before branching or opening a pull request, identify the unit (spec phase or workflow equivalent). Join its open integration branch or create one integration branch and open one draft pull request for the unit. Follow `commit-messages` "Branches" (advisory).
 
 Read goal, criteria, scoped instructions (`AGENTS.md`, `CLAUDE.md`, constitution), ownership, diff, accepted artifacts and decisions, failures, findings and proof. Flag conflicts without preferring recency. Missing sources pause dependent work only. See [Tool choice](references/tool-choice.md) for reads, large output and shell.
@@ -32,7 +32,7 @@ Review-only requests use `review-gate`, plus `security-review-gate` when its tri
 Use the evidence and adapter to name the path, phase, depth and next activity. If needed, ask one deciding question (advisory, agent judgment).
 
 ## 3. Choose the depth
-- **MIN**: a bounded, reversible seam with known consumers and no unexplained failure, blocking finding, or contract, security, privacy, permission, runtime, dependency or migration risk. Use one implementation pass, delegated in `auto`. Skip optional specs, plans, interviews and broad reruns. Required acceptance, checks and specialist gates apply. Text without runtime impact needs its applicable checks. Instruction, executable configuration, auth and data edits still need risk assessment.
+- **MIN**: a bounded, reversible seam with known consumers and no unexplained failure, blocking finding, or contract, security, privacy, permission, runtime, dependency or migration risk. Use one pass, delegated in `auto`. Skip optional specs, plans, interviews and broad reruns. Required gates apply. Run applicable text checks and assess risks for instruction, executable configuration, auth and data edits.
 - **NORMAL**: understood behavior and integration.
 - **DEEP**: consequential uncertainty, unknown consumers, sensitive boundaries or irreversible effects. Also: logic that combines several calculations whose errors compound, a prediction or forecast, and user input that is itself ambiguous.
 Depth sets effort inside the chosen path and decides its optional ceremony, whatever a workflow skill's own trigger says; in a Spec Kit repository it bypasses nothing except through the Spec Kit depth gate. Upgrade before dependent work. Downgrade only future ceremony when evidence allows, never acceptance, gates, findings or failure counters. File count alone does not set depth.
