@@ -765,6 +765,9 @@ def before_bash(gate, bash, command, cwd, reading, turn, call, control, actor):
             if start_branch and not exception_covers(gate, state, start_branch, runs, claim=True):
                 return "permissionDecisionReason", START
             write_reason = SPLIT_BRANCH_WRITE if start_branch else recovery(SUBAGENT_WRITE if actor else WRITE, actor)
+            # A moving start skips Bash observation, so its Markdown must be written separately to count growth.
+            if start_branch and reading.moves and markdown_checkouts:
+                return "permissionDecisionReason", write_reason
             for folder_path in reading.applies:
                 target = absolute(os.fspath(folder_path))
                 checkout = gate.checkout(os.fspath(target)) if target else None

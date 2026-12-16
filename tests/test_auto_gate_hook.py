@@ -1420,6 +1420,23 @@ class HostRoleGateTest(unittest.TestCase):
                          "or an eligible keep with record.py keep --branch <name>, then retry. "
                          "Use the command's --help for required fields and pass the routed options for a handoff.")
 
+    def test_typed_exception_splits_a_moving_branch_start_from_counted_markdown(self):
+        start = "git switch -c fixture-new"
+        write = "printf xy > draft.md"
+        self.prompt("/delegate host update the fixture")
+        self.assertEqual(self.file(self.repo / "draft.md", data={"content": "x" * 11999}), {})
+
+        self.assertEqual(self.deny(self.bash(f"{start} && {write}")),
+                         "Host role: Start the branch in its own Bash call, then write the file in the next call.")
+
+        self.assertEqual(self.bash(start), {})
+        self.execute_bash(start)
+        self.assertEqual(self.bash(write), {})
+        self.execute_bash(write)
+        self.assertEqual(self.bash(write, kind="PostToolUse"), {})
+        self.assertEqual(self.markdown_count(), 12001)
+        self.assertIn("12,000 Markdown characters", self.deny(self.bash("printf more >> draft.md")))
+
     def test_typed_exception_without_prompt_id_cannot_claim_a_start(self):
         for text in ("/delegate host fix fixture",
                      "<command-message>delegate</command-message>\n<command-name>/delegate</command-name>\n"

@@ -80,8 +80,8 @@ HOOK_CEILINGS = {
 
 # Task scenarios (spec "Task scenarios"): files under skills/ counted once per path; SKILL.md counts its body.
 SCENARIOS = {
-    # Release scale planning and test scope guidance.
-    "small fix through coding-router": (6686.0, [
+    # Measured with the Markdown role, release scale and test scope guidance.
+    "small fix through coding-router": (6707.75, [
         "coding-router/SKILL.md",
         "coding-router/references/proportion.md",
         "coding-router/references/workflows/none.md",
@@ -90,7 +90,7 @@ SCENARIOS = {
     ]),
     # Combined 5-hour routing, handover, and host-role guidance.
     # The release scale section adds to the handoff brief.
-    "delegated code review through delegate, then review-gate": (44274.25, [
+    "delegated code review through delegate, then review-gate": (44277.25, [
         "delegate/SKILL.md",
         "delegate/references/entry.md",
         "delegate/references/delegation-mode.md",

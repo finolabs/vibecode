@@ -33,7 +33,7 @@ The owner can also type `/delegate host <task>` or `/finolabs-vibecode:delegate 
 
 An afk `rule`, `advisor` or `host` decision under a live lease covering the repository can record `afk.py log --kind decision ... --settled yes --option 1 --host-task <code>` when it chose `Host does it`. The Bash completion binds the marked code to that turn.
 
-If a Bash call would claim an exception for a literal branch start but also tries to write a file the host cannot write on the current branch, run the branch start in its own Bash call and the write in the next call.
+If a Bash call would claim an exception for a literal branch start but also tries to write a file the host cannot write on the current branch, run the branch start in its own Bash call and the write in the next call. A counted Markdown write also needs its own call when the start skips Bash observation.
 
 The hook keys the exception, minor-edit count and Markdown count by a digest of `session_id` and `prompt_id`. A message that preserves `prompt_id` preserves the current turn. A new ID after approval starts fresh and requires routing again. A missing prompt ID prevents the typed prompt or native question from granting an exception and prevents later calls from using one. The minor-edit and Markdown allowances and the same-turn Bash pause also require a prompt ID. The post hook can still report an observed change. `Hand off` and a subsequent implementation handoff on the branch terminate the exception. An eligible keep opens starts only. With the gate enabled, `record.py keep` refuses `needs-context`, `brief-costs-more`, `hard-grade` and `no-delegate` for implementation and planning.
 

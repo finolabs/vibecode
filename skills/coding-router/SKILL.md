@@ -10,7 +10,7 @@ For comparable non-code risks (live queries, infrastructure, dashboards, reports
 
 ## 1. Inspect before acting
 
-- In `auto`, the host builds context, writes specs and ordinary Markdown (including plans and tasks), routes and accepts. Delegate long documents, code, tests, reviews, fixes, audio, video, HTML and office files. The host may make a minor edit in at most two calls per turn for one existing office file or to place one finished office file by plain `cp` or `mv`. With no usable agent, seek approval for one task in that turn only. `needs-context`, `brief-costs-more` and `hard-grade` never qualify. Owner command: `/delegate host <task>`. Per task, apply `delegate` "Keep or hand off" before writes or creating branches or worktrees (advisory, agent judgment).
+- In `auto`, the host builds context, writes specs and ordinary Markdown (including plans and tasks), routes and accepts. Delegate long documents, code, tests, reviews, fixes, audio, video, HTML and office files. For a minor office edit, the host gets at most two calls per turn for one existing file or to place one finished file by plain `cp` or `mv`. With no usable agent, seek approval for one task in that turn only. `needs-context`, `brief-costs-more` and `hard-grade` never qualify. Owner command: `/delegate host <task>`. Per task, apply `delegate` "Keep or hand off" before writes or creating branches or worktrees (advisory, agent judgment).
 - In `suggest` or `manual`, route several independent tasks with clear tests or any coordinator-opened task (advisory, agent judgment).
 - Before branching or opening a PR, identify the unit (spec phase or workflow equivalent). Join its open integration branch or create one branch and draft PR for it (`commit-messages` "Branches", advisory).
 
