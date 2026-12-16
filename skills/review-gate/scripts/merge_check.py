@@ -1338,6 +1338,15 @@ def standalone_approval(pr, verdict, walk, kind, heads):
         return False
 
 
+def unit_open_reviews(pr, can_write, history):
+    """Kinds with counted findings still open on a light unit, whether or not the level needs that kind."""
+    from review_pr import kind_state
+
+    check_review_pages(pr.get("comments"), pr.get("reviews"))
+    return [kind for kind in KIND_ORDER
+            if any(kind_state(pr["comments"], can_write, kind, history).values())]
+
+
 def version_fix_problem(pr, can_write, root, cid):
     """Require a qualified baseline and independent posting for an unsplit security fix round."""
     import review_pr
@@ -2332,6 +2341,11 @@ def run_gate(args):
         if coverage_lines:
             lines[2:2] = coverage_lines
             ok = ok and not any(line.startswith("BLOCK ") for line in coverage_lines)
+        light_merge = ok and light_level and not (args.independent or args.ci_context or args.preflight) and not any(
+            line.startswith("ok    ") and " review: owner exception " in line for line in lines)
+        if light_merge and (open_kinds := unit_open_reviews(pr, can_write, history)):
+            lines.append(f"note  light unit has open review findings ({', '.join(open_kinds)}). Merge needs the owner's go.")
+            light_merge = False
         note = diagram_note(files_cache[0][0]) if files_cache else None
         if note:
             lines.append(note)
@@ -2390,8 +2404,7 @@ def run_gate(args):
         for note in merge_order_notes(args.repo, args.number, changed_files(), can_write, pr.get("baseRefName")):
             print(note)
         print("AUTO-MERGE OK: merge pinned to the head above without asking")
-    if ok and light_level and not (args.independent or args.ci_context) and not any(
-            line.startswith("ok    ") and " review: owner exception " in line for line in lines):
+    if light_merge:
         print("LIGHT UNIT MERGE OK: merge into the release branch pinned to the head above without asking")
     return 0 if ok else 1
 

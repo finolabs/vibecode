@@ -81,6 +81,15 @@ class ReleaseStageTest(unittest.TestCase):
         unit.update(body="", headRefOid=self.repo.unit(3, {"payments.py": "line\n"})["headRefOid"])
         self.assert_stage("unit-review")
 
+    def test_open_rework_keeps_light_units_in_unit_review(self):
+        self.repo.commit({"AGENTS.md": "# Repository instructions\n"})
+        unit = self.repo.unit(2, {"code.py": "unit\n"})
+        unit["statusCheckRollup"] = [{"name": "build", "conclusion": "SUCCESS"}]
+        unit["comments"].append(comment(report("docs", "REWORK", unit["baseRefOid"])))
+        self.assert_stage("unit-merge")
+        stage.project_store.write_setting(self.repo.root, "unit-review", "light")
+        self.assert_stage("unit-review")
+
     def test_size_exceeds_limit_and_stays_advisory(self):
         self.enable_scale()
         unit = self.repo.unit(2, {"large.py": "line\n" * 1501})

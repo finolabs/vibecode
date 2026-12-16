@@ -216,6 +216,8 @@ def inspect(root, repo, settings, report, over=None):
             light = unit_review(root)[0] == "light"
             levels = [gate.unit_level(git, unit) if light else None for unit in units]
             for unit, level in zip(units, levels):
+                if level and gate.unit_open_reviews(unit, can_write, history):
+                    return "unit-review", "open unit review findings", None
                 if level in ("Tiny", "Small") and not gate.added_kinds(unit["body"]):
                     continue
                 approved, _ = gate.unit_reviews(unit, repo, root, git, can_write, history=history, level=level)

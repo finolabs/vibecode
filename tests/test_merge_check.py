@@ -123,6 +123,28 @@ class VersionFlowTest(unittest.TestCase):
                 unit["comments"] = []
                 self.assert_gate(1, "BLOCK code review", number)
 
+    def test_open_rework_of_any_kind_withholds_a_light_merge(self):
+        self.light_settings()
+        unit = self.repo.unit(2, {"code.py": "unit\n"})
+        unit["statusCheckRollup"] = [{"name": "build", "conclusion": "SUCCESS"}]
+        comments = {
+            "current head": comment(report("ui", "REWORK", unit["headRefOid"]), cid=101),
+            "unresolved earlier head": comment(marker("security", "REWORK", unit["baseRefOid"]), cid=102),
+        }
+        for position, blocked in comments.items():
+            with self.subTest(position=position):
+                unit["comments"] = [blocked]
+                status, out = self.gate(2)
+                self.assertEqual(status, 0, out)
+                self.assertIn("MERGE OK: merge pinned", out)
+                self.assertNotIn("LIGHT UNIT MERGE OK", out)
+                self.assertIn("open review findings", out)
+
+        unit["comments"] = [comment(report("ui", "REWORK", unit["baseRefOid"]), cid=101),
+                            comment(report("ui", "APPROVE", unit["headRefOid"], rulings=[ruling(101)]),
+                                    at="2026-11-02T02:00:00Z")]
+        self.assert_gate(0, "LIGHT UNIT MERGE OK", 2)
+
     def test_unreviewed_light_unit_stays_uncovered_in_version(self):
         self.light_settings()
         unit = self.repo.unit(2, {"code.py": "unit\n"})
