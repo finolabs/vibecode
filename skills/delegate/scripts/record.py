@@ -324,6 +324,16 @@ def plugin_root():
     return script.parents[3] if script.parents[2].name == "skills" else script.parents[1]
 
 
+GATE_OWNER = ("A yes in chat does not open the gate. If the owner wants the host to do it, "
+              "the owner types /delegate host and the task.")
+
+
+def gate_handoff(kind):
+    flags = {"implement": " --kind implement", "plan": " --kind implement --pick-kind plan"}.get(kind, "")
+    return (f"Record the handoff with ledger.py start{flags} using the routed options "
+            "(see ledger.py start --help for required fields), then give the delegate the work.")
+
+
 def exception_command(parser, args):
     try:
         delegate = plugin_root() / "skills/delegate/scripts"
@@ -338,13 +348,15 @@ def exception_command(parser, args):
             raise ValueError("invalid checkout")
         agent, model, drops, stale = exception_route(args)
         if agent:
-            parser.exit(2, f"record: exception refused: the route picks {agent} {model}; hand off\n")
+            parser.exit(2, f"record: exception refused: the route picks {agent} {model}. "
+                           f"{gate_handoff(args.kind)} {GATE_OWNER}\n")
         if stale:
             commands = "".join(f"quota_probe.py read --family {family}\n" for family in stale)
             parser.exit(2, "record: exception refused: refresh quota evidence and route again\n" + commands)
         code = issue_code(branch)
     except Exception:
-        parser.exit(2, "record: exception refused: the checkout, gate or route is unavailable\n")
+        parser.exit(2, "record: exception refused: the checkout, gate or route is unavailable. "
+                       "Run from the target checkout on a named branch with the auto gate enabled and a valid route.\n")
     print(code)
     for agent, reason in drops:
         print(f"drop {agent}: {reason}")
@@ -476,7 +488,8 @@ def main():
     gate_on = gate_enabled()
     if (gate_on and args.kind in ("implement", "plan")
             and args.reason in ("needs-context", "brief-costs-more", "hard-grade", "no-delegate")):
-        parser.exit(2, "record: keep refused: hand off this work, or run record.py exception if no agent is usable\n")
+        parser.exit(2, f"record: keep refused: {gate_handoff(args.kind)} If no agent is usable, run record.py exception "
+                       f"with --branch, --kind and --level. {GATE_OWNER}\n")
     if (args.reason == "needs-context") != (args.missing is not None):
         parser.exit(2, "record: keep refused: --reason needs-context requires --missing %s, and --missing needs "
                        "that reason\n" % "|".join(MISSING))
@@ -496,6 +509,9 @@ def main():
         small = args.reason == "brief-costs-more" and args.tasks == 1 and args.level == 1  # decision D3
         if (agent and not own and args.reason not in OVERRIDE_REASONS and not small) or (
                 agent and not own and args.reason == "user-choice" and args.route_by != "user"):
+            if gate_on and args.kind in ("implement", "plan"):
+                parser.exit(2, f"record: keep refused: the route picks {agent} {model}. "
+                               f"{gate_handoff(args.kind)} {GATE_OWNER}\n")
             parser.exit(2, "record: keep refused: the route picks %s %s; hand off, or keep with needs-context, "
                            "never-delegated or user-choice --route-by user\n" % (agent, model))
         if agent and not own and args.tasks > 1 and not (args.reason == "user-choice" and args.route_by == "user"):
@@ -504,6 +520,9 @@ def main():
             except Exception:
                 auto = gate_on
             if auto:
+                if gate_on and args.kind in ("implement", "plan"):
+                    parser.exit(2, "record: keep refused: under Delegation mode auto the route picks another install. "
+                                   f"Keep at most one task. {gate_handoff(args.kind)} {GATE_OWNER}\n")
                 parser.exit(2, "record: keep refused: under Delegation mode auto the route picks another install, "
                                "so keep at most one task; dispatch the others with ledger.py start\n")
         print("keep route: %s %s" % (agent, model) if agent else "keep route: none")

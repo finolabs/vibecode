@@ -15,7 +15,7 @@ A **unit** is the work that lands as one branch and one pull request (`commit-me
 - **The coordinator owns** specification, task order, routing, the story gate, acceptance records and the unit's pull request. It writes `spec.md`, records accepted decisions and commits the artifacts it changes. Delegates write the plan, task list, research, implementation and tests.
 - **The task run marks `tasks.md`.** Run `speckit-implement` only for the assigned IDs and tick those IDs in the last commit. The coordinator's merge accepts the task; refused work goes back as rework (advisory, agent judgment).
 - **One run per task or tight group.** Tasks of the current phase and story that edit the same files or must land in one commit go to one run together; grouping never crosses a story boundary.
-- **Runs own tasks.** A task is owned by a runner the coordinator dispatched, or by a unit session that dispatches it as a runner in turn. An in-session subagent never stands in as its owner; the owner verifies and commits its work.
+- **Runs own tasks.** A task is owned by a runner the coordinator dispatched, or by a unit session that dispatches it as a runner in turn. For bounded writes, see [In-session subagents](agents.md#in-session-subagents).
 
 ## Starting sessions
 
