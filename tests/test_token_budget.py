@@ -89,8 +89,8 @@ SCENARIOS = {
         "verify/references/proportion.md",
     ]),
     # Combined 5-hour routing, handover, and host-role guidance.
-    # The release scale section adds to the handoff brief, and the review gate states light-unit merge authority.
-    "delegated code review through delegate, then review-gate": (44297.5, [
+    # Measured with the release scale, light-unit merge authority and host Markdown guidance.
+    "delegated code review through delegate, then review-gate": (44300.5, [
         "delegate/SKILL.md",
         "delegate/references/entry.md",
         "delegate/references/delegation-mode.md",
