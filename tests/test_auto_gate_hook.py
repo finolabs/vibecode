@@ -1506,8 +1506,8 @@ raise SystemExit(0)
         self.deny(self.file(first))
 
     def test_native_answer_follows_the_tool_call_when_the_prompt_id_changes(self):
-        target = self.repo / "README.md"
-        target.write_text("original\n")
+        target = self.repo / "fixture.py"
+        target.write_text("value = 'original'\n")
         for followup in (False, True):
             with self.subTest(followup=followup):
                 before, after = f"asked-{followup}", f"answered-{followup}"
@@ -1521,7 +1521,7 @@ raise SystemExit(0)
                                                         turn=after, tool_response=response)), {})
                 if followup:
                     self.prompt("A follow-up message", turn=after)
-                command = "sed -i.bak 's/original/revised/' README.md"
+                command = "sed -i.bak 's/original/revised/' fixture.py"
                 self.assertEqual(self.bash(command, turn=after), {})
                 self.assertEqual(self.file(target, tool="Edit", turn=after), {})
                 self.deny(self.file(self.worktree / target.name, tool="Edit", turn=after))
@@ -1538,7 +1538,7 @@ raise SystemExit(0)
             event = json.loads(self.payload("AskUserQuestion", data, kind=kind, tool_response=response))
             event.pop("prompt_id")
             self.assertEqual(self.hook(json.dumps(event)), {})
-        target = self.repo / "README.md"
+        target = self.repo / "fixture.py"
         self.deny(self.file(target, tool="Edit"))
         self.question(code)
         event = json.loads(self.file_event(target, tool="Edit"))

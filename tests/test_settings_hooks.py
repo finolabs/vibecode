@@ -70,8 +70,9 @@ class SettingsHooksE2a(E2aRoot):
         super().setUp()
         self.repository = self.home / "repository"
         self.repository.mkdir()
-        (self.repository / ".git").mkdir()
-        (self.repository / ".git/HEAD").write_text("ref: refs/heads/feature/synthetic\n")
+        # Code write policy checks Git's ignore rules, which requires a complete repository.
+        subprocess.run(["/usr/bin/git", "init", "-q", "-b", "feature/synthetic", str(self.repository)],
+                       env={"HOME": str(self.home), "PATH": "/usr/bin:/bin"}, check=True, timeout=2)
         self.stop_transcript = (self.home / ".gemini/antigravity-cli/brain" / self.session /
                                 ".system_generated/logs/transcript_full.jsonl")
         self.stop_transcript.parent.mkdir(parents=True)
@@ -133,7 +134,7 @@ class SettingsHooksE2a(E2aRoot):
     def assert_answers(self, fault, *, on):
         auto = self.run_hook("auto_gate_hook", fault, {
             "hook_event_name": "PreToolUse", "tool_name": "Write", "cwd": str(self.repository),
-            "tool_input": {"file_path": str(self.repository / "CLAUDE.md")},
+            "tool_input": {"file_path": str(self.repository / "fixture.py")},
         })
         heavy = self.run_hook("heavy_gate_hook", fault, {
             "tool_name": "Bash", "tool_input": {"command": "synthetic work"},
