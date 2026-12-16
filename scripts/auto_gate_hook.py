@@ -11,7 +11,12 @@ FILE_TOOLS = {"Write": "file_path", "Edit": "file_path", "MultiEdit": "file_path
 BASH_KEYS = {"command", "description", "timeout", "run_in_background", "dangerouslyDisableSandbox"}
 HELD_SKILLS = {"speckit-plan", "speckit-tasks", "speckit-implement", "speckit-converge",
                "writing-plans", "executing-plans", "test-driven-development"}
-PROMPT = re.compile(r"^/(?:finolabs-vibecode:)?delegate host (?=[^\n]*\S)")
+DELEGATE_NAME = r"(?:finolabs-vibecode:)?delegate"
+PROMPT = re.compile(rf"^/{DELEGATE_NAME} host (?=[^\n]*\S)")
+TAGGED_PROMPT = re.compile(
+    rf"<command-message>(?P<name>{DELEGATE_NAME})</command-message>\n"
+    r"<command-name>/(?P=name)</command-name>\n<command-args>host "
+)
 QUESTION_CODE = re.compile(r"(?<![0-9a-f])[0-9a-f]{12}(?![0-9a-f])")
 LABELS = {"Host does it", "Hand off"}
 
@@ -520,9 +525,20 @@ def file_or_skill(gate, bash, event, tool, data, cwd, turn):
         return "permissionDecisionReason", recovery(message, actor, skill=not is_file)
 
 
+def host_prompt(prompt):
+    if not isinstance(prompt, str):
+        return False
+    if PROMPT.match(prompt):
+        return True
+    tags = TAGGED_PROMPT.match(prompt)
+    if tags is None:
+        return False
+    task, end, rest = prompt[tags.end():].partition("</command-args>")
+    return bool(end and not rest and task and not task.isspace())
+
+
 def typed_exception(gate, event, turn):
-    prompt = event.get("prompt")
-    if not turn or subagent(event) or not isinstance(prompt, str) or not PROMPT.match(prompt):
+    if not turn or subagent(event):
         return
     with gate.role_state(create=True) as folder:
         state = gate.read_role(folder, "turn", turn)
@@ -574,8 +590,9 @@ def question_event(gate, event, kind, data, cwd, turn):
     if not checkout or not checkout.ref:
         return
     message, code = question
-    nonce = event_digest(gate, event, "tool_use_id") or ""
-    key = gate.digest(turn + nonce + gate.digest(message))
+    # The prompt can change during the native tool call. The grant belongs to the completion's turn.
+    call = event_digest(gate, event, "session_id", "tool_use_id")
+    key = gate.digest(("tool:" + call if call else turn) + gate.digest(message))
     repo = gate.digest(checkout.common)[:12]
     with gate.role_state(create=(kind == "PreToolUse")) as folder:
         entry = gate.live_code(folder, code, repo, "ready", gate.clock())
@@ -660,11 +677,14 @@ def paused(gate, folder, turn, state, runs, actor):
 def before_bash(gate, bash, command, cwd, reading, turn, call, control, actor):
     from host_write_policy import instruction_path
 
+    start_branch = None
     if not control and (branch := starts_work(command)):
         current = gate.checkout(os.fspath(cwd))
-        if current and current.ref and not gate.start_allowed(current.branch(branch)):
-            return "permissionDecisionReason", START
-    if reading.harmless:
+        if current and current.ref and not gate.start_allowed(key := current.branch(branch)):
+            if actor or not turn:
+                return "permissionDecisionReason", START
+            start_branch = key
+    if reading.harmless and not start_branch:
         return None
     targets = sorted({target for path in reading.targets if (target := absolute(os.fspath(path)))})
     prepaid = []
@@ -672,9 +692,13 @@ def before_bash(gate, bash, command, cwd, reading, turn, call, control, actor):
         runs = gate.run_records(folder)
         if not control:
             state = gate.read_role(folder, "turn", turn) if turn else None
+            if start_branch and (not state or state.get("exception", {}).get("branch") != ""):
+                return "permissionDecisionReason", START
             if state and paused(gate, folder, turn, state, runs, actor):
                 return "permissionDecisionReason", recovery(PAUSE, actor)
             previous = deepcopy(state)
+            if start_branch and not exception_covers(gate, state, start_branch, runs, claim=True):
+                return "permissionDecisionReason", START
             write = SUBAGENT_WRITE if actor else WRITE
             for folder_path in reading.applies:
                 target = absolute(os.fspath(folder_path))
@@ -702,7 +726,7 @@ def before_bash(gate, bash, command, cwd, reading, turn, call, control, actor):
                 prepaid.append(evidence[0])
             store_turn(gate, folder, turn, previous, state)
 
-    if not call or reading.moves:
+    if not call or reading.moves or reading.harmless:
         return None
     started = gate.clock()
     checkouts = participating(gate, bash, cwd, reading)
@@ -795,8 +819,7 @@ def handle(event, root):
     tool = event.get("tool_name")
     data = event.get("tool_input")
     if kind == "UserPromptSubmit":
-        prompt = event.get("prompt")
-        if not isinstance(prompt, str) or not PROMPT.match(prompt):
+        if not host_prompt(event.get("prompt")):
             return None
     elif (kind not in ("PreToolUse", "PostToolUse", "PostToolUseFailure") or not isinstance(data, dict)
           or tool not in (*FILE_TOOLS, "Skill", "Bash", "AskUserQuestion")

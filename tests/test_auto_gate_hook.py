@@ -1227,6 +1227,65 @@ class HostRoleGateTest(unittest.TestCase):
         self.deny(self.file(target))
         self.deny(self.hook(self.payload("Skill", {"skill": controlled[0]})))
 
+    def test_typed_exception_accepts_exact_tagged_host_command(self):
+        def tagged(name, args, *, message=None):
+            return (f"<command-message>{name if message is None else message}</command-message>\n"
+                    f"<command-name>/{name}</command-name>\n<command-args>{args}</command-args>")
+
+        prompts = (
+            (tagged("delegate", "host fix fixture"), True),
+            (tagged("finolabs-vibecode:delegate", "host fix fixture"), True),
+            (tagged("review", "host fix fixture"), False),
+            (tagged("delegate", "fix fixture"), False),
+            (tagged("delegate", "host \t"), False),
+            (tagged("delegate", "host fix fixture", message="review"), False),
+            ("Read this:\n" + tagged("delegate", "host fix fixture"), False),
+            (tagged("delegate", "host fix fixture") + "\nMore text", False),
+        )
+        for index, (prompt, allowed) in enumerate(prompts):
+            with self.subTest(index=index):
+                turn = f"tagged-{index}"
+                self.prompt(prompt, turn=turn)
+                key = hashlib.sha256(f"fixture-session\0{turn}".encode()).hexdigest()
+                state = self.state / f"turn-{key}.json"
+                self.assertEqual(state.exists(), allowed)
+                if allowed:
+                    self.assertEqual(json.loads(state.read_text())["exception"]["branch"], "")
+
+    def test_typed_exception_claims_a_literal_start_for_the_host_only(self):
+        new_worktree = self.home / "typed-fixture"
+        source = "git worktree add -b typed-branch " + shlex.quote(str(new_worktree))
+        self.deny(self.bash(source))
+        self.prompt("/delegate host update the fixture")
+        self.deny(self.bash(source, agent_id="fixture-subagent"))
+        self.assertEqual(self.bash(source), {})
+        self.git("worktree", "add", "-b", "typed-branch", str(new_worktree))
+        command = "sed -i.bak 's/original/revised/' tracked.txt"
+        self.deny(self.bash(command, cwd=self.repo))
+        self.deny(self.bash(command, cwd=new_worktree, agent_id="fixture-subagent"))
+        self.assertEqual(self.bash(command, cwd=new_worktree), {})
+        self.execute_bash(command, cwd=new_worktree)
+        self.assertEqual(self.bash(command, cwd=new_worktree, kind="PostToolUse"), {})
+        self.assertEqual((new_worktree / "tracked.txt").read_text(), "revised\n")
+        for verb in ("git switch -c", "git checkout -b"):
+            with self.subTest(verb=verb):
+                self.deny(self.bash(f"{verb} other-branch"))
+                self.prompt("/delegate host switch the fixture", turn=verb)
+                self.assertEqual(self.bash(f"{verb} other-branch", turn=verb), {})
+
+    def test_typed_exception_without_prompt_id_cannot_claim_a_start(self):
+        for text in ("/delegate host fix fixture",
+                     "<command-message>delegate</command-message>\n<command-name>/delegate</command-name>\n"
+                     "<command-args>host fix fixture</command-args>"):
+            event = json.loads(self.payload(None, {}, kind="UserPromptSubmit", prompt=text))
+            event.pop("prompt_id")
+            self.assertEqual(self.hook(json.dumps(event)), {})
+        self.assertFalse(self.state.exists())
+        for command in ("git switch -c no-prompt", "sed -i.bak 's/original/revised/' tracked.txt"):
+            event = json.loads(self.payload("Bash", {"command": command}))
+            event.pop("prompt_id")
+            self.deny(self.hook(json.dumps(event)))
+
     def seed_code(self, branch="fixture-main", setup=""):
         seed = '''import auto_gate
 print(auto_gate.issue_code(auto_gate.bucket(os.getcwd(), sys.argv[1], symbolic=True)))
@@ -1281,6 +1340,46 @@ raise SystemExit(0)
         self.deny(self.file(first, turn="later"))
         self.question(self.seed_code(), answer="Hand off")
         self.deny(self.file(first))
+
+    def test_native_answer_follows_the_tool_call_when_the_prompt_id_changes(self):
+        target = self.repo / "README.md"
+        target.write_text("original\n")
+        for followup in (False, True):
+            with self.subTest(followup=followup):
+                before, after = f"asked-{followup}", f"answered-{followup}"
+                message = "May the host update the fixture? " + self.seed_code()
+                data = {"questions": [{"header": "Host role", "question": message, "multiSelect": False,
+                                       "options": [{"label": "Host does it"}, {"label": "Hand off"}]}]}
+                self.assertEqual(self.hook(self.payload("AskUserQuestion", data, turn=before)), {})
+                self.deny(self.file(target, tool="Edit", turn=before))
+                response = {"questions": data["questions"], "answers": {message: "Host does it"}}
+                self.assertEqual(self.hook(self.payload("AskUserQuestion", data, kind="PostToolUse",
+                                                        turn=after, tool_response=response)), {})
+                if followup:
+                    self.prompt("A follow-up message", turn=after)
+                command = "sed -i.bak 's/original/revised/' README.md"
+                self.assertEqual(self.bash(command, turn=after), {})
+                self.assertEqual(self.file(target, tool="Edit", turn=after), {})
+                self.deny(self.file(self.worktree / target.name, tool="Edit", turn=after))
+                self.deny(self.file(target, tool="Edit", turn=before))
+                self.deny(self.file(target, tool="Edit", turn="different-turn"))
+
+    def test_native_answer_without_prompt_id_does_not_grant_an_exception(self):
+        code = self.seed_code()
+        message = "May the host update the fixture? " + code
+        data = {"questions": [{"header": "Host role", "question": message, "multiSelect": False,
+                               "options": [{"label": "Host does it"}, {"label": "Hand off"}]}]}
+        response = {"questions": data["questions"], "answers": {message: "Host does it"}}
+        for kind in ("PreToolUse", "PostToolUse"):
+            event = json.loads(self.payload("AskUserQuestion", data, kind=kind, tool_response=response))
+            event.pop("prompt_id")
+            self.assertEqual(self.hook(json.dumps(event)), {})
+        target = self.repo / "README.md"
+        self.deny(self.file(target, tool="Edit"))
+        self.question(code)
+        event = json.loads(self.file_event(target, tool="Edit"))
+        event.pop("prompt_id")
+        self.deny(self.hook(json.dumps(event)))
 
     def test_record_exception_routes_against_candidates_and_quota_freshness(self):
         from tests.test_route_pick import MACHINE
