@@ -31,7 +31,7 @@ Each rule line says who enforces it: a host setting, a hook, the review gate, or
 
 - Surgical changes in the existing style; no unsolicited refactors or features.
 - Entry (advisory): Load `coding-router` before coding work or producing or editing office documents, audio, video or HTML in a coordinating session. Follow `commit-messages` "Branches" for one pull request per unit.
-- Under Delegation mode `auto` the host builds context, writes the spec, briefs, routes and accepts, and delegates planning, task lists, implementation, tests, reviews, fixes, audio, video, HTML and office documents except a minor edit to one existing file in at most two calls, with an exception for one task in that turn only when requested because the decision matrix leaves no usable agent and the owner or live afk lease approves it (`delegate` "Keep or hand off").
+- In `auto`, the host builds context, writes the spec, briefs, routes and accepts, and delegates planning, task lists, implementation, tests, reviews, fixes, audio, video, HTML and office documents (minor edit: one existing file, at most two calls), asking for an exception for one task in that turn only when there is no usable agent, with owner or afk approval (`delegate` "Keep or hand off").
 - Status words for reports: drafted, verified, integrated, delivered, parked.
 - Test scope (recommended: targeted tests for changed code and its consumers; full suites only on request; independent tests run in parallel, and only tests that share state or an order share one runner, as `verify` says).
 - Commits and versions: point to `commit-messages` and `versioning`; add only the user's own deviations.

@@ -10,7 +10,7 @@ Project: git root, default branch, `origin`, `.github/workflows` (names only), `
 
 ## 2. Table
 
-Columns: Setting, Recommended, Why or source, Saved in. Keep recorded values; reshow edits. The last row: grant state only.
+Columns: Setting, Recommended, Why or source, Saved in. Keep saved values; reshow edits. Grant state last.
 
 | User row | Recommended from | Writer |
 | --- | --- | --- |
@@ -38,24 +38,24 @@ Columns: Setting, Recommended, Why or source, Saved in. Keep recorded values; re
 | Deferred tests; release branch | on; off unless one is found | `features/release.md`, `release-flow.md` |
 | Auto-merge | read-only, shown only when on | none |
 
-Agent skills block, with only the confirmed workflow line, neither when none:
+Agent skills block. Add the confirmed Spec Kit or work-record line when one applies:
 
 ```markdown
 ## Agent skills
 
-This repository uses the finolabs-vibecode skills. Routing on: use `coding-router`. Under Delegation mode `auto` the host builds context, writes the spec, briefs, routes and accepts, and delegates planning, task lists, implementation, tests, reviews, fixes, audio, video, HTML and office documents except a minor edit to one existing file in at most two calls, with an exception for one task in that turn only when requested because the decision matrix leaves no usable agent and the owner or live afk lease approves it (`delegate` "Keep or hand off"). One PR per unit (`commit-messages` "Branches"). <Spec Kit line, when present: use Spec Kit.> <Work-record line, when adopted: use work records.> Pull requests follow `review-gate` "Pull requests". Help: `/finolabs-vibecode:help` (Codex `$help`).
+This repository uses the finolabs-vibecode skills. Routing on: use `coding-router`. In `auto`, the host builds context, writes the spec, briefs, routes and accepts, and delegates planning, task lists, implementation, tests, reviews, fixes, audio, video, HTML and office documents (minor edit: one existing file, at most two calls), asking for an exception for one task in that turn only when there is no usable agent, with owner or afk approval (`delegate` "Keep or hand off"). One PR per unit (`commit-messages` "Branches"). <Workflow line.> Pull requests follow `review-gate` "Pull requests". Help: `/finolabs-vibecode:help` (Codex `$help`).
 ```
 
 Writer: `instructions_write.py` with `--target <file> --content-file <draft> --block "Agent skills"`: preview, then `apply --digest <full digest> --yes`; read back.
 
 ## 3. One approval
 
-Show each changed row's exact value read-only; no writer preview runs before the yes. Ask once: "Save the settings shown?"
+Show changed values read-only before any writer preview. Ask once: "Save the settings shown?"
 Yes: The scan reads each present helper's `--version`; each row's own writer saves it at the listed place, with backups; nothing is sent or granted.
 No: Save and record nothing; the grants below are still asked.
-Undo: Each writer's backup or removal preview.
+Undo: Writer backup or removal preview.
 Choices: "Yes, save these settings" / "No, keep current settings".
-User scope, fresh data root: right before the first approved write, the table's or a later grant's, run `update_check.py onboard first` (in `update`).
+On a fresh user data root, before its first approved write run `update_check.py onboard first` (in `update`).
 One yes covers only the exact values shown. Then, in table order (all after storage; matrix after scan; checks after hiding files, first previewed then; receipt and merge-tree after checks), each row's writer previews, compares with the value shown and applies only an equal one with its own token or digest; `project_progress.py settings` has no preview. One that differs, changes, expires or is refused needs a new yes for that row; others stand.
 
 ## 4. Grants
@@ -99,4 +99,4 @@ Written, refused, skipped, open. Print missing companions' install lines, offer 
 
 ## Conversion and recovery
 
-An unconverted install with records uses each feature's legacy preview. `/setup doctor` offers conversion (`convert`) and recovery (`rollback`); on yes, first read that section of [Convert](machine-settings.md#convert).
+Unconverted installs with records use legacy previews. `/setup doctor` offers conversion (`convert`) and recovery (`rollback`); on yes, first read that section of [Convert](machine-settings.md#convert).
