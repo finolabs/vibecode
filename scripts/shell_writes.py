@@ -43,6 +43,7 @@ class Writes:
     opaque: bool = False
     moves: bool = False
     harmless: bool = True
+    placement: tuple | None = None
 
 
 class Unreadable(ValueError):
@@ -969,6 +970,44 @@ class Reader:
                           directory=False if force_file else None)
         else:
             self.uncertain()
+
+    def plain_transfer(self, program):
+        """Identify one direct cp/mv with literal operands and harmless companions."""
+        transfers = {"cp", "mv", "/bin/cp", "/bin/mv", "/usr/bin/cp", "/usr/bin/mv"}
+        candidates = [command for command, _ in program if command.words and command.words[0].text in transfers]
+        if len(candidates) != 1 or self.state.cwd is None:
+            return None
+        transfer, = candidates
+        directories = []
+        for command, link in program:
+            words = [word.text for word in command.words]
+            if (not words or link in PIPES | {"&"} or command.negate or command.group is not None
+                    or command.branches is not None or command.expression
+                    or command.words[0].assignment or any(EXPANSION.search(word) for word in words)):
+                return None
+            name, *args = words
+            if command is transfer:
+                if command.redirects:
+                    return None
+                if args[:1] == ["--"]:
+                    args = args[1:]
+                elif any(word.startswith("-") for word in args):
+                    return None
+                if len(args) != 2 or not all(args):
+                    return None
+                source, target = (os.path.join(self.state.cwd, word) for word in args)
+                move = os.path.basename(name) == "mv"
+            elif name in {"mkdir", "/bin/mkdir", "/usr/bin/mkdir"} and args[:1] == ["-p"]:
+                if command.redirects or len(args) < 2 or any(not word or word.startswith("-") for word in args[1:]):
+                    return None
+                directories.extend(os.path.join(self.state.cwd, word) for word in args[1:])
+            else:
+                probe = Reader(self.state.cwd, self.home, self.isdir)
+                probe.budget = self.budget
+                ok, bad, _ = probe.execute(command, self.state, None)
+                if not probe.result.harmless or any(state not in (None, self.state) for state in (ok, bad)):
+                    return None
+        return source, target, move, directories
 
     def git(self, args, cwd):
         index = 0
@@ -2155,10 +2194,16 @@ def read(command, cwd, home, isdir=os.path.isdir):
                 tokens.pop()
         if lexer.dynamic:
             reader.uncertain()
-        reader.program(shell_program(tokens, reader), reader.state)
+        program = shell_program(tokens, reader)
+        reader.program(program, reader.state)
         for substitution in lexer.substitutions:
             if not reader.proves_read_only(shell_program(substitution, reader), reader.state):
                 reader.uncertain()
+        if reader.targets and not reader.result.opaque and not lexer.substitutions:
+            try:
+                reader.result.placement = reader.plain_transfer(program)
+            except BudgetExceeded:
+                pass  # The ordinary write reading is already complete.
     except Exception:
         reader.uncertain()
     reader.result.targets = sorted(reader.targets)

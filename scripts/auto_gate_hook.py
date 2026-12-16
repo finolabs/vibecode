@@ -16,10 +16,22 @@ QUESTION_CODE = re.compile(r"(?<![0-9a-f])[0-9a-f]{12}(?![0-9a-f])")
 LABELS = {"Host does it", "Hand off"}
 
 START = ("Record a handoff with ledger.py start --kind implement --branch <name> --checkout <path> "
-         "or a keep with record.py keep --branch <name>, then retry.")
-WRITE = "Host role: hand off this work, or confirm a branch exception when routing leaves no candidate."
-PAUSE = "Host role: hand off the observed change or confirm an exception before continuing with Bash."
-OBSERVED = "Host role: Bash changed a file the host may not write. Hand off the work or confirm an exception."
+         "or an eligible keep with record.py keep --branch <name>, then retry. "
+         "Use the command's --help for required fields and pass the routed options for a handoff.")
+WRITE = "Host role: another agent writes this file. "
+SUBAGENT_WRITE = "Host role: no open handoff names a subagent on this branch. "
+SKILL = "Host role: the delegate runs this skill. "
+SUBAGENT_SKILL = "Host role: this skill needs an open subagent handoff. "
+PAUSE = "Host role: resolve the observed change before continuing with Bash. "
+OBSERVED = "Host role: Bash changed a file outside the actor's write allowance. "
+HOST_STEP = ("Record the handoff with ledger.py start --kind implement for the target checkout, "
+             "then give it the work; for a subagent add --agent subagent.")
+OWNER_STEP = " The owner can let you do it by typing /delegate host and the task."
+SUBAGENT_STEP = ("The host runs ledger.py start --kind implement --agent subagent --branch <name> "
+                 "from that branch's checkout, then this call works. "
+                 "If routing refuses the subagent, the host uses the routed runner.")
+START_HELP = " See ledger.py start --help for required fields. Pass the routed options."
+SKILL_ROUTE = " For a planning handoff, add --pick-kind plan."
 
 
 
@@ -438,16 +450,16 @@ def remember_new(gate, state, token, document, existed):
             made.append(token)
 
 
-def may_change(gate, state, checkout, runs, evidence, is_subagent, *, claim=True):
+def may_change(gate, state, checkout, runs, evidence, is_subagent, *, placed=False, removing=False):
     branch = checkout.branch()
     if is_subagent:
         return gate.subagent_open(runs, checkout.branch())
     token, document, existed = evidence
     if state is not None:
-        if exception_covers(gate, state, branch, runs, claim=claim):
+        if exception_covers(gate, state, branch, runs, claim=True):
             remember_new(gate, state, token, document, existed)
             return True
-        if minor_edit(state, token, document, existed):
+        if not removing and minor_edit(state, token, document, existed or placed):
             return True
     return False
 
@@ -467,6 +479,11 @@ def store_turn(gate, folder, turn, previous, state):
             gate.save_role(folder, "turn", turn, state)
         else:
             gate.erase_role(folder, "turn", turn)
+
+
+def recovery(message, actor, *, skill=False):
+    step = SUBAGENT_STEP if actor else HOST_STEP + ("" if skill else OWNER_STEP)
+    return message + step + START_HELP + (SKILL_ROUTE if skill else "")
 
 
 def file_or_skill(gate, bash, event, tool, data, cwd, turn):
@@ -489,15 +506,18 @@ def file_or_skill(gate, bash, event, tool, data, cwd, turn):
         runs = gate.run_records(folder)
         state = gate.read_role(folder, "turn", turn) if turn else None
         previous = deepcopy(state)
+        actor = subagent(event)
         if is_file:
-            allowed = may_change(gate, state, checkout, runs, evidence, subagent(event))
-        elif subagent(event):
+            allowed = may_change(gate, state, checkout, runs, evidence, actor)
+        elif actor:
             allowed = gate.subagent_open(runs, checkout.branch())
         else:
             allowed = state is not None and exception_covers(gate, state, checkout.branch(), runs, claim=False)
         if allowed:
             store_turn(gate, folder, turn, previous, state)
-        return None if allowed else ("permissionDecisionReason", WRITE)
+            return None
+        message = (SUBAGENT_WRITE if actor else WRITE) if is_file else (SUBAGENT_SKILL if actor else SKILL)
+        return "permissionDecisionReason", recovery(message, actor, skill=not is_file)
 
 
 def typed_exception(gate, event, turn):
@@ -638,6 +658,8 @@ def paused(gate, folder, turn, state, runs, actor):
 
 
 def before_bash(gate, bash, command, cwd, reading, turn, call, control, actor):
+    from host_write_policy import instruction_path
+
     if not control and (branch := starts_work(command)):
         current = gate.checkout(os.fspath(cwd))
         if current and current.ref and not gate.start_allowed(current.branch(branch)):
@@ -651,8 +673,9 @@ def before_bash(gate, bash, command, cwd, reading, turn, call, control, actor):
         if not control:
             state = gate.read_role(folder, "turn", turn) if turn else None
             if state and paused(gate, folder, turn, state, runs, actor):
-                return "permissionDecisionReason", PAUSE
+                return "permissionDecisionReason", recovery(PAUSE, actor)
             previous = deepcopy(state)
+            write = SUBAGENT_WRITE if actor else WRITE
             for folder_path in reading.applies:
                 target = absolute(os.fspath(folder_path))
                 checkout = gate.checkout(os.fspath(target)) if target else None
@@ -663,7 +686,8 @@ def before_bash(gate, bash, command, cwd, reading, turn, call, control, actor):
                 else:
                     allowed = state is not None and exception_covers(gate, state, checkout.branch(), runs, claim=True)
                 if not allowed:
-                    return "permissionDecisionReason", WRITE
+                    return "permissionDecisionReason", recovery(write, actor)
+            source, placement = (None, None) if actor else bash.finished_transfer(reading, targets)
             for target in targets:
                 checkout = gate.checkout(os.fspath(target), file_target=True)
                 if not checkout or not checkout.ref:
@@ -671,8 +695,10 @@ def before_bash(gate, bash, command, cwd, reading, turn, call, control, actor):
                 evidence = path_evidence(gate, bash, target, checkout)
                 if evidence is None:
                     continue
-                if not may_change(gate, state, checkout, runs, evidence, bool(actor)):
-                    return "permissionDecisionReason", WRITE
+                placed = target == placement and not instruction_path(target.relative_to(checkout.root))
+                if not may_change(gate, state, checkout, runs, evidence, bool(actor),
+                                  placed=placed, removing=target == source):
+                    return "permissionDecisionReason", recovery(write, actor)
                 prepaid.append(evidence[0])
             store_turn(gate, folder, turn, previous, state)
 
@@ -734,7 +760,7 @@ def after_bash(gate, bash, event, cwd, reading, turn, call, actor):
             else:
                 state["pause"] = pause
         store_turn(gate, folder, turn, previous, state)
-    return ("additionalContext", OBSERVED) if violations else None
+    return ("additionalContext", recovery(OBSERVED, actor)) if violations else None
 
 
 def bash_event(gate, bash, event, kind, data, cwd, root, turn):

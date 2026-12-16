@@ -13,16 +13,21 @@ INSTRUCTION_DIRS = {
 }
 
 
+def instruction_path(relative):
+    parts = relative.parts
+    name, folders = parts[-1], parts[:-1]
+    return (bool(INSTRUCTION.fullmatch(name)) or ".git" in folders or name == ".git"
+            or ({"rules", "agents"} & {folder.lower() for folder in folders} and name.lower().endswith(".md"))
+            or any(folders[i:i + len(directory)] == directory for directory in INSTRUCTION_DIRS
+                   for i in range(len(folders))))
+
+
 def may_write(path, checkout, ignored):
     """The fixed path classes. Ask Git only if no earlier rule settles the path."""
     relative = Path(path).relative_to(checkout)
-    parts = relative.parts
-    name, folders = parts[-1], parts[:-1]
-    if (INSTRUCTION.fullmatch(name) or ".git" in folders or name == ".git"
-            or ({"rules", "agents"} & {folder.lower() for folder in folders} and name.lower().endswith(".md"))
-            or any(folders[i:i + len(directory)] == directory for directory in INSTRUCTION_DIRS
-                   for i in range(len(folders)))):
+    if instruction_path(relative):
         return False
+    name, folders = relative.name, relative.parts[:-1]
     if folders and folders[0] == ".finolabs":
         return True
     if name == "CONTEXT.md":
