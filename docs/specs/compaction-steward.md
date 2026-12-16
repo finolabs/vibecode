@@ -57,10 +57,19 @@ No hook file changes: the existing `session_start.py` entry already runs on
 `compact` in Claude Code (its matcher lists it) and on every start in Codex. However,
 changing bundled scripts can also require renewed Codex trust even with unchanged declarations (normalized event/matcher/handler plus bundle-byte fingerprint, pinned `rust-v0.167.0` source, 07/11/2026). `session_start.py`
 reads the hook input from stdin (bounded, 64 KiB); when `source` is `compact` and
-a `session_id` is present it appends the output of the `read` function of
-`handover_state.py` under the heading `Handover before compaction`. It exits 0 and
-fails closed (adds no handover text) on any error, uses no network, and leaves its existing
-output unchanged. On the same `compact` input, when Delegation mode is not `manual`,
+a `session_id` is present it reads that session's saved handover. The whole compact
+output fits 9,500 UTF-8 bytes. The stored-output list gives way first. When the
+handover fits it appears verbatim under `Handover before compaction`. Otherwise
+the heading marks it incomplete, and the hook prints a prefix ending at a line
+boundary (a character boundary for an overlong first line), the byte count
+shown and a command to read the original. When less than 500 bytes of handover
+fit, only the notice and command appear. A live afk overlay stays whole. If
+the fixed output already exceeds the budget, the notice and read command go on
+the first line, followed by the away instructions and overlay, with any room
+left used for whole lines of the rules. Missing and unreadable handovers get
+distinct notices, with a retry command for an unreadable one. The hook uses no
+network and leaves output for other sources unchanged.
+On the same `compact` input, when Delegation mode is not `manual`,
 it first prints one fixed reminder of at most 500 characters and no data: under
 `auto`, apply `delegate` "Keep or hand off" to each implementation task before code
 reads, writes or branch and worktree creation. Under `suggest`, apply it before
@@ -136,15 +145,14 @@ CHANGELOG `Unreleased`.
 2. `context_steward.py`: every row of the table, boundary values at the first band and
    100%, refusal of non-integers, negatives, zero window, used above window by
    more than 10x.
-3. `session_start.py` with stdin `{"source":"compact","session_id":...}` appends
-   the stored handover; with another source, no session id, or malformed or
-   oversized stdin it adds nothing and exits 0; with an unsafe or empty handover
-   file it adds no handover text, only the fixed delegation reminder when
-   Delegation mode is not `manual`, and exits 0. Both hook
-   files are byte-identical to main.
+3. `session_start.py` with stdin `{"source":"compact","session_id":...}` prints
+   the whole handover or an incomplete notice and exact read command within
+   the byte budget, including with an 8 KiB live overlay. A missing or
+   unreadable handover prints its own notice and no handover text. Other
+   sources, absent ids and invalid or oversized input retain their output.
 4. `fnl-steward` has the required front matter, forbids writes, and the skill
    text states each enforcer.
-5. `PRIVACY.md`, README, CHANGELOG updated; `check-references.py`, `claude
+5. README and CHANGELOG updated; `check-references.py`, `claude
    plugin validate .` and the targeted tests pass.
 
 ## Open decisions

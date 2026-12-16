@@ -4,6 +4,7 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 ## [Unreleased]
 
+- After compaction, the session-start hook fits the saved handover into 9,500 UTF-8 bytes of output on Claude Code and Codex. It drops the stored-output list first, then marks a shortened handover and gives the exact command to read it in full. It keeps the live afk overlay, reports missing or unreadable handovers, and reminds agents to send reviews to another family when available.
 - The review brief checker refuses an unknown release stage or review kinds that do not fit the named stage.
 - Setup shows the recommended assignment rows before the settings approval, then prepares the writer preview after the approved scan is saved.
 - Review carry can preserve approvals on a base merge that keeps both sides' `Unreleased` entries, including bullets before the first subsection.

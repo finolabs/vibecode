@@ -44,6 +44,8 @@ These are plugin-owned payload subtotals, not measured host token usage. The Cod
 - **Antigravity.** `.antigravity-plugin/plugin.json` relies on layout discovery for the skills and the always-on rule, and declares no startup hooks or native agents. The rule is the entire startup instruction file, with no status block. The separately installed opt-in metrics hook emits an empty JSON object (0.75 stdout, including its newline) for the host protocol, not instruction text. Its optional project-progress notice goes to stderr.
 - **Not measurable from the pinned files.** Whether Codex and Antigravity enforce the five user-only flags the same way as Claude Code is unverified. Those five description strings measure 399.25 in aggregate and are not in the subtotals. The files do not establish if or how hosts render names, catalog and interface text, hook envelopes or other host framing into the model prompt. Local state can change the startup payload (assignments, quota, ledger, away overlays, saved handovers, context snapshots and cached release notices). The profile here measures none of that state. A real hook payload can also supply a valid session ID, adding 12.25 for that one line, which the empty event does not. When configured and due, the bundled async metrics hook emits the fixed project-progress notice (48.75 stdout including newline) on Claude Code and Codex, outside the empty profile.
 
+After compaction, `session_start.py` caps stdout at 9,500 UTF-8 bytes. Claude Code can cut the hook above about 10,000 characters, and Codex spills at 2,500 tokens (UTF-8 bytes divided by four). The existing 4,298-character budget still governs the optional stored-output list. With no saved handover, the 37-character notice brings that path's ceiling to 4,335 characters. The compact output drops the list first to make room for a saved handover. See [compact re-injection](compaction-steward.md#2-re-injection).
+
 ## Per-prompt and per-tool hooks
 
 No bundled hook adds model-facing text on every prompt or on every tool call. These hooks are eligible repeatedly, but each message has a trigger. The table gives the largest fixed message or a labeled fixed portion, not the sum of mutually exclusive variants.
@@ -145,7 +147,7 @@ One Codex headless code-review leg for an existing pull request. The coordinator
 | `checks/references/accepting.md` | 1,043.25 | 1,147.575 | Conditional for a verification receipt instead of posted-review acceptance |
 | `checks/references/judgments.md` | 840.5 | 924.55 | Conditional for semantic verification |
 | `tidy/references/context-pressure.md` | 1,587 | 1,745.7 | Conditional on context pressure or a handover |
-| `tidy/references/handover.md` | 776.75 | 854.425 | Conditional when saving or continuing a handover |
+| `tidy/references/handover.md` | 917.5 | 917.5 | Conditional when saving or continuing a handover |
 
 ### Release pass through `versioning`
 
@@ -161,7 +163,7 @@ Prepare the plugin release proposal and release pull request, including its READ
 | `commit-messages/SKILL.md` | 1,173.25 | 1,290.575 | Conditional for release commits or maintaining a release branch |
 | `commit-messages/references/branches.md` | 1,354 | 1,489.4 | Conditional when creating or feeding a maintenance branch |
 | `tidy/SKILL.md` | 1,561.5 | 1,717.65 | Conditional after the authorized release completes |
-| `tidy/references/handover.md` | 776.75 | 854.425 | Conditional when saving the release handover |
+| `tidy/references/handover.md` | 917.5 | 917.5 | Conditional when saving the release handover |
 | `tidy/references/knowledge.md` | 1,058 | 1,163.8 | Conditional for decision and lesson writeback |
 | `tidy/references/titles.md` | 1,493.5 | 1,642.85 | Conditional for rename or retirement |
 | `tidy/references/context-pressure.md` | 1,587 | 1,745.7 | Conditional when passing work to a fresh session or writer |

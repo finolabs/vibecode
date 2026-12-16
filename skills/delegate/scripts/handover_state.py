@@ -99,8 +99,8 @@ def handovers(folder, *, session=None, repo=None, names=None):
         yield info.st_mtime_ns, name, parts[2], parts[3]
 
 
-def session_snapshot(session):
-    """Return the fresh handover's time and text, or None on any failure."""
+def session_snapshot(session, *, strict=False):
+    """Return the fresh handover or None. Strict readers distinguish failed reads from absence."""
     try:
         with dr.data_folder("state/handover", private=True) as folder:
             newest = max(handovers(folder, session=session_digest(session)[:16]), default=None)
@@ -108,13 +108,16 @@ def session_snapshot(session):
                 modified, text = read_file(folder, newest[1])
                 if 0 <= time.time() - modified < LIFETIME:
                     return modified, text
-    except Exception:
+    except FileNotFoundError:
         pass
+    except Exception:
+        if strict:
+            raise
     return None
 
 
-def read(session):
-    snapshot = session_snapshot(session)
+def read(session, *, strict=False):
+    snapshot = session_snapshot(session, strict=strict)
     return snapshot[1] if snapshot is not None else ""
 
 
