@@ -12,8 +12,8 @@ A **unit** is the work that lands as one branch and one pull request (`commit-me
 
 ## Ownership
 
-- **The coordinator owns** the Spec Kit artifacts (`spec.md`, `plan.md`, `tasks.md`, research and review records), task order, the story gate, and the unit's pull request. It writes no application code or tests, however small the edit, and commits the artifacts it changes.
-- **Only the coordinator edits `tasks.md`**, including the `[X]` marks. A task run runs `speckit-implement` limited to its assigned task IDs and leaves `tasks.md` untouched, even where the skill says to mark tasks done.
+- **The coordinator owns** specification, routing, the story gate and the unit's pull request. It writes `spec.md` and records accepted decisions. Delegates write the plan, task list, research, implementation and tests.
+- **The task run marks `tasks.md`.** Run `speckit-implement` only for the assigned IDs and tick those IDs in the last commit. The coordinator's merge accepts the task; refused work goes back as rework (advisory, agent judgment).
 - **One run per task or tight group.** Tasks of the current phase and story that edit the same files or must land in one commit go to one run together; grouping never crosses a story boundary.
 - **Runs own tasks.** A task is owned by a runner the coordinator dispatched, or by a unit session that dispatches it as a runner in turn. An in-session subagent never stands in as its owner; the owner verifies and commits its work.
 
@@ -31,13 +31,13 @@ The app starts sessions only on a turn the user's own message began, never on on
 
 - **One writer per checkout.** The integration branch's checkout has one writer at a time, the writing family that integrates; each parallel task writes in its own worktree on a sub-branch ([dispatch.md](dispatch.md) "Parallel dispatch"). Every brief names its checkout by absolute path and branch; the branches follow `commit-messages` "Branches". The coordinator edits nothing in a checkout while a run writes there.
 - **Read-only work** (reviews, measurements, lookups) runs beside an implementing session only in a separate worktree at a fixed commit, so its results belong to one revision. The coordinator creates that worktree, puts its path and commit SHA in the brief, and passes its path as `ledger.py start --checkout` so the ledger records that worktree instance.
-- **Task runs commit their own work**: atomic commits per task or group. The report gives base and new commit SHAs, test output, uncommitted files and open points. A desktop task session acts as a host, outside worker mode, and records its own keep or handoff for the branch. After its last commit, and again after each later push, a task session binds its head to its family with `ledger.py bind-head --agent <agent> --model <full model id>` in its checkout, so review routing and `merge_check.py --independent` know who wrote the pull request; the coordinator writes no implementation record for it ([ledger.md](ledger.md) "Bind a head"; advisory (agent judgment), the script records only what it is told).
+- **Task runs commit their own work**: atomic commits per task or group. The report gives base and new commit SHAs, test output, uncommitted files and open points. A desktop session opened to coordinate work follows the host role in `auto` and dispatches tasks. Where a desktop or local task session authored commits, it binds the head to its family after its last commit and each later push with `ledger.py bind-head --agent <agent> --model <full model id>` ([ledger.md](ledger.md) "Bind a head"; advisory, agent judgment).
 - **Handover between writers** follows the handover steps in `delegate` before another session gets write access.
 
 ## Briefs and acceptance
 
 - Self-contained `handoff` brief: task IDs, checkout, files, acceptance, test-first per `tasks.md`, `AGENTS.md` constraints, time budget and report.
-- The coordinator verifies before marking `[X]`: it reads the diff and the test output itself (`verify`).
+- The coordinator reads the delegate's report and receipt at the task head (`verify`). Acceptance takes effect when the coordinator merges the task's commits.
 
 ## Story gate
 

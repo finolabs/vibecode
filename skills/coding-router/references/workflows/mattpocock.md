@@ -8,18 +8,20 @@ The pack's skills are installed for this repository (for example under `.claude/
 
 ## Steps
 
+In `auto`, the host clarifies and writes the spec (`to-spec` when used). Delegate plan, tickets, red test, change and review. See [none.md](none.md) for proof and enforcement.
+
 | Step in none.md | Carried by |
 | --- | --- |
 | 1. Clarify | `grilling` when the intent is open; `/grill-with-docs` also keeps a glossary and ADRs; `shape` when `grilling` is missing. Stop when the criteria are checkable. Run that skill's interview, but put its questions through the host's native question tool (advisory, agent judgment). |
-| 2. Plan | `prototype` for a design question only code can answer; `to-spec` and `to-tickets` for work larger than one pass, then `implement` or `implement-spec` over what they produced. |
-| 3–4. Red, smallest change | `tdd` for the red-green loop; `diagnosing-bugs` for a bug, failing CI or unexplained behavior. |
+| 2. Plan | `prototype` for a design question only code can answer. Use `to-tickets` to break up work larger than one pass and `to-spec` when a spec is needed. |
+| 3–4. Red, smallest change | `tdd` for the red-green loop, `diagnosing-bugs` for a bug, failing CI or unexplained behavior, and `implement` or `implement-spec` over the accepted artifacts. |
 | 5. Prove | `verify`; the red and green that `tdd` and `diagnosing-bugs` leave are its evidence. |
 | 6. Review | `review-gate`, with `code-review` as the reviewer's instrument, plus `security-review-gate` when its triggers hit and `ui-review-gate` when the change touches user-facing UI. |
 | Pull request, handover | `pr` for the description, `handoff` for a portable handover. |
 
 Advisory (agent judgment): when none.md calls for a work record, `grilling` fills Goal and acceptance; `to-spec` and `to-tickets` feed Plan and Tasks when the repository also uses an issue tracker; `tdd` and `implement` carry the work; `code-review` and `pr` fill Evidence; a missing tool falls back to none.md.
 
-Use a spec or ticket-plan phase as the pull request unit, with the fallback in none.md. At MIN, go straight to step 3 with the criteria already clear: no grilling, spec or tickets.
+Use a spec or ticket-plan phase as the pull request unit. At MIN, go straight to step 3 given clear criteria.
 
 ## What yields
 
