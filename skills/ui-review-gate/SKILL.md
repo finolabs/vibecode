@@ -27,7 +27,7 @@ Scope is the UI the diff touches. A whole-app audit runs only when the user asks
 
 ## Default action
 
-Report only, like `review-gate`: findings with severity, screenshots and an Issue / Before / After table. The implementer fixes and the gate runs again. A direct request to fix ("optimise this form", "fix the contrast") fixes at once, still under the run's constraints.
+Report only, like `review-gate`: findings with severity, screenshots and an Issue / Before / After table. The implementer fixes and the gate runs again. A direct fix request ("optimise this form", "fix the contrast") starts the fix under the run's constraints. In `auto`, the host delegates the review, fixes and regression checks.
 
 ## Steps
 

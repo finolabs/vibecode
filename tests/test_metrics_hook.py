@@ -705,13 +705,13 @@ class HookTest(unittest.TestCase):
 
     def test_the_prompt_hook_is_registered_async_on_claude_code_only(self):
         hooks = json.loads((ROOT / ".claude-plugin/hooks.json").read_text())["hooks"]["UserPromptSubmit"]
-        # The open-dispatch reminder and the compaction nudge have their own groups; the metrics group holds only the metrics hook.
-        entries = [h for group in hooks for h in group["hooks"] if "open_dispatch_nudge.py" not in target(h) and "compact_nudge.py" not in target(h)]
-        self.assertEqual(len(entries), 1)
-        self.assertIn("metrics_hook.py", target(entries[0]))
-        self.assertTrue(entries[0]["async"])
+        groups = [group["hooks"] for group in hooks
+                  if any(Path(target(hook)).name == "metrics_hook.py" for hook in group["hooks"])]
+        self.assertEqual(len(groups), 1)
+        self.assertEqual(len(groups[0]), 1)  # the asynchronous metrics hook has its own group
+        self.assertTrue(groups[0][0]["async"])
         codex = json.loads((ROOT / ".codex-plugin/hooks.json").read_text())["hooks"].get("UserPromptSubmit", [])
-        self.assertFalse(any("metrics_hook.py" in h["command"] for g in codex for h in g["hooks"]))
+        self.assertFalse(any("metrics_hook.py" in target(hook) for group in codex for hook in group["hooks"]))
 
 
 

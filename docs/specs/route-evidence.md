@@ -2,6 +2,8 @@
 
 Status: accepted; the owner approved the rule text in "Rule text" and decisions D1 to D6 as recommended on 15/12/2026; the owner approved the handoff and file-target rules on 16/12/2026. Rule and code land together in one pull request for 0.4.1.
 
+> The [host role gate](host-role-gate.md) supersedes the historical write, subagent, denial-count and keep rules below for 0.4.1. Current decisions still open recognized Bash starts for 14 days. The lexical start grammar and route evidence remain applicable.
+
 ## Problem
 
 Measured on one machine since 08/12/2026 (see "Cost"). In repository A, 28 implementation dispatches (13 accepted) stand beside 231 non-merge commits, and many sessions opened for one task wrote the code themselves. In repository B, 178 dispatches (113 accepted) stand beside 373 commits. Commit trailers do not tell a host's own work from a delegated run of the same family, so the first figure is an indication.

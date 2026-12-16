@@ -1,5 +1,7 @@
 # Proportion
 
+In `auto`, delegate writing and running tests at the chosen level. The host reads receipts and follows `verify` "Accepting someone else's work" for a check the delegate's sandbox cannot run (advisory, agent judgment).
+
 Enforcer: agent judgment (advisory), with script pointers below.
 
 - **Test count.** Cover each fixed defect or new behavior once.

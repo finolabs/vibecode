@@ -6,6 +6,8 @@ While a live lease covers this repository, a decision you would otherwise ask th
 
 ## Frame the question
 
+For the host exception in `delegate` "Keep or hand off", enter the ladder after `record.py exception --branch <b> --kind <k> --level <n>` prints a current code and the `drop <agent>: <reason>` lines. Use them with the two choices `Host does it` (1) and `Hand off` (2). Record approval under the live lease with `afk.py log --kind decision` using the usual decision fields plus `--host-task <code>`, with `--settled yes --option 1` on a `rule`, `advisor` or `host` rung. A successful Bash completion binds the exception to one task, branch and turn. Continue routing on `Hand off` and route unfinished work again next turn.
+
 Write the question and two to six closed options, numbered from 1, each an action you may already take (advisory, agent judgment). A rung chooses among options; it grants no authority. Tier 3 work never enters the ladder: park it ([rules.md](rules.md)). A host permission prompt the afk permission hook denied enters the same way, with the same two options; a rung that settles on 1 records `--approve-request <digest>` with the digest the denial printed (script: option 1 of a rule, advisor or host rung and a 64-hex digest; the hook uses it once within 30 minutes and the lease). Write down the anchor every rung decides on: the current spec's goal, or the project's stated goal.
 
 ## Two checks against "Where it must stop"

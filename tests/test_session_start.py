@@ -176,8 +176,10 @@ class SessionStartTest(SyntheticStateTest):
         raw = json.dumps({"source": "compact", "session_id": "synthetic"}).encode()
         for mode in ("suggest", "auto", None):
             out, _ = self.run_hook(raw, delegation=mode)
-            self.assertIn(b'apply the delegate skill\'s "Keep or hand off"', out)
-            self.assertIn(b"another agent family", out)
+            self.assertIn(b'`delegate` "Keep or hand off"', out)
+            self.assertIn(b"Delegate planning, task lists, implementation, tests, reviews, fixes, audio, video and HTML", out)
+            self.assertIn(b"follow the auto host role above", out)
+            self.assertIn(b"verify_claim.py or checks.py run --dispatch only if the delegate's sandbox cannot", out)
         out, _ = self.run_hook(raw, delegation="manual")
         self.assertNotIn(hook.COMPACT_DELEGATION.encode(), out)
         for source in ("startup", "resume", "clear"):
@@ -436,11 +438,16 @@ class SessionStartTest(SyntheticStateTest):
                 (None, 'proof_nudge.py', ['start'], 5, False),
             ],
             "PostToolUse": [
+                ('Bash|AskUserQuestion', 'auto_gate_hook.py', [], 5, False),
                 ('Skill|Agent|Edit|Write|NotebookEdit|Bash', 'metrics_hook.py', [], 5, True),
                 ('Bash', 'merge_notice_hook.py', [], 5, False),
                 ('^(Bash|Read|WebFetch|mcp__.+__.+)$', 'output_cut_hook.py', [], 5, False),
             ],
+            "PostToolUseFailure": [
+                ('Bash', 'auto_gate_hook.py', [], 5, False),
+            ],
             "UserPromptSubmit": [
+                (None, 'auto_gate_hook.py', [], 5, False),
                 (None, 'metrics_hook.py', [], 5, True),
                 (None, 'open_dispatch_nudge.py', [], 5, False),
                 (None, 'compact_nudge.py', [], 5, False),
@@ -456,7 +463,7 @@ class SessionStartTest(SyntheticStateTest):
                 (None, 'precompact.py', [], 5, False),
             ],
             "PreToolUse": [
-                ('Write|Edit|MultiEdit|NotebookEdit|Bash|Monitor', 'auto_gate_hook.py', [], 5, False),
+                ('Write|Edit|MultiEdit|NotebookEdit|Bash|Monitor|Skill|AskUserQuestion', 'auto_gate_hook.py', [], 5, False),
                 ('AskUserQuestion', 'away_gate_hook.py', [], 5, False),
                 ('Bash|Monitor', 'run_name_gate.py', [], 5, False),
             ],

@@ -4,6 +4,8 @@ Use this when `release-branch` is on and a release branch `dev/vX.Y.Z` is open. 
 
 Before you review, test or merge, run `release_stage.py` of `review-gate` from the repository. It prints the stage, the next action and what is missing.
 
+In `auto`, the host routes the version test, reviews and fixes to delegates and reads the evidence. See `delegate` "Keep or hand off" for the host role (advisory, agent judgment).
+
 Read the table from the top and take the first row that matches.
 
 | Stage | You are here when | Do next | Leave for later |

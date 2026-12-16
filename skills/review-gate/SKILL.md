@@ -41,7 +41,7 @@ Follow [Criteria trace](references/reviewers.md#criteria-trace). Review two ring
 Defects outside both rings are follow-ups under `### Deferrable`. A diff over about 1,000 changed lines or 30 files is split by seam, one reviewer per seam, each with its own rings. Report coverage as "symbol → consumers checked", with reasons for untraced paths. This bounds approval.
 ## Findings
 
-1. **Verify** each finding against the code before fixing it; reject false positives with evidence.
+1. **Verify** each finding against the code before fixing it; reject false positives with evidence. In `auto`, the host accepts the review evidence, records dispositions and delegates fixes, regression tests and re-review.
 2. Give every finding a **disposition** in the rework brief.
 3. Every fix that changes runtime behavior gets a **regression test** that fails without the fix.
 4. Verify the fix (`verify`) and recheck the interactions it touches.

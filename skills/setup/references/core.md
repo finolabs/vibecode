@@ -5,7 +5,7 @@
 ## 1. Detect
 
 Read only; an unread fact shows "not detected".
-User: the data root and `host.md` (`data_root.py`), `settings_setup.py check`, `command -v claude codex agy zcode` (starts nothing), `mode.py show`, `matrix_setup.py show` and `recommend` (`--detected` while no scan is saved; `matrix.md`), the host's compaction setting, `command -v srt`, `setup_features.py show` (recorded answers and declines).
+User: data root and `host.md` (`data_root.py`), `settings_setup.py check`, `command -v claude codex agy zcode` (starts nothing), `mode.py show`, `matrix_setup.py show` and `recommend` (`--detected` while no scan is saved; `matrix.md`), the host's compaction setting, `command -v srt`, `setup_features.py show` (recorded answers and declines).
 Project: git root, default branch, `origin`, `.github/workflows` (names only), `.git/info/exclude`, instruction files and their Agent skills block, `work-tracking.md`, `checks_setup.py show`, `project_progress.py settings --show release`, `parallel_slots.py check-config`, `auto_merge.py state --repo <owner/name>`; `checks_setup.py detect` only when the checks row is in play, never for `/setup release` (its argv is the checks row); with a saved inventory, `matrix_setup.py show` and `setup_features.py show`, else rows that need helpers say "run /setup first". Never the scan: no helper program starts and no data folder is created before an answer.
 
 ## 2. Table
@@ -43,7 +43,7 @@ Agent skills block, with only the confirmed workflow line, neither when none:
 ```markdown
 ## Agent skills
 
-This repository uses the finolabs-vibecode skills. Routing on: use `coding-router`. In mode `auto`, use `delegate` "Keep or hand off" per task before writes, branches or worktrees. One PR per unit (`commit-messages` "Branches"). <Spec Kit line, when present: use Spec Kit.> <Work-record line, when adopted: use work records.> Pull requests follow `review-gate` "Pull requests". Help: `/finolabs-vibecode:help` (Codex `$help`).
+This repository uses the finolabs-vibecode skills. Routing on: use `coding-router`. In `auto`, the coordinator builds context, writes the spec, routes and accepts. Delegate planning, task lists, implementation, tests, reviews, fixes, audio, video, HTML and office files (minor edit: one existing file, at most two calls). If no usable agent, seek approval for one task in that turn. Follow `delegate` "Keep or hand off" before writes, branches or worktrees. One PR per unit (`commit-messages` "Branches"). <Spec Kit line, when present: use Spec Kit.> <Work-record line, when adopted: use work records.> Pull requests follow `review-gate` "Pull requests". Help: `/finolabs-vibecode:help` (Codex `$help`).
 ```
 
 Writer: `instructions_write.py` with `--target <file> --content-file <draft> --block "Agent skills"`: preview, then `apply --digest <full digest> --yes`; read back.

@@ -1,6 +1,6 @@
 # Accepting someone else's work
 
-Test once per layer (advisory, agent judgment). The delegate writes a failing test first, turns it green on touched modules and writes the scoped run's receipt. The coordinator follows "Accepting someone else's work" in the skill. A spec's integrated check runs once after its last PR lands.
+Test once per layer (advisory, agent judgment). The delegate proves red, then green on touched modules, and writes the scoped receipt. The host reads it and, only for sandbox blocks, runs `verify_claim.py` or `checks.py run --dispatch`. Run one integrated check after the spec's last PR lands.
 
 With no approved check list, the delegate runs the brief's tests with the self-contained command:
 

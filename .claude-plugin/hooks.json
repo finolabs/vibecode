@@ -62,6 +62,20 @@
     ],
     "PostToolUse": [
       {
+        "matcher": "Bash|AskUserQuestion",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "${CLAUDE_PLUGIN_ROOT}/scripts/launch_hook.sh",
+            "timeout": 5,
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/scripts/auto_gate_hook.py"
+            ],
+            "onFailure": "continue"
+          }
+        ]
+      },
+      {
         "matcher": "Skill|Agent|Edit|Write|NotebookEdit|Bash",
         "hooks": [
           {
@@ -105,7 +119,36 @@
         ]
       }
     ],
+    "PostToolUseFailure": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "${CLAUDE_PLUGIN_ROOT}/scripts/launch_hook.sh",
+            "timeout": 5,
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/scripts/auto_gate_hook.py"
+            ],
+            "onFailure": "continue"
+          }
+        ]
+      }
+    ],
     "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "${CLAUDE_PLUGIN_ROOT}/scripts/launch_hook.sh",
+            "timeout": 5,
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/scripts/auto_gate_hook.py"
+            ],
+            "onFailure": "continue"
+          }
+        ]
+      },
       {
         "hooks": [
           {
@@ -207,7 +250,7 @@
     ],
     "PreToolUse": [
       {
-        "matcher": "Write|Edit|MultiEdit|NotebookEdit|Bash|Monitor",
+        "matcher": "Write|Edit|MultiEdit|NotebookEdit|Bash|Monitor|Skill|AskUserQuestion",
         "hooks": [
           {
             "type": "command",

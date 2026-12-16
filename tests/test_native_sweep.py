@@ -9,7 +9,7 @@ NATIVE = "through the host's native question tool when the session has one"
 YES = "Offer neutral Yes and No choices with none preselected or marked recommended; a default, a timeout or an auto-selected option never counts as the yes."
 QUESTIONS = {
     "setup/references/core.md": ("Save the settings shown?",),
-    "setup/references/mode.md": ("Let the lead AI keep or hand off each task",),
+    "setup/references/mode.md": ("Let the lead AI coordinate and hand off tasks to other AI helpers without asking each time?",),
     "setup/references/features/compaction.md": (
         "Set up Antigravity to ask for a fresh session when a saved conversation grows too large?", "Save the shown Antigravity session stop and its size limit?",
     ),

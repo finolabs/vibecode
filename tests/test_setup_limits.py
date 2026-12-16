@@ -21,14 +21,21 @@ SKILL = ROOT / "skills/setup"
 REFS = SKILL / "references"
 FEATURES = sorted((REFS / "features").glob("*.md"))
 MARKDOWN = [SKILL / "SKILL.md", *sorted(REFS.rglob("*.md"))]
+GATE_CONSENT = (
+    "Turn on the Claude Code gate for file edits and recognized Bash branch or worktree starts? "
+    "It also denies recognized writes inside Bash commands to files the host may not write and checks covered "
+    "planning, task and implementation Skill calls. It runs read-only Git checks before and after some Bash calls and can pause "
+    "the next Bash calls. It reads the `Host role` answer and the start of typed prompts for exceptions. "
+    "Paths and Bash commands are read only in memory. The gate keeps digests and times in the private state folder."
+)
 
 # (inventory row, consent sentence, home file under references/ or SKILL.md). Each sentence appears exactly once
 # in the whole skill, in its home. Settings that grant nothing are rows under the one approval (docs/specs/setup-simple.md).
 INVENTORY = [
     (1, "Move this plugin’s saved settings and records to another folder?", "core.md"),
     (1, "Copy the saved settings and records to the folder shown?", "core.md"),
-    (3, "Let the lead AI keep or hand off each task to other AI helpers without asking each time?", "mode.md"),
-    (3, "Turn on the Claude Code gate for file edits and recognized Bash branch or worktree starts?", "mode.md"),
+    (3, "Let the lead AI coordinate and hand off tasks to other AI helpers without asking each time?", "mode.md"),
+    (3, GATE_CONSENT, "mode.md"),
     (5, "Let Antigravity run this exact test command again in this repository without asking?", "features/delegation.md"),
     (6, "Let this plugin check your AI usage limits before sharing work with helpers?", "features/quota.md"),
     (6, "Use the programs at the locations shown to check your AI usage limits?", "features/quota.md"),
@@ -130,8 +137,8 @@ class SizeLimitTests(unittest.TestCase):
         links = re.findall(r"\]\(([^)#]+\.md)(?:#[^)]*)?\)", "\n".join(prose))
         self.assertEqual(links, ["machine-settings.md"])  # read only on an accepted conversion
         total = sum(len(p.read_bytes()) for p in loaded)
-        # 0.4.1: one flow; kept at the 0.4.0 limit (16172 bytes measured then, with the beginner path).
-        self.assertLessEqual(total, 16200, {str(p.relative_to(SKILL)): p.stat().st_size for p in loaded})
+        # 0.4.1: the expanded auto-gate consent raises the 16477-byte ceiling to the measured size.
+        self.assertLessEqual(total, 16797, {str(p.relative_to(SKILL)): p.stat().st_size for p in loaded})
 
     def test_threshold_row_budget(self):
         # The threshold and band rows load the compaction feature and its details on top of the bare run; this
@@ -475,8 +482,8 @@ class EntryAndVocabularyTests(unittest.TestCase):
 # Each grant (docs/specs/setup-simple.md): its home and the start of its own question there.
 GRANTS = {
     1: ("core.md", "Move this plugin’s saved settings and records to another folder?"),
-    2: ("mode.md", "Let the lead AI keep or hand off each task to other AI helpers without asking each time?"),
-    3: ("mode.md", "Turn on the Claude Code gate for file edits and recognized Bash branch or worktree starts?"),
+    2: ("mode.md", "Let the lead AI coordinate and hand off tasks to other AI helpers without asking each time?"),
+    3: ("mode.md", GATE_CONSENT),
     4: ("features/delegation.md", "Let <agent family> receive the value of <VARIABLE_NAME> when it starts?"),
     5: ("features/delegation.md", "Let Antigravity run this exact test command again in this repository without asking?"),
     6: ("load-guard.md", "Turn on the load guard for delegated runs?"),

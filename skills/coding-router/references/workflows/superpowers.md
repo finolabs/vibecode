@@ -10,11 +10,13 @@ The pack's skills are installed for this repository, or the repository's or the 
 
 Use an implementation-plan phase as the pull request unit, with the fallback in none.md.
 
+In `auto`, the host clarifies and writes the spec. Delegate plan, tasks, tests, change and review.
+
 | Step in none.md | Carried by |
 | --- | --- |
 | 1. Clarify | `brainstorming` when the intent or design is open; `shape` when `brainstorming` is missing. Stop when the criteria are checkable. Run that skill's interview, but put its questions through the host's native question tool (advisory, agent judgment). |
-| 2. Plan | `writing-plans`, then `executing-plans`; `subagent-driven-development` only within the router's child budget and `delegate`. |
-| 3–4. Red, smallest change | `test-driven-development`; `systematic-debugging` for a bug, failing CI or unexplained behavior. |
+| 2. Plan | `writing-plans`. |
+| 3–4. Red, smallest change | `executing-plans` for the accepted plan, `test-driven-development` for the red-green loop and `systematic-debugging` for a bug, failing CI or unexplained behavior. Use `subagent-driven-development` only within the router's child budget and `delegate`. |
 | 5. Prove | `verify`; `verification-before-completion` supplies the habit, not the acceptance. |
 | 6. Review | `review-gate`, plus `security-review-gate` when its triggers hit and `ui-review-gate` when the change touches user-facing UI; `requesting-code-review` and `receiving-code-review` feed it. |
 | Branches | `using-git-worktrees` and `finishing-a-development-branch`, within `commit-messages` "Branches". |

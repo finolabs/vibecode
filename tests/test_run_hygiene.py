@@ -11,6 +11,10 @@ ROOT = Path(__file__).resolve().parents[1]
 # A mention of git, __file__, REFRESH or --version grants no exemption.
 MECHANICAL = {
     ('record.py', 'git'): ("['git', '-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=" + '/' + "dev/null', '-c', 'core.untrackedCache=false', '-C', str(checkout), *args]", 'child_environment()'),
+    # Host-role observation permits only local status, HEAD and ignore queries without locks or lazy fetches.
+    ('auto_gate_bash.py', 'git'): (
+        "[program, '--no-optional-locks', '-c', 'core.fsmonitor=false', '-c', 'core.untrackedCache=false', "
+        "'-c', 'core.hooksPath=/dev/null', '-C', os.fspath(checkout.root), *args]", 'env'),
     ('instructions_write.py', 'git_top'): ("['git', 'rev-parse', '--show-toplevel']", 'env'),
     ('nav_state.py', 'collect_git_evidence'): ("[git, '-c', 'log.showSignature=false', '-c', 'core.fsmonitor=false', '-C', os.path.abspath(repo_root), 'log', '--no-show-signature', '--no-color', '--no-ext-diff', '--no-textconv', '--format=%H%x09%s', f'--since={since}']", 'env'),
     ('post_review.py', 'gh_call'): ('[executable, *args]', 'gh_environment()'),
@@ -133,7 +137,10 @@ def unsafe_launches(source, filename=''):
 
 
 # The review gate keeps its pre-release byte limit. All documents use the general line limits.
-SIZE_LIMITS = {'review-gate/SKILL.md': 11750}
+SIZE_LIMITS = {
+    'coding-router/SKILL.md': 10033,  # The host role and shared language rule need this space.
+    'review-gate/SKILL.md': 11750,
+}
 
 
 class RunHygieneTest(unittest.TestCase):

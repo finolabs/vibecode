@@ -10,13 +10,13 @@ To change a preference, show the requested headings and values and write only wh
 
 ## Auto enforcement
 
-| Mode | Enforcer and limits |
-| --- | --- |
-| `auto` | On Claude Code with the opt-in, a keep opens file writes and recognized Bash starts. A handoff opens starts and subagent writes only. File tools use the target's checkout. After three denials per branch in 14 days, calls proceed with a missing-decision or missing-keep notice. Errors allow silently. Elsewhere, agent judgment is advisory. |
+In `auto`, follow the [host role](route.md#keep-or-hand-off) on every host (advisory, agent judgment). Claude Code enforces covered actions when `delegation.auto_gate` is `on` and `delegation.mode` is `auto` in canonical machine settings (`settings.json` or the corresponding `host.md` headings). The environment can disable the gate.
 
-The gate requires opt-in and Delegation mode `auto` in canonical machine settings. It reads `delegation.auto_gate` and `delegation.mode` in converted `settings.json`, or the corresponding headings in canonical `host.md`. The environment may only turn the gate off.
+- **Host writes.** The hook checks file-tool targets in their Git checkout and recognized literal Bash writes before they run. It also checks changed files and the commit after Bash in the current checkout and other checkouts named by absolute path. The host can write `.finolabs/`, Git-ignored files, spec Markdown (excluding `plan.md`, `tasks.md`, `research.md`, `data-model.md`, `quickstart.md` and `contracts/`), Markdown in `.specify/memory/`, `adr`, `decisions` or `context`, and `CONTEXT.md`. Instruction files are excluded. For PDF, Word, Excel, PowerPoint and CSV, the hook checks one existing file per turn and at most two write calls. The size of an edit and work outside Git are advisory (agent judgment).
+- **Starts and skills.** The hook requires a keep or handoff for recognized Bash branch or worktree starts. The latest branch decision governs starts for 14 days. The hook denies covered planning, task and implementation Skill calls by the host. A subagent follows the same write rules unless an open implementation dispatch on the branch names a subagent.
+- **Denied calls.** Hand off the work or use the [Host exception](route.md#host-exception). A retry without the required decision stays denied. Read-only calls and plugin dispatch and acceptance commands pass. A write detected after Bash can pause later Bash calls; the pause ending grants no write permission. See the `help` skill's troubleshooting reference for coverage limits.
 
-The latest decision governs and resets the count. The hook reads target paths and Bash commands in memory only. Resolved targets outside Git or under `.finolabs/briefs/`, `.finolabs/notes/` or `.finolabs/logs/` of their own checkout pass. Further tasks on a branch with a keep and Bash writes through Python or `sed` have no separate check. Events of 64 KiB or more consume no denial. A hook killed during a state write may leave a `.auto-gate-<hex>` temporary file in the state folder. These files do not count as decisions or denials; automatic cleanup is not implemented. Stale files can be removed by hand when no writer is active.
+The hook reads paths and commands in memory only. It allows silently on errors, detached or unreadable `HEAD` and worker mode. Events of 64 KiB or more make no decision. A hook killed during a state write may leave a `.auto-gate-<hex>` temporary file in the state folder. It makes no decision or denial and can be removed by hand when no writer is active.
 
 Turn the gate off with `/setup mode auto-gate off` or `FNL_AUTO_GATE=off`.
 
@@ -24,7 +24,7 @@ Turn the gate off with `/setup mode auto-gate off` or `FNL_AUTO_GATE=off`.
 
 | Host | What can support the preference | What remains unverified |
 | --- | --- | --- |
-| Claude Code | SessionStart reminds when Routing is on. The auto gate matches file tools and Bash, and skips native Monitor events. | Code Mode remains unverified. Headless Claude Code 2.1.346 was checked. |
+| Claude Code | SessionStart reminds when Routing is on. The auto gate checks covered file tools, Bash and Skill calls and skips native Monitor events. | Code Mode remains unverified. The turn ID and typed command were probed in headless Claude Code 2.1.346. |
 | Codex | SessionStart builds the same reminder, after the user trusts plugin hooks | Trust, installed hook execution and continued compliance |
 | Antigravity | Agent judgment; no enforcement hook this pack relies on | Continued compliance; the always-on rule file is static and Routing cannot affect it |
 

@@ -728,6 +728,41 @@ class EndedLineTest(unittest.TestCase):
         self.assertEqual(code, 1)  # the wrapper's own status is unchanged by this feature
         self.assertEqual(self.lines()[-1]['exit'], -15)
 
+    def test_hard_cap_handles_kill_permission_error_only_if_the_leader_exited(self):
+        for exited in (True, False):
+            with self.subTest(leader_exited=exited):
+                self.write_starts()
+                child = mock.Mock(pid=1234)
+                child.poll.side_effect = [None, None, -signal.SIGTERM if exited else None]
+                child.wait.return_value = -signal.SIGTERM
+                clock = mock.Mock()
+                clock.monotonic.side_effect = [0, 60]
+
+                def send(group, number):
+                    if number == signal.SIGKILL:
+                        clock.sleep.assert_called_once_with(10)
+                        self.assertEqual(child.poll.call_count, 2)
+                        child.wait.assert_not_called()
+                        raise PermissionError
+
+                stderr = io.StringIO()
+                with mock.patch.object(delegate_env, 'time', clock), \
+                        mock.patch.object(subprocess, 'Popen', side_effect=[child, OSError]), \
+                        mock.patch.object(os, 'getpgid', return_value=child.pid), \
+                        mock.patch.object(os, 'killpg', side_effect=send) as killpg, \
+                        contextlib.redirect_stderr(stderr):
+                    code = self.run_wrapper('pass', options=('--hard-cap-minutes', '1'))
+                self.assertEqual(killpg.call_args_list, [mock.call(child.pid, signal.SIGTERM),
+                                                        mock.call(child.pid, signal.SIGKILL)])
+                ended = [line for line in self.lines() if line['event'] == 'ended']
+                if exited:
+                    self.assertEqual((code, stderr.getvalue()), (124, ''))
+                    child.wait.assert_called_once_with()
+                    self.assertEqual([(line['id'], line['exit']) for line in ended], [(DISPATCH, 'hard_cap')])
+                else:
+                    self.assertEqual(code, 125)
+                    self.assertEqual(ended, [])
+
     def guarded_run(self, load, rows, *, config='- Load guard: on\n', ends_at=None, exits_on_term=False):
         self.write_starts()  # each load scenario exercises a separate dispatch
         (self.ledger.parent / 'host.md').write_text('## Heavy jobs\n' + config)

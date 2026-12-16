@@ -118,6 +118,12 @@ def append(record):
             if info.st_mode & 0o077:  # a legacy ledger others can read never receives private quota readings
                 record = {k: v for k, v in record.items() if k not in ("quota_start", "quota_finish")}
             stream.write(json.dumps(record, ensure_ascii=False) + "\n")
+    if record.get("event") == "finish":
+        try:
+            from auto_gate import close_run
+            close_run(record["id"])
+        except Exception:
+            pass  # the finish line is authoritative for the ledger
 
 
 FINISH_LOCK = "state/ledger-finish"
@@ -649,19 +655,24 @@ def cmd_start(args):
             **({"effort": args.effort} if args.effort is not None else {}),
             **({"quota_start": snapshot} if snapshot is not None else {}),
         })
-    if args.kind == "implement":
-        try:
-            sys.dont_write_bytecode = True
-            sys.path.insert(0, str(Path(__file__).resolve().parent))  # support python -I
-            from mode import effective
-            from auto_gate import enabled, bucket, write_decision
-            if enabled(effective):
-                # Before the worktree exists, Bash claims the new branch in the coordinator's checkout.
-                key = bucket("." if future_checkout and args.branch else args.checkout, args.branch)
-                if key:
-                    write_decision(key, "handoff")
-        except Exception:
-            pass  # gate state must never change this command's output or exit code
+        if args.kind == "implement":
+            try:
+                sys.dont_write_bytecode = True
+                sys.path.insert(0, str(Path(__file__).resolve().parent))  # support python -I
+                import settings
+                from auto_gate import enabled, bucket, open_run, write_decision
+                canonical = settings.load(canonical_only=True)
+                if enabled(lambda **options: settings.delegation(canonical, **options)):
+                    # Before the worktree exists, the start gate uses the coordinator's repository.
+                    key = bucket("." if future_checkout and args.branch else args.checkout, args.branch)
+                    if key:
+                        try:
+                            write_decision(key, "handoff")
+                        finally:
+                            if checkout_id:
+                                open_run(dispatch_id, key, checkout_id, args.agent == "subagent")
+            except Exception:
+                pass  # the gate must not change the ledger command's output or exit
     print(dispatch_id)
     if args.details:
         print("label: " + run_label(args.agent, args.model, args.project, args.task))

@@ -1,4 +1,8 @@
 # select-tests: reads skills/coding-router/
+# select-tests: reads rules/AGENTS.md
+# select-tests: reads skills/delegate/references/route.md
+# select-tests: reads skills/setup/references/core.md
+# select-tests: reads skills/setup/references/instructions/contract-template.md
 import pathlib
 import re
 import unittest
@@ -39,9 +43,38 @@ class SkillFiringTest(unittest.TestCase):
         self.assertNotIn("coding-router", line)  # survives the routing-off variant
         [claim] = [l for l in self.rules.splitlines() if l.startswith("A report is a claim")]
         for phrase in ("before saying work is done, fixed or passing", "run the targeted tests yourself",
-                       "read the output", "is BLOCKED, not PASS"):
+                       "read the output", "BLOCKED, not PASS", "use the delegate's run and matching receipt",
+                       "your own work in `suggest`, in `manual` or under an exception in `auto`"):
             self.assertIn(phrase, claim)
         self.assertNotIn("coding-router", claim)
+
+    def test_auto_role_survives_every_instruction_entry_point(self):
+        places = ("rules/AGENTS.md", "skills/coding-router/SKILL.md", "skills/delegate/references/route.md",
+                  "skills/setup/references/instructions/contract-template.md", "skills/setup/references/core.md")
+        groups = (
+            r"builds context|writes the spec|routes|accepts",
+            r"planning|task lists|implementation|tests|reviews?|fixes",
+            r"audio|video|HTML",
+            r"minor edit|one existing file|at most two calls",
+            r"no usable agent|one task|turn",
+        )
+        for name in places:
+            content = " ".join((ROOT / name).read_text().split())
+            for group in groups:
+                for phrase in group.split("|"):
+                    with self.subTest(file=name, phrase=phrase):
+                        self.assertRegex(content, rf"\b{phrase}\b", f"{name} lacks {phrase}")
+
+    def test_router_names_the_media_trigger_and_limits_the_exception(self):
+        trigger = description("coding-router")
+        self.assertLessEqual(len(trigger), 320)
+        for phrase in ("coordinating sessions", "producing or editing", "office documents", "audio", "video", "HTML"):
+            self.assertIn(phrase, trigger)
+        core = self.router.split("## 1.", 1)[1].split("## 2.", 1)[0]
+        for phrase in ("one task in that turn only", "`needs-context`, `brief-costs-more` and `hard-grade`",
+                       "`/delegate host <task>`", '`delegate` "Keep or hand off"', 'In `suggest` or `manual`'):
+            self.assertIn(phrase, core)
+        self.assertNotIn("../delegate/", core)
 
     def test_rules_carry_the_title_format_so_a_rename_needs_no_skill_load(self):
         [line] = [l for l in self.rules.splitlines() if l.startswith("Name this session")]

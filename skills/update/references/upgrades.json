@@ -928,7 +928,7 @@
         {
           "id": "0.4.1/auto-gate-branch",
           "kind": "info",
-          "text": "Claude Code auto gate: handoff opens starts and subagent edits. Host edits need a keep in the target checkout. Paths stay in memory. After 3 denials per branch in 14 days, calls pass with a notice."
+          "text": "Rerun /setup instructions to refresh the auto host role. Claude Code gates covered host writes and Skill calls. Paths stay in memory. Type /delegate host <task> to approve one task this turn."
         },
         {
           "id": "0.4.1/keep-missing",
