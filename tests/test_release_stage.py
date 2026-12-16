@@ -82,6 +82,43 @@ class ReleaseStageTest(unittest.TestCase):
         self.repo.unit(2, {"at_limit.py": "line\n" * 1500})["isDraft"] = True
         self.assertEqual(self.advisories(), [])
 
+    def test_unforeseen_advisory_error_preserves_stage_report(self):
+        self.repo.unit(2, {"large.py": "line\n" * 1501})["isDraft"] = True
+        for args in ([], ["--json"]):
+            with self.subTest(args=args), patch.object(stage.time, "time", return_value=1800000000):
+                baseline, failed = io.StringIO(), io.StringIO()
+                with patch.object(stage.project_store, "read_release_scale", return_value=None), redirect_stdout(baseline):
+                    expected = stage.main(args)
+                self.assertEqual(expected, 0)
+
+                def broken(*args):
+                    args[-1].append("partial advisory")
+                    raise RuntimeError("unforeseen advisory error")
+
+                with patch.object(stage.project_store, "read_release_scale", return_value=SCALE), \
+                        patch.object(stage, "proportion", side_effect=broken), redirect_stdout(failed):
+                    self.assertEqual(stage.main(args), expected)
+                self.assertEqual(failed.getvalue(), baseline.getvalue())
+
+    def test_unknown_test_scope_for_one_unit_preserves_other_advisories(self):
+        self.enable_scale()
+        for number in (2, 3, 4):
+            self.repo.unit(number, {f"unit_{number}.py": "line\n" * 1501})["isDraft"] = True
+
+        def test_scope(root, git, unit, paths, merge_base, head):
+            if unit["number"] == 3:
+                raise mc.Unknown("unit test scope unavailable")
+            return f"#{unit['number']} test scope warning."
+
+        with patch.object(stage, "excess_tests", side_effect=test_scope):
+            self.assertEqual(self.advisories(), [
+                "#2 changes 1501 lines (PR size limit 1500).",
+                "#2 test scope warning.",
+                "#3 changes 1501 lines (PR size limit 1500).",
+                "#4 changes 1501 lines (PR size limit 1500).",
+                "#4 test scope warning.",
+            ])
+
     def test_a_pure_rename_does_not_count_as_changed_lines(self):
         self.enable_scale()
         contents = "line\n" * 1501

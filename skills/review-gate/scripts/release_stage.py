@@ -137,7 +137,7 @@ def proportion(root, release, units, base, head, over):
                     over.append(f"#{number} changes {size} lines ({planned} planned).")
                 try:
                     warning = excess_tests(root, git, unit, paths, merge_base, unit_head)
-                except (Unreadable, OSError, ValueError):
+                except (gate.Unknown, Unreadable, OSError, ValueError):
                     continue
                 if warning:
                     over.append(warning)
@@ -200,7 +200,14 @@ def inspect(root, repo, settings, report, over=None):
         return "unknown", str(error), None
     report["head"] = head
     if over is not None and project_store.read_release_scale(root) is not None:
-        proportion(root, release, units, base, head, over)
+        warnings = []
+        try:
+            proportion(root, release, units, base, head, warnings)
+        except Exception:
+            # A broken advisory must leave the release stage and its report intact.
+            pass
+        else:
+            over.extend(warnings)
     can_write = gate.writer_check(repo, gate.permission)
     history = gate.ledger_walk(repo)
     missing_part, rework = None, False
