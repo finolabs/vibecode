@@ -79,7 +79,7 @@ codex plugin add finolabs-vibecode@finolabs
 **Antigravity** (in a terminal):
 
 ```bash
-agy plugin install https://github.com/finolabs/vibecode/tree/v0.4.0
+agy plugin install https://github.com/finolabs/vibecode/tree/v0.4.1
 ```
 
 ## How a change flows
@@ -138,8 +138,8 @@ You were given this repository's link to install it for the user. Follow these s
    | --- | --- |
    | Claude Code | `claude plugin marketplace add finolabs/plugins`, then `claude plugin install finolabs-vibecode@finolabs` |
    | Codex | `codex plugin marketplace add finolabs/plugins`, then `codex plugin add finolabs-vibecode@finolabs` |
-   | Antigravity | `agy plugin install https://github.com/finolabs/vibecode/tree/v0.4.0` |
-   | Other agents | `npx skills add https://github.com/finolabs/vibecode/tree/v0.4.0 -a <agent>` |
+   | Antigravity | `agy plugin install https://github.com/finolabs/vibecode/tree/v0.4.1` |
+   | Other agents | `npx skills add https://github.com/finolabs/vibecode/tree/v0.4.1 -a <agent>` |
 
 5. **Verify** that `claude plugin list`, `codex plugin list` or `agy plugin list` shows `finolabs-vibecode`. Report the command output to the user, and report any failure as it is.
 6. **Hand over to the user.** Plugins load when a session starts. Tell the user, in one message and in this order: open a new session; type `/finolabs-vibecode:help` (`$help` on Codex); then `/setup` (`$setup` on Codex), and `/setup project` in a repository. Only the user can start these, because setup interviews them before it writes host config and instructions. Tell them `/setup instructions` (choose user scope for their working contract) comes after their first result, or right after setup on Codex.
@@ -264,7 +264,7 @@ Codex runs a plugin's hooks only after you trust them: open `/hooks` once in a n
 ### Antigravity
 
 ```bash
-agy plugin install https://github.com/finolabs/vibecode/tree/v0.4.0
+agy plugin install https://github.com/finolabs/vibecode/tree/v0.4.1
 ```
 
 The following distinguishes shipped support from live delivery; local tests do not prove a host ran a hook.
@@ -287,7 +287,7 @@ See [context snapshot](docs/specs/context-snapshot.md), [compaction delivery](do
 ### Single skills, any agent
 
 ```bash
-npx skills add https://github.com/finolabs/vibecode/tree/v0.4.0
+npx skills add https://github.com/finolabs/vibecode/tree/v0.4.1
 ```
 
 The installer lists the skills to choose from; `--skill <name>` takes one directly and `-a <agent>` picks the agent. It copies editable files into your project (or, with `-g`, for every project); to move to a newer release, run the command again with its tag. The plugin path also carries the agents, the session hook and the Antigravity rule, which single-skill installs leave out.
@@ -480,7 +480,7 @@ One engineering practice for AI coding agents, packaged as a single plugin with 
 
 The [0.2.0 changes](CHANGELOG.md#020---2026-11-08) include [review roles, the navigator and verification receipts](docs/specs/agent-roles.md), [setup modes and companions](docs/specs/setup-restructure.md), [run hygiene](docs/specs/run-hygiene.md), [work records](docs/specs/work-tracking.md), [quota on demand](docs/specs/quota-on-demand.md) and [parallel slots](docs/specs/parallel-instances.md). [`route_task.py`](scripts/route_task.py) prints the budget and run form for the tier and effort of the first candidate the resolver (`decision_matrix.py resolve` or `route_pick.py pick`) printed; the resolver alone decides models, efforts and order.
 
-Preparing 0.4.1 ([release record](docs/specs/release-0.4.1.md)):
+Release 0.4.1 ([release record](docs/specs/release-0.4.1.md)):
 
 - **Simpler setup.** `/setup` and `/setup project` each show one settings table and ask once before saving it. Each permission gets its own prompt. `/setup doctor` offers fixes individually. `/setup roles` now opens delegation. Doctor offers assignment-matrix conversion. Project instructions can add a separately approved Claude companion.
 - **One review and test sequence per version.** With an open release branch, units get their content reviews, the full suite runs at the version head, and one security review covers the version. Fix reviews cover the fix and its open findings.
@@ -739,7 +739,7 @@ Start any of them with `/setup` (on Codex, also `$setup instructions` right afte
 
 Published by [FINOLABS](https://github.com/finolabs) and listed in its plugin catalog, [finolabs/plugins](https://github.com/finolabs/plugins). Maintained by [Fioenix](https://github.com/fioenix).
 
-It targets Claude Code, Codex and Antigravity from one `skills/` folder, and can hand tasks to ZCode. Release documented here: **0.4.0** (phase 0; see `versioning` and the [release record](docs/specs/release-0.4.0.md)). Published releases are listed on [GitHub](https://github.com/finolabs/vibecode/releases). The repository also tracks the [0.4.1 release gate](docs/specs/release-0.4.1.md).
+It targets Claude Code, Codex and Antigravity from one `skills/` folder, and can hand tasks to ZCode. Release documented here: **0.4.1** (phase 0, under the `versioning` rules). See the [release record](docs/specs/release-0.4.1.md) for release evidence and [GitHub](https://github.com/finolabs/vibecode/releases) for published releases.
 
 ## Contributing
 

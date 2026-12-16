@@ -4,6 +4,8 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-16
+
 - The review brief checker refuses an unknown release stage or review kinds that do not fit the named stage.
 - Setup shows the recommended assignment rows before the settings approval, then prepares the writer preview after the approved scan is saved.
 - Review carry can preserve approvals on a base merge that keeps both sides' `Unreleased` entries, including bullets before the first subsection.
@@ -54,6 +56,8 @@ All notable changes to this plugin are documented here. The format follows [Keep
 - Setup has three commands ([spec](docs/specs/setup-simple.md), owner decision 15/12/2026). `/setup` reads the machine, shows one table of recommended user settings, saves them after one yes and then asks each permission on its own question; `/setup project` does the same for the repository, where review posting and the Antigravity test commands are now asked; `/setup doctor` offers one fix per finding, including `convert` and `rollback`. One yes covers only the previews shown; each writer still checks its own token or digest. The scope question, the beginner path, Quick and Advanced, and the feature menu are gone. Every older word, such as `/setup quota` or `/setup mode auto`, still works and opens the matching rows or permissions. Auto-merge stays off until asked for and is never offered.
 - The opt-in Claude Code auto gate allows recognized Bash starts and subagent file writes after a handoff. Host file writes require a keep for the edited file's checkout. File paths are read in memory only. The latest decision resets the shared count of three denials per branch in 14 days. Further calls proceed through normal permissions with a missing-decision or missing-keep notice. Errors allow silently. For a new worktree, record the handoff with `--branch <name> --checkout <path>`, create it in a separate call, then dispatch. The ledger can verify the future checkout's receipt once the worktree exists. A detached `HEAD`, an unreadable Git file and worker mode make no decision. Earlier per-branch state remains readable and an old branch denial without a count counts as one. Further tasks on a branch with a keep and Bash writes through Python or `sed` have no separate check. [Route evidence spec](docs/specs/route-evidence.md).
 - `record.py keep --reason needs-context` needs `--missing live-state|user-turns|observed-only|too-large`; `--missing` with another reason is a usage error (exit 2).
+
+  Requiring `--missing` for `record.py keep --reason needs-context` is an incompatible change to a documented command. The phase-0 versioning rule would require 0.5.0. The owner kept 0.4.1 on 16/12/2026.
 - `record.py keep` accepts `brief-costs-more` against any route for exactly one task at level 1.
 
 ### Added
@@ -1147,7 +1151,8 @@ First public release.
 - Privacy notice, terms of use, issue and pull request templates, Dependabot and a validate workflow.
 - MIT license, contributing guide, security policy, Contributor Covenant 2.1 code of conduct, and contributor agent context in `CLAUDE.md`.
 
-[Unreleased]: https://github.com/finolabs/vibecode/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/finolabs/vibecode/compare/v0.4.1...HEAD
+[0.4.1]: https://github.com/finolabs/vibecode/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/finolabs/vibecode/compare/v0.3.7...v0.4.0
 [0.3.7]: https://github.com/finolabs/vibecode/compare/v0.3.6...v0.3.7
 [0.3.6]: https://github.com/finolabs/vibecode/compare/v0.3.5...v0.3.6

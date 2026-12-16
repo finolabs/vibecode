@@ -1,6 +1,6 @@
 # Release 0.4.1
 
-Status: in progress; units merged and release gates open.
+Status: in progress; units are merged and the version and changelog are prepared. Review, full-suite evidence and owner approval to merge and tag are pending.
 
 ## Why 0.4.1
 
@@ -8,7 +8,7 @@ Setup now uses one settings table per scope and a separate question for each per
 
 ## Already merged
 
-All 28 first-parent merges in `v0.4.0..ac81d1b8`, in landing order.
+All 29 first-parent merges in `v0.4.0..4a6cd3c6`, in landing order.
 
 | PR | Merge | What users see |
 | --- | --- | --- |
@@ -40,13 +40,14 @@ All 28 first-parent merges in `v0.4.0..ac81d1b8`, in landing order.
 | #625 | `646a5724` | The stage check uses the open release pull request's head or reads the hosted release branch head before the pull request opens. Each unit keeps its own base for reviews. The stage is unknown if the hosted head or required local commits cannot be read. |
 | #627 | `e17be166` | The opt-in Claude Code auto gate shares up to three denials per branch in 14 days. A keep permits writes and recognized Bash starts. A handoff permits those starts and subagent writes. The host needs a keep in the edited file's checkout. The latest decision clears the count. After the cap, normal permissions apply with a notice. A handoff can bind a receipt to a future worktree under an existing parent. |
 | #626 | `ac81d1b8` | Updates all ten product diagrams and their light and dark renders, plus the README alt text and links. |
+| #628 | `4a6cd3c6` | Records the merged units and remaining release gates and aligns the README, help and specs with the release. |
 
 ## Release gate
 
 - [ ] Full suite passes at the last head of the release pull request. Exact-head evidence is not verified here.
 - [ ] One security review covers the tested version, with all parts and any fix round accounted for. Review is not verified.
 - [x] #626 merged the updated diagrams, renders, README alt text and links.
-- [ ] Settle the versioning rule conflict below, date the changelog section and synchronize the three manifests. Resolve the marketplace description mismatch from the README checklist.
+- [x] Record the owner’s versioning exception, date the 0.4.1 changelog and synchronize the three manifests and Claude marketplace description. The README checklist passes.
 - [ ] Record the owner's go to merge and tag `v0.4.1`. Approval is not verified.
 
 ## Drift review
@@ -57,7 +58,7 @@ Each surface was screened against all 28 first-parent merge diffs through `ac81d
 | --- | --- | --- |
 | README skill table and workflow | #599, #600, #607, #608, #613, #615, #617, #618, #621–#623, #627. Setup companion, dispatch label and release review exceptions. Routing, handover and report guidance. Align the request-to-merge and sequence introductions with #626. The merged auto-gate guidance covers host and subagent writes, future worktrees and the shared cap. | fixed here |
 | README setup table | #599, #614, #615, #619, #623, #627. Settings approval, assignment writer order and opt-in output cutting. The separate auto-gate grant remains available through setup mode. | fixed here |
-| README release section and hook inventory | #598, #599, #604, #607, #608, #614, #617–#623, #625. Move the release-stage entry into 0.4.1, summarize the upcoming release and list the Codex output hook. Stable install pins still match 0.4.0. Name the stage check's hosted head source. | fixed here |
+| README release section and hook inventory | #598, #599, #604, #607, #608, #614, #617–#623, #625. The 0.4.1 section describes the release-stage check, its hosted head source and the Codex output hook. The install examples pin v0.4.1. | fixed here |
 | README diagram alt text and links | #599, #600, #604, #607, #608, #614, #615, #617–#623, #627. #626 updates all ten descriptions and publishes both themes. The task lifecycle description summarizes the auto gate. | fixed in #626 |
 | Help skill `afk` | #604, #607, #627. GitHub target bounds, away queue and coordinator roles. Explain that the branch decision and denial limit still apply during a lease. | fixed here |
 | Help skill `coding-router` | #600, #613, #618, #621, #622, #625, #627. Clarify which gates enforce the version order. Per-task routing and whole reads already match. The stage table uses the stage check. The per-task routing step still applies before any write. | fixed here |
@@ -82,16 +83,16 @@ Each surface was screened against all 28 first-parent merge diffs through `ac81d
 | Privacy | #600, #604, #607, #608, #614, #616, #620–#623, #625, #627. Add the companion write and backup, the proof hook's stage read and the Codex checker exemption. Document the hosted head lookup. The merged text records in-memory target paths, the denial count and the future checkout hash. | fixed here |
 | Host comparison | #600, #604, #607, #618, #621, #622, #625, #627. Correct review and test enforcement, branch gate timing and the away lease's GitHub scope. Name the stage head source, subagent writes after handoff and the same opt-in gate during an away lease. | fixed here |
 | Spec index | #598, #559, #609–#611, #614, #618, #620–#622, #625, #627. Index 0.4.1, update the 0.4.0 tag and mark the version-flow and output work implemented. Name the stage head source, shared cap, reset and handoff permissions. | fixed here |
-| Changelog `Unreleased` | Screened against all 28 PRs above. Add the assignment writer order (#619), ungrouped-entry carry (#621) and release-stage brief validation (#622). Spec-only and test-only changes are recorded above where they add no product behavior. Name the hosted head source (#625) and retain the merged auto-gate entry (#627). The diagram updates (#626) are recorded in the Diagrams section. | fixed here |
+| Changelog 0.4.1 | Screened against all 29 PRs above. The former `Unreleased` entries are under the dated 0.4.1 heading. Add the assignment writer order (#619), ungrouped-entry carry (#621) and release-stage brief validation (#622). Spec-only and test-only changes are recorded above where they add no product behavior. Name the hosted head source (#625) and retain the merged auto-gate entry (#627). The diagram updates (#626) are recorded in the Diagrams section. | fixed here |
 | Version flow spec | #625. Defines the hosted branch head and uses unit bases for unit evidence. | matches |
 | Route evidence, auto-gate and token-budget specs | #627. Documents the branch decision, cap, checkout lookup, exemptions and future checkout, including the sizes of the two denial messages and notices. | matches |
 | `CLAUDE.md` auto-gate rule | #627. Describes the target checkout, memory-only inputs, decision types, cap, reset and notices. | matches |
 | Delegation references | #627. Coordinator sessions, delegation mode, dispatch, keep receipt, ledger, modes and route describe the required decision, future checkout and receipt binding. | matches |
 | Away lease rules | #627. The opt-in gate keeps its normal decision and limit under a lease. | matches |
 | Setup Mode | #627. The opt-in preview describes eligible tools, the decision types, the shared count and notices. | matches |
-| `CLAUDE.md` output-hook exception | #614, #620. Its storage rule says every non-Read cut stores the original. Host-saved Bash output keeps the host's link and does not store a second original. The Codex cutter receives stdout while stderr goes directly to the host. | open |
-| Phase-0 version rule | #600. The route evidence spec assigns the change to 0.4.1. A `record.py keep --reason needs-context` call valid in 0.4.0 now exits 2 without `--missing`. The versioning skill calls for a minor bump for incompatible documented CLI changes. A compatibility fix or versioning exception is not verified. | open |
-| Plugin manifests and Claude marketplace | #599, #613, #614, #618. Version strings agree on `0.4.1-dev`. The release bump is pending. The README checklist's D1 fails because `.claude-plugin/marketplace.json` says about 2,300 startup tokens and `.claude-plugin/plugin.json` says about 2,400. | open |
+| `CLAUDE.md` output-hook exception | #614, #620. The owner approved the revised rule on 16/12/2026. It covers host-saved shell output, eight days of savings counters per UTC day and session digest, and unchanged Codex stderr. Part I of the output-cut spec mirrors the rule. | fixed here |
+| Phase-0 version rule | #600. Requiring `--missing` for `record.py keep --reason needs-context` is an incompatible change to a documented command. The phase-0 versioning rule would require 0.5.0. The owner kept 0.4.1 on 16/12/2026. The existing upgrade note tells callers which values to supply. | settled by owner |
+| Plugin manifests and Claude marketplace | #599, #613, #614, #618. The three manifests report `0.4.1`. They and the Claude marketplace report about 2,400 tokens at session start, using the manifest check’s rounding to hundreds. The token-budget test’s Claude Code profile measures 2,416.75 tokens using decoded characters divided by four. README check D1 passes. | fixed here |
 
 ### Diagrams
 

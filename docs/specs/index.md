@@ -35,9 +35,9 @@
 | [Release 0.3.6: scope](release-0.3.6.md) | released; tagged v0.3.6 on 2026-12-04; a real upgrade from 0.3.5 on a user's machine remains unverified. |
 | [Release 0.3.7: scope](release-0.3.7.md) | released; tagged v0.3.7 on 2026-12-04; a real upgrade from 0.3.6 on a user's machine remains unverified. |
 | [Release 0.4.0: scope](release-0.4.0.md) | released; tagged on 13/12/2026; see post-tag evidence. |
-| [Release 0.4.1](release-0.4.1.md) | in progress; units merged and release gates open. |
+| [Release 0.4.1](release-0.4.1.md) | in progress; units are merged and the version and changelog are prepared. Review, full-suite evidence and owner approval to merge and tag are pending. |
 | [Controlled A/B evaluation](ab-eval.md) | draft; for 0.4.1; owner decisions 12/12/2026 (Opus 5.5, delegation off, N = 5, US$400 cap); the helper `scripts/ab_eval.py` exists with its offline commands and fixture tests only, and the commands that launch runs, run acceptance tests, build packets and dispatch reviews are not built yet; no task case, preflight, pilot or paid run yet, and each run still needs the owner's yes. |
-| [Cutting large tool output](output-cut.md) | implemented; for 0.4.1 (#611, #614, #620); owner decisions 15/12/2026 (own hook, 4,096 bytes, off by default, delegated runs, secrets and the other hosts covered; no rule file cut, no failure line lost and the largest saving within that limit, replacing "better than context-mode"; rule text approved) |
+| [Cutting large tool output](output-cut.md) | implemented; for 0.4.1 (#611, #614, #620); owner decisions 15/12/2026 (own hook, 4,096 bytes, off by default, delegated runs, secrets and the other hosts covered; no rule file cut, no failure line lost and the largest saving within that limit, replacing "better than context-mode"). The owner approved the revised rule text on 16/12/2026. |
 | [Release flow](release-flow.md) | in progress; opt-in release branches and approved local development builds for 0.4.0. Real use on the plugin repository is an acceptance criterion. |
 | [Vibe-coding lessons (Pillar B)](vibe-coding-lessons.md) | draft; source gap analysis and proposed 0.4.0 changes. |
 | [Release 0.3.4: scope](release-0.3.4.md) | released; tagged v0.3.4 on 2026-11-27; a real upgrade from 0.3.3 on a user's machine remains unverified. |
