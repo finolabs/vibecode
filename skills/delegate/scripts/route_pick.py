@@ -28,9 +28,9 @@ decisions, 30/11/2026 and 01/12/2026): both come from `MATRIX`, the owner's tabl
 below its level (on a Claude install, Fable from 4, Mythos from 5; `why=` then says `below-level-pin`), and its effort still comes from the cell; a model id that carries its own effort suffix (`-low` ... `-xhigh`) runs at that suffix,
 and Antigravity's app model at `app`. `why=` names where both came from; `reason-required` marks an effort above
 `medium` or a frontier-tier model, whose dispatch line and ledger label must say why.
-Only the first eligible install of each family survives (owner decision, 08/12/2026). Both routers use matrix order
-from `run_choice.runs`, after role precedence. Known quota can exclude an install, but balances and open runs do not
-rank installs. `ledger.py start` enforces the returned install and model set.
+Only the first eligible install of each family survives after role precedence and any cached 5-hour preference among
+equals (`why=...,5h-window-first`, owner decision, 16/12/2026). Known quota can exclude an install. Other balances and
+open runs do not rank installs. `ledger.py start` enforces the returned install and model set.
 `--kind` also takes the resolver's row keys (`implement.<shape>`, `review.code`, `review.security`, `review.docs`,
 `review.ui`, `advisor.goal`, besides `plan`, `advisor`, `mechanical` and `base-merge`); the older words stay as
 aliases (proposal P7). `--shape` names the `implement` row's shape. `--ui` selects the `ui` modifier where the source

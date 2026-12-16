@@ -4,6 +4,8 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 ## [Unreleased]
 
+- Among equally eligible installs of a family, routing prefers a fresh cached 5-hour window with at least 10% left when the other install has a fresh reading with no 5-hour window. The resolver prints `5h-window-first` when it promotes an install.
+
 - The review brief checker refuses an unknown release stage or review kinds that do not fit the named stage.
 - Setup shows the recommended assignment rows before the settings approval, then prepares the writer preview after the approved scan is saved.
 - Review carry can preserve approvals on a base merge that keeps both sides' `Unreleased` entries, including bullets before the first subsection.
