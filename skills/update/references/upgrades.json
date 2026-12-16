@@ -928,7 +928,7 @@
         {
           "id": "0.4.1/auto-gate-branch",
           "kind": "info",
-          "text": "The opt-in auto gate decides once per branch for 14 days. Before creating a branch, pass --branch (name) to ledger.py start or record.py keep."
+          "text": "Claude Code auto gate: handoff opens starts and subagent edits. Host edits need a keep in the target checkout. Paths stay in memory. After 3 denials per branch in 14 days, calls pass with a notice."
         },
         {
           "id": "0.4.1/keep-missing",
