@@ -50,17 +50,17 @@ Writer: `instructions_write.py` with `--target <file> --content-file <draft> --b
 
 ## 3. One approval
 
-Show changed values read-only before any writer preview. Ask once: "Save the settings shown?"
+Show changed values read-only; no writer preview runs before the yes. Ask once: "Save the settings shown?"
 Yes: Scan present helpers' `--version`. Each writer saves its row with a backup. Nothing is sent or granted.
 No: Save and record nothing; the grants below are still asked.
 Undo: Writer backup or removal preview.
 Choices: "Yes, save these settings" / "No, keep current settings".
 User scope, fresh data root: right before the first approved write, the table's or a later grant's, run `update_check.py onboard first` (in `update`).
-One yes covers only the exact values shown. Then, in table order (all after storage; matrix after scan; checks after hiding files, first previewed then; receipt and merge-tree after checks), each row's writer previews, compares with the value shown and applies only an equal one with its own token or digest; `project_progress.py settings` has no preview. One that differs, changes, expires or is refused needs a new yes for that row; others stand.
+One yes covers only the exact values shown. Preview in table order (after storage; matrix after scan; checks after hiding files, first previewed then; receipt and merge-tree after checks). Apply a matching value with its own token or digest. `project_progress.py settings` has no preview. A row that differs, changes, expires or is refused needs a new yes; others stand.
 
 ## 4. Grants
 
-Ask one neutral question per usable unanswered grant, in order (a recorded decline counts). Use its wording and preview. An old word or a sentence that names a grant opens it even when answered.
+Ask one neutral question per grant in order, only when it can work here and no answer is recorded (a recorded decline counts). Use its wording and preview. An old word or a sentence that names a grant opens it even when answered.
 
 | # | Grant | Asked when | Home |
 | --- | --- | --- | --- |
