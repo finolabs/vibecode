@@ -71,7 +71,7 @@ Each surface was screened against all 28 first-parent merge diffs through `ac81d
 | Help skill `status` | #613, #614, #620. Output saving, time window and purge. | matches |
 | Help skill `tidy` | #604, #607, #608, #613, #627. Cleanup preserves archived results and respects busy worktrees. Takeover uses recorded confirmation. Explain that a handoff recorded before worktree creation gives cleanup no checkout instance. | fixed here |
 | Help skill `ui-review-gate` | #615, #618, #621. Assignment and UI review when the change calls for it. | matches |
-| Help skill `update` | #606, #615, #623, #625, #627. Catalog-scoped and non-redundant updates. Current-version actions are in the upgrade checklist. The current-version notices carry the stage and gate changes. | matches |
+| Help skill `update` | #606, #615, #623, #625, #627. Catalog-scoped and non-redundant updates. The upgrade notes are unchanged and already cover the release-stage and auto-gate changes. | matches |
 | Help skill `verify` | #605, #613, #618, #621, #622, #625. Require full-suite evidence at the release head. The proof reminder uses the saved stage. | fixed here |
 | Help skill `versioning` | #618, #621, #622. Checked release prerequisites and owner go. | fixed here |
 | Help map | #599, #600, #608, #609, #612–#615, #617–#623, #625, #627. Test points, recorded quota, memory refusal and output retrieval. Name the stage head source and the reset on a new gate decision. | fixed here |
