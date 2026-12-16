@@ -8,7 +8,7 @@ Setup now uses one settings table per scope and a separate question for each per
 
 ## Already merged
 
-First-parent merges in `v0.4.0..e17be166`, in landing order.
+All 28 first-parent merges in `v0.4.0..ac81d1b8`, in landing order.
 
 | PR | Merge | What users see |
 | --- | --- | --- |
@@ -39,18 +39,19 @@ First-parent merges in `v0.4.0..e17be166`, in landing order.
 | #623 | `3fd3cb41` | Project instructions preview a separate Claude companion importing `AGENTS.md`. Doctor flags a missing companion or import. |
 | #625 | `646a5724` | The stage check uses the open release pull request's head or reads the hosted release branch head before the pull request opens. Each unit keeps its own base for reviews. The stage is unknown if the hosted head or required local commits cannot be read. |
 | #627 | `e17be166` | The opt-in Claude Code auto gate shares up to three denials per branch in 14 days. A keep permits writes and recognized Bash starts. A handoff permits those starts and subagent writes. The host needs a keep in the edited file's checkout. The latest decision clears the count. After the cap, normal permissions apply with a notice. A handoff can bind a receipt to a future worktree under an existing parent. |
+| #626 | `ac81d1b8` | Updates all ten product diagrams and their light and dark renders, plus the README alt text and links. |
 
 ## Release gate
 
 - [ ] Full suite passes at the last head of the release pull request. Exact-head evidence is not verified here.
 - [ ] One security review covers the tested version, with all parts and any fix round accounted for. Review is not verified.
-- [ ] Merge the diagram pull request with its updated renders and alt text, or record the owner's deferral for each open diagram.
+- [x] #626 merged the updated diagrams, renders, README alt text and links.
 - [ ] Settle the versioning rule conflict below, date the changelog section and synchronize the three manifests. Resolve the marketplace description mismatch from the README checklist.
 - [ ] Record the owner's go to merge and tag `v0.4.1`. Approval is not verified.
 
 ## Drift review
 
-Each surface was screened against all 27 first-parent merge diffs. The PR numbers in each row identify the changes that reach that surface. `matches` and `fixed here` refer to repository evidence. Host execution at this release head is not verified. The output-cutting spec records earlier host trials. [Output cutting](output-cut.md)
+Each surface was screened against all 28 first-parent merge diffs through `ac81d1b8`. The PR numbers in each row identify the changes that reach that surface. `matches` and `fixed here` refer to repository evidence. Host execution at this release head is not verified. The output-cutting spec records earlier host trials. [Output cutting](output-cut.md)
 
 | Surface | PRs and what was checked | Result |
 | --- | --- | --- |
@@ -77,11 +78,11 @@ Each surface was screened against all 27 first-parent merge diffs. The PR number
 | Help tips | #607, #613, #619. Recommended assignment approval and writer preview order. Handover advice already matches. | fixed here |
 | Help troubleshooting | #600, #604, #606–#608, #612–#617, #621–#623, #625, #627. Explain the memory refusal and version-stage refresh. Quota, run names and Claude companion already covered. Describe what to check for an unknown stage and which decision to record before retrying a denied gate call. | fixed here |
 | Setup Check | #599, #600, #604, #607, #608, #613, #614, #616, #622, #623, #625, #627. Describe the run-name tail and log condition, stale holders and output-cutting file evidence. Name the stage head source and retain the merged auto-gate description. | fixed here |
-| Upgrade notes | #599, #600, #607, #614, #615, #618, #621, #623, #625, #627. Keep the setup, branch and handover actions, clarify the roles move and require the final-head suite before version security. Name the stage head source and the gate's count reset. | fixed here |
+| Upgrade notes | #599, #600, #607, #614, #615, #618, #621, #623, #625, #627. The notes match the release branch. The [changelog](../../CHANGELOG.md) and help document the [head the full suite runs on](../../skills/help/references/map.md), the [move from `/setup roles` to `/setup delegation`](../../skills/help/references/skills/setup.md) and the auto gate's denial count reset on a new decision. | matches |
 | Privacy | #600, #604, #607, #608, #614, #616, #620–#623, #625, #627. Add the companion write and backup, the proof hook's stage read and the Codex checker exemption. Document the hosted head lookup. The merged text records in-memory target paths, the denial count and the future checkout hash. | fixed here |
 | Host comparison | #600, #604, #607, #618, #621, #622, #625, #627. Correct review and test enforcement, branch gate timing and the away lease's GitHub scope. Name the stage head source, subagent writes after handoff and the same opt-in gate during an away lease. | fixed here |
 | Spec index | #598, #559, #609–#611, #614, #618, #620–#622, #625, #627. Index 0.4.1, update the 0.4.0 tag and mark the version-flow and output work implemented. Name the stage head source, shared cap, reset and handoff permissions. | fixed here |
-| Changelog `Unreleased` | All 27 PRs above. Add the assignment writer order (#619), ungrouped-entry carry (#621) and release-stage brief validation (#622). Spec-only and test-only changes are recorded above where they add no product behavior. Name the hosted head source (#625) and retain the merged auto-gate entry (#627). | fixed here |
+| Changelog `Unreleased` | Screened against all 28 PRs above. Add the assignment writer order (#619), ungrouped-entry carry (#621) and release-stage brief validation (#622). Spec-only and test-only changes are recorded above where they add no product behavior. Name the hosted head source (#625) and retain the merged auto-gate entry (#627). The diagram updates (#626) are recorded in the Diagrams section. | fixed here |
 | Version flow spec | #625. Defines the hosted branch head and uses unit bases for unit evidence. | matches |
 | Route evidence, auto-gate and token-budget specs | #627. Documents the branch decision, cap, checkout lookup, exemptions and future checkout, including the sizes of the two denial messages and notices. | matches |
 | `CLAUDE.md` auto-gate rule | #627. Describes the target checkout, memory-only inputs, decision types, cap, reset and notices. | matches |
@@ -94,7 +95,7 @@ Each surface was screened against all 27 first-parent merge diffs. The PR number
 
 ### Diagrams
 
-The light and dark sources on the #626 branch have the same labels. Results refer to that branch's sources, renders and README descriptions. The release gate stays open until the diagram pull request merges and any remaining drift is fixed or deferred by the owner.
+The light and dark sources merged in #626 have the same labels. Results refer to the merged sources, renders and README descriptions.
 
 | Files | PRs and panel checked | Result |
 | --- | --- | --- |

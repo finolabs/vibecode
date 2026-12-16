@@ -925,14 +925,26 @@
     {
       "version": "0.4.1",
       "items": [
-        {"id":"0.4.1/auto-gate-branch","kind":"info","text":"Claude Code auto gate: handoff opens starts/subagent edits; host edits need target-checkout keep. Paths in memory. 3 denials/branch/14 days, then allow with notice. New decision resets count."},
+        {
+          "id": "0.4.1/auto-gate-branch",
+          "kind": "info",
+          "text": "Claude Code auto gate: handoff opens starts and subagent edits. Host edits need a keep in the target checkout. Paths stay in memory. After 3 denials per branch in 14 days, calls pass with a notice."
+        },
         {
           "id": "0.4.1/keep-missing",
           "kind": "info",
           "text": "record.py keep --reason needs-context needs --missing: live-state, user-turns, observed-only or too-large."
         },
-        {"id":"0.4.1/version-flow","kind":"info","text":"Release PR head (hosted branch head pre-PR): full suite, then security. Both for hotfixes/one-unit releases. Unit security: add=security."},
-        {"id":"0.4.1/setup-three-commands","kind":"info","text":"/setup, /setup project, /setup doctor. One table, one yes. A prompt per grant (/setup output). Roles to delegation. Rerun /setup instructions: AGENTS.md into project CLAUDE.md."},
+        {
+          "id": "0.4.1/version-flow",
+          "kind": "info",
+          "text": "With release-branch on, the full suite and security review run once per open version (hotfixes and one-unit releases keep both). Keep security per unit with add=security."
+        },
+        {
+          "id": "0.4.1/setup-three-commands",
+          "kind": "info",
+          "text": "/setup, /setup project, /setup doctor. One table, one yes. A prompt per grant (/setup output). Rerun /setup instructions to import AGENTS.md in project CLAUDE.md."
+        },
         {
           "id": "0.4.1/handover-coordinator",
           "kind": "info",
