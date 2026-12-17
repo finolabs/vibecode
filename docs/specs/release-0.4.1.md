@@ -1,6 +1,6 @@
 # Release 0.4.1
 
-Status: in progress. The version branch includes the 41 merged pull requests listed below. The diagram update and release gates are open.
+Status: in progress. The version branch includes the 42 merged pull requests listed below. The diagram update and release gates are open.
 
 ## Why 0.4.1
 
@@ -8,7 +8,7 @@ Setup offers Default or Advanced and previews project Git changes. Release branc
 
 ## Already merged
 
-All 41 pull request merges in `v0.4.0..dc993d8d` on the original release branch first-parent history, in landing order.
+All 41 pull request merges in `v0.4.0..dc993d8d` on the original release branch first-parent history, in landing order, followed by #641.
 
 | PR | Merge | What users see |
 | --- | --- | --- |
@@ -53,6 +53,7 @@ All 41 pull request merges in `v0.4.0..dc993d8d` on the original release branch 
 | #638 | `a9ea63c0` | Project setup previews Git excludes, config, shared ignore removals and stale pre-push hook repair. Doctor checks those settings, the main checkout and merged worktrees. Approved shared ignore removals form one commit. |
 | #639 | `c3adc4e8` | Bash observation selects foreign checkouts using possible write paths, directory changes and inputs piped to commands that can write. Ordinary read-only operands and the plugin script operand stay out of that selection. |
 | #640 | `dc993d8d` | Setup can save three review stance lines with the five scale lines. Review briefs print saved values or point to applicable instructions and the fallback. In every round with an approved stance, only in-scope Critical or High security findings block, including `NEEDS-VALIDATION`. Without an approved stance, the strict fallback applies. |
+| #641 | `c7d91987` | Aligns the version manifests, changelog, release record and product documentation with 0.4.1. |
 
 ## Release gate
 
@@ -118,18 +119,18 @@ The original review covered the 29 merges through `4a6cd3c6`. The rows below rec
 
 Reviewed all ten diagram sources and their two themes. These rows also cover the renders and README descriptions for the next diagram pull request. The diagram sources give the review sequence without stating a security blocking threshold.
 
-| Diagram | What needs updating | Result | #640 check |
+| Diagram | What it shows | Result | #640 check |
 | --- | --- | --- | --- |
-| `afk-mechanism` | The decision ladder omits the covered one-task host exception and named quota grant for one run (#632, #637). | Open | Lease and dispatch flow still applies. |
-| `assignment-matrix` | The routing example omits the equal-install 5-hour preference and the owner's named-install quota exception (#633, #637). | Open | Review role assignment still applies. |
-| `away-decision-sequence` | The decision and dispatch sequence omits the covered host exception and the named quota grant that a start consumes (#632, #637). | Open | Away decisions and dispatch still apply. |
-| `delegation-sequence` | The route and start omit the 5-hour preference and quota mark. Briefs omit release scale. Unit review and merge omit Light evidence and its head-bound merge signal (#633–#635, #637). | Open | Show the stance or fallback in the generated review brief. |
-| `host-vs-vibecode` | The unit merge panel assumes a reviewed unit and omits the Light evidence tiers and uncovered code review at version head (#635). | Open | Version security review still follows full tests. |
-| `request-to-merge` | The proof and approval lanes omit Tiny, Small and Large evidence and the Light merge signal into the release branch (#635). | Open | Review order still applies. |
-| `session-health` | Compact startup can show the whole handover or its first part with the full read command. Recent stored outputs appear only when there is room. Claude Code can check the handover code in the first reply (#631). | Open | Session health flow still applies. |
-| `settings-scopes` | The approval flow needs Default and Advanced. Show Light review settings, project release scale, the Git row and local Git scope (#634, #635, #638). | Open | Show the stance with the scale under one project approval. |
-| `skills-architecture` | Show Default and Advanced, project Git and doctor, compact handover priority, and Light units and release scale in the release stage (#631, #634, #635, #638). | Open | Show where setup saves the stance and where security review uses it. |
-| `task-lifecycle` | Replace the branch write decision and denial cap with the host role, Markdown limit, office minor edits and owner exception. Keep the recognized Bash start decision. Add Light unit evidence before version tests and review (#629, #632, #635, #636). | Open | The review loop still applies. |
+| `afk-mechanism` | Covered host task and one-run quota grant (#632, #637). | Fixed here | Lease and dispatch flow still applies. |
+| `assignment-matrix` | Equal-install 5-hour preference and turn-scoped quota exception (#633, #637). | Fixed here | Review role assignment still applies. |
+| `away-decision-sequence` | Covered host task and quota grant consumed at start (#632, #637). | Fixed here | Away decisions and dispatch still apply. |
+| `delegation-sequence` | 5-hour preference, quota marks, release scale, and Light evidence and merge signal at unit head (#633–#635, #637). | Fixed here | Show the stance or fallback in the generated review brief. |
+| `host-vs-vibecode` | Light evidence tiers and remaining code reviews at version head (#635). | Fixed here | Version security review still follows full tests. |
+| `request-to-merge` | Tiny, Small and Large proof tiers and Light merge signal (#635). | Fixed here | Review order still applies. |
+| `session-health` | Compact handover priority, room for stored output, and first-reply code check (#631). | Fixed here | Session health flow still applies. |
+| `settings-scopes` | Default and Advanced setup, Light settings, release scale and local Git scope (#634, #635, #638). | Fixed here | Show the stance with the scale under one project approval. |
+| `skills-architecture` | Setup choices, project Git and doctor, compact handover, and release scale and Light units (#631, #634, #635, #638). | Fixed here | Show where setup saves the stance and where security review uses it. |
+| `task-lifecycle` | Host write limits, recognized Bash starts, owner exception and Light evidence before version checks (#629, #632, #635, #636). | Fixed here | The review loop still applies. |
 
 ## Deferred to 0.4.2
 

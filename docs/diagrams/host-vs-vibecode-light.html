@@ -14,10 +14,10 @@ svg{width:100%;min-width:900px;display:block}
 </style></head><body><div class="frame">
 <p class="eyebrow">Architecture · finolabs-vibecode</p>
 <h1>The host splits the task; finolabs-vibecode governs it</h1>
-<p class="sub">The host splits and continues work inside a task. finolabs-vibecode routes and verifies the work, checks reviews and gates merge. With release flow enabled, reviewed units merge before the version tests and security review.</p>
+<p class="sub">The host splits and continues work inside a task. finolabs-vibecode routes work and checks its proof. In release flow, units land with their required evidence before the version tests and reviews.</p>
 <svg viewBox="0 0 1280 600" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="host-vs-vibecode-light-title host-vs-vibecode-light-desc">
 <title id="host-vs-vibecode-light-title">The host splits the task; finolabs-vibecode governs it</title>
-<desc id="host-vs-vibecode-light-desc">The host uses subagents, teams, loops, goals and schedules inside a task. finolabs-vibecode routes work across vendors and checks the worker’s tests and receipt at its head. A standalone pull request carries its required checks and reviews at its own head. With an open release branch and release flow enabled, each unit gets its required code, docs or UI reviews and merges into that branch. Once all units merge, the full suite runs at the version head, then security reviews the tested version. The release gate requires review coverage, clean full-suite proof and security approval at its head. Merge requires merge_check.py and owner approval unless auto-merge applies.</desc>
+<desc id="host-vs-vibecode-light-desc">The host uses subagents, teams, loops, goals and schedules inside a task. finolabs-vibecode routes work across vendors and checks the worker’s tests and receipt at its head. A standalone pull request carries its required checks and reviews at its own head. With release flow enabled, Light Tiny units need a build or syntax check, Small units need affected existing tests once, and Large units also need reviews due. A Light unit can merge into the release branch on LIGHT UNIT MERGE OK at its checked head. Once all units merge, the full suite runs at the version head, then security reviews the tested version and code review covers commits without prior coverage. The release gate requires review coverage, clean full-suite proof and security approval at its head. Full units and standalone pull requests use owner approval or eligible auto-merge. The release pull request needs owner approval.</desc>
 <defs><marker id="host-vs-vibecode-light-default" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#5B5B79"/></marker></defs>
 <rect width="100%" height="100%" fill="#F7F7FB"/>
 <text x="40" y="72" fill="#0B0B17" font-size="12" font-weight="500" font-family="'JetBrains Mono', ui-monospace, monospace" letter-spacing="0.14em">FINOLABS-VIBECODE · AROUND THE TASK</text>
@@ -60,27 +60,27 @@ svg{width:100%;min-width:900px;display:block}
 <rect x="680" y="112" width="160" height="116" rx="8" fill="#F7F7FB"/>
 <rect x="680" y="112" width="160" height="116" rx="8" fill="#FFFFFF" stroke="rgba(11,11,23,0.70)" stroke-width="1"/>
 <text x="760" y="144" fill="#0B0B17" font-size="16" font-weight="600" font-family="'Space Grotesk', system-ui, sans-serif" text-anchor="middle">verify</text>
-<text x="760" y="164" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">worker: own tests</text>
-<text x="760" y="180" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">standalone: checks</text>
-<text x="760" y="196" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">version: run suite</text>
-<text x="760" y="212" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">after all units</text>
+<text x="760" y="164" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">Tiny: build/syntax</text>
+<text x="760" y="180" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">Small: tests once</text>
+<text x="760" y="196" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">Large: + reviews</text>
+<text x="760" y="212" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">proof at head</text>
 </g>
 <g class="node">
 <rect x="880" y="112" width="160" height="116" rx="8" fill="#F7F7FB"/>
 <rect x="880" y="112" width="160" height="116" rx="8" fill="#FFFFFF" stroke="rgba(11,11,23,0.70)" stroke-width="1"/>
 <text x="960" y="144" fill="#0B0B17" font-size="16" font-weight="600" font-family="'Space Grotesk', system-ui, sans-serif" text-anchor="middle">Review gate</text>
-<text x="960" y="164" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">unit: by content</text>
-<text x="960" y="180" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">version: security</text>
-<text x="960" y="196" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">after clean tests</text>
-<text x="960" y="212" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">another family</text>
+<text x="960" y="164" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">unit: reviews due</text>
+<text x="960" y="180" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">full suite first</text>
+<text x="960" y="196" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">version: security</text>
+<text x="960" y="212" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">code still due</text>
 </g>
 <g class="node">
 <rect x="1080" y="112" width="160" height="116" rx="8" fill="#F7F7FB"/>
 <rect x="1080" y="112" width="160" height="116" rx="8" fill="#EDDFF7" stroke="#4B1E73" stroke-width="1.2"/>
 <text x="1160" y="144" fill="#0B0B17" font-size="16" font-weight="600" font-family="'Space Grotesk', system-ui, sans-serif" text-anchor="middle">Merge</text>
-<text x="1160" y="164" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">unit: reviewed</text>
-<text x="1160" y="180" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">version: coverage</text>
-<text x="1160" y="196" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">tests + security</text>
+<text x="1160" y="164" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">Light: head signal</text>
+<text x="1160" y="180" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">Full: yes or auto</text>
+<text x="1160" y="196" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">release: owner yes</text>
 <text x="1160" y="212" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">merge_check.py</text>
 </g>
 <g class="node">
@@ -104,7 +104,7 @@ svg{width:100%;min-width:900px;display:block}
 <text x="1060" y="384" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">keep an agent taking turns</text>
 <text x="1060" y="404" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">within host permissions</text>
 </g>
-<text x="40" y="496" fill="#5B5B79" font-size="16" font-family="'Space Grotesk', system-ui, sans-serif" font-style="italic">The host splits work. Vibecode checks what reaches main. Merge needs your go unless auto-merge applies.</text>
+<text x="40" y="496" fill="#5B5B79" font-size="16" font-family="'Space Grotesk', system-ui, sans-serif" font-style="italic">Light units land on LIGHT UNIT MERGE OK at their checked head. The release needs its own owner approval.</text>
 <line x1="40" y1="528" x2="1240" y2="528" stroke="rgba(11,11,23,0.12)" stroke-width="0.8"/>
 <text x="40" y="560" fill="#5B5B79" font-size="12" font-weight="500" font-family="'JetBrains Mono', ui-monospace, monospace" letter-spacing="0.14em">LEGEND</text>
 <rect x="140" y="548" width="32" height="16" rx="4" fill="rgba(91,91,121,0.10)" stroke="#8B8BA6" stroke-width="1" stroke-dasharray="4,3"/>

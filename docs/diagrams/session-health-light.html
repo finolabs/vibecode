@@ -14,10 +14,10 @@ svg{width:100%;min-width:900px;display:block}
 </style></head><body><div class="frame">
 <p class="eyebrow">Loop · finolabs-vibecode</p>
 <h1>Session health and host takeover</h1>
-<p class="sub">Tidy prepares for compaction and saves at milestones and low quota. After compaction the session-start hook can restore the handover, list saved output and remind you of the release stage. Handoff uses a shared stop procedure before a replacement takes over.</p>
+<p class="sub">Tidy saves a handover before compaction, at milestones and on low quota. Compact startup prioritizes the handover over recent outputs. Handoff uses a shared stop procedure before a replacement takes over.</p>
 <svg viewBox="0 0 1280 716" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="session-health-light-title session-health-light-desc">
 <title id="session-health-light-title">Session health and host takeover</title>
-<desc id="session-health-light-desc">Tidy keeps titles current and reads context size from the status line or probe. The steward recommends preparing a handover from the first band. After compaction Claude Code and Codex declare a session-start hook that restores the handover, lists up to five stored outputs from the session when available and shows the saved release stage when applicable. Antigravity uses the manual handover. Coordinators save at milestones and low quota. For handoff all or a replacement, the outgoing coordinator stops its loop, safely settles runs it started, then verifies a handover with run states and blockers. The replacement surveys repositories, takes the ones selected by the user, checks the handover against Git, pull requests and the ledger, confirms holder status and updates the coordinator registry only with a verified session ID.</desc>
+<desc id="session-health-light-desc">Tidy keeps titles current and reads context size from the status line or probe. The steward recommends preparing a handover from the first band. After compaction Claude Code and Codex declare a session-start hook that shows the whole saved handover when it fits, or an excerpt and a command to read it in full when cut. If an excerpt cannot fit, the hook can show just the notice and read command. Recent stored outputs appear only if room remains, and the saved release stage can appear when applicable. On Claude Code, a transcript check can verify the handover code in the first reply. Antigravity uses the manual handover. Coordinators save at milestones and low quota. For handoff all or a replacement, the outgoing coordinator stops its loop, safely settles runs it started, then verifies a handover with run states and blockers. The replacement surveys repositories, takes the ones selected by the user, checks the handover against Git, pull requests and the ledger, confirms holder status and updates the coordinator registry only with a verified session ID.</desc>
 <defs><marker id="session-health-light-default" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#5B5B79"/></marker><marker id="session-health-light-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4B1E73"/></marker><marker id="session-health-light-link" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#14627A"/></marker></defs>
 <rect width="100%" height="100%" fill="#F7F7FB"/>
 <path d="M360,96 H480" fill="none" stroke="#5B5B79" stroke-width="1.2" marker-end="url(#session-health-light-default)"/>
@@ -72,10 +72,10 @@ svg{width:100%;min-width:900px;display:block}
 <rect x="40" y="272" width="320" height="124" rx="8" fill="#F7F7FB"/>
 <rect x="40" y="272" width="320" height="124" rx="8" fill="#FFFFFF" stroke="rgba(11,11,23,0.70)" stroke-width="1"/>
 <text x="200" y="298" fill="#0B0B17" font-size="16" font-weight="600" font-family="'Space Grotesk', system-ui, sans-serif" text-anchor="middle">After compaction</text>
-<text x="200" y="320" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">restore saved handover</text>
-<text x="200" y="338" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">list up to 5 stored outputs</text>
-<text x="200" y="356" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">show saved release stage</text>
-<text x="200" y="374" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">remind to check the title</text>
+<text x="200" y="320" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">whole handover when it fits</text>
+<text x="200" y="338" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">excerpt + full read command if cut</text>
+<text x="200" y="356" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">recent outputs if room remains</text>
+<text x="200" y="374" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">show saved stage · check title</text>
 </g>
 <g class="node">
 <rect x="40" y="420" width="320" height="112" rx="8" fill="#F7F7FB"/>
@@ -105,8 +105,8 @@ svg{width:100%;min-width:900px;display:block}
 <text x="1080" y="524" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">update registry only with</text>
 <text x="1080" y="542" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">a verified coordinator ID</text>
 </g>
-<text x="40" y="584" fill="#5B5B79" font-size="16" font-weight="400" font-family="'Space Grotesk', system-ui, sans-serif" text-anchor="start">Re-injection is declared on Claude Code and Codex; live delivery is unverified. Antigravity keeps the manual handover,</text>
-<text x="40" y="608" fill="#5B5B79" font-size="16" font-weight="400" font-family="'Space Grotesk', system-ui, sans-serif" text-anchor="start">and the probe does not cover it. On Claude Code and Codex the nudge asks for tidy at both chosen bands.</text>
+<text x="40" y="584" fill="#5B5B79" font-size="16" font-weight="400" font-family="'Space Grotesk', system-ui, sans-serif" text-anchor="start">On Claude Code, handover_state.py check looks for the handover code in the first reply. Live delivery is unverified.</text>
+<text x="40" y="608" fill="#5B5B79" font-size="16" font-weight="400" font-family="'Space Grotesk', system-ui, sans-serif" text-anchor="start">Antigravity uses manual handover. On Claude Code and Codex the nudge asks for tidy at both chosen bands.</text>
 <line x1="40" y1="644" x2="1240" y2="644" stroke="rgba(11,11,23,0.12)" stroke-width="0.8"/>
 <text x="40" y="676" fill="#5B5B79" font-size="12" font-weight="500" font-family="'JetBrains Mono', ui-monospace, monospace" letter-spacing="0.14em" text-anchor="start">LEGEND</text>
 <rect x="160" y="664" width="32" height="16" rx="4" fill="#FFFFFF" stroke="rgba(11,11,23,0.70)" stroke-width="1"/>
