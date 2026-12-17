@@ -24,17 +24,21 @@ Only after the explicit yes run `python3 -I <this skill folder>/scripts/project_
 
 ## Compatibility with 0.4.0
 
-Update every plugin install on this machine before setting `release_flow.unit_review`, `unit-review` or `release-scale`. In 0.4.0, `release_flow.unit_review` makes the reader reject the machine settings file, so every machine opt-in reads as off, including the shared sandbox. Either project key, `unit-review` or `release-scale`, makes 0.4.0 reject only that repository's project settings file.
+Update every plugin install on this machine before saving `output_cut`, `release_flow.unit_review`, `unit-review` or `release-scale`. 0.4.0 rejects the machine settings file if it contains `output_cut` or `release_flow.unit_review`, so every machine opt-in reads as off, including the shared sandbox. With `unit-review` or `release-scale`, 0.4.0 rejects only that repository's project settings file.
 
 ## Unit reviews
 
-`unit-review` accepts `light` or `full`. Use the same approved project settings file and digest as the other release keys. An absent key inherits the user's choice, defaulting to Full. An unapproved or unreadable project file keeps Full. Show the value and its source from `settings --show release`; an absent policy line means Full. At user scope set `release_flow.unit_review` with the [release flow writer](release-flow.md), keeping the existing `release_branch` and `dev_build` values (both false in a new area). At project scope use `project_progress.py settings --set unit-review=<light|full>`, then verify the value. Undo with `settings --clear unit-review` to inherit the user choice. Use the settings approval at either scope.
+See [0.4.0 compatibility](#compatibility-with-040) before setting a unit review policy.
+
+`unit-review` accepts `light` or `full` in the approved project settings file. An absent key inherits the user's choice, defaulting to Full. An unapproved or unreadable file keeps Full. Show the value and source from `settings --show release`; an absent policy line means Full. At user scope set `release_flow.unit_review` with the [release flow writer](release-flow.md), keeping `release_branch` and `dev_build` (both false in a new area). At project scope use `project_progress.py settings --set unit-review=<light|full>`, then verify the value. Undo with `settings --clear unit-review` to inherit the user choice. Use the settings approval at either scope.
 
 In Advanced, “Test only when asked” means the writer writes and runs no tests unless requested, reports “not tested”, and accounts for repository and hosted checks. At project scope use the standalone line `Test policy: on request` after approving the instruction file preview, and set Full. Those unit merges need the owner's go or an existing auto-merge grant. For a user-wide choice save the approved preference in the user's instructions and set the Full user default. Name any repository that explicitly overrides it. Keep the release's full-suite requirement and stricter repository rules visible. Undo by removing the approved instruction and restoring the unit review choice. See [instruction file preview](instructions/procedure.md).
 
 ## Release scale
 
-The approved `release-scale` key holds the scale and review stance in the project settings file and uses its approval digest. It needs no metrics consent. `project_progress.py settings --show release` shows the approved value. If it is missing or unreadable, the automatic proportion check stays quiet.
+See [0.4.0 compatibility](#compatibility-with-040) before saving a release scale.
+
+The approved `release-scale` key stores the scale and review stance in the project settings file under its approval digest. It needs no metrics consent. Show it with `project_progress.py settings --show release`. If it is missing or unreadable, the automatic proportion check stays quiet.
 
 Point to the repository's instructions or constitution when they already state the scale and stance. Where a project states neither, a scale and stance in the user's instructions cover it. Point to that source and skip the scale question in either case. Otherwise use repository evidence such as the README, constitution, CI matrix and pinned tool versions to recommend the stance alongside the scale in the existing question and approval.
 
