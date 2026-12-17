@@ -1099,8 +1099,8 @@ class HostRoleGateTest(unittest.TestCase):
                            "tool_input": data, "session_id": "fixture-session", "prompt_id": turn,
                            "tool_use_id": ident, **values})
 
-    def hook(self, payload, setup=""):
-        proc = subprocess.run(self.argv(HOOK, setup), input=payload, env=self.env,
+    def hook(self, payload, setup="", script=HOOK):
+        proc = subprocess.run(self.argv(script, setup), input=payload, env=self.env,
                               capture_output=True, text=True, timeout=5)
         self.assertEqual((proc.returncode, proc.stderr), (0, ""))
         return json.loads(proc.stdout)["hookSpecificOutput"] if proc.stdout else {}
@@ -2260,6 +2260,93 @@ auto_gate.open_run("fixture-handoff", checkout.branch(), checkout.identity, True
         self.assertEqual(self.bash(command, turn="next",
                                    setup="import auto_gate_bash\ndef fail(*a, **k): raise OSError()\nauto_gate_bash.snapshot = fail"), {})
         self.assertEqual(self.bash(command, turn="next", kind="PostToolUse"), {})
+
+    def plugin_checkout(self, script_body):
+        plugin = self.home / "plugin-fixture"
+        plugin.mkdir()
+        self.git("init", "-q", "-b", "fixture-plugin", cwd=plugin)
+        scripts = plugin / "scripts"
+        scripts.mkdir()
+        (scripts / HOOK.name).write_bytes(HOOK.read_bytes())
+        script = scripts / "fixture-route.py"
+        script.write_text(script_body)
+        (plugin / "tracked.txt").write_text("original\n")
+        self.git("add", ".", cwd=plugin)
+        self.git("commit", "-qm", "Initial plugin fixture", cwd=plugin)
+        self.env["CLAUDE_PLUGIN_ROOT"] = str(plugin)
+        return plugin, script
+
+    def plugin_bash(self, plugin, command, **options):
+        # Use the fixture hook's path for root validation and the shipped modules.
+        setup = f"sys.path.insert(0, {str(HOOK.parent)!r})"
+        payload = self.payload("Bash", {"command": command}, **options)
+        return self.hook(payload, setup=setup, script=plugin / "scripts" / HOOK.name)
+
+    def assert_foreign_fast_forward_is_quiet(self, plugin, command):
+        upstream = self.home / "upstream-fixture"
+        self.git("worktree", "add", "-qb", "fixture-upstream", str(upstream), cwd=plugin)
+        (upstream / "tracked.txt").write_text("advanced by another process\n")
+        self.git("commit", "-qam", "Advance plugin fixture", cwd=upstream)
+        self.assertEqual(self.plugin_bash(plugin, command), {})
+        self.execute_bash(command)
+        self.git("merge", "--ff-only", "fixture-upstream", cwd=plugin)
+        self.assertEqual((plugin / "tracked.txt").read_text(), "advanced by another process\n")
+        self.assertEqual(self.plugin_bash(plugin, command, kind="PostToolUse"), {})
+        self.assertEqual(self.plugin_bash(plugin, "mkdir next", ident="next"), {})
+
+    def test_plugin_script_operand_ignores_foreign_fast_forward(self):
+        plugin, script = self.plugin_checkout("print('route fixture')\n")
+        command = shlex.join(["python3", "-I", str(script), "pick"])
+        self.assert_foreign_fast_forward_is_quiet(plugin, command)
+
+    def test_harmless_link_ignores_foreign_fast_forward_beside_writing_link(self):
+        plugin, _ = self.plugin_checkout("")
+        command = shlex.join(["cat", str(plugin / "tracked.txt")]) + " && mkdir next"
+        self.assert_foreign_fast_forward_is_quiet(plugin, command)
+
+    def test_script_outside_plugin_root_observes_named_checkout(self):
+        plugin, script = self.plugin_checkout("")
+        outside = self.worktree / script.name
+        outside.write_text("from pathlib import Path\nPath(__file__).with_name('tracked.txt').write_text('changed')\n")
+        alias = plugin / "scripts" / "alias.py"
+        alias.symlink_to(outside)
+        command = shlex.join(["python3", "-I", str(alias)])
+        self.assertEqual(self.plugin_bash(plugin, command), {})
+        self.execute_bash(command)
+        self.assertIn("Bash changed a file", self.plugin_bash(plugin, command, kind="PostToolUse")["additionalContext"])
+
+    def test_literal_redirect_to_foreign_checkout_is_denied(self):
+        target = self.worktree / "tracked.txt"
+        self.assertIn("another agent writes this file", self.deny(self.bash("printf x > " + shlex.quote(str(target)))))
+        self.assertEqual(target.read_text(), "original\n")
+
+    def test_plugin_script_beside_separate_writer_observes_plugin_checkout(self):
+        plugin, script = self.plugin_checkout("")
+        writer = self.home / "fixture-write.py"
+        writer.write_text("from pathlib import Path\nimport sys\nPath(sys.argv[1]).write_text('changed')\n")
+        command = shlex.join(["python3", "-I", str(script)]) + " && " + shlex.join(
+            ["python3", "-I", str(writer), str(script)])
+        self.assertEqual(self.plugin_bash(plugin, command), {})
+        self.execute_bash(command)
+        self.assertIn("Bash changed a file", self.plugin_bash(plugin, command, kind="PostToolUse")["additionalContext"])
+
+    def test_plugin_paths_used_as_script_arguments_or_inline_inputs_stay_observed(self):
+        body = ("from pathlib import Path\nimport sys\n"
+                "target = Path(sys.argv[1]) if len(sys.argv) > 1 else Path.cwd().parent / 'plugin-fixture/tracked.txt'\n"
+                "getattr(target, 'write_text')('changed')\n")
+        plugin, script = self.plugin_checkout(body)
+        target = plugin / "tracked.txt"
+        invocations = (shlex.join(["python3", "-I", str(script), str(target)]),
+                       shlex.join(["python3", "-c", body, str(target)]),
+                       "python3 - < " + shlex.quote(str(script)))
+        for index, invocation in enumerate(invocations):
+            with self.subTest(case=index):
+                target.write_text("original\n")
+                turn = f"fixture-turn-{index}"
+                self.assertEqual(self.plugin_bash(plugin, invocation, turn=turn), {})
+                self.execute_bash(invocation)
+                warning = self.plugin_bash(plugin, invocation, turn=turn, kind="PostToolUse")
+                self.assertIn("Bash changed a file", warning["additionalContext"])
 
     def concurrent_hooks(self, events):
         """Release two hook processes at the lock boundary without a sleep."""

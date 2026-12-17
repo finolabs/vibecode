@@ -945,7 +945,7 @@ def bash_event(gate, bash, event, kind, data, cwd, root, turn):
         return None
     from shell_writes import read
 
-    reading = read(command, os.fspath(cwd), os.fspath(gate.dr.account_home()))
+    reading = read(command, os.fspath(cwd), os.fspath(gate.dr.account_home()), plugin_root=root)
     if reading is None:
         return None
     control = None if reading.harmless else bash.control_call(command, cwd, root)
