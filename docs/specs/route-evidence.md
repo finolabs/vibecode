@@ -1,6 +1,6 @@
 # Route evidence: delegate by the matrix, per branch
 
-Status: accepted; the owner approved the rule text in "Rule text" and decisions D1 to D6 as recommended on 15/12/2026; the owner approved the handoff and file-target rules on 16/12/2026. Rule and code land together in one pull request for 0.4.1.
+Status: accepted; the owner approved the rule text in "Rule text" and decisions D1 to D6 as recommended on 15/12/2026; the owner approved the handoff and file-target rules on 16/12/2026. The branch-write rules below record the development design. The host role gate governs writes in 0.4.1.
 
 > The [host role gate](host-role-gate.md) supersedes the historical write, subagent, denial-count and keep rules below for 0.4.1. Current decisions still open recognized Bash starts for 14 days. The lexical start grammar and route evidence remain applicable.
 

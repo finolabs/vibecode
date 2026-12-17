@@ -124,9 +124,9 @@ A house style (colours, catalog, wording rules of an organization) belongs in th
 
 ## In a release
 
-In `auto`, delegate the checks and fixes below.
+In `auto`, delegate these steps.
 
-1. Run the script and walk the agent items above on the release branch.
-2. Fix each FAIL in the release pull request. For an item you do not fix, write one line in the pull request body: the item id, why not, and who decides.
-3. List PENDING owner decisions in the release proposal; the release waits for them only when the owner says so.
-4. Rerun the script on the final commit before the tag.
+1. Run the script and agent checks on the release branch.
+2. Fix FAILs or record each item ID, reason and decision owner in the release pull request.
+3. List PENDING decisions in the release proposal. Wait for the decisions the owner requires.
+4. Rerun the script before tagging the final commit.

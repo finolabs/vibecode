@@ -68,6 +68,9 @@ reads as unset. Once an approval exists, a file that is missing, unreadable, uns
 is broken: capacity reads unknown (`parallel_slots.py` exits 3), the ledger join reads unknown instead
 of the folder name, the task file is off, and the session-start line says the settings need setup again.
 An unset file uses the folder name for the ledger, no task file, and a parallel limit of 3 with no caps.
+
+Since 0.4.1 the schema also accepts the release keys `unit-review` (`full` or `light`) and `release-scale` (an object with five text fields). The approved release scale is printed in delegated release-unit briefs.
+
 `## Project settings`, `## Project labels` and the global `Ledger project:`/`Task file:` lines left in
 `host.md` are never read. Checkup flags an unmatched ledger mapping without disclosing project names.
 

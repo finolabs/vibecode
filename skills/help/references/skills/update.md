@@ -19,4 +19,5 @@ Typed by the user only.
 - `/update` always means the official release, also when you are on a `-dev` build now; it then switches the plugin to the release source and says so first. `/update dev` is the only way to the development build.
 - `/update whats-new` only shows the checklist; it installs and changes nothing.
 - After an upgrade to 0.4.0 the checklist offers to move your machine settings from `host.md` to `settings.json` (`/setup convert`, with a preview and a backup); update the plugin on every host first, because an older plugin then reads every opt-in as off. The checklist keeps the step open if a converted install loses its settings file.
+- Before saving a unit review policy, follow the all-install upgrade warning in [Project settings](../../../setup/references/project-settings.md#unit-reviews).
 - `FNL_UPDATE_CHECK=off` stops the daily check, the notices and these helper commands.

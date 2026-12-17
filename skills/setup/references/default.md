@@ -8,6 +8,8 @@ Use the table below as the screen. Render only rows or parts that apply to the s
 
 ## One screen
 
+Update every plugin install on this machine before setting `release_flow.unit_review` or `unit-review`, because 0.4.0 rejects the settings file and treats every opt-in, including the shared sandbox, as off.
+
 | Setting | What turns on, what it uses and what it can stop | How to turn it off |
 | --- | --- | --- |
 | Unit reviews and tests | Light reviews for release units. The merge check reads the base instructions, changed paths and lines, the pull request head's check results and local receipts. A Tiny unit needs a build or syntax check. Small needs the affected tests once. Large also needs the reviews due. The coordinator may merge a light unit into the release branch on `LIGHT UNIT MERGE OK` at its head. A standing instruction to always ask before a merge still applies. Show when the repository requires full units or has no usable check. | Set unit reviews to Full in Advanced. |
