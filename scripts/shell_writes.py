@@ -38,12 +38,18 @@ UNSUPPORTED = {"if", "then", "else", "elif", "fi", "while", "until", "case",
 @dataclass
 class Writes:
     targets: list = field(default_factory=list)
+    nonmoving_targets: list = field(default_factory=list)
     applies: list = field(default_factory=list)
     paths: list = field(default_factory=list)
     opaque: bool = False
     moves: bool = False
     harmless: bool = True
     placement: tuple | None = None
+    unlisted: bool = False
+
+    @property
+    def complete_targets(self):
+        return not (self.opaque or self.unlisted)
 
 
 class Unreadable(ValueError):
@@ -585,11 +591,16 @@ class Reader:
         self.isdir = isdir
         self.budget = Budget()
         self.result = Writes()
-        self.targets, self.applies, self.paths = set(), set(), set()
+        self.targets, self.nonmoving_targets, self.applies, self.paths = set(), set(), set(), set()
         self.scripts = {}
 
     def uncertain(self):
         self.result.opaque = True
+        self.result.harmless = False
+
+    def unlisted_writes(self):
+        """The shell syntax is known, but the command can write beyond its listed targets."""
+        self.result.unlisted = True
         self.result.harmless = False
 
     def word(self, text, state, assignment=False):
@@ -625,13 +636,15 @@ class Reader:
             self.paths.add(path)
         return path
 
-    def target(self, word, cwd):
+    def target(self, word, cwd, *, moving=False):
         path = self.path(word, cwd)
         if path is None:
             self.uncertain()
         elif path != "/dev" and not path.startswith("/dev/"):
             self.result.harmless = False
             self.targets.add(path)
+            if not moving:
+                self.nonmoving_targets.add(path)
             self.scripts.pop(path, None)
             return path
         return None
@@ -651,11 +664,11 @@ class Reader:
             else:
                 self.scripts[path] = body
 
-    def transfer(self, sources, dest, cwd, *, move=False, directory=None):
+    def transfer(self, sources, dest, cwd, *, move=False, directory=None, moving=False):
         dest_path = self.path(dest, cwd)
         for source in sources:
             if move:
-                self.target(source, cwd)
+                self.target(source, cwd, moving=moving)
             elif self.path(source, cwd) is None:
                 self.uncertain()
         if dest_path is None:
@@ -668,13 +681,13 @@ class Reader:
                 self.uncertain()
                 return
         if not directory:
-            self.target(dest_path, cwd)
+            self.target(dest_path, cwd, moving=moving)
             return
         for source in sources:
             if UNKNOWN in source or not source or os.path.basename(source.rstrip("/")) in ("", ".", ".."):
                 self.uncertain()
             else:
-                self.target(os.path.join(dest_path, os.path.basename(source.rstrip("/"))), cwd)
+                self.target(os.path.join(dest_path, os.path.basename(source.rstrip("/"))), cwd, moving=moving)
 
     def document(self, redirect, state):
         if not redirect.word.bare:
@@ -894,10 +907,10 @@ class Reader:
             self.sed(args, cwd)
         elif name == "awk":
             if not read_awk(args, operands):
-                self.result.harmless = False
+                self.unlisted_writes()
         elif name in CHECKED_READS:
             if not CHECKED_READS[name](args):
-                self.result.harmless = False
+                self.unlisted_writes()
         elif name in ("cp", "mv", "install"):
             self.copy_command(name, args, cwd)
         elif name == "tee":
@@ -933,12 +946,15 @@ class Reader:
             output = literal_output(name, args)
         elif name in ("test", "[") and set(args) & {"-v", "-R"}:
             self.result.harmless = False
+        elif name == "mkdir":
+            self.result.harmless = False
         elif name not in READ_ONLY:
             self.result.harmless = False
-            if "/" in cmd:
-                script = self.path(cmd, cwd)
-                if script in self.scripts:
-                    self.direct_script(self.scripts[script], cwd, [cmd, *args])
+            script = self.path(cmd, cwd) if "/" in cmd else None
+            if script in self.scripts:
+                self.direct_script(self.scripts[script], cwd, [cmd, *args])
+            else:
+                self.unlisted_writes()
         return state, state, output
 
     def copy_command(self, name, args, cwd, git=False):
@@ -967,11 +983,11 @@ class Reader:
         if name == "cp" and options & {"-a", "-R", "-r", "--archive", "--recursive"}:
             self.uncertain()
         if "target" in values and operands:
-            self.transfer(operands, values["target"], cwd, move=name == "mv", directory=True)
+            self.transfer(operands, values["target"], cwd, move=name == "mv", directory=True, moving=git)
         elif len(operands) >= 2:
             force_file = "-T" in options or "--no-target-directory" in options
             self.transfer(operands[:-1], operands[-1], cwd, move=name == "mv",
-                          directory=False if force_file else None)
+                          directory=False if force_file else None, moving=git)
         else:
             self.uncertain()
 
@@ -1173,7 +1189,7 @@ class Reader:
                     self.target(path, cwd)
         elif (external or ambiguous
               or not read_sed("\n".join(expressions if script else files[:1]))):
-            self.result.harmless = False
+            self.unlisted_writes()
 
     def interpreter(self, name, args, cwd, stdin):
         self.result.harmless = False
@@ -1207,6 +1223,7 @@ class Reader:
             elif name in ("perl", "ruby") and re.fullmatch(r"-[0-9anlpwW]*i.*", option, re.S):
                 inplace = True
             elif python and option == "-m":
+                self.unlisted_writes()
                 return
             elif option in ("-I", "-M", "-X", "-W", "-r", "--require", "--import", "--input-type") and (
                 not python or option in ("-X", "-W")
@@ -1231,6 +1248,8 @@ class Reader:
             program, argv = self.scripts.get(path), rest
         if program is not None:
             self.inline(name, program, cwd, argv)
+        else:
+            self.unlisted_writes()
 
     def direct_script(self, body, cwd, argv):
         if body == UNKNOWN:
@@ -2211,6 +2230,7 @@ def read(command, cwd, home, isdir=os.path.isdir):
     except Exception:
         reader.uncertain()
     reader.result.targets = sorted(reader.targets)
+    reader.result.nonmoving_targets = sorted(reader.nonmoving_targets)
     reader.result.applies = sorted(reader.applies)
     reader.result.paths = sorted(reader.paths)
     return reader.result

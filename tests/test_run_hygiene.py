@@ -138,7 +138,7 @@ def unsafe_launches(source, filename=''):
 
 # The review gate keeps its pre-release byte limit. All documents use the general line limits.
 SIZE_LIMITS = {
-    'coding-router/SKILL.md': 10183,  # The host role, shared language rule and release advisories need this space.
+    'coding-router/SKILL.md': 10306,  # Measured with the expanded host Markdown role and release advisories.
     'review-gate/SKILL.md': 11750,
 }
 

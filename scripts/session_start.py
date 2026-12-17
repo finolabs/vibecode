@@ -51,12 +51,14 @@ def user_only_line(routing):
 COMPACT_TITLE = (
     "\nAfter compaction (advisory): if this session's title is stale, rename it in the session-start title format, "
     "then continue from the handover.\n")
+COMPACT_TITLE_WITH_HANDOVER = (
+    "\nAfter compaction (advisory): rename a stale title using your session-start title format.\n")
 COMPACT_DELEGATION = (
     "\nDelegation (advisory): follow the auto host role above. Send reviews to another agent family when present. "
     "Accept on receipts. Run verify_claim.py or checks.py run --dispatch only if the delegate's sandbox cannot. "
     "In suggest, offer before several independent tasks. Start runs in the host's background mode, never "
     "`( … ) &` or nohup; use the label from `ledger.py start`.\n")
-COMPACT_CHAR_LIMIT = 4298  # Existing session-start ceiling at four characters per token.
+COMPACT_CHAR_LIMIT = 4350  # Allow for 52 additional characters in the shared host role rules.
 # Claude Code previews above about 10,000 characters; Codex spills above 2,500 tokens (UTF-8 bytes / 4).
 COMPACT_BYTE_LIMIT = 9500
 COMPACT_TITLE_FORMAT = "Session title format: `<emoji> <project> <scope>: <activity>`. Rules: `tidy`.\n"
@@ -381,7 +383,7 @@ def compact_output(rules, state, away, session, cwd):
     from handover_state import (CODE_PROMPT, HANDOVER_TITLE, INCOMPLETE_NOTICE, INCOMPLETE_TITLE,
                                 NO_HANDOVER, RECOVERY_PREFIX, handover_code, session_snapshot)
 
-    reminders = COMPACT_TITLE
+    reminders = ""
     if delegation_word() != "manual":
         reminders += COMPACT_DELEGATION
     try:
@@ -411,7 +413,7 @@ def compact_output(rules, state, away, session, cwd):
         compact_rules = "".join(COMPACT_TITLE_FORMAT if line.startswith("Name this session in its first turn")
                                 else line for line in rules.splitlines(keepends=True))
         # Add exactly the code prompt to the list budget when a handover has one.
-        budget = COMPACT_CHAR_LIMIT + len(code) - len(compact_rules + state + reminders + heading)
+        budget = COMPACT_CHAR_LIMIT + len(code) - len(compact_rules + state + COMPACT_TITLE + reminders + heading)
         if budget > 0:
             outputs = compact_outputs(cwd, session, budget)
             if outputs:
@@ -419,7 +421,9 @@ def compact_output(rules, state, away, session, cwd):
     except Exception:
         pass
 
-    fixed = rules + state + reminders
+    # Save 52 bytes for the handover under the unchanged host cap. Keep the list's allowance independent.
+    title = COMPACT_TITLE_WITH_HANDOVER if snapshot is not None else COMPACT_TITLE
+    fixed = rules + state + title + reminders
     if outputs and byte_size(fixed + outputs + full) <= COMPACT_BYTE_LIMIT:
         return fixed + outputs + full
     if byte_size(fixed + full) <= COMPACT_BYTE_LIMIT:

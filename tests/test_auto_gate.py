@@ -192,6 +192,17 @@ class AutoGateStateTest(unittest.TestCase):
                 runs = list(self.gate.run_records(folder))
         self.assertEqual(sorted(run["opened"] for run in runs), [day, 2 * day])
 
+    def test_turn_accepts_a_markdown_count_and_refuses_malformed_counts(self):
+        with self.gate.role_state(create=True) as folder:
+            key = self.gate.digest("turn")
+            for count in (0, 12000, 12001):
+                state = {"markdown_chars": count}
+                self.gate.save_role(folder, "turn", key, state)
+                self.assertEqual(self.gate.read_role(folder, "turn", key), state)
+            for count in (-1, True, "12000", 12.5, None, 2**63):
+                with self.subTest(count=count), self.assertRaisesRegex(ValueError, "invalid role state"):
+                    self.gate.save_role(folder, "turn", key, {"markdown_chars": count})
+
     def test_decoy_home_and_state_environment_ignored(self):
         with mock.patch.dict(os.environ, {"HOME": str(self.repo), "FNL_STATE_DIR": str(self.repo),
                                           "XDG_STATE_HOME": str(self.repo)}, clear=True):

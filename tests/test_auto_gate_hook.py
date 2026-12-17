@@ -595,8 +595,8 @@ auto_gate.fcntl.flock = contend
                           for hook in group["hooks"])]
         self.assertCountEqual([(event, group.get("matcher")) for event, group in entries], [
             ("PreToolUse", "Write|Edit|MultiEdit|NotebookEdit|Bash|Monitor|Skill|AskUserQuestion"),
-            ("PostToolUse", "Bash|AskUserQuestion"),
-            ("PostToolUseFailure", "Bash"),
+            ("PostToolUse", "Bash|AskUserQuestion|Write|Edit|MultiEdit|NotebookEdit"),
+            ("PostToolUseFailure", "Bash|Write|Edit|MultiEdit|NotebookEdit"),
             ("UserPromptSubmit", None),
         ])
         for _, group in entries:
@@ -1105,12 +1105,16 @@ class HostRoleGateTest(unittest.TestCase):
         self.assertEqual((proc.returncode, proc.stderr), (0, ""))
         return json.loads(proc.stdout)["hookSpecificOutput"] if proc.stdout else {}
 
-    def file(self, path, *, tool="Write", **options):
-        return self.hook(self.file_event(path, tool=tool, **options))
+    def file(self, path, *, tool="Write", data=None, **options):
+        return self.hook(self.file_event(path, tool=tool, data=data, **options))
 
-    def file_event(self, path, *, tool="Write", **options):
+    def file_event(self, path, *, tool="Write", data=None, **options):
         field = "notebook_path" if tool == "NotebookEdit" else "file_path"
-        return self.payload(tool, {field: str(path)}, **options)
+        return self.payload(tool, {field: str(path), **(data or {})}, **options)
+
+    def complete_file(self, path, *, response=None, **options):
+        self.assertEqual(self.file(path, **options), {})
+        self.assertEqual(self.file(path, kind="PostToolUse", tool_response=response, **options), {})
 
     def bash(self, command, *, setup="", **options):
         return self.hook(self.payload("Bash", {"command": command}, **options), setup)
@@ -1129,12 +1133,11 @@ class HostRoleGateTest(unittest.TestCase):
     def test_path_policy_all_file_tools_and_bash_in_main_and_worktree(self):
         allowed = (".finolabs/anything.json", "packages/docs/specs/overview.md", ".specify/memory/architecture.md",
                    "notes/adr/0001.md", "decisions/design.md", "docs/context/terms.md", "docs/CONTEXT.md",
-                   "ignored/draft.py")
-        denied = ("src/module.py", "README.md", "CHANGELOG.md", "docs/file.md", "specs/plan.md", "specs/tasks.md",
-                  "specs/research.md", "specs/data-model.md", "specs/quickstart.md", "specs/contracts/tracked.md",
-                  "specs/ui.html", "samples/voice.wav", "samples/video.mp4", "data/new.csv", "specs/CLAUDE.md",
-                  "ignored/AGENTS.override.md", ".finolabs/AGENTS.md", "specs/rules/extra.md",
-                  ".specify/memory/constitution.md", "specs/SKILL.md")
+                   "ignored/draft.py", "README.md", "CHANGELOG.md", "docs/file.md", "specs/plan.md", "specs/tasks.md",
+                   "specs/research.md", "specs/data-model.md", "specs/quickstart.md", "specs/contracts/tracked.md",
+                   "specs/CLAUDE.md", ".finolabs/AGENTS.md", "ignored/AGENTS.override.md")
+        denied = ("src/module.py", "docs/entry.mdx", "specs/ui.html", "samples/voice.wav", "samples/video.mp4",
+                  "data/new.csv", "specs/rules/extra.md", "specs/SKILL.md", "skills/example/scripts/run.py")
         for root in (self.repo, self.worktree):
             for index, name in enumerate((*allowed, *denied)):
                 target = root / name
@@ -1151,6 +1154,286 @@ class HostRoleGateTest(unittest.TestCase):
                         self.deny(shell_result)
             self.deny(self.bash("git -C " + shlex.quote(str(root)) + " apply sample.patch"))
         self.assertEqual(self.file(self.home / "outside.py"), {})
+
+    def markdown_count(self, turn="fixture-turn-1"):
+        token = hashlib.sha256(("fixture-session\0" + turn).encode()).hexdigest()
+        path = self.state / f"turn-{token}.json"
+        return json.loads(path.read_text()).get("markdown_chars", 0) if path.exists() else 0
+
+    def test_markdown_turn_counts_new_text_and_allows_the_crossing_call(self):
+        existing = self.repo / "existing.md"
+        existing.write_text("original")
+        self.complete_file(self.repo / "draft.md", data={"content": "é" * 4000})
+        self.complete_file(existing, tool="Edit",
+                           data={"old_string": "original" * 1000, "new_string": "a" * 4000})
+        self.complete_file(self.repo / "specs/plan.md", tool="MultiEdit",
+                           data={"edits": [{"new_string": "b" * 2000}, {"new_string": "c" * 1999}]})
+        self.assertEqual(self.markdown_count(), 11999)
+        last = self.repo / "specs/tasks.md"
+        self.complete_file(last, data={"content": "ok"})
+        self.assertEqual(self.markdown_count(), 12001)
+        reason = self.deny(self.file(last, data={"content": "more"}))
+        self.assertIn("written text", reason)
+        self.assertIn("ledger.py start --kind implement", reason)
+        self.assertIn("/delegate host", reason)
+        self.assertEqual(self.deny(self.bash("printf more >> specs/tasks.md")), reason)
+        for name in ("CLAUDE.md", "AGENTS.md", "work/agents/CLAUDE.md", "work/rules/AGENTS.md",
+                     "specs/spec.md", "work/decisions/record.md", ".finolabs/brief.md"):
+            with self.subTest(name=name):
+                self.complete_file(self.repo / name, data={"content": "a" * 12000})
+                self.assertEqual(self.bash("printf allowed > " + name, ident=name), {})
+        self.assertEqual(self.markdown_count(), 12001)
+        self.complete_file(last, data={"content": "next"}, turn="fresh")
+        self.assertEqual(self.markdown_count("fresh"), 4)
+
+    def test_markdown_crossing_write_can_exceed_the_shell_input_bound(self):
+        path = self.repo / "long.md"
+        data = {"content": "a" * 70_000}
+        self.complete_file(path, data=data)
+        self.assertEqual(self.markdown_count(), 70_000)
+        self.assertIn("12,000 Markdown characters", self.deny(self.file(path, data=data)))
+
+    def test_large_file_completion_counts_up_to_four_mib(self):
+        path = self.repo / "draft.md"
+        data = {"old_string": "match", "new_string": "y" * 6000, "replace_all": True}
+        for size, expected in ((4 * 1024 * 1024, 0), (600 * 1024, 12000)):
+            with self.subTest(size=size):
+                original = "match and match" + "x" * size
+                path.write_text(original)
+                self.assertEqual(self.file(path, tool="Edit", data=data), {})
+                path.write_text(original.replace("match", data["new_string"]))
+                response = {"oldString": "match", "originalFile": original}
+                self.assertEqual(self.file(path, tool="Edit", data=data, kind="PostToolUse",
+                                           tool_response=response), {})
+                self.assertEqual(self.markdown_count(), expected)
+        self.assertIn("12,000 Markdown characters", self.deny(self.file(path)))
+        self.assertEqual(self.file(path, data={"content": "x" * (600 * 1024)}), {})
+
+    def test_file_call_without_tool_use_id_counts_once(self):
+        path = self.repo / "draft.md"
+        for kind in ("PreToolUse", "PostToolUse", "PostToolUse"):
+            event = json.loads(self.file_event(path, kind=kind, data={"content": "x" * 12000}))
+            del event["tool_use_id"]
+            self.assertEqual(self.hook(json.dumps(event)), {})
+        self.assertEqual(self.markdown_count(), 12000)
+        self.assertIn("12,000 Markdown characters", self.deny(self.file(path)))
+
+    def test_new_skill_rule_and_agent_markdown_are_held_but_existing_files_count(self):
+        held = ("skills/example/SKILL.md", "specs/rules/x.md", ".finolabs/agents/x.md", ".clinerules/x.md",
+                "nested/.github/instructions/x.instructions.md", ".github/agents/x.md", ".cursor/rules/x.md")
+        ordinary = (".claude/commands/x.md", ".github/prompts/x.prompt.md")
+        for name in (*held, *ordinary):
+            with self.subTest(name=name):
+                path = self.repo / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                command = "printf xyz >> " + name
+                if name in held:
+                    self.deny(self.file(path, data={"content": "abc"}))
+                    self.deny(self.bash(command, ident=name))
+                    path.write_text("original")
+                self.complete_file(path, data={"content": "abc"})
+                self.assertEqual(self.bash(command, ident=name), {})
+                self.execute_bash(command)
+                self.assertEqual(self.bash(command, ident=name, kind="PostToolUse"), {})
+        self.assertEqual(self.markdown_count(), 6 * (len(held) + len(ordinary)))
+
+    def test_failed_and_unexecuted_file_calls_do_not_charge_the_turn(self):
+        path = self.repo / "draft.md"
+        failed = {"tool": "Edit", "data": {"old_string": "x", "new_string": "y" * 7000}, "ident": "failed"}
+        abandoned = {"data": {"content": "z" * 7000}, "ident": "abandoned"}
+        self.assertEqual(self.file(path, **failed), {})
+        self.assertEqual(self.file(path, kind="PostToolUseFailure", **failed), {})
+        self.assertEqual(self.file(path, **abandoned), {})
+        self.assertFalse(path.exists())
+        self.assertEqual(self.markdown_count(), 0)
+        self.complete_file(path, data={"content": "a" * 7000}, ident="successful")
+        self.assertEqual(self.markdown_count(), 7000)
+        self.assertEqual(self.file(path, kind="PostToolUse", data={"content": "a" * 7000}, ident="successful"), {})
+        self.assertEqual(self.markdown_count(), 7000)
+
+    def test_replace_all_counts_every_replacement_from_the_edit_result(self):
+        path = self.repo / "draft.md"
+        original = "match and match and match"
+        path.write_text(original)
+        data = {"old_string": "match", "new_string": "é" * 4000, "replace_all": True}
+        self.assertEqual(self.file(path, tool="Edit", data=data), {})
+        path.write_text(original.replace("match", data["new_string"]))
+        response = {"filePath": str(path), "oldString": "match", "originalFile": original, "replaceAll": True}
+        self.assertEqual(self.file(path, tool="Edit", data=data, kind="PostToolUse", tool_response=response), {})
+        self.assertEqual(self.markdown_count(), 12000)
+        self.assertIn("12,000 Markdown characters", self.deny(self.file(path, data={"content": "blocked"})))
+
+    def test_bash_charges_growth_once_for_literal_and_opaque_writes(self):
+        existing = self.repo / "clean.md"
+        existing.write_text("old")
+        self.git("add", "clean.md")
+        self.git("commit", "-qm", "Track existing Markdown")
+        command = "fixture-script"
+        self.assertEqual(self.bash(command), {})
+        existing.write_text("old plus")
+        (self.repo / "draft.md").write_text("new")
+        self.assertEqual(self.bash(command, kind="PostToolUse"), {})
+        self.assertEqual(self.markdown_count(), 8)
+        shrink = "printf a > draft.md"
+        self.assertEqual(self.bash(shrink), {})
+        self.execute_bash(shrink)
+        self.assertEqual(self.bash(shrink, kind="PostToolUse"), {})
+        self.assertEqual(self.markdown_count(), 8)
+        partial = "printf xy >> draft.md"
+        self.assertEqual(self.bash(partial), {})
+        self.execute_bash(partial)
+        self.assertEqual(self.bash(partial, kind="PostToolUseFailure"), {})
+        self.assertEqual(self.markdown_count(), 10)
+        self.complete_file(existing, data={"content": "x" * 11989})
+        command = "printf left >> clean.md && printf right > other.md"
+        self.assertEqual(self.bash(command), {})
+        self.execute_bash(command)
+        self.assertEqual(self.bash(command, kind="PostToolUse"), {})
+        self.assertEqual(self.bash(command, kind="PostToolUse"), {})
+        self.assertEqual(self.markdown_count(), 12008)
+        reason = self.deny(self.bash("printf blocked >> clean.md"))
+        opaque = "fixture-script"
+        self.assertEqual(self.bash(opaque), {})
+        existing.write_text("A write with no literal target")
+        self.assertEqual(self.bash(opaque, kind="PostToolUse")["additionalContext"], reason)
+        self.assertEqual(self.bash("printf allowed > AGENTS.md"), {})
+        self.assertEqual(self.deny(self.bash("printf blocked >> clean.md")), reason)
+        self.assertEqual(self.markdown_count(), 12008)
+
+    def test_host_and_subagent_share_the_turns_markdown_allowance(self):
+        agent = {"agent_id": "fixture-agent"}
+        doc = self.repo / "shared.md"
+        self.complete_file(doc, data={"content": "x" * 6000}, **agent)
+        command = "printf text > shared.md"
+        self.assertEqual(self.bash(command), {})
+        self.execute_bash(command)
+        self.assertEqual(self.bash(command, kind="PostToolUse"), {})
+        self.assertEqual(self.markdown_count(), 6004)
+        command = "fixture-script"
+        self.assertEqual(self.bash(command, **agent), {})
+        doc.write_text("textmore")
+        self.assertEqual(self.bash(command, kind="PostToolUse", **agent), {})
+        self.assertEqual(self.markdown_count(), 6008)
+        self.complete_file(doc, data={"content": "y" * 5992})
+        self.assertEqual(self.markdown_count(), 12000)
+        reason = self.deny(self.bash("printf more >> shared.md", **agent))
+        self.assertIn("--agent subagent", reason)
+        self.assertIn("12,000 Markdown characters", reason)
+        self.assertIn("12,000 Markdown characters", self.deny(self.file(doc, data={"content": "blocked"})))
+
+    def test_dispatched_subagent_markdown_is_unlimited_and_does_not_charge_host(self):
+        agent = {"agent_id": "fixture-agent"}
+        self.start()
+        path = self.repo / "shared.md"
+        command = "printf more >> shared.md"
+        opaque = "fixture-script"
+        for host_count in (0, 12000):
+            with self.subTest(host_count=host_count):
+                self.complete_file(path, data={"content": "x" * 12000}, **agent)
+                self.assertEqual(self.bash(command, **agent), {})
+                self.execute_bash(command)
+                self.assertEqual(self.bash(command, kind="PostToolUse", **agent), {})
+                self.assertEqual(self.bash(opaque, **agent), {})
+                path.write_text(path.read_text() + "opaque")
+                self.assertEqual(self.bash(opaque, kind="PostToolUse", **agent), {})
+                self.assertEqual(self.markdown_count(), host_count)
+                if not host_count:
+                    self.complete_file(path, data={"content": "y" * 12000})
+        for options in ({}, agent):
+            self.assertIn("12,000 Markdown characters", self.deny(self.file(self.worktree / path.name, **options)))
+        self.assertIn("12,000 Markdown characters", self.deny(self.file(path)))
+
+    def test_moving_git_and_counted_markdown_run_in_separate_calls(self):
+        (self.repo / "a.md").write_text("tracked")
+        self.git("add", "a.md")
+        self.git("commit", "-qm", "Track fixture document")
+        for mover, target in (("git stash -q", "a.md"), ("git mv a.md b.md", "b.md")):
+            with self.subTest(mover=mover):
+                write = f"printf more >> {target}"
+                self.assertIn("moving Git command in its own Bash call", self.deny(self.bash(f"{mover} && {write}")))
+                self.assertEqual(self.bash(mover), {})
+                if mover.startswith("git mv"):
+                    self.execute_bash(mover)
+                self.assertEqual(self.bash(write), {})
+                self.execute_bash(write)
+                self.assertEqual(self.bash(write, kind="PostToolUse"), {})
+        self.assertEqual(self.markdown_count(), 8)
+
+    def test_plain_markdown_copy_and_move_do_not_charge_the_turn(self):
+        path = self.repo / "original.md"
+        path.write_text("x" * 13000)
+        self.git("add", path.name)
+        self.git("commit", "-qm", "Track fixture document")
+        for command in ("cp original.md copied.md", "mv copied.md moved.md"):
+            self.assertEqual(self.bash(command), {})
+            self.execute_bash(command)
+            self.assertEqual(self.bash(command, kind="PostToolUse"), {})
+            self.assertEqual(self.markdown_count(), 0)
+        self.complete_file(path, data={"content": "y" * 12000})
+        (self.worktree / "SKILL.md").write_text("x" * 13000)
+        instruction = shlex.quote(str(self.worktree / "SKILL.md"))
+        for command in ("cp moved.md after-limit.md", "mv after-limit.md renamed.md",
+                        f"cp {instruction} instruction-copy.md"):
+            self.assertEqual(self.bash(command), {})
+            self.execute_bash(command)
+            self.assertEqual(self.bash(command, kind="PostToolUse"), {})
+            self.assertEqual(self.markdown_count(), 12000)
+        self.deny(self.bash("cp moved.md SKILL.md"))
+        self.deny(self.bash("printf text >> moved.md"))
+
+    def test_markdown_transfers_from_uncounted_sources_charge_destination_growth(self):
+        sources = (self.repo / ".finolabs/notes.md", self.repo / "specs/notes.md",
+                   self.repo / "ignored/notes.md", self.repo / "ignored/SKILL.md", self.home / "outside.md")
+        for index, source in enumerate(sources):
+            source.parent.mkdir(parents=True, exist_ok=True)
+            for verb in ("cp", "mv"):
+                with self.subTest(source=source.name, directory=source.parent.name, verb=verb):
+                    turn = f"{index}-{verb}"
+                    dest = self.repo / f"{turn}.md"
+                    dest.write_text("old")
+                    source.write_text("x" * 13)
+                    self.complete_file(self.repo / "draft.md", turn=turn, data={"content": "y" * 11995})
+                    command = f"{verb} {shlex.quote(str(source))} {dest.name}"
+                    self.assertEqual(self.bash(command, turn=turn), {})
+                    self.execute_bash(command)
+                    self.assertEqual(self.bash(command, turn=turn, kind="PostToolUse"), {})
+                    self.assertEqual(self.markdown_count(turn), 12005)
+                    source.write_text("z" * 14)
+                    denied = f"{verb} {shlex.quote(str(source))} {turn}-blocked.md"
+                    self.assertIn("12,000 Markdown characters", self.deny(self.bash(denied, turn=turn)))
+                    self.assertEqual(self.markdown_count(turn), 12005)
+
+    def test_uncounted_transfer_past_limit_with_exception_or_subagent_handoff(self):
+        self.complete_file(self.repo / "draft.md", data={"content": "x" * 12000})
+        (self.home / "outside.md").write_text("outside")
+        source = shlex.quote(str(self.home / "outside.md"))
+        self.prompt("/delegate host update the fixture")
+        command = f"cp {source} host-copy.md"
+        self.assertEqual(self.bash(command), {})
+        self.execute_bash(command)
+        self.assertEqual(self.bash(command, kind="PostToolUse"), {})
+        self.assertEqual(self.markdown_count(), 12007)
+
+        self.start()
+        agent = {"agent_id": "fixture-agent"}
+        command = f"mv {source} agent-move.md"
+        self.assertEqual(self.bash(command, **agent), {})
+        self.execute_bash(command)
+        self.assertEqual(self.bash(command, kind="PostToolUse", **agent), {})
+        self.assertEqual(self.markdown_count(), 12007)
+
+    def test_parallel_literal_bash_calls_account_for_their_own_targets(self):
+        left = "printf left > left.md"
+        right = "printf right > right.md"
+        self.complete_file(self.repo / "draft.md", data={"content": "a" * 11996})
+        # Both Bash calls start before the first completion takes the turn to the limit.
+        for ident, command in (("left", left), ("right", right)):
+            self.assertEqual(self.bash(command, ident=ident), {})
+        for command in (left, right):
+            self.execute_bash(command)
+        for ident, command in (("left", left), ("right", right)):
+            self.assertEqual(self.bash(command, ident=ident, kind="PostToolUse"), {})
+        self.assertEqual(self.markdown_count(), 12005)
 
     def test_literal_shell_writes_and_spec_redirect_use_the_shipped_reader(self):
         source = self.repo / "src/module.py"
@@ -1215,11 +1498,12 @@ class HostRoleGateTest(unittest.TestCase):
         self.deny(self.file(first))
 
     def test_held_skills_and_later_handoff(self):
-        controlled = ("speckit-plan", "speckit-tasks", "speckit-implement", "speckit-converge",
-                      "writing-plans", "executing-plans", "test-driven-development")
+        controlled = ("speckit-implement", "executing-plans", "test-driven-development")
         for skill in controlled:
             self.deny(self.hook(self.payload("Skill", {"skill": "plugin:" + skill})))
-        self.assertEqual(self.hook(self.payload("Skill", {"skill": "speckit-specify"})), {})
+        for skill in ("speckit-specify", "speckit-plan", "speckit-tasks", "speckit-converge", "writing-plans"):
+            with self.subTest(skill=skill):
+                self.assertEqual(self.hook(self.payload("Skill", {"skill": "plugin:" + skill})), {})
         self.prompt("/delegate host implement example")
         target = self.repo / "tracked.txt"
         self.assertEqual(self.file(target), {})
@@ -1298,6 +1582,56 @@ class HostRoleGateTest(unittest.TestCase):
                          "or an eligible keep with record.py keep --branch <name>, then retry. "
                          "Use the command's --help for required fields and pass the routed options for a handoff.")
 
+    def test_typed_exception_splits_a_moving_branch_start_from_counted_markdown(self):
+        start = "git switch -c fixture-new"
+        write = "printf xy > draft.md"
+        self.prompt("/delegate host update the fixture")
+        self.complete_file(self.repo / "draft.md", data={"content": "x" * 11999})
+
+        self.assertEqual(self.deny(self.bash(f"{start} && {write}")),
+                         "Host role: Start the branch in its own Bash call, then write the file in the next call.")
+
+        self.assertEqual(self.bash(start), {})
+        self.execute_bash(start)
+        self.assertEqual(self.bash(write), {})
+        self.execute_bash(write)
+        self.assertEqual(self.bash(write, kind="PostToolUse"), {})
+        self.assertEqual(self.markdown_count(), 12001)
+        self.assert_markdown_exception_covers_branch_past_limit()
+
+    def assert_markdown_exception_covers_branch_past_limit(self):
+        path = self.repo / "draft.md"
+        self.complete_file(path, tool="Edit", data={"old_string": "x", "new_string": "y"})
+        write = "printf more >> draft.md"
+        self.assertEqual(self.bash(write), {})
+        self.execute_bash(write)
+        self.assertEqual(self.bash(write, kind="PostToolUse"), {})
+        count = self.markdown_count()
+        opaque = "fixture-script"
+        self.assertEqual(self.bash(opaque), {})
+        path.write_text(path.read_text() + "opaque")
+        self.assertEqual(self.bash(opaque, kind="PostToolUse"), {})
+        self.assertEqual(self.markdown_count(), count + len("opaque"))
+        self.assertIn("12,000 Markdown characters", self.deny(self.file(self.worktree / path.name)))
+        self.assertIn("12,000 Markdown characters", self.deny(self.bash(write, cwd=self.worktree)))
+
+    def test_answered_exception_opens_markdown_past_the_limit(self):
+        self.complete_file(self.repo / "draft.md", data={"content": "x" * 12000})
+        self.question(self.seed_code())
+        self.assert_markdown_exception_covers_branch_past_limit()
+
+    def test_typed_exception_can_claim_an_opaque_markdown_write_past_the_limit(self):
+        path = self.repo / "draft.md"
+        self.complete_file(path, data={"content": "x" * 12000})
+        self.prompt("/delegate host update the fixture")
+        command = "fixture-script"
+        self.assertEqual(self.bash(command), {})
+        path.write_text("opaque")
+        self.assertEqual(self.bash(command, kind="PostToolUse"), {})
+        self.assertEqual(self.markdown_count(), 12006)
+        self.deny(self.file(self.worktree / path.name))
+        self.deny(self.file(self.worktree / "tracked.txt"))
+
     def test_typed_exception_without_prompt_id_cannot_claim_a_start(self):
         for text in ("/delegate host fix fixture",
                      "<command-message>delegate</command-message>\n<command-name>/delegate</command-name>\n"
@@ -1367,8 +1701,8 @@ raise SystemExit(0)
         self.deny(self.file(first))
 
     def test_native_answer_follows_the_tool_call_when_the_prompt_id_changes(self):
-        target = self.repo / "README.md"
-        target.write_text("original\n")
+        target = self.repo / "fixture.py"
+        target.write_text("value = 'original'\n")
         for followup in (False, True):
             with self.subTest(followup=followup):
                 before, after = f"asked-{followup}", f"answered-{followup}"
@@ -1382,7 +1716,7 @@ raise SystemExit(0)
                                                         turn=after, tool_response=response)), {})
                 if followup:
                     self.prompt("A follow-up message", turn=after)
-                command = "sed -i.bak 's/original/revised/' README.md"
+                command = "sed -i.bak 's/original/revised/' fixture.py"
                 self.assertEqual(self.bash(command, turn=after), {})
                 self.assertEqual(self.file(target, tool="Edit", turn=after), {})
                 self.deny(self.file(self.worktree / target.name, tool="Edit", turn=after))
@@ -1399,7 +1733,7 @@ raise SystemExit(0)
             event = json.loads(self.payload("AskUserQuestion", data, kind=kind, tool_response=response))
             event.pop("prompt_id")
             self.assertEqual(self.hook(json.dumps(event)), {})
-        target = self.repo / "README.md"
+        target = self.repo / "fixture.py"
         self.deny(self.file(target, tool="Edit"))
         self.question(code)
         event = json.loads(self.file_event(target, tool="Edit"))
@@ -1510,8 +1844,10 @@ route_pick.routing_evidence = lambda text: ([{evidence!r}], {{"codex": {{"defaul
         self.deny(self.file(self.repo / "tracked.txt"))
         self.assertEqual(self.bash(command, kind="PostToolUseFailure"), {})
         self.deny(self.file(self.repo / "tracked.txt"))
+        self.complete_file(self.repo / "draft.md", data={"content": "x" * 12000})
         self.assertEqual(self.bash(command, kind="PostToolUse"), {})
         self.assertEqual(self.file(self.repo / "tracked.txt"), {})
+        self.assert_markdown_exception_covers_branch_past_limit()
         self.deny(self.file(self.worktree / "tracked.txt", cwd=self.worktree))
         self.assertEqual(self.bash(command, kind="PostToolUse", turn="next"), {})
         self.deny(self.file(self.repo / "tracked.txt", turn="next"))
@@ -1543,7 +1879,7 @@ route_pick.routing_evidence = lambda text: ([{evidence!r}], {{"codex": {{"defaul
         self.assertEqual(self.bash(command, **actor), {})
 
     def test_skill_denial_names_handoff_that_allows_the_skill(self):
-        data = {"skill": "plugin:speckit-plan"}
+        data = {"skill": "plugin:speckit-implement"}
         reason = self.deny(self.hook(self.payload("Skill", data)))
         self.assertIn("skill", reason)
         self.assertIn("ledger.py start --kind implement", reason)
@@ -1650,8 +1986,7 @@ route_pick.routing_evidence = lambda text: ([{evidence!r}], {{"codex": {{"defaul
             shlex.join(["cp", str(self.home / "fixture.py"), "documents/second.pdf"]),
             shlex.join(["cp", str(self.home / "fixture.md"), "documents/second.pdf"]),
             shlex.join(["cp", str(source), "documents/fixture.py"]),
-            shlex.join(["cp", str(source), "documents/fixture.md"]),
-            shlex.join(["cp", str(source), "documents/AGENTS.md"]),
+            shlex.join(["cp", str(source), "documents/SKILL.md"]),
             "cat tracked.txt > documents/second.pdf",
             """python3 -c "from pathlib import Path; Path('documents/second.pdf').write_bytes(b'fixture')" """,
             shlex.join(["cp", str(source), "documents/second.pdf"]) + " && printf extra > ignored/extra",
@@ -1891,8 +2226,9 @@ auto_gate.open_run("fixture-handoff", checkout.branch(), checkout.identity, True
         self.deny(self.file(target))
         self.assertEqual(self.file(target, turn="next"), {})
 
-        # An ignored instruction never appears in status. The host's native list can still name it.
-        path = self.repo / "AGENTS.override.md"
+        # An ignored new rule never appears in status. The host's native list can still name it.
+        path = self.repo / "ignored/rules/new.md"
+        path.parent.mkdir(parents=True)
         self.assertEqual(self.bash(command, turn="next"), {})
         path.write_text("Fixture instructions\n")
         response = {"bashEditDiff": {"changedFiles": [str(path)]}}
@@ -1951,7 +2287,7 @@ auto_gate.role_state = barrier
                     proc.kill()
                 proc.communicate(timeout=5)
 
-    def test_parallel_branch_claim_and_minor_counts_are_serialized(self):
+    def test_parallel_branch_claim_and_turn_counts_are_serialized(self):
         self.prompt("/delegate host one example")
         paths = [self.repo / "tracked.txt", self.worktree / "tracked.txt"]
         answers = self.concurrent_hooks([self.file_event(path, ident=str(i)) for i, path in enumerate(paths)])
@@ -1960,6 +2296,17 @@ auto_gate.role_state = barrier
         answers = self.concurrent_hooks([self.file_event(target, turn="minor", ident=str(i)) for i in range(2)])
         self.assertEqual(answers, [{}, {}])
         self.deny(self.file(target, turn="minor"))
+        doc = self.repo / "draft.md"
+        self.complete_file(doc, turn="markdown", data={"content": "x" * 11999})
+        answers = self.concurrent_hooks([self.file_event(doc, turn="markdown", ident=str(i),
+                                                         data={"content": "y"}) for i in range(2)])
+        self.assertEqual(answers, [{}, {}])
+        self.assertEqual(self.markdown_count("markdown"), 11999)
+        answers = self.concurrent_hooks([self.file_event(doc, turn="markdown", ident=str(i), kind="PostToolUse",
+                                                         data={"content": "y"}) for i in range(2)])
+        self.assertEqual(answers, [{}, {}])
+        self.assertEqual(self.markdown_count("markdown"), 12001)
+        self.deny(self.file(doc, turn="markdown", data={"content": "blocked"}))
 
     def test_parallel_native_answers_cannot_use_the_same_code_twice(self):
         code = self.seed_code()
@@ -1982,10 +2329,14 @@ auto_gate.role_state = barrier
         self.question(code, answer="free-form synthetic answer")
         self.question(code)
         self.assertEqual(self.file(target), {})
+        content = "synthetic Markdown text"
+        self.complete_file(self.repo / "draft.md", data={"content": content})
+        self.assertEqual(self.markdown_count(), len(content))
+        self.assertEqual(self.file(self.repo / "draft.md", data={"content": content}, ident="pending"), {})
         self.prompt("/delegate host synthetic typed task", turn="typed")
         self.assertEqual(self.bash(command, turn="typed"), {})
         hidden = ("fixture-main", "fixture-session", "fixture-turn-1", str(target), str(self.repo), command,
-                  "free-form synthetic answer", "synthetic typed task", code)
+                  "free-form synthetic answer", "synthetic typed task", code, content)
         for path in self.state.glob("*.json"):
             self.assertEqual(path.stat().st_mode & 0o777, 0o600)
             data = path.read_text()
@@ -2002,14 +2353,15 @@ auto_gate_bash.git = fail'''):
         self.assertEqual(self.bash("git switch -c fixture-branch",
                                    setup='sys.modules["shell_writes"] = SimpleNamespace(read=lambda *a: 1/0)'), {})
         invalid = self.state / ("turn-" + hashlib.sha256(b"fixture-session\0invalid").hexdigest() + ".json")
-        invalid.write_text('{"unrecognized":true}')
-        invalid.chmod(0o600)
-        self.assertEqual(self.file(target, turn="invalid"), {})
+        for malformed in ('{"unrecognized":true}', '{"markdown_chars":true}'):
+            invalid.write_text(malformed)
+            invalid.chmod(0o600)
+            self.assertEqual(self.file(target, turn="invalid"), {})
 
     def test_approved_bullet_and_shared_copies(self):
         bullet, = [line for line in (ROOT / "CLAUDE.md").read_bytes().splitlines()
                    if line.startswith(b"- One scoped exception to that hook rule")]
-        self.assertEqual(hashlib.sha256(bullet).hexdigest(), "a220801527557303215ebd6954fd32c2a476d1cf4aa28b121496ef8c074c8d73")
+        self.assertEqual(hashlib.sha256(bullet).hexdigest(), "f76307430117390f6e183a3acbda3aa9804e700a64cb04e1de9a22ba220a3852")
         for file, skills in (("auto_gate.py", ("delegate",)), ("delegate_env.py", ("delegate",)),
                              ("record.py", ("coding-router", "delegate", "review-gate", "verify"))):
             expected = (ROOT / "scripts" / file).read_bytes()

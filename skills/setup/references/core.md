@@ -45,7 +45,7 @@ Agent skills block, with only the confirmed workflow line, neither when none:
 ```markdown
 ## Agent skills
 
-This repository uses the finolabs-vibecode skills. Routing on: `coding-router`. `auto`: the host builds context, writes the spec, routes and accepts. Delegate planning, task lists, implementation, tests, review, fixes, audio/video/HTML and office files (minor edit: one existing file or plain `cp`/`mv` of a finished file, at most two calls/turn). If no usable agent, get approval for one task that turn. `delegate` "Keep or hand off" before writes/branches/worktrees. One PR/unit (`commit-messages` "Branches"). <Spec Kit line, when present: use Spec Kit> <Work-record line, when adopted: use work records> Pull requests follow `review-gate` "Pull requests". `/finolabs-vibecode:help` (Codex `$help`).
+This repository uses the finolabs-vibecode skills. Routing on: use `coding-router`. In `auto`, the host builds context, writes specs and ordinary Markdown (including plans and tasks), routes and accepts. Delegate long documents, code, tests, reviews, fixes, audio, video, HTML and office files. For a minor office edit, the host gets at most two calls per turn for one existing file or to place one finished file by plain `cp` or `mv`. If no usable agent, seek approval for one task in that turn. Follow `delegate` "Keep or hand off" before writes, branches or worktrees. One PR per unit (`commit-messages` "Branches"). <Spec Kit line, when present: use Spec Kit.> <Work-record line, when adopted: use work records.> Pull requests follow `review-gate` "Pull requests". Help: `/finolabs-vibecode:help` (Codex `$help`).
 
 Read the release scale before planning (see `coding-router` "Proportion").
 ```
