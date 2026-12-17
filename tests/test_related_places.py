@@ -70,8 +70,8 @@ class RelatedPlacesTest(unittest.TestCase):
         result = self.run_report(r'apply the r.le')
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertLess(result.stdout.index('README.md: 2'), result.stdout.index('docs/specs/example.md: 1'))
-        self.assertIn('scripts/shared.py: 1', result.stdout)
-        self.assertNotIn('skills/other/scripts/shared.py', result.stdout)
+        self.assertIn('scripts/shared.py: 1 (identical copies: skills/other/scripts/shared.py)', result.stdout)
+        self.assertFalse(any(line.startswith('skills/other/scripts/shared.py:') for line in result.stdout.splitlines()))
         self.assertNotIn('scripts/touched.py', result.stdout)
 
     def test_host_files_show_matches_and_change_status(self):
@@ -103,10 +103,11 @@ class RelatedPlacesTest(unittest.TestCase):
         self.assertIn('invalid regex', result.stderr)
         self.assertEqual(result.stdout, '')
 
-    def test_missing_base_reports_unavailable_with_advisory_exit(self):
+    def test_missing_base_reports_unavailable_with_failure_exit(self):
         result = self.run_report('apply the rule', base='no-such-ref')
-        self.assertEqual(result.returncode, 0)
-        self.assertIn('could not read', result.stderr)
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(result.stdout, '')
+        self.assertEqual(result.stderr, 'related_places: could not read the Git comparison\n')
 
     def test_broad_regex_caps_matches_and_keeps_host_files(self):
         for index in range(200):
@@ -119,5 +120,5 @@ class RelatedPlacesTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn('docs/example-000.md: 1, 2, 3, 4, 5, 6, 7, 8', result.stdout)
         self.assertNotIn('docs/example-199.md', result.stdout)
-        self.assertIn('omitted', result.stdout)
+        self.assertIn('144 more places omitted (60-row limit). Try a narrower --words pattern.', result.stdout)
         self.assertIn('rules/AGENTS.md: untouched (lines 1)', result.stdout)

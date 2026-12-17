@@ -4,6 +4,14 @@ Use this when `release-branch` is on and a release branch `dev/vX.Y.Z` is open. 
 
 Before you review, test or merge, run `release_stage.py` of `review-gate` from the repository. It prints the stage, the next action and what is missing.
 
+On each new release branch, confirm the five lines through `/setup release` and put them in the version plan or release record. See [proportion.md](proportion.md) for the source and fallback.
+
+Copy numeric plan data into the pull request bodies as standalone lines. Use `Planned units: N` on the release pull request, or carry that same agreed count in the unit pull requests until it opens. Use `Planned changed lines: N` and `Planned test modules: N` on a unit when those counts are known. For tests required by the repository, use `Repository-required extra modules: N` for the planned modules outside the affected set that the repository requires. For a fix tested over a smaller delta, add `Test plan base: <full commit SHA>` from the unit's history.
+
+With an approved scale, the command prints `over:` lines for a unit past the PR size limit, a test plan at least five modules over and more than twice the selected count after required extras, a release past its planned unit count or a unit past its planned size. It also suggests one pair of open units that share a directory or the same root file and together fit the size limit. The unit count uses open pulls and standard GitHub pull request merge commits from the release branch's first-parent history. Evidence it cannot read stays quiet. See the version-flow spec for the details.
+
+When one or more signals appear, use the router's short `/advisor goal` check once for them together. Take a proportion decision of continue, narrow or stop and act within the agreed outcome. Ask the owner only when the cut changes the outcome or one of the owner's decisions. The advisories do not change the release stage or block a merge, commit or session.
+
 In `auto`, the host routes the version test, reviews and fixes to delegates and reads the evidence. See `delegate` "Keep or hand off" for the host role (advisory, agent judgment).
 
 Read the table from the top and take the first row that matches.

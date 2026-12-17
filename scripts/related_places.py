@@ -61,27 +61,31 @@ def print_section(title, rows):
     for row in rows[:ROW_LIMIT]:
         print(row)
     if len(rows) > ROW_LIMIT:
-        print(f'{len(rows) - ROW_LIMIT} more places omitted')
+        print(f'{len(rows) - ROW_LIMIT} more places omitted ({ROW_LIMIT}-row limit). Try a narrower --words pattern.')
 
 
 def report(changed, blobs, texts, words):
     skills = {path.split('/')[1] for path in changed if path.startswith('skills/') and path.count('/') >= 2}
-    matches, links, seen = [], [], set()
+    matches, links = {}, []
     for path, content in sorted(texts.items()):
         if path in changed:
             continue
         if not host_file(path):
             key = (PurePosixPath(path).name, blobs[path])
-            lines = matching_lines(words, content)
-            if lines and key not in seen:
-                seen.add(key)
-                matches.append(f'{path}: {lines}')
+            if key in matches:
+                matches[key][1].append(path)
+            else:
+                lines = matching_lines(words, content)
+                if lines:
+                    matches[key] = (lines, [path])
         if path.startswith('skills/') and path.split('/')[1] not in skills:
             linked = skills.intersection(SKILL_REFERENCE.findall(content))
             if linked:
                 links.append(f'{path}: references {", ".join(sorted(linked))}')
 
-    print_section('Untouched places with matching words', matches)
+    rows = [f'{path}: {lines}' + (f' (identical copies: {", ".join(copies)})' if copies else '')
+            for lines, (path, *copies) in matches.values()]
+    print_section('Untouched places with matching words', rows)
     print_section('Places in untouched skills that reference touched skills', links)
     print('\nFiles hosts read first')
     hosts = {path for path in texts.keys() | changed if host_file(path)}
@@ -104,7 +108,7 @@ def main(argv=None):
         changed, blobs, texts = snapshot(args.base)
     except ValueError:
         print('related_places: could not read the Git comparison', file=sys.stderr)
-        return 0
+        return 1
     report(changed, blobs, texts, words)
     return 0
 

@@ -162,7 +162,10 @@ def set_setting(cwd, key, value, expect=None):
         changed = store.write_setting(ident.checkout, key, value, ident=ident)
         store.ensure_excluded(ident.checkout)
         return changed
-    if (key not in ('ledger', 'tasks', 'parallel', 'parallel-caps', store.RELEASE_BASE, *store.RELEASE_DEFAULTS, *store.RELEASE_FLOW_KEYS)
+    if key == store.RELEASE_SCALE and value is not None:
+        value = store.release_scale_value(value)
+    if (key not in ('ledger', 'tasks', 'parallel', 'parallel-caps', store.RELEASE_BASE, store.RELEASE_SCALE,
+                    *store.RELEASE_DEFAULTS, *store.RELEASE_FLOW_KEYS)
             or value is not None and not valid_setting(key, value)):
         raise ValueError('invalid project setting')
     # Keep the consent schema shared with metrics, without a cross-skill import. The parallel, auto-merge and release
@@ -278,7 +281,11 @@ def release_lines(cwd):
     user = settings.release_flow()
     if user or any(key in stored[1] for key in store.RELEASE_FLOW_KEYS):
         values.update(release_flow(root, stored=stored if root is not None else None, user=user))
-    return ['%s: %s (%s)' % (key, *value) for key, value in values.items()]
+    lines = ['%s: %s (%s)' % (key, *value) for key, value in values.items()]
+    scale = store.read_release_scale(root, stored=stored)
+    if scale is not None:
+        lines.append(f'{store.RELEASE_SCALE}: {json.dumps(scale, ensure_ascii=True)} (repository)')
+    return lines
 
 
 def reset_settings(cwd):
@@ -1130,7 +1137,8 @@ def main(argv=None):
     parser.add_argument('choice', choices=('on', 'off', 'settings'))
     parser.add_argument('--set')
     parser.add_argument('--clear', choices=('ledger', 'tasks', 'parallel', 'parallel-caps', 'autopilot', 'auto-merge',
-                                           'decision-matrix', store.RELEASE_BASE, *store.RELEASE_DEFAULTS, *store.RELEASE_FLOW_KEYS))
+                                           'decision-matrix', store.RELEASE_BASE, store.RELEASE_SCALE,
+                                           *store.RELEASE_DEFAULTS, *store.RELEASE_FLOW_KEYS))
     parser.add_argument('--show', choices=('release',))
     parser.add_argument('--reset', action='store_true')
     parser.add_argument('--yes', action='store_true')

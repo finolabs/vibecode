@@ -36,6 +36,7 @@ Columns: Setting, Recommended, Why or source, Saved in. Keep recorded values; re
 | Parallel runs; family caps | 3; none | `project_progress.py settings` (`features/delegation.md`) |
 | Ledger link; task file | newest tasks file; pending without metrics consent | `features/project.md` |
 | Deferred tests; release branch | on; off unless one is found | `features/release.md`, `release-flow.md` |
+| Release scale | the smallest design for the version's expected users, load, stage and failure cost | `features/project.md` first, `features/release.md` on each new release branch |
 | Auto-merge | read-only, shown only when on | none |
 
 Agent skills block, with only the confirmed workflow line, neither when none:
@@ -44,6 +45,8 @@ Agent skills block, with only the confirmed workflow line, neither when none:
 ## Agent skills
 
 This repository uses the finolabs-vibecode skills. Routing on: `coding-router`. `auto`: the host builds context, writes the spec, routes and accepts. Delegate planning, task lists, implementation, tests, review, fixes, audio/video/HTML and office files (minor edit: one existing file or plain `cp`/`mv` of a finished file, at most two calls/turn). If no usable agent, get approval for one task that turn. `delegate` "Keep or hand off" before writes/branches/worktrees. One PR/unit (`commit-messages` "Branches"). <Spec Kit line, when present: use Spec Kit> <Work-record line, when adopted: use work records> Pull requests follow `review-gate` "Pull requests". `/finolabs-vibecode:help` (Codex `$help`).
+
+Read the release scale before planning (see `coding-router` "Proportion").
 ```
 
 Writer: `instructions_write.py` with `--target <file> --content-file <draft> --block "Agent skills"`: preview, then `apply --digest <full digest> --yes`; read back.

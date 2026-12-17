@@ -52,7 +52,7 @@ On every path:
 
 ## Proportion
 
-Bound the brief and plan to the acceptance criteria and product stage. Trace each hunk to a criterion, remove it or justify it.
+Read the release scale before planning. Bound the brief and plan to that scale and the acceptance criteria. Trace each hunk to a criterion, remove it or justify it.
 - Avoid single-use abstractions, unsolicited flags, impossible-case checks, unused shims, extra layers, unneeded retries or fallbacks, excess prose and premature optimization, hardening or load tests. Three similar lines beat a premature abstraction.
 - Follow [references/proportion.md](references/proportion.md) for spikes, view mapping, effects and test scope, and run `verify` at checkpoints.
 - The [coordinator action matrix](references/coordinator-actions.md) guides action, proposals, handoffs and stops within routing and authority (advisory, agent judgment).
@@ -63,7 +63,7 @@ Stop adding work on any signal (advisory, agent judgment):
 - **Thinking**: repeated planning, exploring or asking without new evidence or decisions. Plan steps without a criterion or proof need.
 - **Engineering**: hunks, hardening or docs that trace to no criterion; a review round spent fixing `### Deferrable` findings no one authorized; a follow-up proposed for a risk that was there before the change or is only theoretical; a task session that starts another session the router did not direct. A large diff alone is not.
 - **Testing**: redundant proof: tests above the level `verify` chose, a second test of the same boundary, or a rerun with no new question. Cases that prove different boundaries, and the final scoped run, are not.
-Give one short `/advisor goal` run the goal, criteria, diff stat against base, core files and plan or follow-ups. Ask for `continue` with the criterion, `narrow` with what to drop or defer, or `stop` with what waits for a failure. The user or afk "Decide" chooses. The advisor cannot widen scope. `review_route.py` prompts at a review stop or round cap (advisory).
+Give one short `/advisor goal` run the goal, criteria, diff stat against base, core files and plan or follow-ups. Ask for `continue` with the criterion, `narrow` with what to drop or defer, or `stop` with what waits for a failure. The advisor cannot widen scope. The user or afk "Decide" chooses for general over signals. For automatic release advisories, follow [version-flow.md](references/version-flow.md). `review_route.py` prompts at a review stop or round cap (advisory).
 
 ## Checkpoint: stop repeated local fixes
 
