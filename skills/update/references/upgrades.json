@@ -928,7 +928,12 @@
         {
           "id": "0.4.1/auto-gate-branch",
           "kind": "info",
-          "text": "Claude Code auto gate: handoff opens starts and subagent edits. Host edits need a keep in the target checkout. Paths stay in memory. After 3 denials per branch in 14 days, calls pass with a notice."
+          "text": "Rerun /setup instructions. In auto, the host writes ordinary Markdown, plans and tasks. The call that reaches 12,000 Markdown characters in a turn passes. Hand off the rest with that text."
+        },
+        {
+          "id": "0.4.1/quota-exception",
+          "kind": "info",
+          "text": "With probing on, type /delegate on Claude Code for a named install below reserve or weekly floor. An afk grant covers one run."
         },
         {
           "id": "0.4.1/keep-missing",
@@ -943,7 +948,7 @@
         {
           "id": "0.4.1/setup-three-commands",
           "kind": "info",
-          "text": "/setup, /setup project, /setup doctor. One table, one yes. A prompt per grant (/setup output). Rerun /setup instructions to import AGENTS.md in project CLAUDE.md."
+          "text": "Default: one screen, one yes. Advanced: One table, one yes. A prompt per grant (/setup output). Rerun /setup instructions. Git preview (ignores, config, hooks) and doctor."
         },
         {
           "id": "0.4.1/handover-coordinator",

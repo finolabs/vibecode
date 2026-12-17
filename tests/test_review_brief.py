@@ -95,6 +95,29 @@ class BriefTest(unittest.TestCase):
         self.assertIn("Stage: unit-merge", text)
         self.assertNotIn("## Scope", text)
 
+    def test_generated_review_brief_carries_the_approved_release_scale(self):
+        import project_store
+        from tests.merge_check_fixture import VersionRepository
+
+        repo = VersionRepository(self)
+        data = dict(pr(comments=[]), baseRefOid=OLD, baseRefName=repo.branch, headRefName="unit",
+                    isCrossRepository=False, isDraft=False)
+        with patch.multiple(mc, release_context=lambda *_: (repo.root, False), default_branch=lambda *_: "main"):
+            _, text = self.run_brief([CODE_FILE], "code", data=data)
+            self.assertNotIn("## Release scale", text)
+            project_store.write_setting(repo.root, "release-scale", {
+                "users-and-load": "Now light load. Expected under 100 users.",
+                "stage": "trial", "failure-cost": "cheap to undo",
+                "simple-answer": "One queue.", "revisit-when": "The second queue is needed.",
+            })
+            _, text = self.run_brief([CODE_FILE], "code", data=data)
+        self.assertIn("## Release scale", text)
+        self.assertIn(f'Users and load (now and expected): {rb.literal("Now light load. Expected under 100 users.")}', text)
+        self.assertIn(f'Stage: {rb.literal("trial")}', text)
+        self.assertIn(f'Cost of a failure: {rb.literal("cheap to undo")}', text)
+        self.assertIn(f'Simple answer that is enough: {rb.literal("One queue.")}', text)
+        self.assertIn(f'Revisit when: {rb.literal("The second queue is needed.")}', text)
+
     def test_release_security_brief_uses_the_version_round_scope(self):
         import release_stage
         from tests.merge_check_fixture import VersionRepository

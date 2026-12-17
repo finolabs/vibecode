@@ -2,6 +2,22 @@
 
 Apply before planning or building. Enforcer for these rules: agent judgment (advisory).
 
+## Release scale
+
+Read the scale before planning. An instruction file or constitution that already states it wins. Otherwise use the approved project `release-scale` shown by `project_progress.py settings --show release`. If it is missing, propose the smallest scale that fits the repository and keep working. Use repository facts and earlier answers. Setup asks for facts it cannot infer.
+
+Write five lines once in the version plan or release record and copy them into each implementation and review brief:
+
+- Users and load now and expected for this release, in bands such as under 100 users.
+- Stage: trial, internal use, public or critical.
+- Cost of a failure: cheap to undo, costs money or time, or loses data or trust.
+- Simple answer that is enough at this scale.
+- Revisit when: the threshold or event when that answer stops being enough.
+
+Defer any plan step, hunk or finding that matters only above this scale, with the same revisit condition. Reviewers rate against the brief's scale. Security, privacy, data-loss protections and owner rules always set the floor. For the automatic advisories, see [version-flow.md](version-flow.md).
+
+## Other proportion rules
+
 - **Spikes.** Prove feasibility. Give production hardening (timeouts, limits, rollback and policy beyond safety) its own task unless an acceptance criterion names it.
 - **Map before you build.** Before changing what a view shows, write a five-line note mapping the new data to the existing model and renderer. Reuse the renderer and change only the data.
 - **Ask what an effect means.** When the user names an effect ("it has no motion yet"), ask what it should express before building it. Use `shape` to settle the decision.

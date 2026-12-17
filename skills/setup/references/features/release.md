@@ -4,22 +4,32 @@ Needs: a git repository; run it from inside the repository whose test points you
 
 For release branches and local development builds, follow [release flow](../release-flow.md). The test settings below apply to this repository.
 
-Every question follows [interview.md](../interview.md): native question tool, neutral Yes and No with none preselected or marked recommended, explicit yes; fallback only as stated there (advisory, agent judgment). A default, timeout or auto-selected option never counts as the yes.
+Use [interview.md](../interview.md) for native questions and explicit approval (advisory, agent judgment). Approvals use neutral Yes and No, with none preselected or marked recommended. A default, timeout or auto-selected option never counts as the yes.
 
-What it does, said first in plain words: it saves and reports two settings of this repository, `deferred-tests` and `hosted-ci`, that deferred testing reads (design in the plugin's `docs/specs/review-scope.md` part I). Deferred testing moves tests from each task to test points: before a unit's pull request is marked ready, and once over the whole suite on a release branch.
-The test points run locally: the coordinator runs the modules `select_tests.py` picks in one `heavy_run.py run --batch` at a unit's ready point, and over the whole suite on a release branch, and while `deferred-tests` is on `merge_check.py` takes that batch's receipt at the pull request head as its test evidence.
-In a repository whose tests are not Python `unittest`, the coordinator runs the approved check list whole with `checks.py run` at both points instead, and its local receipt is the evidence. With it off, `merge_check.py` uses the usual hosted checks and local receipt rules.
+For the test settings, say first in plain words: setup saves and reports two settings of this repository, `deferred-tests` and `hosted-ci`, that deferred testing reads (design in the plugin's `docs/specs/review-scope.md` part I). Deferred testing moves tests from each task to test points: before a unit's pull request is marked ready, and once over the whole suite on a release branch.
+The test points run locally: run the modules `select_tests.py` picks in one `heavy_run.py run --batch` at a unit's ready point and the whole suite on a release branch. In `auto`, delegate these runs and read the receipts. With `deferred-tests` on, `merge_check.py` takes the batch receipt at the pull request head as test evidence.
+For other test runners, use the full approved list with `checks.py run` at those points. In `auto`, a delegate produces the evidence. With deferred tests off, `merge_check.py` uses the usual hosted checks and local receipt rules.
 With `release-branch` on and a release branch open, the version flow asks for no batch on a unit pull request: the full suite runs once every unit is merged (`coding-router` `version-flow.md`).
-For tasks and stories, saving a value changes no verification step: they keep the checkpoint tests that `verify` requires, whatever the value (advisory, agent judgment; `merge_check.py` enforces the receipt). Say this with the rows and before each question.
+For tasks and stories under deferred tests or hosted CI, saving a value changes no verification step. Keep the checkpoint tests that `verify` requires. The separate tests-on-request choice below changes the writer's test policy. Explain the difference with the rows.
 
 First run `python3 -I <this skill folder>/scripts/project_progress.py settings --show release` from inside the repository and say the current values and their sources (`repository`, `default`, `unapproved` or `unreadable`). Unapproved or unreadable settings read as off for both keys.
 With either source `unapproved` or `unreadable`, change neither value below: resolve that state first through the reset in [project-settings.md](../project-settings.md), then run `--show release` again. Any first write starts a new approved file, in which an absent `deferred-tests` reads on: so settle the deferred tests row first, and name the resulting value in the hosted CI preview.
+
+## Release scale
+
+For each new release branch, read the current scale from `--show release`. If an instruction file or constitution already states the scale, point to it and skip this question. Otherwise show the recommended five lines first and ask "Is this scale still right for this release?" Put "Keep this scale" first when the five lines still fit, or show the recommended changes first when repository facts have changed. Ask only for missing facts. This answer settles the scope. Any write still needs the exact JSON preview and explicit approval under [project-settings.md](../project-settings.md).
+
+Copy the result into the version plan or release record and each unit brief. If there is no approved value, propose the smallest scale that fits and continue. An absent or unreadable scale leaves the automatic `over:` check quiet.
 
 ## Deferred tests
 
 Show the exact value and where it goes: `"deferred-tests": "off"` in this repository's own settings file (`.finolabs/vibecode/settings.json` of the main checkout; a linked worktree shares it). An absent key means on, the default: the merge check then uses a batch receipt when the head has one, and otherwise hosted checks or the local receipt, as for any language. The value `on` requires a receipt at the head: a batch (Python `unittest` modules) or, in any language, a passing `checks.py run` of the approved check list with the local receipt on (`/setup verify`).
 
 The deferred tests row of the `/setup project` table shows the effective value; it recommends on (the absent key) and is saved under the one approval (`core.md`) only when the user changes it. Off: tasks keep their own tests and the merge check uses the usual hosted checks and local receipt rules; nothing is sent. Write it with `python3 -I <this skill folder>/scripts/project_progress.py settings --set deferred-tests=off` from inside the repository; back to on with `settings --clear deferred-tests`, so the default applies again.
+
+## Unit reviews and tests on request
+
+Advanced offers Full or Light for release units and “Test only when asked”. Show the current values and follow [the setters and approval](../project-settings.md#unit-reviews).
 
 ## Hosted CI
 
@@ -41,4 +51,4 @@ Both writes need no metrics consent, write owner-only, add `.finolabs/` to `.git
 
 ## Check
 
-`project_progress.py settings --show release` prints each key's effective value and its source; it reads only and writes nothing.
+`project_progress.py settings --show release` prints effective test settings and their sources, plus the approved release scale when present. The command is read-only.

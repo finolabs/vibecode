@@ -39,7 +39,7 @@ Without it: Mark no check; the merge check ignores the merge-tree.
 Undo: Run `checks_setup.py merge-tree off` and approve its preview. Saving a new list keeps the marks of checks that stay in it; removing the list drops them.
 After that yes run `checks_setup.py apply --yes --digest <Digest>`. The mark is `"merge_tree": true` on the check in the check file, written only by this script; it names no new command.
 
-Order, fresh or existing repository: the hide-files row first, then list `preview`, `apply`; `receipt`, `apply`; `merge-tree`, `apply`. Each preview replaces the last.
+Apply the Git row first if approved. Then run list `preview`, `apply`; `receipt`, `apply`; `merge-tree`, `apply`. Each preview replaces the last.
 
 ## Pre-push hook (G23, on request)
 

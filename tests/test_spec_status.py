@@ -5,6 +5,7 @@ import unittest
 from pathlib import Path
 
 
+# select-tests: reads docs/specs/*.md
 SPECS = Path(__file__).resolve().parent.parent / "docs" / "specs"
 STATUS = re.compile(r"(?:draft|accepted|in progress|implemented|released|deferred)(?:; .+)?")
 # Unresolved spec filenames belong here, each commented as awaiting the owner.

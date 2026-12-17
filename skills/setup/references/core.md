@@ -1,16 +1,16 @@
-# The setup flow
+# The setup flow in Advanced
 
-`/setup` covers user scope, `/setup project` the current repository. Scripts enforce writes; the rest is advisory.
+`/setup` covers user scope, `/setup project` the current repo. Scripts enforce writes. Other steps are advisory. After its screen, Default uses only this guide's named detection and onboarding steps.
 
 ## 1. Detect
 
 Read only; an unread fact shows "not detected".
-User: the data root and `host.md` (`data_root.py`), `settings_setup.py check`, `command -v claude codex agy zcode` (starts nothing), `mode.py show`, `matrix_setup.py show` and `recommend` (`--detected` while no scan is saved; `matrix.md`), the host's compaction setting, `command -v srt`, `setup_features.py show` (recorded answers and declines).
-Project: git root, default branch, `origin`, `.github/workflows` (names only), `.git/info/exclude`, instruction files and their Agent skills block, `work-tracking.md`, `checks_setup.py show`, `project_progress.py settings --show release`, `parallel_slots.py check-config`, `auto_merge.py state --repo <owner/name>`; `checks_setup.py detect` only when the checks row is in play, never for `/setup release` (its argv is the checks row); with a saved inventory, `matrix_setup.py show` and `setup_features.py show`, else rows that need helpers say "run /setup first". Never the scan: no helper program starts and no data folder is created before an answer.
+User: data root and `host.md` (`data_root.py`), `settings_setup.py check`, `command -v claude codex agy zcode` (starts nothing), `mode.py show`, `matrix_setup.py show` and `recommend` (`--detected` while no scan is saved; `matrix.md`), the host's compaction setting, `command -v srt`, `setup_features.py show` (recorded answers and declines).
+Project: git root, default branch, `origin`, `.github/workflows` (names only), `git_setup.py report`, instruction files and their Agent skills block, `work-tracking.md`, `checks_setup.py show`, `project_progress.py settings --show release`, `parallel_slots.py check-config`, `auto_merge.py state --repo <owner/name>`; `checks_setup.py detect` only when the checks row is in play, never for `/setup release` (its argv is the checks row); with a saved inventory, `matrix_setup.py show` and `setup_features.py show`, else rows that need helpers say "run /setup first". Never the scan: no helper program starts and no data folder is created before an answer.
 
 ## 2. Table
 
-Columns: Setting, Recommended, Why or source, Saved in. Keep recorded values; reshow edits. The last row: grant state only.
+Columns: Setting, Recommended, Why or source, Saved in. Keep saved values. Reshow edits. Last row: grant state only.
 
 | User row | Recommended from | Writer |
 | --- | --- | --- |
@@ -22,20 +22,22 @@ Columns: Setting, Recommended, Why or source, Saved in. Keep recorded values; re
 | Host config: how helpers start and reach | scan; unknown commands stay open | `features/delegation.md` |
 | Runtime settings passed to helpers | as recorded; names given are listed, not saved | none; a new name is G4 |
 | Compaction threshold; reminder bands | the host's own (`auto`) when none is set; 85% and 95% | `compaction-details.md` |
-| Release branch default | off | `release-flow.md` |
+| Release branch and unit review defaults | recorded, else off and full | `release-flow.md`, `features/release.md` |
+| Rework limit; blocking findings | recorded; show the current review rules | `features/delegation.md`; review briefs |
 | Companions | missing ones (`companions.md`): install lines printed | nothing stored |
 | Instruction files | presence; "no draft now" | none; `instructions/procedure.md` on request |
 | Setup notes | inert facts, through the access the user's instructions approve (`tidy`) | that store; report a failed write |
 
 | Project row | Recommended from | Writer |
 | --- | --- | --- |
-| Hide `.finolabs/` and `.orchestration/` from Git | yes when absent from `.git/info/exclude`; saving any project row needs it; declined, those rows stay unsaved | that file; `.gitignore` only on request |
+| Git | local excludes and config, shared ignore removals and hook repair | [Git setup](features/git.md) |
 | Agent skills block | Use `AGENTS.md` (`CLAUDE.md` keeps import) or lone `CLAUDE.md`. Show block and current text | `instructions_write.py` (below) |
 | Workflow | detected; ask "How does this repository keep its building plan and task progress?" only when two fit | the block's line |
 | Checks; local receipt; merge-tree budget | `checks_setup.py detect`; on without hosted CI; off unless the user names a budget check | `features/verify.md` |
 | Parallel runs; family caps | 3; none | `project_progress.py settings` (`features/delegation.md`) |
 | Ledger link; task file | newest tasks file; pending without metrics consent | `features/project.md` |
-| Deferred tests; release branch | on; off unless one is found | `features/release.md`, `release-flow.md` |
+| Test policy; release branch; unit reviews | deferred tests on; release branch off unless found; unit reviews full unless set | `features/release.md`, `release-flow.md` |
+| Release scale | the smallest design for the version's expected users, load, stage and failure cost | `features/project.md` first, `features/release.md` on each new release branch |
 | Auto-merge | read-only, shown only when on | none |
 
 Agent skills block, with only the confirmed workflow line, neither when none:
@@ -43,24 +45,28 @@ Agent skills block, with only the confirmed workflow line, neither when none:
 ```markdown
 ## Agent skills
 
-This repository uses the finolabs-vibecode skills. Routing on: use `coding-router`. In mode `auto`, use `delegate` "Keep or hand off" per task before writes, branches or worktrees. One PR per unit (`commit-messages` "Branches"). <Spec Kit line, when present: use Spec Kit.> <Work-record line, when adopted: use work records.> Pull requests follow `review-gate` "Pull requests". Help: `/finolabs-vibecode:help` (Codex `$help`).
+This repository uses the finolabs-vibecode skills. Routing on: use `coding-router`. In `auto`, the host builds context, writes specs and ordinary Markdown (including plans and tasks), routes and accepts. Delegate long documents, code, tests, reviews, fixes, audio, video, HTML and office files. For a minor office edit, the host gets at most two calls per turn for one existing file or to place one finished file by plain `cp` or `mv`. If no usable agent, seek approval for one task in that turn. Follow `delegate` "Keep or hand off" before writes, branches or worktrees. One PR per unit (`commit-messages` "Branches"). <Spec Kit line, when present: use Spec Kit.> <Work-record line, when adopted: use work records.> Pull requests follow `review-gate` "Pull requests". Help: `/finolabs-vibecode:help` (Codex `$help`).
+
+On Claude Code with the probe on, a typed `/delegate` is the owner's quota exception for the install they allow that turn.
+
+Read the release scale before planning (`coding-router` "Proportion").
 ```
 
 Writer: `instructions_write.py` with `--target <file> --content-file <draft> --block "Agent skills"`: preview, then `apply --digest <full digest> --yes`; read back.
 
 ## 3. One approval
 
-Show each changed row's exact value read-only; no writer preview runs before the yes. Ask once: "Save the settings shown?"
+Use `features/git.md` for separate Advanced Git approvals. Show other rows' exact values read-only so no writer preview runs before the yes. Ask once: "Save the settings shown?"
 Yes: The scan reads each present helper's `--version`; each row's own writer saves it at the listed place, with backups; nothing is sent or granted.
 No: Save and record nothing; the grants below are still asked.
 Undo: Each writer's backup or removal preview.
 Choices: "Yes, save these settings" / "No, keep current settings".
 User scope, fresh data root: right before the first approved write, the table's or a later grant's, run `update_check.py onboard first` (in `update`).
-One yes covers only the exact values shown. Then, in table order (all after storage; matrix after scan; checks after hiding files, first previewed then; receipt and merge-tree after checks), each row's writer previews, compares with the value shown and applies only an equal one with its own token or digest; `project_progress.py settings` has no preview. One that differs, changes, expires or is refused needs a new yes for that row; others stand.
+One yes covers only the exact values shown. Then, in table order (storage first; matrix after scan; checks after Git; receipt and merge-tree after checks), each writer previews, compares with the value shown and applies only an equal one with its own token or digest; `project_progress.py settings` has no preview. One that differs, changes, expires or is refused needs a new yes; others stand.
 
 ## 4. Grants
 
-Ask one neutral question per grant in order, only when it can work here and no answer is recorded (a recorded decline counts), with its home's wording and preview. An old word or a sentence that names a grant opens it even when answered.
+In grant order, use each home's wording and preview to ask one neutral question, only when it can work here and no answer is recorded (a recorded decline counts). An old word or a sentence that names a grant opens it even when answered.
 
 | # | Grant | Asked when | Home |
 | --- | --- | --- | --- |
@@ -99,4 +105,4 @@ Written, refused, skipped, open. Print missing companions' install lines, offer 
 
 ## Conversion and recovery
 
-An unconverted install with records uses each feature's legacy preview. `/setup doctor` offers conversion (`convert`) and recovery (`rollback`); on yes, first read that section of [Convert](machine-settings.md#convert).
+Unconverted installs with records use each feature's legacy preview. `/setup doctor` offers `convert` and `rollback`. After a yes, read the matching [Convert](machine-settings.md#convert) section first.

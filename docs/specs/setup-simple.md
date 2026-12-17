@@ -2,6 +2,8 @@
 
 Status: implemented; for 0.4.1. Owner decision, 15/12/2026: the two example tables, O1 to O5 as recommended, and the removal of the beginner path and of Quick and Advanced.
 
+The owner added Default and restored Advanced on 16/12/2026. [Default and Advanced](setup-default.md) describes the current entry choice. The flow below is Advanced.
+
 This document narrows [setup-restructure.md](setup-restructure.md) and [setup-defaults.md](setup-defaults.md). Where they disagree, this document wins. It never weakens a consent rule of `CLAUDE.md`: where they conflict, the `CLAUDE.md` rule wins.
 
 ## Why
@@ -98,7 +100,7 @@ GitHub `origin`, default branch `main`, `.github/workflows/ci.yml` present, `.sp
 
 | Setting | Recommended | Why, or where detected | Saved in |
 | --- | --- | --- | --- |
-| Hide `.finolabs/` from Git | yes | not in `.git/info/exclude` | `.git/info/exclude` |
+| Git | preview local excludes and config, named shared ignore removals and hook repairs | `git_setup.py report`; approve each change separately. Review general rules by hand and explicitly pick removals that can expose other paths or token-bearing files | Git local config, `info/exclude`, the root `.gitignore` and the pre-push hook |
 | Agent skills block | add to `CLAUDE.md` (diff shown) | file present, block absent | `CLAUDE.md` |
 | Workflow | Spec Kit | `.specify/` present | Agent skills block line |
 | Checks | `unit=["npm","test"]`, `lint=["npm","run","lint"]` | `package.json` scripts | project checks list |
@@ -106,6 +108,7 @@ GitHub `origin`, default branch `main`, `.github/workflows/ci.yml` present, `.sp
 | Task file for status | `specs/001-cart/tasks.md` | newest Spec Kit tasks file | project settings |
 | Deferred tests | on | product default | project settings |
 | Release branch | off | no release branch found | project settings |
+| Release scale | the smallest design that fits the version | repository evidence and earlier answers | approved project settings |
 | Local receipt | off | hosted CI present | project settings |
 | Grants (state) | review posting for codex: not set; hosted CI runner: off (auto-merge is no row) | see "Questions that remain" | each its own area |
 

@@ -365,6 +365,33 @@ class CheckupTest(unittest.TestCase):
         (self.home / ".codex-alt/AGENTS.md").symlink_to(self.home / ".codex/AGENTS.md")
         self.assertEqual(self.setup_item("other installs' instructions")["status"], "ok")
 
+    def test_old_auto_instructions_report_fixed_remedy_for_each_install(self):
+        self.other_install(".codex-alt")
+        pointer = "Load coding-router first.\n\n"
+        retired = (
+            "Under Delegation mode `auto`, apply delegate before code, with a one-line reason per kept task.",
+            "In auto, apply `delegate` \"Keep or hand off\" for each implementation task before any write.",
+        )
+        for line in retired:
+            with self.subTest(line=line):
+                self.write(self.home / ".claude/CLAUDE.md", pointer + line + " FIXTURE PRIVATE PROSE\n")
+                self.write(self.home / ".codex-alt/AGENTS.md", pointer + line + " FIXTURE PRIVATE PROSE\n")
+                data = self.data()
+                current = next(r for r in data["hosts"]["claude"] if r["check"] == "instructions")
+                other = next(r for r in data["setup"] if r["check"] == "other installs' instructions")
+                self.assertEqual(current["status"], "outdated")
+                self.assertEqual(other["status"], "outdated")
+                for row in (current, other):
+                    self.assertIn("/setup instructions", row["reason"])
+                    self.assertNotIn("FIXTURE PRIVATE PROSE", row["reason"])
+        current_text = (pointer + "Under Delegation mode `auto` the host writes the spec, routes and accepts.\n"
+                        "\nIn `suggest`, keep a task with a one-line reason when the user declines a handoff.\n"
+                        "\n```md\n" + retired[0] + "\n```\n")
+        self.write(self.home / ".claude/CLAUDE.md", current_text)
+        self.write(self.home / ".codex-alt/AGENTS.md", current_text)
+        self.assertEqual(next(r for r in self.data()["hosts"]["claude"] if r["check"] == "instructions")["status"], "ok")
+        self.assertEqual(self.setup_item("other installs' instructions")["status"], "ok")
+
     def test_a_load_limit_that_differs_from_the_host_config_is_reported(self):
         self.write(self.home / ".finolabs/vibecode/host.md", "# Host\n\n## Heavy jobs\n- Load limit: 30.01\n")
         self.write(self.home / ".claude/CLAUDE.md", "Run tests when the one-minute load average is at or below 30.\n")

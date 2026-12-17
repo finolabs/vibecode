@@ -103,6 +103,26 @@ def names_router(text):
     return re.search(r"(?<![\w-])coding-router(?![\w-])", text) is not None
 
 
+OLD_DELEGATION = "outdated delegation wording; refresh with /setup instructions"
+
+
+def outdated_delegation(text):
+    """Recognize retired auto instructions without returning any instruction text."""
+    paragraphs = (" ".join(block.split()) for block in re.split(r"\n\s*\n", "\n".join(
+        line for _, line in unfenced(text)).replace("`", "").lower()))
+    for block in paragraphs:
+        if re.match(r"^[-* ]*(?:in|under) (?:delegation mode )?(?:suggest|manual)\b", block) and "auto" not in block:
+            continue
+        if re.search(r"\bone[- ]line reason\b.{0,50}\bkept tasks?\b|"
+                     r"\b(?:kept tasks?|keep (?:a |the )?tasks?)\b.{0,50}\bone[- ]line reason\b", block):
+            return True
+        if (re.search(r"\bkeep[- ]or[- ]hand[- ]off\b", block)
+                and re.search(r"\b(?:per|each|every) implementation task\b", block)
+                and not ("writes the spec" in block and "routes" in block and "accepts" in block)):
+            return True
+    return False
+
+
 def open_safe(path, directory=False, shared=None):
     """Open every component without following symlinks, including parent folders."""
     path = Path(os.path.abspath(path))
@@ -375,6 +395,14 @@ def text_check(name, paths, predicate, present, absent, reader=read):
         return item(name, "ok", present)
     status = "unverified" if any(s == "unverified" for s, _ in evidence) else "missing"
     return item(name, status, "file unreadable or symlink refused" if status == "unverified" else absent)
+
+
+def user_instructions(paths, reader):
+    selected = next(((state, text) for state, text in map(reader, paths) if state != "missing"), ("missing", ""))
+    if selected[0] == "ok" and outdated_delegation(selected[1]):
+        return item("instructions", "outdated", OLD_DELEGATION)
+    return text_check("instructions", paths, names_router, "user file names coding-router; pointer only",
+                      "user file or coding-router pointer absent", reader=reader)
 
 
 def agents_evidence(status, text, snap=None):
@@ -1522,7 +1550,7 @@ def other_home_instructions(home, claude, codex):
     names = {".claude": ("CLAUDE.md",), ".codex": ("AGENTS.override.md", "AGENTS.md")}
     homes = [(stem, home / name) for stem in names for name in claude_home_names(home, stem)[0]]
     known = {folder / name for stem, folder in homes for name in names[stem]}
-    rows, gaps = [], False
+    rows, states = [], set()
     for stem, folder in homes:
         if os.path.abspath(folder) in {os.path.abspath(claude), os.path.abspath(codex)}:
             continue
@@ -1546,15 +1574,17 @@ def other_home_instructions(home, claude, codex):
             state = ("unread" if status != "ok"
                      else "names retired skills" if any(renamed_in(line) for line in text.splitlines()
                                                         if len(line) <= 4096)
+                     else "outdated delegation wording" if outdated_delegation(text)
                      else "ok" if names_router(text) else "no coding-router line")
             break
-        gaps |= state != "ok"
+        states.add(state)
         rows.append(folder.name + ": " + state)
     if not rows:
         return []
-    return [item("other installs' instructions", "missing" if gaps else "ok", "; ".join(rows[:8]) +
+    status = "outdated" if "outdated delegation wording" in states else "ok" if states == {"ok"} else "missing"
+    return [item("other installs' instructions", status, "; ".join(rows[:8]) +
                  ("; more not shown" if len(rows) > 8 else "") +
-                 ("; write them with /setup instructions" if gaps else ""))]
+                 ("; refresh with /setup instructions" if status != "ok" else ""))]
 
 
 def claude_plugin_enablement(home, active):
@@ -1717,6 +1747,20 @@ def repo_registry_evidence():
     return item("repository registry", "unverified" if stale else "ok", reason)
 
 
+def git_rows(root):
+    from git_setup import Repository, doctor_rows
+    from git_metadata import NoCheckout
+    from project_progress import budget, ProgressTimeout
+
+    try:
+        with budget():
+            return [item(*row) for row in doctor_rows(Repository(root, seconds=0.9))]
+    except NoCheckout:
+        return []
+    except (OSError, ValueError, ProgressTimeout) as error:
+        return [item('Git', 'unverified', f'Review /setup project: inspection failed ({type(error).__name__})')]
+
+
 def collect(payload=False):
     # A local copy keeps this skill usable when installed alone, including under -I.
     sys.dont_write_bytecode = True
@@ -1757,9 +1801,7 @@ def collect(payload=False):
         plugin, found = plugin_evidence(host, folder)
         active_installs[host, folder] = (plugin, found)
         hosts[host] = [cli_present(host), plugin, hooks_evidence(host, folder, found),
-                       text_check("instructions", instructions, names_router,
-                                  "user file names coding-router; pointer only",
-                                  "user file or coding-router pointer absent", reader=context_read),
+                       user_instructions(instructions, context_read),
                        item("runtime", "unverified", "hook trust/execution and approval policy not exercised"),
                        item("compaction", "unverified", "host threshold enforcement not exercised")]
         enforcement = {
@@ -1794,6 +1836,8 @@ def collect(payload=False):
         item("workflow", "unverified", "files cannot prove agents follow routing or review gates"),
     ]
     repository.extend(project_tracking(config_text, root, snap))
+    if os.path.lexists(root / '.git'):
+        repository.extend(git_rows(root))
     data_path, data_source = dr.data_root()
     from quota_probe import status_lines
     quota = item("quota", "unverified", "advisory cache; " + " | ".join(status_lines()))

@@ -41,7 +41,7 @@ A delegate the coordinator cannot reach is **unavailable** for routing; record i
 
 ## In-session subagents
 
-Every host has its own subagents (Claude Code's Agent tool, Codex agents, Antigravity agents). Use them for advisors, committee members and read-only lookups, whose results come back into the coordinator's turn. They never own an implementation task: their work and state disappear with the turn. Under Delegation mode `auto`, research or investigation that reads many files goes to a headless run of another family (`--kind advisor`) when one has quota, not to an in-session subagent of your own family (advisory, agent judgment).
+Use in-session subagents for advice, committee work and read-only lookups, with results returned to the coordinator's turn. The host owns the result and may assign a small, bounded write to an in-session subagent under its own open implementation dispatch on the branch (`ledger.py start --kind implement --agent subagent`), with larger work going to a background runner. In `auto`, route broad research or investigation that reads many files to a headless run of another family (`--kind advisor`) when it has quota (advisory, agent judgment).
 
 `delegate_env.py --claude-config-dir` and `--codex-home` accept only an absolute user-owned directory with no `..` or
 symlink components, no group/world write permission and no git work tree at it or an ancestor, matching

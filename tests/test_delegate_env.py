@@ -102,6 +102,17 @@ class EndedLineTest(unittest.TestCase):
             self.assertEqual(code, 0)
             self.assertEqual((self.lines()[-1]['id'], self.lines()[-1]['exit']), (DISPATCH, 0))
 
+    def test_quota_exception_is_a_ledger_start_fact_and_the_wrapper_does_not_check_quota(self):
+        import quota_probe
+
+        self.record_program()
+        self.starts['codex']['quota_exception'] = 'owner'
+        self.write_starts()
+        with mock.patch.object(quota_probe, 'quota_state', side_effect=AssertionError('wrapper checked quota')), \
+                mock.patch.object(quota_probe, 'read_family', side_effect=AssertionError('wrapper ran a probe')):
+            self.assertEqual(self.run_wrapper('pass', options=['--dispatch-id', DISPATCH]), 0)
+        self.assertEqual(self.lines()[-1]['event'], 'ended')
+
     def test_conflicting_or_invalid_argument_id_is_refused_before_launch(self):
         self.record_program()
         for arg, inherited in [(DISPATCH, 'd20261112-101500-dcba'), ('invalid', None)]:
@@ -727,6 +738,41 @@ class EndedLineTest(unittest.TestCase):
         code = self.run_wrapper('import os, signal; os.kill(os.getpid(), signal.SIGTERM)')
         self.assertEqual(code, 1)  # the wrapper's own status is unchanged by this feature
         self.assertEqual(self.lines()[-1]['exit'], -15)
+
+    def test_hard_cap_handles_kill_permission_error_only_if_the_leader_exited(self):
+        for exited in (True, False):
+            with self.subTest(leader_exited=exited):
+                self.write_starts()
+                child = mock.Mock(pid=1234)
+                child.poll.side_effect = [None, None, -signal.SIGTERM if exited else None]
+                child.wait.return_value = -signal.SIGTERM
+                clock = mock.Mock()
+                clock.monotonic.side_effect = [0, 60]
+
+                def send(group, number):
+                    if number == signal.SIGKILL:
+                        clock.sleep.assert_called_once_with(10)
+                        self.assertEqual(child.poll.call_count, 2)
+                        child.wait.assert_not_called()
+                        raise PermissionError
+
+                stderr = io.StringIO()
+                with mock.patch.object(delegate_env, 'time', clock), \
+                        mock.patch.object(subprocess, 'Popen', side_effect=[child, OSError]), \
+                        mock.patch.object(os, 'getpgid', return_value=child.pid), \
+                        mock.patch.object(os, 'killpg', side_effect=send) as killpg, \
+                        contextlib.redirect_stderr(stderr):
+                    code = self.run_wrapper('pass', options=('--hard-cap-minutes', '1'))
+                self.assertEqual(killpg.call_args_list, [mock.call(child.pid, signal.SIGTERM),
+                                                        mock.call(child.pid, signal.SIGKILL)])
+                ended = [line for line in self.lines() if line['event'] == 'ended']
+                if exited:
+                    self.assertEqual((code, stderr.getvalue()), (124, ''))
+                    child.wait.assert_called_once_with()
+                    self.assertEqual([(line['id'], line['exit']) for line in ended], [(DISPATCH, 'hard_cap')])
+                else:
+                    self.assertEqual(code, 125)
+                    self.assertEqual(ended, [])
 
     def guarded_run(self, load, rows, *, config='- Load guard: on\n', ends_at=None, exits_on_term=False):
         self.write_starts()  # each load scenario exercises a separate dispatch

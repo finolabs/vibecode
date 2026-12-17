@@ -44,9 +44,18 @@ SETTINGS_LIMIT = 16384
 SETTINGS_APPROVED = 'state/settings-approved'
 RELEASE_FLOW_KEYS = ('release-branch', 'dev-build')
 RELEASE_BASE = 'release-base'
+RELEASE_SCALE = 'release-scale'
+UNIT_REVIEW = 'unit-review'
+SCALE_FIELDS = {
+    'users-and-load': 'Users and load (now and expected)',
+    'stage': 'Stage',
+    'failure-cost': 'Cost of a failure',
+    'simple-answer': 'Simple answer that is enough',
+    'revisit-when': 'Revisit when',
+}
 # The retired 'label' key is still valid in approved files written before 0.4.0.
 SETTING_KEYS = ('ledger', 'tasks', 'parallel', 'parallel-caps', 'label', 'autopilot', 'auto-merge',
-                'decision-matrix', 'deferred-tests', 'hosted-ci', RELEASE_BASE, *RELEASE_FLOW_KEYS)
+                'decision-matrix', 'deferred-tests', 'hosted-ci', RELEASE_BASE, RELEASE_SCALE, UNIT_REVIEW, *RELEASE_FLOW_KEYS)
 # The release keys of docs/specs/review-scope.md I8, `on` or `off`, with the value an absent key means in an approved
 # file (or with no file at all); an unreadable or unapproved file means `off` for both.
 RELEASE_DEFAULTS = {'deferred-tests': 'on', 'hosted-ci': 'off'}
@@ -427,6 +436,18 @@ def decision_matrix_value(text):
     return value
 
 
+def release_scale_value(text):
+    if not isinstance(text, str) or len(text) > SETTINGS_LIMIT:
+        raise ValueError('invalid project setting')
+    try:
+        scale = json.loads(text, object_pairs_hook=_object, parse_constant=_constant)
+    except (ValueError, RecursionError):
+        raise ValueError('invalid project setting') from None
+    if not valid_setting(RELEASE_SCALE, scale):
+        raise ValueError('invalid project setting')
+    return scale
+
+
 def valid_setting(key, value):
     if key == 'autopilot':
         return valid_autopilot(value)
@@ -434,6 +455,17 @@ def valid_setting(key, value):
         # Any object: the resolver checks it against each user's own matrix and ignores a refused one, so a
         # bad override never makes the other settings unknown (docs/specs/decision-matrix.md part E2a).
         return isinstance(value, dict)
+    if key == RELEASE_SCALE:
+        if (not isinstance(value, dict) or value.keys() != SCALE_FIELDS.keys()
+                or not all(isinstance(line, str) and 0 < len(line) <= 200 and line == line.strip()
+                           and line.isprintable() for line in value.values())):
+            return False
+        # Accept counts as bands, e.g. "under 100 users" or "100 to 200 orders per hour".
+        number = r'\b[0-9]+(?:,[0-9]{3})*(?:\.[0-9]+)?\b'
+        band = rf'\b(?:under|over|at least|up to) {number}|{number} to {number}'
+        return (value['stage'] in ('trial', 'internal use', 'public', 'critical')
+                and value['failure-cost'] in ('cheap to undo', 'costs money or time', 'loses data or trust')
+                and re.search(r'\d', re.sub(band, '', value['users-and-load'], flags=re.IGNORECASE)) is None)
     if not isinstance(value, str):
         return False
     if key == 'parallel':
@@ -448,6 +480,8 @@ def valid_setting(key, value):
         return True
     if key == 'auto-merge':
         return value in ('on', 'off')  # docs/specs/auto-merge.md
+    if key == UNIT_REVIEW:
+        return value in ('light', 'full')
     if key in RELEASE_DEFAULTS or key in RELEASE_FLOW_KEYS:
         return value in ('on', 'off')
     if key == RELEASE_BASE:
@@ -480,7 +514,7 @@ def _constant(value):
 
 def parse_settings(raw):
     """The settings of the closed schema `{"version": 1, <key>: "<value>", ..., "autopilot": {...},
-    "decision-matrix": {...}}`; anything else raises."""
+    "decision-matrix": {...}, "release-scale": {...}}`; anything else raises."""
     data = json.loads(raw.decode('utf-8'), object_pairs_hook=_object, parse_constant=_constant)
     if (not isinstance(data, dict) or type(data.get('version')) is not int or data['version'] != 1
             or not set(data) - {'version'} <= set(SETTING_KEYS)):
@@ -498,6 +532,8 @@ def render_settings(values):
     for key in SETTING_KEYS:
         if key == 'autopilot' and key in values and isinstance(values[key], dict):
             data[key] = {name: values[key][name] for name in AUTOPILOT_KEYS if name in values[key]}
+        elif key == RELEASE_SCALE and key in values and valid_setting(key, values[key]):
+            data[key] = {name: values[key][name] for name in SCALE_FIELDS}
         elif key in values:
             data[key] = values[key]
     raw = (json.dumps(data, indent=2, ensure_ascii=True) + '\n').encode()
@@ -614,6 +650,13 @@ def release_project_settings(root):
     except (OSError, ValueError, TypeError, UnicodeError, RecursionError):
         return 'unreadable', {}
     return 'unapproved', {}
+
+
+def read_release_scale(root, *, stored=None):
+    """The five approved release fields, or None when there is no usable scale."""
+    source, values = release_project_settings(root) if stored is None else stored
+    scale = values.get(RELEASE_SCALE)
+    return scale if source == 'repository' and valid_setting(RELEASE_SCALE, scale) else None
 
 
 def release_settings(root, *, stored=None):

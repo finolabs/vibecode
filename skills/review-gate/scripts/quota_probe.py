@@ -934,7 +934,33 @@ def read_lines(family, labels, states, cache, reasons=None):
         lines.append(f"Quota {family}/{label}: {state}; age " +
                      (f"{age}s" if age is not None else "unknown") +
                      (f"; reason {reason}" if state == "unverified" and REASON.fullmatch(reason) else ""))
-    return lines
+    return lines + workspace_warnings(family, {label: cache[family][label] for label in labels
+                                               if label in cache.get(family, {})})
+
+
+WORKSPACE_PREFIX = "Quota workspace warning: "
+WORKSPACE_SUFFIX = " look like the same account or workspace"
+
+
+def workspace_warnings(family, readings):
+    """Compare the groups in this snapshot without inferring a shared quota or storing an identity."""
+    matching = {}
+    for label, entry in readings.items():
+        signature = tuple(sorted((g["window"], g["remaining_fraction"], g["reset_time"]) for g in entry["groups"]))
+        if signature:
+            matching.setdefault(signature, []).append(f"{family}/{label}")
+    return [WORKSPACE_PREFIX + ", ".join(sorted(labels)) + WORKSPACE_SUFFIX
+            for labels in matching.values() if len(labels) > 1]
+
+
+def workspace_warning(lines, family, labels):
+    expected = {f"{_agent(family)}/{label}" for label in labels or ()}
+    for line in lines:
+        if line.startswith(WORKSPACE_PREFIX) and line.endswith(WORKSPACE_SUFFIX):
+            installs = line[len(WORKSPACE_PREFIX):-len(WORKSPACE_SUFFIX)].split(", ")
+            if expected.intersection(installs):
+                return line[len(WORKSPACE_PREFIX):]
+    return ""
 
 
 def limit_markers(folder):
@@ -1023,7 +1049,7 @@ OUT_PERCENT = 10  # a pool below this whole percent remaining is spent: the inst
 CLAUDE_POOLS = {"session", "week-all"}  # `week-model` has no mapping to the routed model
 STATES = ("ok", "unknown", "reserve", "out")
 READING = re.compile(r"Quota (claude|codex|agy)/([^:]+): measured ([^;]+); (.+)")
-POOL = re.compile(r"([a-zA-Z0-9_-]+) ([^:;]+): (\d+(?:\.\d)?)% remaining, resets ([^ ;]+)")
+POOL = re.compile(r"([a-zA-Z0-9_-]+) ([^:;]+): (\d+(?:\.\d+)?)% remaining, resets ([^ ;]+)")
 MARKED = re.compile(r"Quota (claude|codex|agy): rate-limit marker ([^;]+); out of quota until ([^ ]+) \(advisory\)")
 UNLIMITED = re.compile(r"Quota claude/([^:]+): no plan limits \(no reading\)")
 
@@ -1032,7 +1058,7 @@ def _agent(family):
     return "agy" if family == "antigravity" else family
 
 
-def install_state(body, measured, family, pool=None, current=None):
+def install_state(body, measured, family, pool=None, current=None, *, quota_exception=False):
     """One install's state from the text after `measured <time>; ` of its status line.
 
     `unknown`: the reading is stale, from the future or unparsable. `out`: a pool the run spends is below
@@ -1059,6 +1085,8 @@ def install_state(body, measured, family, pool=None, current=None):
         spent = pools
     if not spent:
         return "unknown" if family == "antigravity" and pool is not None else "ok"
+    if quota_exception:
+        return "out" if any(float(p[3]) == 0 for p in spent) else "ok"
     low = [p for p in spent if float(p[3]) < OUT_PERCENT]
     if family == "antigravity" and pool is None:
         if low and len(low) == len(spent):
@@ -1073,7 +1101,7 @@ def install_state(body, measured, family, pool=None, current=None):
     return "ok"
 
 
-def quota_state(lines, family, *, pool=None, labels=None, configured=None, current=None):
+def quota_state(lines, family, *, pool=None, labels=None, configured=None, current=None, quota_exception=False):
     """`ok`, `unknown`, `reserve` or `out` for one family (or the one install `labels` names) from status lines.
 
     Out: a live rate-limit marker, or every expected install out. Expected installs: `configured` when it names any
@@ -1084,6 +1112,7 @@ def quota_state(lines, family, *, pool=None, labels=None, configured=None, curre
     agent = _agent(family)
     if agent not in SOURCES:
         return "unknown"
+    quota_exception = quota_exception and labels is not None
     readings, unlimited_labels = {}, set()
     for line in lines:
         marker = MARKED.fullmatch(line)
@@ -1101,10 +1130,15 @@ def quota_state(lines, family, *, pool=None, labels=None, configured=None, curre
             unlimited_labels.add(unlimited[1])
             continue
         match = READING.fullmatch(line)
-        if match and match[1] == agent and match[2] not in unlimited_labels:
-            state = install_state(match[4], match[3], family, pool, current)
-            readings[match[2]] = state if match[2] not in readings else max(
-                readings[match[2]], state, key=STATES.index)
+        if match and match[1] == agent:
+            excepted = quota_exception and match[2] in labels
+            if not excepted and match[2] in unlimited_labels:
+                continue
+            state = install_state(match[4], match[3], family, pool, current, quota_exception=excepted)
+            if excepted and state == "out":
+                return "out"  # A matching zero cannot be hidden by another label for this install.
+            if match[2] not in unlimited_labels:
+                readings[match[2]] = max(readings.get(match[2], state), state, key=STATES.index)
     if labels is not None:
         # One install known under several labels (`route_pick`: `default` or `claude`): the labels that have a line.
         expected = {label for label in labels if label in readings} or set(labels)
@@ -1123,6 +1157,26 @@ def quota_state(lines, family, *, pool=None, labels=None, configured=None, curre
 # state. Every state this cannot read as plainly successful leaves the family not out.
 FRESH_EVIDENCE = timedelta(minutes=15)
 BACKOFF_ERRORS = {"", "unfinished", "unverified", "no-limits", "prompt", "timeout", "output-limit", "execution"}
+FRESH_CACHED = re.compile(r"Fresh cached quota (claude|codex|agy)/([^:]+): (.+)")
+
+
+def quota_changed_at(snap):
+    if snap.source is not None:
+        revision = machine_settings.quota_revision(snap)
+        return timestamp(revision) if revision else None
+    try:
+        with dr.data_folder(".") as root:
+            return datetime.fromtimestamp(os.stat("host.md", dir_fd=root, follow_symlinks=False).st_mtime,
+                                          timezone.utc)
+    except FileNotFoundError:
+        return None
+
+
+def fresh_evidence(entry, record, current, changed):
+    if entry is None or record is None or record["error"] != "" or changed is None:
+        return False
+    measured = timestamp(entry["measured"])
+    return current - FRESH_EVIDENCE <= measured <= current and measured > changed and fresh(entry, current)
 
 
 def live_evidence(current=None):
@@ -1154,16 +1208,7 @@ def live_evidence(current=None):
             for label, entry in labels.items():
                 backoff_record(label, entry)
         markers = limit_markers(folder)
-        if snap.source is not None:
-            revision = machine_settings.quota_revision(snap)
-            changed = timestamp(revision) if revision else None
-        else:
-            try:
-                with dr.data_folder(".") as root:
-                    changed = datetime.fromtimestamp(os.stat("host.md", dir_fd=root, follow_symlinks=False).st_mtime,
-                                                     timezone.utc)
-            except FileNotFoundError:
-                changed = None
+        changed = quota_changed_at(snap)
     return {"current": current, "configs": configs, "cache": cache, "backoffs": backoffs, "markers": markers,
             "config_changed": changed, "refused": refused}
 
@@ -1190,11 +1235,7 @@ def live_out(evidence, family, pool=None, installs=()):
     for label in labels:
         entry = evidence["cache"].get(agent, {}).get(label)
         record = evidence["backoffs"].get(agent, {}).get(label)
-        if entry is None or record is None or record["error"] != "":
-            return False
-        measured = timestamp(entry["measured"])
-        if (not current - FRESH_EVIDENCE <= measured <= current or not fresh(entry, current)
-                or measured <= changed):  # strictly after the config's last change
+        if not fresh_evidence(entry, record, current, changed):
             return False
         groups = entry["groups"]
         if agent == "claude":
@@ -1230,29 +1271,74 @@ def exact_percent(fraction):
 
 
 def percent_text(fraction):
-    """A remaining fraction as the percent a status line prints: the validated reading's own decimal value
-    (`repr`, exact, no float multiplication), rounded down to one decimal. Every threshold (`OUT_PERCENT`, a weekly
-    floor) is a whole percent, so the printed value is below a threshold exactly when the reading is."""
-    tenths = int((exact_percent(fraction) * 10).to_integral_value(rounding=ROUND_FLOOR))
+    """The validated remaining percent, rounded down to one decimal while retaining nonzero fractions.
+
+    Every threshold is a whole percent. Keeping tiny positive values distinct from zero lets the exception
+    recognize an exhausted pool without rounding a usable fraction to 0%.
+    """
+    exact = exact_percent(fraction)
+    tenths = int((exact * 10).to_integral_value(rounding=ROUND_FLOOR))
+    if not tenths and exact > 0:
+        return f"{exact:f}%"
     return f"{tenths // 10}%" if tenths % 10 == 0 else f"{tenths // 10}.{tenths % 10}%"
 
 
-def status_lines(strict=False, *, snap=None, environment=True, include_expired=False):
-    """The status lines every quota consumer reads. `strict` (the merge check's fallback evidence) raises ValueError
-    on unreadable or malformed state, so it never reads as no reading; a missing state folder is still no reading."""
+def short_window_state(lines, family, labels, pool=None):
+    """True for a fresh usable 5h window, False for a fresh reading without one, or None without either."""
+    if not labels:
+        return None
+    agent, current = _agent(family), now()
+    verified = {match.groups() for line in lines if (match := FRESH_CACHED.fullmatch(line))}
+    states = set()
+    for line in lines:
+        unlimited = UNLIMITED.fullmatch(line)
+        if agent == "claude" and unlimited and unlimited[1] in labels:
+            return None
+        match = READING.fullmatch(line)
+        if not match or match[1] != agent or match[2] not in labels:
+            continue
+        if (match.groups()[:3] not in verified or timestamp(match[3]) < current - FRESH_EVIDENCE
+                or install_state(match[4], match[3], family, pool, current) != "ok"):
+            return None
+        groups = [group for part in match[4].split("; ") if (group := POOL.fullmatch(part))]
+        short = [float(group[3]) for group in groups if group[2] == "5h"]
+        if agent == "claude" and not short:
+            return None  # Claude can omit the session group even when a 5-hour limit applies.
+        if short and max(short) < OUT_PERCENT:
+            return None
+        states.add(bool(short))
+    return states.pop() if len(states) == 1 else None
+
+
+def routing_fresh(entry, agent, label, backoffs, current, changed):
     try:
-        with state_folder(read_only=True) as folder:
+        record = backoff_record(label, backoffs.get(agent, {}).get(label))
+        return fresh_evidence(entry, record, current, changed)
+    except (AttributeError, ValueError, TypeError):
+        return False
+
+
+def status_lines(strict=False, *, snap=None, environment=True, include_expired=False, routing=False):
+    """The status lines every quota consumer reads. `strict` (the merge check's fallback evidence) raises ValueError
+    on unreadable or malformed state, so it never reads as no reading; a missing state folder is still no reading.
+    Routing can corroborate timestamps with backoff records from the same locked cache snapshot."""
+    try:
+        with state_folder(read_only=not routing, shared=routing) as folder:
             cache = read_cache(folder, strict=strict)
             limits = limit_markers(folder)
             unlimited = no_limits(folder, snap)
             try:
-                backoffs = read_json(folder, "backoff.json") if limits else {}
+                backoffs = read_json(folder, "backoff.json") if limits or routing else {}
             except FileNotFoundError:
                 backoffs = {}
             except (OSError, ValueError, OverflowError):
                 if strict:
                     raise
                 backoffs = {}
+        try:
+            changed = quota_changed_at(snap) if routing else None
+        except (OSError, ValueError, OverflowError):
+            changed = None
         lines = [f"Quota claude/{label}: no plan limits (no reading)" for label in sorted(unlimited)]
         for agent, marked in limits.items():
             end = limited_until(agent, marked, cache, now(), backoffs)
@@ -1271,10 +1357,15 @@ def status_lines(strict=False, *, snap=None, environment=True, include_expired=F
                 lines.append(f"Quota {agent}/{label}: measured {entry['measured']}; {pools}" +
                              (f"; weekly floor {floor}%" if floor else "") +
                              (" (unverified: reset passed or future measurement)" if not fresh(entry, current) else ""))
+                if changed is not None and routing_fresh(entry, agent, label, backoffs, current, changed):
+                    lines.append(f"Fresh cached quota {agent}/{label}: {entry['measured']}")
+            lines.extend(workspace_warnings(agent, labels))
         return lines or ["Quota: unverified (no reading)."]
     except FileNotFoundError:
         return ["Quota: unverified (no reading)."]
     except (OSError, ValueError, TypeError, KeyError) as error:
+        if routing and isinstance(error, BlockingIOError):
+            return status_lines(strict, snap=snap, environment=environment, include_expired=include_expired)
         if strict:
             raise ValueError("quota state unreadable") from error
         return ["Quota: unverified (no reading)."]
@@ -1289,8 +1380,7 @@ def routing_evidence(*, environment=True, snap=None, include_expired=False):
     Recorded outcomes use expired groups to recognize that their wait has ended.
     """
     before = snap if snap is not None else machine_settings.load(canonical_only=True)
-    lines = (status_lines(snap=before, environment=environment, include_expired=True) if include_expired
-             else status_lines(snap=before, environment=environment))
+    lines = status_lines(snap=before, environment=environment, include_expired=include_expired, routing=True)
     after = machine_settings.load(canonical_only=True)
 
     def binding(snap):

@@ -1717,7 +1717,7 @@ def version_route(gate, repo, context, pr, kinds):
     if mode == "unit" and "security" in kinds and "security" not in gate.added_kinds(pr.get("body")):
         if pr.get("isDraft") is True:
             return "build: mark the unit pull request ready for review. Security is at the version.", []
-        return "unit-review: request the unit's code, docs or UI review. Security is at the version.", []
+        return "unit-review: check `merge_check.py --kinds` for reviews due. Security is at the version.", []
     if mode != "version" or not {"code", "security"}.intersection(kinds):
         return None, []
     root, hosted = context

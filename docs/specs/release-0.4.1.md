@@ -60,6 +60,8 @@ Each surface was screened against all 28 first-parent merge diffs through `ac81d
 | README setup table | #599, #614, #615, #619, #623, #627. Settings approval, assignment writer order and opt-in output cutting. The separate auto-gate grant remains available through setup mode. | fixed here |
 | README release section and hook inventory | #598, #599, #604, #607, #608, #614, #617–#623, #625. The 0.4.1 section describes the release-stage check, its hosted head source and the Codex output hook. The install examples pin v0.4.1. | fixed here |
 | README diagram alt text and links | #599, #600, #604, #607, #608, #614, #615, #617–#623, #627. #626 updates all ten descriptions and publishes both themes. The task lifecycle description summarizes the auto gate. | fixed in #626 |
+| Settings scopes and skills architecture diagrams | The README alt text describes Default and Advanced. Both themes of the diagrams still describe the previous setup flow. | open for the release diagram update |
+| Task lifecycle diagram | Both themes still describe the gate as requiring a keep or handoff before every host write and show its denial limit. The host can now write ordinary Markdown, plans and tasks up to 12,000 characters per turn. | open for the release diagram update |
 | Help skill `afk` | #604, #607, #627. GitHub target bounds, away queue and coordinator roles. Explain that the branch decision and denial limit still apply during a lease. | fixed here |
 | Help skill `coding-router` | #600, #613, #618, #621, #622, #625, #627. Clarify which gates enforce the version order. Per-task routing and whole reads already match. The stage table uses the stage check. The per-task routing step still applies before any write. | fixed here |
 | Help skill `commit-messages` | #604, #613, #618. Cleanup, branch and release branch flow. | matches |
@@ -109,7 +111,9 @@ The light and dark sources merged in #626 have the same labels. Results refer to
 | `session-health-light.html`, `session-health-dark.html` | #607, #608, #613, #614, #622, #625. The compact pane shows saved outputs and the saved stage. Takeover checks the stop procedure and confirms the coordinator identity. | fixed in #626 |
 | `settings-scopes-light.html`, `settings-scopes-dark.html` | #599, #614, #615, #619, #623. Shows the settings table and separate grants for user output cutting and project review posting. | fixed in #626 |
 | `skills-architecture-light.html`, `skills-architecture-dark.html` | #599, #614, #615, #618, #621–#623, #625. Shows the three setup commands, separate grants, output cutting and the release-stage hook and gate. | fixed in #626 |
+| Settings scopes and skills architecture, both themes | The project Git row and Git doctor findings are missing from the sources and renders. | open for the release diagram update |
 | `task-lifecycle-light.html`, `task-lifecycle-dark.html` | #600, #618, #621, #622, #627. Shows the unit/version split, focused fix loop and cap. The auto-gate summary covers keep or handoff for writes and starts, handoff opening the start, host writes requiring a keep, and up to three denials per decision. The README, help and spec cover the 14-day window and subagent writes. | fixed in #626 |
+| `assignment-matrix-*.html`, `delegation-sequence-*.html`, `away-decision-sequence-*.html`, `afk-mechanism-*.html` | [Owner quota exception](owner-quota-exception.md). Routing and dispatch omit the typed turn mark and the named afk grant that a start consumes. | open |
 
 ## Deferred to 0.4.2
 

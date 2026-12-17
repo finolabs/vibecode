@@ -4,6 +4,18 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 ## [Unreleased]
 
+- The Git row in `/setup project` previews local excludes and config, shared ignore lines to remove and stale pre-push hook repair. Git doctor checks those settings, the main checkout and merged worktrees. Setup never pushes.
+
+- `/setup` offers Default with one approval or Advanced with separate grants. Default uses light release units where supported. Tiny, Small and Large units need evidence at their head before they can merge into the release branch.
+
+- `related_places.py` names folded copies, suggests narrower searches when rows are omitted, and exits with an error when Git fails. Targeted test selection covers skill Markdown, new scripts, and spec Markdown. Release-stage reporting continues when advisory checks fail.
+- A typed `/delegate` on Claude Code can allow a named install below its 10% reserve or weekly floor for the turn. A covered afk decision can allow it for one run. The quota probe warns when installs report identical windows, balances and resets. Claude weekly-only readings leave the 5-hour window unknown.
+- Among equally eligible installs of a family, routing prefers a fresh cached 5-hour window with at least 10% left when the other install has a fresh reading with no 5-hour window. The resolver prints `5h-window-first` when it promotes an install.
+- Give saved handovers an eight-character code. On Claude Code, `handover_state.py check --session <id>` checks delivery after the latest compaction and whether the agent stated the code in its first message.
+- After compaction, the session-start hook fits the saved handover into 9,500 UTF-8 bytes of output on Claude Code and Codex. It drops the stored-output list first, then marks a shortened handover and gives the exact command to read it in full. It keeps the live afk overlay, reports missing or unreadable handovers, and reminds agents to send reviews to another family when available.
+- The shell write reader treats quotes in a standalone arithmetic command as unreadable, without reporting a write target from the ambiguous text.
+- Record an approved five-line release scale in project settings, carry it in unit briefs, and show advisory `over:` signals in `release_stage.py` for size, test scope, plan growth and overlapping units.
+
 ## [0.4.1] - 2026-12-16
 
 - The review brief checker refuses an unknown release stage or review kinds that do not fit the named stage.
@@ -53,12 +65,13 @@ All notable changes to this plugin are documented here. The format follows [Keep
 ### Changed
 
 - Edit review and planning roles in the assignment rows of `/setup delegation`. The old shortcut opens delegation with a notice. Instruction checks and project review posting keep their separate approvals.
-- Setup has three commands ([spec](docs/specs/setup-simple.md), owner decision 15/12/2026). `/setup` reads the machine, shows one table of recommended user settings, saves them after one yes and then asks each permission on its own question; `/setup project` does the same for the repository, where review posting and the Antigravity test commands are now asked; `/setup doctor` offers one fix per finding, including `convert` and `rollback`. One yes covers only the previews shown; each writer still checks its own token or digest. The scope question, the beginner path, Quick and Advanced, and the feature menu are gone. Every older word, such as `/setup quota` or `/setup mode auto`, still works and opens the matching rows or permissions. Auto-merge stays off until asked for and is never offered.
-- The opt-in Claude Code auto gate allows recognized Bash starts and subagent file writes after a handoff. Host file writes require a keep for the edited file's checkout. File paths are read in memory only. The latest decision resets the shared count of three denials per branch in 14 days. Further calls proceed through normal permissions with a missing-decision or missing-keep notice. Errors allow silently. For a new worktree, record the handoff with `--branch <name> --checkout <path>`, create it in a separate call, then dispatch. The ledger can verify the future checkout's receipt once the worktree exists. A detached `HEAD`, an unreadable Git file and worker mode make no decision. Earlier per-branch state remains readable and an old branch denial without a count counts as one. Further tasks on a branch with a keep and Bash writes through Python or `sed` have no separate check. [Route evidence spec](docs/specs/route-evidence.md).
+- Setup has three commands ([spec](docs/specs/setup-simple.md), owner decision 15/12/2026). `/setup` and `/setup project` first ask you to choose Default or Advanced for machine or repository settings. [Default](skills/setup/references/default.md) shows the exact changes on one screen and saves them after one approval. Advanced shows a table of recommended settings for one approval and asks for grants separately, including project review posting and Antigravity test commands. An approval covers only the changes shown. Each writer still checks its own token or digest. `/setup doctor` offers one fix per finding, including `convert` and `rollback`. The scope question, the beginner path, Quick and the feature menu are gone. Older words such as `/setup quota` and `/setup mode auto` open the matching rows or permissions. Auto-merge stays off until requested explicitly and is never offered in setup.
+- In `auto`, the host writes ordinary Markdown, including plans and task lists, under a 12,000-character budget per turn. Delegate long documents, implementation, tests, reviews, fixes, audio, video and HTML. Office documents are delegated first. The host gets two calls per turn for one existing file or to place one finished file by plain `cp` or `mv`. Denials and routing refusals name the handoff or owner command that can unblock work. The opt-in Claude Code gate checks covered writes, Skill calls and Bash starts. A keep or handoff opens starts. Use the [one-task host exception](skills/delegate/references/route.md#host-exception) when routing leaves no usable agent. The owner can also type `/delegate host <task>`. Rerun `/setup instructions` to refresh an existing instruction contract.
 - `record.py keep --reason needs-context` needs `--missing live-state|user-turns|observed-only|too-large`; `--missing` with another reason is a usage error (exit 2).
 
   Requiring `--missing` for `record.py keep --reason needs-context` is an incompatible change to a documented command. The phase-0 versioning rule would require 0.5.0. The owner kept 0.4.1 on 16/12/2026.
 - `record.py keep` accepts `brief-costs-more` against any route for exactly one task at level 1.
+- For an eligible keep, `record.py keep` accepts `brief-costs-more` against any route for one task at level 1. In `auto`, a keep opens recognized Bash starts only.
 
 ### Added
 

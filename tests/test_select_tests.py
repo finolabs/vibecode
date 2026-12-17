@@ -18,6 +18,21 @@ spec.loader.exec_module(select_tests)
 
 
 class SelectTestsTest(unittest.TestCase):
+    def test_repository_inventory_tests_follow_new_and_changed_files(self):
+        doc, script = "fixture-new.md", "fixture_new.py"
+        cases = {
+            f"skills/setup/references/{doc}": "tests.test_token_budget",
+            f"scripts/{script}": "tests.test_help_map",
+            f"skills/setup/scripts/{script}": "tests.test_help_map",
+            f"docs/specs/{doc}": "tests.test_spec_status",
+        }
+        modules = select_tests.test_modules(ROOT)
+        inventory_tests = set(cases.values())
+        for path, expected in cases.items():
+            with self.subTest(path=path):
+                chosen, _ = select_tests.selected(ROOT, [path], modules=modules, index={})
+                self.assertEqual(set(chosen) & inventory_tests, {expected})
+
     def test_all_prints_every_module_even_above_the_report_limit(self):
         modules = [f"tests.test_example_{i:03d}" for i in range(151)]
         out = io.StringIO()

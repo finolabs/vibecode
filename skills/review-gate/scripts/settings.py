@@ -462,11 +462,13 @@ def _check_output_cut(area, today):
 
 def _check_release_flow(area, today):
     keys = ("release_branch", "dev_build")
-    _obj(area, keys)
+    _obj(area, (*keys, "unit_review"))
     if not all(key in area for key in keys):
         raise Refused("required")
     for key in keys:
         _bool(area[key])
+    if area.get("unit_review", "full") not in ("light", "full"):
+        raise Refused("bound")
 
 
 def _check_compaction_stop(area, today):

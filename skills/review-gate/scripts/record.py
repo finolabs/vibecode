@@ -20,7 +20,9 @@ Delegation mode auto, by one fixed line that sends the agent to the keep-or-hand
 The auto gate decision is for the branch of the working checkout, or for --branch before it exists. An allowed keep
 of the delegate copy also appends one keep line to the local ledger (docs/specs/route-evidence.md part B), in every
 Delegation mode; needs-context requires --missing with a fixed word. A level 1 keep of one task may give
-brief-costs-more against any route (decision D3).
+brief-costs-more against any route when the new host role gate does not require handoff for that kind.
+Under the host role gate, four keep reasons no longer open an implementation or plan start.
+An exception receipt checks routing itself and prints a one-use code for the owner or a live afk decision.
 """
 
 import argparse
@@ -271,6 +273,95 @@ def keep_route(args):
     return agent, model, agent == (args.coordinator_install or own)
 
 
+def exception_route(args):
+    """Take one routing snapshot and retest quota-only exclusions with fresh readings."""
+    from collections import Counter
+    from functools import cache
+    import quota_probe
+    import route_pick
+
+    route_pick.legacy_kind(args.kind)  # validate the kind before reading routing state
+    text = route_pick.host_text()
+    quota, configured = route_pick.routing_evidence(text)
+    source = route_pick.dm.load_source(text)
+    repository = route_pick.repository(".")
+    open_runs = cache(route_pick.dm.ledger_counts)
+
+    def pick(lines):
+        return route_pick.routed_pick(text, None, args.level, quota_lines=lines, configured=configured,
+                                      kind=args.kind, source=source, open_runs=open_runs,
+                                      repo=repository)
+
+    result = pick(quota)
+    if result.state != "valid":
+        raise ValueError("routing unavailable")
+    if result.survivors:
+        agent = result.survivors[0][0]
+        return agent, result.emitted[agent][0], (), ()
+
+    now = quota_probe.now()
+    fresh = []
+    for line in quota:
+        measured = quota_probe.READING.fullmatch(line)
+        if not measured or now - quota_probe.timestamp(measured[3]) <= quota_probe.FRESH_EVIDENCE:
+            fresh.append(line)
+    stale = ()
+    if len(fresh) != len(quota):
+        def quota_drops(answer):
+            return Counter(agent for agent, reason in answer.drops
+                           if reason in ("out of quota", "below weekly floor"))
+
+        current = pick(fresh)
+        if current.state != "valid":
+            raise ValueError("routing unavailable")
+        stale = sorted({quota_probe._agent(route_pick.family(agent))
+                        for agent in quota_drops(result) - quota_drops(current)})
+    return None, None, result.drops, stale
+
+
+def plugin_root():
+    script = Path(__file__).resolve()
+    return script.parents[3] if script.parents[2].name == "skills" else script.parents[1]
+
+
+GATE_OWNER = ("A yes in chat does not open the gate. If the owner wants the host to do it, "
+              "the owner types /delegate host and the task.")
+
+
+def gate_handoff(kind):
+    flags = {"implement": " --kind implement", "plan": " --kind implement --pick-kind plan"}.get(kind, "")
+    return (f"Record the handoff with ledger.py start{flags} using the routed options "
+            "(see ledger.py start --help for required fields), then give the delegate the work.")
+
+
+def exception_command(parser, args):
+    try:
+        delegate = plugin_root() / "skills/delegate/scripts"
+        if not (delegate / "route_pick.py").is_file():
+            raise ValueError("route script missing")
+        sys.path.insert(0, str(delegate))
+        from auto_gate import BRANCH, bucket, issue_code
+        if not gate_enabled() or not BRANCH.fullmatch(args.branch):
+            raise ValueError("invalid gate or branch")
+        branch = bucket(".", args.branch, symbolic=True)
+        if branch is None:
+            raise ValueError("invalid checkout")
+        agent, model, drops, stale = exception_route(args)
+        if agent:
+            parser.exit(2, f"record: exception refused: the route picks {agent} {model}. "
+                           f"{gate_handoff(args.kind)} {GATE_OWNER}\n")
+        if stale:
+            commands = "".join(f"quota_probe.py read --family {family}\n" for family in stale)
+            parser.exit(2, "record: exception refused: refresh quota evidence and route again\n" + commands)
+        code = issue_code(branch)
+    except Exception:
+        parser.exit(2, "record: exception refused: the checkout, gate or route is unavailable. "
+                       "Run from the target checkout on a named branch with the auto gate enabled and a valid route.\n")
+    print(code)
+    for agent, reason in drops:
+        print(f"drop {agent}: {reason}")
+
+
 def delegation_mode():
     """The effective Delegation mode from mode.py beside this script; raises when it cannot be read."""
     sys.dont_write_bytecode = True
@@ -282,13 +373,17 @@ def delegation_mode():
 def gate_enabled():
     """Whether the auto gate is on for the canonical mode, as auto_gate.py beside this script reads it.
 
-    False when auto_gate.py is absent (copies outside delegate) or on any error."""
+    False when the installed gate or settings cannot be resolved."""
     try:
         sys.dont_write_bytecode = True
-        sys.path.insert(0, str(Path(__file__).resolve().parent))  # support python -I
-        from mode import effective
-        from auto_gate import enabled
-        return enabled(effective)
+        import settings
+        try:
+            from auto_gate import enabled
+        except ImportError:
+            sys.path.insert(0, str(plugin_root() / "scripts"))
+            from auto_gate import enabled
+        snapshot = settings.load(canonical_only=True)
+        return enabled(lambda **options: settings.delegation(snapshot, **options))
     except Exception:
         return False
 
@@ -337,6 +432,11 @@ def main():
                       help="with needs-context only: what is missing and why a brief cannot carry it")
     keep.add_argument("--branch", help="the branch the kept work will create; default: the branch of this checkout; "
                                        "only its digest is stored")
+    exception = sub.add_parser("exception", help="check the route before asking for a host role exception",
+                               allow_abbrev=False)
+    exception.add_argument("--branch", required=True)
+    exception.add_argument("--kind", required=True)
+    exception.add_argument("--level", required=True, type=int, choices=range(1, 6))
     judge = sub.add_parser("judge", help="print the judge receipt", allow_abbrev=False)
     judge.add_argument("--site", required=True, choices=JUDGE_SITES)
     judge.add_argument("--grader", required=True, choices=JUDGE_GRADERS)
@@ -382,6 +482,14 @@ def main():
         print("judge receipt: site=%s grader=%s result=%s followed=%s" %
               (args.site, args.grader, args.result, args.followed))
         return
+    if args.command == "exception":
+        exception_command(parser, args)
+        return
+    gate_on = gate_enabled()
+    if (gate_on and args.kind in ("implement", "plan")
+            and args.reason in ("needs-context", "brief-costs-more", "hard-grade", "no-delegate")):
+        parser.exit(2, f"record: keep refused: {gate_handoff(args.kind)} If no agent is usable, run record.py exception "
+                       f"with --branch, --kind and --level. {GATE_OWNER}\n")
     if (args.reason == "needs-context") != (args.missing is not None):
         parser.exit(2, "record: keep refused: --reason needs-context requires --missing %s, and --missing needs "
                        "that reason\n" % "|".join(MISSING))
@@ -391,9 +499,6 @@ def main():
         BRANCH = None
     if args.branch is not None and BRANCH is not None and not BRANCH.fullmatch(args.branch):
         parser.exit(2, "record: keep refused: --branch must be a branch name\n")
-    # One canonical reading decides both the keep cap and whether a keep decision is published,
-    # so a project-level mode override cannot skip the cap and still record the decision.
-    gate_on = gate_enabled()
     try:
         route = keep_route(args)
     except Exception:
@@ -404,6 +509,9 @@ def main():
         small = args.reason == "brief-costs-more" and args.tasks == 1 and args.level == 1  # decision D3
         if (agent and not own and args.reason not in OVERRIDE_REASONS and not small) or (
                 agent and not own and args.reason == "user-choice" and args.route_by != "user"):
+            if gate_on and args.kind in ("implement", "plan"):
+                parser.exit(2, f"record: keep refused: the route picks {agent} {model}. "
+                               f"{gate_handoff(args.kind)} {GATE_OWNER}\n")
             parser.exit(2, "record: keep refused: the route picks %s %s; hand off, or keep with needs-context, "
                            "never-delegated or user-choice --route-by user\n" % (agent, model))
         if agent and not own and args.tasks > 1 and not (args.reason == "user-choice" and args.route_by == "user"):
@@ -412,19 +520,24 @@ def main():
             except Exception:
                 auto = gate_on
             if auto:
+                if gate_on and args.kind in ("implement", "plan"):
+                    parser.exit(2, "record: keep refused: under Delegation mode auto the route picks another install. "
+                                   f"Keep at most one task. {gate_handoff(args.kind)} {GATE_OWNER}\n")
                 parser.exit(2, "record: keep refused: under Delegation mode auto the route picks another install, "
                                "so keep at most one task; dispatch the others with ledger.py start\n")
         print("keep route: %s %s" % (agent, model) if agent else "keep route: none")
     # The keep line comes first: without it there is no decision and no receipt.
+    recorded = False
     try:
         append_keep(args)
+        recorded = True
     except ImportError:
         pass  # another copy: the routing warning already said the keep was not routed
     except (Exception, SystemExit):
         parser.exit(1, "record: keep refused: the keep line could not be written to the ledger\n")
     try:
         from auto_gate import bucket, write_decision
-        if gate_on:
+        if gate_on and recorded:
             key = bucket(".", args.branch)
             if key:
                 write_decision(key, "keep")

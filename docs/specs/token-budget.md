@@ -44,6 +44,8 @@ These are plugin-owned payload subtotals, not measured host token usage. The Cod
 - **Antigravity.** `.antigravity-plugin/plugin.json` relies on layout discovery for the skills and the always-on rule, and declares no startup hooks or native agents. The rule is the entire startup instruction file, with no status block. The separately installed opt-in metrics hook emits an empty JSON object (0.75 stdout, including its newline) for the host protocol, not instruction text. Its optional project-progress notice goes to stderr.
 - **Not measurable from the pinned files.** Whether Codex and Antigravity enforce the five user-only flags the same way as Claude Code is unverified. Those five description strings measure 399.25 in aggregate and are not in the subtotals. The files do not establish if or how hosts render names, catalog and interface text, hook envelopes or other host framing into the model prompt. Local state can change the startup payload (assignments, quota, ledger, away overlays, saved handovers, context snapshots and cached release notices). The profile here measures none of that state. A real hook payload can also supply a valid session ID, adding 12.25 for that one line, which the empty event does not. When configured and due, the bundled async metrics hook emits the fixed project-progress notice (48.75 stdout including newline) on Claude Code and Codex, outside the empty profile.
 
+After compaction, `session_start.py` caps stdout at 9,500 UTF-8 bytes. Claude Code can cut the hook above about 10,000 characters, and Codex spills at 2,500 tokens (UTF-8 bytes divided by four). The 4,350-character budget for the optional stored-output list grows to 4,430 characters with a saved handover to cover the 80-character code prompt. With no saved handover, the 37-character notice brings that path's ceiling to 4,387 characters. A shorter title reminder saves 52 bytes when there is a saved handover. The compact output drops the list first to make room for a saved handover. See [compact re-injection](compaction-steward.md#2-re-injection).
+
 ## Per-prompt and per-tool hooks
 
 No bundled hook adds model-facing text on every prompt or on every tool call. These hooks are eligible repeatedly, but each message has a trigger. The table gives the largest fixed message or a labeled fixed portion, not the sum of mutually exclusive variants.
@@ -56,7 +58,7 @@ No bundled hook adds model-facing text on every prompt or on every tool call. Th
 | Claude Code prompt and matched tools | `metrics_hook.py` | 42 | 46.2 | Prompt handling is silent. The router reminder is limited to an eligible first edit without a router receipt (62.5 stdout with JSON). |
 | Codex matched tools | `metrics_hook.py --host codex` | 0 | — | No tool-event message on Codex. |
 | Claude Code after Bash | `merge_notice_hook.py` | 104.5 | 114.95 | The manual cleanup variant after a recognized successful merge is longest (125 stdout with JSON). |
-| Claude Code auto gate | `auto_gate_hook.py` | 58.25 | 66.275 | The longest of two fixed denials is 86.25 with JSON. The handoff-specific denial is 45.75 (73.75 with JSON). At the cap the undecided notice is 21 (40.25 with JSON), and the handoff-specific notice is 19.25 (38.5 with JSON). |
+| Claude Code auto gate | `auto_gate_hook.py` | 92.25 | 92.25 | The subagent Skill denial is longest, including the planning handoff option. |
 | Claude Code before a question | `away_gate_hook.py` | 38 | 41.8 | Denial during a live away lease (66.5 stdout with JSON). |
 | Claude Code before Bash, opt-in installation | `heavy_gate_hook.py` | 54 | 59.4 | Denial of an unwrapped heavy job (82 stdout with JSON). |
 | Antigravity, opt-in pre-invocation hook | `compact_stop_hook.py` | 25.75 | 28.325 | User-facing stop message only when the size rule trips, not recurring model context. |
@@ -145,7 +147,7 @@ One Codex headless code-review leg for an existing pull request. The coordinator
 | `checks/references/accepting.md` | 1,043.25 | 1,147.575 | Conditional for a verification receipt instead of posted-review acceptance |
 | `checks/references/judgments.md` | 840.5 | 924.55 | Conditional for semantic verification |
 | `tidy/references/context-pressure.md` | 1,587 | 1,745.7 | Conditional on context pressure or a handover |
-| `tidy/references/handover.md` | 776.75 | 854.425 | Conditional when saving or continuing a handover |
+| `tidy/references/handover.md` | 959.25 | 959.25 | Conditional when saving or continuing a handover, including the delivery check |
 
 ### Release pass through `versioning`
 
@@ -161,7 +163,7 @@ Prepare the plugin release proposal and release pull request, including its READ
 | `commit-messages/SKILL.md` | 1,173.25 | 1,290.575 | Conditional for release commits or maintaining a release branch |
 | `commit-messages/references/branches.md` | 1,354 | 1,489.4 | Conditional when creating or feeding a maintenance branch |
 | `tidy/SKILL.md` | 1,561.5 | 1,717.65 | Conditional after the authorized release completes |
-| `tidy/references/handover.md` | 776.75 | 854.425 | Conditional when saving the release handover |
+| `tidy/references/handover.md` | 959.25 | 959.25 | Conditional when saving the release handover, including the delivery check |
 | `tidy/references/knowledge.md` | 1,058 | 1,163.8 | Conditional for decision and lesson writeback |
 | `tidy/references/titles.md` | 1,493.5 | 1,642.85 | Conditional for rename or retirement |
 | `tidy/references/context-pressure.md` | 1,587 | 1,745.7 | Conditional when passing work to a fresh session or writer |
@@ -187,7 +189,11 @@ Full-file sizes from the shipped instruction surfaces (`skills/*/SKILL.md`, file
 
 Each ceiling is this baseline plus 10% headroom (owner decision 08/12/2026). Raising a ceiling is a visible number change in the pull request that needs it. The baseline of `delegate/references/heavy-jobs.md` was re-measured after pull request 494 grew the file (09/12/2026), from 142.75 to 349.5, and its ceiling is now 384.45. `review-gate/references/convergence.md` (pull request 504) and `ui-review-gate/SKILL.md` (pull request 506) were re-measured on 09/12/2026, from 493.5 to 598.25 and from 2,408.5 to 2,709, and their ceilings are now 658.075 and 2,979.9; the delegated code review scenario total moves from 38,979.75 to 39,084.5 and its ceiling to 42,992.95. The review rounds first slice (`docs/specs/review-rounds.md`) re-measured `review-gate/references/convergence.md`, `routing-and-posting.md` and `merge-check.md` on 09/12/2026, from 598.25 to 942.5, from 4,091.25 to 4,835.25 and from 3,930.25 to 4,498, and their ceilings are now 1,036.75, 5,318.775 and 4,947.8; the delegated code review scenario total moves from 39,084.5 to 40,172.75 and its ceiling to 44,190.025.
 
-For 0.4.1, the auto gate ceiling stays at 66.275 tokens. The longest denial is now 58.25 tokens and names both branch-specific commands. The handoff denial names the keep and reason required before retrying. The release scenario ceiling stays at 16,792.6.
+For 0.4.1, the auto gate ceiling stays at 66.275 tokens. The longest denial is now 58.25 tokens and names both branch-specific commands. The handoff denial names the keep and reason required before retrying. The quota exception upgrade note raises the release scenario ceiling from 16,792.6 to 16,848.25. The host Markdown role moves the Matt Pocock and Superpowers adapter ceilings to their measured sizes of 724.25 and 661.0.
+
+Restoring the routing conditions raises the small fix ceiling from 6,707.75 to 6,735.75 and the delegated code review ceiling from 44,300.5 to 44,375.25. Both ceilings match their measured scenario sizes.
+
+With the Git setup upgrade note shortened, the release scenario measures 16,852.5 tokens. Its ceiling rises from 16,848.25 to 16,852.5.
 
 ## CI follow-up
 

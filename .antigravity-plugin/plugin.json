@@ -25,6 +25,6 @@
   "suggestedPrompts": [
     "Route this change through the coding router and tell me the depth you chose.",
     "Use /setup scan to refresh my local agent inventory, then /setup mode to show effective settings.",
-    "Use /setup to review the recommended settings in one table, then show /setup project and /setup doctor."
+    "Offer Default or Advanced in /setup, then explain /setup project and /setup doctor."
   ]
 }

@@ -21,14 +21,23 @@ SKILL = ROOT / "skills/setup"
 REFS = SKILL / "references"
 FEATURES = sorted((REFS / "features").glob("*.md"))
 MARKDOWN = [SKILL / "SKILL.md", *sorted(REFS.rglob("*.md"))]
+GATE_CONSENT = (
+    "Turn on the Claude Code gate for file edits and recognized Bash branch or worktree starts? "
+    "It also denies recognized writes inside Bash commands to files the host may not write and checks covered "
+    "implementation Skill calls. The Markdown write that reaches 12,000 characters in a turn passes. "
+    "The next counted write needs a handoff. "
+    "It runs read-only Git checks before and after some Bash calls and can pause "
+    "the next Bash calls. It reads the `Host role` answer and the start of typed prompts for exceptions. "
+    "Paths and Bash commands are read only in memory. The gate keeps digests, counts and times in the private state folder."
+)
 
 # (inventory row, consent sentence, home file under references/ or SKILL.md). Each sentence appears exactly once
 # in the whole skill, in its home. Settings that grant nothing are rows under the one approval (docs/specs/setup-simple.md).
 INVENTORY = [
     (1, "Move this plugin’s saved settings and records to another folder?", "core.md"),
     (1, "Copy the saved settings and records to the folder shown?", "core.md"),
-    (3, "Let the lead AI keep or hand off each task to other AI helpers without asking each time?", "mode.md"),
-    (3, "Turn on the Claude Code gate for file edits and recognized Bash branch or worktree starts?", "mode.md"),
+    (3, "Let the lead AI coordinate and hand off tasks to other AI helpers without asking each time?", "mode.md"),
+    (3, GATE_CONSENT, "mode.md"),
     (5, "Let Antigravity run this exact test command again in this repository without asking?", "features/delegation.md"),
     (6, "Let this plugin check your AI usage limits before sharing work with helpers?", "features/quota.md"),
     (6, "Use the programs at the locations shown to check your AI usage limits?", "features/quota.md"),
@@ -74,14 +83,14 @@ RETIRED = [
     "Run each task's own tests in this repository instead of deferring them to the test points?",
     "Gather a version's pull requests on one release branch?", "Save this assignment matrix", "Save this decision matrix?",
 ]
-OLD_WORDS = ["afk", "auto-merge", "companions", "compaction", "delegation", "metrics", "output", "project", "quota", "release",
+OLD_WORDS = ["afk", "auto-merge", "companions", "compaction", "delegation", "git", "metrics", "output", "project", "quota", "release",
              "verify", "instructions", "convert", "rollback", "doctor", "scan", "mode [args]"]
 PREREQUISITES = {
     "output": "a converted install",
     "delegation": "the agent scan", "quota": "the agent scan", "review-posting": "the agent scan", "instruction-check": "nothing",
     "metrics": "the plugin's hooks installed", "project": "metrics consent",
     "afk": "nothing", "compaction": "nothing for the native threshold", "companions": "nothing",
-    "verify": "a git repository", "auto-merge": "nothing", "release": "a git repository",
+    "git": "a git repository", "verify": "a git repository", "auto-merge": "nothing", "release": "a git repository",
 }
 
 
@@ -96,7 +105,7 @@ class SizeLimitTests(unittest.TestCase):
         skill = (SKILL / "SKILL.md").read_text()
         self.assertLessEqual(len(skill.splitlines()), 70)
         self.assertLessEqual(len(skill.encode()), 10000)
-        self.assertEqual(len(FEATURES), 13)
+        self.assertEqual(len(FEATURES), 14)
         for path in FEATURES:
             text = path.read_text()
             self.assertLessEqual(len(text.splitlines()), 80, path.name)
@@ -124,14 +133,47 @@ class SizeLimitTests(unittest.TestCase):
         entry = "\n".join(line for line in skill.splitlines() if not line.startswith("|"))
         named = {SKILL / name for name in re.findall(r"references/[\w/.-]+\.md", entry)}
         loaded = {SKILL / "SKILL.md", REFS / "core.md", REFS / "scan.md", REFS / "mode.md", REFS / "interview.md"}
-        self.assertLessEqual(named, loaded)
+        self.assertLessEqual(named, loaded | {REFS / "default.md"})
         core = (REFS / "core.md").read_text()
         prose = [line for line in core.splitlines() if not line.startswith("|") and not line.startswith("`/setup project` asks")]
         links = re.findall(r"\]\(([^)#]+\.md)(?:#[^)]*)?\)", "\n".join(prose))
         self.assertEqual(links, ["machine-settings.md"])  # read only on an accepted conversion
         total = sum(len(p.read_bytes()) for p in loaded)
-        # 0.4.1: one flow; kept at the 0.4.0 limit (16172 bytes measured then, with the beginner path).
-        self.assertLessEqual(total, 16200, {str(p.relative_to(SKILL)): p.stat().st_size for p in loaded})
+        # Measured with Default setup, light units and the Markdown gate consent.
+        self.assertLessEqual(total, 18071, {str(p.relative_to(SKILL)): p.stat().st_size for p in loaded})
+
+    def test_release_scale_questions_show_recommendations_before_asking(self):
+        for feature, question in (
+            ("project", "What scale should this release serve?"),
+            ("release", "Is this scale still right for this release?"),
+        ):
+            with self.subTest(feature=feature):
+                text = (ROOT / f"skills/setup/references/features/{feature}.md").read_text()
+                self.assertIn("recommended five lines first", text)
+                self.assertIn(question, text)
+                self.assertLess(text.index("recommended five lines first"), text.index(question))
+                self.assertIn("constitution already states the scale", text)
+                self.assertIn("approval", text[text.index(question):])
+
+    def test_release_scale_is_read_before_planning_and_carried_to_review(self):
+        router = ROOT / "skills/coding-router"
+        proportion = (router / "references/proportion.md").read_text()
+        cases = (
+            ("router entry", (router / "SKILL.md").read_text(), "Read the release scale before planning."),
+            ("source precedence", proportion, "instruction file or constitution that already states it wins"),
+            ("missing scale", proportion, "propose the smallest scale that fits the repository and keep working"),
+            ("bands", proportion, "in bands such as under 100 users"),
+            ("version and unit briefing", proportion, "once in the version plan or release record and copy them into each"),
+            ("defer above scale", proportion, "matters only above this scale, with the same revisit condition"),
+            ("floor", proportion, "Security, privacy, data-loss protections and owner rules always set the floor."),
+            ("implementation handoff", (ROOT / "skills/handoff/references/brief-template.md").read_text(),
+             "copy all five lines from the version plan or release record"),
+            ("review", (ROOT / "agents/reviewer.md").read_text(), "give the stated revisit condition"),
+            ("security review", (ROOT / "agents/security-reviewer.md").read_text(), "apply at every scale"),
+        )
+        for rule, text, expected in cases:
+            with self.subTest(rule=rule):
+                self.assertIn(expected, text)
 
     def test_threshold_row_budget(self):
         # The threshold and band rows load the compaction feature and its details on top of the bare run; this
@@ -475,8 +517,8 @@ class EntryAndVocabularyTests(unittest.TestCase):
 # Each grant (docs/specs/setup-simple.md): its home and the start of its own question there.
 GRANTS = {
     1: ("core.md", "Move this plugin’s saved settings and records to another folder?"),
-    2: ("mode.md", "Let the lead AI keep or hand off each task to other AI helpers without asking each time?"),
-    3: ("mode.md", "Turn on the Claude Code gate for file edits and recognized Bash branch or worktree starts?"),
+    2: ("mode.md", "Let the lead AI coordinate and hand off tasks to other AI helpers without asking each time?"),
+    3: ("mode.md", GATE_CONSENT),
     4: ("features/delegation.md", "Let <agent family> receive the value of <VARIABLE_NAME> when it starts?"),
     5: ("features/delegation.md", "Let Antigravity run this exact test command again in this repository without asking?"),
     6: ("load-guard.md", "Turn on the load guard for delegated runs?"),
@@ -508,7 +550,7 @@ OLD_WORD_CONTENT = {
     "delegation": "project_progress.py settings --set parallel=", "quota": GRANTS[13][1],
     "afk": "Which AI apps may run while you are away?", "metrics": GRANTS[14][1], "compaction": GRANTS[16][1],
     "companions": "companions.md", "instructions": GRANTS[22][1], "mode [args]": "--delegation-mode auto",
-    "scan": "agent_scan.py", "project": "| Project row |", "verify": "checks_setup.py receipt on",
+    "scan": "agent_scan.py", "project": "| Project row |", "git": "git_setup.py report", "verify": "checks_setup.py receipt on",
     "release": "settings_setup.py set release_flow", "auto-merge": GRANTS[27][1], "output": GRANTS[28][1], "doctor": "/setup doctor",
     "convert": "settings_setup.py convert", "rollback": "settings_setup.py rollback --to host",
 }
@@ -563,11 +605,11 @@ class SimpleSetupContractTests(unittest.TestCase):
         core = (REFS / "core.md").read_text()
         tables = section(core, "## 2. Table", "## 3. One approval")
         approval = section(core, "## 3. One approval", "## 4. Grants")
-        for rows in (("| Settings storage ", "| Helpers and models ", "| Assignment, "), ("| Hide `.finolabs/`", "| Checks; ")):
+        for rows in (("| Settings storage ", "| Helpers and models ", "| Assignment, "), ("| Git |", "| Checks; ")):
             places = [tables.index(row) for row in rows]
             self.assertEqual(places, sorted(places))
-        self.assertIn("all after storage; matrix after scan; checks after hiding files", approval)
-        self.assertIn("the hide-files row first", (REFS / "features/verify.md").read_text())
+        self.assertIn("storage first; matrix after scan; checks after Git", approval)
+        self.assertIn("Apply the Git row first if approved", (REFS / "features/verify.md").read_text())
         self.assertIn("ask G2 for each", (REFS / "mode.md").read_text())
         # A new runtime variable name is a consent key of the writer: listed in the table, asked as G4.
         row = next(line for line in tables.splitlines() if line.startswith("| Runtime settings"))
@@ -623,7 +665,7 @@ class SimpleSetupContractTests(unittest.TestCase):
         self.assertNotIn("the scan", project.split("Never the scan")[0])
         # Round 4, security B2: the checks row shows detect's argv; its preview writes state, so it runs after the yes.
         self.assertIn("never for `/setup release` (its argv is the checks row)", project)
-        self.assertIn("checks after hiding files, first previewed then", (REFS / "core.md").read_text())
+        self.assertIn("checks after Git", (REFS / "core.md").read_text())
         verify = (REFS / "features/verify.md").read_text()
         self.assertLess(verify.index("Show the detected argv"), verify.index("Only after that yes run `checks_setup.py preview"))
         self.assertIn("only when the preview's list equals the argv shown", verify)
@@ -684,9 +726,12 @@ class SimpleSetupContractTests(unittest.TestCase):
         self.assertIn("No: Save and record nothing;", approval)
         self.assertIn("right before the first approved write, the table's or a later grant's, run `update_check.py onboard first`", approval)
         self.assertNotIn("onboard", section(core, "## 5. Report", "## Conversion"))
-        # Round 4, code B4 and B5: the exclude row states it gates every project row; auto-merge is read, not asked.
+        # The existing exclude prerequisite lives in the Git row's procedure. Auto-merge remains read-only.
         rows = section(core, "| Project row |", "\n\nAgent skills block")
-        self.assertIn("saving any project row needs it; declined, those rows stay unsaved", rows)
+        self.assertIn("[Git setup](features/git.md)", rows)
+        git = (REFS / "features/git.md").read_text()
+        self.assertIn("If `.finolabs/` needs a local exclude, apply that line before saving other project rows.", git)
+        self.assertIn("If declined, leave those rows unsaved.", git)
         self.assertIn("| Auto-merge | read-only, shown only when on | none |", rows)
         self.assertIn("`auto_merge.py state --repo <owner/name>`", section(core, "## 1. Detect", "## 2. Table").split("\nProject:", 1)[1])
         # Round 3, code B2: with a separate mode file, the mode and Routing are two previews under the one approval.
@@ -898,3 +943,34 @@ class ReadOnlyTableDisplayTests(unittest.TestCase):
                         pass
                 self.assertEqual(sorted(p.relative_to(base) for p in base.rglob("*")), before)
                 self.assertFalse((home / ".finolabs").exists())
+
+
+class DefaultSetupTest(unittest.TestCase):
+    def test_default_screen_lists_exactly_the_approved_choices(self):
+        guide = (REFS / "default.md").read_text()
+        show = section(guide, "## One screen", "## Save the approved screen")
+        rows = [row.split("|")[1].strip() for row in show.splitlines()[4:] if row.startswith("|")]
+        self.assertEqual(rows, [
+            "Unit reviews and tests", "Version checks and review", "Release branches", "Git", "Blocking findings",
+            "Fix rounds", "Model choice", "Parallel runs", "Planning", "Delegation and auto gate",
+            "Quota probe", "Load guard", "Heavy-job gate", "Instruction check", "Project progress",
+            "Shared sandbox", "Compaction stop",
+        ])
+        for name in ("Usage metrics", "Shorten tool output", "Same-family security fallback",
+                     "Review posting", "afk", "Auto-merge into the default branch"):
+            self.assertNotIn(name, show)
+        self.assertIn("usable second agent and an eligible reviewer", guide)
+        self.assertIn("Default or Advanced", (SKILL / "SKILL.md").read_text())
+
+    def test_project_and_user_unit_review_defaults_are_valid_and_fail_closed(self):
+        from skills.setup.scripts import project_progress as progress
+        store = progress.store
+        self.assertTrue(store.valid_setting("unit-review", "light"))
+        self.assertTrue(store.valid_setting("unit-review", "full"))
+        self.assertFalse(store.valid_setting("unit-review", "off"))
+        self.assertEqual(progress.unit_review(None, stored=("default", {}), user={}), ("full", "default"))
+        self.assertEqual(progress.unit_review(None, stored=("default", {}), user={"unit_review": "light"}), ("light", "user"))
+        self.assertEqual(progress.unit_review(None, stored=("repository", {"unit-review": "full"}),
+                                              user={"unit_review": "light"}), ("full", "repository"))
+        self.assertEqual(progress.unit_review(None, stored=("unapproved", {}), user={"unit_review": "light"}),
+                         ("full", "unapproved"))

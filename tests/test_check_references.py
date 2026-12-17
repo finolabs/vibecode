@@ -30,6 +30,8 @@ BREAKS = [
      '`delegate` has no section "Where file go"'),
     ("skills/tidy/SKILL.md", "(references/titles.md)", "(references/title.md)",
      "link target references/title.md does not exist"),
+    ("skills/tidy/SKILL.md", "(references/titles.md)", "(../delegate/SKILL.md)",
+     "link target ../delegate/SKILL.md leaves its skill folder"),
     ("skills/delegate/references/ledger.md", "--rework-rounds 1", "--rework 1",
      "ledger.py has no option --rework"),
     ("skills/delegate/references/ledger.md", "--reason fallback-quota", "--reason fallback-quotas",

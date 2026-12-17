@@ -86,6 +86,26 @@ After a security fix the head moves, and the parts that approved do not run agai
 - `review_brief.py` writes `Stage: <stage>`, and for a fix pull request limits the scope to the fix. `brief_check.py` refuses a review brief whose kinds do not fit its stage.
 - Hosted CI of this repository: a pull request into a release branch runs the light checks; the test shards run on a pull request into the default branch. The required check passes without shards only when the base is a release branch.
 
+## Release scale and proportion
+
+The host writes the scale once per version in its plan or release record. Every implementation and review brief carries the same five lines: users and load now and expected, stage, cost of a failure, the simplest sufficient design, and the condition for revisiting it. Plan steps, hunks and findings that matter only above that scale are deferred with the revisit condition. Security, privacy, data-loss protections and owner rules always set the floor.
+
+`/setup project` asks for the first scale and `/setup release` confirms it on each new release branch, with the recommendation first and questions limited to what the host cannot infer. If an instruction file or constitution already states the scale, use that source directly and skip the question. Otherwise save the five fields as `release-scale` inside the approved project `.finolabs/vibecode/settings.json` after showing the exact value and getting the existing setup approval. Use bands for numbers about users and load. The generated instructions only point to the scale. Before planning, read the scale. If it is unavailable, propose the smallest one that fits and proceed. When a review is needed, `review_brief.py` includes the approved scale from the matching checkout. The coordinator supplies it when the source is an instruction file, constitution or proposed scale.
+
+With an approved scale, `release_stage.py` evaluates these signals from local Git and the pull requests it already reads:
+
+| Signal | Evidence |
+| --- | --- |
+| Oversized unit | Additions plus deletions since the unit's merge base exceed the existing `PR size limit`. |
+| Excessive test plan | `Planned test modules: N`, less `Repository-required extra modules: N` if given, is at least five more and more than twice the number `select_tests.py` picks at the unit head. Count required extras only when selected modules do not already cover them. To check a fix plan, `Test plan base: <full SHA>` may name an ancestor on the unit's side of its merge base. |
+| More units than planned | Open pulls and standard GitHub pull request merge commits on the first-parent release history, counted once by pull request number, exceed `Planned units: N`. Use the release pull request's count or, before it opens, a single agreed count among the open units that supply one. |
+| Unit grew | Additions plus deletions exceed `Planned changed lines: N` on the unit pull request. |
+| Small units overlap | Two open pulls share an immediate directory or a root file and their combined diff size fits the PR size limit. Suggest joining one such pair. |
+
+Copy the plan measurements as standalone lines in the corresponding pull request body. A comparison stays quiet when it lacks evidence of overreach. A missing or unapproved scale silences all five comparisons.
+
+The command prints one `over:` line per detected signal and includes an `over` array in JSON when it has signals. The saved stage and the gate verdicts do not depend on these advisories. The coordinator gets one proportion answer for the set (continue, narrow or stop) and acts within the agreed outcome. Ask the owner only when the cut changes that outcome or an owner decision.
+
 ## Hooks
 
 Hooks remind and never deny. They make no network call. They read the saved stage, and print its age when it is older than an hour or its head is no longer the local release branch head.

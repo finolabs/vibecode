@@ -13,6 +13,7 @@
 - No skill removed in 0.4.0 ships, and current surfaces do not name one as a skill.
 - Every `file.md` "Heading" or [file.md](file.md) "Heading" names a heading in that file, in the same skill.
 - Every relative Markdown link points to an existing file.
+- A relative Markdown link from a skill stays inside that skill's folder.
 - Every ledger subcommand a skill cites exists in ledger.py, with its own flags and allowed values.
 - Every flag in a host config command is described in that agent's contract under agents/.
 - No tracked text file names a real user's install (`claude<suffix>` or `codex<suffix>`); only
@@ -186,12 +187,18 @@ def check_names_and_sections(root, docs, problems):
 def check_links(root, docs, problems):
     for path in docs:
         rel = path.relative_to(root)
+        skill = root.joinpath(*rel.parts[:2]).resolve() if rel.parts[0] == "skills" else None
         for n, line in lines(path):
             for target in LINK.findall(SPAN.sub("", line)):
                 if re.match(r"^[a-z]+:|^#|^<", target):
                     continue
                 file_part = target.split("#", 1)[0]
-                if file_part and not (path.parent / file_part).exists():
+                if not file_part:
+                    continue
+                destination = path.parent / file_part
+                if skill and not destination.resolve().is_relative_to(skill):
+                    problems.append(f"{rel}:{n}: link target {file_part} leaves its skill folder")
+                elif not destination.exists():
                     problems.append(f"{rel}:{n}: link target {file_part} does not exist")
 
 
