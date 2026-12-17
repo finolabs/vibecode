@@ -5,6 +5,7 @@ import os
 import re
 import warnings
 from dataclasses import dataclass, field
+from pathlib import Path
 
 
 INPUT_LIMIT = 64 * 1024
@@ -22,11 +23,13 @@ NAME = re.compile(r"[A-Za-z_][A-Za-z_0-9]*")
 ASSIGNMENT = re.compile(r"([A-Za-z_][A-Za-z_0-9]*)=")
 EXPANSION = re.compile(r"([\0\3])([A-Za-z_][A-Za-z_0-9]*)\0|[\1\2]")
 LANGUAGE = re.compile(r"python(?:[23](?:\.\d+)?)?|node|ruby|perl")
+SHELLS = {"ash", "bash", "dash", "ksh", "mksh", "sh", "zsh"}
 OPERATORS = (";;&", "<<<", "<<-", "&>>", ";;", ";&", "&&", "||", "|&",
              "&>", "<<", ">>", "<&", ">&", "<>", ">|",
              "<", ">", ";", "&", "|", "(", ")", "\n")
 OUTPUT = {">", ">>", ">|", ">&", "&>", "&>>", "<>"}
-REDIRECTS = OUTPUT | {"<", "<&", "<<", "<<-", "<<<"}
+INPUT = {"<", "<&", "<<", "<<-", "<<<", "<>"}
+REDIRECTS = OUTPUT | INPUT
 PIPES = {"|", "|&"}
 CONDITIONAL = {"&&", "||"}
 LIST_END = {";", "\n", "&"}
@@ -564,6 +567,25 @@ def absolute(path, cwd):
     return os.path.normpath("/" + path.lstrip("/"))
 
 
+def shell_reads_stdin(args):
+    stdin = False
+    options = iter(args)
+    for arg in options:
+        if arg in ("-", "--"):
+            return stdin or next(options, None) is None
+        if not arg.startswith(("-", "+")):
+            return stdin
+        if arg in ("--help", "--version"):
+            return False
+        if arg in ("--init-file", "--rcfile", "-o", "+o", "-O", "+O"):
+            next(options, None)
+        elif arg.startswith("-") and not arg.startswith("--"):
+            if "c" in arg[1:] or "n" in arg[1:]:
+                return False
+            stdin |= "s" in arg[1:]
+    return True
+
+
 READ_ONLY = {
     ":", "true", "false", "echo", "printf", "pwd", "cat", "head", "tail", "wc", "grep",
     "egrep", "fgrep", "cut", "tr", "ls", "stat", "file", "diff", "cmp", "readlink",
@@ -585,10 +607,11 @@ HEREDOC_EXPANSION = re.compile(r"\\([$\x60\\])|\$([A-Za-z_][A-Za-z_0-9]*)|\$\{([
 
 
 class Reader:
-    def __init__(self, cwd, home, isdir):
+    def __init__(self, cwd, home, isdir, plugin_root=None):
         self.state = State(absolute(os.fspath(cwd) if cwd is not None else None, None))
         self.home = absolute(os.fspath(home) if home is not None else None, None)
         self.isdir = isdir
+        self.plugin_root = plugin_root
         self.budget = Budget()
         self.result = Writes()
         self.targets, self.nonmoving_targets, self.applies, self.paths = set(), set(), set(), set()
@@ -752,8 +775,15 @@ class Reader:
             if current is not None:
                 scoped = end == "&" or len(pipeline) > 1
                 ok, bad, body = None, None, None
+                pipe_paths = set() if self.plugin_root is not None and len(pipeline) > 1 else None
                 for command in pipeline:
-                    ok, bad, body = self.execute(command, current, body)
+                    if pipe_paths and any(redirect.fd in ("", "0") and redirect.op in INPUT
+                                          for redirect in command.redirects):
+                        pipe_paths.clear()
+                    ok, bad, body = self.execute(command, current, body, pipe_paths)
+                    if pipe_paths and any(redirect.fd in ("", "1") and redirect.op in OUTPUT - {"<>"}
+                                          for redirect in command.redirects):
+                        pipe_paths.clear()
                 if scoped:
                     ok = current if ok is not None else None
                     bad = current if bad is not None else None
@@ -779,7 +809,32 @@ class Reader:
         probe.program(program, start)
         return probe.result.harmless
 
-    def execute(self, command, state, stdin):
+    def execute(self, command, state, stdin, pipe_paths=None):
+        if (self.plugin_root is None or command.loop is not None
+                or command.branches is not None or command.group is not None):
+            return self.execute_link(command, state, stdin)
+        # Hold read-only operands for a downstream link that takes code or
+        # command arguments from the pipe.
+        paths, harmless = self.paths, self.result.harmless
+        self.paths, self.result.harmless = set(), True
+        keep_paths = True
+        try:
+            result = self.execute_link(command, state, stdin, paths, pipe_paths)
+            keep_paths = (not self.result.harmless or any(UNKNOWN in word.text for word in command.words)
+                          or any(UNKNOWN in redirect.word.text for redirect in command.redirects))
+            return result
+        finally:
+            if keep_paths:
+                paths.update(self.paths)
+                # A preceding cd can give this link a foreign write context.
+                if state.cwd is not None and state.cwd != self.state.cwd:
+                    paths.add(state.cwd)
+            elif pipe_paths is not None:
+                pipe_paths.update(self.paths)
+            self.paths = paths
+            self.result.harmless = harmless and self.result.harmless
+
+    def execute_link(self, command, state, stdin, named_paths=None, pipe_paths=None):
         self.budget.step(1 + len(command.words) + len(command.redirects))
         body, output = self.redirects(command.redirects, state, stdin)
         if command.loop is not None:
@@ -821,7 +876,7 @@ class Reader:
             ok, bad, produced = state, state, None
         else:
             try:
-                ok, bad, produced = self.simple(command.words, state, body)
+                ok, bad, produced = self.simple(command.words, state, body, named_paths, pipe_paths)
             except BudgetExceeded:
                 raise
             except Unreadable:
@@ -835,7 +890,18 @@ class Reader:
             ok, bad = bad, ok
         return ok, bad, produced
 
-    def simple(self, words, state, stdin):
+    def argument_paths(self, args, cwd, *, skip=None):
+        for index, arg in enumerate(args):
+            if index == skip:
+                continue
+            if arg.startswith(("/", "./", "../")):
+                self.path(arg, cwd)
+            elif "=" in arg:
+                _, value = arg.split("=", 1)
+                if value.startswith("/"):
+                    self.path(value, cwd)
+
+    def simple(self, words, state, stdin, named_paths, pipe_paths):
         start = 0
         while start < len(words) and words[start].assignment:
             start += 1
@@ -853,25 +919,29 @@ class Reader:
             else:
                 break
         cmd, args = args[index], args[index + 1:]
-        for arg in args:
-            if arg.startswith(("/", "./", "../")):
-                self.path(arg, state.cwd)
-            elif "=" in arg:
-                _, value = arg.split("=", 1)
-                if value.startswith("/"):
-                    self.path(value, state.cwd)
+        name = os.path.basename(cmd)
+        cwd = state.cwd
+        if UNKNOWN not in cmd and LANGUAGE.fullmatch(name):
+            script = None
+            try:
+                script = self.interpreter(name, args, cwd, stdin, pipe_paths)
+            finally:
+                self.argument_paths(args, cwd, skip=script)
+            return state, state, None
+        self.argument_paths(args, cwd)
 
         if UNKNOWN in cmd or not cmd:
             self.uncertain()
             return state, state, None
-        name = os.path.basename(cmd)
-        cwd = state.cwd
         operands = words[start + index + 1:]
         if name in CHECKED_READS or name in ("awk", "git", "sed"):
             if any(word.splits and UNKNOWN in arg for word, arg in zip(operands, args)):
                 self.result.harmless = False
         if "/" in cmd and cmd not in (f"/bin/{name}", f"/usr/bin/{name}"):
             self.result.harmless = False
+        if pipe_paths and (name == "xargs" or name in SHELLS and shell_reads_stdin(args)):
+            self.paths.update(pipe_paths)
+            pipe_paths.clear()
         if name == "cd":
             operands = args[1:] if args[:1] in (["--"], ["-L"], ["-P"]) else args
             folder = self.home if not operands else (
@@ -881,7 +951,7 @@ class Reader:
                 if len(operands) > 1 or (operands and operands[0].startswith("-") and operands[0] != "-"):
                     self.uncertain()
                 return State(None, state.variables), state, None
-            self.paths.add(folder)
+            (self.paths if named_paths is None else named_paths).add(folder)
             # A literal cd supplies the lexical directory for subsequent links.
             return State(folder, state.variables), None, None
         if name in ("export", "readonly", "local", "declare", "typeset") and start == 0:
@@ -892,6 +962,11 @@ class Reader:
             if any(not NAME.fullmatch(arg) or EXECUTION_VARIABLE.fullmatch(arg) for arg in args):
                 self.result.harmless = False
             return state.bind({arg: UNKNOWN for arg in args if NAME.fullmatch(arg)}), state, None
+        if name == "pushd":
+            operands = args[1:] if args[:1] == ["-n"] else args
+            operands = operands[1:] if operands[:1] == ["--"] else operands
+            if len(operands) == 1 and not operands[0].startswith(("-", "+")):
+                self.path(operands[0], cwd)
         if name in ("source", ".", "eval", "pushd", "popd"):
             self.uncertain()
             return State(None), State(None), None
@@ -930,8 +1005,6 @@ class Reader:
             self.patch(args, cwd)
         elif name in ("rm", "ln"):
             self.uncertain()
-        elif LANGUAGE.fullmatch(name):
-            self.interpreter(name, args, cwd, stdin)
         elif name == "cat" and args in ([], ["-"], ["--", "-"]):
             output = stdin
         elif name == "printf" and args[:1] == ["-v"]:
@@ -1191,10 +1264,11 @@ class Reader:
               or not read_sed("\n".join(expressions if script else files[:1]))):
             self.unlisted_writes()
 
-    def interpreter(self, name, args, cwd, stdin):
+    def interpreter(self, name, args, cwd, stdin, pipe_paths):
         self.result.harmless = False
         python = name.startswith("python")
         text, inplace, index = [], False, 0
+        known_options = True
         while index < len(args):
             option = args[index]
             if option == "--":
@@ -1233,23 +1307,44 @@ class Reader:
                 index += 1
             elif UNKNOWN in option:
                 raise Unreadable
+            elif not python or not re.fullmatch(r"-[IBbEOPsSudqv]+", option):
+                known_options = False
 
         rest = args[index:]
         if inplace:
             for path in (rest if text else rest[1:]):
                 if path != "-":
                     self.target(path, cwd)
+        script_operand = None
         if text:
             program, argv = "\n".join(text), ["-c", *rest]
         elif not rest or rest[0] == "-":
+            if pipe_paths:
+                self.paths.update(pipe_paths)
+                pipe_paths.clear()
             program, argv = stdin, rest or ["-"]
         else:
-            path = self.path(rest[0], cwd)
+            path = absolute(rest[0], cwd)
+            if path is not None:
+                if known_options and self.plugin_script(rest[0], cwd):
+                    script_operand = index
+                else:
+                    self.paths.add(path)
             program, argv = self.scripts.get(path), rest
         if program is not None:
             self.inline(name, program, cwd, argv)
         else:
             self.unlisted_writes()
+        return script_operand
+
+    def plugin_script(self, operand, cwd):
+        if self.plugin_root is None:
+            return False
+        try:
+            path = (Path(cwd or "/") / operand).resolve(strict=True)
+            return path.is_relative_to(self.plugin_root) and path.is_file()
+        except (OSError, RuntimeError, ValueError):
+            return False
 
     def direct_script(self, body, cwd, argv):
         if body == UNKNOWN:
@@ -2192,15 +2287,17 @@ def shell_program(tokens, reader):
     return program
 
 
-def read(command, cwd, home, isdir=os.path.isdir):
+def read(command, cwd, home, isdir=os.path.isdir, *, plugin_root=None):
     """Return literal write files and patch directories plus checkout discovery hints.
 
     The shell's current directory and home are supplied by the caller. Only
     copy/move destinations may be probed with isdir. The result is partial when
     parsing or bounded evaluation cannot continue, and never executes input.
+    With a plugin root, the hints omit plugin script operands and read-only paths
+    except directory changes and paths piped into command or code consumers.
     """
     try:
-        reader = Reader(cwd, home, isdir)
+        reader = Reader(cwd, home, isdir, plugin_root)
     except Exception:
         return Writes(opaque=True, harmless=False)
     try:
