@@ -7,15 +7,15 @@ description: Route code by workflow, depth, gates and proof. Use before edits, w
 
 For comparable non-code risks (live queries, infrastructure, dashboards, reports or forecasts), read [references/non-code-work.md](references/non-code-work.md).
 **Advisory (agent judgment):** Talk to the user in the language they are using, including questions and option labels; keep command names, flags, file paths, skill names and other technical names unchanged. In a user-opened session, validate and record each task ID at start with `python3 -I <this skill folder>/scripts/record.py task --id <id>`.
-
 ## 1. Inspect before acting
-
-- `auto`: the host builds context, writes the spec, routes and accepts. Delegate planning, task lists, implementation, tests, reviews, fixes, audio, video, HTML and office files (minor edit: one existing file or plain `cp`/`mv` of a finished file, at most two calls/turn). With no usable agent, seek approval for one task in that turn only. Exclude `needs-context`, `brief-costs-more` and `hard-grade`. Owner: `/delegate host <task>`. Use `delegate` "Keep or hand off" per task before writes, branches or worktrees (advisory).
+- In `auto`, the host builds context, writes specs and ordinary Markdown (including plans and tasks), routes and accepts. Delegate long documents, code, tests, reviews, fixes, audio, video, HTML and office files.
+  For a minor office edit, the host gets at most two calls per turn for one existing file or to place one finished file by plain `cp` or `mv`. With no usable agent, seek approval for one task in that turn only. `needs-context`, `brief-costs-more` and `hard-grade` never qualify. Owner command: `/delegate host <task>`. Apply `delegate` "Keep or hand off" per task before writes, branches or worktrees (advisory, agent judgment).
 - In `suggest` or `manual`, route several independent tasks with clear tests or any coordinator-opened task (advisory, agent judgment).
-- Before branching or opening a PR, identify the unit (spec phase or workflow equivalent). Join its open integration branch or create one branch and draft PR for it (`commit-messages` "Branches", advisory).
+- On Claude Code with the probe on, a typed `/delegate` is the owner's quota exception for the install they allow that turn.
+- Name the unit (spec phase or workflow equivalent) before branching or opening a PR. Join its open integration branch or create one branch and draft PR for it (`commit-messages` "Branches", advisory).
 
-Read goal, criteria, scoped instructions (`AGENTS.md`, `CLAUDE.md`, constitution), ownership, diff, accepted artifacts and decisions, failures, findings and proof. Flag conflicts without favoring recency. Missing sources pause dependent work only. [Tool choice](references/tool-choice.md) covers reads, large output and shell. Brief receipt (no behavior proof): source, task, path, depth, gaps, evidence limits.
-When the task is known, name or rename the session in the title format the session-start rules give (`tidy` "Titles" if absent). Rename when the phase changes (advisory, agent judgment).
+Read goal, criteria, scoped instructions (`AGENTS.md`, `CLAUDE.md`, constitution), ownership, diff, accepted artifacts and decisions, failures, findings and proof. Flag conflicts without favoring recency. Pause dependent work when a source is missing. [Tool choice](references/tool-choice.md) covers reads, large output and shell. Brief receipt (no behavior proof): source, task, path, depth, gaps, evidence limits.
+Once the task is clear, name or rename the session in the title format the session-start rules give (`tidy` "Titles" if absent). Rename when the phase changes (advisory, agent judgment).
 
 ## 2. Pick the workflow path
 

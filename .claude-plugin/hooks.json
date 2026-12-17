@@ -62,7 +62,7 @@
     ],
     "PostToolUse": [
       {
-        "matcher": "Bash|AskUserQuestion",
+        "matcher": "Bash|AskUserQuestion|Write|Edit|MultiEdit|NotebookEdit",
         "hooks": [
           {
             "type": "command",
@@ -121,7 +121,7 @@
     ],
     "PostToolUseFailure": [
       {
-        "matcher": "Bash",
+        "matcher": "Bash|Write|Edit|MultiEdit|NotebookEdit",
         "hooks": [
           {
             "type": "command",
@@ -144,6 +144,19 @@
             "timeout": 5,
             "args": [
               "${CLAUDE_PLUGIN_ROOT}/scripts/auto_gate_hook.py"
+            ],
+            "onFailure": "continue"
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "${CLAUDE_PLUGIN_ROOT}/scripts/launch_hook.sh",
+            "timeout": 5,
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/scripts/quota_turn_hook.py"
             ],
             "onFailure": "continue"
           }

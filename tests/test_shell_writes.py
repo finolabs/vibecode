@@ -493,6 +493,8 @@ printf x >'~/literal'
         self.assertEqual(result.targets, ["/home/b", "/repo/a"])
 
     def test_opaque_forms_keep_other_literal_targets(self):
+        result = self.assert_writes("fixture-script > log.md", "/checkout/log.md")
+        self.assertFalse(result.complete_targets)
         self.assert_writes("rm /output/a; ln -s /output/b link; >known", "/checkout/known", opaque=True)
         self.assert_writes("tee $UNKNOWN known; dd of=${MISSING}", "/checkout/known", opaque=True)
         self.assert_writes("cp a.py *.py; echo x >\"$(choose_name)\"; >known",

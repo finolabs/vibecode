@@ -3,6 +3,8 @@
 # select-tests: reads skills/delegate/references/route.md
 # select-tests: reads skills/setup/references/core.md
 # select-tests: reads skills/setup/references/instructions/contract-template.md
+# select-tests: reads skills/setup/references/check.md
+# select-tests: reads skills/help/references/
 import pathlib
 import re
 import unittest
@@ -51,19 +53,41 @@ class SkillFiringTest(unittest.TestCase):
     def test_auto_role_survives_every_instruction_entry_point(self):
         places = ("rules/AGENTS.md", "skills/coding-router/SKILL.md", "skills/delegate/references/route.md",
                   "skills/setup/references/instructions/contract-template.md", "skills/setup/references/core.md")
-        groups = (
-            r"builds context|writes the spec|routes|accepts",
-            r"planning|task lists|implementation|tests|reviews?|fixes",
-            r"audio|video|HTML",
-            r"minor edit|one existing file|at most two calls",
-            r"no usable agent|one task|turn",
+        requirements = (
+            r"builds context",
+            r"writes specs(?: and ordinary Markdown \(including plans and tasks\)|, plans, tasks and ordinary Markdown)",
+            r"routes",
+            r"accepts",
+            r"Delegate long documents, (?:code|implementation), tests",
+            r"reviews",
+            r"fixes",
+            r"audio",
+            r"video",
+            r"HTML",
+            r"two calls per turn",
+            r"one existing file",
+            r"plain `cp`(?:/| or )`mv`",
+            r"no usable agent",
+            r"one task",
         )
         for name in places:
             content = " ".join((ROOT / name).read_text().split())
-            for group in groups:
-                for phrase in group.split("|"):
-                    with self.subTest(file=name, phrase=phrase):
-                        self.assertRegex(content, rf"\b{phrase}\b", f"{name} lacks {phrase}")
+            for phrase in requirements:
+                with self.subTest(file=name, phrase=phrase):
+                    self.assertRegex(content, phrase)
+
+    def test_typed_quota_exception_survives_every_instruction_entry_point(self):
+        places = (
+            "rules/AGENTS.md", "skills/coding-router/SKILL.md", "skills/delegate/references/route.md",
+            "skills/setup/references/instructions/contract-template.md", "skills/setup/references/core.md",
+            "skills/setup/references/check.md", "skills/help/references/skills/delegate.md",
+            "skills/help/references/skills/coding-router.md",
+        )
+        for name in places:
+            with self.subTest(file=name):
+                content = " ".join((ROOT / name).read_text().split())
+                self.assertIn("a typed `/delegate` is the owner's quota exception", content)
+                self.assertIn("the install they allow that turn", content)
 
     def test_router_names_the_media_trigger_and_limits_the_exception(self):
         trigger = description("coding-router")

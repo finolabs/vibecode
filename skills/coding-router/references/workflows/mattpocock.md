@@ -8,7 +8,7 @@ The pack's skills are installed for this repository (for example under `.claude/
 
 ## Steps
 
-In `auto`, the host clarifies and writes the spec. Delegate plan, tickets, red test, change and review. See [none.md](none.md).
+In `auto`, the host clarifies and writes the spec, plan and tickets. Delegate long documents, tests, code and review. See [none.md](none.md).
 
 | Step in none.md | Carried by |
 | --- | --- |

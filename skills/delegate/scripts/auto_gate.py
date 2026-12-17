@@ -366,7 +366,7 @@ ROLE_FOLDER = "state/host-role-gate"
 CODE = re.compile(r"[0-9a-f]{12}")
 HASH = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})")
 DIGEST = re.compile(r"[0-9a-f]{64}")
-RECORD_NAME = re.compile(r"(turn|bash|question|code|run)-[0-9a-f]{64}\.json")
+RECORD_NAME = re.compile(r"(turn|bash|file|question|code|run)-[0-9a-f]{64}\.json")
 RECORD_LIMIT = 512 * 1024
 RECORD_CAP = 256  # per record type
 RUN_LIFETIME_US = 24 * 60 * 60 * 1_000_000
@@ -421,6 +421,9 @@ def valid_role(kind, state):
         return False
     if kind == "question":
         return set(state) == {"ready"} and state["ready"] is True
+    if kind == "file":
+        return (set(state) == {"turn", "time"} and matches(DIGEST, state["turn"])
+                and ticks(state["time"]))
     if kind == "code":
         status = state.get("status")
         fields = {"branch", "issued", "status"}
@@ -437,11 +440,14 @@ def valid_role(kind, state):
             and ("closed" not in run or ticks(run["closed"]))
             for key, run in state.items())
     if kind == "bash":
-        return (set(state) == {"checkouts", "prepaid", "time"} and ticks(state["time"])
+        fields = {"checkouts", "prepaid", "time"}
+        return (fields <= set(state) <= fields | {"markdown_open", "markdown_transfer"} and ticks(state["time"])
+                and type(state.get("markdown_open", False)) is bool
+                and digest_list(state.get("markdown_transfer", []), 2)
                 and digest_list(state["prepaid"], OBSERVED_FILES * OBSERVED_CHECKOUTS)
                 and isinstance(state["checkouts"], dict) and 0 < len(state["checkouts"]) <= OBSERVED_CHECKOUTS
                 and all(matches(DIGEST, key) and valid_observation(item) for key, item in state["checkouts"].items()))
-    if kind != "turn" or set(state) - {"exception", "minor", "made", "pause", "agent_pauses"}:
+    if kind != "turn" or set(state) - {"exception", "minor", "markdown_chars", "made", "pause", "agent_pauses"}:
         return False
     exception, minor = state.get("exception"), state.get("minor")
     agents = state.get("agent_pauses", {})
@@ -453,6 +459,7 @@ def valid_role(kind, state):
         and ("minor" not in state or
              (isinstance(minor, list) and len(minor) == 2 and matches(DIGEST, minor[0])
               and type(minor[1]) is int and minor[1] in (1, 2)))
+        and ("markdown_chars" not in state or ticks(state["markdown_chars"]))
         and ("made" not in state or digest_list(state["made"], OBSERVED_FILES))
         and ("pause" not in state or valid_pause(state["pause"]))
         and isinstance(agents, dict) and len(agents) <= AGENT_PAUSES
@@ -471,9 +478,10 @@ def valid_observation(item):
     return (isinstance(item, dict) and set(item) == {"head", "branch", "files"} and valid_branch(item["branch"])
             and (item["head"] == "" or matches(HASH, item["head"]))
             and isinstance(item["files"], dict) and len(item["files"]) <= OBSERVED_FILES
-            and all(matches(DIGEST, token) and isinstance(meta, list) and len(meta) == 4
+            and all(matches(DIGEST, token) and isinstance(meta, list) and len(meta) in (4, 5)
                     and (meta[0] == "" or matches(DIGEST, meta[0])) and type(meta[1]) is bool
-                    and meta[2] in ("allow", "document", "hold") and type(meta[3]) is bool
+                    and meta[2] in ("allow", "document", "hold", "markdown", "instruction")
+                    and type(meta[3]) is bool and (len(meta) == 4 or ticks(meta[4]))
                     for token, meta in item["files"].items()))
 
 
@@ -602,11 +610,13 @@ def handoff_after(runs, branch, since):
     return any(run["branch"] == branch and run["opened"] > since for run in runs)
 
 
-def subagent_open(runs, branch):
+def subagent_open(runs, branch, *, since=None):
     now = clock()
-    return any(run["branch"] == branch and run["agent"] == "subagent" and is_run_open(run, now) for run in runs)
+    return any(run["branch"] == branch and run["agent"] == "subagent" and is_run_open(run, now, since=since)
+               for run in runs)
 
 
-def run_open(runs, checkout_id, *, since=None):
+def run_open(runs, checkout_id, *, since=None, agent=None):
     now = clock()
-    return any(run["checkout"] == checkout_id and is_run_open(run, now, since=since) for run in runs)
+    return any(run["checkout"] == checkout_id and (agent is None or run["agent"] == agent)
+               and is_run_open(run, now, since=since) for run in runs)

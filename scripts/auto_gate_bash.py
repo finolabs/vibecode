@@ -4,14 +4,16 @@ import re
 import shlex
 import stat
 import subprocess
+from collections import deque
 from pathlib import Path
 
 import auto_gate as gate
-from host_write_policy import MINOR_EXTENSIONS, may_write
+from host_write_policy import MINOR_EXTENSIONS, write_policy
 
 GIT = ("/usr/bin/git", "/bin/git", "/opt/homebrew/bin/git", "/usr/local/bin/git")
 CHECKOUTS = gate.OBSERVED_CHECKOUTS
 FILES = gate.OBSERVED_FILES
+SCAN_ENTRIES = FILES * 16
 GIT_OUTPUT = 512 * 1024
 PYTHON = re.compile(r"python3(?:\.[0-9]+)?")
 CONTROL = {
@@ -59,12 +61,14 @@ def signature(path):
     try:
         info = os.lstat(path)
     except FileNotFoundError:
-        return "", False
-    return gate.digest(f"{info.st_mode}:{info.st_size}:{info.st_mtime_ns}:{info.st_ctime_ns}"), stat.S_ISREG(info.st_mode)
+        return "", False, 0
+    regular = stat.S_ISREG(info.st_mode)
+    return (gate.digest(f"{info.st_mode}:{info.st_size}:{info.st_mtime_ns}:{info.st_ctime_ns}"),
+            regular, info.st_size if regular else 0)
 
 
-def finished_transfer(reading, targets):
-    """Resolve the file a plain copy/move would place, using only current filesystem metadata."""
+def finished_transfer(reading, targets, extensions=MINOR_EXTENSIONS):
+    """Resolve the source and target of a plain copy/move using current filesystem metadata."""
     if reading.placement is None:
         return None, None
     source, destination, move, directories = reading.placement
@@ -73,7 +77,7 @@ def finished_transfer(reading, targets):
         if not stat.S_ISREG(source_info.st_mode) or source_info.st_nlink != 1:
             return None, None
         extension = Path(source).suffix.lower()
-        if extension not in MINOR_EXTENSIONS:
+        if extension not in extensions:
             return None, None
         if os.path.isdir(destination):
             destination = os.path.join(destination, os.path.basename(source))
@@ -94,7 +98,7 @@ def finished_transfer(reading, targets):
         return None, None
     if set(targets) != ({source, target} if move else {target}):
         return None, None
-    return (source if move else None), target
+    return source, target
 
 
 def head(checkout):
@@ -168,19 +172,50 @@ def in_checkout(path, checkout):
     return path.is_relative_to(checkout.root) and path.resolve().is_relative_to(checkout.root)
 
 
-def snapshot(checkout, targets):
+def markdown_paths(root):
+    """Bound the metadata walk used when the shell reader cannot name all targets."""
+    pending = deque([root])
+    remaining = SCAN_ENTRIES
+    while pending and remaining:
+        try:
+            with os.scandir(pending.popleft()) as entries:
+                for entry in entries:
+                    remaining -= 1
+                    if entry.name != ".git":
+                        if entry.is_dir(follow_symlinks=False):
+                            pending.append(entry.path)
+                        elif entry.name.lower().endswith(".md") and entry.is_file(follow_symlinks=False):
+                            yield Path(entry.path)
+                    if not remaining:
+                        return
+        except OSError:
+            continue
+
+
+def snapshot(checkout, targets, *, opaque):
     before = head(checkout)
     listed = status(checkout)
-    paths = listed | {checkout.root / '.gitignore'} | {path for path in targets if in_checkout(path, checkout)}
+    paths = listed | {checkout.root / ".gitignore"} | {path for path in targets if in_checkout(path, checkout)}
     if len(paths) > FILES:
         raise ValueError("too many observed paths")
     files = {}
     for path in paths:
-        sig, regular = signature(path)
-        # Git only lists tracked or non-ignored paths here.
-        policy = ("allow" if may_write(path, checkout.root, lambda _: False)
-                  else "document" if path.suffix.lower() in MINOR_EXTENSIONS else "hold")
-        files[gate.digest(path)] = [sig, regular, policy, path in listed]
+        sig, regular, size = signature(path)
+        # Git only lists tracked or non-ignored paths. Literal targets are checked again after the call.
+        policy = write_policy(path, checkout.root, lambda _: False)
+        meta = [sig, regular, policy, path in listed]
+        if policy in ("markdown", "instruction"):
+            meta.append(size)
+        files[gate.digest(path)] = meta
+    if opaque and len(files) < FILES:
+        for path in markdown_paths(checkout.root):
+            if path not in paths:
+                policy = write_policy(path, checkout.root, lambda _: False)
+                if policy in ("markdown", "instruction"):
+                    sig, regular, size = signature(path)
+                    files[gate.digest(path)] = [sig, regular, policy, False, size]
+                    if len(files) == FILES:
+                        break
     if head(checkout) != before:
         raise ValueError("HEAD changed during observation")
     return {"head": before, "branch": checkout.branch(), "files": files}
@@ -206,13 +241,21 @@ def changed_paths(response, cwd):
     return paths
 
 
-def changes(checkout, before, reported, *, visibility_since=None):
-    """Yield path digests, policy and prior existence for observed changes."""
+def changes(checkout, before, reported, targets, *, literal_only, visibility_since=None):
+    """Yield evidence and positive size growth for observed changes."""
     after = head(checkout)
-    listed = status(checkout)
-    if before["head"] != after:
-        listed.update(status_against(checkout, before["head"]))
-    candidates = listed | {checkout.root / '.gitignore'} | {path for path in reported if in_checkout(path, checkout)}
+    candidates = {path for path in targets if in_checkout(path, checkout)}
+    if not literal_only:
+        candidates.add(checkout.root / ".gitignore")
+        candidates.update(path for path in reported if in_checkout(path, checkout))
+        candidates.update(status(checkout))
+        if before["head"] != after:
+            candidates.update(status_against(checkout, before["head"]))
+        present = {gate.digest(path) for path in candidates}
+        restored = {token for token, meta in before["files"].items()
+                    if meta[3] and meta[2] in ("markdown", "instruction") and token not in present}
+        if restored:
+            candidates.update(path for path in markdown_paths(checkout.root) if gate.digest(path) in restored)
     if len(candidates) > FILES:
         raise ValueError("too many observed changes")
     seen = set()
@@ -223,7 +266,8 @@ def changes(checkout, before, reported, *, visibility_since=None):
         token = gate.digest(path)
         seen.add(token)
         old = before["files"].get(token)
-        if old is not None and signature(path)[0] == old[0]:
+        sig, _, size = signature(path)
+        if old is not None and sig == old[0]:
             continue
         # An approved ignore removal can reveal an existing file in Git status without editing it.
         if visibility_since is not None and old is None and path not in reported:
@@ -232,17 +276,25 @@ def changes(checkout, before, reported, *, visibility_since=None):
                     continue
             except FileNotFoundError:
                 pass
-        if may_write(path, checkout.root, lambda relative: ignored(checkout, relative)):
+        policy = write_policy(path, checkout.root, lambda relative: ignored(checkout, relative))
+        if policy == "allow":
             continue
-        document = path.suffix.lower() in MINOR_EXTENSIONS
-        existed = document and (old[1] if old is not None else before["head"] and git(
-            checkout, "rev-parse", "--verify", before["head"] + ":" + os.fspath(path.relative_to(checkout.root)),
-            allowed=(0, 128)).returncode == 0)
-        yield token, document, bool(existed)
-    for token, (_, regular, policy, listed) in before["files"].items():
+        if literal_only and policy not in ("markdown", "instruction"):
+            continue
+        existed = bool(old[1]) if old is not None else False
+        if old is None and policy in ("document", "markdown", "instruction") and before["head"]:
+            existed = git(checkout, "rev-parse", "--verify",
+                          before["head"] + ":" + os.fspath(path.relative_to(checkout.root)),
+                          allowed=(0, 128)).returncode == 0
+        # File size is the Bash measurement. The hook does not read document contents.
+        growth = 0
+        if policy in ("markdown", "instruction"):
+            growth = max(0, size - old[4]) if old is not None and len(old) == 5 else (0 if existed else size)
+        yield (token, policy, existed), growth
+    for token, (_, regular, policy, listed, *_) in before["files"].items():
         # A formerly dirty file can become clean or disappear entirely.
-        if listed and token not in seen and policy != "allow":
-            yield token, policy == "document", regular
+        if not literal_only and listed and token not in seen and policy != "allow":
+            yield (token, policy, regular), 0
     if head(checkout) != after:
         raise ValueError("HEAD changed during observation")
 

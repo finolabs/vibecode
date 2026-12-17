@@ -928,7 +928,12 @@
         {
           "id": "0.4.1/auto-gate-branch",
           "kind": "info",
-          "text": "Rerun /setup instructions to refresh the auto host role. Claude Code gates covered host writes and Skill calls. Paths stay in memory. Type /delegate host <task> to approve one task this turn."
+          "text": "Rerun /setup instructions. In auto, the host writes ordinary Markdown, plans and tasks. The call that reaches 12,000 Markdown characters in a turn passes. Hand off the rest with that text."
+        },
+        {
+          "id": "0.4.1/quota-exception",
+          "kind": "info",
+          "text": "With probing on, type /delegate on Claude Code for a named install below reserve or weekly floor. An afk grant covers one run."
         },
         {
           "id": "0.4.1/keep-missing",
@@ -943,7 +948,7 @@
         {
           "id": "0.4.1/setup-three-commands",
           "kind": "info",
-          "text": "Default: one screen, one yes. Advanced: One table, one yes. A prompt per grant (/setup output). Rerun /setup instructions. /setup project previews Git ignores, config and hooks; doctor checks Git."
+          "text": "Default: one screen, one yes. Advanced: One table, one yes. A prompt per grant (/setup output). Rerun /setup instructions. Git preview (ignores, config, hooks) and doctor."
         },
         {
           "id": "0.4.1/handover-coordinator",

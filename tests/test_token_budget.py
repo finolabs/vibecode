@@ -80,8 +80,8 @@ HOOK_CEILINGS = {
 
 # Task scenarios (spec "Task scenarios"): files under skills/ counted once per path; SKILL.md counts its body.
 SCENARIOS = {
-    # Release scale planning and test scope guidance.
-    "small fix through coding-router": (6686.0, [
+    # Measured with the Markdown role, release scale and test scope guidance.
+    "small fix through coding-router": (6735.75, [
         "coding-router/SKILL.md",
         "coding-router/references/proportion.md",
         "coding-router/references/workflows/none.md",
@@ -89,8 +89,8 @@ SCENARIOS = {
         "verify/references/proportion.md",
     ]),
     # Combined 5-hour routing, handover, and host-role guidance.
-    # The release scale section adds to the handoff brief, and the review gate states light-unit merge authority.
-    "delegated code review through delegate, then review-gate": (44297.5, [
+    # Measured with the release scale, light-unit merge authority and host Markdown guidance.
+    "delegated code review through delegate, then review-gate": (44375.25, [
         "delegate/SKILL.md",
         "delegate/references/entry.md",
         "delegate/references/delegation-mode.md",
@@ -117,7 +117,7 @@ SCENARIOS = {
         "review-gate/references/rework.md",
         "verify/SKILL.md",
     ]),
-    "release pass through versioning": (16800.75, [  # 16,792.6 before the Git setup upgrade note.
+    "release pass through versioning": (16852.5, [  # Measured with the quota exception and Git setup upgrade notes.
         "versioning/SKILL.md",
         "plugin-packaging/references/readme.md",
         "update/references/upgrades.json",
@@ -127,8 +127,8 @@ SCENARIOS = {
 # The scenarios' explicit conditional paths: measured on their own, never added to a scenario total.
 CONDITIONAL_CEILINGS = {
     "coding-router/references/workflows/speckit.md": 1891.725,    # 1,719.75
-    "coding-router/references/workflows/mattpocock.md": 722.975,  # 657.25
-    "coding-router/references/workflows/superpowers.md": 657.25,  # 597.5
+    "coding-router/references/workflows/mattpocock.md": 724.25,  # Measured with the Markdown role.
+    "coding-router/references/workflows/superpowers.md": 661.0,  # Measured with the Markdown role.
     "coding-router/references/decisions.md": 187,                 # 170
     "coding-router/references/checkpoint.md": 269.775,            # 245.25
     "coding-router/references/pr-marker.md": 411.125,             # 373.75
@@ -333,8 +333,10 @@ def measure_hooks():
             size(auto["START"]),
             size(auto["SKILL"] + auto["HOST_STEP"] + auto["START_HELP"] + auto["SKILL_ROUTE"]),
             size(auto["SUBAGENT_SKILL"] + subagent + auto["SKILL_ROUTE"]),
-            *(size(auto[key] + host) for key in ("WRITE", "PAUSE", "OBSERVED")),
-            *(size(auto[key] + subagent) for key in ("SUBAGENT_WRITE", "PAUSE", "OBSERVED")),
+            size(auto["SPLIT_BRANCH_WRITE"]),
+            size(auto["SPLIT_MOVING_WRITE"]),
+            *(size(auto[key] + host) for key in ("WRITE", "PAUSE", "OBSERVED", "MARKDOWN_NOTICE")),
+            *(size(auto[key] + subagent) for key in ("SUBAGENT_WRITE", "PAUSE", "OBSERVED", "MARKDOWN_NOTICE")),
         ),
         "away_gate_hook.py": size(deny_reason(away["MESSAGE"])),
         "heavy_gate_hook.py": size(deny_reason(heavy["MESSAGE"])),
@@ -358,19 +360,17 @@ class TokenBudgetTest(unittest.TestCase):
 
     def test_compaction_with_five_saved_outputs_fits_the_stored_output_ceiling(self):
         event = {"source": "compact", "session_id": "00000000-0000-4000-8000-000000000001"}
-        # Match the main checkout's 59-character output.py path with a synthetic one.
-        output_store = Path("/fixture") / ("x" * 40) / "output_store.py"
-        # 4,298 characters for the stored-output budget and 37 for the missing-handover notice.
-        for output_store_path in ("", str(output_store)):
-            with self.subTest(synthetic_path=bool(output_store_path)):
+        # At 5627b4cd, a 59-character command path fit five rows and a 99-character path fit three.
+        for directory_width, row_count, ceiling in ((40, 5, 1095.5), (80, 3, 1096.0)):
+            output_store = Path("/fixture") / ("x" * directory_width) / "output_store.py"
+            command_path = output_store.with_name("output.py")
+            with self.subTest(command_path_length=len(str(command_path))):
                 text = hook_text("session_start.py", "--output-cut-health", event=event, saved_outputs=5,
-                                 output_store_path=output_store_path)
-                self.assertLessEqual(size(text), 1083.75)
-                if output_store_path:
-                    command_path = output_store.with_name("output.py")
-                    self.assertIn(f"{command_path} find --session {event['session_id']}", text)
-                    rows = next(line for line in text.splitlines() if line.startswith("Stored outputs:"))
-                    self.assertEqual(rows.count("git-log 6800 B"), 5)
+                                 output_store_path=str(output_store))
+                self.assertLessEqual(size(text), ceiling)
+                self.assertIn(f"{command_path} find --session {event['session_id']}", text)
+                rows = next(line for line in text.splitlines() if line.startswith("Stored outputs:"))
+                self.assertEqual(rows.count("git-log 6800 B"), row_count)
 
     def test_startup_handlers_match_the_host_manifests(self):
         for folder, rows in HOST_STARTUP.items():

@@ -6,17 +6,11 @@ import re
 import signal
 import sys
 from copy import deepcopy
+from subprocess import SubprocessError
 
 FILE_TOOLS = {"Write": "file_path", "Edit": "file_path", "MultiEdit": "file_path", "NotebookEdit": "notebook_path"}
 BASH_KEYS = {"command", "description", "timeout", "run_in_background", "dangerouslyDisableSandbox"}
-HELD_SKILLS = {"speckit-plan", "speckit-tasks", "speckit-implement", "speckit-converge",
-               "writing-plans", "executing-plans", "test-driven-development"}
-DELEGATE_NAME = r"(?:finolabs-vibecode:)?delegate"
-PROMPT = re.compile(rf"^/{DELEGATE_NAME} host (?=[^\n]*\S)")
-TAGGED_PROMPT = re.compile(
-    rf"<command-message>(?P<name>{DELEGATE_NAME})</command-message>\n"
-    r"<command-name>/(?P=name)</command-name>\n<command-args>host "
-)
+HELD_SKILLS = {"speckit-implement", "executing-plans", "test-driven-development"}
 QUESTION_CODE = re.compile(r"(?<![0-9a-f])[0-9a-f]{12}(?![0-9a-f])")
 LABELS = {"Host does it", "Hand off"}
 
@@ -25,6 +19,7 @@ START = ("Record a handoff with ledger.py start --kind implement --branch <name>
          "Use the command's --help for required fields and pass the routed options for a handoff.")
 WRITE = "Host role: another agent writes this file. "
 SPLIT_BRANCH_WRITE = "Host role: Start the branch in its own Bash call, then write the file in the next call."
+SPLIT_MOVING_WRITE = "Host role: Run the moving Git command in its own Bash call, then write the file in the next call."
 SUBAGENT_WRITE = "Host role: no open handoff names a subagent on this branch. "
 SKILL = "Host role: the delegate runs this skill. "
 SUBAGENT_SKILL = "Host role: this skill needs an open subagent handoff. "
@@ -38,10 +33,12 @@ SUBAGENT_STEP = ("The host runs ledger.py start --kind implement --agent subagen
                  "If routing refuses the subagent, the host uses the routed runner.")
 START_HELP = " See ledger.py start --help for required fields. Pass the routed options."
 SKILL_ROUTE = " For a planning handoff, add --pick-kind plan."
-
-
+MARKDOWN_NOTICE = "Host role: 12,000 Markdown characters this turn. Hand off with the written text. "
 
 INPUT_LIMIT = 64 * 1024
+MARKDOWN_INPUT_LIMIT = 512 * 1024  # Allow crossing writes whose encoded tool input exceeds the shell reader's bound.
+FILE_COMPLETION_LIMIT = 4 * 1024 * 1024
+MARKDOWN_LIMIT = 12_000
 LINKS = {"&&", "||", ";", "|", "\n"}
 BRACE_EXPANSION = re.compile(r"\{[^{}]*(?:,|\.\.)[^{}]*\}")
 OPERATORS = (";;&", ";;", ";&", "&&", "||", "|&", "&>>", "&>", "<<<", "<<-", "<<", ">>",
@@ -407,6 +404,13 @@ def event_digest(gate, event, *fields):
     return None
 
 
+def tool_call_digest(gate, event, cwd, turn, operand):
+    call = event_digest(gate, event, "session_id", "tool_use_id")
+    if call is None and cwd and (session := event_digest(gate, event, "session_id")):
+        call = gate.digest(session + (turn or "") + gate.digest(cwd) + gate.digest(operand))
+    return call
+
+
 def subagent(event):
     value = event.get("agent_id")
     return isinstance(value, str) and bool(value)
@@ -456,12 +460,50 @@ def remember_new(gate, state, token, document, existed):
             made.append(token)
 
 
-def may_change(gate, state, checkout, runs, evidence, is_subagent, *, placed=False, removing=False):
+def counted_markdown(policy, existed):
+    return policy == "markdown" or (policy == "instruction" and existed)
+
+
+def markdown_full(state):
+    return state is not None and state.get("markdown_chars", 0) >= MARKDOWN_LIMIT
+
+
+def add_markdown(state, amount):
+    if amount:
+        state["markdown_chars"] = state.get("markdown_chars", 0) + amount
+
+
+def new_text_length(tool, data, response):
+    if tool == "MultiEdit":
+        edits = data.get("edits")
+        return (sum(len(edit["new_string"]) for edit in edits
+                    if isinstance(edit, dict) and isinstance(edit.get("new_string"), str))
+                if isinstance(edits, list) else 0)
+    field = {"Write": "content", "Edit": "new_string", "NotebookEdit": "new_source"}[tool]
+    new_text = data.get(field)
+    if not isinstance(new_text, str):
+        return 0
+    if tool == "Edit" and data.get("replace_all") is True:
+        if not isinstance(response, dict):
+            raise ValueError("missing Edit result")
+        original = response.get("originalFile")
+        old_text = response.get("oldString", data.get("old_string"))
+        if not isinstance(original, str) or not isinstance(old_text, str) or not old_text:
+            raise ValueError("missing replacement evidence")
+        return len(new_text) * original.count(old_text)
+    return len(new_text)
+
+
+def may_change(gate, state, checkout, runs, evidence, is_subagent, *, placed=False, removing=False,
+               transferring=False):
+    token, policy, existed = evidence
     branch = checkout.branch()
-    if is_subagent:
-        return gate.subagent_open(runs, checkout.branch())
-    token, document, existed = evidence
-    if state is not None:
+    if is_subagent and gate.subagent_open(runs, branch):
+        return True
+    if counted_markdown(policy, existed) and state is not None and (transferring or not markdown_full(state)):
+        return True
+    document = policy == "document"
+    if not is_subagent and state is not None:
         if exception_covers(gate, state, branch, runs, claim=True):
             remember_new(gate, state, token, document, existed)
             return True
@@ -471,12 +513,33 @@ def may_change(gate, state, checkout, runs, evidence, is_subagent, *, placed=Fal
 
 
 def path_evidence(gate, bash, path, checkout):
-    from host_write_policy import MINOR_EXTENSIONS, may_write
+    from host_write_policy import write_policy
 
-    if may_write(path, checkout.root, lambda relative: bash.ignored(checkout, relative)):
+    policy = write_policy(path, checkout.root, lambda relative: bash.ignored(checkout, relative))
+    if policy == "allow":
         return None
-    document = path.suffix.lower() in MINOR_EXTENSIONS
-    return gate.digest(path), document, document and bash.signature(path)[1]
+    existed = policy in ("document", "instruction") and bash.signature(path)[1]
+    return gate.digest(path), policy, existed
+
+
+def counted_transfer_paths(gate, bash, reading, targets):
+    source, target = bash.finished_transfer(reading, targets, {".md"})
+    if source is None:
+        return set()
+    checkout = gate.checkout(os.fspath(source), file_target=True)
+    if not checkout or not checkout.ref:
+        return set()
+    try:
+        evidence = path_evidence(gate, bash, source, checkout)
+        if evidence is None or not counted_markdown(evidence[1], evidence[2]):
+            return set()
+        if evidence[1] == "instruction" and bash.ignored(checkout, source.relative_to(checkout.root)):
+            return set()
+    except TimeoutError:
+        raise
+    except (OSError, ValueError, SubprocessError):
+        return set()
+    return {source, target}.intersection(targets)
 
 
 def store_turn(gate, folder, turn, previous, state):
@@ -490,6 +553,31 @@ def store_turn(gate, folder, turn, previous, state):
 def recovery(message, actor, *, skill=False):
     step = SUBAGENT_STEP if actor else HOST_STEP + ("" if skill else OWNER_STEP)
     return message + step + START_HELP + (SKILL_ROUTE if skill else "")
+
+
+def file_call(gate, event, tool, data, cwd, turn):
+    path = data.get(FILE_TOOLS[tool])
+    if (isinstance(path, str) and 0 < len(path) <= 4096 and "\0" not in path
+            and (call := tool_call_digest(gate, event, cwd, turn, path))):
+        actor = gate.digest(event["agent_id"]) if subagent(event) else ""
+        return gate.digest(call + actor + tool + gate.digest(path))
+    return None
+
+
+def after_file(gate, event, kind, tool, data, cwd, turn):
+    if not (call := file_call(gate, event, tool, data, cwd, turn)):
+        return
+    with gate.role_state() as folder:
+        saved = gate.read_role(folder, "file", call)
+        if not saved:
+            return
+        gate.erase_role(folder, "file", call)
+        if kind == "PostToolUse" and 0 <= gate.clock() - saved["time"] <= 3600 * 1000000:
+            amount = new_text_length(tool, data, event.get("tool_response"))
+            if amount:
+                state = gate.read_role(folder, "turn", saved["turn"])
+                add_markdown(state, amount)
+                gate.save_role(folder, "turn", saved["turn"], state)
 
 
 def file_or_skill(gate, bash, event, tool, data, cwd, turn):
@@ -514,7 +602,15 @@ def file_or_skill(gate, bash, event, tool, data, cwd, turn):
         previous = deepcopy(state)
         actor = subagent(event)
         if is_file:
+            _, policy, existed = evidence
+            markdown = counted_markdown(policy, existed)
             allowed = may_change(gate, state, checkout, runs, evidence, actor)
+            if markdown:
+                if not allowed and markdown_full(state):
+                    return "permissionDecisionReason", recovery(MARKDOWN_NOTICE, actor)
+                if (allowed and turn and not (actor and gate.subagent_open(runs, checkout.branch()))
+                        and (call := file_call(gate, event, tool, data, cwd, turn))):
+                    gate.save_role(folder, "file", call, {"turn": turn, "time": gate.clock()})
         elif actor:
             allowed = gate.subagent_open(runs, checkout.branch())
         else:
@@ -524,18 +620,6 @@ def file_or_skill(gate, bash, event, tool, data, cwd, turn):
             return None
         message = (SUBAGENT_WRITE if actor else WRITE) if is_file else (SUBAGENT_SKILL if actor else SKILL)
         return "permissionDecisionReason", recovery(message, actor, skill=not is_file)
-
-
-def host_prompt(prompt):
-    if not isinstance(prompt, str):
-        return False
-    if PROMPT.match(prompt):
-        return True
-    tags = TAGGED_PROMPT.match(prompt)
-    if tags is None:
-        return False
-    task, end, rest = prompt[tags.end():].partition("</command-args>")
-    return bool(end and not rest and task and not task.isspace())
 
 
 def typed_exception(gate, event, turn):
@@ -675,8 +759,16 @@ def paused(gate, folder, turn, state, runs, actor):
     return denied
 
 
+def resolved_targets(reading):
+    return sorted({target for path in reading.targets if (target := absolute(os.fspath(path)))})
+
+
+def other_writer(gate, runs, checkout, actor, *, since=None):
+    return gate.run_open(runs, checkout, since=since, agent="delegate" if actor else None)
+
+
 def before_bash(gate, bash, command, cwd, reading, turn, call, control, actor, setup_target=None):
-    from host_write_policy import instruction_path
+    from host_write_policy import HOST_INSTRUCTIONS, instruction_path
 
     start_branch = None
     if not control and (branch := starts_work(command)):
@@ -687,15 +779,42 @@ def before_bash(gate, bash, command, cwd, reading, turn, call, control, actor, s
             start_branch = key
     if reading.harmless and not start_branch:
         return None
-    targets = sorted({target for path in reading.targets if (target := absolute(os.fspath(path)))})
+    targets = resolved_targets(reading)
     prepaid = [gate.digest(setup_target)] if setup_target else []
+    markdown_checkouts = set()
+    markdown_transfer = set()
     with gate.role_state(create=True) as folder:
+        started = gate.clock()
         runs = gate.run_records(folder)
+        state = gate.read_role(folder, "turn", turn) if turn else None
+        markdown_open = state is not None and not markdown_full(state)
         if not control:
-            state = gate.read_role(folder, "turn", turn) if turn else None
             if start_branch and (not state or state.get("exception", {}).get("branch") != ""):
                 return "permissionDecisionReason", START
-            if state and paused(gate, folder, turn, state, runs, actor):
+            markdown_transfer = counted_transfer_paths(gate, bash, reading, targets)
+            moving_companions = {absolute(path) for path in reading.nonmoving_targets} if reading.moves else set()
+            checked_targets = []
+            for target in targets:
+                checkout = gate.checkout(os.fspath(target), file_target=True)
+                if not checkout or not checkout.ref:
+                    continue
+                evidence = path_evidence(gate, bash, target, checkout)
+                if evidence is None:
+                    continue
+                _, policy, existed = evidence
+                if (counted_markdown(policy, existed) and target not in markdown_transfer
+                        and not (actor and gate.subagent_open(runs, checkout.branch()))):
+                    if target in moving_companions:
+                        return "permissionDecisionReason", SPLIT_BRANCH_WRITE if start_branch else SPLIT_MOVING_WRITE
+                    # Preserve the Markdown recovery message even if an earlier Bash violation set a pause.
+                    if markdown_full(state) and (actor or not exception_covers(
+                            gate, deepcopy(state), checkout.branch(), runs, claim=True)):
+                        return "permissionDecisionReason", recovery(MARKDOWN_NOTICE, actor)
+                    markdown_checkouts.add(checkout.identity)
+                checked_targets.append((target, checkout, evidence))
+            host_instructions = (targets and reading.complete_targets and not reading.applies
+                                 and all(target.name in HOST_INSTRUCTIONS for target in targets))
+            if state and not host_instructions and paused(gate, folder, turn, state, runs, actor):
                 return "permissionDecisionReason", recovery(PAUSE, actor)
             previous = deepcopy(state)
             if start_branch and not exception_covers(gate, state, start_branch, runs, claim=True):
@@ -713,32 +832,37 @@ def before_bash(gate, bash, command, cwd, reading, turn, call, control, actor, s
                 if not allowed:
                     return "permissionDecisionReason", write_reason
             source, placement = (None, None) if actor else bash.finished_transfer(reading, targets)
-            for target in targets:
-                checkout = gate.checkout(os.fspath(target), file_target=True)
-                if not checkout or not checkout.ref:
-                    continue
-                evidence = path_evidence(gate, bash, target, checkout)
-                if evidence is None:
+            for target, checkout, evidence in checked_targets:
+                if target == setup_target:
                     continue
                 placed = target == placement and not instruction_path(target.relative_to(checkout.root))
                 if not may_change(gate, state, checkout, runs, evidence, bool(actor),
-                                  placed=placed, removing=target == source):
+                                  placed=placed, removing=target == source, transferring=target in markdown_transfer):
+                    if counted_markdown(evidence[1], evidence[2]) and markdown_full(state):
+                        return "permissionDecisionReason", recovery(MARKDOWN_NOTICE, actor)
                     return "permissionDecisionReason", write_reason
                 prepaid.append(evidence[0])
             store_turn(gate, folder, turn, previous, state)
 
     if not call or reading.moves or reading.harmless:
         return None
-    started = gate.clock()
     checkouts = participating(gate, bash, cwd, reading)
-    observed = {key: bash.snapshot(checkout, targets) for key, checkout in checkouts.items()
-                if not gate.run_open(runs, key)}
+    observed = {}
+    for key, checkout in checkouts.items():
+        if actor and gate.subagent_open(runs, checkout.branch()):
+            continue
+        concurrent_writer = other_writer(gate, runs, key, actor)
+        if not concurrent_writer or key in markdown_checkouts:
+            observed[key] = bash.snapshot(checkout, targets,
+                                          opaque=(not reading.complete_targets or not targets) and not concurrent_writer)
     if observed:
         with gate.role_state(create=True) as folder:
             if gate.read_role(folder, "bash", call):
                 gate.erase_role(folder, "bash", call)
                 return None  # ambiguous paired events without a distinct tool id
-            gate.save_role(folder, "bash", call, {"checkouts": observed, "prepaid": prepaid, "time": started})
+            gate.save_role(folder, "bash", call, {"checkouts": observed, "prepaid": prepaid, "time": started,
+                                                  "markdown_open": markdown_open,
+                                                  "markdown_transfer": sorted(gate.digest(path) for path in markdown_transfer)})
     return None
 
 
@@ -755,28 +879,56 @@ def after_bash(gate, bash, event, cwd, reading, turn, call, actor, setup_target=
         return None
     checkouts = participating(gate, bash, cwd, reading)
     reported = bash.changed_paths(event.get("tool_response"), cwd)
+    targets = resolved_targets(reading)
+    target_tokens = {gate.digest(path) for path in targets}
     observed = []
     for key, before in saved["checkouts"].items():
         checkout = checkouts.get(key)
-        if checkout and checkout.branch() == before["branch"] and not gate.run_open(runs, key, since=saved["time"]):
-            visibility_since = (saved["time"] if setup_target == checkout.root / '.gitignore'
+        if checkout and checkout.branch() == before["branch"]:
+            literal_only = other_writer(gate, runs, key, actor, since=saved["time"])
+            visibility_since = (saved["time"] if setup_target == checkout.root / ".gitignore"
                                 and gate.digest(setup_target) in saved["prepaid"] else None)
-            observed.append((checkout, list(bash.changes(checkout, before, reported, visibility_since=visibility_since))))
+            observed.append((checkout, list(bash.changes(checkout, before, reported, targets,
+                                                          literal_only=literal_only,
+                                                          visibility_since=visibility_since))))
     with gate.role_state() as folder:
         runs = gate.run_records(folder)
         state = gate.read_role(folder, "turn", turn) if turn else None
         previous = deepcopy(state)
         violations = set()
+        markdown_growth = 0
+        markdown_denied = False
         for checkout, changes in observed:
-            if gate.run_open(runs, checkout.identity, since=saved["time"]):
+            branch = checkout.branch()
+            if actor and gate.subagent_open(runs, branch, since=saved["time"]):
                 continue
-            for evidence in changes:
-                if evidence[0] in saved["prepaid"]:
+            open_run = gate.run_open(runs, checkout.identity, since=saved["time"])
+            concurrent_writer = other_writer(gate, runs, checkout.identity, actor, since=saved["time"])
+            for evidence, growth in changes:
+                token, policy, existed = evidence
+                markdown = counted_markdown(policy, existed)
+                if (open_run and not markdown) or (concurrent_writer and token not in target_tokens):
+                    continue
+                if markdown and targets and reading.complete_targets and token not in target_tokens:
+                    continue
+                if markdown and state is not None and "markdown_open" in saved:
+                    if token in saved.get("markdown_transfer", []):
+                        continue
+                    # All paths in this call share its pre-call allowance, even if another call crossed it first.
+                    if saved["markdown_open"] or (not actor and exception_covers(gate, state, branch, runs, claim=True)):
+                        markdown_growth += growth
+                    else:
+                        markdown_denied = True
+                        violations.add(branch)
+                    continue
+                if token in saved["prepaid"]:
                     continue
                 if not may_change(gate, state, checkout, runs, evidence, bool(actor)):
-                    violations.add(checkout.branch())
+                    violations.add(branch)
                     if state is not None:
-                        remember_new(gate, state, *evidence)
+                        remember_new(gate, state, token, policy == "document", existed)
+        if state is not None:
+            add_markdown(state, markdown_growth)
         if state is not None and violations:
             pause = {"count": 0, "since": gate.clock(), "branches": sorted(violations)}
             if actor:
@@ -787,7 +939,9 @@ def after_bash(gate, bash, event, cwd, reading, turn, call, actor, setup_target=
             else:
                 state["pause"] = pause
         store_turn(gate, folder, turn, previous, state)
-    return ("additionalContext", recovery(OBSERVED, actor)) if violations else None
+    if violations:
+        return "additionalContext", recovery(MARKDOWN_NOTICE if markdown_denied else OBSERVED, actor)
+    return None
 
 
 def bash_event(gate, bash, event, kind, data, cwd, root, turn):
@@ -803,9 +957,7 @@ def bash_event(gate, bash, event, kind, data, cwd, root, turn):
     if control and kind == "PostToolUse":
         afk_answer(gate, control, turn, event)
     actor = gate.digest(event["agent_id"]) if subagent(event) else None
-    call = event_digest(gate, event, "session_id", "tool_use_id")
-    if call is None and (session := event_digest(gate, event, "session_id")):
-        call = gate.digest(session + (turn or "") + gate.digest(cwd) + gate.digest(command))
+    call = tool_call_digest(gate, event, cwd, turn, command)
     if call and actor:
         call = gate.digest(call + actor)
     setup_target = None if actor else bash.setup_git_target(command, cwd, root)
@@ -823,11 +975,12 @@ def handle(event, root):
     tool = event.get("tool_name")
     data = event.get("tool_input")
     if kind == "UserPromptSubmit":
-        if not host_prompt(event.get("prompt")):
+        from typed_delegate import delegate_prompt, typed_prompt
+        if delegate_prompt(typed_prompt(event)) != "host":
             return None
     elif (kind not in ("PreToolUse", "PostToolUse", "PostToolUseFailure") or not isinstance(data, dict)
           or tool not in (*FILE_TOOLS, "Skill", "Bash", "AskUserQuestion")
-          or (kind != "PreToolUse" and tool not in ("Bash", "AskUserQuestion"))):
+          or (kind != "PreToolUse" and tool == "Skill")):
         return None
     settings_snapshot = settings.load(canonical_only=True)
     if not gate.enabled(lambda **options: settings.delegation(settings_snapshot, **options)):
@@ -842,6 +995,8 @@ def handle(event, root):
     elif tool == "AskUserQuestion":
         if kind != "PostToolUseFailure":
             question_event(gate, event, kind, data, cwd, turn)
+    elif kind != "PreToolUse":
+        after_file(gate, event, kind, tool, data, cwd, turn)
     else:
         return file_or_skill(gate, bash, event, tool, data, cwd, turn)
     return None
@@ -865,12 +1020,20 @@ def main():
         root = absolute(os.environ.get("CLAUDE_PLUGIN_ROOT"))
         if root is None or not Path(__file__).resolve().is_relative_to(root):
             return 0
-        raw = sys.stdin.buffer.read(INPUT_LIMIT)
-        if len(raw) == INPUT_LIMIT:
+        raw = sys.stdin.buffer.read(FILE_COMPLETION_LIMIT + 1)
+        if len(raw) > FILE_COMPLETION_LIMIT:
             return 0
         event = json.loads(raw)
         if not isinstance(event, dict):
             return 0
+        if len(raw) >= INPUT_LIMIT:
+            tool, data = event.get("tool_name"), event.get("tool_input")
+            field = FILE_TOOLS.get(tool) if isinstance(tool, str) else None
+            target = data.get(field) if field and isinstance(data, dict) else None
+            file_completion = field and event.get("hook_event_name") == "PostToolUse"
+            if not file_completion and (len(raw) >= MARKDOWN_INPUT_LIMIT
+                                        or not isinstance(target, str) or not target.lower().endswith(".md")):
+                return 0
         sys.dont_write_bytecode = True
         sys.path.insert(0, str(Path(__file__).resolve().parent))
         result = handle(event, root)
