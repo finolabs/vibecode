@@ -2271,6 +2271,21 @@ auto_gate.open_run("fixture-handoff", checkout.branch(), checkout.identity, True
         self.execute_bash(command)
         self.assertEqual(self.bash(command, kind="PostToolUse"), {})
 
+        source = self.worktree / "delegated.txt"
+        source.write_text("Merge from another branch\n")
+        self.git("add", "delegated.txt", cwd=self.worktree)
+        self.git("commit", "-qm", "Change branch content", cwd=self.worktree)
+        command = "git merge --no-edit fixture-linked"
+        self.assertEqual(self.bash(command), {})
+        self.git("merge", "--no-edit", "fixture-linked")
+        self.assertEqual(self.bash(command, kind="PostToolUse"), {})
+
+        self.start()
+        command = "fixture-saved script"
+        self.assertEqual(self.bash(command), {})
+        target.write_text("A delegate may be writing now\n")
+        self.assertEqual(self.bash(command, kind="PostToolUse"), {})
+
     def test_bash_function_definition_preserves_git_move_and_write_checks(self):
         source = self.worktree / "delegated.txt"
         source.write_text("Change from the linked branch\n")
@@ -2291,21 +2306,6 @@ auto_gate.open_run("fixture-handoff", checkout.branch(), checkout.identity, True
         warning = self.bash(command, kind="PostToolUse")
         self.assertIn("Bash changed a file", warning["additionalContext"])
         self.assertEqual(self.bash("m() { printf x >tracked.txt; }"), {})
-
-        source = self.worktree / "delegated.txt"
-        source.write_text("Merge from another branch\n")
-        self.git("add", "delegated.txt", cwd=self.worktree)
-        self.git("commit", "-qm", "Change branch content", cwd=self.worktree)
-        command = "git merge --no-edit fixture-linked"
-        self.assertEqual(self.bash(command), {})
-        self.git("merge", "--no-edit", "fixture-linked")
-        self.assertEqual(self.bash(command, kind="PostToolUse"), {})
-
-        self.start()
-        command = "fixture-saved script"
-        self.assertEqual(self.bash(command), {})
-        target.write_text("A delegate may be writing now\n")
-        self.assertEqual(self.bash(command, kind="PostToolUse"), {})
 
     def test_bash_write_and_commit_in_one_call_is_observed_in_linked_worktree(self):
         script = self.home / "fixture-write.py"
