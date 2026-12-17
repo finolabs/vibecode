@@ -423,10 +423,11 @@ def show(root):
 def git_run(root, *args, input=None, timeout=30, config=()):
     """Run a fixed Git argument array offline, without a shell or inherited Git overrides."""
     settings = [word for value in config for word in ('-c', value)]
+    env = run_env.environment(names=('XDG_CONFIG_HOME',))
+    env.update({'GIT_NO_LAZY_FETCH': '1', 'GIT_ALLOW_PROTOCOL': '', 'GIT_TERMINAL_PROMPT': '0'})
     return subprocess.run(['git', '--no-optional-locks', '-c', 'core.fsmonitor=false', *settings,
                            '-C', str(root), *args], input=input, capture_output=True, timeout=timeout, check=False,
-                          env={**run_env.environment(names=('XDG_CONFIG_HOME',)), 'GIT_NO_LAZY_FETCH': '1', 'GIT_ALLOW_PROTOCOL': '',
-                               'GIT_TERMINAL_PROMPT': '0'})
+                          env=env)
 
 
 def git_query(root, *args):
