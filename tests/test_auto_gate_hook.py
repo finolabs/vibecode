@@ -6,6 +6,7 @@ import os
 import re
 import select
 import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -1099,8 +1100,8 @@ class HostRoleGateTest(unittest.TestCase):
                            "tool_input": data, "session_id": "fixture-session", "prompt_id": turn,
                            "tool_use_id": ident, **values})
 
-    def hook(self, payload, setup="", script=HOOK):
-        proc = subprocess.run(self.argv(script, setup), input=payload, env=self.env,
+    def hook(self, payload, setup="", script=None):
+        proc = subprocess.run(self.argv(script or getattr(self, 'hook_path', HOOK), setup), input=payload, env=self.env,
                               capture_output=True, text=True, timeout=5)
         self.assertEqual((proc.returncode, proc.stderr), (0, ""))
         return json.loads(proc.stdout)["hookSpecificOutput"] if proc.stdout else {}
@@ -1455,6 +1456,69 @@ class HostRoleGateTest(unittest.TestCase):
         self.execute_bash(command)
         self.assertEqual(self.bash(command, kind="PostToolUse"), {})
         self.assertEqual(spec.read_text(), "# Example spec\n")
+
+    def test_git_setup_apply_can_commit_the_previewed_ignore_removal_in_a_linked_checkout(self):
+        ignore = self.worktree / '.gitignore'
+        ignore.write_text('specs/\n')
+        self.git('commit', '-qam', 'Hide fixture specs', cwd=self.worktree)
+        self.git('config', '--local', 'user.name', 'Fixture', cwd=self.worktree)
+        self.git('config', '--local', 'user.email', 'fixture@example.com', cwd=self.worktree)
+        specs = self.worktree / 'specs'
+        specs.mkdir()
+        (specs / 'plan.md').write_text('Fixture plan\n')
+        (specs / 'source.py').write_text('# Fixture source\n')
+        self.complete_file(self.worktree / 'draft.md', data={'content': 'x' * 12000})
+        self.assertEqual(self.markdown_count(), 12000)
+        script = self.git_setup_fixture()
+
+        def run(*args):
+            return subprocess.run([*self.argv(script), *args], cwd=self.worktree, env=self.env,
+                                  capture_output=True, text=True, check=True, timeout=10).stdout
+
+        choices = ('--only', 'ignore:1')
+        digest = next(line.split()[1] for line in run('preview', *choices).splitlines() if line.startswith('Digest: '))
+        args = ('apply', *choices, '--yes', '--digest', digest)
+        command = shlex.join(['python3', '-I', str(script), *args])
+        self.assertEqual(self.bash(command, cwd=self.worktree), {})
+        self.assertIn('Git: applied.', run(*args))
+        self.assertEqual(self.bash(command, cwd=self.worktree, kind='PostToolUse'), {})
+        self.assertEqual(self.markdown_count(), 12000)
+        self.assertEqual(ignore.read_text(), '')
+        self.assertEqual(self.git('log', '-1', '--format=%s', cwd=self.worktree), 'Unignore shared project files')
+        self.deny(self.bash('printf change > .gitignore', cwd=self.worktree))
+
+    def git_setup_fixture(self):
+        # The gate also observes checkouts named by Bash operands. Keep the plugin outside any checkout.
+        plugin = self.home / 'fixture-plugin'
+        for relative in ('scripts', 'skills/setup/scripts'):
+            (plugin / relative).mkdir(parents=True)
+            for source in (ROOT / relative).glob('*.py'):
+                shutil.copyfile(source, plugin / relative / source.name)
+        self.hook_path = plugin / 'scripts/auto_gate_hook.py'
+        self.env['CLAUDE_PLUGIN_ROOT'] = str(plugin)
+        return plugin / 'skills/setup/scripts/git_setup.py'
+
+    def test_other_host_commands_cannot_write_gitignore_even_when_it_is_ignored(self):
+        script = self.git_setup_fixture()
+        self.git('rm', '-q', '.gitignore')
+        self.git('commit', '-qm', 'Remove fixture ignore')
+        (self.repo / '.git/info/exclude').write_text('.gitignore\n')
+        ignore = self.repo / '.gitignore'
+        ignore.write_text('# existing\n')
+        self.deny(self.file(ignore))
+        self.deny(self.bash('printf change > .gitignore'))
+        outsider = self.home / script.name
+        outsider.symlink_to(script)
+        tail = ' apply --yes --digest ' + '0' * 64
+        real = 'python3 -I ' + shlex.quote(str(script))
+        for index, command in enumerate(('python3 -I ' + shlex.quote(str(outsider)) + tail,
+                                         real + tail.replace('apply', 'preview'), real + tail + '; fixture-noop')):
+            options = {'turn': f'fixture-turn-{index}', 'ident': f'unapproved-{index}'}
+            self.prompt('Check ignore behavior', turn=options['turn'])
+            self.assertEqual(self.bash(command, **options), {})
+            ignore.write_text(f'# observed change {index}\n')
+            result = self.bash(command, kind='PostToolUse', **options)
+            self.assertIn('Bash changed a file', result['additionalContext'])
 
     def test_minor_edit_shares_two_calls_across_tools_and_is_turn_scoped(self):
         first = self.repo / "existing.csv"
@@ -2467,6 +2531,9 @@ auto_gate_bash.git = fail'''):
     def test_approved_bullet_and_shared_copies(self):
         bullet, = [line for line in (ROOT / "CLAUDE.md").read_bytes().splitlines()
                    if line.startswith(b"- One scoped exception to that hook rule")]
+        setup = b" `.gitignore`, only when `setup`'s own script removes lines the user approved in its preview;"
+        self.assertEqual(bullet.count(setup), 1)
+        bullet = bullet.replace(setup, b"", 1)
         self.assertEqual(hashlib.sha256(bullet).hexdigest(), "f76307430117390f6e183a3acbda3aa9804e700a64cb04e1de9a22ba220a3852")
         for file, skills in (("auto_gate.py", ("delegate",)), ("delegate_env.py", ("delegate",)),
                              ("record.py", ("coding-router", "delegate", "review-gate", "verify"))):
