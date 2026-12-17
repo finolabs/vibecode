@@ -932,8 +932,8 @@
         {"id": "0.4.1/setup-three-commands", "kind": "info", "text": "Default: one screen, one yes. Advanced: One table, one yes. A prompt per grant (/setup output). Preview Git in /setup project and check it in /setup doctor."},
         {"id": "0.4.1/handover-coordinator", "kind": "info", "text": "If the old coordinator is still listed, use afk.py repos coordinator with the verified new session ID."},
         {"id": "0.4.1/delegate-knowledge", "kind": "info", "text": "Tell delegates to put decisions and lessons in their report and skip knowledge-store writes."},
-        {"id": "0.4.1/release-scale", "kind": "info", "text": "Set an optional scale in /setup project and confirm it in /setup release. Without the three stance lines in the scale or an approved stance in instructions, security NEEDS-VALIDATION still blocks."},
-        {"id": "0.4.1/unit-review", "kind": "info", "text": "Update every plugin install on this machine before setting release_flow.unit_review or unit-review, as 0.4.0 rejects the settings file and treats every opt-in, including the shared sandbox, as off."}
+        {"id": "0.4.1/release-scale", "kind": "info", "text": "Update every plugin install before setting release-scale. 0.4.0 rejects only that repository's project settings file. Optional in /setup project. Confirm in /setup release. Security NEEDS-VALIDATION blocks without three stance lines or an approved stance in instructions."},
+        {"id": "0.4.1/unit-review", "kind": "info", "text": "Update every plugin install first. In 0.4.0, release_flow.unit_review invalidates machine settings, so all its opt-ins read as off, including the shared sandbox. unit-review invalidates only that repository's project settings file."}
       ]
     }
   ]

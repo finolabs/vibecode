@@ -8,7 +8,7 @@ Use the table below as the screen. Render only rows or parts that apply to the s
 
 ## One screen
 
-Update every plugin install on this machine before setting `release_flow.unit_review` or `unit-review`, because 0.4.0 rejects the settings file and treats every opt-in, including the shared sandbox, as off.
+Before Default writes `release_flow.unit_review` or `unit-review`, follow the [0.4.0 upgrade warning](project-settings.md#compatibility-with-040).
 
 | Setting | What turns on, what it uses and what it can stop | How to turn it off |
 | --- | --- | --- |

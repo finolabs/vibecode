@@ -22,9 +22,11 @@ Broken settings: an approved file that is later edited, deleted, unsafe or unrea
 Preview it before the yes: it discards every project setting of this repository (ledger, tasks, parallel, parallel-caps, legacy label, auto-merge, the away guards, decision-matrix, deferred-tests, hosted-ci, unit-review and release-scale; afterwards deferred tests read on, hosted CI off and unit reviews take the user default or Full) by removing the settings file and its approval record, and the repository then reads as never configured until each is set again. Ask neutral Yes and No through the native question tool, none preselected.
 Only after the explicit yes run `python3 -I <this skill folder>/scripts/project_progress.py settings --reset` from inside this repository; it takes the setters' lock and records no usage data. Then repeat the questions above and the limits in [features/delegation.md](features/delegation.md).
 
-## Unit reviews
+## Compatibility with 0.4.0
 
-Update every plugin install on this machine before setting `release_flow.unit_review` or `unit-review`, because 0.4.0 rejects the settings file and treats every opt-in, including the shared sandbox, as off.
+Update every plugin install on this machine before setting `release_flow.unit_review`, `unit-review` or `release-scale`. In 0.4.0, `release_flow.unit_review` makes the reader reject the machine settings file, so every machine opt-in reads as off, including the shared sandbox. Either project key, `unit-review` or `release-scale`, makes 0.4.0 reject only that repository's project settings file.
+
+## Unit reviews
 
 `unit-review` accepts `light` or `full`. Use the same approved project settings file and digest as the other release keys. An absent key inherits the user's choice, defaulting to Full. An unapproved or unreadable project file keeps Full. Show the value and its source from `settings --show release`; an absent policy line means Full. At user scope set `release_flow.unit_review` with the [release flow writer](release-flow.md), keeping the existing `release_branch` and `dev_build` values (both false in a new area). At project scope use `project_progress.py settings --set unit-review=<light|full>`, then verify the value. Undo with `settings --clear unit-review` to inherit the user choice. Use the settings approval at either scope.
 
