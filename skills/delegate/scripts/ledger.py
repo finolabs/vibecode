@@ -7,7 +7,7 @@ in the resolved data root. Environment variables cannot redirect the ledger.
 
 import argparse
 import codecs
-from contextlib import ExitStack, contextmanager, redirect_stderr
+from contextlib import ExitStack, contextmanager, nullcontext, redirect_stderr
 try:
     import fcntl
 except ImportError:
@@ -480,6 +480,19 @@ def pick_fields(args):
         sys.exit("ledger: refused: --review-kind requires --kind review")
     family = "claude" if args.agent in ("claude-session", "subagent") else args.agent
     runner = args.install or family
+    quota_exception = getattr(args, "quota_exception", None)
+    if quota_exception is not None:
+        import route_pick
+        if quota_exception != runner:
+            sys.exit("ledger: refused: --quota-exception must name this dispatch's install")
+        if args.route_by != "user" or args.reason != "user-choice":
+            sys.exit("ledger: refused: --quota-exception needs --route-by user --reason user-choice")
+        if args.kind == "review":
+            sys.exit("ledger: refused: --quota-exception does not apply to reviews")
+        try:
+            route_pick.validate_quota_exception(quota_exception, route_pick.legacy_kind(kind))
+        except route_pick.QuotaExceptionRefused as error:
+            sys.exit(f"ledger: refused: {error}")
     author = args.author[0] if args.author else None
     query = {"kind": kind, "work_type": args.work_type, "level": args.level, "author": author,
              **({"authors": args.author} if len(args.author) > 1 else {}),
@@ -516,12 +529,13 @@ def pick_fields(args):
                                      shape=args.shape if kind == "implement" else None, source=source,
                                      open_runs=dm.ledger_counts, repo=repo, retry_from=args.retry_from,
                                      lease_hosts=None if args.lease_hosts is None else
-                                     {h for h in args.lease_hosts.split(",") if h}, named=args.named, third=args.third)
+                                     {h for h in args.lease_hosts.split(",") if h}, named=args.named, third=args.third,
+                                     quota_exception=quota_exception)
         if result.state == "invalid":
             sys.exit("ledger: refused: invalid assignment matrix; repair it through setup")
         # Part E7: with neither file nor section, the start keeps today's behavior (decision B11): the defaults
         # answer the router, and nothing is enforced here. Base merges keep the legacy reader in every state.
-        unenforced = source.state == "none" and kind != "base-merge"
+        unenforced = source.state == "none" and kind != "base-merge" and quota_exception is None
         if result.state == "noroute" and not unenforced:
             sys.exit(f"ledger: refused: no route; {result.note}")
         if kind == "base-merge" and result.state == "absent":
@@ -593,6 +607,14 @@ def label_warnings(args):
 
 
 def cmd_start(args):
+    if getattr(args, "quota_exception", None) is not None:
+        with finish_lock():
+            start_dispatch(args, quota_exception=args.quota_exception)
+    else:
+        start_dispatch(args)
+
+
+def start_dispatch(args, *, quota_exception=None):
     session = os.environ.get("CLAUDE_CODE_SESSION_ID", "")
     if not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", session):
         session = ""  # unknown or unusable ids are recorded as null, never echoed
@@ -608,7 +630,8 @@ def cmd_start(args):
     picked, notice = pick_fields(args)
     warnings = label_warnings(args)
     snapshot = quota_snapshot(args.agent, args.install, args.model)  # never raises; None leaves the key out
-    with finish_lock():  # the uniqueness check and the append happen under the finish writers' lock
+    # Flagged starts already hold the lock, including during their quota check, to serialize with quota finishes.
+    with finish_lock() if quota_exception is None else nullcontext():
         # The identity is read under the lock: a cleanup claims and renames a worktree under this same lock, so
         # this start only takes cleanup ownership of a checkout it observed before a claim.
         future_checkout = False
@@ -641,7 +664,7 @@ def cmd_start(args):
         if args.details:
             stem = prepared_log_stem(stem)  # the shell opens this folder before the wrapper checks it
         head0 = checkout_head(args.checkout)
-        append({
+        record = {
             "checkout_id": checkout_id,
             "checkout_instance": instance,
             "coord_session": coord_session,
@@ -654,7 +677,16 @@ def cmd_start(args):
             "log": bool(args.details) and stem is not None and run_log_names_migrated(), **picked,
             **({"effort": args.effort} if args.effort is not None else {}),
             **({"quota_start": snapshot} if snapshot is not None else {}),
-        })
+        }
+        if quota_exception is None:
+            append(record)
+        else:
+            from route_pick import QuotaExceptionRefused, quota_authority
+            try:
+                with quota_authority(quota_exception, args.checkout, starts) as authority:
+                    append({**record, **authority})
+            except QuotaExceptionRefused as error:
+                sys.exit(f"ledger: refused: {error}")
         if args.kind == "implement":
             try:
                 sys.dont_write_bytecode = True
@@ -2904,6 +2936,8 @@ def build_parser(*, full_start_help=False):
                    help="the implementation shape (decision-matrix row implement.<shape>); default feature")
     s.add_argument("--reason", default="routing", choices=REASONS)
     s.add_argument("--route-by", default="table", choices=ROUTE_BY)
+    s.add_argument("--quota-exception", type=install_name, metavar="INSTALL",
+                   help="use the typed or afk quota exception for this install")
     s.add_argument("--budget", type=int, required=True, help="time budget in minutes")
     s.add_argument("--checkout", default=".", help="delegated checkout; only its hash is stored")
     s.add_argument("--details", action="store_true",

@@ -39,6 +39,7 @@ contents. Setup changes need a new lease. There is no long-lived process. `check
 that a later command runs with the same working directory, metadata or environment.
 """
 import argparse
+from contextlib import contextmanager
 import hashlib
 import json
 import math
@@ -58,7 +59,7 @@ import data_root as dr
 import parallel_slots as slots
 import project_store as store
 import secret_patterns
-from away_lease import (MAX_REPOSITORIES, covered_repository, finite, permits_lock, private_info, read_lease,
+from away_lease import (MAX_REPOSITORIES, covered_repository, finite, live_lease, permits_lock, private_info, read_lease,
                         read_private, repository_identity)
 import afk_overlay  # the owner-approved overlay of repository rules (docs/specs/afk-overlay.md)
 import repo_registry
@@ -336,7 +337,7 @@ def report_return(folder, lease):
         names = {}
     kinds = ('review-fallback', 'merge', 'decision', 'parked')
     for key in lease['repositories']:
-        rows = [entry for entry in records if isinstance(entry, dict) and entry.get('repository') == key[:16]
+        rows = [entry for entry in records if isinstance(entry, dict) and entry.get('repository') in (key, key[:16])
                 and entry.get('lease') == lease['id'] and entry.get('kind') in kinds]
         if not rows:
             continue
@@ -344,7 +345,8 @@ def report_return(folder, lease):
                        and store.TARGET.fullmatch(row['repo'])), None)
         print(f'Repository: {names.get(key) or target or key[:16]}')
         for row in sorted(rows, key=lambda row: kinds.index(row['kind'])):
-            print(json.dumps({field: row[field] for field in ('kind', 'pr', 'head', 'decision', 'task', 'item', 'note')
+            print(json.dumps({field: row[field] for field in ('kind', 'pr', 'head', 'decision', 'task', 'item',
+                                                             'quota_install', 'note')
                               if field in row}, ensure_ascii=True))
 
 
@@ -1801,6 +1803,25 @@ def packet_check(args):
 def log(folder, args):
     host_task = getattr(args, 'host_task', None)
     decision_flags = ('rung', 'settled', 'precedents', 'topic', 'project', 'decision', *FIELDS, 'approve_request')
+    quota_install = getattr(args, 'quota_install', None)
+    quota_reason = getattr(args, 'reason', None)
+    if quota_install is not None or quota_reason is not None:
+        if (args.kind != 'decision' or not quota_install or not repo_registry.INSTALL_NAME.fullmatch(quota_install)
+                or not quota_reason or not quota_reason.strip()
+                or host_task is not None or any(getattr(args, key) is not None for key in decision_flags)
+                or any(getattr(args, key) is not None for key in ('task', 'run', 'pr', 'head', 'session', 'item', 'note'))
+                or args.done):
+            raise Refusal('use log --kind decision --reason <why> --quota-install <install> for a quota grant')
+        grant_time = now()
+        lease, repository = live_repository(folder, grant_time, 'quota grant')
+        note = safe_note(quota_reason).strip()
+        if not note:
+            raise Refusal('--reason needs non-empty text')
+        append_log(folder, dict(time=grant_time, tier=KINDS['decision'], kind='decision', lease=lease['id'],
+                                repository=repository, quota_install=quota_install, quota_grant=os.urandom(16).hex(),
+                                note=note), grant_time)
+        print('afk quota grant recorded')
+        return
     if args.kind != 'decision' and any(getattr(args, key) is not None for key in decision_flags):
         raise Refusal('decision fields (--rung, --settled, --precedents, --topic, --project, --decision and the row fields) belong to --kind decision only')
     if host_task is not None:
@@ -1886,6 +1907,41 @@ def log(folder, args):
             append_log(folder, dict(time=current, tier=2, kind='permit', subject=permit, decision=identifier, note=''),
                        current)
     print(identifier if identifier else 'afk action logged')
+
+
+@contextmanager
+def held_quota_grant(install, checkout, starts=None):
+    """Find one unspent grant in the current lease. Only its ledger start consumes it."""
+    if live_lease(now()) is None:
+        yield None
+        return
+    with private_folder() as folder:
+        current = now()
+        code, lease, _ = lease_guard(folder, current)
+        grant = None
+        repository = covered_repository(lease, os.getcwd()) if code is None else None
+        target = Path(checkout).absolute()
+        if not os.path.lexists(target):
+            target = target.parent  # the ledger can record a handoff before its worktree exists
+        if repository is not None and covered_repository(lease, str(target)) == repository:
+            if starts is None:
+                import ledger
+                starts, _ = ledger.load()
+            used = {start.get('quota_grant') for start in starts.values()
+                    if isinstance(start.get('quota_grant'), str)}
+            raw = read_private(folder, 'log.jsonl', MAX_LOG) or b''
+            for line in raw.splitlines():
+                row = json.loads(line)
+                if not isinstance(row, dict):
+                    raise ValueError('afk log is invalid')
+                if (row.get('kind') == 'decision' and row.get('quota_install') == install
+                        and row.get('repository') == repository and row.get('lease') == lease['id']
+                        and finite(row.get('time')) and lease['start'] <= row['time'] <= current
+                        and isinstance(key := row.get('quota_grant'), str) and re.fullmatch(r'[0-9a-f]{32}', key)
+                        and key not in used):
+                    grant = key
+                    break
+        yield grant if grant is not None and now() < lease['expiry'] else None
 
 
 def append_log(folder, record, current):
@@ -2170,6 +2226,8 @@ def main(argv=None):
     for key in ('task', 'pr', 'run', 'head', 'note', 'decision', 'rung', 'settled', 'precedents', 'topic', 'project', *FIELDS):
         record.add_argument('--' + key)
     record.add_argument('--approve-request')
+    record.add_argument('--quota-install')
+    record.add_argument('--reason')
     record.add_argument('--host-task')
     record.add_argument('--session')
     record.add_argument('--item')

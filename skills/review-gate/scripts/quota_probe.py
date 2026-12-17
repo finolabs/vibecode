@@ -934,7 +934,33 @@ def read_lines(family, labels, states, cache, reasons=None):
         lines.append(f"Quota {family}/{label}: {state}; age " +
                      (f"{age}s" if age is not None else "unknown") +
                      (f"; reason {reason}" if state == "unverified" and REASON.fullmatch(reason) else ""))
-    return lines
+    return lines + workspace_warnings(family, {label: cache[family][label] for label in labels
+                                               if label in cache.get(family, {})})
+
+
+WORKSPACE_PREFIX = "Quota workspace warning: "
+WORKSPACE_SUFFIX = " look like the same account or workspace"
+
+
+def workspace_warnings(family, readings):
+    """Compare the groups in this snapshot without inferring a shared quota or storing an identity."""
+    matching = {}
+    for label, entry in readings.items():
+        signature = tuple(sorted((g["window"], g["remaining_fraction"], g["reset_time"]) for g in entry["groups"]))
+        if signature:
+            matching.setdefault(signature, []).append(f"{family}/{label}")
+    return [WORKSPACE_PREFIX + ", ".join(sorted(labels)) + WORKSPACE_SUFFIX
+            for labels in matching.values() if len(labels) > 1]
+
+
+def workspace_warning(lines, family, labels):
+    expected = {f"{_agent(family)}/{label}" for label in labels or ()}
+    for line in lines:
+        if line.startswith(WORKSPACE_PREFIX) and line.endswith(WORKSPACE_SUFFIX):
+            installs = line[len(WORKSPACE_PREFIX):-len(WORKSPACE_SUFFIX)].split(", ")
+            if expected.intersection(installs):
+                return line[len(WORKSPACE_PREFIX):]
+    return ""
 
 
 def limit_markers(folder):
@@ -1023,7 +1049,7 @@ OUT_PERCENT = 10  # a pool below this whole percent remaining is spent: the inst
 CLAUDE_POOLS = {"session", "week-all"}  # `week-model` has no mapping to the routed model
 STATES = ("ok", "unknown", "reserve", "out")
 READING = re.compile(r"Quota (claude|codex|agy)/([^:]+): measured ([^;]+); (.+)")
-POOL = re.compile(r"([a-zA-Z0-9_-]+) ([^:;]+): (\d+(?:\.\d)?)% remaining, resets ([^ ;]+)")
+POOL = re.compile(r"([a-zA-Z0-9_-]+) ([^:;]+): (\d+(?:\.\d+)?)% remaining, resets ([^ ;]+)")
 MARKED = re.compile(r"Quota (claude|codex|agy): rate-limit marker ([^;]+); out of quota until ([^ ]+) \(advisory\)")
 UNLIMITED = re.compile(r"Quota claude/([^:]+): no plan limits \(no reading\)")
 
@@ -1032,7 +1058,7 @@ def _agent(family):
     return "agy" if family == "antigravity" else family
 
 
-def install_state(body, measured, family, pool=None, current=None):
+def install_state(body, measured, family, pool=None, current=None, *, quota_exception=False):
     """One install's state from the text after `measured <time>; ` of its status line.
 
     `unknown`: the reading is stale, from the future or unparsable. `out`: a pool the run spends is below
@@ -1059,6 +1085,8 @@ def install_state(body, measured, family, pool=None, current=None):
         spent = pools
     if not spent:
         return "unknown" if family == "antigravity" and pool is not None else "ok"
+    if quota_exception:
+        return "out" if any(float(p[3]) == 0 for p in spent) else "ok"
     low = [p for p in spent if float(p[3]) < OUT_PERCENT]
     if family == "antigravity" and pool is None:
         if low and len(low) == len(spent):
@@ -1073,7 +1101,7 @@ def install_state(body, measured, family, pool=None, current=None):
     return "ok"
 
 
-def quota_state(lines, family, *, pool=None, labels=None, configured=None, current=None):
+def quota_state(lines, family, *, pool=None, labels=None, configured=None, current=None, quota_exception=False):
     """`ok`, `unknown`, `reserve` or `out` for one family (or the one install `labels` names) from status lines.
 
     Out: a live rate-limit marker, or every expected install out. Expected installs: `configured` when it names any
@@ -1084,6 +1112,7 @@ def quota_state(lines, family, *, pool=None, labels=None, configured=None, curre
     agent = _agent(family)
     if agent not in SOURCES:
         return "unknown"
+    quota_exception = quota_exception and labels is not None
     readings, unlimited_labels = {}, set()
     for line in lines:
         marker = MARKED.fullmatch(line)
@@ -1101,10 +1130,15 @@ def quota_state(lines, family, *, pool=None, labels=None, configured=None, curre
             unlimited_labels.add(unlimited[1])
             continue
         match = READING.fullmatch(line)
-        if match and match[1] == agent and match[2] not in unlimited_labels:
-            state = install_state(match[4], match[3], family, pool, current)
-            readings[match[2]] = state if match[2] not in readings else max(
-                readings[match[2]], state, key=STATES.index)
+        if match and match[1] == agent:
+            excepted = quota_exception and match[2] in labels
+            if not excepted and match[2] in unlimited_labels:
+                continue
+            state = install_state(match[4], match[3], family, pool, current, quota_exception=excepted)
+            if excepted and state == "out":
+                return "out"  # A matching zero cannot be hidden by another label for this install.
+            if match[2] not in unlimited_labels:
+                readings[match[2]] = max(readings.get(match[2], state), state, key=STATES.index)
     if labels is not None:
         # One install known under several labels (`route_pick`: `default` or `claude`): the labels that have a line.
         expected = {label for label in labels if label in readings} or set(labels)
@@ -1237,10 +1271,15 @@ def exact_percent(fraction):
 
 
 def percent_text(fraction):
-    """A remaining fraction as the percent a status line prints: the validated reading's own decimal value
-    (`repr`, exact, no float multiplication), rounded down to one decimal. Every threshold (`OUT_PERCENT`, a weekly
-    floor) is a whole percent, so the printed value is below a threshold exactly when the reading is."""
-    tenths = int((exact_percent(fraction) * 10).to_integral_value(rounding=ROUND_FLOOR))
+    """The validated remaining percent, rounded down to one decimal while retaining nonzero fractions.
+
+    Every threshold is a whole percent. Keeping tiny positive values distinct from zero lets the exception
+    recognize an exhausted pool without rounding a usable fraction to 0%.
+    """
+    exact = exact_percent(fraction)
+    tenths = int((exact * 10).to_integral_value(rounding=ROUND_FLOOR))
+    if not tenths and exact > 0:
+        return f"{exact:f}%"
     return f"{tenths // 10}%" if tenths % 10 == 0 else f"{tenths // 10}.{tenths % 10}%"
 
 
@@ -1263,6 +1302,8 @@ def short_window_state(lines, family, labels, pool=None):
             return None
         groups = [group for part in match[4].split("; ") if (group := POOL.fullmatch(part))]
         short = [float(group[3]) for group in groups if group[2] == "5h"]
+        if agent == "claude" and not short:
+            return None  # Claude can omit the session group even when a 5-hour limit applies.
         if short and max(short) < OUT_PERCENT:
             return None
         states.add(bool(short))
@@ -1318,6 +1359,7 @@ def status_lines(strict=False, *, snap=None, environment=True, include_expired=F
                              (" (unverified: reset passed or future measurement)" if not fresh(entry, current) else ""))
                 if changed is not None and routing_fresh(entry, agent, label, backoffs, current, changed):
                     lines.append(f"Fresh cached quota {agent}/{label}: {entry['measured']}")
+            lines.extend(workspace_warnings(agent, labels))
         return lines or ["Quota: unverified (no reading)."]
     except FileNotFoundError:
         return ["Quota: unverified (no reading)."]
