@@ -63,6 +63,8 @@ Both modes hold only when the checkout's `origin` is the repository named and it
   3. **Security.** A counted security review at the head: a whole review, every part of one split, or a fix round over such a review ("Security review in parts").
 
   Changed files come from local Git, not from the host's comparison, which stops at 300 files. `--independent` and `--auto-merge` apply to each unit review that coverage counts, so one same-family review in the version turns auto-merge off for it.
+
+  The local Git deadline starts with 120 seconds and renews at the start of each merged unit and after the last unit. If a local Git read runs out of time, the merge check reports `UNKNOWN` with the timeout reason.
 - **Changelog.** `review_carry.py` reads an `Unreleased` section whose entries stand outside a `###` group, so a base merge that only joins changelog entries keeps its reviews.
 
 ### Security review in parts
