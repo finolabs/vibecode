@@ -641,14 +641,19 @@ class QuotaTest(unittest.TestCase):
                         env = {"PATH": os.defpath, "CLAUDE_PLUGIN_ROOT": str(ROOT), "PLUGIN_ROOT": str(ROOT),
                                "FNL_METRICS": "off", "FNL_UPDATE_CHECK": "off"}
                         payload = json.dumps({"hook_event_name": event, "error": "rate_limit", "tool_name": "Write",
-                                              "cwd": str(self.base), "session_id": "hook-test"})
+                                              "cwd": str(self.base), "session_id": "hook-test",
+                                              "prompt_id": "fixture-turn", "prompt": "/delegate fixture task"})
                         with self.subTest(manifest=manifest.name, event=event):
                             result = subprocess.run(command, input=payload, env=env, text=True, capture_output=True, timeout=10)
                             self.assertEqual(result.returncode, 0)
                             self.assertNotIn("SPAWN", result.stdout)
                             self.assertNotIn("RUN", result.stdout)
                             self.assertEqual(result.stderr, "")
-        self.assertEqual(seen, {"session_start", "metrics_hook", "auto_gate_hook", "away_gate_hook", "update_check", "precompact", "quota_limit_hook", "merge_notice_hook", "open_dispatch_nudge", "output_codex", "compact_nudge", "proof_nudge", "afk_stop_hook", "afk_permit_hook", "output_cut_hook", "run_name_gate"})
+        self.assertEqual(seen, {
+            "session_start", "metrics_hook", "auto_gate_hook", "away_gate_hook", "update_check", "precompact",
+            "quota_limit_hook", "quota_turn_hook", "merge_notice_hook", "open_dispatch_nudge", "output_codex",
+            "compact_nudge", "proof_nudge", "afk_stop_hook", "afk_permit_hook", "output_cut_hook", "run_name_gate",
+        })
 
 
     def test_metrics_consent_never_starts_a_reading(self):
@@ -2197,7 +2202,8 @@ class DocumentationTest(unittest.TestCase):
         text = (ROOT / "skills/delegate/references/route.md").read_text()
         step = text.split("4. **Reachability and quota**", 1)[1].split("5. **Effort**", 1)[0]
         for phrase in ("advisory, agent judgment", "Below 10%", "reset time still ahead", "every group reset still ahead",
-                       "excludes nothing", "week-all", "user's own statement", "wins", "state/quota/quota.json"):
+                       "excludes nothing", "week-all", "state/quota/quota.json", "typed `/delegate`",
+                       "--quota-exception <install>", "Zero, a live marker and a recorded quota finish still refuse"):
             self.assertIn(phrase, step)
 
     def test_privacy_sentences(self):

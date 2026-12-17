@@ -155,6 +155,19 @@
             "type": "command",
             "command": "${CLAUDE_PLUGIN_ROOT}/scripts/launch_hook.sh",
             "timeout": 5,
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/scripts/quota_turn_hook.py"
+            ],
+            "onFailure": "continue"
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "${CLAUDE_PLUGIN_ROOT}/scripts/launch_hook.sh",
+            "timeout": 5,
             "async": true,
             "args": [
               "${CLAUDE_PLUGIN_ROOT}/scripts/metrics_hook.py"

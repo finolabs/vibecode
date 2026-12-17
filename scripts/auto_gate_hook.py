@@ -11,12 +11,6 @@ from subprocess import SubprocessError
 FILE_TOOLS = {"Write": "file_path", "Edit": "file_path", "MultiEdit": "file_path", "NotebookEdit": "notebook_path"}
 BASH_KEYS = {"command", "description", "timeout", "run_in_background", "dangerouslyDisableSandbox"}
 HELD_SKILLS = {"speckit-implement", "executing-plans", "test-driven-development"}
-DELEGATE_NAME = r"(?:finolabs-vibecode:)?delegate"
-PROMPT = re.compile(rf"^/{DELEGATE_NAME} host (?=[^\n]*\S)")
-TAGGED_PROMPT = re.compile(
-    rf"<command-message>(?P<name>{DELEGATE_NAME})</command-message>\n"
-    r"<command-name>/(?P=name)</command-name>\n<command-args>host "
-)
 QUESTION_CODE = re.compile(r"(?<![0-9a-f])[0-9a-f]{12}(?![0-9a-f])")
 LABELS = {"Host does it", "Hand off"}
 
@@ -628,18 +622,6 @@ def file_or_skill(gate, bash, event, tool, data, cwd, turn):
         return "permissionDecisionReason", recovery(message, actor, skill=not is_file)
 
 
-def host_prompt(prompt):
-    if not isinstance(prompt, str):
-        return False
-    if PROMPT.match(prompt):
-        return True
-    tags = TAGGED_PROMPT.match(prompt)
-    if tags is None:
-        return False
-    task, end, rest = prompt[tags.end():].partition("</command-args>")
-    return bool(end and not rest and task and not task.isspace())
-
-
 def typed_exception(gate, event, turn):
     if not turn or subagent(event):
         return
@@ -987,7 +969,8 @@ def handle(event, root):
     tool = event.get("tool_name")
     data = event.get("tool_input")
     if kind == "UserPromptSubmit":
-        if not host_prompt(event.get("prompt")):
+        from typed_delegate import delegate_prompt, typed_prompt
+        if delegate_prompt(typed_prompt(event)) != "host":
             return None
     elif (kind not in ("PreToolUse", "PostToolUse", "PostToolUseFailure") or not isinstance(data, dict)
           or tool not in (*FILE_TOOLS, "Skill", "Bash", "AskUserQuestion")

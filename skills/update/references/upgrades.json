@@ -931,6 +931,11 @@
           "text": "Rerun /setup instructions. In auto, the host writes ordinary Markdown, plans and tasks. The call that reaches 12,000 Markdown characters in a turn passes. Hand off the rest with that text."
         },
         {
+          "id": "0.4.1/quota-exception",
+          "kind": "info",
+          "text": "With probing on, type /delegate on Claude Code for a named install below reserve or weekly floor. An afk grant covers one run."
+        },
+        {
           "id": "0.4.1/keep-missing",
           "kind": "info",
           "text": "record.py keep --reason needs-context needs --missing: live-state, user-turns, observed-only or too-large."

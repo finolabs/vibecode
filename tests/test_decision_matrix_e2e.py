@@ -179,6 +179,14 @@ class ShortWindowFirst(unittest.TestCase):
         self.assertIn("Quota claude/default: no plan limits (no reading)", lines)
         self.assert_winner(self.pick("implement", 4), "claude")
 
+    def test_claude_weekly_only_is_unknown_for_short_window_preference(self):
+        self.host(("claude: levels 1-5", "claudealt: levels 1-5"), family="claude")
+        self.quota(family="claude")
+        evidence, _ = rp.routing_evidence(dm.host_text())
+        self.assertIsNone(qp.short_window_state(evidence, "claude", ("default",)))
+        self.assertIs(qp.short_window_state(evidence, "claude", ("alt",)), True)
+        self.assert_winner(self.pick("implement", 4), "claude")
+
     def test_matrix_order_without_two_usable_readings_and_only_one_short_window(self):
         self.matrix()
         for reading in ({"age": (16, 5)}, {"age": (5, 16)}, {"age": (-1, 5)}, {"age": (5, -1)},
@@ -233,6 +241,31 @@ class ShortWindowFirst(unittest.TestCase):
         self.host(("codex: levels 1-5; models gpt-6.2-sol for code-review; roles code-review",
                    "codexalt: levels 1-5; models gpt-6.2-sol for code-review"))
         self.assert_winner(self.pick("review.code", 3), "codex")
+
+    def test_plan_role_yields_to_an_equal_short_window_only_without_a_pin(self):
+        # Put the role holder last in the legacy matrix to exercise role order before the preference.
+        self.host(("codexalt: levels 1-5", "codex: levels 1-5; roles plan"))
+        self.quota(short=(None, None))
+        self.assert_winner(self.pick("plan", 4), "codex")
+        self.quota()
+        self.assert_winner(self.pick("plan", 4), "codexalt", promoted=True)
+        self.host(("codexalt: levels 1-5; models gpt-6.2-sol for plan",
+                   "codex: levels 1-5; models gpt-6.2-sol for plan; roles plan"))
+        self.assert_winner(self.pick("plan", 4), "codex")
+
+    def test_confirmed_plan_pin_stays_in_place_in_the_plan_and_split_rows(self):
+        self.matrix()
+        data = json.loads((self.root / "decision-matrix.json").read_text())
+        first, second = data["rows"]["implement.fix"]["4"]
+        first, second = dict(first, pin="default"), dict(second, pin="default")
+        data["rows"]["plan"] = {"1-3": {"default": True}, "4-5": [first, second]}
+        self.write("decision-matrix.json", data)
+        for kind, level in (("plan", 4), ("implement.fix", 5)):
+            self.assert_winner(self.pick(kind, level), "codexalt", promoted=True)
+        del first["pin"]
+        self.write("decision-matrix.json", data)
+        for kind, level in (("plan", 4), ("implement.fix", 5)):
+            self.assert_winner(self.pick(kind, level), "codex")
 
     def test_self_follows_the_exact_coordinator_install(self):
         args = ("implement", 4, "--coordinator", "codex")

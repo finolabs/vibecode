@@ -285,12 +285,16 @@ def quota_pool(family, model):
     return am.pool(model)
 
 
-def quota_of(lines, install, model, configured=None):
+def quota_of(lines, install, model, configured=None, *, quota_exception=None):
     """The one quota decision (`quota_probe.quota_state`) for one install's run of `model`."""
     family = family_of(install)
+    excepted = install == quota_exception
+    labels = install_labels(install)
+    if excepted and family == "antigravity":
+        labels = ("default",)
     try:
-        return quota_probe.quota_state(lines, family, pool=quota_pool(family, model), labels=install_labels(install),
-                                       configured=configured)
+        return quota_probe.quota_state(lines, family, pool=quota_pool(family, model), labels=labels,
+                                       configured=configured, quota_exception=excepted)
     except (ValueError, TypeError):
         return "unknown"
 
@@ -494,7 +498,7 @@ def spread_key(lines, counts, order):
 
 
 def legacy_runs(text, lines, kind, level, work_type=None, dispatcher=None, retry=False, configured=None,
-                reach=True, author=None):
+                reach=True, author=None, quota_exception=None):
     """Assignment order with plan and pinned review role precedence, quota handoff and the 5-hour preference.
     `reach=False` skips the reachability rule (for `configured`)."""
     base_merge = kind == "base-merge"
@@ -524,7 +528,8 @@ def legacy_runs(text, lines, kind, level, work_type=None, dispatcher=None, retry
             for option in offered:
                 option.drop = recorded_quota_drop(lines, agent, option.model)
                 option.state = ("out" if option.drop else
-                                quota_of(lines, agent, option.model, (configured or {}).get(option.family)))
+                                quota_of(lines, agent, option.model, (configured or {}).get(option.family),
+                                         quota_exception=quota_exception))
             left = [option for option in offered if option.state not in ("out", "reserve")]
             held = [option for option in offered if option.state == "reserve"]
             run = (left or held or offered)[0]
@@ -547,7 +552,7 @@ def legacy_runs(text, lines, kind, level, work_type=None, dispatcher=None, retry
     def describe(run):
         if run.drop is None:
             return (run.agent, False, run.model, run.effort, matrix.agents[run.agent]["levels"],
-                    kind.endswith("-review") and run.agent == holder and run.pinned)
+                    run.agent == holder and run.pinned)
         return None
 
     found, promoted = prefer_short_window(found, lines, describe)
@@ -618,7 +623,7 @@ def legacy_author_drop(run_family, model, kind, authors):
 
 
 def legacy_pick(text, kind, level, work_type=None, authors=None, lines=(), dispatcher=None, retry=False,
-                reach=True, author=None, configured=None, independent=False):
+                reach=True, author=None, configured=None, independent=False, quota_exception=None):
     """`route_pick.pick` on legacy rows: (state, entries, drops). Reviews spend a weekly reserve only when no
     ordinary install of that family is left, and only the first eligible install of each family survives."""
     matrix = am.parse(text)
@@ -628,7 +633,7 @@ def legacy_pick(text, kind, level, work_type=None, authors=None, lines=(), dispa
     review = kind.endswith("-review")
     entries, drops, families = [], [], set()
     runs = legacy_runs(text, list(lines), kind, level, work_type, dispatcher, retry, configured, reach=reach,
-                       author=author)
+                       author=author, quota_exception=quota_exception)
     if review:
         runs.sort(key=lambda run: run.state == "reserve")
     allowed = host_allowed(text) if independent else None
@@ -1275,7 +1280,7 @@ class Context:
     """What one resolution reads: the host text, the source, the dispatch inputs."""
 
     def __init__(self, text, data, state, coordinator=None, lines=(), open_runs=dict, lease_hosts=None, authors=None,
-                 named=None, third=False, outs=(), override=None, configured=None):
+                 named=None, third=False, outs=(), override=None, configured=None, quota_exception=None):
         self.text, self.data, self.state = text if text is not None else "", data, state
         self.own, self.unreached = unreachable(self.text, coordinator)
         self.coordinator = coordinator or self.own
@@ -1285,6 +1290,7 @@ class Context:
         self.allowed = host_allowed(self.text)
         self.override = override
         self.configured = configured or {}
+        self.quota_exception = quota_exception
         self._counts = None
 
     def counts(self):
@@ -1726,7 +1732,8 @@ def author_drop(ctx, row, cand, member, first_explicit):
 
 
 def quota_state(ctx, member, cand):
-    return quota_of(ctx.lines, member, printed(member, cand.model, cand.effort), ctx.configured.get(family_of(member)))
+    return quota_of(ctx.lines, member, printed(member, cand.model, cand.effort), ctx.configured.get(family_of(member)),
+                    quota_exception=ctx.quota_exception)
 
 
 def first_explicits(cands):
@@ -1792,7 +1799,8 @@ def first_per_family(ctx, row, runnable, cands):
 
     def describe(item):
         cand, member, _ = item
-        pinned = is_first_explicit(pins, cand, member, cand.model, cand.effort)
+        pinned = row == "plan" and cand.pin == "explicit" or is_first_explicit(
+            pins, cand, member, cand.model, cand.effort)
         return (member, gateway(data, member), printed(member, cand.model, cand.effort), cand.effort,
                 data["installs"][member]["levels"], pinned or cand.pool or pool_of(data, member))
 
@@ -2132,11 +2140,11 @@ def legacy_entries(ctx, row, level, work_type, retry=False, reach=True):
     return entries, drops, "matrix invalid" if state == "invalid" else None
 
 
-def quota_drop(lines, install, model):
+def quota_drop(lines, install, model, *, quota_exception=None):
     recorded = recorded_quota_drop(lines, install, model)
     if recorded:
         return recorded
-    state = quota_of(lines, install, model)
+    state = quota_of(lines, install, model, quota_exception=quota_exception)
     return {"out": "out of quota", "reserve": "below weekly floor"}.get(state)
 
 
@@ -2262,7 +2270,7 @@ def default_seats(ctx, level, others, retry=False):
             if family in taken:
                 continue
             model, effort, why, reason = legacy_choice(family, None, "advisor", level, None, retry)
-            if family in ctx.unreached or quota_drop(ctx.lines, family, model):
+            if family in ctx.unreached or quota_drop(ctx.lines, family, model, quota_exception=ctx.quota_exception):
                 continue
             if ctx.state in ("matrix", "none"):
                 base = base_model(family, model)
@@ -2340,7 +2348,7 @@ def matrix_committee(ctx, level):
                 cand = Cand(family, model=base_model(family, model), effort=effort, pin="default")
                 cand.why, cand.reason = ["third", "contrast"], reason
                 if member_drop(ctx, "committee", cand, family, False) is None and \
-                        quota_drop(ctx.lines, family, model) is None:
+                        quota_drop(ctx.lines, family, model, quota_exception=ctx.quota_exception) is None:
                     found.append((cand, family, False))
         for cand, member, fell_back in found:
             entry = entry_of(cand, member, "run", None, fell_back, data=ctx.data)
@@ -2400,7 +2408,7 @@ def resolve_lines(ctx, source, row, level, work_type=None, ui=False, retry_from=
             body.append(note)
         return head + body + [f"drop {install}: {reason}" for install, reason in drops]
     if row == "committee":
-        entries, drops = matrix_committee(ctx, level)
+        entries, drops = answer(ctx, source, row, level, work_type, ui)
         if not any(e.seat == "other" for e in entries):
             return head + ["committee unavailable: one family"] + [format_entry(e) for e in entries] + \
                 [f"drop {i}: {r}" for i, r in drops]
@@ -2434,7 +2442,7 @@ def matrix_answer(ctx, row, level, work_type=None, ui=False):
         else:
             runnable, more = dispatch(ctx, row, cands)
             if row not in ADVICE:
-                runnable, family_drops = first_per_family(ctx, row, runnable, cands)
+                runnable, family_drops = first_per_family(ctx, "plan" if phase == "plan" else row, runnable, cands)
                 more += family_drops
             phase_drops = install_order(ctx, dedupe_drops(level_drops + more))
         drops += phase_drops
@@ -2467,6 +2475,14 @@ def answer(ctx, source, row, level, work_type=None, ui=False, retry_from=None):
     `ledger.py start` read it, so no consumer derives a tuple of its own."""
     if row == "committee":
         entries, drops = matrix_committee(ctx, level)
+        # The coordinator seat normally skips dispatch filtering; an exception still needs the hard limits.
+        for entry in entries:
+            if entry.seat == "coordinator" and entry.install == ctx.quota_exception:
+                reason = quota_drop(ctx.lines, entry.install, entry.model, quota_exception=ctx.quota_exception)
+                if reason:
+                    entries.remove(entry)
+                    drops.append((entry.install, reason))
+                break
     elif retry_from:
         origin = origin_of(row, level, ui, work_type, ctx, source, D["version"])
         _, entry, drops = retry_result(ctx, row, level or 1, work_type, ui, origin, retry_from)

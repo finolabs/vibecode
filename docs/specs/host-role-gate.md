@@ -45,7 +45,7 @@ The owner accepted these 0.4.1 limits:
 
 - The first opaque write from a saved script can occur before the hook observes it. A background write after the post hook can escape it. Another writer can cause an observed change in a checkout with no open dispatch.
 - Checkouts reached only through shell variables or a script's internal paths, files outside Git, MCP tools that run code and Codex or Antigravity hosts are outside coverage.
-- The hook cannot tell who supplied a new session's initial prompt when it begins with the typed exception command. A user-typed planning slash command can load without a model Skill call. Its subsequent writes still use the ordinary path policy.
+- The hook cannot tell who supplied a new session's initial prompt when it begins with the typed exception command. When the event omits `source`, an agent-scheduled self-prompt that starts with `/delegate` can also look typed. A user-typed planning slash command can load without a model Skill call. Its subsequent writes still use the ordinary path policy.
 - Instruction files are recognized by conventional names and locations. The file tools do not inspect contents. A file tool targeting the Git metadata needed to identify its branch allows silently to avoid reading the target itself.
 - Status, the hook payload and retained observations are bounded. Missing or unreadable data and timeouts allow silently.
 

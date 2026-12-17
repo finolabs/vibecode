@@ -102,6 +102,17 @@ class EndedLineTest(unittest.TestCase):
             self.assertEqual(code, 0)
             self.assertEqual((self.lines()[-1]['id'], self.lines()[-1]['exit']), (DISPATCH, 0))
 
+    def test_quota_exception_is_a_ledger_start_fact_and_the_wrapper_does_not_check_quota(self):
+        import quota_probe
+
+        self.record_program()
+        self.starts['codex']['quota_exception'] = 'owner'
+        self.write_starts()
+        with mock.patch.object(quota_probe, 'quota_state', side_effect=AssertionError('wrapper checked quota')), \
+                mock.patch.object(quota_probe, 'read_family', side_effect=AssertionError('wrapper ran a probe')):
+            self.assertEqual(self.run_wrapper('pass', options=['--dispatch-id', DISPATCH]), 0)
+        self.assertEqual(self.lines()[-1]['event'], 'ended')
+
     def test_conflicting_or_invalid_argument_id_is_refused_before_launch(self):
         self.record_program()
         for arg, inherited in [(DISPATCH, 'd20261112-101500-dcba'), ('invalid', None)]:

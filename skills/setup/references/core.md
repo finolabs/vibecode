@@ -40,14 +40,16 @@ Columns: Setting, Recommended, Why or source, Saved in. Keep recorded values; re
 | Release scale | the smallest design for the version's expected users, load, stage and failure cost | `features/project.md` first, `features/release.md` on each new release branch |
 | Auto-merge | read-only, shown only when on | none |
 
-Agent skills block, with only the confirmed workflow line, neither when none:
+Agent skills block with any confirmed workflow line.
 
 ```markdown
 ## Agent skills
 
-This repository uses the finolabs-vibecode skills. Routing on: use `coding-router`. In `auto`, the host builds context, writes specs and ordinary Markdown (including plans and tasks), routes and accepts. Delegate long documents, code, tests, reviews, fixes, audio, video, HTML and office files. For a minor office edit, the host gets at most two calls per turn for one existing file or to place one finished file by plain `cp` or `mv`. If no usable agent, seek approval for one task in that turn. Follow `delegate` "Keep or hand off" before writes, branches or worktrees. One PR per unit (`commit-messages` "Branches"). <Spec Kit line, when present: use Spec Kit.> <Work-record line, when adopted: use work records.> Pull requests follow `review-gate` "Pull requests". Help: `/finolabs-vibecode:help` (Codex `$help`).
+This repository uses the finolabs-vibecode skills. Routing on: `coding-router`. In `auto`, the host builds context, writes specs and ordinary Markdown (including plans and tasks), routes and accepts. Delegate long documents, code, tests, reviews, fixes, audio, video, HTML and office files. Minor office edits get two calls per turn for one existing file or a finished file placed by plain `cp` or `mv`. With no usable agent, get approval for one task that turn. Follow `delegate` "Keep or hand off" before writes, branches or worktrees. One PR per unit (`commit-messages` "Branches"). <Use Spec Kit.> <Use work records.> Pull requests follow `review-gate` "Pull requests". Help: `/finolabs-vibecode:help` (Codex `$help`).
 
-Read the release scale before planning (see `coding-router` "Proportion").
+On Claude Code with the probe on, a typed `/delegate` is the owner's quota exception for the install they allow that turn.
+
+Read the release scale before planning (`coding-router` "Proportion").
 ```
 
 Writer: `instructions_write.py` with `--target <file> --content-file <draft> --block "Agent skills"`: preview, then `apply --digest <full digest> --yes`; read back.

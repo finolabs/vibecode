@@ -622,6 +622,7 @@ class SessionStartTest(SyntheticStateTest):
             ],
             "UserPromptSubmit": [
                 (None, 'auto_gate_hook.py', [], 5, False),
+                (None, 'quota_turn_hook.py', [], 5, False),
                 (None, 'metrics_hook.py', [], 5, True),
                 (None, 'open_dispatch_nudge.py', [], 5, False),
                 (None, 'compact_nudge.py', [], 5, False),

@@ -88,13 +88,15 @@ class OnDemandTest(unittest.TestCase):
         with mock.patch.object(qp, "command", return_value=raw) as command, \
              mock.patch.object(qp, "now", return_value=MEASURED), \
              mock.patch.object(qp, "ZoneInfo", return_value=qp.timezone(qp.timedelta(hours=7))):
-            lines = qp.read_family("claude")
-            self.assertEqual(len(lines), 4)
-            self.assertTrue(all(": read; age 0s" in line for line in lines))
-            self.assertEqual([c.args[2] for c in command.call_args_list], list(entry["configs"]))
+            labels = list(entry["configs"])
+            readings = [f"Quota claude/{label}: read; age 0s" for label in labels]
+            warning = ("Quota workspace warning: claude/default, claude/extra-0, claude/extra-1, claude/extra-2"
+                       " look like the same account or workspace")
+            self.assertEqual(qp.read_family("claude"), readings + [warning])
+            self.assertEqual([c.args[2] for c in command.call_args_list], labels)
             self.assertEqual({c.args[0] for c in command.call_args_list}, {"claude"})
-            self.assertNotIn("Current session", "\n".join(lines))
-            qp.read_family("claude")
+            self.assertEqual(qp.read_family("claude"), [line.replace(": read;", ": fresh;") for line in readings]
+                             + [warning])
             self.assertEqual(command.call_count, 4)
 
     def test_off_and_custom_max_age(self):

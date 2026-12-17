@@ -111,6 +111,7 @@ The light and dark sources merged in #626 have the same labels. Results refer to
 | `settings-scopes-light.html`, `settings-scopes-dark.html` | #599, #614, #615, #619, #623. Shows the settings table and separate grants for user output cutting and project review posting. | fixed in #626 |
 | `skills-architecture-light.html`, `skills-architecture-dark.html` | #599, #614, #615, #618, #621–#623, #625. Shows the three setup commands, separate grants, output cutting and the release-stage hook and gate. | fixed in #626 |
 | `task-lifecycle-light.html`, `task-lifecycle-dark.html` | #600, #618, #621, #622, #627. Shows the unit/version split, focused fix loop and cap. The auto-gate summary covers keep or handoff for writes and starts, handoff opening the start, host writes requiring a keep, and up to three denials per decision. The README, help and spec cover the 14-day window and subagent writes. | fixed in #626 |
+| `assignment-matrix-*.html`, `delegation-sequence-*.html`, `away-decision-sequence-*.html`, `afk-mechanism-*.html` | [Owner quota exception](owner-quota-exception.md). Routing and dispatch omit the typed turn mark and the named afk grant that a start consumes. | open |
 
 ## Deferred to 0.4.2
 

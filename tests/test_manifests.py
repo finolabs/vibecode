@@ -63,6 +63,7 @@ class ManifestTest(unittest.TestCase):
             ("PostToolUse", "Bash|AskUserQuestion|Write|Edit|MultiEdit|NotebookEdit", "auto_gate_hook.py", (), 5, None),
             ("PostToolUseFailure", "Bash|Write|Edit|MultiEdit|NotebookEdit", "auto_gate_hook.py", (), 5, None),
             ("UserPromptSubmit", None, "auto_gate_hook.py", (), 5, None),
+            ("UserPromptSubmit", None, "quota_turn_hook.py", (), 5, None),
             ("PostToolUse", "^(Bash|Read|WebFetch|mcp__.+__.+)$", "output_cut_hook.py", (), 5, None),
             ("UserPromptSubmit", None, "metrics_hook.py", (), 5, True),
             ("UserPromptSubmit", None, "open_dispatch_nudge.py", (), 5, None),

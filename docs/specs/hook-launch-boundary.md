@@ -39,6 +39,7 @@ All rows use exec form. The original handlers used shell form and `python3` thro
 | PostToolUse and PostToolUseFailure | Write, Edit, MultiEdit, NotebookEdit | auto_gate_hook.py | Tool-use ID, session and actor, file-tool input and successful replace-all Edit response for Markdown accounting |
 | PostToolUse | Bash, Read, WebFetch, MCP tools | output_cut_hook.py | Event, tool name, tool input, tool response, session ID and cwd |
 | UserPromptSubmit | All | metrics_hook.py | Event, session ID, cwd, prompt for a typed skill |
+| UserPromptSubmit | All | quota_turn_hook.py | Event, prompt prefix and command tags, session ID, prompt ID, optional source and agent ID |
 | UserPromptSubmit | All | open_dispatch_nudge.py | Session ID |
 | UserPromptSubmit | All | compact_nudge.py | Session ID, cwd, transcript path to recent model and usage fields |
 | Stop | All | metrics_hook.py | Event, session ID, cwd |
