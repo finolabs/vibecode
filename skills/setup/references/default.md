@@ -6,9 +6,9 @@ Check quota only for the supported agent programs you can resolve. The load guar
 
 Use the table below as the screen. Render only rows or parts that apply to the selected scope and can work here. List every unavailable part under “Unavailable here” with its reason and every existing effective setting the plan preserves separately. Never treat a failed read as permission. Default grants no usage metrics, shorter tool output, same-family security fallback, review posting, afk, push access under the sandbox, or auto-merge into the default branch. List them separately as available in Advanced when they are off. Existing opt-ins need their own removal procedure.
 
-## One screen
-
 Before Default writes `release_flow.unit_review` or `unit-review`, follow the [0.4.0 upgrade warning](project-settings.md#compatibility-with-040).
+
+## One screen
 
 | Setting | What turns on, what it uses and what it can stop | How to turn it off |
 | --- | --- | --- |

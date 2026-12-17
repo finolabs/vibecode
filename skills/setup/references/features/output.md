@@ -1,6 +1,6 @@
 # Feature: output cutting (user scope)
 
-Requires a converted install (`/setup convert`). Output cutting stays off until a yes. Follow [interview.md](../interview.md) for every question. A default, timeout or auto-selected option never counts as a yes.
+Needs: a converted install (`/setup convert`), since the setting lives only in `settings.json`. Optional and off until a yes here. Each question follows [interview.md](../interview.md). A default, timeout or auto-selected option never counts as the yes.
 
 If another plugin shortens output, flag the conflict. Both may change the same output with undefined results. The user chooses which to keep. Leave other plugins alone (advisory, agent judgment).
 
