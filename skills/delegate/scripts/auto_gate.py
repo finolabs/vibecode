@@ -366,7 +366,7 @@ ROLE_FOLDER = "state/host-role-gate"
 CODE = re.compile(r"[0-9a-f]{12}")
 HASH = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})")
 DIGEST = re.compile(r"[0-9a-f]{64}")
-RECORD_NAME = re.compile(r"(turn|bash|question|code|run)-[0-9a-f]{64}\.json")
+RECORD_NAME = re.compile(r"(turn|bash|file|question|code|run)-[0-9a-f]{64}\.json")
 RECORD_LIMIT = 512 * 1024
 RECORD_CAP = 256  # per record type
 RUN_LIFETIME_US = 24 * 60 * 60 * 1_000_000
@@ -421,6 +421,9 @@ def valid_role(kind, state):
         return False
     if kind == "question":
         return set(state) == {"ready"} and state["ready"] is True
+    if kind == "file":
+        return (set(state) == {"turn", "time"} and matches(DIGEST, state["turn"])
+                and ticks(state["time"]))
     if kind == "code":
         status = state.get("status")
         fields = {"branch", "issued", "status"}
@@ -438,8 +441,9 @@ def valid_role(kind, state):
             for key, run in state.items())
     if kind == "bash":
         fields = {"checkouts", "prepaid", "time"}
-        return (set(state) in (fields, fields | {"markdown_open"}) and ticks(state["time"])
+        return (fields <= set(state) <= fields | {"markdown_open", "markdown_transfer"} and ticks(state["time"])
                 and type(state.get("markdown_open", False)) is bool
+                and digest_list(state.get("markdown_transfer", []), 2)
                 and digest_list(state["prepaid"], OBSERVED_FILES * OBSERVED_CHECKOUTS)
                 and isinstance(state["checkouts"], dict) and 0 < len(state["checkouts"]) <= OBSERVED_CHECKOUTS
                 and all(matches(DIGEST, key) and valid_observation(item) for key, item in state["checkouts"].items()))
@@ -606,9 +610,10 @@ def handoff_after(runs, branch, since):
     return any(run["branch"] == branch and run["opened"] > since for run in runs)
 
 
-def subagent_open(runs, branch):
+def subagent_open(runs, branch, *, since=None):
     now = clock()
-    return any(run["branch"] == branch and run["agent"] == "subagent" and is_run_open(run, now) for run in runs)
+    return any(run["branch"] == branch and run["agent"] == "subagent" and is_run_open(run, now, since=since)
+               for run in runs)
 
 
 def run_open(runs, checkout_id, *, since=None, agent=None):

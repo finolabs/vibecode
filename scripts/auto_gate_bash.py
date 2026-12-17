@@ -66,7 +66,7 @@ def signature(path):
             regular, info.st_size if regular else 0)
 
 
-def finished_transfer(reading, targets):
+def finished_transfer(reading, targets, extensions=MINOR_EXTENSIONS):
     """Resolve the file a plain copy/move would place, using only current filesystem metadata."""
     if reading.placement is None:
         return None, None
@@ -76,7 +76,7 @@ def finished_transfer(reading, targets):
         if not stat.S_ISREG(source_info.st_mode) or source_info.st_nlink != 1:
             return None, None
         extension = Path(source).suffix.lower()
-        if extension not in MINOR_EXTENSIONS:
+        if extension not in extensions:
             return None, None
         if os.path.isdir(destination):
             destination = os.path.join(destination, os.path.basename(source))

@@ -7,11 +7,15 @@ PLAN_FILES = {"plan.md", "tasks.md", "research.md", "data-model.md", "quickstart
 HOST_INSTRUCTIONS = {"CLAUDE.md", "AGENTS.md"}
 INSTRUCTION = re.compile(r"(?:agents?(?:\.[^.]+)?|claude(?:\.local)?|gemini(?:\.local)?|skill|constitution|"
                          r"copilot-instructions|.+\.instructions)\.md|\.(?:cursor|windsurf|cline)rules", re.I)
-INSTRUCTION_DIRS = {
-    (".claude", "rules"), (".claude", "agents"), (".claude", "commands"),
-    (".github", "instructions"), (".github", "agents"), (".github", "prompts"), (".cursor", "rules"),
+RULE_DIRS = {
+    (".claude", "rules"), (".claude", "agents"), (".github", "instructions"), (".github", "agents"), (".cursor", "rules"),
     (".windsurf", "rules"), (".clinerules",),
 }
+INSTRUCTION_DIRS = RULE_DIRS | {(".claude", "commands"), (".github", "prompts")}
+
+
+def in_instruction_directory(folders, directories):
+    return any(folders[i:i + len(directory)] == directory for directory in directories for i in range(len(folders)))
 
 
 def instruction_path(relative):
@@ -19,8 +23,7 @@ def instruction_path(relative):
     name, folders = parts[-1], parts[:-1]
     return (bool(INSTRUCTION.fullmatch(name)) or ".git" in folders or name == ".git"
             or ({"rules", "agents"} & {folder.lower() for folder in folders} and name.lower().endswith(".md"))
-            or any(folders[i:i + len(directory)] == directory for directory in INSTRUCTION_DIRS
-                   for i in range(len(folders))))
+            or in_instruction_directory(folders, INSTRUCTION_DIRS))
 
 
 def write_policy(path, checkout, ignored):
@@ -32,7 +35,8 @@ def write_policy(path, checkout, ignored):
         return "allow"
     if markdown and ".git" in folders:
         return "hold"
-    if markdown and (name.lower() == "skill.md" or any(folder.lower() in ("rules", "agents") for folder in folders)):
+    if markdown and (name.lower() == "skill.md" or any(folder.lower() in ("rules", "agents") for folder in folders)
+                     or in_instruction_directory(folders, RULE_DIRS)):
         return "instruction"
     if markdown or not instruction_path(relative):
         if (folders and folders[0] == ".finolabs") or name == "CONTEXT.md":
