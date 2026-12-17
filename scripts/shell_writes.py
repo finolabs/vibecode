@@ -879,9 +879,11 @@ class Reader:
             probe = Reader(state.cwd, self.home, lambda _: False)
             probe.budget = self.budget
             probe.execute_link(replace(command, function=""), state, stdin)
-            if not probe.result.harmless or not probe.result.complete_targets or command.deferred_expansions:
+            complete = probe.result.complete_targets and not command.deferred_expansions
+            if not probe.result.harmless or not complete:
                 self.result.opaque = True
-            state = state.define(command.function, probe.result.moves)
+            moves = probe.result.moves and complete and not (probe.targets or probe.applies)
+            state = state.define(command.function, moves)
             return (None, state, None) if command.negate else (state, None, None)
 
         body, output = self.redirects(command.redirects, state, stdin)
@@ -973,6 +975,7 @@ class Reader:
             self.argument_paths(args, cwd)
             self.unlisted_writes()
             self.result.moves |= state.functions[cmd]
+            state = State(None, functions=state.functions)
             return state, state, None
         if UNKNOWN not in cmd and LANGUAGE.fullmatch(name):
             script = None

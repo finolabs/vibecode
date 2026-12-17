@@ -536,6 +536,37 @@ printf x >'~/literal'
                 self.assertTrue(result.moves)
                 self.assertTrue(result.complete_targets)
 
+        for command in ("m(){ echo a; }; m; git merge --ff-only origin/x",
+                        "mystery; git merge main"):
+            with self.subTest(command=command):
+                self.assertTrue(self.read(command).moves)
+
+    def test_function_call_forgets_folder_and_variables(self):
+        for command in (
+            "go(){ cd /tmp/out; }; go; printf x >tracked.txt",
+            'OUT=tracked.txt; f(){ OUT=/tmp/out/x; }; f; printf x >"$OUT"',
+        ):
+            with self.subTest(command=command):
+                result = self.read(command)
+                self.assertEqual(result.targets, [])
+                self.assertTrue(result.needs_observation)
+
+    def test_function_call_carries_only_git_moves_without_writes(self):
+        for command in (
+            "m(){ git merge x; printf a >src.py; }; m",
+            "m(){ git merge x; mystery; }; m",
+            "m(){ git merge x; git apply patch.diff; }; m",
+            'm(){ git merge x; echo "$(touch src.py)"; }; m',
+        ):
+            with self.subTest(command=command):
+                result = self.read(command)
+                self.assertEqual(result.targets, [])
+                self.assertTrue(result.needs_observation)
+
+        result = self.read("f(){ :; }; m(){ git merge main; }; f; m")
+        self.assertTrue(result.moves)
+        self.assertFalse(result.needs_observation)
+
     def test_function_definition_defers_effects_and_calls_are_unknown(self):
         self.assertTrue(self.read("echo() { :; }").harmless)
         result = self.read("echo() { :; }; echo a")
@@ -553,7 +584,7 @@ printf x >'~/literal'
         result = self.read(definition + "\nm")
         self.assertEqual(result.targets, [])
         self.assertFalse(result.complete_targets)
-        self.assertTrue(result.moves)
+        self.assertTrue(result.needs_observation)
 
         for command in ("m() { git merge main; }; m() { :; }; m",
                         "(m() { git merge main; }); m",
