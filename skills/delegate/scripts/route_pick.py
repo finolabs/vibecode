@@ -374,8 +374,7 @@ def answer(work_type, level, author=None, dispatcher=None, kind="implement", ret
         with quota_authority(quota_exception, os.getcwd()):
             pass  # A query checks an afk grant without spending it.
     text = host_text()
-    # Off stops probing. Delegation still honors stored floors, while review keeps its existing evidence path.
-    lines, configured = routing_evidence(text, environment=kind_word.endswith("-review"))
+    lines, configured = routing_evidence(text)
     return routed_pick(text, work_type, level, author=author, quota_lines=lines, dispatcher=dispatcher,
                        configured=configured, kind=kind, retry=retry, author_model=author_model, shape=shape, ui=ui,
                        source=dm.load_source(text), open_runs=dm.ledger_counts, repo=repository("."),

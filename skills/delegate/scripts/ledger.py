@@ -522,7 +522,7 @@ def pick_fields(args):
                     query["selected_effort"] = assignment.run.effort
         else:
             authors = author if len(args.author) == 1 else args.author or None
-            lines, configured = route_pick.routing_evidence(text, environment=False)
+            lines, configured = route_pick.routing_evidence(text)
             result = route_pick.pick(text, args.work_type, args.level, author=authors,
                                      quota_lines=lines, configured=configured, dispatcher=args.coordinator, kind=routed,
                                      retry=bool(args.retry), author_model=args.author_model,

@@ -99,7 +99,9 @@ class QuotaExceptionTest(unittest.TestCase):
                               cwd=cwd or self.repo, env=env if env is not None else self.env, timeout=12)
 
     def prompt(self, text, turn="one", **event):
-        payload = {"hook_event_name": "UserPromptSubmit", "session_id": SESSION, "prompt_id": turn, "prompt": text}
+        payload = {"hook_event_name": "UserPromptSubmit", "session_id": SESSION, "prompt": text}
+        if turn is not None:
+            payload["prompt_id"] = turn
         result = self.run_cli(HOOK, stdin=json.dumps({**payload, **event}))
         self.assertEqual((result.returncode, result.stdout, result.stderr), (0, "", ""))
 
@@ -190,11 +192,27 @@ class QuotaExceptionTest(unittest.TestCase):
         self.prompt("message with same turn id", "live")
         self.prompt("agent response", "other", agent_id="synthetic-agent")
         for frame in FRAMES:
-            self.prompt(frame + "\n/delegate host test fixture", "other")
+            self.prompt(frame + "\n/delegate host test fixture", "live")
         for source in SOURCES:
-            self.prompt("/delegate scheduled task", "other", source=source)
+            self.prompt("/delegate scheduled task", "live", source=source)
         self.assertEqual(self.mark.read_bytes(), original)
         self.assert_started(self.start("--quota-exception", "codex"), "owner")
+
+    def test_untyped_prompts_end_the_mark_when_the_turn_changes_or_has_no_id(self):
+        notice = "<task-notification>\n/delegate synthetic task"
+        message = "Another Claude session sent a message:\n/delegate synthetic task"
+        cases = (
+            ("notice on a later turn", notice, "later", {"source": "system"}),
+            ("cross-session message on a later turn", message, "later", {}),
+            ("notice with no prompt id", notice, None, {"source": "system"}),
+        )
+        for label, prompt, turn, event in cases:
+            with self.subTest(label=label):
+                self.prompt("/delegate synthetic task", "live")
+                self.assertTrue(self.mark.exists())
+                self.prompt(prompt, turn, **event)
+                self.assertFalse(self.mark.exists())
+                self.assertIn("typed /delegate", self.start("--quota-exception", "codex").stderr)
 
     def test_root_and_invalid_input_fail_silently_and_state_error_clears_the_mark(self):
         result = self.run_cli(HOOK, stdin="not json")
@@ -305,13 +323,24 @@ class QuotaExceptionTest(unittest.TestCase):
                        self.start("--quota-exception", "codex", env=off)):
             self.assertIn("needs the quota probe on", result.stderr)
         self.assertIn("codex: out of quota", self.start(env=off).stderr)
-        self.cache(first=0.15)
-        self.assertIn("drop codex: below weekly floor", self.pick(env=off).stdout)
-        self.assertIn("codex: below weekly floor", self.start(env=off).stderr)
         self.env["FNL_QUOTA_PROBE"] = "off"
         self.prompt("/delegate", "two")
         self.assertFalse(self.mark.exists())
         self.assertFalse(self.ledger.exists())
+
+    def test_disabled_probe_preserves_standard_routing_below_the_weekly_floor(self):
+        self.cache(first=0.15)
+        self.assertIn("drop codex: below weekly floor", self.pick().stdout)
+        self.assertIn("codex: below weekly floor", self.start().stderr)
+        off = dict(self.env, FNL_QUOTA_PROBE="off")
+        with self.subTest(operation="pick"):
+            selected = self.pick(env=off)
+            self.assertEqual(selected.returncode, 0, selected.stderr)
+            self.assertIn(f"codex {MODEL} ", selected.stdout)
+        with self.subTest(operation="start"):
+            started = self.start(env=off)
+            self.assertEqual(started.returncode, 0, started.stdout + started.stderr)
+            self.assertNotIn("quota_exception", self.starts()[-1])
 
     def test_away_decision_is_repository_and_install_bound_and_consumed_once(self):
         other = self.checkout("second")
