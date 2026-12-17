@@ -4,6 +4,8 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 ## [Unreleased]
 
+- The Git row in `/setup project` previews local excludes and config, shared ignore lines to remove and stale pre-push hook repair. Git doctor checks those settings, the main checkout and merged worktrees. Setup never pushes.
+
 - `/setup` offers Default with one approval or Advanced with separate grants. Default uses light release units where supported. Tiny, Small and Large units need evidence at their head before they can merge into the release branch.
 
 - `related_places.py` names folded copies, suggests narrower searches when rows are omitted, and exits with an error when Git fails. Targeted test selection covers skill Markdown, new scripts, and spec Markdown. Release-stage reporting continues when advisory checks fail.

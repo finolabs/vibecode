@@ -675,7 +675,7 @@ def paused(gate, folder, turn, state, runs, actor):
     return denied
 
 
-def before_bash(gate, bash, command, cwd, reading, turn, call, control, actor):
+def before_bash(gate, bash, command, cwd, reading, turn, call, control, actor, setup_target=None):
     from host_write_policy import instruction_path
 
     start_branch = None
@@ -688,7 +688,7 @@ def before_bash(gate, bash, command, cwd, reading, turn, call, control, actor):
     if reading.harmless and not start_branch:
         return None
     targets = sorted({target for path in reading.targets if (target := absolute(os.fspath(path)))})
-    prepaid = []
+    prepaid = [gate.digest(setup_target)] if setup_target else []
     with gate.role_state(create=True) as folder:
         runs = gate.run_records(folder)
         if not control:
@@ -742,7 +742,7 @@ def before_bash(gate, bash, command, cwd, reading, turn, call, control, actor):
     return None
 
 
-def after_bash(gate, bash, event, cwd, reading, turn, call, actor):
+def after_bash(gate, bash, event, cwd, reading, turn, call, actor, setup_target=None):
     if not call or reading.harmless or reading.moves:
         return None
     with gate.role_state() as folder:
@@ -759,7 +759,9 @@ def after_bash(gate, bash, event, cwd, reading, turn, call, actor):
     for key, before in saved["checkouts"].items():
         checkout = checkouts.get(key)
         if checkout and checkout.branch() == before["branch"] and not gate.run_open(runs, key, since=saved["time"]):
-            observed.append((checkout, list(bash.changes(checkout, before, reported))))
+            visibility_since = (saved["time"] if setup_target == checkout.root / '.gitignore'
+                                and gate.digest(setup_target) in saved["prepaid"] else None)
+            observed.append((checkout, list(bash.changes(checkout, before, reported, visibility_since=visibility_since))))
     with gate.role_state() as folder:
         runs = gate.run_records(folder)
         state = gate.read_role(folder, "turn", turn) if turn else None
@@ -806,9 +808,10 @@ def bash_event(gate, bash, event, kind, data, cwd, root, turn):
         call = gate.digest(session + (turn or "") + gate.digest(cwd) + gate.digest(command))
     if call and actor:
         call = gate.digest(call + actor)
+    setup_target = None if actor else bash.setup_git_target(command, cwd, root)
     if kind == "PreToolUse":
-        return before_bash(gate, bash, command, cwd, reading, turn, call, control, actor)
-    return after_bash(gate, bash, event, cwd, reading, turn, call, actor)
+        return before_bash(gate, bash, command, cwd, reading, turn, call, control, actor, setup_target)
+    return after_bash(gate, bash, event, cwd, reading, turn, call, actor, setup_target)
 
 
 def handle(event, root):

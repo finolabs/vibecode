@@ -943,7 +943,7 @@
         {
           "id": "0.4.1/setup-three-commands",
           "kind": "info",
-          "text": "Default shows one screen for one yes. In Advanced, settings come first. One table, one yes. A prompt per grant (/setup output). Rerun /setup instructions."
+          "text": "Default: one screen, one yes. Advanced: One table, one yes. A prompt per grant (/setup output). Rerun /setup instructions. /setup project previews Git ignores, config and hooks; doctor checks Git."
         },
         {
           "id": "0.4.1/handover-coordinator",

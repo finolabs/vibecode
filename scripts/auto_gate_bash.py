@@ -1,6 +1,7 @@
 """In-memory Bash evidence for the host role gate."""
 import os
 import re
+import shlex
 import stat
 import subprocess
 from pathlib import Path
@@ -170,7 +171,7 @@ def in_checkout(path, checkout):
 def snapshot(checkout, targets):
     before = head(checkout)
     listed = status(checkout)
-    paths = listed | {path for path in targets if in_checkout(path, checkout)}
+    paths = listed | {checkout.root / '.gitignore'} | {path for path in targets if in_checkout(path, checkout)}
     if len(paths) > FILES:
         raise ValueError("too many observed paths")
     files = {}
@@ -205,13 +206,13 @@ def changed_paths(response, cwd):
     return paths
 
 
-def changes(checkout, before, reported):
+def changes(checkout, before, reported, *, visibility_since=None):
     """Yield path digests, policy and prior existence for observed changes."""
     after = head(checkout)
     listed = status(checkout)
     if before["head"] != after:
         listed.update(status_against(checkout, before["head"]))
-    candidates = listed | {path for path in reported if in_checkout(path, checkout)}
+    candidates = listed | {checkout.root / '.gitignore'} | {path for path in reported if in_checkout(path, checkout)}
     if len(candidates) > FILES:
         raise ValueError("too many observed changes")
     seen = set()
@@ -224,6 +225,13 @@ def changes(checkout, before, reported):
         old = before["files"].get(token)
         if old is not None and signature(path)[0] == old[0]:
             continue
+        # An approved ignore removal can reveal an existing file in Git status without editing it.
+        if visibility_since is not None and old is None and path not in reported:
+            try:
+                if os.lstat(path).st_ctime_ns < visibility_since * 1000:
+                    continue
+            except FileNotFoundError:
+                pass
         if may_write(path, checkout.root, lambda relative: ignored(checkout, relative)):
             continue
         document = path.suffix.lower() in MINOR_EXTENSIONS
@@ -290,3 +298,20 @@ def control_call(command, cwd, root):
         return None
     verbs = CONTROL[script.name]
     return (script.name, args, cwd) if verbs is None or (args and args[0] in verbs) else None
+
+
+def setup_git_target(command, cwd, root):
+    """Only a standalone isolated invocation of the resolved project Git writer."""
+    script = root / 'skills/setup/scripts/git_setup.py'
+    spelling = os.fspath(script)
+    word = re.escape(shlex.quote(spelling))
+    if word == re.escape(spelling):
+        word = rf"(?:{word}|'{word}'|\"{word}\")"
+    if not re.fullmatch(
+            rf"\s*(?:/(?:usr/(?:local/)?|opt/homebrew/)bin/)?python3(?:\.[0-9]+)?[ \t]+-I[ \t]+{word}[ \t]+apply"
+            r"(?:[ \t]+--only[ \t]+(?:[\w.:/-]+|'[\w.:/*-]+'))*"
+            r"[ \t]+--yes[ \t]+--digest[ \t]+[0-9a-f]{64}\s*", command, re.ASCII) or (
+                not script.is_file() or script.resolve() != script):
+        return None
+    checkout = gate.checkout(os.fspath(cwd))
+    return checkout.root / '.gitignore' if checkout and checkout.ref else None

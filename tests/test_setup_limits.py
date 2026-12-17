@@ -81,14 +81,14 @@ RETIRED = [
     "Run each task's own tests in this repository instead of deferring them to the test points?",
     "Gather a version's pull requests on one release branch?", "Save this assignment matrix", "Save this decision matrix?",
 ]
-OLD_WORDS = ["afk", "auto-merge", "companions", "compaction", "delegation", "metrics", "output", "project", "quota", "release",
+OLD_WORDS = ["afk", "auto-merge", "companions", "compaction", "delegation", "git", "metrics", "output", "project", "quota", "release",
              "verify", "instructions", "convert", "rollback", "doctor", "scan", "mode [args]"]
 PREREQUISITES = {
     "output": "a converted install",
     "delegation": "the agent scan", "quota": "the agent scan", "review-posting": "the agent scan", "instruction-check": "nothing",
     "metrics": "the plugin's hooks installed", "project": "metrics consent",
     "afk": "nothing", "compaction": "nothing for the native threshold", "companions": "nothing",
-    "verify": "a git repository", "auto-merge": "nothing", "release": "a git repository",
+    "git": "a git repository", "verify": "a git repository", "auto-merge": "nothing", "release": "a git repository",
 }
 
 
@@ -103,7 +103,7 @@ class SizeLimitTests(unittest.TestCase):
         skill = (SKILL / "SKILL.md").read_text()
         self.assertLessEqual(len(skill.splitlines()), 70)
         self.assertLessEqual(len(skill.encode()), 10000)
-        self.assertEqual(len(FEATURES), 13)
+        self.assertEqual(len(FEATURES), 14)
         for path in FEATURES:
             text = path.read_text()
             self.assertLessEqual(len(text.splitlines()), 80, path.name)
@@ -548,7 +548,7 @@ OLD_WORD_CONTENT = {
     "delegation": "project_progress.py settings --set parallel=", "quota": GRANTS[13][1],
     "afk": "Which AI apps may run while you are away?", "metrics": GRANTS[14][1], "compaction": GRANTS[16][1],
     "companions": "companions.md", "instructions": GRANTS[22][1], "mode [args]": "--delegation-mode auto",
-    "scan": "agent_scan.py", "project": "| Project row |", "verify": "checks_setup.py receipt on",
+    "scan": "agent_scan.py", "project": "| Project row |", "git": "git_setup.py report", "verify": "checks_setup.py receipt on",
     "release": "settings_setup.py set release_flow", "auto-merge": GRANTS[27][1], "output": GRANTS[28][1], "doctor": "/setup doctor",
     "convert": "settings_setup.py convert", "rollback": "settings_setup.py rollback --to host",
 }
@@ -603,11 +603,11 @@ class SimpleSetupContractTests(unittest.TestCase):
         core = (REFS / "core.md").read_text()
         tables = section(core, "## 2. Table", "## 3. One approval")
         approval = section(core, "## 3. One approval", "## 4. Grants")
-        for rows in (("| Settings storage ", "| Helpers and models ", "| Assignment, "), ("| Hide `.finolabs/`", "| Checks; ")):
+        for rows in (("| Settings storage ", "| Helpers and models ", "| Assignment, "), ("| Git |", "| Checks; ")):
             places = [tables.index(row) for row in rows]
             self.assertEqual(places, sorted(places))
-        self.assertIn("all after storage; matrix after scan; checks after hiding files", approval)
-        self.assertIn("the hide-files row first", (REFS / "features/verify.md").read_text())
+        self.assertIn("storage first; matrix after scan; checks after Git", approval)
+        self.assertIn("Apply the Git row first if approved", (REFS / "features/verify.md").read_text())
         self.assertIn("ask G2 for each", (REFS / "mode.md").read_text())
         # A new runtime variable name is a consent key of the writer: listed in the table, asked as G4.
         row = next(line for line in tables.splitlines() if line.startswith("| Runtime settings"))
@@ -663,7 +663,7 @@ class SimpleSetupContractTests(unittest.TestCase):
         self.assertNotIn("the scan", project.split("Never the scan")[0])
         # Round 4, security B2: the checks row shows detect's argv; its preview writes state, so it runs after the yes.
         self.assertIn("never for `/setup release` (its argv is the checks row)", project)
-        self.assertIn("checks after hiding files, first previewed then", (REFS / "core.md").read_text())
+        self.assertIn("checks after Git", (REFS / "core.md").read_text())
         verify = (REFS / "features/verify.md").read_text()
         self.assertLess(verify.index("Show the detected argv"), verify.index("Only after that yes run `checks_setup.py preview"))
         self.assertIn("only when the preview's list equals the argv shown", verify)
@@ -724,9 +724,12 @@ class SimpleSetupContractTests(unittest.TestCase):
         self.assertIn("No: Save and record nothing;", approval)
         self.assertIn("right before the first approved write, the table's or a later grant's, run `update_check.py onboard first`", approval)
         self.assertNotIn("onboard", section(core, "## 5. Report", "## Conversion"))
-        # Round 4, code B4 and B5: the exclude row states it gates every project row; auto-merge is read, not asked.
+        # The existing exclude prerequisite lives in the Git row's procedure. Auto-merge remains read-only.
         rows = section(core, "| Project row |", "\n\nAgent skills block")
-        self.assertIn("saving any project row needs it; declined, those rows stay unsaved", rows)
+        self.assertIn("[Git setup](features/git.md)", rows)
+        git = (REFS / "features/git.md").read_text()
+        self.assertIn("If `.finolabs/` needs a local exclude, apply that line before saving other project rows.", git)
+        self.assertIn("If declined, leave those rows unsaved.", git)
         self.assertIn("| Auto-merge | read-only, shown only when on | none |", rows)
         self.assertIn("`auto_merge.py state --repo <owner/name>`", section(core, "## 1. Detect", "## 2. Table").split("\nProject:", 1)[1])
         # Round 3, code B2: with a separate mode file, the mode and Routing are two previews under the one approval.
@@ -946,7 +949,7 @@ class DefaultSetupTest(unittest.TestCase):
         show = section(guide, "## One screen", "## Save the approved screen")
         rows = [row.split("|")[1].strip() for row in show.splitlines()[4:] if row.startswith("|")]
         self.assertEqual(rows, [
-            "Unit reviews and tests", "Version checks and review", "Release branches", "Blocking findings",
+            "Unit reviews and tests", "Version checks and review", "Release branches", "Git", "Blocking findings",
             "Fix rounds", "Model choice", "Parallel runs", "Planning", "Delegation and auto gate",
             "Quota probe", "Load guard", "Heavy-job gate", "Instruction check", "Project progress",
             "Shared sandbox", "Compaction stop",

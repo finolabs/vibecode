@@ -25,7 +25,7 @@ def instruction_path(relative):
 def may_write(path, checkout, ignored):
     """The fixed path classes. Ask Git only if no earlier rule settles the path."""
     relative = Path(path).relative_to(checkout)
-    if instruction_path(relative):
+    if relative.name == '.gitignore' or instruction_path(relative):
         return False
     name, folders = relative.name, relative.parts[:-1]
     if folders and folders[0] == ".finolabs":
