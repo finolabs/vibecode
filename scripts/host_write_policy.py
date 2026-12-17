@@ -30,6 +30,8 @@ def write_policy(path, checkout, ignored):
     """The fixed path classes. Ask Git only if no earlier rule settles the path."""
     relative = Path(path).relative_to(checkout)
     name, folders = relative.name, relative.parts[:-1]
+    if name == ".gitignore":
+        return "hold"
     markdown = name.lower().endswith(".md")
     if name in HOST_INSTRUCTIONS:
         return "allow"

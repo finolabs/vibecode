@@ -1,6 +1,6 @@
 ---
 name: setup
-description: User-run finolabs-vibecode host configuration and instruction files for Claude Code, Codex and Antigravity; Default with one approval or Advanced with separate grants; project scope; doctor.
+description: User-run finolabs-vibecode host configuration and instruction files for Claude Code, Codex and Antigravity, with one Default approval, separate Advanced grants, project scope and doctor.
 disable-model-invocation: true
 argument-hint: "[project | doctor | <what to change>]"
 ---
@@ -12,14 +12,14 @@ argument-hint: "[project | doctor | <what to change>]"
 | none | Default or Advanced for user settings |
 | `project` | Default or Advanced for the repository holding the working folder |
 | `doctor` | `references/check.md`: the checks, then one fix per finding, each with its own approval; stop |
-| `<what to change>` | A sentence: selects rows or grants; the flow runs over those |
+| `<what to change>` | A sentence runs the flow for selected rows or grants |
 | `add <x>` / `check` | no alias; say: "The syntax is now `/setup <x>`." (`check`: `/setup doctor`); stop |
 
 A plain sentence selects rows or grants; it never answers a consent question. "Turn everything on" grants nothing. If ambiguous: one clarifying question, never several features at once. Codex forwarding is unverified; use sentences. User invocation is enforced on Claude Code, advisory elsewhere.
 
 **Advisory (agent judgment):** Talk to the user in the language they are using, including questions and option labels; keep command names, flags, file paths, skill names and other technical names unchanged. All questions: native question tool/shape in `references/interview.md`. Plain words on request: `plain-language.md`.
 
-For `/setup` or `/setup project`, ask first “Default or Advanced?” Default uses `references/default.md` for one screen and one approval. In Advanced, `references/core.md` holds the settings that grant nothing. Ask each grant separately, with no default. A targeted sentence opens the relevant Advanced rows or grants. Show the data root before any approval.
+Ask “Default or Advanced?” first for `/setup` and `/setup project`. Default: one screen and one approval in `references/default.md`. Advanced settings in `references/core.md` grant nothing. Ask each grant separately, with no default. A targeted sentence opens its Advanced rows or grants. Show the data root before any approval.
 
 ## Old words
 
@@ -37,6 +37,7 @@ The words in this table work as the sentences they name, with no notice.
 | `mode [args]` | the mode row, then G2, G3 | `mode.md` |
 | `scan` | detect again; the helper rows | `scan.md` |
 | `project` | `/setup project` | `core.md` |
+| `git` | project Git changes | `features/git.md` |
 | `verify` | check, receipt and merge-tree rows, then G23, G24 | `features/verify.md` |
 | `release` | the release rows of both scopes, then G25, G26 | `features/release.md` |
 | `output` | grant G28 | `features/output.md` |

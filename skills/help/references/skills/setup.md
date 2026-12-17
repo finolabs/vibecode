@@ -13,6 +13,7 @@ Typed by the user only.
 - In Default a missing helper, eligible reviewer or required program keeps the affected feature off. Light units still need check evidence at their head. Use Advanced to choose full reviews or “Test only when asked”.
 
 - `/setup doctor` reads local settings and compares recorded plugin versions. Run `/update` in each install that differs.
+- The Git row in `/setup project` or `/setup git` previews local excludes and config, shared ignore lines to remove and stale pre-push hook repair. Git doctor also checks the main checkout and linked worktrees.
 - Project-scope `/setup instructions` previews a separate `CLAUDE.md` with an `@AGENTS.md` import and asks for its own approval. It offers the import for an existing file too. `/setup doctor` flags a missing companion or import.
 - When `merge_check.py` reports `BEHIND`, ask setup whether the branch requires up-to-date pull requests: the read-only `uptodate_doctor.py` reads the branch's rulesets and classic protection with your `gh` login and reports `strict: on`, `off` or `unknown`; it changes nothing.
 - The `/setup doctor` limits block shows where the effective values came from and flags approved check wrappers that appear to set their own load gate.

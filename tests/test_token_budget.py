@@ -117,7 +117,7 @@ SCENARIOS = {
         "review-gate/references/rework.md",
         "verify/SKILL.md",
     ]),
-    "release pass through versioning": (16848.25, [  # 15,266
+    "release pass through versioning": (16852.5, [  # Measured with the quota exception and Git setup upgrade notes.
         "versioning/SKILL.md",
         "plugin-packaging/references/readme.md",
         "update/references/upgrades.json",

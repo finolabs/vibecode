@@ -1747,6 +1747,20 @@ def repo_registry_evidence():
     return item("repository registry", "unverified" if stale else "ok", reason)
 
 
+def git_rows(root):
+    from git_setup import Repository, doctor_rows
+    from git_metadata import NoCheckout
+    from project_progress import budget, ProgressTimeout
+
+    try:
+        with budget():
+            return [item(*row) for row in doctor_rows(Repository(root, seconds=0.9))]
+    except NoCheckout:
+        return []
+    except (OSError, ValueError, ProgressTimeout) as error:
+        return [item('Git', 'unverified', f'Review /setup project: inspection failed ({type(error).__name__})')]
+
+
 def collect(payload=False):
     # A local copy keeps this skill usable when installed alone, including under -I.
     sys.dont_write_bytecode = True
@@ -1822,6 +1836,8 @@ def collect(payload=False):
         item("workflow", "unverified", "files cannot prove agents follow routing or review gates"),
     ]
     repository.extend(project_tracking(config_text, root, snap))
+    if os.path.lexists(root / '.git'):
+        repository.extend(git_rows(root))
     data_path, data_source = dr.data_root()
     from quota_probe import status_lines
     quota = item("quota", "unverified", "advisory cache; " + " | ".join(status_lines()))

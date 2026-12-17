@@ -1,6 +1,7 @@
 """In-memory Bash evidence for the host role gate."""
 import os
 import re
+import shlex
 import stat
 import subprocess
 from collections import deque
@@ -194,7 +195,7 @@ def markdown_paths(root):
 def snapshot(checkout, targets, *, opaque):
     before = head(checkout)
     listed = status(checkout)
-    paths = listed | {path for path in targets if in_checkout(path, checkout)}
+    paths = listed | {checkout.root / ".gitignore"} | {path for path in targets if in_checkout(path, checkout)}
     if len(paths) > FILES:
         raise ValueError("too many observed paths")
     files = {}
@@ -240,11 +241,12 @@ def changed_paths(response, cwd):
     return paths
 
 
-def changes(checkout, before, reported, targets, *, literal_only):
+def changes(checkout, before, reported, targets, *, literal_only, visibility_since=None):
     """Yield evidence and positive size growth for observed changes."""
     after = head(checkout)
     candidates = {path for path in targets if in_checkout(path, checkout)}
     if not literal_only:
+        candidates.add(checkout.root / ".gitignore")
         candidates.update(path for path in reported if in_checkout(path, checkout))
         candidates.update(status(checkout))
         if before["head"] != after:
@@ -267,6 +269,13 @@ def changes(checkout, before, reported, targets, *, literal_only):
         sig, _, size = signature(path)
         if old is not None and sig == old[0]:
             continue
+        # An approved ignore removal can reveal an existing file in Git status without editing it.
+        if visibility_since is not None and old is None and path not in reported:
+            try:
+                if os.lstat(path).st_ctime_ns < visibility_since * 1000:
+                    continue
+            except FileNotFoundError:
+                pass
         policy = write_policy(path, checkout.root, lambda relative: ignored(checkout, relative))
         if policy == "allow":
             continue
@@ -341,3 +350,20 @@ def control_call(command, cwd, root):
         return None
     verbs = CONTROL[script.name]
     return (script.name, args, cwd) if verbs is None or (args and args[0] in verbs) else None
+
+
+def setup_git_target(command, cwd, root):
+    """Only a standalone isolated invocation of the resolved project Git writer."""
+    script = root / 'skills/setup/scripts/git_setup.py'
+    spelling = os.fspath(script)
+    word = re.escape(shlex.quote(spelling))
+    if word == re.escape(spelling):
+        word = rf"(?:{word}|'{word}'|\"{word}\")"
+    if not re.fullmatch(
+            rf"\s*(?:/(?:usr/(?:local/)?|opt/homebrew/)bin/)?python3(?:\.[0-9]+)?[ \t]+-I[ \t]+{word}[ \t]+apply"
+            r"(?:[ \t]+--only[ \t]+(?:[\w.:/-]+|'[\w.:/*-]+'))*"
+            r"[ \t]+--yes[ \t]+--digest[ \t]+[0-9a-f]{64}\s*", command, re.ASCII) or (
+                not script.is_file() or script.resolve() != script):
+        return None
+    checkout = gate.checkout(os.fspath(cwd))
+    return checkout.root / '.gitignore' if checkout and checkout.ref else None

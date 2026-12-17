@@ -767,7 +767,7 @@ def other_writer(gate, runs, checkout, actor, *, since=None):
     return gate.run_open(runs, checkout, since=since, agent="delegate" if actor else None)
 
 
-def before_bash(gate, bash, command, cwd, reading, turn, call, control, actor):
+def before_bash(gate, bash, command, cwd, reading, turn, call, control, actor, setup_target=None):
     from host_write_policy import HOST_INSTRUCTIONS, instruction_path
 
     start_branch = None
@@ -780,7 +780,7 @@ def before_bash(gate, bash, command, cwd, reading, turn, call, control, actor):
     if reading.harmless and not start_branch:
         return None
     targets = resolved_targets(reading)
-    prepaid = []
+    prepaid = [gate.digest(setup_target)] if setup_target else []
     markdown_checkouts = set()
     markdown_transfer = set()
     with gate.role_state(create=True) as folder:
@@ -833,6 +833,8 @@ def before_bash(gate, bash, command, cwd, reading, turn, call, control, actor):
                     return "permissionDecisionReason", write_reason
             source, placement = (None, None) if actor else bash.finished_transfer(reading, targets)
             for target, checkout, evidence in checked_targets:
+                if target == setup_target:
+                    continue
                 placed = target == placement and not instruction_path(target.relative_to(checkout.root))
                 if not may_change(gate, state, checkout, runs, evidence, bool(actor),
                                   placed=placed, removing=target == source, transferring=target in markdown_transfer):
@@ -864,7 +866,7 @@ def before_bash(gate, bash, command, cwd, reading, turn, call, control, actor):
     return None
 
 
-def after_bash(gate, bash, event, cwd, reading, turn, call, actor):
+def after_bash(gate, bash, event, cwd, reading, turn, call, actor, setup_target=None):
     if not call or reading.harmless or reading.moves:
         return None
     with gate.role_state() as folder:
@@ -884,8 +886,11 @@ def after_bash(gate, bash, event, cwd, reading, turn, call, actor):
         checkout = checkouts.get(key)
         if checkout and checkout.branch() == before["branch"]:
             literal_only = other_writer(gate, runs, key, actor, since=saved["time"])
+            visibility_since = (saved["time"] if setup_target == checkout.root / ".gitignore"
+                                and gate.digest(setup_target) in saved["prepaid"] else None)
             observed.append((checkout, list(bash.changes(checkout, before, reported, targets,
-                                                          literal_only=literal_only))))
+                                                          literal_only=literal_only,
+                                                          visibility_since=visibility_since))))
     with gate.role_state() as folder:
         runs = gate.run_records(folder)
         state = gate.read_role(folder, "turn", turn) if turn else None
@@ -955,9 +960,10 @@ def bash_event(gate, bash, event, kind, data, cwd, root, turn):
     call = tool_call_digest(gate, event, cwd, turn, command)
     if call and actor:
         call = gate.digest(call + actor)
+    setup_target = None if actor else bash.setup_git_target(command, cwd, root)
     if kind == "PreToolUse":
-        return before_bash(gate, bash, command, cwd, reading, turn, call, control, actor)
-    return after_bash(gate, bash, event, cwd, reading, turn, call, actor)
+        return before_bash(gate, bash, command, cwd, reading, turn, call, control, actor, setup_target)
+    return after_bash(gate, bash, event, cwd, reading, turn, call, actor, setup_target)
 
 
 def handle(event, root):

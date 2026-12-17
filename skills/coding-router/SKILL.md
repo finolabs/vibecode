@@ -5,7 +5,7 @@ description: Route code by workflow, depth, gates and proof. Use before edits, w
 
 # Coding router
 
-For comparable non-code risks (live queries, infrastructure, dashboards, reports or forecasts), read [references/non-code-work.md](references/non-code-work.md).
+For comparable non-code risks (live queries, infrastructure, dashboards, reports or forecasts), read [non-code-work.md](references/non-code-work.md).
 **Advisory (agent judgment):** Talk to the user in the language they are using, including questions and option labels; keep command names, flags, file paths, skill names and other technical names unchanged. In a user-opened session, validate and record each task ID at start with `python3 -I <this skill folder>/scripts/record.py task --id <id>`.
 ## 1. Inspect before acting
 - In `auto`, the host builds context, writes specs and ordinary Markdown (including plans and tasks), routes and accepts. Delegate long documents, code, tests, reviews, fixes, audio, video, HTML and office files.
@@ -14,12 +14,12 @@ For comparable non-code risks (live queries, infrastructure, dashboards, reports
 - On Claude Code with the probe on, a typed `/delegate` is the owner's quota exception for the install they allow that turn.
 - Name the unit (spec phase or workflow equivalent) before branching or opening a PR. Join its open integration branch or create one branch and draft PR for it (`commit-messages` "Branches", advisory).
 
-Read goal, criteria, scoped instructions (`AGENTS.md`, `CLAUDE.md`, constitution), ownership, diff, accepted artifacts and decisions, failures, findings and proof. Flag conflicts without favoring recency. Pause dependent work when a source is missing. [Tool choice](references/tool-choice.md) covers reads, large output and shell. Brief receipt (no behavior proof): source, task, path, depth, gaps, evidence limits.
+Read goal, criteria, scoped rules (`AGENTS.md`, `CLAUDE.md`, constitution), ownership, diff, accepted artifacts and decisions, failures, findings and proof. Flag conflicts regardless of age. Pause dependent work if a source is missing. See [Tool choice](references/tool-choice.md) for reads, large output and shell. Brief receipt (no behavior proof): source, task, path, depth, gaps, evidence limits.
 Once the task is clear, name or rename the session in the title format the session-start rules give (`tidy` "Titles" if absent). Rename when the phase changes (advisory, agent judgment).
 
 ## 2. Pick the workflow path
 
-Read [references/proportion.md](references/proportion.md) before choosing a workflow or planning a spike or view change. Choose before loading any generic process skill, even if requested by another skill. Check actual repo and session skill files, then read the first matching adapter:
+Read [references/proportion.md](references/proportion.md) before choosing a workflow or planning a spike or view change. Choose before loading any generic process skill, even if requested by another skill. Check repo and session skill files, then read the first matching adapter:
 
 | First match | Adapter |
 | --- | --- |
@@ -45,7 +45,7 @@ On every path:
 - A behavior change starts from a genuine red: a test or reproducer that fails for the reason the change addresses. The change is the smallest that turns it green (see "Proportion").
 - Invoke `verify` before you report work as done, fixed or passing, and before you accept a delegated run. Check evidence and the delegate's receipt per criterion (advisory, agent judgment; receipt enforced by `ledger.py finish`).
 - Every pull request needs a posted review of each kind its content needs before merge (`review-gate` "Pull requests" rule 7: code and security for code, docs alone for docs-only, UI beside them); `security-review-gate` runs in full when its triggers hit. While a release branch is open, read [version-flow.md](references/version-flow.md) first: it orders reviews, tests and merges (advisory).
-- A change that touches user-facing UI (components, pages, templates, styles, design tokens, interface copy, app screens, slides, artifacts or data visualizations) also runs `ui-review-gate` beside the other reviews it needs, never instead of them. Review the images and source. `merge_check.py` requires UI review for UI files. Use `add=ui` for other UI (agent judgment).
+- Run `ui-review-gate` alongside all other required reviews for user-facing UI changes (components, pages, templates, styles, design tokens, interface copy, app screens, slides, artifacts or data visualizations). Review the images and source. `merge_check.py` requires UI review for UI files. Use `add=ui` for other UI (agent judgment).
 - Budget the host and delegates before dispatch. Whole task handoffs are delegations. Otherwise allow up to two light children, one nesting level and one heavy job at a time per task, subject to stricter caps. Run independent tasks up to the `delegate` limit (default 3).
 - Branches and commits follow `commit-messages`: the main checkout stays on the default branch, one worktree per branch (advisory). Versions, tags and changelogs follow `versioning`; handovers and titles, `tidy`.
 - Before calling a story, spec or release done, ask `/advisor goal` for completeness: each planned item has proof, is unmet or is deferred by the user (advisory).
@@ -61,7 +61,7 @@ Read the release scale before planning. Bound the brief and plan to that scale a
 
 Stop adding work on any signal (advisory, agent judgment):
 - **Thinking**: repeated planning, exploring or asking without new evidence or decisions. Plan steps without a criterion or proof need.
-- **Engineering**: hunks, hardening or docs that trace to no criterion; a review round spent fixing `### Deferrable` findings no one authorized; a follow-up proposed for a risk that was there before the change or is only theoretical; a task session that starts another session the router did not direct. A large diff alone is not.
+- **Engineering**: hunks, hardening or docs without a criterion, review rounds fixing unauthorized `### Deferrable` findings, follow-ups for preexisting or theoretical risks, or task sessions starting sessions without router direction. Diff size alone is no signal.
 - **Testing**: redundant proof: tests above the level `verify` chose, a second test of the same boundary, or a rerun with no new question. Cases that prove different boundaries, and the final scoped run, are not.
 Give one short `/advisor goal` run the goal, criteria, diff stat against base, core files and plan or follow-ups. Ask for `continue` with the criterion, `narrow` with what to drop or defer, or `stop` with what waits for a failure. The advisor cannot widen scope. The user or afk "Decide" chooses for general over signals. For automatic release advisories, follow [version-flow.md](references/version-flow.md). `review_route.py` prompts at a review stop or round cap (advisory).
 
