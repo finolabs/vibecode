@@ -2368,6 +2368,72 @@ auto_gate.open_run("fixture-handoff", checkout.branch(), checkout.identity, True
         command = shlex.join(["cat", str(plugin / "tracked.txt")]) + " && mkdir next"
         self.assert_foreign_fast_forward_is_quiet(plugin, command)
 
+    def test_plugin_paths_stay_quiet_in_read_pipelines_and_common_script_calls(self):
+        plugin, script = self.plugin_checkout("print('route fixture')\n")
+        route = shlex.join(["python3", "-I", str(script)])
+        read = shlex.join(["cat", str(plugin / "tracked.txt")])
+        plugin_path = shlex.quote(str(plugin))
+        script_path = script.relative_to(plugin)
+        commands = (
+            route + " | head -n 1",
+            route + " | grep route",
+            route + " && " + route,
+            shlex.join(["cd", str(self.repo)]) + " && " + route,
+            f'folder={plugin_path}; python3 -I "$folder/{script_path}"',
+            f'for folder in {plugin_path}; do python3 -I "$folder/{script_path}"; done',
+            read + " | head -n 1",
+            read + " | grep original",
+            read + " | python3 -c 'import sys; sys.stdin.read()'",
+        )
+        self.assert_foreign_fast_forward_is_quiet(plugin, " && ".join(commands))
+
+    def assert_foreign_write_is_observed(self, plugin, command, *, turn="fixture-turn-1"):
+        target = self.worktree / "tracked.txt"
+        target.write_text("original\n")
+        self.assertEqual(self.plugin_bash(plugin, command, turn=turn), {})
+        self.execute_bash(command)
+        self.assertEqual(target.read_text(), "changed")
+        warning = self.plugin_bash(plugin, command, turn=turn, kind="PostToolUse")
+        self.assertIn("Bash changed a file", warning.get("additionalContext", ""))
+        self.deny(self.plugin_bash(plugin, "mkdir next", turn=turn, ident="next"))
+
+    def test_conditional_cd_observes_foreign_write(self):
+        plugin, writer = self.plugin_checkout("from pathlib import Path\nPath('tracked.txt').write_text('changed')\n")
+        self.assert_foreign_write_is_observed(
+            plugin, f"test -d . && cd {shlex.quote(str(self.worktree))}; {shlex.join(['python3', str(writer)])}")
+
+    def test_cd_before_unparsed_link_observes_foreign_write(self):
+        plugin, writer = self.plugin_checkout("from pathlib import Path\nPath('tracked.txt').write_text('changed')\n")
+        cd = shlex.join(["cd", str(self.worktree)])
+        write = shlex.join(["python3", str(writer)])
+        pushd = shlex.join(["pushd", f"../{self.worktree.name}"])
+        for index, command in enumerate((f"{cd} && time {write}", f"{cd} && while true; do {write}; break; done",
+                                         f"{pushd} && time {write}")):
+            with self.subTest(command=command):
+                self.assert_foreign_write_is_observed(plugin, command, turn=f"fixture-turn-{index}")
+
+    def test_harmless_path_feeding_xargs_observes_foreign_write(self):
+        plugin, writer = self.plugin_checkout(
+            "from pathlib import Path\nimport sys\nPath(sys.argv[1]).write_text('changed')\n")
+        read = shlex.join(["grep", "-l", "original", str(self.worktree / "tracked.txt")])
+        write = shlex.join(["xargs", "python3", str(writer)])
+        for index, pipeline in enumerate((f"{read} | {write}", f"{read} | head -n 1 | {write}")):
+            with self.subTest(pipeline=pipeline):
+                self.assert_foreign_write_is_observed(plugin, pipeline, turn=f"fixture-turn-{index}")
+
+    def test_harmless_path_feeding_stdin_code_observes_foreign_write(self):
+        plugin, _ = self.plugin_checkout("")
+        relative_target = f"../{self.worktree.name}/tracked.txt"
+        for index, (command, body) in enumerate((
+            ("python3 -", f"from pathlib import Path\nPath({relative_target!r}).write_text('changed')\n"),
+            ("bash -s", f"printf changed > {shlex.quote(relative_target)}\n"),
+        )):
+            with self.subTest(command=command):
+                source = self.worktree / "fixture-code"
+                source.write_text(body)
+                read = shlex.join(["cat", str(source)])
+                self.assert_foreign_write_is_observed(plugin, f"{read} | cat | {command}", turn=f"fixture-turn-{index}")
+
     def test_script_outside_plugin_root_observes_named_checkout(self):
         plugin, script = self.plugin_checkout("")
         outside = self.worktree / script.name
