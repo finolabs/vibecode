@@ -100,7 +100,7 @@ GitHub `origin`, default branch `main`, `.github/workflows/ci.yml` present, `.sp
 
 | Setting | Recommended | Why, or where detected | Saved in |
 | --- | --- | --- | --- |
-| Hide `.finolabs/` from Git | yes | not in `.git/info/exclude` | `.git/info/exclude` |
+| Git | preview local excludes and config, shared ignore removals and hook repairs | detected by `git_setup.py report`; approve each selected change separately | Git local config, `info/exclude`, the root `.gitignore` and the pre-push hook |
 | Agent skills block | add to `CLAUDE.md` (diff shown) | file present, block absent | `CLAUDE.md` |
 | Workflow | Spec Kit | `.specify/` present | Agent skills block line |
 | Checks | `unit=["npm","test"]`, `lint=["npm","run","lint"]` | `package.json` scripts | project checks list |

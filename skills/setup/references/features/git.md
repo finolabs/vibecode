@@ -6,6 +6,7 @@ From the checkout, run `python3 -I <resolved plugin root>/skills/setup/scripts/g
 
 - Machine-local files go in Git's common `info/exclude`, shared by linked worktrees. The list covers `.finolabs/`, `.orchestration/`, `CLAUDE.local.md`, `.claude/settings.local.json`, `.claude/worktrees/`, `AGENTS.afk.md*` and present `.DS_Store`, `__pycache__/` and `*.pyc` paths. Restore a missing `.specify/.gitignore` through Spec Kit setup.
 - For existing shared files hidden by the root `.gitignore`, show each whole line to remove, the paths it hides and any machine-local paths it also hides. An ignore in another source needs review there. The removal becomes one commit of `.gitignore` alone, `Unignore shared project files`. A dirty `.gitignore` or staged work blocks removal. Setup never pushes.
+- If the user asks to share ignore lines with the team, explain that this script only removes lines. Ask the user to approve adding lines to `.gitignore` as a separate change. In Delegation mode `auto`, hand that change to another agent.
 - The local settings are `pull.ff only`, `fetch.prune true`, `rerere.enabled true`, `push.autoSetupRemote true` and `merge.conflictStyle zdiff3` (`diff3` before Git 2.35). Show configured values and where they came from. Keep a different value unless the user picks that change.
 - Repair only this plugin's pre-push hook whose checks script is missing. Show the old and new paths. Leave foreign hooks and `core.hooksPath` alone. Install a new hook through [Verify](verify.md#pre-push-hook-g23-on-request).
 
