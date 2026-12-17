@@ -1,7 +1,10 @@
 """Claude Code's local, per-session typed quota exception mark."""
 
 from contextlib import ExitStack, contextmanager
-import fcntl
+try:
+    import fcntl
+except ImportError:
+    raise ImportError("finolabs-vibecode needs POSIX file APIs (pwd, fcntl) and supports macOS and Linux; on Windows run it under WSL.") from None
 import hashlib
 import json
 import os

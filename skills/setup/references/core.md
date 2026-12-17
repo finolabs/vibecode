@@ -1,6 +1,6 @@
 # The setup flow in Advanced
 
-`/setup` covers user scope, `/setup project` the current repository. Scripts enforce writes; the rest is advisory. Default uses its own screen, then this guide only for the named detection and onboarding steps.
+`/setup` covers user scope, `/setup project` the current repo. Scripts enforce writes. Other steps are advisory. After its screen, Default uses only this guide's named detection and onboarding steps.
 
 ## 1. Detect
 
@@ -10,7 +10,7 @@ Project: git root, default branch, `origin`, `.github/workflows` (names only), `
 
 ## 2. Table
 
-Columns: Setting, Recommended, Why or source, Saved in. Keep recorded values; reshow edits. The last row: grant state only.
+Columns: Setting, Recommended, Why or source, Saved in. Keep saved values. Reshow edits. Last row: grant state only.
 
 | User row | Recommended from | Writer |
 | --- | --- | --- |
@@ -56,7 +56,7 @@ Writer: `instructions_write.py` with `--target <file> --content-file <draft> --b
 
 ## 3. One approval
 
-In Advanced, follow `features/git.md` for separate Git approvals. Show the other rows read-only, with exact values, so no writer preview runs before the yes. Ask once: "Save the settings shown?"
+Use `features/git.md` for separate Advanced Git approvals. Show other rows' exact values read-only so no writer preview runs before the yes. Ask once: "Save the settings shown?"
 Yes: The scan reads each present helper's `--version`; each row's own writer saves it at the listed place, with backups; nothing is sent or granted.
 No: Save and record nothing; the grants below are still asked.
 Undo: Each writer's backup or removal preview.
@@ -66,7 +66,7 @@ One yes covers only the exact values shown. Then, in table order (storage first;
 
 ## 4. Grants
 
-Ask one neutral question per grant in order, only when it can work here and no answer is recorded (a recorded decline counts), with its home's wording and preview. An old word or a sentence that names a grant opens it even when answered.
+In grant order, use each home's wording and preview to ask one neutral question, only when it can work here and no answer is recorded (a recorded decline counts). An old word or a sentence that names a grant opens it even when answered.
 
 | # | Grant | Asked when | Home |
 | --- | --- | --- | --- |
@@ -105,4 +105,4 @@ Written, refused, skipped, open. Print missing companions' install lines, offer 
 
 ## Conversion and recovery
 
-An unconverted install with records uses each feature's legacy preview. `/setup doctor` offers conversion (`convert`) and recovery (`rollback`); on yes, first read that section of [Convert](machine-settings.md#convert).
+Unconverted installs with records use each feature's legacy preview. `/setup doctor` offers `convert` and `rollback`. After a yes, read the matching [Convert](machine-settings.md#convert) section first.
