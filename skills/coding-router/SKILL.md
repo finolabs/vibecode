@@ -9,17 +9,17 @@ For comparable non-code risks (live queries, infrastructure, dashboards, reports
 **Advisory (agent judgment):** Talk to the user in the language they are using, including questions and option labels; keep command names, flags, file paths, skill names and other technical names unchanged. In a user-opened session, validate and record each task ID at start with `python3 -I <this skill folder>/scripts/record.py task --id <id>`.
 ## 1. Inspect before acting
 - In `auto`, the host builds context, writes specs and ordinary Markdown (including plans and tasks), routes and accepts. Delegate long documents, code, tests, reviews, fixes, audio, video, HTML and office files.
-  Minor office edits get two calls per turn for one existing file or to place a finished file by plain `cp` or `mv`. With no usable agent, seek approval for one task in that turn only. `needs-context`, `brief-costs-more` and `hard-grade` never qualify. Owner command: `/delegate host <task>`. Apply `delegate` "Keep or hand off" per task before writes, branches or worktrees (advisory, agent judgment).
+  For a minor office edit, the host gets at most two calls per turn for one existing file or to place one finished file by plain `cp` or `mv`. With no usable agent, seek approval for one task in that turn only. `needs-context`, `brief-costs-more` and `hard-grade` never qualify. Owner command: `/delegate host <task>`. Apply `delegate` "Keep or hand off" per task before writes, branches or worktrees (advisory, agent judgment).
 - In `suggest` or `manual`, route several independent tasks with clear tests or any coordinator-opened task (advisory, agent judgment).
 - On Claude Code with the probe on, a typed `/delegate` is the owner's quota exception for the install they allow that turn.
-- Name the unit (spec phase or equivalent) before branching or opening a PR. Join its integration branch or open one with a draft PR (`commit-messages` "Branches", advisory).
+- Name the unit (spec phase or workflow equivalent) before branching or opening a PR. Join its open integration branch or create one branch and draft PR for it (`commit-messages` "Branches", advisory).
 
-Read goal, criteria, scoped instructions (`AGENTS.md`, `CLAUDE.md`, constitution), ownership, diff, accepted artifacts and decisions, failures, findings and proof. Flag conflicts without favoring recency. Pause dependent work when a source is missing. [Tool choice](references/tool-choice.md) covers reads, output and shell. Record source, task, path, depth and evidence gaps.
+Read goal, criteria, scoped instructions (`AGENTS.md`, `CLAUDE.md`, constitution), ownership, diff, accepted artifacts and decisions, failures, findings and proof. Flag conflicts without favoring recency. Pause dependent work when a source is missing. [Tool choice](references/tool-choice.md) covers reads, large output and shell. Brief receipt (no behavior proof): source, task, path, depth, gaps, evidence limits.
 Once the task is clear, name or rename the session in the title format the session-start rules give (`tidy` "Titles" if absent). Rename when the phase changes (advisory, agent judgment).
 
 ## 2. Pick the workflow path
 
-Read [references/proportion.md](references/proportion.md) before choosing a workflow or planning a spike or view change. Choose before generic process skills, even if another skill asks. Read the first matching adapter from the actual repo and session skill files:
+Read [references/proportion.md](references/proportion.md) before choosing a workflow or planning a spike or view change. Choose before loading any generic process skill, even if requested by another skill. Check actual repo and session skill files, then read the first matching adapter:
 
 | First match | Adapter |
 | --- | --- |
