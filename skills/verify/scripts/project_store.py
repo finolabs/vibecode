@@ -46,13 +46,19 @@ RELEASE_FLOW_KEYS = ('release-branch', 'dev-build')
 RELEASE_BASE = 'release-base'
 RELEASE_SCALE = 'release-scale'
 UNIT_REVIEW = 'unit-review'
-SCALE_FIELDS = {
+BASE_SCALE_FIELDS = {
     'users-and-load': 'Users and load (now and expected)',
     'stage': 'Stage',
     'failure-cost': 'Cost of a failure',
     'simple-answer': 'Simple answer that is enough',
     'revisit-when': 'Revisit when',
 }
+REVIEW_STANCE_FIELDS = {
+    'supported-environments': 'Supported environments',
+    'threat-actors': 'Actors the product defends against',
+    'accepted-risks': 'Risks the owner accepts',
+}
+SCALE_FIELDS = {**BASE_SCALE_FIELDS, **REVIEW_STANCE_FIELDS}
 # The retired 'label' key is still valid in approved files written before 0.4.0.
 SETTING_KEYS = ('ledger', 'tasks', 'parallel', 'parallel-caps', 'label', 'autopilot', 'auto-merge',
                 'decision-matrix', 'deferred-tests', 'hosted-ci', RELEASE_BASE, RELEASE_SCALE, UNIT_REVIEW, *RELEASE_FLOW_KEYS)
@@ -456,7 +462,7 @@ def valid_setting(key, value):
         # bad override never makes the other settings unknown (docs/specs/decision-matrix.md part E2a).
         return isinstance(value, dict)
     if key == RELEASE_SCALE:
-        if (not isinstance(value, dict) or value.keys() != SCALE_FIELDS.keys()
+        if (not isinstance(value, dict) or value.keys() not in (BASE_SCALE_FIELDS.keys(), SCALE_FIELDS.keys())
                 or not all(isinstance(line, str) and 0 < len(line) <= 200 and line == line.strip()
                            and line.isprintable() for line in value.values())):
             return False
@@ -533,7 +539,7 @@ def render_settings(values):
         if key == 'autopilot' and key in values and isinstance(values[key], dict):
             data[key] = {name: values[key][name] for name in AUTOPILOT_KEYS if name in values[key]}
         elif key == RELEASE_SCALE and key in values and valid_setting(key, values[key]):
-            data[key] = {name: values[key][name] for name in SCALE_FIELDS}
+            data[key] = {name: values[key][name] for name in SCALE_FIELDS if name in values[key]}
         elif key in values:
             data[key] = values[key]
     raw = (json.dumps(data, indent=2, ensure_ascii=True) + '\n').encode()
@@ -653,7 +659,7 @@ def release_project_settings(root):
 
 
 def read_release_scale(root, *, stored=None):
-    """The five approved release fields, or None when there is no usable scale."""
+    """The approved release scale with any stance fields, or None when unusable."""
     source, values = release_project_settings(root) if stored is None else stored
     scale = values.get(RELEASE_SCALE)
     return scale if source == 'repository' and valid_setting(RELEASE_SCALE, scale) else None

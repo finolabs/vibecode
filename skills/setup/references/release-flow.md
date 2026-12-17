@@ -8,7 +8,7 @@ For each switch, preview the old and new value at the selected location. At user
 
 For worktree cleanup on a release branch, set its exact remote-tracking ref with `project_progress.py settings --set release-base=refs/remotes/origin/<branch>` from the repository. Clear it with `settings --clear release-base` when the release ends. This approved project setting is separate from the release-flow toggles.
 
-Confirm the project release scale on each new release branch through [the release interview](features/release.md#release-scale).
+Confirm the project release scale and stance on each new release branch through [the release interview](features/release.md#release-scale).
 
 At project scope use `project_progress.py settings --set <key>=<on|off>` inside the repository. It writes the approved `.finolabs/vibecode/settings.json` of the main checkout. These writers enforce the settings and their approval rules. Apply a change only after its own explicit yes. For a switch already on, preview off and ask to turn it off instead.
 

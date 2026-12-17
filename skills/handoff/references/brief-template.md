@@ -15,7 +15,7 @@ For other subagents, copy the whole-file read rule into the prompt.
 [Why this task exists; the decisions it rests on.]
 
 ## Release scale
-[For each implementation or review unit of a release, copy all five lines from the version plan or release record, including the revisit condition. Use an instruction file or constitution that states the scale as the source when present. Security, privacy, data-loss protections and owner rules still apply.]
+[Copy the scale and revisit condition into each release unit brief. Data-loss and exposure protections and the owner's rules apply at every scale. Include the approved stance in every review brief. Use the applicable instructions if they provide it. Without a stance, state that security NEEDS-VALIDATION still blocks.]
 
 ## Relevant files
 - `path/to/file` — [what it is and why it matters]

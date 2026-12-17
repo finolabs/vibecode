@@ -20,7 +20,7 @@ Both are off by default, in every repository and at user scope.
 
 An absent `release_flow` area is normal: doctor does not report it as missing. Unapproved or unreadable project settings read as off for both keys.
 
-The five-line release scale is a separate approved project setting. Confirm it on each new release branch through `/setup release`. See [Version flow](version-flow.md#release-scale-and-proportion) for its advisory checks.
+The release scale and stance share a separate approved project setting. Confirm it on each new release branch through `/setup release`. See [Version flow](version-flow.md#release-scale-and-proportion) for its advisory checks.
 
 ## Commands of a repository
 

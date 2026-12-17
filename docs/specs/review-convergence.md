@@ -33,6 +33,8 @@ Sources:
 - the two 0.3.6 items the owner approved on 01/12/2026: the convergence rule and the property test for a class of inputs;
 - the owner's decisions of 02/12/2026 (recorded in the owner's knowledge base).
 
+The 17/12/2026 owner decision supersedes the security threshold below. See the [current blocking rule](../../skills/review-gate/references/convergence.md).
+
 ## Decisions settled (owner, 02/12/2026)
 
 1. **What blocks.** A review finding blocks a merge only when it does one of these:
