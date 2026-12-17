@@ -100,7 +100,7 @@ GitHub `origin`, default branch `main`, `.github/workflows/ci.yml` present, `.sp
 
 | Setting | Recommended | Why, or where detected | Saved in |
 | --- | --- | --- | --- |
-| Git | preview local excludes and config, shared ignore removals and hook repairs | detected by `git_setup.py report`; approve each selected change separately | Git local config, `info/exclude`, the root `.gitignore` and the pre-push hook |
+| Git | preview local excludes and config, named shared ignore removals and hook repairs | `git_setup.py report`; approve each change separately. Review general rules by hand and explicitly pick removals that can expose other paths or token-bearing files | Git local config, `info/exclude`, the root `.gitignore` and the pre-push hook |
 | Agent skills block | add to `CLAUDE.md` (diff shown) | file present, block absent | `CLAUDE.md` |
 | Workflow | Spec Kit | `.specify/` present | Agent skills block line |
 | Checks | `unit=["npm","test"]`, `lint=["npm","run","lint"]` | `package.json` scripts | project checks list |

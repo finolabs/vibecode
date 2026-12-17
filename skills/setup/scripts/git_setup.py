@@ -1,16 +1,18 @@
 #!/usr/bin/env python3
-"""Report, preview and apply the project Git settings. Previews stay in memory."""
+"""Report, preview and apply the project Git settings."""
 import argparse
 import base64
-from contextlib import ExitStack, contextmanager
+from contextlib import contextmanager
 import fcntl
 from fnmatch import fnmatchcase
+from itertools import chain
 import json
 import os
 from pathlib import Path
 import re
 import subprocess
 import sys
+import tempfile
 import time
 
 sys.dont_write_bytecode = True
@@ -53,7 +55,13 @@ MACHINE = {
     '*.pyc': ':(glob)**/*.pyc',
 }
 CREATED = {'.finolabs/', 'CLAUDE.local.md', '.claude/settings.local.json', 'AGENTS.afk.md*'}
+ARTIFACTS = ('node_modules/', '.venv/', 'build/', 'dist/', 'target/', '.cache/', '.pytest_cache/',
+             '.mypy_cache/', '.ruff_cache/', '*.log', '*.pyo', '*.o', '*.class', '*.artifact')
 MAX_PATHS = 4096
+DISPLAY_PATHS = 20
+MACHINE_SCAN_SECONDS = 1
+UNDO_SECONDS = 10
+BOM = b'\xef\xbb\xbf'
 COPY = 'Paths, ignore lines and current Git config values shown here enter the host model’s context.'
 
 
@@ -115,6 +123,26 @@ def machine_matches(pattern, path):
     return pattern[:-1] in parents if pattern.endswith('/') else fnmatchcase(basename, pattern)
 
 
+def names_shared(pattern, path):
+    name = pattern.removeprefix('/').removesuffix('/')
+    manifest = '.specify/integrations/*.manifest.json'
+    if name == manifest and not pattern.endswith('/'):
+        return fnmatchcase(path, manifest)
+    if not name or any(marker in name for marker in '*?[\\'):
+        return False
+    return (path == name and not pattern.endswith('/')) or path.startswith(name + '/')
+
+
+def token_path(path):
+    parts = path.rstrip('/').split('/')
+    return parts[-1] == '.mcp.json' or '.codex' in parts
+
+
+def list_paths(paths):
+    names = ', '.join(map(quote, paths[:DISPLAY_PATHS]))
+    return f'{names} ({len(paths)} paths total)' if len(paths) > DISPLAY_PATHS else names
+
+
 class Repository:
     def __init__(self, cwd, seconds=10):
         self.root, self.gitdir, self.common = git_metadata.checkout_dirs(cwd)
@@ -129,39 +157,77 @@ class Repository:
             raise Refusal('Git inspection timed out')
         return remaining
 
-    def git(self, *args, codes=(0,), input=None, config=(), cwd=None):
+    def git(self, *args, codes=(0,), input=None, config=(), cwd=None, worktree=None):
+        verb = args[0]
+        if worktree is not None:
+            args = (f'--git-dir={self.gitdir}', f'--work-tree={worktree}', *args)
+            cwd = worktree
         result = checks.git_run(cwd or self.root, *args, input=input, config=config, timeout=self.remaining())
-        if result.returncode not in codes or (args[0] in ('check-ignore', 'ls-files') and result.stderr):
-            raise Refusal(f'git {args[0]} failed; review the repository and try again')
+        if result.returncode not in codes or (verb in ('check-ignore', 'ls-files') and result.stderr):
+            raise Refusal(f'git {verb} failed; review the repository and try again')
         if len(result.stdout) > checks.CAP * 8:
-            raise Refusal(f'git {args[0]} output is too large')
+            raise Refusal(f'git {verb} output is too large')
         return result.returncode, result.stdout
 
-    def tracked(self, patterns, *, others=False):
-        kinds = ('--cached', '--others') if others else ('--cached',)
-        return sorted(set(array(self.git('ls-files', '-z', *kinds, '--', *patterns)[1])))
+    def tracked(self, patterns):
+        return sorted(set(array(self.git('ls-files', '-z', '--cached', '--', *patterns)[1])))
 
-    def ignored(self, paths):
-        if not paths:
-            return {}
-        raw = b''.join(os.fsencode(path) + b'\0' for path in dict.fromkeys(paths))
-        fields = array(self.git('check-ignore', '--no-index', '-v', '-z', '--stdin', input=raw, codes=(0, 1))[1])
-        if len(fields) % 4:
-            raise Refusal('invalid git check-ignore output')
-        return {path: (source, number, pattern) for source, number, pattern, path in
-                zip(fields[::4], fields[1::4], fields[2::4], fields[3::4]) if not pattern.startswith('!')}
+    def ignored(self, paths, *, worktree=None, config=()):
+        paths = list(dict.fromkeys(paths))
+        evidence = {}
+        for start in range(0, len(paths), MAX_PATHS):
+            raw = b''.join(os.fsencode(path) + b'\0' for path in paths[start:start + MAX_PATHS])
+            fields = array(self.git('check-ignore', '--no-index', '-v', '-z', '--stdin', input=raw,
+                                    codes=(0, 1), worktree=worktree, config=config)[1])
+            if len(fields) % 4:
+                raise Refusal('invalid git check-ignore output')
+            evidence.update((path, (source, number, pattern)) for source, number, pattern, path in
+                            zip(fields[::4], fields[1::4], fields[2::4], fields[3::4]) if not pattern.startswith('!'))
+        return evidence
 
-    def paths(self):
-        shared = [path for path in self.tracked(SHARED, others=True) if present(self.root / path)]
-        tracked = self.tracked(MACHINE.values())
-        paths = [path for path in self.tracked(MACHINE.values(), others=True) if present(self.root / path)]
-        machine = {pattern: [path for path in paths if machine_matches(pattern, path)] for pattern in MACHINE}
-        for pattern, matches in machine.items():
-            if pattern.endswith('/') and (self.root / pattern).is_dir():
-                matches.append(pattern)
-        if len(shared) + sum(map(len, machine.values())) > MAX_PATHS:
-            raise Refusal('too many shared or machine-local paths to inspect')
-        return shared, tracked, machine
+    def shared_paths(self):
+        artifacts = (*MACHINE, *ARTIFACTS)
+        excludes = ['--exclude=' + pattern for pattern in artifacts]
+        untracked = array(self.git('ls-files', '-z', '--others', *excludes, '--', *SHARED)[1])
+        paths = sorted(set(untracked) | set(self.tracked(SHARED)))
+        shared = [path for path in paths
+                  if not any(machine_matches(pattern, path) for pattern in artifacts)
+                  and present(self.root / path)]
+        if len(shared) > MAX_PATHS:
+            raise Refusal('too many shared paths to inspect')
+        return shared
+
+    def machine_patterns(self, pending):
+        """Find a witness per requested pattern, including in ignored directories."""
+        pending = set(pending)
+        found = set()
+        scan_deadline = min(self.deadline, time.monotonic() + MACHINE_SCAN_SECONDS)
+
+        def scan_error(error):
+            raise error
+
+        for folder, dirs, files in os.walk(self.root, onerror=scan_error):
+            if time.monotonic() >= scan_deadline:
+                return found, False
+            prefix = os.path.relpath(folder, self.root)
+            if prefix != '.' and ('.git' in dirs or '.git' in files):
+                dirs.clear()
+                continue
+            if '.git' in dirs:
+                dirs.remove('.git')
+            for name in chain((name + '/' for name in dirs), files):
+                if time.monotonic() >= scan_deadline:
+                    return found, False
+                path = name if prefix == '.' else prefix + '/' + name
+                matches = {pattern for pattern in pending if machine_matches(pattern, path)}
+                found.update(matches)
+                pending.difference_update(matches)
+                if not pending:
+                    return found, True
+            # A whole local tree is already covered by its own exclude.
+            dirs[:] = [name for name in dirs if name not in ('.finolabs', '.orchestration')
+                       and (prefix, name) != ('.claude', 'worktrees')]
+        return found, True
 
     def config_values(self, key, *, local=False):
         scope = ('--local', '--no-includes') if local else ('--show-origin', '--includes')
@@ -204,59 +270,78 @@ class Repository:
             return old, None, None
         return old, None, 'no pre-push hook; install it in /setup verify'
 
-    def line_removals(self, shared, ignored, machine, raw):
+    def line_removals(self, shared, evidence, raw, local_excludes, only):
         lines = file_lines(raw)
-        by_line = {}
-        for path in shared:
-            source, number, _ = ignored.get(path, ('', '', ''))
-            if source != '.gitignore':
+        root_hidden = [path for path in shared if evidence.get(path, ('',))[0] == '.gitignore']
+        candidates = {}
+        if not root_hidden:
+            return candidates, {}
+        for index, raw_line in enumerate(lines):
+            self.remaining()
+            line = raw_line.removeprefix(BOM) if index == 0 else raw_line
+            pattern = os.fsdecode(line.rstrip(b'\r\n '))
+            if not pattern or pattern.startswith(('#', '!')):
                 continue
-            index = int(number) - 1
-            if not 0 <= index < len(lines):
-                raise Refusal('.gitignore changed during inspection; preview again')
-            by_line.setdefault(index, []).append(path)
-        if by_line:
-            self.include_shadowed_lines(lines, by_line)
-        result = {}
-        for index, paths in sorted(by_line.items()):
-            line = lines[index].rstrip(b'\r\n')
-            matched = self.ignored_by_rules(lines[index], MACHINE.values())
-            affected = sorted({path for path in machine if path.rstrip('/') in matched or
-                               ignored.get(path, ('', '', ''))[:2] == ('.gitignore', str(index + 1))})
-            result[index] = (line, paths, affected)
-        return result
+            paths = [path for path in root_hidden if names_shared(pattern, path)]
+            if paths:
+                matched = array(self.git('ls-files', '-z', '--others', '--ignored', '--exclude=' + pattern)[1])
+                candidates[index] = (paths, set(matched))
+        if not candidates:
+            return candidates, {}
 
-    def ignored_by_rules(self, rules, patterns):
-        # Match root rules without using the live ignore files or writing a temporary file.
-        excludes = ['--exclude=' + os.fsdecode(line.rstrip(b'\r\n')) for line in file_lines(rules)
-                    if line.strip() and not line.startswith(b'#')]
-        if not excludes:
-            return set()
-        return set(array(self.git('ls-files', '-z', '--cached', '--others', '--ignored',
-                                  *excludes, '--', *patterns)[1]))
+        paths = sorted(set(root_hidden).union(*(matched for _, matched in candidates.values())))
+        hidden = self.ignored(paths)
+        kept = {index + 1: line for index, line in enumerate(lines) if index not in candidates}
+        remaining = self.ignored_after(sorted(hidden), b''.join(kept.values()), local_excludes)
+        visible = hidden.keys() - remaining.keys() - set(shared)
+        picked = {index for index in candidates if f'ignore:{index + 1}' in only}
+        picked_visible = visible
+        if picked and picked != candidates.keys():
+            # An explicit selection can leave another matching rule in place.
+            picked_paths = sorted(set().union(*(candidates[index][1] for index in picked)) & hidden.keys())
+            picked_rules = b''.join(line for index, line in enumerate(lines) if index not in picked)
+            picked_remaining = self.ignored_after(picked_paths, picked_rules, local_excludes)
+            picked_visible = set(picked_paths) - picked_remaining.keys() - set(shared)
+        removals = {index: (lines[index].rstrip(b'\r\n'), names,
+                            sorted(matched & (picked_visible if index in picked else visible)),
+                            any(map(token_path, (matched & hidden.keys()) | set(names))))
+                    for index, (names, matched) in candidates.items()}
+        original_numbers = list(kept)
+        prefix_lines = local_excludes.count(b'\n')
+        shadowed = {}
+        for path in root_hidden:
+            source, number, pattern = remaining.get(path, ('', '', ''))
+            if source == '.gitignore' and int(number) > prefix_lines:
+                shadowed[path] = (source, str(original_numbers[int(number) - prefix_lines - 1]), pattern)
+        return removals, shadowed
 
-    def include_shadowed_lines(self, lines, by_line):
-        # Removing the winning rule can expose another rule that hides the same file.
-        shared = {path for paths in by_line.values() for path in paths}
-        remaining = b''.join(line for index, line in enumerate(lines) if index not in by_line)
-        hidden = self.ignored_by_rules(remaining, SHARED) & shared
-        extra = []
-        if not hidden:
-            return
-        for index, line in reversed(list(enumerate(lines))):
-            if index in by_line or not line.strip() or line.startswith((b'#', b'!')):
-                continue
-            matched = self.ignored_by_rules(line, SHARED) & hidden
-            if matched:
-                by_line[index] = sorted(matched)
-                extra.append(index)
-        for index in reversed(extra):
-            remaining = b''.join(line for n, line in enumerate(lines) if n not in by_line or n == index)
-            if not self.ignored_by_rules(remaining, SHARED) & shared:
-                del by_line[index]
-        remaining = b''.join(line for index, line in enumerate(lines) if index not in by_line)
-        if self.ignored_by_rules(remaining, SHARED) & shared:
-            raise Refusal('overlapping .gitignore rules could not be resolved; review them before applying')
+    def ignored_after(self, paths, root_rules, local_excludes):
+        # Replay Git's ignore lookup in a private directory skeleton. It uses the original
+        # Git metadata and copies only per-directory ignore rules, never candidate file data.
+        # Put the added info/exclude lines before root rules to keep their lower precedence.
+        if local_excludes and root_rules.startswith(BOM):
+            rules = BOM + local_excludes + root_rules[len(BOM):]
+        else:
+            rules = local_excludes + root_rules
+        external = array(self.git('config', '--null', '--path', '--get', 'core.excludesFile', codes=(0, 1))[1])
+        config = ()
+        if external and external[0] and not os.path.isabs(external[0]):
+            config = (f'core.excludesFile={self.root / external[0]}',)
+        with tempfile.TemporaryDirectory(prefix='git-setup-') as directory:
+            worktree = Path(directory)
+            (worktree / '.gitignore').write_bytes(rules)
+            ancestors = path_prefixes(paths)
+            directories = ancestors | {path.rstrip('/') for path in paths if path.endswith('/')}
+            for folder in sorted(directories, key=lambda path: path.count('/')):
+                self.remaining()
+                destination = worktree / folder
+                destination.mkdir()
+                ignore = self.root / folder / '.gitignore'
+                if folder in ancestors and not ignore.is_symlink():
+                    raw, _ = read_target(ignore)
+                    if raw is not None:
+                        (destination / '.gitignore').write_bytes(raw)
+            return self.ignored(paths, worktree=worktree, config=config)
 
     def commit_refusal(self, existing):
         if existing[0] is None:
@@ -287,29 +372,38 @@ class Repository:
             pass  # Git reads and changes only the named values.
         head = self.git('rev-parse', '--verify', 'HEAD', codes=(0, 128))[1]
         ignore, exclude = read_target(self.ignore), read_target(self.exclude)
-        shared, tracked, machine = self.paths()
-        local_paths = sorted({path for paths in machine.values() for path in paths} | set(tracked))
-        evidence = self.ignored([*shared, *local_paths])
-        removals = self.line_removals(shared, evidence, local_paths, ignore[0])
+        shared = self.shared_paths()
+        tracked = self.tracked(MACHINE.values())
+        evidence = self.ignored(shared)
         exclusion_lines = {os.fsdecode(line.rstrip(b'\r\n ')) for line in file_lines(exclude[0])}
-        candidates = {}
-        for pattern, paths in machine.items():
+        missing = []
+        for pattern in MACHINE:
             forms = {pattern, '/' + pattern} if pattern.startswith('.claude/') else {pattern}
             if pattern == '.finolabs/':
                 forms = checks.EXCLUDE_FORMS
-            if (paths or pattern in CREATED) and not exclusion_lines & forms:
-                candidates[f'exclude:{pattern}'] = pattern
+            if not exclusion_lines & forms:
+                missing.append(pattern)
+        inspect = set(missing) - CREATED
+        found, scanned = self.machine_patterns(inspect) if inspect else (set(), True)
+        candidates = {f'exclude:{pattern}': pattern for pattern in missing if pattern in CREATED | found}
+        selected_excludes = b''.join(os.fsencode(pattern) + b'\n' for key, pattern in candidates.items()
+                                     if not only or key in only)
+        removals, shadowed = self.line_removals(shared, evidence, ignore[0], selected_excludes, only)
         effective = self.config_snapshot()
+        rebase_true = self.git('config', '--type=bool', '--get', 'pull.rebase', codes=(0, 1, 128))[1] == b'true\n'
         hook, stale, hook_note = self.hook_state(effective['core.hooksPath'])
         new_hook = None
         config = self.configuration(effective, include_local=True)
         changes = {}
-        notes = []
+        notes = [] if scanned else ['Machine-local artifact scan reached its time limit.']
         for key, (wanted, current, local) in config.items():
             observed = ', '.join(f'{quote(value)} from {quote(origin)}' for origin, value in current) or 'unset'
             item = f'config:{key}'
+            rebase_conflict = key == 'pull.ff' and rebase_true
+            if rebase_conflict:
+                observed += '; effective pull.rebase is true'
             if not current or current[-1][1] != wanted:
-                changes[item] = (f'Set local {key} to {wanted} (current: {observed})', not current)
+                changes[item] = (f'Set local {key} to {wanted} (current: {observed})', not current and not rebase_conflict)
             else:
                 notes.append(f'{key} = {wanted} (current: {observed})')
         for key, pattern in candidates.items():
@@ -325,20 +419,26 @@ class Repository:
                                        os.fsencode(f" -I '{new_path}' run --changed"), 1)
             changes['hook'] = (f'Repair {quote(self.hook)}: {quote(old_path)} → {quote(new_path)}', True)
         blocked = self.commit_refusal(ignore) if removals else None
-        for index, (line, paths, affected) in removals.items():
+        for index, (line, paths, affected, tokens) in removals.items():
             text = (f'Remove .gitignore line {index + 1} {quote(line)}; '
-                    f'hides {", ".join(map(quote, paths))}')
+                    f'matches shared {list_paths(paths)}')
             if affected:
-                text += f'; also hides machine-local {", ".join(map(quote, affected))}'
+                text += f'; can expose {list_paths(affected)}'
+            if tokens:
+                text += '; .mcp.json and .codex/ can hold tokens'
             if blocked:
                 notes.append(f'{text}; unavailable: {blocked}')
             else:
-                changes[f'ignore:{index + 1}'] = (text, True)
+                changes[f'ignore:{index + 1}'] = (text, not affected and not tokens)
         if removals:
-            notes.append(f'.gitignore removal is committed alone as {quote(COMMIT)}; setup never pushes.')
+            notes.append(f'.gitignore is committed alone as {quote(COMMIT)} (unsigned, no user commit hooks). '
+                         'Setup never pushes.')
         for path in shared:
-            if path in evidence and evidence[path][0] != '.gitignore':
-                notes.append(hidden_line(path, evidence[path]) + '; review that ignore source')
+            record = evidence.get(path)
+            if record and (record[0] != '.gitignore' or int(record[1]) - 1 not in removals):
+                notes.append(hidden_line(path, record) + '; review that ignore source by hand')
+            elif path in shadowed:
+                notes.append(hidden_line(path, shadowed[path], still=True) + '; review that rule by hand')
         for path in tracked:
             notes.append(f'Machine-local path {quote(path)} is tracked; review the index in /setup project')
         unknown = set(only) - changes.keys()
@@ -347,7 +447,6 @@ class Repository:
                 raise Refusal(blocked)
             raise Refusal('selected change is unavailable; report again')
         selected = tuple(key for key, (_, recommended) in changes.items() if key in only or (not only and recommended))
-        selected_excludes = b''.join(os.fsencode(candidates[key]) + b'\n' for key in selected if key in candidates)
         removed = {int(key.partition(':')[2]) - 1 for key in selected if key.startswith('ignore:')}
         new_ignore = (b''.join(line for index, line in enumerate(file_lines(ignore[0]))
                                if index not in removed) if removed else None)
@@ -360,23 +459,27 @@ class Repository:
             'head': os.fsdecode(head), 'branch': os.fsdecode(branch[1]), 'data': str(dr.consent_root()),
             'files': [(compact.content_hash(raw), mode) for raw, mode in (ignore, exclude, hook)],
             'changes': changes, 'notes': notes, 'chosen': selected, 'config': config,
-            'paths': [shared, tracked, machine], 'evidence': evidence, 'hooks_paths': effective['core.hooksPath'],
+            'paths': [shared, tracked], 'evidence': evidence, 'hooks_paths': effective['core.hooksPath'],
+            'collateral': {index: paths for index, (_, _, paths, _) in removals.items() if paths},
         }
         return version, selected_excludes, new_ignore, new_hook if 'hook' in selected else None, (ignore, exclude, hook)
 
 
-def hidden_line(path, record):
+def hidden_line(path, record, *, still=False):
     source, number, pattern = record
-    return f'{quote(path)} is hidden by {quote(source)} line {number} {quote(pattern)}'
+    status = 'would still be hidden' if still else 'is hidden'
+    return f'{quote(path)} {status} by {quote(source)} line {number} {quote(pattern)}'
 
 
 def doctor_paths(repo):
-    shared, tracked, machine = repo.paths()
-    actual = {path for paths in machine.values() for path in paths}
-    evidence = repo.ignored([*shared, *sorted(actual)])
+    shared = repo.shared_paths()
+    tracked = repo.tracked(MACHINE.values())
+    actual = array(repo.git('ls-files', '-z', '--others', '--exclude-standard', '--', *MACHINE.values())[1])
+    directories = [pattern for pattern in MACHINE if pattern.endswith('/') and (repo.root / pattern).is_dir()]
+    evidence = repo.ignored([*shared, *tracked, *directories])
     hidden = [hidden_line(path, evidence[path]) for path in shared if path in evidence]
     local = [f'{quote(path)} is tracked' for path in tracked]
-    local.extend(f'{quote(path)} is unhidden' for path in sorted(actual - evidence.keys()))
+    local.extend(f'{quote(path)} is unhidden' for path in sorted((set(actual) | set(directories)) - evidence.keys()))
     if present(repo.root / '.specify') and not present(repo.root / '.specify/.gitignore'):
         local.append('Spec Kit’s .specify/.gitignore is missing; restore it through Spec Kit setup')
     return hidden, local
@@ -531,6 +634,36 @@ def replace(path, old, raw):
             compact.write_target(folder, name, raw, old[1])
 
 
+@contextmanager
+def undo_on_error(repo, backup):
+    steps = []
+    try:
+        yield steps
+    except BaseException:
+        incomplete = []
+        for label, restore, args in reversed(steps):
+            # Give each restoration a chance even if inspection or another undo timed out.
+            repo.deadline = time.monotonic() + UNDO_SECONDS
+            try:
+                restore(*args)
+            except Exception as error:
+                incomplete.append(f'{label} ({type(error).__name__})')
+        if incomplete:
+            print('Undo incomplete. Still changed or unverified: ' + ', '.join(incomplete)
+                  + '. Backup: ' + quote(backup), flush=True)
+        raise
+
+
+def restore_file(path, updated, previous):
+    if read_target(path) != previous:
+        replace(path, updated, previous[0])
+
+
+def verify_unchanged_head(repo, head):
+    if repo.git('rev-parse', '--verify', 'HEAD')[1] != os.fsencode(head):
+        raise Refusal('HEAD changed during the commit; review the backup')
+
+
 def apply(repo, only, digest, yes):
     if not yes or not re.fullmatch(r'[0-9a-f]{64}', digest or ''):
         raise Refusal('clear yes and the full preview digest required')
@@ -545,38 +678,45 @@ def apply(repo, only, digest, yes):
         backup = save_backup(repo, plan, zip((repo.ignore, repo.exclude, repo.hook), old,
                                              (ignore is not None, bool(excludes), hook is not None)))
         print('Backup: ' + quote(backup), flush=True)
-        with ExitStack() as undo:
+        with undo_on_error(repo, backup) as undo:
             for key, (wanted, current, previous) in plan['config'].items():
                 if f'config:{key}' in plan['chosen']:
                     if (repo.config_values(key, local=True) != previous or
                             repo.config_values(key) != [value for pair in current for value in pair]):
                         raise Refusal('a Git value changed since the preview; preview again')
+                    undo.append((key, restore_config, (repo, key, wanted, previous)))
                     repo.git('config', '--local', '--replace-all', key, wanted)
-                    undo.callback(restore_config, repo, key, wanted, previous)
                     if repo.config_values(key)[-1:] != [wanted]:
                         raise Refusal(f'a higher-precedence Git value still controls {key}; review its source')
             if excludes:
-                updated = checks.add_exclude(repo.common, compact.content_hash(old[1][0]), excludes)
-                undo.callback(replace, repo.exclude, updated, old[1][0])
+                raw, mode = old[1]
+                original = raw or b''
+                newline = b'\n' if original and not original.endswith(b'\n') else b''
+                updated = original + newline + excludes, mode if raw is not None else 0o644
+                undo.append((quote(repo.exclude), restore_file, (repo.exclude, updated, old[1])))
+                checks.add_exclude(repo.common, compact.content_hash(raw), excludes)
             if hook is not None:
+                undo.append((quote(repo.hook), restore_file, (repo.hook, (hook, old[2][1]), old[2])))
                 replace(repo.hook, old[2], hook)
-                undo.callback(replace, repo.hook, (hook, old[2][1]), old[2][0])
             if ignore is not None:
                 blocked = repo.commit_refusal(old[0])
                 if blocked:
                     raise Refusal(blocked)
                 if repo.git('rev-parse', '--verify', 'HEAD')[1] != os.fsencode(plan['head']):
                     raise Refusal('HEAD changed since the preview; preview again')
+                undo.append(('HEAD', verify_unchanged_head, (repo, plan['head'])))
+                undo.append((quote(repo.ignore), restore_file, (repo.ignore, (ignore, old[0][1]), old[0])))
                 replace(repo.ignore, old[0], ignore)
-                undo.callback(replace, repo.ignore, (ignore, old[0][1]), old[0][0])
                 repo.git('commit', '--only', '-m', COMMIT, '--', '.gitignore',
                          config=('core.hooksPath=/dev/null', 'commit.gpgSign=false', 'maintenance.auto=false', 'gc.auto=0'))
-            undo.pop_all()
         print('Git: applied.')
 
 
 def restore_config(repo, key, wanted, values):
-    if repo.config_values(key, local=True) != [wanted]:
+    current = repo.config_values(key, local=True)
+    if current == values:
+        return
+    if current != [wanted]:
         raise Refusal('a Git value changed during apply; use the backup')
     repo.git('config', '--local', '--unset-all', key)
     for value in values:

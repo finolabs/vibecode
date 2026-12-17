@@ -1,5 +1,7 @@
 """Exercise project Git setup on synthetic repositories with a synthetic global config."""
 import base64
+from contextlib import redirect_stdout
+import io
 import json
 import os
 from pathlib import Path
@@ -102,9 +104,9 @@ class GitSetupTest(unittest.TestCase):
     def test_shared_patterns_use_git_evidence_and_one_isolated_commit(self):
         paths = (
             'CLAUDE.md', 'AGENTS.md', 'GEMINI.md', '.claude/settings.json', '.claude/commands/test.md',
-            '.claude/agents/test.md', '.claude/skills/test.md', '.agents/skills/test.md', '.codex/config.toml',
+            '.claude/agents/test.md', '.claude/skills/test.md', '.agents/skills/test.md',
             '.claude-plugin/plugin.json', '.codex-plugin/plugin.json', '.antigravity-plugin/plugin.json',
-            '.mcp.json', '.specify/init-options.json', '.specify/integration.json',
+            '.specify/init-options.json', '.specify/integration.json',
             '.specify/integrations/example.manifest.json', '.specify/memory/test.md', '.specify/scripts/test.sh',
             '.specify/templates/test.md', '.specify/workflows/test.md', '.specify/.gitignore', 'specs/test.md',
         )
@@ -113,8 +115,8 @@ class GitSetupTest(unittest.TestCase):
         self.write('.finolabs/vibecode/settings.json')
         self.write('.claude/settings.local.json')
         rules = [
-            '/*.md', '.claude/', '.agents/', '.codex/', '.claude-plugin/', '.codex-plugin/',
-            '.antigravity-plugin/', '.mcp.json', '.specify/init-options.json', '.specify/integration.json',
+            'CLAUDE.md', 'AGENTS.md', 'GEMINI.md', '.claude/', '.agents/', '.claude-plugin/', '.codex-plugin/',
+            '.antigravity-plugin/', '.specify/init-options.json', '.specify/integration.json',
             '.specify/integrations/*.manifest.json', '.specify/memory/', '.specify/scripts/', '.specify/templates/',
             '.specify/workflows/', '.specify/.gitignore', 'specs/',
         ]
@@ -124,7 +126,7 @@ class GitSetupTest(unittest.TestCase):
         before = self.snapshot()
         preview, digest = self.preview()
         self.assertEqual(before, self.snapshot())
-        self.assertIn('also hides machine-local ".claude/settings.local.json"', preview)
+        self.assertIn('Change [ignore:8]', preview)
         self.assertNotIn('.finolabs/vibecode/settings.json', preview)
         for path in paths:
             self.assertIn(json.dumps(path), preview)
@@ -182,11 +184,164 @@ class GitSetupTest(unittest.TestCase):
         for path in ('CLAUDE.md', 'AGENTS.md', 'specs/ready.md'):
             self.write(path)
         output, digest = self.preview()
-        for line in ('[ignore:1]', '[ignore:3]', '[ignore:4]'):
+        self.assertNotIn('[ignore:1]', output)
+        self.assertIn('"CLAUDE.md" would still be hidden by ".gitignore" line 1 "*.md"', output)
+        for line in ('[ignore:3]', '[ignore:4]'):
             self.assertIn(line, output)
         self.apply(digest)
-        self.assertEqual((self.repo / '.gitignore').read_text(), '!AGENTS.md\n!/specs/ready.md\n')
+        self.assertEqual((self.repo / '.gitignore').read_text(), '*.md\n!AGENTS.md\n!/specs/ready.md\n')
         self.assertIn('Git: no changes.', self.apply(self.preview()[1]))
+
+    def test_general_patterns_and_shared_folder_artifacts_are_kept(self):
+        rules = '.DS_Store\n__pycache__/\n*.pyc\nnode_modules/\n*.log\n*.json\n'
+        initial = self.configure_ignores(rules)
+        for path in ('specs/.DS_Store', 'specs/run.log', '.claude/skills/s/scripts/__pycache__/m.pyc',
+                     '.claude/skills/s/node_modules/a/i.js', 'debug.log', 'specs/a.json'):
+            self.write(path)
+        output, digest = self.preview()
+        self.assertNotIn('[ignore:', output)
+        self.assertIn('"specs/a.json" is hidden by ".gitignore" line 6 "*.json"', output)
+        for artifact in ('specs/.DS_Store', 'specs/run.log', '__pycache__/m.pyc', 'node_modules/a/i.js'):
+            self.assertNotIn(artifact, output)
+        self.apply(digest)
+        self.assertEqual(self.git('rev-parse', 'HEAD'), initial)
+        self.assertEqual((self.repo / '.gitignore').read_text(), rules)
+        self.assertEqual(self.git('check-ignore', 'debug.log'), 'debug.log')
+
+    def test_collateral_paths_are_named_and_require_explicit_selection(self):
+        rules = '*.json\n.claude/\n'
+        initial = self.configure_ignores(rules)
+        for path in ('specs/a.json', '.claude/settings.json', 'credentials.json',
+                     '.claude/private-notes.txt', '.claude/local.txt', '.claude/nested/kept.txt'):
+            self.write(path)
+        self.exclude.write_text('/.claude/local.txt\n')
+        self.git('config', '--local', 'core.excludesFile', 'local-ignore')
+        self.write('local-ignore', '/.claude/globally-hidden.txt\n')
+        self.write('.claude/globally-hidden.txt')
+        self.write('.claude/nested/.gitignore', '*\n')
+        output, digest = self.preview()
+        self.assertIn('Keep [ignore:2]', output)
+        self.assertIn('".claude/private-notes.txt"', output)
+        self.assertNotIn('".claude/local.txt"', output)
+        self.assertNotIn('".claude/nested/kept.txt"', output)
+        self.assertNotIn('".claude/globally-hidden.txt"', output)
+        self.assertNotIn('[ignore:1]', output)
+        self.assertNotIn('"credentials.json"', output)
+        self.apply(digest)
+        self.assertEqual(self.git('rev-parse', 'HEAD'), initial)
+        self.assertEqual((self.repo / '.gitignore').read_text(), rules)
+        choice = ('--only', 'ignore:2')
+        _, digest = self.preview(*choice)
+        for index in range(21):
+            self.write(f'.claude/extra-{index:02d}.txt')
+        output, _ = self.preview(*choice)
+        self.assertIn('22 paths', output)
+        self.assertNotIn('".claude/extra-20.txt"', output)
+        self.assertIn('digest mismatch', self.apply(digest, *choice, code=2))
+        _, digest = self.preview(*choice)
+        self.apply(digest, *choice)
+        self.assertEqual((self.repo / '.gitignore').read_text(), '*.json\n')
+        self.assertIn('.claude/private-notes.txt', self.git('ls-files', '--others', '--exclude-standard'))
+
+    def test_token_bearing_paths_require_explicit_selection(self):
+        self.configure_ignores('.mcp.json\n.codex/\n')
+        self.write('.mcp.json')
+        self.write('.codex/config.toml')
+        output, digest = self.preview()
+        self.assertIn('Keep [ignore:1]', output)
+        self.assertIn('Keep [ignore:2]', output)
+        self.assertEqual(output.count('can hold tokens'), 2)
+        self.apply(digest)
+        self.assertEqual((self.repo / '.gitignore').read_text(), '.mcp.json\n.codex/\n')
+
+    def test_commit_timeout_uses_a_separate_undo_budget(self):
+        self.configure_ignores('CLAUDE.md\n')
+        self.write('CLAUDE.md')
+        self.stale()
+        before = self.snapshot()
+        git = git_setup.Repository.git
+
+        def expire_at_commit(repo, *args, **kwargs):
+            if args[0] == 'commit':
+                repo.deadline = 0
+            return git(repo, *args, **kwargs)
+
+        with mock.patch.object(git_setup.run_env, 'environment', return_value=self.env), \
+                mock.patch.object(git_setup.Repository, 'git', expire_at_commit), redirect_stdout(io.StringIO()):
+            repo = git_setup.Repository(self.repo)
+            plan, *_ = repo.plan([])
+            with self.assertRaisesRegex(git_setup.Refusal, 'inspection timed out'):
+                git_setup.apply(git_setup.Repository(self.repo), [], git_setup.compact.digest(plan), True)
+        self.assertEqual(before, self.snapshot())
+
+    def test_failed_undo_names_the_changed_file_and_restores_other_targets(self):
+        self.configure_ignores('CLAUDE.md\n')
+        self.write('CLAUDE.md')
+        self.stale()
+        before = self.snapshot()
+        git = git_setup.Repository.git
+        replace = git_setup.replace
+        before_hook = self.hook.read_bytes()
+
+        def fail_commit(repo, *args, **kwargs):
+            if args[0] == 'commit':
+                raise git_setup.Refusal('fixture commit failure')
+            return git(repo, *args, **kwargs)
+
+        def fail_hook_undo(path, old, raw):
+            if path == self.hook and raw == before_hook:
+                raise OSError('fixture restore failure')
+            replace(path, old, raw)
+
+        output = io.StringIO()
+        with mock.patch.object(git_setup.run_env, 'environment', return_value=self.env), \
+                mock.patch.object(git_setup.Repository, 'git', fail_commit), \
+                mock.patch.object(git_setup, 'replace', fail_hook_undo), redirect_stdout(output):
+            plan, *_ = git_setup.Repository(self.repo).plan([])
+            with self.assertRaisesRegex(git_setup.Refusal, 'fixture commit failure'):
+                git_setup.apply(git_setup.Repository(self.repo), [], git_setup.compact.digest(plan), True)
+        restored_head, restored_files = self.snapshot()
+        self.assertEqual(restored_head, before[0])
+        self.assertNotEqual(self.hook.read_bytes(), before_hook)
+        for path, raw in restored_files:
+            if path != self.hook:
+                self.assertEqual(raw, dict(before[1])[path])
+        backup = self.backup(output.getvalue())
+        self.assertIn(str(self.hook), backup['files'])
+        self.assertRegex(output.getvalue(), r'Undo incomplete[^\n]+pre-push[^\n]+Backup:')
+
+    def test_ignored_environment_with_many_artifacts_leaves_git_setup_available(self):
+        self.configure_ignores('.venv/\n')
+        for index in range(2101):
+            self.write(f'.venv/lib/__pycache__/{index}.pyc')
+        output, digest = self.preview()
+        self.assertIn('Change [config:pull.ff]', output)
+        self.assertIn('Change [exclude:__pycache__/]', output)
+        self.assertIn('Change [exclude:*.pyc]', output)
+        self.assertIn('Change [exclude:.finolabs/]', output)
+        self.write('.venv/lib/__pycache__/another.pyc')
+        self.assertIn('Git: applied.', self.apply(digest))
+        rows = self.doctor()
+        self.assertEqual(rows['Git shared files'][0], 'ok')
+        self.assertEqual(rows['Git machine-local files'][0], 'ok')
+
+    def test_effective_pull_rebase_keeps_fast_forward_only_unselected(self):
+        self.git('config', '--global', 'pull.rebase', 'yes')
+        output, digest = self.preview()
+        self.assertIn('Keep [config:pull.ff]', output)
+        self.assertIn('pull.rebase is true', output)
+        self.apply(digest)
+        self.assertNotIn('pull.ff', self.git('config', '--local', '--name-only', '--list').splitlines())
+        choice = ('--only', 'config:pull.ff')
+        self.apply(self.preview(*choice)[1], *choice)
+        self.assertEqual(self.git('config', '--local', 'pull.ff'), 'only')
+
+    def test_preview_discloses_unsigned_commit_without_user_hooks(self):
+        self.configure_ignores('CLAUDE.md\n')
+        self.write('CLAUDE.md')
+        output, _ = self.preview()
+        self.assertIn('unsigned', output)
+        self.assertIn('no user commit hooks', output)
 
     def test_advanced_preview_selects_one_line_and_preserves_raw_line_endings(self):
         self.configure_ignores('# retain\n\nCLAUDE.md\nAGENTS.md\n')

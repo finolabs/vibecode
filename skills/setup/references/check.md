@@ -14,7 +14,7 @@ Yes: Route a proposed one-line README correction and describe its depth and chec
 No: Leave files and settings unchanged and skip the demonstration; ask later.
 Undo: Nothing changed; ignore the example.
 Choices: "Yes, show the example" / "No, skip the example".
-Offer neutral Yes and No choices with none preselected or marked recommended; a default, a timeout or an auto-selected option never counts as the yes. If accepted, the agent runs that read-only task through `coding-router` and reports what actually happened; the script never executes it. This observes one routing decision, not hook execution or every future task. Observe any other host behavior only with a separate bounded task the user authorizes.
+Offer neutral Yes and No choices with none preselected. A timeout or auto-selection never counts as yes. The script does not run the smoke task. If accepted, the agent runs it through `coding-router` and reports the observed routing decision. Check other host behavior only with a separate approved task.
 
 5. Report the **instruction checklist** below: the script's results for the `S` items, then your grading of the `J` items. Findings go to `/setup instructions` after the user's approval; never edit an instruction file from Check.
 
