@@ -932,7 +932,7 @@
         {"id": "0.4.1/setup-three-commands", "kind": "info", "text": "Default: one screen, one yes. Advanced: One table, one yes. A prompt per grant (/setup output). Preview Git in /setup project and check it in /setup doctor."},
         {"id": "0.4.1/handover-coordinator", "kind": "info", "text": "If the old coordinator is still listed, use afk.py repos coordinator with the verified new session ID."},
         {"id": "0.4.1/delegate-knowledge", "kind": "info", "text": "Tell delegates to put decisions and lessons in their report and skip knowledge-store writes."},
-        {"id": "0.4.1/release-scale", "kind": "info", "text": "Set release-scale in /setup project if your rules give no scale. Confirm it in /setup release."},
+        {"id": "0.4.1/release-scale", "kind": "info", "text": "You may set release-scale in /setup project if your rules give no scale. Confirm it in /setup release."},
         {"id": "0.4.1/unit-review", "kind": "info", "text": "Update every plugin install on this machine before setting release_flow.unit_review or unit-review, as 0.4.0 rejects the settings file and treats every opt-in, including the shared sandbox, as off."}
       ]
     }
