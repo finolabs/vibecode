@@ -8,6 +8,7 @@ import tempfile
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from tests.merge_check_fixture import (
@@ -407,6 +408,30 @@ class VersionFlowTest(unittest.TestCase):
             self.assert_gate(1, "missing part 2/2")
             release["comments"].append(comment(part["body"].replace("part=1/2", "part=2/2")))
             self.assert_gate(0, "MERGE OK")
+
+    def test_version_deadline_is_per_merged_unit(self):
+        import review_carry
+
+        self.repo.settings()
+        self.repo.land(self.repo.unit(2, {"first.py": "first unit\n"}))
+        self.repo.land(self.repo.unit(3, {"second.py": "second unit\n"}))
+        self.repo.release()
+        self.repo.receipt()
+
+        def gh(*args):
+            nonlocal elapsed
+            if args[:2] == ("pr", "view"):
+                elapsed += delays.get(args[2], 0)
+            return self.repo.gh(*args)
+
+        for delays, status, phrase in (
+                ({"2": 70, "3": 70}, 0, "MERGE OK"),
+                ({"2": 121}, 2, "UNKNOWN comparing the local release commits took too long")):
+            with self.subTest(delays=delays):
+                elapsed = 0
+                with (patch.object(mc, "gh", gh),
+                      patch.object(review_carry, "time", SimpleNamespace(monotonic=lambda: elapsed))):
+                    self.assert_gate(status, phrase)
 
     def test_uncovered_commit_needs_code_at_release_head(self):
         self.repo.settings()

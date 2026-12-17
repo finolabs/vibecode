@@ -1872,6 +1872,8 @@ def release_objects(root):
             git = review_carry.Objects(Path(folder), Path(common) / "objects")
             git.env["GIT_ALLOW_PROTOCOL"] = ""
             yield git
+    except review_carry.DeadlineExceeded as error:
+        raise Unknown("comparing the local release commits took too long") from error
     except (review_carry.Unreadable, OSError) as error:
         raise Unknown("the local release objects could not be read") from error
 
@@ -2093,6 +2095,7 @@ def version_coverage(git, root, repo, pr, can_write, *, independent=False, histo
         return set.intersection(*ranges) if ranges else set()
 
     for item in listed_pulls(repo, "merged", "number,mergeCommit", branch):
+        git.renew_deadline()
         merged = (item.get("mergeCommit") or {}).get("oid")
         if not isinstance(merged, str) or not SHA.fullmatch(merged):
             raise Unknown("a merged unit has no merge commit")
@@ -2121,6 +2124,7 @@ def version_coverage(git, root, repo, pr, can_write, *, independent=False, histo
             non_independent.append((number, reviewed_range(landed_base, plain) & by_oid.keys()))
         covered.update(oid for oid in evidence if len(by_oid[oid]) < 2)
 
+    git.renew_deadline()
     uncovered = [oid for oid in by_oid if oid not in covered]
     notes.extend(f"BLOCK independent unit reviews: #{number} has coverage without independent approval"
                  for number, commits in non_independent if (commits - covered) & by_oid.keys())

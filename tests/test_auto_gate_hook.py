@@ -2286,6 +2286,27 @@ auto_gate.open_run("fixture-handoff", checkout.branch(), checkout.identity, True
         target.write_text("A delegate may be writing now\n")
         self.assertEqual(self.bash(command, kind="PostToolUse"), {})
 
+    def test_bash_function_definition_preserves_git_move_and_write_checks(self):
+        source = self.worktree / "delegated.txt"
+        source.write_text("Change from the linked branch\n")
+        self.git("add", "delegated.txt", cwd=self.worktree)
+        self.git("commit", "-qm", "Change branch content", cwd=self.worktree)
+        definition = "m(){ printf '%s\\n' sample; }"
+        command = definition + "\ngit merge --ff-only fixture-linked"
+        self.assertEqual(self.bash(command), {})
+        self.execute_bash(command)
+        self.assertTrue((self.repo / source.name).is_file())
+        with self.subTest(command="merge"):
+            self.assertEqual(self.bash(command, kind="PostToolUse"), {})
+
+        # touch leaves an unlisted write for the post-call check.
+        command = definition + "\ntouch created.txt"
+        self.assertEqual(self.bash(command), {})
+        self.execute_bash(command)
+        warning = self.bash(command, kind="PostToolUse")
+        self.assertIn("Bash changed a file", warning["additionalContext"])
+        self.assertEqual(self.bash("m() { printf x >tracked.txt; }"), {})
+
     def test_bash_write_and_commit_in_one_call_is_observed_in_linked_worktree(self):
         script = self.home / "fixture-write.py"
         script.write_text("from pathlib import Path\nPath('tracked.txt').write_text('New bytes created during the call\\n')\n")

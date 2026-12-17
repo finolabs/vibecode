@@ -19,7 +19,7 @@ import git_metadata
 CHANGELOG = "CHANGELOG.md"
 CHANGELOG_CAP = 1024 * 1024  # bytes
 STEPS = 10  # base merges walked at most
-DEADLINE = 120  # seconds for the whole walk
+DEADLINE = 120  # seconds per object-read budget
 SHA = re.compile(r"[0-9a-f]{40}")
 UNRELEASED = "## [Unreleased]"
 
@@ -32,11 +32,17 @@ class Unreadable(Exception):
     """The walk itself failed, so nothing carries, not even over the merges already proved."""
 
 
+class DeadlineExceeded(Unreadable):
+    def __init__(self):
+        super().__init__("comparing the commits took too long")
+
+
 class Objects:
     """The clone's objects, read by git from an empty repository of our own."""
 
     def __init__(self, folder, objects):
-        self.folder, self.until = folder, time.monotonic() + DEADLINE
+        self.folder = folder
+        self.renew_deadline()
         for name in ("objects/info", "refs"):
             (folder / name).mkdir(parents=True)
         (folder / "HEAD").write_text("ref: refs/heads/none\n")
@@ -48,11 +54,14 @@ class Objects:
                     "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull, "GIT_ATTR_NOSYSTEM": "1",
                     "GIT_NO_LAZY_FETCH": "1", "GIT_NO_REPLACE_OBJECTS": "1", "GIT_TERMINAL_PROMPT": "0"}
 
+    def renew_deadline(self):
+        self.until = time.monotonic() + DEADLINE
+
     def left(self):
         """Seconds left for the walk; past the deadline the walk fails, whatever it has proved."""
         left = self.until - time.monotonic()
         if left <= 0:
-            raise Unreadable("comparing the commits took too long")
+            raise DeadlineExceeded()
         return left
 
     def run(self, *argv, codes=(0,)):
@@ -61,6 +70,8 @@ class Objects:
             done = subprocess.run(["git", f"--git-dir={self.folder}", "-c", "core.commitGraph=false", *argv],
                                   cwd=self.folder, env=self.env, stdin=subprocess.DEVNULL, capture_output=True,
                                   timeout=self.left(), check=False)
+        except subprocess.TimeoutExpired:
+            raise DeadlineExceeded() from None
         except (OSError, subprocess.SubprocessError):
             raise Unreadable("git could not be run") from None
         if done.returncode not in codes:
