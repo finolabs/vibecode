@@ -165,6 +165,7 @@ class SizeLimitTests(unittest.TestCase):
             ("bands", proportion, "in bands such as under 100 users"),
             ("version and unit briefing", proportion, "once in the version plan or release record and copy it into each"),
             ("defer above scale", proportion, "matters only above this scale, with the same revisit condition"),
+            ("floor", proportion, "Data-loss and exposure protections and the owner's rules apply at every scale."),
             ("security rule", proportion, "for stance and security"),
             ("implementation handoff", (ROOT / "skills/handoff/references/brief-template.md").read_text(),
              "Include the approved stance in every review brief."),
