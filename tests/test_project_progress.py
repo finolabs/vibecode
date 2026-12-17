@@ -224,13 +224,16 @@ class ProgressTest(unittest.TestCase):
             "failure-cost": "costs money or time",
             "simple-answer": "Use a single queue.",
             "revisit-when": "Waits exceed 30 seconds.",
+            "supported-environments": "Linux with Python 3.12.",
+            "threat-actors": "Untrusted network clients.",
+            "accepted-risks": "A short outage during upgrades.",
         }
         self.assertTrue(self.pp.set_setting(self.repo, "deferred-tests", "off"))
         with mock.patch("os.getcwd", return_value=str(self.repo)), mock.patch("sys.stdout", new_callable=io.StringIO):
             self.assertEqual(self.pp.main(["settings", "--set", "release-scale=" + json.dumps(scale)]), 0)
             self.assertEqual(self.pp.store.read_release_scale(self.repo), scale)
             self.assertEqual(self.stored()["release-scale"], scale)
-            self.assertIn("release-scale:", self.show_release())
+            self.assertIn(f"release-scale: {json.dumps(scale)} (repository)", self.show_release())
             self.assertEqual(stat.S_IMODE(self.settings_file().stat().st_mode), 0o600)
             self.assertEqual(self.pp.main(["settings", "--clear", "release-scale"]), 0)
         self.assertIsNone(self.pp.store.read_release_scale(self.repo))
@@ -240,13 +243,18 @@ class ProgressTest(unittest.TestCase):
     def test_release_scale_refuses_invalid_or_unapproved_values(self):
         scale = {"users-and-load": "Now low load. Expected low load.", "stage": "public",
                  "failure-cost": "loses data or trust", "simple-answer": "Use one queue.", "revisit-when": "A second team joins."}
+        stance = {"supported-environments": "Linux with Python 3.12.", "threat-actors": "Untrusted network clients.",
+                  "accepted-risks": "A short outage during upgrades."}
         for bad in ("unknown", {}, dict(scale, stage="unknown"), dict(scale, **{"failure-cost": "other"}),
                     dict(scale, **{"users-and-load": "Exactly 53 users"}), dict(scale, **{"simple-answer": " "}),
-                    dict(scale, **{"revisit-when": "Now\nLater"}), dict(scale, extra="other")):
+                    dict(scale, **{"revisit-when": "Now\nLater"}), dict(scale, extra="other"),
+                    dict(scale, **{"supported-environments": stance["supported-environments"]}),
+                    {**scale, **stance, "accepted-risks": "x" * 201}):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 self.pp.set_setting(self.repo, "release-scale", json.dumps(bad))
         self.assertFalse(self.settings_file().exists())
         self.pp.set_setting(self.repo, "release-scale", json.dumps(scale))
+        self.assertEqual(self.pp.store.read_release_scale(self.repo), scale)
         self.settings_file().write_bytes(self.settings_file().read_bytes() + b" ")
         self.assertIsNone(self.pp.store.read_release_scale(self.repo))
         self.assertNotIn("release-scale:", self.show_release())

@@ -37,7 +37,7 @@ Columns: Setting, Recommended, Why or source, Saved in. Keep saved values. Resho
 | Parallel runs; family caps | 3; none | `project_progress.py settings` (`features/delegation.md`) |
 | Ledger link; task file | newest tasks file; pending without metrics consent | `features/project.md` |
 | Test policy; release branch; unit reviews | deferred tests on; release branch off unless found; unit reviews full unless set | `features/release.md`, `release-flow.md` |
-| Release scale | the smallest design for the version's expected users, load, stage and failure cost | `features/project.md` first, `features/release.md` on each new release branch |
+| Release scale | repository evidence for scale and review stance | `features/project.md` first, `features/release.md` on each new release branch |
 | Auto-merge | read-only, shown only when on | none |
 
 Agent skills block, with only the confirmed workflow line, neither when none:

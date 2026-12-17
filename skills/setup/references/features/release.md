@@ -17,7 +17,7 @@ With either source `unapproved` or `unreadable`, change neither value below: res
 
 ## Release scale
 
-For each new release branch, read the current scale from `--show release`. If an instruction file or constitution already states the scale, point to it and skip this question. Otherwise show the recommended five lines first and ask "Is this scale still right for this release?" Put "Keep this scale" first when the five lines still fit, or show the recommended changes first when repository facts have changed. Ask only for missing facts. This answer settles the scope. Any write still needs the exact JSON preview and explicit approval under [project-settings.md](../project-settings.md).
+For each new release branch, read the scale from `--show release`. Follow [the scale source rules](../project-settings.md#release-scale) and skip the question when instructions supply a scale and stance. Otherwise show the recommended eight lines first and ask "Is this scale still right for this release?" Lead with "Keep this scale" when all eight still fit. Use repository evidence to propose updates or fill in a missing stance, and ask only for missing facts. Preview the exact JSON for the same single settings approval.
 
 Copy the result into the version plan or release record and each unit brief. If there is no approved value, propose the smallest scale that fits and continue. An absent or unreadable scale leaves the automatic `over:` check quiet.
 
