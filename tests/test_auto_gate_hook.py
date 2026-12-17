@@ -1462,7 +1462,7 @@ class HostRoleGateTest(unittest.TestCase):
         ignore.write_text('specs/\n')
         self.git('commit', '-qam', 'Hide fixture specs', cwd=self.worktree)
         self.git('config', '--local', 'user.name', 'Fixture', cwd=self.worktree)
-        self.git('config', '--local', 'user.email', 'fixture@example.test', cwd=self.worktree)
+        self.git('config', '--local', 'user.email', 'fixture@example.com', cwd=self.worktree)
         specs = self.worktree / 'specs'
         specs.mkdir()
         (specs / 'plan.md').write_text('Fixture plan\n')

@@ -35,7 +35,7 @@ class GitSetupTest(unittest.TestCase):
         self.repo.mkdir()
         self.git('init', '-q', '-b', 'main')
         self.git('config', '--local', 'user.name', 'Fixture')
-        self.git('config', '--local', 'user.email', 'fixture@example.test')
+        self.git('config', '--local', 'user.email', 'fixture@example.com')
         self.write('original.txt')
         self.write('.gitignore', '# keep this line\n*.artifact\n')
         self.git('add', '.')
