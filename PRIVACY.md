@@ -69,7 +69,7 @@ is broken: capacity reads unknown (`parallel_slots.py` exits 3), the ledger join
 of the folder name, the task file is off, and the session-start line says the settings need setup again.
 An unset file uses the folder name for the ledger, no task file, and a parallel limit of 3 with no caps.
 
-Since 0.4.1 the schema also accepts the release keys `unit-review` (`full` or `light`) and `release-scale` (an object with five text fields). The approved release scale is printed in delegated release-unit briefs.
+Since 0.4.1 the schema also accepts `unit-review` (`full` or `light`) and `release-scale`, an object with five scale fields and, when approved by the owner, three review stance fields (supported environments, actors the product defends against, and accepted risks). Delegated release-unit briefs carry the approved scale. Generated review briefs print the approved scale and stance when saved for the matching project.
 
 `## Project settings`, `## Project labels` and the global `Ledger project:`/`Task file:` lines left in
 `host.md` are never read. Checkup flags an unmatched ledger mapping without disclosing project names.

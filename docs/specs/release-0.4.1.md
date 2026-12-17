@@ -1,14 +1,14 @@
 # Release 0.4.1
 
-Status: in progress. The version branch includes the 40 merged pull requests listed below. The diagram update and release gates are open.
+Status: in progress. The version branch includes the 41 merged pull requests listed below. The diagram update and release gates are open.
 
 ## Why 0.4.1
 
-Setup offers Default or Advanced and previews project Git changes. Release branches collect unit evidence, then run the full suite and one version-wide security review before merge. The release also adds opt-in output cutting, the Claude Code host role gate, and fixes to routing, handovers, updates and cleanup.
+Setup offers Default or Advanced and previews project Git changes. Release branches collect unit evidence, then run the full suite and one version-wide security review before merge. The approved review stance sets which security findings block. The release also adds opt-in output cutting, the Claude Code host role gate, and fixes to routing, handovers, updates and cleanup.
 
 ## Already merged
 
-All 40 first-parent merges in `v0.4.0..c3adc4e8`, in landing order.
+All 41 pull request merges in `v0.4.0..dc993d8d` on the original release branch first-parent history, in landing order.
 
 | PR | Merge | What users see |
 | --- | --- | --- |
@@ -52,6 +52,7 @@ All 40 first-parent merges in `v0.4.0..c3adc4e8`, in landing order.
 | #637 | `0c3fc253` | A typed Claude Code `/delegate` can let one named install pass the reserve or weekly floor that turn. A covered afk grant covers one run. Probing flags identical readings across installs and treats Claude weekly-only readings as having an unknown 5-hour window. |
 | #638 | `a9ea63c0` | Project setup previews Git excludes, config, shared ignore removals and stale pre-push hook repair. Doctor checks those settings, the main checkout and merged worktrees. Approved shared ignore removals form one commit. |
 | #639 | `c3adc4e8` | Bash observation selects foreign checkouts using possible write paths, directory changes and inputs piped to commands that can write. Ordinary read-only operands and the plugin script operand stay out of that selection. |
+| #640 | `dc993d8d` | Setup can save three review stance lines with the five scale lines. Review briefs print saved values or point to applicable instructions and the fallback. In every round with an approved stance, only in-scope Critical or High security findings block, including `NEEDS-VALIDATION`. Without an approved stance, the strict fallback applies. |
 
 ## Release gate
 
@@ -63,66 +64,72 @@ All 40 first-parent merges in `v0.4.0..c3adc4e8`, in landing order.
 
 ## Drift review
 
-The original review covered the 29 merges through `4a6cd3c6`. The rows below record the same surfaces and the changes that reach them in #629–#639. Results refer to the files in this branch. Exact-head release evidence and live host delivery remain open.
+The original review covered the 29 merges through `4a6cd3c6`. The rows below record the same surfaces and the changes that reach them in #629–#640. The last column records the #640 check for each surface. Results refer to the files in this branch. Release evidence for the final head and live host delivery remain open.
 
-| Surface | PRs and what was checked | Result |
-| --- | --- | --- |
-| README skill table and workflow | #629, #632, #635, #636, #639. The coordinator role permits ordinary Markdown. Bash starts and file writes have distinct rules. The workflow calls for head evidence on Light units. | Updated here |
-| README setup table | #634–#638. Default and Advanced, Light units, the release scale, the quota exception and the previewed Git row. | Updated in the merged guidance |
-| README release section and hook inventory | #629, #631–#639. Host-role enforcement, compact handover and read command, quota, release scale, Light units, and project Git setup. | Aligned here with final handover and Light evidence |
-| README diagram alt text and links | #629, #631–#638. Read with both themes. See the diagram rows below. | Open for the diagram pull request |
-| Help skill `afk` | #629, #632, #637. The host role applies under a lease. A covered decision can grant a one-task host exception or one named quota exception. | Aligned here with both grants |
-| Help skill `coding-router` | #629, #632, #634–#637. Per-task routing, ordinary Markdown, plan handoffs, release scale, Light evidence and typed quota exception. | Updated in the merged guidance |
-| Help skill `commit-messages` | #629, #635, #638. Unit branch rules, host routing and separate Git cleanup and setup. | Existing scope fits |
-| Help skill `delegate` | #629, #632, #633, #636, #637, #639. Role gate, recovery, branch starts, 5-hour preference, named quota exception and foreign checkout limits. | Updated in merged guidance and troubleshooting |
-| Help skill `handoff` | #631, #634. The brief carries release scale when available. Compact delivery belongs to `tidy`. | Clarified here |
-| Help skill `plugin-packaging` | #629, #635. Release checklist and delegation. | Same checks, shorter wording here |
-| Help skill `review-gate` | #634, #635, #637. Release scale in review briefs, Light evidence, independence and remaining version code coverage. Review exceptions remain under review policy. | Clarified the Light distinction here |
-| Help skill `security-review-gate` | #634, #635. Release scale informs scope. The version-wide security review still follows the full suite. | Existing scope fits |
-| Help skill `setup` | #629, #632, #634–#638. Default and Advanced, quota, role gate and the project Git row. | Updated in the merged guidance |
-| Help skill `status` | #631, #634, #635. Compact output and release-stage checks leave status reporting and output savings behavior intact. | Existing scope fits |
-| Help skill `tidy` | #629, #631, #638. Saved handover delivery and code, worker limits and cleanup. | Clarified stored-output fallback here |
-| Help skill `ui-review-gate` | #634, #635. The unit gets UI review when due. The diagram update still needs its own UI review. | Existing scope fits |
-| Help skill `update` | #635, #637, #638. Existing update mechanics and new action notes. | Linked the all-install warning here |
-| Help skill `verify` | #629, #634, #635. Worker receipts, targeted test selection, Light test points and exact-head version proof. | Updated in the merged guidance |
-| Help skill `versioning` | #634, #635, #638. Version gates and open diagram review after the latest changes. | Existing scope fits |
-| Help map | #629, #631, #634–#638. Compact budget and code check, wildcard test selection, optional scale and Git preview. | Aligned here with the final command behavior |
-| Help tips | #631, #635, #638. Default versus Advanced, handover after compaction and project Git approval. | Added the handover read tip here |
-| Help troubleshooting | #629, #631–#639. Host write and start recovery, short handover, quota and Git repair. | Fixed foreign checkout selection and Bash-pause wording here |
-| Setup Check | #629, #632, #634–#638. Role gate, typed quota, Light policy and release-scale visibility, Git findings. | Clarified which command uses the scale here |
-| Default setup reference | #635, #636, #638. One exact preview, eligible features only, Git first and Light evidence. | Added the mixed-version warning here |
-| Project settings reference | #634, #635. Scale and unit-review values, precedence, approval and undo. | Added the mixed-version warning here |
-| Release flow setup reference | #634, #635. Scale confirmation, release settings and the unit review link. | Uses the project settings warning |
-| Upgrade notes | #629, #632, #634–#638. Start-only keeps, host role, optional scale and every-install upgrade before either review setting. | Fixed here within the release token budget |
-| Privacy | #629, #631, #634–#638. Gate inputs and counts, compact contents, quota records, Git previews and project release keys. | Added the settings keys and brief disclosure here |
-| Host comparison | #629, #632, #635–#637. Host role under a lease and Light merge authority. | Aligned Light evidence here |
-| Spec index | #629, #631, #634–#639. Superseded gate, compaction, setup, scale, Light units and checkout observation. | Fixed here |
-| Changelog 0.4.1 | #629–#639 and all earlier merges in the table. | Grouped under the dated release here |
-| Version flow, release flow and setup specs | #634, #635, #638. Approved scale, Light evidence and Git setup. | Merged specs describe the current flow |
-| Route evidence, auto gate and token budget specs | #629, #631–#634, #636–#639. Historical write and denial rules are marked superseded. Current start grammar, role policy, compact budget and final checkout rules are documented. | Aligned scope here |
-| `CLAUDE.md` rules | #629, #632, #635–#638. Owner-approved host role, Default, quota and Git texts. The version branch already carries the revised output-hook rule. | Approved text carried by the merge |
-| Delegation and routing references | #629, #632–#634, #636, #637. Role, receipts, plans, fallback quota and scale. | Updated in the merged guidance |
-| Away lease rules | #629, #632, #637. Host role exceptions and the quota grant use the existing decision ladder for covered work. | Updated in the merged guidance |
-| Setup Mode | #629, #632, #634–#636. Auto consent, hosted coverage and role limits. | Updated in the merged guidance |
-| Maintainer guidance | #630, #634. Related places, copy folding, row limit and Git failure. | Fixed here |
-| Plugin manifests and Claude marketplace | #629, #633–#638. Shipped version and startup description across all hosts. | Version stays 0.4.1. Exact-head checks remain open. |
+| Surface | PRs and what was checked | Result | #640 check |
+| --- | --- | --- | --- |
+| README skill table and workflow | #629, #632, #635, #636, #639. The coordinator role permits ordinary Markdown. Bash starts and file writes have distinct rules. The workflow calls for head evidence on Light units. | Updated here | Reviewed. Skill roles and workflow sequence still apply. |
+| README setup table | #634–#638. Default and Advanced, Light units, the release scale, the quota exception and the previewed Git row. | Updated in the merged guidance | Reviewed. The project setup entry points still apply. |
+| README release section and hook inventory | #629, #631–#639. Host-role enforcement, compact handover and read command, quota, release scale, Light units, and project Git setup. | Aligned here with final handover and Light evidence | Release text names the five scale lines and three stance lines. Hook inventory still applies. |
+| README diagram alt text and links | #629, #631–#638. Read with both themes. See the diagram rows below. | Open for the diagram pull request | Reviewed. Descriptions omit the stance. Follow up in the diagram pull request. |
+| Help skill `afk` | #629, #632, #637. The host role applies under a lease. A covered decision can grant a one-task host exception or one named quota exception. | Aligned here with both grants | Reviewed. Lease and grant rules still apply. |
+| Help skill `coding-router` | #629, #632, #634–#637. Per-task routing, ordinary Markdown, plan handoffs, release scale, Light evidence and typed quota exception. | Updated in the merged guidance | Reviewed. Scale guidance points to the proportion reference, which now covers stance. |
+| Help skill `commit-messages` | #629, #635, #638. Unit branch rules, host routing and separate Git cleanup and setup. | Existing scope fits | Reviewed. Commit and branch guidance still applies. |
+| Help skill `delegate` | #629, #632, #633, #636, #637, #639. Role gate, recovery, branch starts, 5-hour preference, named quota exception and foreign checkout limits. | Updated in merged guidance and troubleshooting | Reviewed. Routing and recovery guidance still applies. |
+| Help skill `handoff` | #631, #634. The brief carries release scale when available. Compact delivery belongs to `tidy`. | Clarified here | Merged optional scale, revisit condition and approved stance in release-unit briefs. |
+| Help skill `plugin-packaging` | #629, #635. Release checklist and delegation. | Same checks, shorter wording here | Reviewed. The packaging checklist still applies. |
+| Help skill `review-gate` | #634, #635, #637. Release scale in review briefs, Light evidence, independence and remaining version code coverage. Review exceptions remain under review policy. | Clarified the Light distinction here | Merged the stance rule and review brief fallback with Light unit guidance. |
+| Help skill `security-review-gate` | #634, #635. Release scale informs scope. The version-wide security review still follows the full suite. | Existing scope fits | Merged the in-scope Critical or High threshold and fallback reference. |
+| Help skill `setup` | #629, #632, #634–#638. Default and Advanced, quota, role gate and the project Git row. | Updated in the merged guidance | Merged the joint scale and stance proposal and confirmation. |
+| Help skill `status` | #631, #634, #635. Compact output and release-stage checks leave status reporting and output savings behavior intact. | Existing scope fits | Reviewed. Status reporting still applies. |
+| Help skill `tidy` | #629, #631, #638. Saved handover delivery and code, worker limits and cleanup. | Clarified stored-output fallback here | Reviewed. Handover and cleanup guidance still applies. |
+| Help skill `ui-review-gate` | #634, #635. The unit gets UI review when due. The diagram update still needs its own UI review. | Existing scope fits | Reviewed. UI review triggers still apply. |
+| Help skill `update` | #635, #637, #638. Existing update mechanics and new action notes. | Linked the all-install warning here | Reviewed. The existing upgrade note carries the stance fallback. |
+| Help skill `verify` | #629, #634, #635. Worker receipts, targeted test selection, Light test points and exact-head version proof. | Updated in the merged guidance | Reviewed. Evidence and test scope still apply. |
+| Help skill `versioning` | #634, #635, #638. Version gates and open diagram review after the latest changes. | Existing scope fits | Reviewed. Version gates still apply. |
+| Help map | #629, #631, #634–#638. Compact budget and code check, wildcard test selection, optional scale and Git preview. | Aligned here with the final command behavior | Merged the setup entry, review rule and brief output. |
+| Help tips | #631, #635, #638. Default versus Advanced, handover after compaction and project Git approval. | Added the handover read tip here | Reviewed. Setup and handover tips still apply. |
+| Help troubleshooting | #629, #631–#639. Host write and start recovery, short handover, quota and Git repair. | Fixed foreign checkout selection and Bash-pause wording here | Reviewed. Recovery steps still apply. |
+| Setup Check | #629, #632, #634–#638. Role gate, typed quota, Light policy and release-scale visibility, Git findings. | Clarified which command uses the scale here | Updated the settings report to include the saved stance. |
+| Default setup reference | #635, #636, #638. One exact preview, eligible features only, Git first and Light evidence. | Added the mixed-version warning here | Reviewed. The approval path and upgrade warning still apply. |
+| Project settings reference | #634, #635. Scale and unit-review values, precedence, approval and undo. | Added the mixed-version warning here | Merged the eight-field schema and scale-only option with the upgrade warning. |
+| Release flow setup reference | #634, #635. Scale confirmation, release settings and the unit review link. | Uses the project settings warning | Merged stance confirmation with the unit review settings link. |
+| Upgrade notes | #629, #632, #634–#638. Start-only keeps, host role, optional scale and every-install upgrade before either review setting. | Fixed here within the release token budget | Added the strict fallback to the existing scale note. |
+| Privacy | #629, #631, #634–#638. Gate inputs and counts, compact contents, quota records, Git previews and project release keys. | Added the settings keys and brief disclosure here | Named the optional stance fields and disclosed the generated review brief output. |
+| Host comparison | #629, #632, #635–#637. Host role under a lease and Light merge authority. | Aligned Light evidence here | Reviewed. Release evidence and review sequence still apply. |
+| Spec index | #629, #631, #634–#639. Superseded gate, compaction, setup, scale, Light units and checkout observation. | Fixed here | Linked the current review rule and recorded #640 in version flow. |
+| Changelog 0.4.1 | #629–#639 and all earlier merges in the table. | Grouped under the dated release here | Folded the shipped scale and stance under 0.4.1. |
+| Version flow, release flow and setup specs | #634, #635, #638. Approved scale, Light evidence and Git setup. | Merged specs describe the current flow | Merged stance source, project approval and use in briefs. |
+| Route evidence, auto gate and token budget specs | #629, #631–#634, #636–#639. Historical write and denial rules are marked superseded. Current start grammar, role policy, compact budget and final checkout rules are documented. | Aligned scope here | Reviewed. #640 changes review guidance. Existing evidence rules and token ceilings apply. |
+| `CLAUDE.md` rules | #629, #632, #635–#638. Owner-approved host role, Default, quota and Git texts. The version branch already carries the revised output-hook rule. | Approved text carried by the merge | Merged the approved stance threshold and strict fallback. |
+| Delegation and routing references | #629, #632–#634, #636, #637. Role, receipts, plans, fallback quota and scale. | Updated in the merged guidance | Merged stance and fallback in the proportion and version-flow references. |
+| Away lease rules | #629, #632, #637. Host role exceptions and the quota grant use the existing decision ladder for covered work. | Updated in the merged guidance | Reviewed. The lease decision ladder still applies. |
+| Setup Mode | #629, #632, #634–#636. Auto consent, hosted coverage and role limits. | Updated in the merged guidance | Reviewed. The existing settings approval covers the scale and stance. |
+| Maintainer guidance | #630, #634. Related places, copy folding, row limit and Git failure. | Fixed here | Reviewed. Related-places guidance still applies. |
+| Plugin manifests and Claude marketplace | #629, #633–#638. Shipped version and startup description across all hosts. | Version stays 0.4.1. Exact-head checks remain open. | Reviewed. The 0.4.1 version and descriptions cover the shipped scope. |
+| Reviewer definitions | #640. Code and security reviewer guidance. | Merged | Reviewers apply the approved stance and keep data-loss and exposure protections. |
+| Review specs | #640. Scope, rounds and convergence. | Merged | Current rules point to the stance and fallback. The earlier threshold is marked superseded. |
+| Review and security gate references | #640. Gate skills, convergence and generated brief. | Merged | Both round types use the stance threshold, with the strict fallback when no approved stance applies. |
+| Handoff brief template | #640. Review stance and fallback. | Merged | Review briefs include the stance or state the fallback. |
+| Setup interview references | #640. Core, project and release interviews. | Merged | Setup proposes scale and stance together and confirms them for the next release branch. |
+| Project settings readers and review brief output | #640. All settings reader copies and the brief generator. | Merged | Readers accept five scale fields or all eight fields. Needed review briefs print saved values and give fallback guidance when the saved stance is absent. |
 
 ### Diagrams
 
-Reviewed all ten diagram sources and their two themes. These rows also cover the renders and README descriptions for the next diagram pull request.
+Reviewed all ten diagram sources and their two themes. These rows also cover the renders and README descriptions for the next diagram pull request. The diagram sources give the review sequence without stating a security blocking threshold.
 
-| Diagram | What needs updating | Result |
-| --- | --- | --- |
-| `afk-mechanism` | The decision ladder omits the covered one-task host exception and named quota grant for one run (#632, #637). | Open |
-| `assignment-matrix` | The routing example omits the equal-install 5-hour preference and the owner's named-install quota exception (#633, #637). | Open |
-| `away-decision-sequence` | The decision and dispatch sequence omits the covered host exception and the named quota grant that a start consumes (#632, #637). | Open |
-| `delegation-sequence` | The route and start omit the 5-hour preference and quota mark. Briefs omit release scale. Unit review and merge omit Light evidence and its head-bound merge signal (#633–#635, #637). | Open |
-| `host-vs-vibecode` | The unit merge panel assumes a reviewed unit and omits the Light evidence tiers and uncovered code review at version head (#635). | Open |
-| `request-to-merge` | The proof and approval lanes omit Tiny, Small and Large evidence and the Light merge signal into the release branch (#635). | Open |
-| `session-health` | Compact startup can show the whole handover or its first part with the full read command. Recent stored outputs appear only when there is room. Claude Code can check the handover code in the first reply (#631). | Open |
-| `settings-scopes` | The approval flow needs Default and Advanced. Show Light review settings, project release scale, the Git row and local Git scope (#634, #635, #638). | Open |
-| `skills-architecture` | Show Default and Advanced, project Git and doctor, compact handover priority, and Light units and release scale in the release stage (#631, #634, #635, #638). | Open |
-| `task-lifecycle` | Replace the branch write decision and denial cap with the host role, Markdown limit, office minor edits and owner exception. Keep the recognized Bash start decision. Add Light unit evidence before version tests and review (#629, #632, #635, #636). | Open |
+| Diagram | What needs updating | Result | #640 check |
+| --- | --- | --- | --- |
+| `afk-mechanism` | The decision ladder omits the covered one-task host exception and named quota grant for one run (#632, #637). | Open | Lease and dispatch flow still applies. |
+| `assignment-matrix` | The routing example omits the equal-install 5-hour preference and the owner's named-install quota exception (#633, #637). | Open | Review role assignment still applies. |
+| `away-decision-sequence` | The decision and dispatch sequence omits the covered host exception and the named quota grant that a start consumes (#632, #637). | Open | Away decisions and dispatch still apply. |
+| `delegation-sequence` | The route and start omit the 5-hour preference and quota mark. Briefs omit release scale. Unit review and merge omit Light evidence and its head-bound merge signal (#633–#635, #637). | Open | Show the stance or fallback in the generated review brief. |
+| `host-vs-vibecode` | The unit merge panel assumes a reviewed unit and omits the Light evidence tiers and uncovered code review at version head (#635). | Open | Version security review still follows full tests. |
+| `request-to-merge` | The proof and approval lanes omit Tiny, Small and Large evidence and the Light merge signal into the release branch (#635). | Open | Review order still applies. |
+| `session-health` | Compact startup can show the whole handover or its first part with the full read command. Recent stored outputs appear only when there is room. Claude Code can check the handover code in the first reply (#631). | Open | Session health flow still applies. |
+| `settings-scopes` | The approval flow needs Default and Advanced. Show Light review settings, project release scale, the Git row and local Git scope (#634, #635, #638). | Open | Show the stance with the scale under one project approval. |
+| `skills-architecture` | Show Default and Advanced, project Git and doctor, compact handover priority, and Light units and release scale in the release stage (#631, #634, #635, #638). | Open | Show where setup saves the stance and where security review uses it. |
+| `task-lifecycle` | Replace the branch write decision and denial cap with the host role, Markdown limit, office minor edits and owner exception. Keep the recognized Bash start decision. Add Light unit evidence before version tests and review (#629, #632, #635, #636). | Open | The review loop still applies. |
 
 ## Deferred to 0.4.2
 
