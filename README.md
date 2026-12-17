@@ -45,7 +45,7 @@ Subagents, Claude Code agent teams, Antigravity `/swarm`, `/loop`, `/goal` and s
 | What it is | Helpers inside one host: split one task among agents, or keep an agent taking turns. | A practice around each task: routing, delegation, proof, review and merge gates, on Claude Code, Codex and Antigravity. |
 | Who picks the agent | The host or your prompt, among that vendor's models. | Your decision matrix (or assignment matrix) and each family's remaining quota, across vendors (`delegate`). |
 | What proof is required | Whatever the prompt asks for. | Targeted tests run once, by the delegate, with a passing receipt bound to the checkout's head (`verify`). |
-| Who reviews | Whatever the prompt sets up, within one vendor (`/swarm` includes a verifier). | A fresh-context reviewer from another model family when one is available, with results pinned to the commit. In release flow, units get the code, docs or UI reviews their content needs, and the tested version gets the security review. |
+| Who reviews | Whatever the prompt sets up, within one vendor (`/swarm` includes a verifier). | A fresh-context reviewer from another model family when one is available, with results pinned to the commit. In release flow, Full units get reviews by content. Light units take reviews when their evidence tier or the repository requires them. Security reviews the tested version. |
 | What may merge | Nothing merge-specific: permissions, hooks and sandboxes bound what an agent may run. | `merge_check.py` must pass. A release pull request needs review coverage, full-suite proof and security approval at the head. Merge waits for your go unless auto-merge applies. |
 | What survives the session | Little: results return to the caller; an agent team's config ends with the session (its task list stays on disk), and a Claude Code subagent's optional `memory` persists. | A dispatch ledger, verification receipts, and review markers on the pull request. |
 
@@ -79,12 +79,12 @@ codex plugin add finolabs-vibecode@finolabs
 **Antigravity** (in a terminal):
 
 ```bash
-agy plugin install https://github.com/finolabs/vibecode/tree/v0.4.0
+agy plugin install https://github.com/finolabs/vibecode/tree/v0.4.1
 ```
 
 ## How a change flows
 
-The router sets depth and gates, and verify checks the worker’s own tests and receipt. A standalone pull request carries its required checks and reviews at its head. When release flow applies, reviewed units merge into the release branch before the full suite and version security review. The release gate checks review coverage, tests and security at its head. Merge requires `merge_check.py` and waits for your go unless eligible auto-merge applies.
+The router sets depth and gates, and verify checks the worker’s own tests and receipt. A standalone pull request carries its required checks and reviews at its head. When release flow applies, units land with their required evidence before the full suite and version security review. The release gate checks review coverage, tests and security at its head. A passing Light unit can merge into the release branch under the repository’s rules. Other merges wait for your go or eligible auto-merge.
 
 <p align="center">
   <picture>
@@ -138,8 +138,8 @@ You were given this repository's link to install it for the user. Follow these s
    | --- | --- |
    | Claude Code | `claude plugin marketplace add finolabs/plugins`, then `claude plugin install finolabs-vibecode@finolabs` |
    | Codex | `codex plugin marketplace add finolabs/plugins`, then `codex plugin add finolabs-vibecode@finolabs` |
-   | Antigravity | `agy plugin install https://github.com/finolabs/vibecode/tree/v0.4.0` |
-   | Other agents | `npx skills add https://github.com/finolabs/vibecode/tree/v0.4.0 -a <agent>` |
+   | Antigravity | `agy plugin install https://github.com/finolabs/vibecode/tree/v0.4.1` |
+   | Other agents | `npx skills add https://github.com/finolabs/vibecode/tree/v0.4.1 -a <agent>` |
 
 5. **Verify** that `claude plugin list`, `codex plugin list` or `agy plugin list` shows `finolabs-vibecode`. Report the command output to the user, and report any failure as it is.
 6. **Hand over to the user.** Plugins load when a session starts. Tell the user, in one message and in this order: open a new session; type `/finolabs-vibecode:help` (`$help` on Codex); then `/setup` (`$setup` on Codex), and `/setup project` in a repository. Only the user can start these, because setup interviews them before it writes host config and instructions. Tell them `/setup instructions` (choose user scope for their working contract) comes after their first result, or right after setup on Codex.
@@ -264,7 +264,7 @@ Codex runs a plugin's hooks only after you trust them: open `/hooks` once in a n
 ### Antigravity
 
 ```bash
-agy plugin install https://github.com/finolabs/vibecode/tree/v0.4.0
+agy plugin install https://github.com/finolabs/vibecode/tree/v0.4.1
 ```
 
 The following distinguishes shipped support from live delivery; local tests do not prove a host ran a hook.
@@ -288,7 +288,7 @@ See [context snapshot](docs/specs/context-snapshot.md), [compaction delivery](do
 ### Single skills, any agent
 
 ```bash
-npx skills add https://github.com/finolabs/vibecode/tree/v0.4.0
+npx skills add https://github.com/finolabs/vibecode/tree/v0.4.1
 ```
 
 The installer lists the skills to choose from; `--skill <name>` takes one directly and `-a <agent>` picks the agent. It copies editable files into your project (or, with `-g`, for every project); to move to a newer release, run the command again with its tag. The plugin path also carries the agents, the session hook and the Antigravity rule, which single-skill installs leave out.
@@ -482,11 +482,11 @@ One engineering practice for AI coding agents, packaged as a single plugin with 
 
 The [0.2.0 changes](CHANGELOG.md#020---2026-11-08) include [review roles, the navigator and verification receipts](docs/specs/agent-roles.md), [setup modes and companions](docs/specs/setup-restructure.md), [run hygiene](docs/specs/run-hygiene.md), [work records](docs/specs/work-tracking.md), [quota on demand](docs/specs/quota-on-demand.md) and [parallel slots](docs/specs/parallel-instances.md). [`route_task.py`](scripts/route_task.py) prints the budget and run form for the tier and effort of the first candidate the resolver (`decision_matrix.py resolve` or `route_pick.py pick`) printed; the resolver alone decides models, efforts and order.
 
-Preparing 0.4.1 ([release record](docs/specs/release-0.4.1.md)):
+Release 0.4.1 ([release record](docs/specs/release-0.4.1.md)):
 
 - **Simpler setup.** `/setup` and `/setup project` offer Default with one screen of exact changes and one approval, or Advanced with a settings table and a separate question for each permission. The project Git row previews excludes, config, shared ignore removals and stale hook repair. `/setup doctor` checks Git and offers fixes individually. `/setup roles` now opens delegation. Doctor offers assignment-matrix conversion. Project instructions can add a separately approved Claude companion.
-- **One review and test sequence per version.** With an open release branch, units get their content reviews, the full suite runs at the version head, and one security review covers the version. Fix reviews cover the fix and its open findings.
-- **Release scale.** Set the first scale in `/setup project` and confirm it on each new release branch in `/setup release`. The scale covers users and load, stage, failure cost, the simplest sufficient design and when to revisit it. Its review stance adds supported environments, actors and accepted risks. Plans and briefs carry the scale and stance from approved project settings or applicable instructions. `release_stage.py` flags oversized or growing units, excessive test plans, more units than planned and overlapping small pull requests. Its `over:` advisories never block.
+- **One review and test sequence per version.** With an open release branch, Full units follow the normal review rules. Light units need evidence at their head based on size and sensitivity. The full suite, any uncovered code reviews and one security review run at the version head. Fix reviews cover the fix and its open findings.
+- **Release scale.** Set an optional scale in `/setup project` and confirm it on each new release branch in `/setup release`. The five scale lines cover users and load, stage, failure cost, the simplest sufficient design and when to revisit it. The three review stance lines cover supported environments, actors the product defends against and accepted risks. Plans and briefs carry the scale and stance from approved project settings or applicable instructions. `release_stage.py` flags oversized or growing units, excessive test plans, more units than planned and overlapping small pull requests. Its `over:` advisories never block.
 - **Release stage and test list.** `release_stage.py` reports what comes next. It uses the open release pull request's head or, before that pull request opens, the hosted release branch head. Claude Code and Codex show the saved stage at session start and after compaction, and Claude Code reminds you after a merge and at the release branch's test stage. Review briefs name the stage and scope fix reviews to the fix. `select_tests.py --all` lists the full suite, and a full `heavy_run.py run --batch` on a different branch prints an advisory. In this repository, unit pull requests into `dev/v*` run the light CI checks. Other pull requests and pushes to `main` run the test shards. [Version flow](docs/specs/version-flow.md)
 - **Opt-in output cutting.** Use `/setup output` and `output.py find` to reopen saved details. Routing also skips installs or Antigravity model pools with a recorded quota failure until they can run again.
 - **Owner quota exception.** On Claude Code with the quota probe on, type `/delegate` to allow a named install below its 10% reserve or weekly floor for that turn. A covered afk decision can allow one run. See the [quota exception](docs/specs/owner-quota-exception.md).
@@ -633,7 +633,7 @@ For release integration, record the exact remote-tracking ref with `project_prog
 
 After `setup` records your chosen native threshold, `tidy` checks supplied token usage with `scripts/context_steward.py`. The script returns `ok` below the first nudge band (default 85% of that threshold) and `prepare` from that band to below the threshold. At the threshold it returns `wait` while a unit of work is unfinished, otherwise `compact`: ask you to compact, or propose a fresh session with a handover after the story closes. The host enforces its threshold; the model judges the safe boundary, with one bounded question to the small host model when needed. No threshold is invented, no session is started and no compaction command is sent automatically. A `compact` result with an unknown boundary still needs the agent to settle that boundary; it is not permission to compact.
 
-On `prepare`, the working agent writes its handover through `python3 -I <plugin root>/scripts/handover_state.py write --session <id>` (optional `--repo <path>`), with UTF-8 text on stdin. `read --session <id>` returns only safe text younger than 24 hours. The local file is private (0600 in a 0700 folder), limited to 8 KiB, and never sent by these scripts or included in metrics; at most 20 files are kept. After compaction on Claude Code and Codex, the session-start hook budgets 9,500 UTF-8 bytes for its entire output. It shows the saved handover whole if it fits and gives the exact read command if it is incomplete or unreadable. Writing the handover and running the threshold script are advisory agent actions; the scripts enforce the limits and action table. Vendor docs (07/11/2026; Codex 0.167.0) document SessionStart `source: compact` delivery on both Claude Code and Codex; live delivery/order in this plugin remains unverified. Claude Code PreCompact stdout feeds summary instructions; on Codex a plain-text reminder does not reach the model. Write the handover on `prepare`, before compaction (advisory, agent judgment). The standalone `tidy` skill carries the threshold script and keeps the manual handover procedure; automatic handover re-injection requires the plugin. See the [design and acceptance criteria](docs/specs/compaction-steward.md) and [privacy details](PRIVACY.md#compaction-handover).
+On `prepare`, the working agent writes its handover through `python3 -I <plugin root>/scripts/handover_state.py write --session <id>` (optional `--repo <path>`), with UTF-8 text on stdin. `read --session <id>` returns only safe text younger than 24 hours. The local file is private (0600 in a 0700 folder), limited to 8 KiB, and never sent by these scripts or included in metrics; at most 20 files are kept. After compaction on Claude Code and Codex, the session-start hook budgets 9,500 UTF-8 bytes for its entire output. It shows the whole handover or an excerpt with the exact read command. Recent stored outputs appear only if there is room. On Claude Code, `handover_state.py check --session <id>` checks delivery and the first reply for the handover code. Writing the handover and running the threshold script are advisory agent actions; the scripts enforce the limits and action table. Vendor docs (07/11/2026; Codex 0.167.0) document SessionStart `source: compact` delivery on both Claude Code and Codex; live delivery/order in this plugin remains unverified. Claude Code PreCompact stdout feeds summary instructions; on Codex a plain-text reminder does not reach the model. Write the handover on `prepare`, before compaction (advisory, agent judgment). The standalone `tidy` skill carries the threshold script and keeps the manual handover procedure; automatic handover re-injection requires the plugin. See the [design and acceptance criteria](docs/specs/compaction-steward.md) and [privacy details](PRIVACY.md#compaction-handover).
 
 Claude Code and Antigravity (not Codex): when you opt in through `setup`, your status line records the current context size (token counts only, no conversation content) with `scripts/context_snapshot.py record`. `read` and `check` then give the steward a fresh real reading, and, on Claude Code, session start shows it. Setup never edits an existing status line; it prints a recipe instead. See the [design](docs/specs/context-snapshot.md).
 
@@ -683,7 +683,7 @@ Claude Code and Codex, on by default: the compaction nudge, a `UserPromptSubmit`
 
 ### One delegated task, and a decision while you are away
 
-In [One delegated task, dispatch to merge](docs/diagrams/delegation-sequence-light.html) ([dark](docs/diagrams/delegation-sequence-dark.html)), the coordinator gives the worker a brief and takes the exact host label and log stem from `ledger.py start --details`. The coordinator checks the worker’s own receipt. In release flow, reviewed units merge before the full suite and version security review. In [A decision while you are away](docs/diagrams/away-decision-sequence-light.html) ([dark](docs/diagrams/away-decision-sequence-dark.html)), the session running `/afk` gathers work, asks which repositories to cover and takes their questions in turn. The credential floor is checked first. GitHub organization and GraphQL requests and targets outside the covered repository are Tier 3, as are enabled default-branch guard refusals and unsafe requests.
+In [One delegated task, dispatch to merge](docs/diagrams/delegation-sequence-light.html) ([dark](docs/diagrams/delegation-sequence-dark.html)), the coordinator gives the worker a brief and takes the exact host label and log stem from `ledger.py start --details`. The coordinator checks the worker’s own receipt. In release flow, Full or Light unit evidence comes before the full suite and version security review. In [A decision while you are away](docs/diagrams/away-decision-sequence-light.html) ([dark](docs/diagrams/away-decision-sequence-dark.html)), the session running `/afk` gathers work, asks which repositories to cover and takes their questions in turn. The credential floor is checked first. GitHub organization and GraphQL requests and targets outside the covered repository are Tier 3, as are enabled default-branch guard refusals and unsafe requests.
 
 <p align="center">
   <picture>
@@ -725,7 +725,7 @@ The main preferences are yours. They live in the machine settings (`delegation` 
 
 For Delegation mode `auto`, `/setup mode auto-gate on` offers a separate opt-in on Claude Code. The hook checks covered file writes, Bash writes and implementation Skill calls. The host and its subagents share 12,000 Markdown characters per turn. The crossing call passes. Hand off the rest with the written text as its start. A keep or handoff opens recognized Bash branch or worktree starts for 14 days. For a new worktree, record the handoff with `ledger.py start --kind implement --branch <name> --checkout <path>`, create the worktree separately, then dispatch. The hook reads paths and commands in memory, allows silently on errors and skips Monitor. The host role is advisory outside the hook's coverage, including on Antigravity and Codex. See [auto gate coverage](skills/delegate/references/modes.md#auto-enforcement) and [troubleshooting](skills/help/references/troubleshooting.md#troubleshooting).
 
-Hand off a denied host write or follow the [Host exception](skills/delegate/references/route.md#host-exception) when no agent is usable. On Claude Code you can also type `/delegate host <task>` to let the host do one task on the first branch it writes to that turn. A model Skill call grants nothing. Turn the gate off with `/setup mode auto-gate off` or `FNL_AUTO_GATE=off`. `merge_check.py` adds an advisory note about agent commits with no dispatch or keep. [Route evidence](docs/specs/route-evidence.md).
+Hand off a denied host write or follow the [Host exception](skills/delegate/references/route.md#host-exception) when no agent is usable. On Claude Code you can also type `/delegate host <task>` to let the host do one task on the branch of its first held write or recognized branch start that turn. A model Skill call grants nothing. Turn the gate off with `/setup mode auto-gate off` or `FNL_AUTO_GATE=off`. `merge_check.py` adds an advisory note about agent commits with no dispatch or keep. [Route evidence](docs/specs/route-evidence.md).
 
 Setup is user-invoked on Claude Code through `disable-model-invocation: true`. Codex and Antigravity have no verified equivalent; their invocation policy remains unverified.
 
@@ -746,7 +746,7 @@ Start any of them with `/setup` (on Codex, also `$setup instructions` right afte
 
 Published by [FINOLABS](https://github.com/finolabs) and listed in its plugin catalog, [finolabs/plugins](https://github.com/finolabs/plugins). Maintained by [Fioenix](https://github.com/fioenix).
 
-It targets Claude Code, Codex and Antigravity from one `skills/` folder, and can hand tasks to ZCode. Release documented here: **0.4.0** (phase 0; see `versioning` and the [release record](docs/specs/release-0.4.0.md)). Published releases are listed on [GitHub](https://github.com/finolabs/vibecode/releases). The repository also tracks the [0.4.1 release gate](docs/specs/release-0.4.1.md).
+It targets Claude Code, Codex and Antigravity from one `skills/` folder, and can hand tasks to ZCode. Release documented here: **0.4.1** (phase 0, under the `versioning` rules). See the [release record](docs/specs/release-0.4.1.md) for release evidence and [GitHub](https://github.com/finolabs/vibecode/releases) for published releases.
 
 ## Contributing
 

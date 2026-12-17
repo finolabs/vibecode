@@ -1,6 +1,6 @@
 # README standard and checklist
 
-The README of a plugin or skill repository is read by two audiences: people deciding whether to install it, and AI agents asked to install it for them. This standard fixes the sections both need, in order, and a checklist that proves the README agrees with what the repository ships. Read it on every release (`versioning` "Cadence") and in any pull request that adds, removes or renames a skill, agent, command or host.
+Use this README structure and checklist for readers and agents installing the plugin. Check what ships at every release (`versioning` "Cadence") and in any pull request that adds, removes or renames a skill, agent, command or host.
 
 A repository that is not a plugin or skill package (it has no host manifest) needs only the header, What you get and Install; the other sections it has keep their order. It applies the checklist items that fit and skips the skills, agents, commands and host items.
 
@@ -124,9 +124,9 @@ A house style (colours, catalog, wording rules of an organization) belongs in th
 
 ## In a release
 
-In `auto`, delegate the checks and fixes below.
+In `auto`, delegate these steps.
 
-1. Run the script and walk the agent items above on the release branch.
-2. Fix each FAIL in the release pull request. For an item you do not fix, write one line in the pull request body: the item id, why not, and who decides.
-3. List PENDING owner decisions in the release proposal; the release waits for them only when the owner says so.
-4. Rerun the script on the final commit before the tag.
+1. Run the script and agent checks on the release branch.
+2. Fix FAILs or record each item ID, reason and decision owner in the release pull request.
+3. List PENDING decisions in the release proposal. Wait for the decisions the owner requires.
+4. Rerun the script before tagging the final commit.

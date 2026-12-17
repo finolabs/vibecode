@@ -1,6 +1,6 @@
 # Route evidence: delegate by the matrix, per branch
 
-Status: accepted; the owner approved the rule text in "Rule text" and decisions D1 to D6 as recommended on 15/12/2026; the owner approved the handoff and file-target rules on 16/12/2026. Rule and code land together in one pull request for 0.4.1.
+Status: accepted; the owner approved the rule text in "Rule text" and decisions D1 to D6 as recommended on 15/12/2026; the owner approved the handoff and file-target rules on 16/12/2026. The branch-write rules below record the development design. The host role gate governs writes in 0.4.1.
 
 > The [host role gate](host-role-gate.md) supersedes the historical write, subagent, denial-count and keep rules below for 0.4.1. Current decisions still open recognized Bash starts for 14 days. The lexical start grammar and route evidence remain applicable.
 
@@ -39,7 +39,7 @@ The owner agreed (15/12/2026) to specify three changes:
 
 **Lifetime.** The denial window runs for 14 days from its first denial. The latest decision is current for 14 days from `decided` and clears any prior denial fields. A denial after a handoff is stored alongside the decision and preserves `decided`. When the decision expires, the branch is undecided. Under the existing lock, a writer retires expired records and the oldest records beyond 256 files per repository key. The older eight-hour repository files are ignored.
 
-**Denial cap.** The atomic state update under the existing lock counts at most three denials. At the cap each later call in the window prints one fixed `hookSpecificOutput.additionalContext` line saying either no keep or handoff is recorded, or no keep is recorded after the handoff. It omits `permissionDecision` and proceeds through normal host permissions. The 0.4.1-dev branch format remains readable: a current decision is honored and `denied` without a count counts as one. A count must be an integer from 1 to 3 with a valid `denied` timestamp. Invalid state allows silently.
+**Denial cap.** The atomic state update under the existing lock counts at most three denials. At the cap each later call in the window prints one fixed `hookSpecificOutput.additionalContext` line saying either no keep or handoff is recorded, or no keep is recorded after the handoff. It omits `permissionDecision` and proceeds through normal host permissions. The branch format from 0.4.1 development builds remains readable: a current decision is honored and `denied` without a count counts as one. A count must be an integer from 1 to 3 with a valid `denied` timestamp. Invalid state allows silently.
 
 **Known limits.** A second task on a branch with a current keep gets no separate prompt. The Claude Code gate leaves shell writes through Python, `sed` or other commands to normal permissions. A host can write through its own subagent after a handoff.
 

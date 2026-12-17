@@ -925,41 +925,15 @@
     {
       "version": "0.4.1",
       "items": [
-        {
-          "id": "0.4.1/auto-gate-branch",
-          "kind": "info",
-          "text": "Rerun /setup instructions. In auto, the host writes ordinary Markdown, plans and tasks. The call that reaches 12,000 Markdown characters in a turn passes. Hand off the rest with that text."
-        },
-        {
-          "id": "0.4.1/quota-exception",
-          "kind": "info",
-          "text": "With probing on, type /delegate on Claude Code for a named install below reserve or weekly floor. An afk grant covers one run."
-        },
-        {
-          "id": "0.4.1/keep-missing",
-          "kind": "info",
-          "text": "record.py keep --reason needs-context needs --missing: live-state, user-turns, observed-only or too-large."
-        },
-        {
-          "id": "0.4.1/version-flow",
-          "kind": "info",
-          "text": "With release-branch on, the full suite and security review run once per open version (hotfixes and one-unit releases keep both). Keep security per unit with add=security."
-        },
-        {
-          "id": "0.4.1/setup-three-commands",
-          "kind": "info",
-          "text": "Default: one screen, one yes. Advanced: One table, one yes. A prompt per grant (/setup output). Rerun /setup instructions. Git preview (ignores, config, hooks) and doctor."
-        },
-        {
-          "id": "0.4.1/handover-coordinator",
-          "kind": "info",
-          "text": "After switching coordinators, run afk.py repos coordinator with the new session's verified ID if the registry still names the old one."
-        },
-        {
-          "id": "0.4.1/delegate-knowledge",
-          "kind": "info",
-          "text": "Add to kept delegate briefs: write to no knowledge store; put decisions and lessons in the report."
-        }
+        {"id": "0.4.1/auto-gate-branch", "kind": "info", "text": "Rerun /setup instructions for the host role. Hand off the rest after reaching 12,000 Markdown characters in a turn, or type /delegate host <task>. A keep opens recognized Bash starts only."},
+        {"id": "0.4.1/quota-exception", "kind": "info", "text": "With probing on, type /delegate on Claude Code to allow a named install below reserve or weekly floor this turn. An afk grant covers one run."},
+        {"id": "0.4.1/keep-missing", "kind": "info", "text": "record.py keep --reason needs-context needs --missing: live-state, user-turns, observed-only or too-large."},
+        {"id": "0.4.1/version-flow", "kind": "info", "text": "With release branches on, run full tests and security once per version. Keep both for hotfixes and one-unit releases. Keep unit security with add=security."},
+        {"id": "0.4.1/setup-three-commands", "kind": "info", "text": "Default: one screen, one yes. Advanced: One table, one yes. A prompt per grant (/setup output). Preview Git in /setup project and check it in /setup doctor."},
+        {"id": "0.4.1/handover-coordinator", "kind": "info", "text": "If the old coordinator is still listed, use afk.py repos coordinator with the verified new session ID."},
+        {"id": "0.4.1/delegate-knowledge", "kind": "info", "text": "Tell delegates to put decisions and lessons in their report and skip knowledge-store writes."},
+        {"id": "0.4.1/release-scale", "kind": "info", "text": "Set an optional scale in /setup project and confirm it in /setup release. Without the three stance lines in the scale or an approved stance in instructions, security NEEDS-VALIDATION still blocks."},
+        {"id": "0.4.1/unit-review", "kind": "info", "text": "Update every plugin install on this machine before setting release_flow.unit_review or unit-review, as 0.4.0 rejects the settings file and treats every opt-in, including the shared sandbox, as off."}
       ]
     }
   ]

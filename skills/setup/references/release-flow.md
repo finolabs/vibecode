@@ -4,7 +4,7 @@ Use [interview.md](interview.md) for the previews and decisions below (advisory,
 
 From a checkout, `dev_build.py show` (in the `verify` skill) reads both effective values, their sources and the approved commands. Both switches default to off. An approved project value wins over the user value. Unapproved or unreadable project settings read as off.
 
-For each switch, preview the old and new value at the selected location. At user scope change only that field of `release_flow` in the data root's `settings.json` with `settings_setup.py set release_flow` as in the core conversion procedure. It uses booleans and requires conversion. Start with both off when the area is absent.
+For each switch, preview the old and new value at the selected location. At user scope change only that field of `release_flow` in the data root's `settings.json` with `settings_setup.py set release_flow` as in the core conversion procedure. It uses booleans and requires conversion. Start with both off when the area is absent. For unit reviews, follow [Project settings](project-settings.md#unit-reviews).
 
 For worktree cleanup on a release branch, set its exact remote-tracking ref with `project_progress.py settings --set release-base=refs/remotes/origin/<branch>` from the repository. Clear it with `settings --clear release-base` when the release ends. This approved project setting is separate from the release-flow toggles.
 

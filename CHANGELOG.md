@@ -4,79 +4,85 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 ## [Unreleased]
 
-- The Git row in `/setup project` previews local excludes and config, shared ignore lines to remove and stale pre-push hook repair. Git doctor checks those settings, the main checkout and merged worktrees. Setup never pushes.
+## [0.4.1] - 2026-12-21
 
-- `/setup` offers Default with one approval or Advanced with separate grants. Default uses light release units where supported. Tiny, Small and Large units need evidence at their head before they can merge into the release branch.
+### Setup and updates
 
-- `related_places.py` names folded copies, suggests narrower searches when rows are omitted, and exits with an error when Git fails. Targeted test selection covers skill Markdown, new scripts, and spec Markdown. Release-stage reporting continues when advisory checks fail.
-- A typed `/delegate` on Claude Code can allow a named install below its 10% reserve or weekly floor for the turn. A covered afk decision can allow it for one run. The quota probe warns when installs report identical windows, balances and resets. Claude weekly-only readings leave the 5-hour window unknown.
-- Among equally eligible installs of a family, routing prefers a fresh cached 5-hour window with at least 10% left when the other install has a fresh reading with no 5-hour window. The resolver prints `5h-window-first` when it promotes an install.
-- Give saved handovers an eight-character code. On Claude Code, `handover_state.py check --session <id>` checks delivery after the latest compaction and whether the agent stated the code in its first message.
-- After compaction, the session-start hook fits the saved handover into 9,500 UTF-8 bytes of output on Claude Code and Codex. It drops the stored-output list first, then marks a shortened handover and gives the exact command to read it in full. It keeps the live afk overlay, reports missing or unreadable handovers, and reminds agents to send reviews to another family when available.
-- The shell write reader treats quotes in a standalone arithmetic command as unreadable, without reporting a write target from the ambiguous text.
-- Record the approved release scale in project settings, carry it in unit briefs, and show advisory `over:` signals in `release_stage.py` for size, test scope, plan growth and overlapping units.
-- Add supported environments, actors and accepted risks to the release scale as the approved review stance. Review briefs print the stance or direct reviewers to the applicable instructions and fallback. With an approved stance, only Critical or High security findings in scope block, including NEEDS-VALIDATION.
-- The review brief checker refuses an unknown release stage or review kinds that do not fit the named stage.
+- `/setup` and `/setup project` offer Default, with one screen and one approval, or Advanced, with a settings table and separate grants such as review posting and Antigravity test commands. Writers still check their own token or digest. `/setup doctor` offers fixes individually, including `convert` and `rollback`. Older commands open the matching rows. The scope question, beginner path, Quick and feature menu are gone. Auto-merge requires a separate explicit request. [Setup spec](docs/specs/setup-simple.md)
+- The Git row in `/setup project` previews local excludes and config, shared ignore removals and stale pre-push hook repair. Approved shared ignore removals make one commit. Doctor checks those settings, the main checkout and merged worktrees. Setup never pushes.
+- Default enables Light units where supported. Tiny needs a build or syntax check, Small needs affected tests, and Large also needs reviews due by content. Current-head evidence is required. `LIGHT UNIT MERGE OK` permits merging into the release branch under the repository’s rules. Advanced offers Full, Light and tests on request.
+- Edit review and planning roles in the assignment rows of `/setup delegation`. The old shortcut opens delegation with a notice. Instruction checks and project review posting keep their separate approvals.
 - Setup shows the recommended assignment rows before the settings approval, then prepares the writer preview after the approved scan is saved.
-- Review carry can preserve approvals on a base merge that keeps both sides' `Unreleased` entries, including bullets before the first subsection.
-- Show the release stage in briefs and session reminders, list the full suite with `select_tests.py --all`, add a note to full batches off the release branch, and skip test shards on unit pull requests into a release branch.
-- Release branch gates count unit reviews as version coverage, require a full run at the release head, and accept security reviews in parts. A fix round can reuse a complete security review. `release_stage.py` reports the next action from the open release pull request's head or, before it opens, the hosted release branch head. Unit pull requests can have different base commits.
-- The output hook keeps more failure lines: a table of failure forms by tool family (runtimes, compilers, signals, shells, package managers, test runners, Git and CI, the network, checkers), and on Codex the output of a checker command stays whole. The measured saving on large Bash output goes from 47% to 43%.
-- The opt-in Claude Code output hook shortens eligible Bash, Read, WebFetch and MCP text. It masks detected secrets in saved text and points to `output.py find` for details.
-- For Bash output already saved by Claude Code, the hook shows failure lines from the first 30,000 characters and points to the host's file. Shortened Read results label original failure line numbers and give the exact offset to continue.
-- Version flow ([spec](docs/specs/version-flow.md), owner decision 15/12/2026): while a release branch is open, each unit pull request gets a code review, the full test suite runs once every unit is merged, fixes are reviewed on their own, and one security review covers the whole version before it reaches the default branch. `coding-router` holds the order.
-- Delegation and review routing skip installs or Antigravity model pools with a recorded quota failure until quota returns.
-- The run-name gate keeps working on a dispatch ledger above 4 MiB: it reads only the last 4 MiB.
-- Large worktree, merge, review, log, handover and verification reports omit routine detail. Use `--full` for the complete report. Blocking lines stay visible.
 - `/setup doctor` evidence (`checkup.py`) folds the rows that are fine and shortens long reasons. Use `--full` for every row.
 - Project-scope `/setup instructions` previews a `CLAUDE.md` companion importing `AGENTS.md` for its own approval, and `/setup doctor` flags a missing companion or import.
-- Large ledger reports and start help fit a short read by default. Use `--full` for all details.
-- Coding router gives one tool table for reading files, reducing large output and running shell commands.
-- Session start, handoff briefs and reviewers ask for whole instruction files through ranged file reads.
-- Runs that require memory pressure readings release their place in the queue and exit 75 after three consecutive unreadable readings.
 - Release setup explains that commands such as `sh -c` with a command string are refused.
+- Setup checks ignore polling intervals when comparing load limits.
 - Codex update plans list plugins by catalog to avoid a stalled unscoped listing.
 - Claude Code update plans skip project scopes that point to the default install's settings.
-- The README check adds model-invoked skills and user commands when a description lists them as parts of the shipped skills.
+
+### Release flow and reviews
+
+- [Version flow](docs/specs/version-flow.md) runs the full suite at the release head after all units merge. Security reviews the tested version once. Unit reviews count toward coverage, and the release code review covers outstanding commits. Fixes get focused reviews and rerun affected and failed tests. The gate accepts split security reviews and qualifying fix rounds.
+- Briefs and session reminders show the release stage. The review brief checker rejects unknown stages and review kinds that do not fit. `release_stage.py` reads the open release pull request’s head or the hosted release branch head before it opens. Units can have different review bases.
+- `select_tests.py --all` lists the full suite. A full batch off the release branch prints an advisory. Unit pull requests into this repository’s release branches skip test shards.
+- The optional release scale has five lines for users and load, stage, failure cost, the simplest sufficient design and when to revisit. Its three review stance lines cover supported environments, actors the product defends against and accepted risks. Use applicable instructions or approve the values in project settings. Unit briefs carry the scale, and `release_stage.py` flags excess size, test scope, plan growth and overlapping units.
+- Review briefs print the saved scale and stance or point to applicable instructions and the fallback. With an approved stance, only Critical or High security findings in scope block, including `NEEDS-VALIDATION`. Without an approved stance, Critical, High and security `NEEDS-VALIDATION` still block.
+- Targeted test selection covers skill Markdown, new scripts and spec Markdown. A release-stage report still works when its advisory checks fail.
+- Review carry can preserve approvals on a base merge that keeps both sides' `Unreleased` entries, including bullets before the first subsection.
+- Merge check omits release and unit notes in kinds, lane and CI modes.
+
+### Delegation and routing
+
+- In `auto`, the host writes ordinary Markdown, including plans and tasks, with a 12,000-character allowance per turn. Specs, decisions, context and named instruction files have separate allowances. The crossing call passes. Delegate the rest, long documents, implementation, tests, reviews, fixes, audio, video and HTML. The host gets two calls per turn to edit one existing office file or place a finished one by plain `cp` or `mv`. Rerun `/setup instructions` to refresh the host role.
+- The opt-in Claude Code gate checks covered file writes, Bash and implementation Skill calls. It observes possible writes in named checkouts, including directory changes and paths piped to commands that can write. Ambiguous quotes in standalone arithmetic leave the shell reader unsure. The gate can pause later Bash calls after an observed write and gives recovery steps.
+- A keep or handoff opens recognized Bash starts for 14 days. To create a future worktree, record the handoff with `--branch` and `--checkout` under an existing parent, then create it in a separate call so the ledger can verify its receipt. A subagent needs an open implementation dispatch for held writes. The dispatch expires after 24 hours or closes sooner on finish or wrapper exit.
+- If routing leaves no usable agent, use the [one-task host exception](skills/delegate/references/route.md#host-exception). On Claude Code the owner may also type `/delegate host <task>`. The first held write or literal branch start binds the typed exception to a branch for that turn.
+- `record.py keep --reason needs-context` needs `--missing live-state|user-turns|observed-only|too-large`; `--missing` with another reason is a usage error (exit 2). An eligible level 1 keep for one task can use `brief-costs-more` against any route. With the auto gate on, implementation and planning keeps cannot use `needs-context`, `brief-costs-more`, `hard-grade` or `no-delegate`.
+
+  Requiring `--missing` is an incompatible change to the documented command. The owner kept 0.4.1 on 16/12/2026.
+- An allowed `record.py keep` appends one `keep` line to the local ledger, and `ledger.py start` records the checkout's head (`head0`). Neither stores a branch name or a path.
+- `merge_check.py` prints an advisory `note  route evidence:` line naming agent commits of the pull request that no dispatch range or keep ties. It changes no verdict, exit code or auto-merge answer.
+- Delegation and review routing skip installs or Antigravity model pools with a recorded quota failure until quota returns.
+- A typed `/delegate` on Claude Code can allow a named install below its 10% reserve or weekly floor for the turn. A covered afk decision can allow it for one run. The quota probe warns when installs report identical windows, balances and resets. Claude weekly-only readings leave the 5-hour window unknown.
+- Among equally eligible installs of a family, routing prefers a fresh cached 5-hour window with at least 10% left when the other install has a fresh reading with no 5-hour window. The resolver prints `5h-window-first` when it promotes an install.
 - Antigravity quota readings skip unused weekly windows that have no reset.
-- Reference-check tests copy tracked working-tree files so ignored local files do not affect the fixture.
 - `ledger.py start --details` prints the run's label, slug and log stem after the id.
 - `delegate_env.py` passes the ledger label to a covered `claude -p` run as `-n`, and refuses a different run name (exit 64).
 - On Claude Code, the run-name gate denies a dispatch whose Bash description or stdout log name does not match its ledger record. `FNL_RUN_NAME_GATE=off` turns it off. It makes no decision in Code Mode (`CLAUDE_CODE_EXPERIMENTAL_CODE_MODE` set).
-- The gate checks the log name only for a host config that setup writes new in 0.4.1. An existing host config keeps its saved forms, and the gate checks only the description.
-- The host template writes every headless run's stdout to its literal log stem; the Codex log is `<log stem>.log`.
+- New 0.4.1 host configs write headless stdout to the literal log stem (`<log stem>.log` for Codex). The run-name gate checks the log name only for that new form. Existing configs keep their saved forms and the description check.
+- The run-name gate keeps working on a dispatch ledger above 4 MiB: it reads only the last 4 MiB.
+- Delegated briefs keep decisions and lessons in the report. The host template shows how to disable knowledge tools for a launch.
+- Dispatch launches explain wrapper argument order and extra child delimiters.
+- Runs that require memory pressure readings release their place in the queue and exit 75 after three consecutive unreadable readings. The dispatch wrapper records a hard cap even if the process group leader has already exited.
+
+### Sessions, output and cleanup
+
+- Give saved handovers an eight-character code. On Claude Code, `handover_state.py check --session <id>` checks delivery after the latest compaction and whether the agent stated the code in its first message.
+- After compaction, Claude Code and Codex show the saved handover within a 9,500-byte UTF-8 budget. An excerpt or unreadable handover comes with the exact read command. Up to five recent stored outputs and their search command appear only when there is room. The hook keeps the live afk overlay and reminds agents to route reviews to another family when available.
+- Output cutting is opt-in through `/setup output`. It covers eligible Claude Code Bash, Read, WebFetch and MCP text, Codex stdout from plain shell commands, and Antigravity `run_command`. The Antigravity installer previews or removes the hook and backs up the user’s hooks file.
+- `output.py` finds, lists and purges saved text and filters piped text or JSON. The hook masks detected secrets in stored text.
+- The output hook keeps more failure lines: a table of failure forms by tool family (runtimes, compilers, signals, shells, package managers, test runners, Git and CI, the network, checkers), and on Codex the output of a checker command stays whole. The measured saving on large Bash output goes from 47% to 43%.
+- For Bash output already saved by Claude Code, the hook shows failure lines from the first 30,000 characters and points to the host's file. Shortened Read results label original failure line numbers and give the exact offset to continue.
+- Status reports the net byte saving from output cutting for the current session and the last seven days.
+- Large worktree, merge, review, ledger, log, handover and verification reports and ledger start help omit routine detail. Use `--full` for the complete report. Blocking lines stay visible.
+- Coding router gives one tool table for reading files, reducing large output and running shell commands.
+- Session start, handoff briefs and reviewers ask for whole instruction files through ranged file reads.
 - A handover save or take keeps the recorded coordinator when the session ID cannot be matched.
 - Single-repository and all-repository handovers share an advisory stop procedure. The replacement reuses the outgoing coordinator's recorded confirmation.
-- Delegated briefs keep decisions and lessons in the report. The host template shows how to disable knowledge tools for a launch.
-- Setup checks ignore polling intervals when comparing load limits.
 - Session startup shows the repository holder’s age and marks old records as stale.
 - Cleanup archives worktrees with the same folder name separately.
 - Cleanup keeps worktrees in use by a local process or when the check is inconclusive.
+- Cleanup help explains when the cleaner runs and how to copy local files without printing them.
 - Away leases refuse GitHub GraphQL, organization and out-of-repository targets.
-- Merge check omits release and unit notes in kinds, lane and CI modes.
 - Away lease answers files follow the queue input path rule.
 - Away leases resume 0.3.x queues whose answers field is missing.
-- Dispatch launches explain wrapper argument order and extra child delimiters.
-- Cleanup help explains when the cleaner runs and how to copy local files without printing them.
+
+### Maintainer tools and diagrams
+
+- The README check counts split model-called skills and typed commands. Reference-check tests copy tracked working-tree files to exclude ignored local data.
 - A/B evaluation helper `scripts/ab_eval.py` checks the case folders, exports the plugin without hidden fixtures, records the plan, checks isolation, computes the stop codes, aggregates and renders the charts, from recorded files only; launching runs, acceptance tests, packets and review dispatch land in a follow-up. The eight task cases T1 to T8, with their acceptance files, and the frozen UI rubric ship under `evals/ab/`; the stages that run the acceptance files, take screenshots and dispatch reviews are pending, and no paid run exists yet ([spec](docs/specs/ab-eval.md)).
-
-### Changed
-
-- Edit review and planning roles in the assignment rows of `/setup delegation`. The old shortcut opens delegation with a notice. Instruction checks and project review posting keep their separate approvals.
-- Setup has three commands ([spec](docs/specs/setup-simple.md), owner decision 15/12/2026). `/setup` and `/setup project` first ask you to choose Default or Advanced for machine or repository settings. [Default](skills/setup/references/default.md) shows the exact changes on one screen and saves them after one approval. Advanced shows a table of recommended settings for one approval and asks for grants separately, including project review posting and Antigravity test commands. An approval covers only the changes shown. Each writer still checks its own token or digest. `/setup doctor` offers one fix per finding, including `convert` and `rollback`. The scope question, the beginner path, Quick and the feature menu are gone. Older words such as `/setup quota` and `/setup mode auto` open the matching rows or permissions. Auto-merge stays off until requested explicitly and is never offered in setup.
-- In `auto`, the host writes ordinary Markdown, including plans and task lists, under a 12,000-character budget per turn. Delegate long documents, implementation, tests, reviews, fixes, audio, video and HTML. Office documents are delegated first. The host gets two calls per turn for one existing file or to place one finished file by plain `cp` or `mv`. Denials and routing refusals name the handoff or owner command that can unblock work. The opt-in Claude Code gate checks covered writes, Skill calls and Bash starts. A keep or handoff opens starts. Use the [one-task host exception](skills/delegate/references/route.md#host-exception) when routing leaves no usable agent. The owner can also type `/delegate host <task>`. Rerun `/setup instructions` to refresh an existing instruction contract.
-- `record.py keep --reason needs-context` needs `--missing live-state|user-turns|observed-only|too-large`; `--missing` with another reason is a usage error (exit 2).
-- For an eligible keep, `record.py keep` accepts `brief-costs-more` against any route for one task at level 1. In `auto`, a keep opens recognized Bash starts only.
-
-### Added
-
-- `output.py` finds, lists and purges saved tool output and filters piped text or JSON.
-- `/setup output` asks before it turns output cutting on, and can install or remove the Antigravity hook.
-- Opt-in output cutting covers Claude Code text results, Codex stdout from plain shell commands and Antigravity `run_command` results. The Antigravity installer previews the hook and backs up the user's hooks file before applying it.
-- Status reports the net byte saving from output cutting for the current session and the last seven days.
-- After compaction, the session handover lists up to five recent stored outputs and the command to search them.
-- An allowed `record.py keep` appends one `keep` line to the local ledger, and `ledger.py start` records the checkout's head (`head0`). Neither stores a branch name or a path.
-- `merge_check.py` prints an advisory `note  route evidence:` line naming agent commits of the pull request that no dispatch range or keep ties. It changes no verdict, exit code or auto-merge answer.
+- `related_places.py` reports related files and host instructions before a pull request is marked ready. It groups identical copies, suggests narrower searches when it omits rows, and exits 1 on a failed Git comparison.
+- #626 refreshed the ten product diagrams, both themes and the README descriptions. See the [release diagram review](docs/specs/release-0.4.1.md#diagrams) for follow-up.
 
 ## [0.4.0] - 2026-12-12
 
@@ -1159,7 +1165,8 @@ First public release.
 - Privacy notice, terms of use, issue and pull request templates, Dependabot and a validate workflow.
 - MIT license, contributing guide, security policy, Contributor Covenant 2.1 code of conduct, and contributor agent context in `CLAUDE.md`.
 
-[Unreleased]: https://github.com/finolabs/vibecode/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/finolabs/vibecode/compare/v0.4.1...HEAD
+[0.4.1]: https://github.com/finolabs/vibecode/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/finolabs/vibecode/compare/v0.3.7...v0.4.0
 [0.3.7]: https://github.com/finolabs/vibecode/compare/v0.3.6...v0.3.7
 [0.3.6]: https://github.com/finolabs/vibecode/compare/v0.3.5...v0.3.6
