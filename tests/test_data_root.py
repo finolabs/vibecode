@@ -697,8 +697,9 @@ class DataRootCopiesTest(unittest.TestCase):
         import ast
         import re
         scripts = [*(ROOT / "scripts").glob("*.py"), *(ROOT / "skills").glob("*/scripts/*.py")]
-        scratch_functions = {"skills/verify/scripts/checks.py": "merge_tree_run",
-                             "skills/review-gate/scripts/merge_check.py": "release_objects"}
+        scratch_functions = {"skills/verify/scripts/checks.py": (None, "merge_tree_run"),
+                             "skills/review-gate/scripts/merge_check.py": (None, "release_objects"),
+                             "skills/setup/scripts/git_setup.py": ("Repository", "ignored_after")}
         bad = []
         for path in scripts:
             if path.name == "data_root.py":
@@ -737,12 +738,18 @@ class DataRootCopiesTest(unittest.TestCase):
                             or isinstance(node, ast.Import) and any(a.name == "tempfile" for a in node.names)):
                         allowed.update(range(node.lineno, node.end_lineno + 1))
             scratch = set()
-            if function := scratch_functions.get(path.relative_to(ROOT).as_posix()):
-                # The isolated merge tree or empty Git repository holds no plugin data. Only the import and
+            if target := scratch_functions.get(path.relative_to(ROOT).as_posix()):
+                # The isolated merge tree and scratch Git repositories hold no plugin data. Only the import and
                 # one TemporaryDirectory call may name tempfile; both data-path rules stay in force.
-                for node in ast.parse(source).body:
+                owner, function = target
+                nodes = ast.parse(source).body
+                for node in nodes:
                     if isinstance(node, ast.Import) and any(a.name == "tempfile" for a in node.names):
                         scratch.update(range(node.lineno, node.end_lineno + 1))
+                if owner is not None:
+                    nodes = [member for node in nodes if isinstance(node, ast.ClassDef) and node.name == owner
+                             for member in node.body]
+                for node in nodes:
                     if isinstance(node, ast.FunctionDef) and node.name == function:
                         for inner in ast.walk(node):
                             if (isinstance(inner, ast.Call) and isinstance(inner.func, ast.Attribute)
