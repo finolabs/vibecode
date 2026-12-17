@@ -529,6 +529,54 @@ printf x >'~/literal'
                 result = self.read(command)
                 self.assertEqual((result.moves, result.harmless), (moves, harmless))
 
+    def test_function_definition_does_not_hide_a_later_git_move(self):
+        for definition in ("m(){ echo a; }", "m ( )\n{\n  echo a\n}"):
+            with self.subTest(definition=definition):
+                result = self.read(definition + "\ngit merge --ff-only origin/x")
+                self.assertTrue(result.moves)
+                self.assertTrue(result.complete_targets)
+
+    def test_function_definition_defers_effects_and_calls_are_unknown(self):
+        self.assertTrue(self.read("echo() { :; }").harmless)
+        result = self.read("echo() { :; }; echo a")
+        self.assertFalse(result.harmless)
+        self.assertFalse(result.complete_targets)
+        self.assertFalse(result.moves)
+
+        definition = "m() { cd /work; file=inner; printf x >body; git merge --ff-only origin/x; }"
+        result = self.read("file=outer; " + definition + '\nprintf x >"$file"')
+        self.assertEqual(result.targets, ["/checkout/outer"])
+        self.assertEqual(result.paths, ["/checkout/outer"])
+        self.assertFalse(result.complete_targets)
+        self.assertFalse(result.moves)
+
+        result = self.read(definition + "\nm")
+        self.assertEqual(result.targets, [])
+        self.assertFalse(result.complete_targets)
+        self.assertTrue(result.moves)
+
+        for command in ("m() { git merge main; }; m() { :; }; m",
+                        "(m() { git merge main; }); m",
+                        "git() { :; }; git merge main"):
+            with self.subTest(command=command):
+                result = self.read(command)
+                self.assertFalse(result.moves)
+                self.assertFalse(result.complete_targets)
+
+        for definition in ("m() { printf x >body; }", 'm() { echo "$(touch body)"; }',
+                           "m() { :; } >body"):
+            with self.subTest(definition=definition):
+                result = self.read(definition)
+                self.assertTrue(result.harmless)
+                self.assertFalse(result.complete_targets)
+                self.assertEqual(result.targets, [])
+
+        for command in ("function m { :; }; git merge main", "m() ( : ); git merge main"):
+            with self.subTest(command=command):
+                result = self.read(command)
+                self.assertTrue(result.opaque)
+                self.assertFalse(result.moves)
+
     def test_read_only_commands_and_near_misses(self):
         for reading, near_miss in READ_ONLY_CASES:
             for command, expected in ((reading, True), (near_miss, False)):

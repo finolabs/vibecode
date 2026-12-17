@@ -4,7 +4,7 @@ import ast
 import os
 import re
 import warnings
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 
@@ -54,6 +54,10 @@ class Writes:
     def complete_targets(self):
         return not (self.opaque or self.unlisted)
 
+    @property
+    def needs_observation(self):
+        return not self.moves and (not self.harmless or not self.complete_targets)
+
 
 class Unreadable(ValueError):
     pass
@@ -96,8 +100,9 @@ class Lexer:
     def __init__(self, source):
         self.source = source
         self.pos = 0
-        self.dynamic = False
-        self.substitutions = []
+        # Associate expansions with their outer token so definitions can defer them.
+        self.effects = []
+        self.token_offset = 0
 
     def skip_space(self):
         source = self.source
@@ -133,7 +138,7 @@ class Lexer:
             self.pos += 1
             tokens = []
             self.scan(tokens, substitution=True, depth=depth + 1)
-            self.substitutions.append(tokens)
+            self.effects.append((self.token_offset, tokens))
             return UNKNOWN
         if source.startswith("{", self.pos):
             start = self.pos + 1
@@ -157,7 +162,7 @@ class Lexer:
                             name = source[start:self.pos - 1]
                             if NAME.fullmatch(name):
                                 return prefix + name + VARIABLE
-                            self.dynamic = True
+                            self.effects.append((self.token_offset, None))
                             return UNKNOWN
             raise Unreadable
         name = NAME.match(source, self.pos)
@@ -202,7 +207,7 @@ class Lexer:
                 raise Unreadable
             if not quote and not delimiter and expression in ("", "[[") and pair in ("<(", ">("):
                 self.pos += 2
-                self.dynamic = True
+                self.effects.append((self.token_offset, None))
                 self.scan([], substitution=True, depth=depth + 1)
                 parts.append(UNKNOWN)
                 continue
@@ -244,14 +249,13 @@ class Lexer:
                 self.skip_backticks()
                 content = source[backtick + 1:self.pos - 1]
                 if "\\" in content:
-                    self.dynamic = True
+                    self.effects.append((self.token_offset, None))
                 else:
                     nested = Lexer(content)
                     tokens = []
                     nested.scan(tokens, depth=depth + 1)
-                    self.dynamic |= nested.dynamic
-                    self.substitutions.extend(nested.substitutions)
-                    self.substitutions.append(tokens)
+                    self.effects.extend((self.token_offset, effect) for _, effect in nested.effects)
+                    self.effects.append((self.token_offset, tokens))
                 parts.append(UNKNOWN)
                 splits |= not quote
             elif not delimiter and not quote:
@@ -344,6 +348,8 @@ class Lexer:
             self.skip_space()
             if self.pos == len(source):
                 break
+            if not depth:
+                self.token_offset = len(tokens)
             char = source[self.pos]
             if char == "#":
                 end = source.find("\n", self.pos)
@@ -381,7 +387,8 @@ class Lexer:
             if op == "\n" and pending:
                 self.here_documents(pending)
             tokens.append(op)
-            command_start = op in PIPES | CONDITIONAL | LIST_END or op == "("
+            command_start = (op in PIPES | CONDITIONAL | LIST_END or op == "("
+                             or op == ")" and tokens[-2:-1] == ["("])
         if substitution or pending:
             raise Unreadable
 
@@ -408,14 +415,18 @@ class Command:
     subshell: bool = False
     branches: list = None
     expression: bool = False
+    function: str = ""
+    deferred_expansions: bool = False
 
 
 class Parser:
     """Parse the small compound-command subset used by the reader."""
 
-    def __init__(self, tokens):
+    def __init__(self, tokens, effects=()):
         self.tokens = tokens
         self.pos = 0
+        self.effect_offsets = {offset for offset, _ in effects}
+        self.deferred = set()
 
     def peek(self):
         return self.tokens[self.pos] if self.pos < len(self.tokens) else None
@@ -470,6 +481,16 @@ class Parser:
         negate = self.keyword("!")
         if negate:
             self.take()
+        start, function = self.pos, ""
+        name = self.peek()
+        if (isinstance(name, Word) and name.bare and NAME.fullmatch(name.text)
+                and self.tokens[self.pos + 1:self.pos + 3] == ["(", ")"]
+                and name.text not in UNSUPPORTED and name.text not in ("for", "if")):
+            self.pos += 3
+            self.newlines()
+            if not self.keyword("{"):
+                raise Unreadable
+            function = name.text
         subshell = self.peek() == "("
         expression = self.peek() in ("((", "[[")
         if expression:
@@ -521,7 +542,13 @@ class Parser:
             raise Unreadable
         if any(redirect.op in ("<<", "<<-") and redirect.body is None for redirect in redirects):
             raise Unreadable
-        return Command(words, redirects, group, loop, negate, subshell, branches, expression)
+        deferred_expansions = False
+        if function:
+            offsets = range(start, self.pos)
+            deferred_expansions = not self.effect_offsets.isdisjoint(offsets)
+            self.deferred.update(offsets)
+        return Command(words, redirects, group, loop, negate, subshell, branches, expression,
+                       function, deferred_expansions)
 
     def link(self, depth=0):
         command = self.command(depth)
@@ -539,13 +566,20 @@ class Parser:
 class State:
     cwd: str
     variables: dict = field(default_factory=dict)
+    functions: dict = field(default_factory=dict)
 
     def bind(self, updates):
         # Bound the amount of state copied when a shell assignment is made.
         values = self.variables | updates
         if len(values) > 2 * LIST_LIMIT:
             raise Unreadable
-        return State(self.cwd, values)
+        return replace(self, variables=values)
+
+    def define(self, name, moves):
+        functions = self.functions | {name: moves}
+        if len(functions) > LIST_LIMIT:
+            raise Unreadable
+        return replace(self, functions=functions)
 
 
 def joined(left, right):
@@ -554,7 +588,11 @@ def joined(left, right):
     if right is None:
         return left
     variables = {key: value for key, value in left.variables.items() if right.variables.get(key) == value}
-    return State(left.cwd if left.cwd == right.cwd else None, variables)
+    functions = left.functions | right.functions
+    functions.update((name, True) for name, moves in left.functions.items() if moves)
+    if len(functions) > LIST_LIMIT:
+        raise Unreadable
+    return State(left.cwd if left.cwd == right.cwd else None, variables, functions)
 
 
 def absolute(path, cwd):
@@ -836,6 +874,16 @@ class Reader:
 
     def execute_link(self, command, state, stdin, named_paths=None, pipe_paths=None):
         self.budget.step(1 + len(command.words) + len(command.redirects))
+        if command.function:
+            # Probe deferred effects with isolated state and no filesystem lookup.
+            probe = Reader(state.cwd, self.home, lambda _: False)
+            probe.budget = self.budget
+            probe.execute_link(replace(command, function=""), state, stdin)
+            if not probe.result.harmless or not probe.result.complete_targets or command.deferred_expansions:
+                self.result.opaque = True
+            state = state.define(command.function, probe.result.moves)
+            return (None, state, None) if command.negate else (state, None, None)
+
         body, output = self.redirects(command.redirects, state, stdin)
         if command.loop is not None:
             var, words = command.loop
@@ -921,6 +969,11 @@ class Reader:
         cmd, args = args[index], args[index + 1:]
         name = os.path.basename(cmd)
         cwd = state.cwd
+        if index == 0 and cmd in state.functions:
+            self.argument_paths(args, cwd)
+            self.unlisted_writes()
+            self.result.moves |= state.functions[cmd]
+            return state, state, None
         if UNKNOWN not in cmd and LANGUAGE.fullmatch(name):
             script = None
             try:
@@ -950,10 +1003,10 @@ class Reader:
             if folder is None:
                 if len(operands) > 1 or (operands and operands[0].startswith("-") and operands[0] != "-"):
                     self.uncertain()
-                return State(None, state.variables), state, None
+                return replace(state, cwd=None), state, None
             (self.paths if named_paths is None else named_paths).add(folder)
             # A literal cd supplies the lexical directory for subsequent links.
-            return State(folder, state.variables), None, None
+            return replace(state, cwd=folder), None, None
         if name in ("export", "readonly", "local", "declare", "typeset") and start == 0:
             if any(not word.assignment and not NAME.fullmatch(word.text) for word in words[1:]):
                 self.result.harmless = False
@@ -1014,7 +1067,7 @@ class Reader:
                 state = state.bind({args[1]: UNKNOWN})
             else:
                 self.uncertain()
-                state = State(state.cwd)
+                state = replace(state, variables={})
         elif name in ("echo", "printf"):
             output = literal_output(name, args)
         elif name in ("test", "[") and set(args) & {"-v", "-R"}:
@@ -2271,8 +2324,8 @@ def literal_calls(reader, language, source, cwd):
                     reader.target(path, cwd)
 
 
-def shell_program(tokens, reader):
-    parser, program = Parser(tokens), []
+def shell_program(parser, reader):
+    program = []
     parser.newlines()
     try:
         while parser.peek() is not None:
@@ -2312,14 +2365,18 @@ def read(command, cwd, home, isdir=os.path.isdir, *, plugin_root=None):
             reader.uncertain()
             while tokens and tokens[-1] not in (";", "\n", "&&", "||", "&"):
                 tokens.pop()
-        if lexer.dynamic:
+        parser = Parser(tokens, lexer.effects)
+        program = shell_program(parser, reader)
+        effects = [effect for offset, effect in lexer.effects if offset not in parser.deferred]
+        if None in effects:
             reader.uncertain()
-        program = shell_program(tokens, reader)
         reader.program(program, reader.state)
-        for substitution in lexer.substitutions:
-            if not reader.proves_read_only(shell_program(substitution, reader), reader.state):
+        for substitution in effects:
+            if substitution is not None and not reader.proves_read_only(
+                shell_program(Parser(substitution), reader), reader.state
+            ):
                 reader.uncertain()
-        if reader.targets and not reader.result.opaque and not lexer.substitutions:
+        if reader.targets and not reader.result.opaque and not effects:
             try:
                 reader.result.placement = reader.plain_transfer(program)
             except BudgetExceeded:

@@ -777,7 +777,7 @@ def before_bash(gate, bash, command, cwd, reading, turn, call, control, actor, s
             if actor or not turn:
                 return "permissionDecisionReason", START
             start_branch = key
-    if reading.harmless and not start_branch:
+    if reading.harmless and reading.complete_targets and not start_branch:
         return None
     targets = resolved_targets(reading)
     prepaid = [gate.digest(setup_target)] if setup_target else []
@@ -788,7 +788,7 @@ def before_bash(gate, bash, command, cwd, reading, turn, call, control, actor, s
         runs = gate.run_records(folder)
         state = gate.read_role(folder, "turn", turn) if turn else None
         markdown_open = state is not None and not markdown_full(state)
-        if not control:
+        if not control and (not reading.harmless or start_branch):
             if start_branch and (not state or state.get("exception", {}).get("branch") != ""):
                 return "permissionDecisionReason", START
             markdown_transfer = counted_transfer_paths(gate, bash, reading, targets)
@@ -844,7 +844,7 @@ def before_bash(gate, bash, command, cwd, reading, turn, call, control, actor, s
                 prepaid.append(evidence[0])
             store_turn(gate, folder, turn, previous, state)
 
-    if not call or reading.moves or reading.harmless:
+    if not call or not reading.needs_observation:
         return None
     checkouts = participating(gate, bash, cwd, reading)
     observed = {}
@@ -867,7 +867,7 @@ def before_bash(gate, bash, command, cwd, reading, turn, call, control, actor, s
 
 
 def after_bash(gate, bash, event, cwd, reading, turn, call, actor, setup_target=None):
-    if not call or reading.harmless or reading.moves:
+    if not call or not reading.needs_observation:
         return None
     with gate.role_state() as folder:
         saved = gate.read_role(folder, "bash", call)
