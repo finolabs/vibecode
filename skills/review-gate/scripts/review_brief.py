@@ -337,13 +337,16 @@ def brief(pr, kinds, entries, files, commits, can_write, text, version_root=None
     for kind in kinds:
         out.append(f"### {kind}")
         out.append(f"Round: {rounds[kind]}")
-        if qualifies[kind]:
+        if kind == "security":
+            out.append("Security blocking in every round: with an approved stance, only Critical or High findings "
+                       "in covered environments and against covered actors block, including NEEDS-VALIDATION. "
+                       "Reachable loss or exposure of user data is at least High. Other findings are Deferrable. "
+                       "See review-gate convergence for the fallback.")
+        elif qualifies[kind]:
             out.append("Blocking: a finding blocks only when it would block in round 1 and is Critical or High; "
                        "Medium and Low go under ### Deferrable (docs/specs/review-rounds.md 4.1).")
         else:
             out.append("Blocking: the gate's own blocking rule, as in round 1 (`review-gate` \"Findings\").")
-        if kind == "security":
-            out.append("NEEDS-VALIDATION always blocks, in every round.")
 
     out += ["", "## Criteria"]
     for kind in kinds:
@@ -504,11 +507,16 @@ def main(argv=None):
         out += ["", "## Need", *need]
         if wanted:
             root = context[0] if context else project_progress.find_root(Path.cwd())
+            scale = {}
             if root is not None and (context or mc.checkout_origin(root) == tuple(args.repo.lower().split("/"))):
-                scale = project_store.read_release_scale(root)
-                if scale is not None:
-                    out += ["", "## Release scale"]
-                    out += [f"- {label}: {literal(scale[key])}" for key, label in project_store.SCALE_FIELDS.items()]
+                scale = project_store.read_release_scale(root) or {}
+            if scale:
+                out += ["", "## Release scale"]
+                out += [f"- {label}: {literal(scale[key])}" for key, label in project_store.SCALE_FIELDS.items()
+                        if key in scale]
+            if not project_store.REVIEW_STANCE_FIELDS.keys() <= scale.keys():
+                out += ["", "No approved stance in project settings. Use the stance in the user's or repository's "
+                        "instructions. Without one there, security NEEDS-VALIDATION still blocks."]
             out += brief(pr, wanted, entries, files, commits, can_write, text, version_root)
     except (mc.Unknown, ValueError, KeyError, TypeError, AttributeError) as error:
         print(f"UNKNOWN {error}")

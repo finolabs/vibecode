@@ -149,10 +149,10 @@ class SizeLimitTests(unittest.TestCase):
         ):
             with self.subTest(feature=feature):
                 text = (ROOT / f"skills/setup/references/features/{feature}.md").read_text()
-                self.assertIn("recommended five lines first", text)
+                self.assertIn("recommended eight lines first", text)
                 self.assertIn(question, text)
-                self.assertLess(text.index("recommended five lines first"), text.index(question))
-                self.assertIn("constitution already states the scale", text)
+                self.assertLess(text.index("recommended eight lines first"), text.index(question))
+                self.assertIn("skip the question when instructions supply a scale and stance", text)
                 self.assertIn("approval", text[text.index(question):])
 
     def test_release_scale_is_read_before_planning_and_carried_to_review(self):
@@ -163,13 +163,14 @@ class SizeLimitTests(unittest.TestCase):
             ("source precedence", proportion, "instruction file or constitution that already states it wins"),
             ("missing scale", proportion, "propose the smallest scale that fits the repository and keep working"),
             ("bands", proportion, "in bands such as under 100 users"),
-            ("version and unit briefing", proportion, "once in the version plan or release record and copy them into each"),
+            ("version and unit briefing", proportion, "once in the version plan or release record and copy it into each"),
             ("defer above scale", proportion, "matters only above this scale, with the same revisit condition"),
-            ("floor", proportion, "Security, privacy, data-loss protections and owner rules always set the floor."),
+            ("security rule", proportion, "for stance and security"),
             ("implementation handoff", (ROOT / "skills/handoff/references/brief-template.md").read_text(),
-             "copy all five lines from the version plan or release record"),
+             "Include the approved stance in every review brief."),
             ("review", (ROOT / "agents/reviewer.md").read_text(), "give the stated revisit condition"),
-            ("security review", (ROOT / "agents/security-reviewer.md").read_text(), "apply at every scale"),
+            ("security review", (ROOT / "agents/security-reviewer.md").read_text(),
+             "Data-loss and exposure protections and the owner's rules apply at every scale."),
         )
         for rule, text, expected in cases:
             with self.subTest(rule=rule):

@@ -46,7 +46,7 @@ Defects outside both rings are follow-ups under `### Deferrable`. A diff over ab
 3. Every fix that changes runtime behavior gets a **regression test** that fails without the fix.
 4. Verify the fix (`verify`) and recheck the interactions it touches.
 5. Send fixes back for **re-review** until no blocking finding remains.
-**Blocking (advisory, agent judgment).** A finding blocks only if it breaks an acceptance criterion, a constitution principle or a scoped rule (`CLAUDE.md`, `AGENTS.md` or other scoped instructions), or is a regression. Security CRITICAL, HIGH and NEEDS-VALIDATION findings always block.
+**Blocking (advisory, agent judgment).** Apply [convergence.md](references/convergence.md) for the round and review stance. Whole reviews block on broken criteria, rules or regressions. The stance governs security in every round.
 Before reviewing or briefing review or rework, read [convergence.md](references/convergence.md) for Deferrable findings, the later-round threshold, dispositions and rework limits. For a finding labelled `cross-cutting`, read "Cross-cutting findings" in [rework.md](references/rework.md) (advisory, agent judgment).
 ## Pull requests
 

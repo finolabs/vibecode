@@ -30,7 +30,9 @@ In Advanced, “Test only when asked” means the writer writes and runs no test
 
 ## Release scale
 
-The approved `release-scale` key holds the current version's five lines. It uses the same project file, owner-only atomic writer and digest as the other release keys. This key needs no metrics consent. `project_progress.py settings --show release` shows the approved value when present. If it is missing or unreadable, the automatic proportion check stays quiet.
+The approved `release-scale` key holds the scale and review stance in the project settings file and uses its approval digest. It needs no metrics consent. `project_progress.py settings --show release` shows the approved value. If it is missing or unreadable, the automatic proportion check stays quiet.
+
+Point to the repository's instructions or constitution when they already state the scale and stance. Where a project states neither, a scale and stance in the user's instructions cover it. Point to that source and skip the scale question in either case. Otherwise use repository evidence such as the README, constitution, CI matrix and pinned tool versions to recommend the stance alongside the scale in the existing question and approval.
 
 | Field | Value |
 | --- | --- |
@@ -39,5 +41,8 @@ The approved `release-scale` key holds the current version's five lines. It uses
 | `failure-cost` | `cheap to undo`, `costs money or time` or `loses data or trust` |
 | `simple-answer` | The simplest design that serves this scale |
 | `revisit-when` | The number or event that calls for a different design |
+| `supported-environments` | Supported systems and tool versions |
+| `threat-actors` | Actors the product defends against |
+| `accepted-risks` | Risks the owner accepts |
 
-All five fields are required and each value is a printable line of up to 200 characters. Preview the exact JSON and location. After the existing explicit approval, run `project_progress.py settings --set 'release-scale=<JSON object>'`. Pass the complete assignment as one safely quoted argument. To remove the key after approval, use `settings --clear release-scale`. Never copy the values into generated instructions. Use bands and omit exact customer numbers.
+Each value is a printable line of up to 200 characters. A scale with the first five fields is valid without a stance. A stance requires all three of its fields. Preview the exact JSON and location. After the existing explicit approval, run `project_progress.py settings --set 'release-scale=<JSON object>'`. Pass the complete assignment as one safely quoted argument. To remove the key after approval, use `settings --clear release-scale`. Never copy the values into generated instructions. Use bands and omit exact customer numbers.

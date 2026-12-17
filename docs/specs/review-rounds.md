@@ -12,7 +12,7 @@ Later rounds can find new Medium issues in code the earlier rounds already read.
 
 | Decision | Date | Rule |
 | --- | --- | --- |
-| A, threshold (including Q4) | 07/12/2026, narrowed 08/12/2026 | After an established first whole review of the kind, a qualifying round from round 2 blocks only on Critical and High findings that would block in round 1. Security `NEEDS-VALIDATION` always blocks. Unknown history does not lower the threshold or count as zero. |
+| A, threshold (including Q4) | 07/12/2026, narrowed 08/12/2026, security stance approved 17/12/2026 | After the first whole review of a kind, a qualifying round blocks only on Critical and High findings that would block in round 1. The approved stance governs security in every round (4.1). Unknown history does not lower the threshold or count as zero. |
 | B, verification pass | 07/12/2026, narrowed 08/12/2026 | Review the delta and its impact set, and rule on earlier findings. Use the latest counted marker of the kind at an earlier head, qualified by its ledger tie, and record D. If any check misses, review the whole change at the round-1 threshold. |
 | C, stop | 07/12/2026, narrowed 08/12/2026 | Hand off a stalled kind to the owner or afk "Decide". Once fired, the stop stays visible at its checkpoint head, including after approval, until the head changes. A continuation lets routing go on; it does not hide the notice. It never blocks a merge, including auto-merge. The auto-merge notice repeats the stop line. |
 | G, base movement (Q10) | 08/12/2026 | Any base movement between the reviewed heads means a whole review, without a path exception. |
@@ -58,9 +58,9 @@ Narrowing requires a qualifying baseline, an established first whole review of t
 
 ### 4.1 Rule
 
-- **Round 1 and whole fallback.** Use the current [blocking rule](../../skills/review-gate/references/convergence.md): a finding blocks on a broken acceptance criterion, constitution principle, scoped rule or a regression. Security Critical, High and `NEEDS-VALIDATION` always block.
+- **Round 1 and whole fallback.** Use the current [blocking rule](../../skills/review-gate/references/convergence.md): a finding blocks on a broken acceptance criterion, constitution principle, scoped rule or a regression.
 - **Qualifying round 2 or later.** A finding blocks only when it would block in round 1 and is Critical or High. This applies to earlier findings too. A Medium or Low finding is listed under `### Deferrable`, including an earlier blocker now below the threshold.
-- **Security exception.** `NEEDS-VALIDATION` is not a severity. It takes precedence over the Deferrable rule in every round.
+- **Security in every round.** Apply the [stance rule and fallback](../../skills/review-gate/references/convergence.md). With an approved stance, only Critical or High findings in covered environments and against covered actors block, including `NEEDS-VALIDATION`.
 
 ### 4.2 Enforcer
 
@@ -137,7 +137,7 @@ The default branch's hosted gate reads GitHub comments and checks finding ids an
 
 | Today | First slice |
 | --- | --- |
-| Round-1 blocking threshold and advisory delta-only advice in [review convergence](review-convergence.md) | Verification scope and narrower threshold only with the evidence of 3.2 and 5.2; security `NEEDS-VALIDATION` always blocks. |
+| Round-1 blocking threshold and advisory delta-only advice in [review convergence](review-convergence.md) | Verification scope and narrower threshold only with the evidence of 3.2 and 5.2. Security follows the stance rule in 4.1. |
 | A later verdict is selected by the existing marker ordering | Keep the ordering, but only count an approval after it rules the exact open ids (5.3). |
 | `REWORK` marker has no count or numbered blockers | Keep its first line and add the count and ids (4.3). |
 | Fixed routing round cap and `--owner-scope` continuation | A per-kind stall and checkpoint-scoped continuation, with the cap retained as a separate routing ceiling (6). |

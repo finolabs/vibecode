@@ -128,10 +128,10 @@ On 09/12/2026 two coordinators hit this. One edited `host.md` for two UI reviews
 
    A kind with a counted `REWORK` and a permitted retry is `needed`. The command exits non-zero only when every requested kind is `not needed` or `covered by code`.
 2. **Scope.** The changed paths the kind covers at this head. For a later round it gives `Reviewed head:`, `Shared base:` and the delta D only when the round qualifies under the "Review rounds" rule: a baseline marker tied in the ledger to an accepted review dispatch by a family that is not an author family there, and review rounds 5.2's same merge base and isolated comparison. Otherwise it gives `Scope: whole (<reason>)`.
-3. **Depth.** `Round:` and the blocking threshold under `## Proportion`, as review rounds 4.1 states it:
+3. **Depth.** `Round:` and the blocking threshold under `## Depth`, as review rounds 4.1 states it:
    - round 1 and a whole later round: the gate's own blocking rule;
    - a qualifying later round: a finding blocks only when it would block in round 1 and is Critical or High;
-   - security: `NEEDS-VALIDATION` always blocks, in every round.
+   - security: the [stance threshold](../../skills/review-gate/references/convergence.md) in every round. Every needed brief prints the saved scale and stance if present, with one fallback line when the saved stance is absent.
 4. **Criteria.** A checklist per kind, naming the reference of the gate that owns it rather than copying it.
    - `code`: `review-gate` `references/reviewers.md`.
    - `security`: `security-review-gate`, plus its triggers that the changed paths hit.
@@ -165,7 +165,7 @@ The coordinator adds one paragraph of its own: what the pull request changes and
 - **Kind not required.** A brief for `ui` on a pull request whose required set has no `ui`: `not needed: not in the required set`.
 - **Same-head retry.** A `REWORK` of kind `code` at this head, with a retry permitted: `needed`, with its open ids under earlier findings.
 - **Stop.** A kind under review rounds' stop rule: `stopped:` with the checkpoint.
-- **Qualifying security round.** The brief keeps the `NEEDS-VALIDATION` line.
+- **Qualifying security round.** The brief applies the same stance threshold as a whole security review.
 - **No eligible baseline.** The same merge base, but the baseline review was by an author family: `Scope: whole`.
 - **Mixed pull request.** Code and docs changed: docs is `covered by code`.
 - **Budget.** Every printed brief carries the test budget.

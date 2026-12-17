@@ -102,13 +102,27 @@ class BriefTest(unittest.TestCase):
         repo = VersionRepository(self)
         data = dict(pr(comments=[]), baseRefOid=OLD, baseRefName=repo.branch, headRefName="unit",
                     isCrossRepository=False, isDraft=False)
+        fallback = ("No approved stance in project settings. Use the stance in the user's or repository's "
+                    "instructions. Without one there, security NEEDS-VALIDATION still blocks.")
+        scale = {
+            "users-and-load": "Now light load. Expected under 100 users.",
+            "stage": "trial", "failure-cost": "cheap to undo",
+            "simple-answer": "One queue.", "revisit-when": "The second queue is needed.",
+        }
         with patch.multiple(mc, release_context=lambda *_: (repo.root, False), default_branch=lambda *_: "main"):
             _, text = self.run_brief([CODE_FILE], "code", data=data)
             self.assertNotIn("## Release scale", text)
+            self.assertEqual(text.splitlines().count(fallback), 1)
+            project_store.write_setting(repo.root, "release-scale", scale)
+            _, text = self.run_brief([CODE_FILE], "code", data=data)
+            self.assertEqual(text.splitlines().count(fallback), 1)
+            self.assertIn(f'Stage: {rb.literal("trial")}', text)
+            self.assertNotIn("Supported environments", text)
             project_store.write_setting(repo.root, "release-scale", {
-                "users-and-load": "Now light load. Expected under 100 users.",
-                "stage": "trial", "failure-cost": "cheap to undo",
-                "simple-answer": "One queue.", "revisit-when": "The second queue is needed.",
+                **scale,
+                "supported-environments": "Linux with Python 3.12.",
+                "threat-actors": "Untrusted network clients.",
+                "accepted-risks": "A short outage during upgrades.",
             })
             _, text = self.run_brief([CODE_FILE], "code", data=data)
         self.assertIn("## Release scale", text)
@@ -117,6 +131,10 @@ class BriefTest(unittest.TestCase):
         self.assertIn(f'Cost of a failure: {rb.literal("cheap to undo")}', text)
         self.assertIn(f'Simple answer that is enough: {rb.literal("One queue.")}', text)
         self.assertIn(f'Revisit when: {rb.literal("The second queue is needed.")}', text)
+        self.assertIn(f'Supported environments: {rb.literal("Linux with Python 3.12.")}', text)
+        self.assertIn(f'Actors the product defends against: {rb.literal("Untrusted network clients.")}', text)
+        self.assertIn(f'Risks the owner accepts: {rb.literal("A short outage during upgrades.")}', text)
+        self.assertNotIn(fallback, text)
 
     def test_release_security_brief_uses_the_version_round_scope(self):
         import release_stage
@@ -199,7 +217,7 @@ class BriefTest(unittest.TestCase):
 
     def test_security_and_diagram_criteria(self):
         _, text = self.run_brief(["skills/demo/scripts/auth_token.py"], "security")
-        self.assertIn("NEEDS-VALIDATION always blocks, in every round.", text)
+        self.assertIn("against covered actors block, including NEEDS-VALIDATION.", text)
         self.assertIn('authentication, sessions, tokens or credentials: `"skills/demo/scripts/auth_token.py"`', text)
         _, text = self.run_brief(["docs/diagrams/flow.html"], "ui")
         self.assertIn("- ui: needed:", text)
@@ -253,14 +271,14 @@ class BriefTest(unittest.TestCase):
                   "author_evidence": lambda *args, **kwargs: (authors, {})}
         return self.run_brief([CODE_FILE], kind, [earlier], rounds=rounds, host=host)
 
-    def test_a_qualifying_security_round_narrows_and_keeps_needs_validation(self):
+    def test_a_qualifying_security_round_narrows_and_keeps_the_stance_threshold(self):
         code, text = self.later_round(("claude",))
         self.assertEqual(code, 0)
         self.assertIn(f"Reviewed head: {OLD}\nShared base: {'c' * 40}", text)
         self.assertIn("## Delta\n### security\n```diff\ndiff --git a/x.py b/x.py\n+one\n```", text)
         self.assertIn("Round: 2", text)
-        self.assertIn("a finding blocks only when it would block in round 1 and is Critical or High", text)
-        self.assertIn("NEEDS-VALIDATION always blocks, in every round.", text)
+        self.assertIn("Security blocking in every round: with an approved stance, only Critical or High", text)
+        self.assertIn("against covered actors block, including NEEDS-VALIDATION.", text)
         self.assertNotIn("Scope: whole", text)
 
     def test_a_narrowed_round_keeps_the_configured_test_budget(self):

@@ -15,6 +15,6 @@ Use [the release rows](release.md#unit-reviews-and-tests-on-request) to show and
 
 ## First release scale
 
-Read `project_progress.py settings --show release`. If an instruction file or constitution already states the scale, point to it and skip this question. If a scale is already saved, show it and leave confirmation for the next release branch.
+Read `project_progress.py settings --show release`. Follow [the scale source rules](../project-settings.md#release-scale) and skip the question when instructions supply a scale and stance. Show an already saved scale and confirm it on the next release branch.
 
-For a first scale, show the recommended five lines first, using repository evidence and previous answers. Ask "What scale should this release serve?" only for facts you cannot infer. Use bands for users and load. Show the exact value as the release-scale row under the one approval in `core.md` and follow [project-settings.md](../project-settings.md) to save it. With no approved value, work can proceed at the smallest scale that fits.
+Show the recommended eight lines first, using repository evidence and earlier answers. Ask "What scale should this release serve?" only for missing facts. Use bands for users and load. Preview the exact release-scale row under the one approval in `core.md` and save it through project settings. With no approved value, proceed at the smallest scale that fits.

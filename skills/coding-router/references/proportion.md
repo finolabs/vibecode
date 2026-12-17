@@ -4,17 +4,18 @@ Apply before planning or building. Enforcer for these rules: agent judgment (adv
 
 ## Release scale
 
-Read the scale before planning. An instruction file or constitution that already states it wins. Otherwise use the approved project `release-scale` shown by `project_progress.py settings --show release`. If it is missing, propose the smallest scale that fits the repository and keep working. Use repository facts and earlier answers. Setup asks for facts it cannot infer.
+Read the scale before planning. A repository instruction file or constitution that already states it wins. Use the approved project scale or, where the project states none, the user's instructions. If missing, propose the smallest scale that fits the repository and keep working.
 
-Write five lines once in the version plan or release record and copy them into each implementation and review brief:
+Write the scale once in the version plan or release record and copy it into each implementation and review brief:
 
 - Users and load now and expected for this release, in bands such as under 100 users.
 - Stage: trial, internal use, public or critical.
 - Cost of a failure: cheap to undo, costs money or time, or loses data or trust.
 - Simple answer that is enough at this scale.
-- Revisit when: the threshold or event when that answer stops being enough.
+- Revisit when the answer stops being enough.
+- Review stance in three lines: supported systems and tool versions, actors the product defends against, and risks the owner accepts.
 
-Defer any plan step, hunk or finding that matters only above this scale, with the same revisit condition. Reviewers rate against the brief's scale. Security, privacy, data-loss protections and owner rules always set the floor. For the automatic advisories, see [version-flow.md](version-flow.md).
+Defer work that matters only above this scale, with the same revisit condition. Use review convergence in `review-gate` `references/convergence.md` for stance and security. See [version-flow.md](version-flow.md) for advisories.
 
 ## Other proportion rules
 
