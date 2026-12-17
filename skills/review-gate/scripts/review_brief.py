@@ -337,16 +337,16 @@ def brief(pr, kinds, entries, files, commits, can_write, text, version_root=None
     for kind in kinds:
         out.append(f"### {kind}")
         out.append(f"Round: {rounds[kind]}")
+        if not qualifies[kind]:
+            out.append("Blocking: the gate's own blocking rule, as in round 1 (`review-gate` \"Findings\").")
+        elif kind != "security":
+            out.append("Blocking: a finding blocks only when it would block in round 1 and is Critical or High; "
+                       "Medium and Low go under ### Deferrable (docs/specs/review-rounds.md 4.1).")
         if kind == "security":
             out.append("Security blocking in every round: with an approved stance, only Critical or High findings "
                        "in covered environments and against covered actors block, including NEEDS-VALIDATION. "
                        "Reachable loss or exposure of user data is at least High. Other findings are Deferrable. "
                        "See review-gate convergence for the fallback.")
-        elif qualifies[kind]:
-            out.append("Blocking: a finding blocks only when it would block in round 1 and is Critical or High; "
-                       "Medium and Low go under ### Deferrable (docs/specs/review-rounds.md 4.1).")
-        else:
-            out.append("Blocking: the gate's own blocking rule, as in round 1 (`review-gate` \"Findings\").")
 
     out += ["", "## Criteria"]
     for kind in kinds:
