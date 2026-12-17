@@ -8,7 +8,7 @@ Setup offers Default or Advanced and previews project Git changes. Release branc
 
 ## Already merged
 
-All 41 pull request merges in `v0.4.0..dc993d8d` on the original release branch first-parent history, in landing order, followed by #641.
+The 41 pull request merges in `v0.4.0..dc993d8d` on the original release branch, followed by #641–#643, in landing order.
 
 | PR | Merge | What users see |
 | --- | --- | --- |
@@ -54,10 +54,12 @@ All 41 pull request merges in `v0.4.0..dc993d8d` on the original release branch 
 | #639 | `c3adc4e8` | Bash observation selects foreign checkouts using possible write paths, directory changes and inputs piped to commands that can write. Ordinary read-only operands and the plugin script operand stay out of that selection. |
 | #640 | `dc993d8d` | Setup can save three review stance lines with the five scale lines. Review briefs print saved values or point to applicable instructions and the fallback. In every round with an approved stance, only in-scope Critical or High security findings block, including `NEEDS-VALIDATION`. Without an approved stance, the strict fallback applies. |
 | #641 | `c7d91987` | Aligns the version manifests, changelog, release record and product documentation with 0.4.1. |
+| #642 | `0b936fcd` | Corrects the upgrade warning and setup pages for settings compatibility and prerequisites. |
+| #643 | `b9540009` | Updates the ten release diagrams in both themes and their README descriptions. |
 
 ## Release gate
 
-- [ ] Merge the diagram pull request and record its UI review, or record the owner's deferrals.
+- [x] Merge the diagram pull request (#643) after its UI review.
 - [ ] Confirm the changelog date, manifests, marketplace description and README checklist at the release head. The owner kept 0.4.1 despite the incompatible `record.py keep --reason needs-context` change.
 - [ ] Run the full suite at the final release pull request head.
 - [ ] Record one security review of the tested version and account for any parts and fix round.
@@ -84,7 +86,7 @@ The original review covered the 29 merges through `4a6cd3c6`. The rows below rec
 | Help skill `setup` | #629, #632, #634–#638. Default and Advanced, quota, role gate and the project Git row. | Updated in the merged guidance | Merged the joint scale and stance proposal and confirmation. |
 | Help skill `status` | #631, #634, #635. Compact output and release-stage checks leave status reporting and output savings behavior intact. | Existing scope fits | Reviewed. Status reporting still applies. |
 | Help skill `tidy` | #629, #631, #638. Saved handover delivery and code, worker limits and cleanup. | Clarified stored-output fallback here | Reviewed. Handover and cleanup guidance still applies. |
-| Help skill `ui-review-gate` | #634, #635. The unit gets UI review when due. The diagram update still needs its own UI review. | Existing scope fits | Reviewed. UI review triggers still apply. |
+| Help skill `ui-review-gate` | #634, #635. The unit gets UI review when due. #643 completed its UI review. | Existing scope fits | Reviewed. UI review triggers still apply. |
 | Help skill `update` | #635, #637, #638. Existing update mechanics and new action notes. | Linked the all-install warning here | Reviewed. The existing upgrade note carries the stance fallback. |
 | Help skill `verify` | #629, #634, #635. Worker receipts, targeted test selection, Light test points and exact-head version proof. | Updated in the merged guidance | Reviewed. Evidence and test scope still apply. |
 | Help skill `versioning` | #634, #635, #638. Version gates and open diagram review after the latest changes. | Existing scope fits | Reviewed. Version gates still apply. |
@@ -117,19 +119,19 @@ The original review covered the 29 merges through `4a6cd3c6`. The rows below rec
 
 ### Diagrams
 
-Reviewed all ten diagram sources and their two themes. These rows also cover the renders and README descriptions for the next diagram pull request. The diagram sources give the review sequence without stating a security blocking threshold.
+Reviewed all ten diagram sources, both themes, the renders and the README descriptions in #643.
 
 | Diagram | What it shows | Result | #640 check |
 | --- | --- | --- | --- |
 | `afk-mechanism` | Covered host task and one-run quota grant (#632, #637). | Fixed here | Lease and dispatch flow still applies. |
 | `assignment-matrix` | Equal-install 5-hour preference and turn-scoped quota exception (#633, #637). | Fixed here | Review role assignment still applies. |
 | `away-decision-sequence` | Covered host task and quota grant consumed at start (#632, #637). | Fixed here | Away decisions and dispatch still apply. |
-| `delegation-sequence` | 5-hour preference, quota marks, release scale, and Light evidence and merge signal at unit head (#633–#635, #637). | Fixed here | Show the stance or fallback in the generated review brief. |
+| `delegation-sequence` | 5-hour preference, quota marks, release scale, and Light evidence and merge signal at unit head (#633–#635, #637). | Fixed here | The generated review brief uses the approved stance or instruction fallback. |
 | `host-vs-vibecode` | Light evidence tiers and remaining code reviews at version head (#635). | Fixed here | Version security review still follows full tests. |
 | `request-to-merge` | Tiny, Small and Large proof tiers and Light merge signal (#635). | Fixed here | Review order still applies. |
 | `session-health` | Compact handover priority, room for stored output, and first-reply code check (#631). | Fixed here | Session health flow still applies. |
-| `settings-scopes` | Default and Advanced setup, Light settings, release scale and local Git scope (#634, #635, #638). | Fixed here | Show the stance with the scale under one project approval. |
-| `skills-architecture` | Setup choices, project Git and doctor, compact handover, and release scale and Light units (#631, #634, #635, #638). | Fixed here | Show where setup saves the stance and where security review uses it. |
+| `settings-scopes` | Default and Advanced setup, Light settings, release scale and local Git scope (#634, #635, #638). | Fixed here | One project approval covers the release scale and review stance. |
+| `skills-architecture` | Setup choices, project Git and doctor, compact handover, and release scale and Light units (#631, #634, #635, #638). | Fixed here | Project setup saves the stance and security review applies it. |
 | `task-lifecycle` | Host write limits, recognized Bash starts, owner exception and Light evidence before version checks (#629, #632, #635, #636). | Fixed here | The review loop still applies. |
 
 ## Deferred to 0.4.2
