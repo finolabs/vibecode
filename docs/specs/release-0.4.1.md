@@ -1,6 +1,6 @@
 # Release 0.4.1
 
-Status: in progress. The version branch includes the 42 merged pull requests listed below. The diagram update and release gates are open.
+Status: in progress; the version branch includes the 44 merged pull requests listed below, and the release gates are open.
 
 ## Why 0.4.1
 
