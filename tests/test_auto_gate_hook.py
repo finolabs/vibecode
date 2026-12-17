@@ -1193,6 +1193,31 @@ class HostRoleGateTest(unittest.TestCase):
         self.assertEqual(self.markdown_count(), 70_000)
         self.assertIn("12,000 Markdown characters", self.deny(self.file(path, data=data)))
 
+    def test_large_file_completion_counts_up_to_four_mib(self):
+        path = self.repo / "draft.md"
+        data = {"old_string": "match", "new_string": "y" * 6000, "replace_all": True}
+        for size, expected in ((4 * 1024 * 1024, 0), (600 * 1024, 12000)):
+            with self.subTest(size=size):
+                original = "match and match" + "x" * size
+                path.write_text(original)
+                self.assertEqual(self.file(path, tool="Edit", data=data), {})
+                path.write_text(original.replace("match", data["new_string"]))
+                response = {"oldString": "match", "originalFile": original}
+                self.assertEqual(self.file(path, tool="Edit", data=data, kind="PostToolUse",
+                                           tool_response=response), {})
+                self.assertEqual(self.markdown_count(), expected)
+        self.assertIn("12,000 Markdown characters", self.deny(self.file(path)))
+        self.assertEqual(self.file(path, data={"content": "x" * (600 * 1024)}), {})
+
+    def test_file_call_without_tool_use_id_counts_once(self):
+        path = self.repo / "draft.md"
+        for kind in ("PreToolUse", "PostToolUse", "PostToolUse"):
+            event = json.loads(self.file_event(path, kind=kind, data={"content": "x" * 12000}))
+            del event["tool_use_id"]
+            self.assertEqual(self.hook(json.dumps(event)), {})
+        self.assertEqual(self.markdown_count(), 12000)
+        self.assertIn("12,000 Markdown characters", self.deny(self.file(path)))
+
     def test_new_skill_rule_and_agent_markdown_are_held_but_existing_files_count(self):
         held = ("skills/example/SKILL.md", "specs/rules/x.md", ".finolabs/agents/x.md", ".clinerules/x.md",
                 "nested/.github/instructions/x.instructions.md", ".github/agents/x.md", ".cursor/rules/x.md")
@@ -1345,9 +1370,57 @@ class HostRoleGateTest(unittest.TestCase):
             self.assertEqual(self.bash(command, kind="PostToolUse"), {})
             self.assertEqual(self.markdown_count(), 0)
         self.complete_file(path, data={"content": "y" * 12000})
-        self.assertEqual(self.bash("cp moved.md after-limit.md"), {})
+        (self.worktree / "SKILL.md").write_text("x" * 13000)
+        instruction = shlex.quote(str(self.worktree / "SKILL.md"))
+        for command in ("cp moved.md after-limit.md", "mv after-limit.md renamed.md",
+                        f"cp {instruction} instruction-copy.md"):
+            self.assertEqual(self.bash(command), {})
+            self.execute_bash(command)
+            self.assertEqual(self.bash(command, kind="PostToolUse"), {})
+            self.assertEqual(self.markdown_count(), 12000)
         self.deny(self.bash("cp moved.md SKILL.md"))
         self.deny(self.bash("printf text >> moved.md"))
+
+    def test_markdown_transfers_from_uncounted_sources_charge_destination_growth(self):
+        sources = (self.repo / ".finolabs/notes.md", self.repo / "specs/notes.md",
+                   self.repo / "ignored/notes.md", self.repo / "ignored/SKILL.md", self.home / "outside.md")
+        for index, source in enumerate(sources):
+            source.parent.mkdir(parents=True, exist_ok=True)
+            for verb in ("cp", "mv"):
+                with self.subTest(source=source.name, directory=source.parent.name, verb=verb):
+                    turn = f"{index}-{verb}"
+                    dest = self.repo / f"{turn}.md"
+                    dest.write_text("old")
+                    source.write_text("x" * 13)
+                    self.complete_file(self.repo / "draft.md", turn=turn, data={"content": "y" * 11995})
+                    command = f"{verb} {shlex.quote(str(source))} {dest.name}"
+                    self.assertEqual(self.bash(command, turn=turn), {})
+                    self.execute_bash(command)
+                    self.assertEqual(self.bash(command, turn=turn, kind="PostToolUse"), {})
+                    self.assertEqual(self.markdown_count(turn), 12005)
+                    source.write_text("z" * 14)
+                    denied = f"{verb} {shlex.quote(str(source))} {turn}-blocked.md"
+                    self.assertIn("12,000 Markdown characters", self.deny(self.bash(denied, turn=turn)))
+                    self.assertEqual(self.markdown_count(turn), 12005)
+
+    def test_uncounted_transfer_past_limit_with_exception_or_subagent_handoff(self):
+        self.complete_file(self.repo / "draft.md", data={"content": "x" * 12000})
+        (self.home / "outside.md").write_text("outside")
+        source = shlex.quote(str(self.home / "outside.md"))
+        self.prompt("/delegate host update the fixture")
+        command = f"cp {source} host-copy.md"
+        self.assertEqual(self.bash(command), {})
+        self.execute_bash(command)
+        self.assertEqual(self.bash(command, kind="PostToolUse"), {})
+        self.assertEqual(self.markdown_count(), 12007)
+
+        self.start()
+        agent = {"agent_id": "fixture-agent"}
+        command = f"mv {source} agent-move.md"
+        self.assertEqual(self.bash(command, **agent), {})
+        self.execute_bash(command)
+        self.assertEqual(self.bash(command, kind="PostToolUse", **agent), {})
+        self.assertEqual(self.markdown_count(), 12007)
 
     def test_parallel_literal_bash_calls_account_for_their_own_targets(self):
         left = "printf left > left.md"

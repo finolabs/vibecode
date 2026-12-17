@@ -67,7 +67,7 @@ def signature(path):
 
 
 def finished_transfer(reading, targets, extensions=MINOR_EXTENSIONS):
-    """Resolve the file a plain copy/move would place, using only current filesystem metadata."""
+    """Resolve the source and target of a plain copy/move using current filesystem metadata."""
     if reading.placement is None:
         return None, None
     source, destination, move, directories = reading.placement
@@ -97,7 +97,7 @@ def finished_transfer(reading, targets, extensions=MINOR_EXTENSIONS):
         return None, None
     if set(targets) != ({source, target} if move else {target}):
         return None, None
-    return (source if move else None), target
+    return source, target
 
 
 def head(checkout):

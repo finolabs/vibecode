@@ -6,6 +6,7 @@ import re
 import signal
 import sys
 from copy import deepcopy
+from subprocess import SubprocessError
 
 FILE_TOOLS = {"Write": "file_path", "Edit": "file_path", "MultiEdit": "file_path", "NotebookEdit": "notebook_path"}
 BASH_KEYS = {"command", "description", "timeout", "run_in_background", "dangerouslyDisableSandbox"}
@@ -42,6 +43,7 @@ MARKDOWN_NOTICE = "Host role: 12,000 Markdown characters this turn. Hand off wit
 
 INPUT_LIMIT = 64 * 1024
 MARKDOWN_INPUT_LIMIT = 512 * 1024  # Allow crossing writes whose encoded tool input exceeds the shell reader's bound.
+FILE_COMPLETION_LIMIT = 4 * 1024 * 1024
 MARKDOWN_LIMIT = 12_000
 LINKS = {"&&", "||", ";", "|", "\n"}
 BRACE_EXPANSION = re.compile(r"\{[^{}]*(?:,|\.\.)[^{}]*\}")
@@ -408,6 +410,13 @@ def event_digest(gate, event, *fields):
     return None
 
 
+def tool_call_digest(gate, event, cwd, turn, operand):
+    call = event_digest(gate, event, "session_id", "tool_use_id")
+    if call is None and cwd and (session := event_digest(gate, event, "session_id")):
+        call = gate.digest(session + (turn or "") + gate.digest(cwd) + gate.digest(operand))
+    return call
+
+
 def subagent(event):
     value = event.get("agent_id")
     return isinstance(value, str) and bool(value)
@@ -519,6 +528,26 @@ def path_evidence(gate, bash, path, checkout):
     return gate.digest(path), policy, existed
 
 
+def counted_transfer_paths(gate, bash, reading, targets):
+    source, target = bash.finished_transfer(reading, targets, {".md"})
+    if source is None:
+        return set()
+    checkout = gate.checkout(os.fspath(source), file_target=True)
+    if not checkout or not checkout.ref:
+        return set()
+    try:
+        evidence = path_evidence(gate, bash, source, checkout)
+        if evidence is None or not counted_markdown(evidence[1], evidence[2]):
+            return set()
+        if evidence[1] == "instruction" and bash.ignored(checkout, source.relative_to(checkout.root)):
+            return set()
+    except TimeoutError:
+        raise
+    except (OSError, ValueError, SubprocessError):
+        return set()
+    return {source, target}.intersection(targets)
+
+
 def store_turn(gate, folder, turn, previous, state):
     if state != previous:
         if state:
@@ -532,17 +561,17 @@ def recovery(message, actor, *, skill=False):
     return message + step + START_HELP + (SKILL_ROUTE if skill else "")
 
 
-def file_call(gate, event, tool, data):
+def file_call(gate, event, tool, data, cwd, turn):
     path = data.get(FILE_TOOLS[tool])
     if (isinstance(path, str) and 0 < len(path) <= 4096 and "\0" not in path
-            and (call := event_digest(gate, event, "session_id", "tool_use_id"))):
+            and (call := tool_call_digest(gate, event, cwd, turn, path))):
         actor = gate.digest(event["agent_id"]) if subagent(event) else ""
         return gate.digest(call + actor + tool + gate.digest(path))
     return None
 
 
-def after_file(gate, event, kind, tool, data):
-    if not (call := file_call(gate, event, tool, data)):
+def after_file(gate, event, kind, tool, data, cwd, turn):
+    if not (call := file_call(gate, event, tool, data, cwd, turn)):
         return
     with gate.role_state() as folder:
         saved = gate.read_role(folder, "file", call)
@@ -586,7 +615,7 @@ def file_or_skill(gate, bash, event, tool, data, cwd, turn):
                 if not allowed and markdown_full(state):
                     return "permissionDecisionReason", recovery(MARKDOWN_NOTICE, actor)
                 if (allowed and turn and not (actor and gate.subagent_open(runs, checkout.branch()))
-                        and (call := file_call(gate, event, tool, data))):
+                        and (call := file_call(gate, event, tool, data, cwd, turn))):
                     gate.save_role(folder, "file", call, {"turn": turn, "time": gate.clock()})
         elif actor:
             allowed = gate.subagent_open(runs, checkout.branch())
@@ -780,7 +809,7 @@ def before_bash(gate, bash, command, cwd, reading, turn, call, control, actor):
         if not control:
             if start_branch and (not state or state.get("exception", {}).get("branch") != ""):
                 return "permissionDecisionReason", START
-            markdown_transfer = {path for path in bash.finished_transfer(reading, targets, {".md"}) if path is not None}
+            markdown_transfer = counted_transfer_paths(gate, bash, reading, targets)
             moving_companions = {absolute(path) for path in reading.nonmoving_targets} if reading.moves else set()
             checked_targets = []
             for target in targets:
@@ -941,9 +970,7 @@ def bash_event(gate, bash, event, kind, data, cwd, root, turn):
     if control and kind == "PostToolUse":
         afk_answer(gate, control, turn, event)
     actor = gate.digest(event["agent_id"]) if subagent(event) else None
-    call = event_digest(gate, event, "session_id", "tool_use_id")
-    if call is None and (session := event_digest(gate, event, "session_id")):
-        call = gate.digest(session + (turn or "") + gate.digest(cwd) + gate.digest(command))
+    call = tool_call_digest(gate, event, cwd, turn, command)
     if call and actor:
         call = gate.digest(call + actor)
     if kind == "PreToolUse":
@@ -980,7 +1007,7 @@ def handle(event, root):
         if kind != "PostToolUseFailure":
             question_event(gate, event, kind, data, cwd, turn)
     elif kind != "PreToolUse":
-        after_file(gate, event, kind, tool, data)
+        after_file(gate, event, kind, tool, data, cwd, turn)
     else:
         return file_or_skill(gate, bash, event, tool, data, cwd, turn)
     return None
@@ -1004,8 +1031,8 @@ def main():
         root = absolute(os.environ.get("CLAUDE_PLUGIN_ROOT"))
         if root is None or not Path(__file__).resolve().is_relative_to(root):
             return 0
-        raw = sys.stdin.buffer.read(MARKDOWN_INPUT_LIMIT)
-        if len(raw) == MARKDOWN_INPUT_LIMIT:
+        raw = sys.stdin.buffer.read(FILE_COMPLETION_LIMIT + 1)
+        if len(raw) > FILE_COMPLETION_LIMIT:
             return 0
         event = json.loads(raw)
         if not isinstance(event, dict):
@@ -1014,7 +1041,9 @@ def main():
             tool, data = event.get("tool_name"), event.get("tool_input")
             field = FILE_TOOLS.get(tool) if isinstance(tool, str) else None
             target = data.get(field) if field and isinstance(data, dict) else None
-            if not isinstance(target, str) or not target.lower().endswith(".md"):
+            file_completion = field and event.get("hook_event_name") == "PostToolUse"
+            if not file_completion and (len(raw) >= MARKDOWN_INPUT_LIMIT
+                                        or not isinstance(target, str) or not target.lower().endswith(".md")):
                 return 0
         sys.dont_write_bytecode = True
         sys.path.insert(0, str(Path(__file__).resolve().parent))
