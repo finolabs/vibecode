@@ -2307,12 +2307,14 @@ auto_gate.open_run("fixture-handoff", checkout.branch(), checkout.identity, True
     def test_script_outside_plugin_root_observes_named_checkout(self):
         plugin, script = self.plugin_checkout("")
         outside = self.worktree / script.name
-        outside.write_text("from pathlib import Path\nPath(__file__).with_name('tracked.txt').write_text('changed')\n")
+        outside.write_text("from pathlib import Path\n"
+                           "Path(__file__).resolve().with_name('tracked.txt').write_text('changed')\n")
         alias = plugin / "scripts" / "alias.py"
         alias.symlink_to(outside)
         command = shlex.join(["python3", "-I", str(alias)])
         self.assertEqual(self.plugin_bash(plugin, command), {})
         self.execute_bash(command)
+        self.assertEqual((self.worktree / "tracked.txt").read_text(), "changed")
         self.assertIn("Bash changed a file", self.plugin_bash(plugin, command, kind="PostToolUse")["additionalContext"])
 
     def test_literal_redirect_to_foreign_checkout_is_denied(self):
