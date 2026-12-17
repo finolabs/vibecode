@@ -2,7 +2,9 @@
 
 Needs: a converted install (`/setup convert`), since the setting lives only in `settings.json`. Optional and off until a yes here. Each question follows [interview.md](../interview.md). A default, timeout or auto-selected option never counts as the yes.
 
-If another installed plugin shortens tool output too, say so first: both may change the same output and the result is not defined. The user decides which one to keep; never turn another plugin off (advisory, agent judgment).
+If another plugin shortens output, flag the conflict. Both may change the same output with undefined results. The user chooses which to keep. Leave other plugins alone (advisory, agent judgment).
+
+Update every plugin install before saving either answer ([0.4.0 compatibility](../project-settings.md#compatibility-with-040)).
 
 Preview `settings_setup.py set output_cut --value '{"enabled": true}'`, keeping any `protected_servers` already there, as [Write converted settings](../machine-settings.md#write-converted-settings) says.
 
