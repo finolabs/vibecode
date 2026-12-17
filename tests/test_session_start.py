@@ -304,12 +304,16 @@ class SessionStartTest(SyntheticStateTest):
         self.assertEqual(notice, f"{shown} of {len(saved.encode())} bytes shown. Read all: {command}\n")
         return excerpt
 
+    def fixture_plugin(self):
+        plugin = self.root.parent / "plugin with spaces"
+        shutil.copytree(ROOT / "rules", plugin / "rules")
+        (plugin / "scripts").mkdir()
+        return plugin / "scripts"
+
     def test_full_size_ascii_and_vietnamese_handover_readback(self):
-        script = self.root.parent / "plugin with spaces" / "scripts" / "handover_state.py"
-        script.parent.mkdir(parents=True)
+        script = self.fixture_plugin() / "handover_state.py"
         for name in ("session_start.py", "handover_state.py", "data_root.py"):
             shutil.copyfile(ROOT / "scripts" / name, script.with_name(name))
-        shutil.copytree(ROOT / "rules", script.parent.parent / "rules")
         for line in ("State now, next action, and constraints.\n", "Trạng thái, bước tiếp theo và giới hạn.\n"):
             width = len(line.encode())
             saved = line * (hs.LIMIT // width) + "x" * (hs.LIMIT % width)
@@ -352,7 +356,10 @@ class SessionStartTest(SyntheticStateTest):
 
     def test_short_title_keeps_excerpt_of_overlong_vietnamese_line(self):
         body = "Saved handover plan\n" + "Việt " * 1000
-        out = self.compact_output(reader=mock.Mock(return_value=(0, body)))
+        scripts = self.fixture_plugin()
+        # The path in the read command takes space from the excerpt.
+        with mock.patch.object(hook, "__file__", str(scripts / "session_start.py")):
+            out = self.compact_output(reader=mock.Mock(return_value=(0, body)))
         self.assertLessEqual(len(out), self.COMPACT_LIMIT)
         _, heading, rest = out.decode("utf-8").partition("Handover before compaction (incomplete,")
         self.assertTrue(heading)
@@ -360,7 +367,8 @@ class SessionStartTest(SyntheticStateTest):
         shown = len(excerpt.encode())
         self.assertGreater(shown, 4000)
         self.assertTrue(body.startswith(excerpt))
-        self.assertEqual(notice, f"{shown} of 7020 bytes shown. Read all: {self.read_command()}\n")
+        command = self.read_command(scripts / "handover_state.py")
+        self.assertEqual(notice, f"{shown} of 7020 bytes shown. Read all: {command}\n")
 
     def test_stored_outputs_give_way_to_handover(self):
         row = "\nStored outputs: #1 log 16 B\nFind: example\n"
@@ -387,12 +395,12 @@ class SessionStartTest(SyntheticStateTest):
         self.assertNotIn(b"Next step", out)
 
     def test_compact_lists_five_recent_outputs_of_its_session_only(self):
-        from output_store import find_command, session_name
+        import output_store
 
         cwd = self.root.parent
         store = self.root / "state/output"
-        session = store / session_name(cwd, "synthetic")
-        other = store / session_name(cwd, "different")
+        session = store / output_store.session_name(cwd, "synthetic")
+        other = store / output_store.session_name(cwd, "different")
         for folder in (store.parent, store, session, other):
             folder.mkdir(mode=0o700, parents=True, exist_ok=True)
             folder.chmod(0o700)
@@ -404,9 +412,12 @@ class SessionStartTest(SyntheticStateTest):
             stamp = now - (86401 if number == 7 else 9 - number)
             os.utime(record, (stamp, stamp))
         event = {"source": "compact", "cwd": str(cwd), "session_id": "synthetic"}
-        out, _ = self.run_hook(json.dumps(event).encode())
+        # The find command shares the byte budget with the rows.
+        with mock.patch.object(output_store, "__file__", "/fixture/scripts/output_store.py"):
+            out, _ = self.run_hook(json.dumps(event).encode())
         expected = ", ".join(f"#{number} log 16 B" for number in range(6, 1, -1))
-        self.assertIn(f"\nStored outputs: {expected}\nFind: {find_command('synthetic')}\n".encode(), out)
+        command = "python3 -I /fixture/scripts/output.py find --session synthetic WORDS"
+        self.assertIn(f"\nStored outputs: {expected}\nFind: {command}\n".encode(), out)
         self.assertIn(b"Saved next action\n", out)
         self.assertNotIn(b"private payload", out)
         event["source"] = "resume"

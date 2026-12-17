@@ -3,7 +3,6 @@
 import argparse
 from itertools import combinations
 import json
-import os
 from pathlib import Path
 import re
 import sys
@@ -13,7 +12,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import data_root
 import merge_check as gate
-from project_progress import RELEASE_STAGE_FOLDER, RELEASE_STAGE_NEXT
+from project_progress import RELEASE_STAGE_FOLDER, RELEASE_STAGE_NEXT, unit_review
 import project_store
 from review_limits import pr_size_limit
 import select_tests
@@ -58,20 +57,8 @@ def plan_count(pr, label, default=None):
 
 def unit_diff(git, unit):
     """The changed lines and paths from the unit's own merge base."""
-    base, head = gate.release_refs(unit)
-    bases = git.words("merge-base", "--all", base, head)
-    if len(bases) != 1:
-        raise gate.Unknown("the unit has no single merge base")
-    raw = git.run("diff-tree", "-r", "-z", "--numstat", "--no-commit-id", "--find-renames",
-                  "--no-ext-diff", "--no-textconv", bases[0], head)[1]
-    size, paths = 0, set()
-    rows = iter(raw.split(b"\0")[:-1])
-    for row in rows:
-        added, removed, path = row.split(b"\t", 2)
-        size += sum(int(count) for count in (added, removed) if count != b"-")
-        names = (path,) if path else (next(rows, b""), next(rows, b""))
-        paths.update(os.fsdecode(name) for name in names if name)
-    return size, paths, bases[0], head
+    entries, base, head = gate.unit_numstat(git, unit)
+    return sum(size for size, _, _ in entries), {path for _, names, _ in entries for path in names}, base, head
 
 
 def excess_tests(root, git, unit, paths, merge_base, head):
@@ -226,13 +213,25 @@ def inspect(root, repo, settings, report, over=None):
         if units and not (missing_part and len(fix_units) == len(units)):
             if any(unit["isDraft"] for unit in units):
                 return "build", "draft unit pull requests", None
-            for unit in units:
-                approved, _ = gate.unit_reviews(unit, repo, root, git, can_write, history=history)
+            light = unit_review(root)[0] == "light"
+            levels = [gate.unit_level(git, unit) if light else None for unit in units]
+            for unit, level in zip(units, levels):
+                if level and gate.unit_open_reviews(unit, can_write, history):
+                    return "unit-review", "open unit review findings", None
+                if level in ("Tiny", "Small") and not gate.added_kinds(unit["body"]):
+                    continue
+                approved, _ = gate.unit_reviews(unit, repo, root, git, can_write, history=history, level=level)
                 if not approved:
                     return "unit-review", "required unit reviews", None
-            if any(not gate.unit_checks(unit)[0] for unit in units):
-                return "unit-merge", "passing hosted checks", "Get passing hosted checks on the reviewed units."
-            return "unit-merge", "unit merges", None
+            for unit, level in zip(units, levels):
+                if level is None:
+                    if not gate.unit_checks(unit)[0]:
+                        return "unit-merge", "passing hosted checks", "Get passing hosted checks on the reviewed units."
+                elif not gate.light_unit_checks(unit, repo, root, level, *gate.local_compare(git, unit),
+                                                gate.local_receipt)[0]:
+                    return "unit-merge", "passing checks or a receipt at the unit head", None
+            action = "Run the merge check on the ready units." if any(levels) else None
+            return "unit-merge", "unit merges", action
         files, merge_base = gate.local_compare(git, pr)
 
     tests, _ = gate.version_tests(root, settings["hosted-ci"][0] == "on", pr, files, merge_base)

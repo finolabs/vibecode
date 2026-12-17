@@ -10,7 +10,7 @@ For the test settings, say first in plain words: setup saves and reports two set
 The test points run locally: run the modules `select_tests.py` picks in one `heavy_run.py run --batch` at a unit's ready point and the whole suite on a release branch. In `auto`, delegate these runs and read the receipts. With `deferred-tests` on, `merge_check.py` takes the batch receipt at the pull request head as test evidence.
 For other test runners, use the full approved list with `checks.py run` at those points. In `auto`, a delegate produces the evidence. With deferred tests off, `merge_check.py` uses the usual hosted checks and local receipt rules.
 With `release-branch` on and a release branch open, the version flow asks for no batch on a unit pull request: the full suite runs once every unit is merged (`coding-router` `version-flow.md`).
-For tasks and stories, saving a value changes no verification step: they keep the checkpoint tests that `verify` requires, whatever the value (advisory, agent judgment; `merge_check.py` enforces the receipt). Say this with the rows and before each question.
+For tasks and stories under deferred tests or hosted CI, saving a value changes no verification step. Keep the checkpoint tests that `verify` requires. The separate tests-on-request choice below changes the writer's test policy. Explain the difference with the rows.
 
 First run `python3 -I <this skill folder>/scripts/project_progress.py settings --show release` from inside the repository and say the current values and their sources (`repository`, `default`, `unapproved` or `unreadable`). Unapproved or unreadable settings read as off for both keys.
 With either source `unapproved` or `unreadable`, change neither value below: resolve that state first through the reset in [project-settings.md](../project-settings.md), then run `--show release` again. Any first write starts a new approved file, in which an absent `deferred-tests` reads on: so settle the deferred tests row first, and name the resulting value in the hosted CI preview.
@@ -26,6 +26,10 @@ Copy the result into the version plan or release record and each unit brief. If 
 Show the exact value and where it goes: `"deferred-tests": "off"` in this repository's own settings file (`.finolabs/vibecode/settings.json` of the main checkout; a linked worktree shares it). An absent key means on, the default: the merge check then uses a batch receipt when the head has one, and otherwise hosted checks or the local receipt, as for any language. The value `on` requires a receipt at the head: a batch (Python `unittest` modules) or, in any language, a passing `checks.py run` of the approved check list with the local receipt on (`/setup verify`).
 
 The deferred tests row of the `/setup project` table shows the effective value; it recommends on (the absent key) and is saved under the one approval (`core.md`) only when the user changes it. Off: tasks keep their own tests and the merge check uses the usual hosted checks and local receipt rules; nothing is sent. Write it with `python3 -I <this skill folder>/scripts/project_progress.py settings --set deferred-tests=off` from inside the repository; back to on with `settings --clear deferred-tests`, so the default applies again.
+
+## Unit reviews and tests on request
+
+Advanced offers Full or Light for release units and “Test only when asked”. Show the current values and follow [the setters and approval](../project-settings.md#unit-reviews).
 
 ## Hosted CI
 

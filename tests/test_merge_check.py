@@ -35,6 +35,287 @@ class VersionFlowTest(unittest.TestCase):
         self.assertEqual(result, status, text)
         self.assertIn(phrase, text)
 
+    def light_settings(self):
+        import project_store
+        self.repo.settings()
+        project_store.write_setting(self.repo.root, "unit-review", "light")
+        self.repo.commit({"AGENTS.md": "# Repository instructions\n"})
+
+    def test_light_unit_levels_count_only_code_and_raise_for_sensitive_paths(self):
+        self.light_settings()
+        for number, size, path, expected in (
+                (2, 50, "src/code.py", "Tiny"), (3, 51, "src/code.py", "Small"),
+                (4, 500, "src/code.py", "Small"), (5, 501, "src/code.py", "Large"),
+                (6, 1, "src/personal_data.py", "Large")):
+            with self.subTest(size=size, path=path):
+                unit = self.repo.unit(number, {path: "line\n" * size, **{
+                    name: "line\n" * 600 for name in (
+                        "docs/examples.md", "tests/test_code.py", "tests/data.txt", "package-lock.json",
+                        "pnpm-lock.yaml", ".terraform.lock.hcl", "src/protocol.pb.go",
+                        "src/generated.ts", "generated/schema.py", "README.md", "manual.txt")}})
+                self.assert_gate(0, f"{expected} light unit", unit["number"], ("--kinds",))
+
+    def test_light_units_count_dependency_lists_but_skip_other_text_files(self):
+        self.light_settings()
+        for number, (path, expected) in enumerate((
+                ("requirements.txt", "Small"), ("requirements-dev.txt", "Small"), ("requirements", "Small"),
+                ("config/constraints.txt", "Small"), ("config/constraints-prod.txt", "Small"),
+                ("config/requirements.in", "Small"), ("requirements/prod/base.txt", "Small"),
+                ("config/notes.txt", "Tiny")), start=2):
+            with self.subTest(path=path):
+                unit = self.repo.unit(number, {path: "line\n" * 51})
+                self.assert_gate(0, f"{expected} light unit", unit["number"], ("--kinds",))
+
+    def test_light_sizing_counts_instruction_paths(self):
+        self.light_settings()
+        for number, path in enumerate(("skills/examples/SKILL.md", "docs/CLAUDE.md", "tests/AGENTS.md",
+                                       "rules/review.md", "agents/review.md"), start=2):
+            with self.subTest(path=path):
+                self.repo.unit(number, {path: "line\n" * 51})
+                self.assert_gate(0, "Small light unit", number, ("--kinds",))
+
+    def test_light_sizing_counts_code_in_doc_folders_and_ordinary_filenames(self):
+        self.light_settings()
+        for number, path in enumerate(("docs/examples.py", "specs/sample.ts", "src/gen.py", "src/value_gen.py",
+                                       "src/min.js", "src/test_utils.py"), start=2):
+            with self.subTest(path=path):
+                self.repo.unit(number, {path: "line\n" * 51})
+                self.assert_gate(0, "Small light unit", number, ("--kinds",))
+        self.repo.unit(8, {"src/widget.gen.py": "line\n" * 51, "src/widget.min.js": "line\n" * 51})
+        self.assert_gate(0, "Tiny light unit", 8, ("--kinds",))
+
+    def test_binary_and_submodule_changes_raise_level_but_mode_only_does_not(self):
+        self.light_settings()
+        self.repo.commit({"assets/tool.bin": "base\x00binary", "guide.png": "base\x00image"})
+        self.repo.unit(2, {"assets/tool.bin": "different\x00binary"})
+        self.assert_gate(0, "Large light unit", 2, ("--kinds",))
+        self.repo.unit(3, {"guide.png": "different\x00image"})
+        self.assert_gate(0, "Tiny light unit", 3, ("--kinds",))
+        for number, index_args, level in (
+                (4, ("--add", "--cacheinfo", f"160000,{self.repo.base},vendor/component"), "Large"),
+                (5, ("--chmod=+x", "assets/tool.bin"), "Tiny")):
+            with self.subTest(level=level):
+                unit = self.repo.unit(number, {"code.py": "unit\n"})
+                self.repo.git("switch", "-q", unit["headRefName"])
+                if index_args[0] == "--chmod=+x":
+                    (self.repo.root / "assets/tool.bin").chmod(0o755)
+                self.repo.git("update-index", *index_args)
+                self.repo.git("commit", "-qm", "Synthetic index change")
+                unit["headRefOid"] = self.repo.git("rev-parse", "HEAD")
+                self.repo.git("switch", "-q", self.repo.branch)
+                self.assert_gate(0, f"{level} light unit", number, ("--kinds",))
+
+    def test_light_sensitive_names_match_words_and_environment_suffixes(self):
+        self.light_settings()
+        paths = {
+            "src/.envrc": "Large", "src/.env.staging": "Large", "src/new_tokens.py": "Large",
+            "src/role-list.py": "Large", "src/JWTs/cache.py": "Large", "src/loadCrypto.ts": "Large",
+            "src/readAuths.py": "Large", "src/useAPIKeys.ts": "Large", "src/apikeys.py": "Large",
+            "src/token_gen.py": "Large", "src/author.py": "Tiny", "src/tokenizer.py": "Tiny", "src/scroll.py": "Tiny",
+        }
+        for number, (path, level) in enumerate(paths.items(), start=2):
+            with self.subTest(path=path):
+                self.repo.unit(number, {path: "line\n"})
+                self.assert_gate(0, f"{level} light unit", number, ("--kinds",))
+
+    def test_light_sizing_checks_both_names_of_renames(self):
+        self.light_settings()
+        original = "".join(f"existing line {index}\n" for index in range(150))
+        self.repo.commit({"auth/client.py": "client\n", "src/code.py": original})
+        for number, source, target, content, level in (
+                (2, "auth/client.py", "src/client.py", "client\n", "Large"),
+                (3, "src/code.py", "docs/example.md", original + "new line\n" * 51, "Small")):
+            with self.subTest(source=source, target=target):
+                unit = self.repo.unit(number, {target: content})
+                self.repo.git("switch", "-q", unit["headRefName"])
+                self.repo.git("rm", "--", source)
+                self.repo.git("commit", "-qm", "Remove original name")
+                unit["headRefOid"] = self.repo.git("rev-parse", "HEAD")
+                self.repo.git("switch", "-q", self.repo.branch)
+                self.assert_gate(0, f"{level} light unit", number, ("--kinds",))
+
+    def test_light_level_can_be_raised_in_the_pull_request(self):
+        self.light_settings()
+        unit = self.repo.unit(2, {"code.py": "unit\n"})
+        for level in ("Small", "Large"):
+            with self.subTest(level=level):
+                unit["body"] = f"Unit review level: {level}\n"
+                self.assert_gate(0, f"{level} light unit", 2, ("--kinds",))
+
+    def test_light_sizing_applies_custom_sensitive_pattern_at_base(self):
+        self.light_settings()
+        self.repo.commit({"AGENTS.md": "Sensitive unit path: adapters/*/submit.py\n"})
+        unit = self.repo.unit(2, {"adapters/sync/submit.py": "unit\n"})
+        self.assert_gate(0, "Large light unit", unit["number"], ("--kinds",))
+
+    def test_base_test_policy_on_request_keeps_full_unit_behavior(self):
+        self.light_settings()
+        self.repo.commit({"AGENTS.md": "Test policy: on request\n"})
+        unit = self.repo.unit(2, {"code.py": "unit\n"})
+        with patch.object(mc, "compare", return_value=([{"filename": "code.py", "status": "modified"}],
+                                                        unit["baseRefOid"])):
+            status, out = self.gate(2)
+            self.assertEqual(status, 0, out)
+            self.assertIn("ok    code review: APPROVE", out)
+            self.assertIn("no hosted checks reported", out)
+            self.assertNotIn("LIGHT UNIT MERGE OK", out)
+
+    def test_removing_or_replacing_a_root_unit_policy_line_withholds_light_verdict(self):
+        self.light_settings()
+        for number, (original, proposed) in enumerate((
+                ("Unit reviews: light", "Unit reviews: full"), ("Unit review level: Large", "Unit review level: Small"),
+                ("Sensitive unit path: services/private/*", ""), ("Test policy: test points", "")), start=2):
+            with self.subTest(original=original):
+                self.repo.commit({"AGENTS.md": f"{original}\n"})
+                unit = self.repo.unit(number, {"AGENTS.md": f"{proposed}\n", "code.py": "unit\n"})
+                unit["statusCheckRollup"] = [{"name": "build", "conclusion": "SUCCESS"}]
+                with patch.object(mc, "compare", return_value=([{"filename": "AGENTS.md", "status": "modified"}],
+                                                                unit["baseRefOid"])):
+                    status, out = self.gate(number)
+                self.assertEqual(status, 0, out)
+                self.assertIn("ok    code review: APPROVE", out)
+                self.assertNotIn("LIGHT UNIT MERGE OK", out)
+
+    def test_adding_a_stricter_root_unit_policy_line_can_pass(self):
+        self.light_settings()
+        policy = "Sensitive unit path: services/private/*\n"
+        self.repo.commit({"AGENTS.md": policy})
+        unit = self.repo.unit(2, {"AGENTS.md": policy + "Sensitive unit path: services/partner/*\n"})
+        unit["statusCheckRollup"] = [{"name": "build", "conclusion": "SUCCESS"}]
+        self.assert_gate(0, "LIGHT UNIT MERGE OK", 2)
+
+    def test_draft_unit_cannot_get_a_light_merge_verdict(self):
+        self.light_settings()
+        unit = self.repo.unit(2, {"code.py": "unit\n"})
+        unit["statusCheckRollup"] = [{"name": "build", "conclusion": "SUCCESS"}]
+        unit["isDraft"] = True
+        status, out = self.gate(2)
+        self.assertEqual(status, 0, out)
+        self.assertIn("MERGE OK: merge pinned", out)
+        self.assertNotIn("LIGHT UNIT MERGE OK", out)
+        unit["isDraft"] = False
+        self.assert_gate(0, "LIGHT UNIT MERGE OK", 2)
+
+    def test_light_units_need_head_evidence_and_keep_explicit_reviews(self):
+        self.light_settings()
+        unit = self.repo.unit(2, {"code.py": "unit\n"})
+        unit["comments"] = []
+        self.assert_gate(1, "BLOCK checks", 2)
+        with patch.object(mc, "local_receipt", return_value=(True, "passed")) as receipt:
+            self.assert_gate(0, "LIGHT UNIT MERGE OK", 2)
+            receipt.assert_called_with(unit["headRefOid"], self.repo.slug)
+            unit["body"] = "<!-- fnl-router depth=MIN trigger=none add=code -->"
+            self.assert_gate(1, "BLOCK code review", 2)
+            unit["body"] = ""
+        unit["statusCheckRollup"] = [{"name": "build", "conclusion": "SUCCESS"}]
+        self.assert_gate(0, "LIGHT UNIT MERGE OK", 2)
+
+    def test_light_unit_keeps_explicit_kinds_and_reads_empty_context(self):
+        self.light_settings()
+        self.repo.commit({"AGENTS.md": ""})
+        unit = self.repo.unit(2, {"code.py": "unit\n"})
+        unit["body"] = "<!-- fnl-router depth=MIN trigger=none add=code,docs,ui -->"
+        result, text = self.gate(2, "--kinds")
+        self.assertEqual(result, 0, text)
+        self.assertIn("Tiny light unit", text)
+        self.assertIn("kinds: code docs ui", text)
+
+    def test_each_light_level_requires_its_evidence_and_large_needs_review(self):
+        self.light_settings()
+        for number, size in ((2, 60), (3, 501)):
+            unit = self.repo.unit(number, {"code.py": "line\n" * size})
+            unit["comments"] = []
+            self.repo.receipt(unit["headRefOid"])
+            if size > 500:
+                self.assert_gate(1, "BLOCK code review", number)
+                unit["comments"] = [comment(report("code", "APPROVE", unit["headRefOid"]))]
+            with patch.object(mc, "independent_families", return_value=fam("claude", posted=("codex",))):
+                self.assert_gate(0, "LIGHT UNIT MERGE OK", number)
+
+    def test_plain_light_verdict_needs_recorded_independent_approvals_of_each_kind(self):
+        self.light_settings()
+        unit = self.repo.unit(2, {"code.py": "line\n" * 501})
+        unit["body"] = "<!-- fnl-router depth=MIN trigger=none add=ui -->"
+        unit["statusCheckRollup"] = [{"name": "build", "conclusion": "SUCCESS"}]
+        unit["comments"].append(comment(report("ui", "APPROVE", unit["headRefOid"], reviewer="antigravity")))
+
+        for families, detail in (
+                (fam("antigravity", posted=("codex", "antigravity")), "same family as the pull request author"),
+                (fam("claude", posted=("codex",)), "no accepted antigravity review dispatch at this head"),
+                (None, "the author families or the posting records cannot be determined")):
+            def walk(_item, kind, _head):
+                return "pending" if kind == "ui" and families and "antigravity" not in families["posted"] else True
+
+            with self.subTest(detail=detail), patch.object(mc, "independent_families", return_value=families), \
+                    patch.object(mc, "ledger_walk", return_value=walk):
+                status, out = self.gate(2)
+                self.assertEqual(status, 0, out)
+                self.assertIn("ok    ui review: APPROVE", out)
+                self.assertIn("MERGE OK: merge pinned", out)
+                self.assertNotIn("LIGHT UNIT MERGE OK", out)
+                explanation = [line for line in out.splitlines() if "merge needs the owner's go" in line]
+                self.assertEqual(len(explanation), 1, out)
+                self.assertIn(detail, explanation[0])
+
+        with patch.object(mc, "independent_families", return_value=fam("claude", posted=("codex", "antigravity"))):
+            self.assert_gate(0, "LIGHT UNIT MERGE OK", 2)
+
+    def test_full_units_keep_their_reviews_and_optional_hosted_checks(self):
+        import project_store
+        self.light_settings()
+        for number, context in ((2, None), (3, "Unit reviews: full\n"), (4, None)):
+            if number == 2:
+                project_store.write_setting(self.repo.root, "unit-review", "full")
+            if number == 3:
+                project_store.write_setting(self.repo.root, "unit-review", "light")
+            if context:
+                self.repo.commit({"CLAUDE.md": context})
+            if number == 4:
+                (self.repo.root / "CLAUDE.md").write_bytes(b"\xff")
+                self.repo.git("add", "CLAUDE.md")
+                self.repo.git("commit", "-qm", "Unreadable context")
+            unit = self.repo.unit(number, {"code.py": "unit\n", **({"CLAUDE.md": "# Changed at head\n"} if context else {})})
+            with patch.object(mc, "compare", return_value=([{"filename": "code.py", "status": "modified"}],
+                                                            unit["baseRefOid"])):
+                result, out = self.gate(number)
+                self.assertEqual(result, 0, out)
+                self.assertNotIn("LIGHT UNIT", out)
+                self.assertIn("no hosted checks reported", out)
+                unit["comments"] = []
+                self.assert_gate(1, "BLOCK code review", number)
+
+    def test_open_rework_of_any_kind_withholds_a_light_merge(self):
+        self.light_settings()
+        unit = self.repo.unit(2, {"code.py": "unit\n"})
+        unit["statusCheckRollup"] = [{"name": "build", "conclusion": "SUCCESS"}]
+        comments = {
+            "current head": comment(report("ui", "REWORK", unit["headRefOid"]), cid=101),
+            "unresolved earlier head": comment(marker("security", "REWORK", unit["baseRefOid"]), cid=102),
+        }
+        for position, blocked in comments.items():
+            with self.subTest(position=position):
+                unit["comments"] = [blocked]
+                status, out = self.gate(2)
+                self.assertEqual(status, 0, out)
+                self.assertIn("MERGE OK: merge pinned", out)
+                self.assertNotIn("LIGHT UNIT MERGE OK", out)
+                self.assertIn("open review findings", out)
+
+        unit["comments"] = [comment(report("ui", "REWORK", unit["baseRefOid"]), cid=101),
+                            comment(report("ui", "APPROVE", unit["headRefOid"], rulings=[ruling(101)]),
+                                    at="2026-11-02T02:00:00Z")]
+        self.assert_gate(0, "LIGHT UNIT MERGE OK", 2)
+
+    def test_unreviewed_light_unit_stays_uncovered_in_version(self):
+        self.light_settings()
+        unit = self.repo.unit(2, {"code.py": "unit\n"})
+        unit["comments"] = []
+        self.repo.land(unit)
+        self.repo.receipt()
+        self.repo.release()
+        self.assert_gate(1, f"uncovered commit: {unit['headRefOid'][:12]}")
+        self.assert_gate(1, "BLOCK code review")
+
     def test_unit_checks_code_docs_ui_and_hosted_checks_without_receipts(self):
         self.repo.settings()
         self.repo.approved_checks(merge_tree={"first"})

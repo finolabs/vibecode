@@ -131,14 +131,14 @@ class SizeLimitTests(unittest.TestCase):
         entry = "\n".join(line for line in skill.splitlines() if not line.startswith("|"))
         named = {SKILL / name for name in re.findall(r"references/[\w/.-]+\.md", entry)}
         loaded = {SKILL / "SKILL.md", REFS / "core.md", REFS / "scan.md", REFS / "mode.md", REFS / "interview.md"}
-        self.assertLessEqual(named, loaded)
+        self.assertLessEqual(named, loaded | {REFS / "default.md"})
         core = (REFS / "core.md").read_text()
         prose = [line for line in core.splitlines() if not line.startswith("|") and not line.startswith("`/setup project` asks")]
         links = re.findall(r"\]\(([^)#]+\.md)(?:#[^)]*)?\)", "\n".join(prose))
         self.assertEqual(links, ["machine-settings.md"])  # read only on an accepted conversion
         total = sum(len(p.read_bytes()) for p in loaded)
-        # 0.4.1: the auto-gate consent and release-scale setup row need this space.
-        self.assertLessEqual(total, 17056, {str(p.relative_to(SKILL)): p.stat().st_size for p in loaded})
+        # Default setup and light units add 804 bytes to the shared and Advanced reading path.
+        self.assertLessEqual(total, 17860, {str(p.relative_to(SKILL)): p.stat().st_size for p in loaded})
 
     def test_release_scale_questions_show_recommendations_before_asking(self):
         for feature, question in (
@@ -938,3 +938,34 @@ class ReadOnlyTableDisplayTests(unittest.TestCase):
                         pass
                 self.assertEqual(sorted(p.relative_to(base) for p in base.rglob("*")), before)
                 self.assertFalse((home / ".finolabs").exists())
+
+
+class DefaultSetupTest(unittest.TestCase):
+    def test_default_screen_lists_exactly_the_approved_choices(self):
+        guide = (REFS / "default.md").read_text()
+        show = section(guide, "## One screen", "## Save the approved screen")
+        rows = [row.split("|")[1].strip() for row in show.splitlines()[4:] if row.startswith("|")]
+        self.assertEqual(rows, [
+            "Unit reviews and tests", "Version checks and review", "Release branches", "Blocking findings",
+            "Fix rounds", "Model choice", "Parallel runs", "Planning", "Delegation and auto gate",
+            "Quota probe", "Load guard", "Heavy-job gate", "Instruction check", "Project progress",
+            "Shared sandbox", "Compaction stop",
+        ])
+        for name in ("Usage metrics", "Shorten tool output", "Same-family security fallback",
+                     "Review posting", "afk", "Auto-merge into the default branch"):
+            self.assertNotIn(name, show)
+        self.assertIn("usable second agent and an eligible reviewer", guide)
+        self.assertIn("Default or Advanced", (SKILL / "SKILL.md").read_text())
+
+    def test_project_and_user_unit_review_defaults_are_valid_and_fail_closed(self):
+        from skills.setup.scripts import project_progress as progress
+        store = progress.store
+        self.assertTrue(store.valid_setting("unit-review", "light"))
+        self.assertTrue(store.valid_setting("unit-review", "full"))
+        self.assertFalse(store.valid_setting("unit-review", "off"))
+        self.assertEqual(progress.unit_review(None, stored=("default", {}), user={}), ("full", "default"))
+        self.assertEqual(progress.unit_review(None, stored=("default", {}), user={"unit_review": "light"}), ("light", "user"))
+        self.assertEqual(progress.unit_review(None, stored=("repository", {"unit-review": "full"}),
+                                              user={"unit_review": "light"}), ("full", "repository"))
+        self.assertEqual(progress.unit_review(None, stored=("unapproved", {}), user={"unit_review": "light"}),
+                         ("full", "unapproved"))
