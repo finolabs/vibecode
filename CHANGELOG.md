@@ -8,6 +8,7 @@ All notable changes to this plugin are documented here. The format follows [Keep
 - Find agent programs through PATH for delegation and probes so CLI upgrades work without rerunning quota setup.
 
 - Fix `/setup output` so it can preview and save the output hook setting.
+- Let a list the user confirms in the decision matrix hold any number of candidates; proposals keep at most four.
 
 ## [0.4.1] - 2026-12-21
 

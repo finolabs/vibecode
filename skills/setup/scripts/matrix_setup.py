@@ -688,7 +688,7 @@ import decision_matrix as dm  # noqa: E402
 
 BACKUP = re.compile(r'decision-matrix\.json\.bak-\d{8}T\d{6}(?:-[1-9])?')
 KEEP = 5
-APPLY_CAP = 4  # Proposed P9: `apply` writes at most four candidates per list; `convert` up to eight
+APPLY_CAP = 4  # Proposed P9: `propose` offers at most four candidates per list; a confirmed list has no maximum (owner decision, 18/12/2026)
 CELL_KEYS = {'rows', 'installs', 'pools', 'modifiers'}
 GROUPS = {'implementation': lambda row: row.startswith('implement.') or row in ('plan', 'mechanical'),
           'reviews': lambda row: row.startswith('review.'),
@@ -873,8 +873,6 @@ def product_rules(data, row, cells, previous=None):
     over = []
     for key, levels, cell in spans(row, cells):
         for path, items in candidate_lists(cell):
-            if len(items) > APPLY_CAP:
-                return 'at most four candidates per list', []
             old = previous_lists.get(levels, {}).get(path, [])
             for index, item in enumerate(items):
                 if not isinstance(item, dict):
