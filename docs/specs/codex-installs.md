@@ -35,7 +35,7 @@ Amended "Commands" bullet, Codex clause (the rest unchanged):
 
 [PRIVACY.md](../../PRIVACY.md) "Quota probe", second paragraph, amended:
 
-> That section lists selected agents, confirmed absolute executable and interpreter paths, labelled Claude config folders, labelled Codex home folders and any weekly floor you set per install (a family, your label and a percent). For the default Claude Code install, `CLAUDE_CONFIG_DIR` is left unset so the program resolves its own folder and login; it is set only to config folders the user listed. The same holds for Codex with `CODEX_HOME` and the Codex home folders the user listed: at most four Codex installs in all, the default included, counted apart from the four Claude installs. Each install starts with its usual configuration, including hooks, plugins and servers.
+> That section lists selected agents, labelled Claude config folders, labelled Codex home folders and any weekly floor you set per install (a family, your label and a percent). For the default Claude Code install, `CLAUDE_CONFIG_DIR` is left unset so the program resolves its own folder and login; it is set only to config folders the user listed. The same holds for Codex with `CODEX_HOME` and the Codex home folders the user listed: at most four Codex installs in all, the default included, counted apart from the four Claude installs. Each install starts with its usual configuration, including hooks, plugins and servers.
 
 ## Not changed
 

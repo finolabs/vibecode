@@ -70,6 +70,7 @@ class ContextProbeTest(unittest.TestCase):
         self.addCleanup(patch.stop)
         self.bin = self.base / "bin"
         self.bin.mkdir(mode=0o700)
+        os.environ["PATH"] = str(self.bin)
         self.config_dir = self.home / ".claude"
         self.config_dir.mkdir(mode=0o700)
         self.seen = self.base / "seen"
@@ -157,7 +158,7 @@ class ContextProbeTest(unittest.TestCase):
         raw = (self.root / "state/context" / ctx.filename(SESSION, "claude")).read_text()
         self.assertNotIn(SESSION, raw)
 
-    def test_changed_program_path_is_named_and_never_run(self):
+    def test_upgraded_program_runs_with_legacy_quota_settings(self):
         entry = self.claude()
         versions = self.bin / "versions"
         versions.mkdir(mode=0o700)
@@ -165,14 +166,6 @@ class ContextProbeTest(unittest.TestCase):
         Path(entry["executable"]).rename(current)
         Path(entry["executable"]).symlink_to(current)
         self.configure({"claude": dict(entry, resolved=str(versions / "2.1.318"))})
-        code, out, err = self.cli("probe", "--host", "claude", "--session", SESSION)
-        self.assertEqual((code, out), (3, ""))
-        self.assertEqual(err, "Context probe claude: program changed since setup (2.1.318 to 2.1.319); "
-                              "run /setup quota to re-confirm the new path\n")
-        self.assertNotIn(str(self.base), err)
-        self.assertFalse(self.seen.exists())
-        self.assertFalse((self.root / "state/context" / ctx.filename(SESSION, "claude")).exists())
-        self.configure({"claude": dict(entry, resolved=str(current))})
         self.assertEqual(self.cli("probe", "--host", "claude", "--session", SESSION)[0], 0)
         self.assertTrue(self.seen.exists())
 
@@ -280,7 +273,7 @@ class ContextProbeTest(unittest.TestCase):
         self.configure({"claude": self.claude("x" * 70000)})
         self.refused("probe", "--host", "claude", "--session", SESSION)
 
-    def test_off_unconfirmed_or_invalid_input_never_runs_a_program(self):
+    def test_off_unsafe_or_invalid_input_never_runs_a_program(self):
         entry = self.claude()
         self.configure({"claude": entry})
         with mock.patch.dict(os.environ, {"FNL_CONTEXT_PROBE": "off"}):
@@ -289,16 +282,14 @@ class ContextProbeTest(unittest.TestCase):
             self.refused("probe", "--host", "claude", "--session", session)
         self.refused("probe", "--host", "antigravity", "--session", SESSION)
         self.refused("probe", "--host", "claude")
-        self.configure({"claude": entry}, confirmed=False)
-        self.refused("probe", "--host", "claude", "--session", SESSION)
         self.configure({"claude": entry}, quota="off")
         self.refused("probe", "--host", "claude", "--session", SESSION)
         self.refused("probe", "--host", "codex", "--session", SESSION)
-        moved = dict(entry, resolved=str(self.bin / "elsewhere"))
-        self.configure({"claude": moved})
+        Path(entry["executable"]).chmod(0o707)
+        self.configure({"claude": entry})
         code, out, err = self.cli("probe", "--host", "claude", "--session", SESSION)
         self.assertEqual((code, out), (3, ""))
-        self.assertIn("program changed since setup", err)
+        self.assertEqual(err, "Context probe refused: mode\n")
         self.assertNotIn(str(self.bin), err)
         self.assertFalse(self.seen.exists())
 

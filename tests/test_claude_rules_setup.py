@@ -69,7 +69,7 @@ class ClaudeRulesSetupTest(unittest.TestCase):
         self.assertNotIn('Bash(', result.stdout + result.stderr)
 
     def expected(self, family):
-        child = f"{self.bin}/codex exec" if family == "codex" else f"{self.bin}/agy -p"
+        child = "codex exec" if family == "codex" else "agy -p"
         start = f"Bash(python3 -I {WRAPPER} --family {family} --dispatch-id * "
         return [start + cap + "-- " + child + " *)" for cap in ("", "--hard-cap-minutes * ")]
 
@@ -103,7 +103,7 @@ class ClaudeRulesSetupTest(unittest.TestCase):
             self.assertRegex(rule, r' --family (codex|antigravity) --dispatch-id \* ')
             child = rule.split(' -- ')[1].split()[0]
             self.assertNotIn('*', child)
-            self.assertIn(child, (str(self.bin / 'codex'), str(self.bin / 'agy')))
+            self.assertIn(child, ('codex', 'agy'))
         self.apply(digest)
         self.assertNotEqual(self.invoke('remove', '--install', 'claudealt', '--family', 'codex').returncode, 0)
         output, digest = self.preview('remove', '--install', 'claudealt')
@@ -120,7 +120,7 @@ class ClaudeRulesSetupTest(unittest.TestCase):
         unrelated = [OTHER, current.replace('delegate_env.py', 'another.py'),
                      current.replace(' exec ', ' review '), current.replace(' -- ', ' -- * ')]
         for state, stale in [('on', current.replace(str(WRAPPER), '/old/delegate_env.py')),
-                             ('on', timed.replace(str(self.bin), '/old/bin')),
+                             ('on', timed.replace('-- codex ', '-- /old/bin/codex ')),
                              ('on', legacy), ('off', current)]:
             with self.subTest(state=state, stale=stale):
                 self.record(state)
@@ -136,18 +136,18 @@ class ClaudeRulesSetupTest(unittest.TestCase):
                 self.original['permissions']['allow'] = unrelated
                 self.assertEqual(json.loads(self.settings.read_text()), self.original)
 
-    def test_remove_when_recorded_executable_resolves_to_a_new_target(self):
+    def test_rules_stay_current_when_an_executable_is_upgraded(self):
         _, digest = self.preview('preview', '--family', 'codex')
         self.apply(digest)
         exe = self.bin / 'codex'
         target = self.bin / 'updated'
         exe.rename(target)
         exe.symlink_to(target)
-        self.assertNotEqual(self.invoke('preview', '--family', 'codex').returncode, 0)
+        self.assertEqual(self.invoke('preview', '--family', 'codex').returncode, 0)
         result = subprocess.run([sys.executable, '-I', str(DOCTOR), '--json'], cwd=self.home,
                                 env=self.environment, capture_output=True, text=True, check=True)
         row = next(row for row in json.loads(result.stdout)['setup'] if row['check'] == 'claude dispatch rules')
-        self.assertIn('0 current, 2 stale', row['reason'])
+        self.assertIn('2 current, 0 stale', row['reason'])
         _, digest = self.preview('remove')
         self.apply(digest)
         self.assertEqual(json.loads(self.settings.read_text()), self.original)
@@ -175,20 +175,11 @@ class ClaudeRulesSetupTest(unittest.TestCase):
         self.assertEqual(self.settings.read_bytes(), original + b'\n')
         self.assertFalse(list(self.default.glob('*.bak-*')))
 
-    def test_child_path_is_literal_and_rechecked_on_apply(self):
-        original = self.settings.read_bytes()
+    def test_child_command_is_literal_and_independent_of_old_paths(self):
         _, digest = self.preview('preview', '--family', 'codex')
-        old = str(self.bin / 'codex')
-        for path in (self.bin / 'other' / 'codex', self.bin / '*wild*' / 'codex'):
-            path.parent.mkdir()
-            path.touch(mode=0o700)
-            self.record('on')
-            config = self.host.read_text().replace(old + '\n', str(path) + '\n')
-            self.host.write_text(config.replace(hashlib.sha256(old.encode()).hexdigest(),
-                                                hashlib.sha256(str(path).encode()).hexdigest()))
-            self.assertNotEqual(self.invoke('apply', '--digest', digest, '--yes').returncode, 0)
-        self.assertNotEqual(self.invoke('preview', '--family', 'codex').returncode, 0)
-        self.assertEqual(self.settings.read_bytes(), original)
+        (self.bin / 'codex').unlink()
+        self.apply(digest)
+        self.assertEqual(json.loads(self.settings.read_text())['permissions']['allow'][-2:], self.expected('codex'))
 
     def test_missing_settings_created_only_after_yes(self):
         self.settings.unlink()

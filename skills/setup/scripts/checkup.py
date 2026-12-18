@@ -1338,49 +1338,28 @@ def legacy_evidence(status, text):
 
 
 def quota_config():
-    """(reason, broken) for the recorded quota programs, checked without running any; None when not set up."""
+    """(reason, broken) for the selected quota programs, checked without running any."""
     import quota_probe as qp
-    from quota_setup import package_opt
     import settings as machine_settings
     try:
         snap = machine_settings.load(canonical_only=True)
         agents = machine_settings.quota_doctor(snap)
+        qp.canonical_config(snap=snap, strict=True)
     except (OSError, ValueError, UnicodeError):
         return "config: unreadable; run /setup quota again", True
     if agents is None:
         return None
     if not agents:
-        return "config: no recorded program; run /setup quota again", True
-    entries, rows, changed, broken = qp.canonical_config(snap=snap), [], False, False
-    tied = []
+        return "config: no selected command; run /setup quota again", True
+    rows, broken = [], False
     for agent in agents:
-        problem = None
-        entry = entries.get(agent, {})
-        if any(package_opt(entry[key]) for key in ("executable", "interpreter") if entry.get(key)):
-            tied.append(agent)
-        change = qp.program_change(entry) if entry else None
-        if agent not in entries:
-            problem = "confirmation missing"
-        elif change:
-            rows.append(qp.changed_line(agent, change).split(";")[0])
-            changed = broken = True
-            continue
-        else:
-            try:
-                qp.checked_executable(agent, entries[agent])  # path and owner checks only; nothing runs
-            except FileNotFoundError:
-                problem = "executable gone"
-            except ValueError as error:
-                problem = "target changed" if "changed" in str(error) else "path refused"
-            except OSError:
-                problem = "executable unreadable"
-        rows.append(agent + " " + (problem or "ok"))
-        broken |= problem is not None
-    if tied:
-        rows.append(", ".join(tied) + " tied to one package version")
-
-    fix = "; run /setup quota to re-confirm the new path" if changed else "; run /setup quota again"
-    return "config: " + ", ".join(rows) + (fix if broken or tied else ""), broken
+        try:
+            qp.checked_executable(agent)
+            rows.append(f"{agent} ok")
+        except qp.ProgramRefused as refusal:
+            rows.append(f"{agent} {refusal}")
+            broken = True
+    return "config: " + ", ".join(rows), broken
 
 
 def sandbox_evidence():

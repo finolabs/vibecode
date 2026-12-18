@@ -49,25 +49,19 @@ def rules(families):
     wrapper = WRAPPER.resolve(strict=True)
     if not wrapper.is_file() or not PLAIN.fullmatch(str(wrapper)):
         raise cs.Refusal('no wrapper with a literal path')
-    config = quota_probe.canonical_config(strict=True)
     result = []
     for family in families:
         name, subcommand = FAMILIES[family]
-        entry = config.get(name, {})
-        path = entry.get('executable', '')
-        if (not PLAIN.fullmatch(path) or Path(path).name != name or not Path(path).is_file()
-                or not os.access(path, os.X_OK) or str(Path(path).resolve(strict=True)) != entry.get('resolved')):
-            raise cs.Refusal('no confirmed executable with a literal path')
         for cap in ('', '--hard-cap-minutes * '):
-            result.append(f'Bash(python3 -I {wrapper} --family {family} --dispatch-id * {cap}-- {path} {subcommand} *)')
+            result.append(f'Bash(python3 -I {wrapper} --family {family} --dispatch-id * {cap}-- {name} {subcommand} *)')
     return result
 
 
-# Match only forms setup can emit, including the former id-first spelling for cleanup.
+# Match current rules and the former absolute-path and id-first forms for cleanup.
 ID_AND_CAP = r'--dispatch-id \* (?:--hard-cap-minutes \* )?'
 RULE = re.compile(rf'Bash\(python3 -I ({PLAIN.pattern}) '
                   rf'(?:--family (\w+) {ID_AND_CAP}|{ID_AND_CAP}--family (\w+) )'
-                  rf'-- ({PLAIN.pattern}) (exec|-p) \*\)')
+                  rf'-- (codex|agy|{PLAIN.pattern}) (exec|-p) \*\)')
 
 
 def dispatch_family(rule):

@@ -4,7 +4,6 @@ Design: docs/specs/settings-file.md. The presence of the machine file or its mar
 Unconverted installations keep the legacy reader. Reads are bounded and diagnostics use only area, state and class.
 """
 import datetime
-import hashlib
 import json
 import math
 import os
@@ -263,21 +262,11 @@ def _check_reviews(area, today):
             _date(entry["date"], today, not_future=True)
 
 
-def quota_installs(area, inventory=False):
-    """{"<agent>/<label>"} of the inventory view, or of the executable view (a matching resolved digest)."""
-    agents = area.get("agents", [])
-    programs = area.get("programs", {})
+def quota_installs(area):
+    """{"<agent>/<label>"} of the selected installs."""
     labels = {"claude": [entry["label"] for entry in area.get("claude_configs", [])],
               "codex": [entry["label"] for entry in area.get("codex_homes", [])] or ["default"]}
-    found = set()
-    for agent in agents:
-        if not inventory:
-            program = programs.get(agent, {})
-            resolved = program.get("resolved")
-            if resolved is None or program.get("resolved_digest") != hashlib.sha256(resolved.encode()).hexdigest():
-                continue
-        found |= {f"{agent}/{label}" for label in labels.get(agent, ["default"])}
-    return found
+    return {f"{agent}/{label}" for agent in area.get("agents", []) for label in labels.get(agent, ["default"])}
 
 
 def _check_installs(entries):
@@ -310,6 +299,7 @@ def _check_quota_probe(area, today):
         except ValueError:
             raise Refused("date") from None
     agents = _unique([_enum(agent, QUOTA_AGENTS) for agent in _list(area.get("agents", []))])
+    # Older settings may still carry path bindings. The install view ignores them.
     for agent, program in _obj(area.get("programs", {}), QUOTA_AGENTS).items():
         if agent not in agents:
             raise Refused("bound")
@@ -328,19 +318,12 @@ def _check_quota_probe(area, today):
     if area.get("enabled"):
         if not agents or ("claude" in agents and not area.get("claude_configs")):
             raise Refused("required")
-    executable = quota_installs(area)
-    for agent in {key.split("/")[0] for key in executable}:
-        program = area["programs"][agent]
-        if "executable" not in program:
-            raise Refused("required")
-        _absolute(program["executable"])
-        if "interpreter" in program:
-            _absolute(program["interpreter"])
+    installs = quota_installs(area)
     for key, percent in _dict(area.get("weekly_floors", {})).items():
         if not FLOOR_KEY.fullmatch(key):
             raise Refused("bound")
         _int(percent, 10, 95)
-        if key not in executable:
+        if key not in installs:
             raise Refused("bound")
 
 
@@ -2125,8 +2108,7 @@ def sandbox_malformed(snap):
 
 QUOTA_LABEL = re.compile(r"[a-z0-9-]{1,20}")
 QUOTA_FLOOR = re.compile(r"(claude|codex|agy)/([A-Za-z0-9_-]{1,32})=([0-9]{1,2})")
-QUOTA_PROGRAM = {"Executable": "executable", "Resolved": "resolved", "Resolved digest": "resolved_digest",
-                 "Interpreter": "interpreter"}
+LEGACY_QUOTA_PROGRAM_ROWS = ("Executable", "Resolved", "Resolved digest", "Interpreter")
 QUOTA_INSTALL = {"Claude config": "claude_configs", "Codex home": "codex_homes"}
 
 
@@ -2150,7 +2132,7 @@ def _legacy_quota_floors(value, agents, homes):
 
 
 def _legacy_quota(text):
-    """quota_probe.canonical_config's shared parse, before choosing inventory or executable."""
+    """Read legacy quota settings, ignoring the old executable binding rows."""
     guarded = text.translate(str.maketrans({char: "\0" for char in "\x0b\x0c\x1c\x1d\x1e\x85\u2028\u2029"}))
     if "\0" in quota_section(guarded):
         raise ValueError("line break in quota config")
@@ -2178,7 +2160,7 @@ def _legacy_quota(text):
     if not agents or len(set(agents)) != len(agents) or set(agents) - set(QUOTA_AGENTS):
         raise ValueError("agents")
     allowed = {"Quota probe", "Date", "Agents", "Weekly floor"} | {
-        f"{kind} {agent}" for agent in agents for kind in QUOTA_PROGRAM}
+        f"{kind} {agent}" for agent in agents for kind in LEGACY_QUOTA_PROGRAM_ROWS}
     folders, homes = installs["Claude config"], installs["Codex home"]
     if (set(values) - allowed or ("claude" in agents and not 1 <= len(folders) <= MAX_INSTALLS)
             or (folders and "claude" not in agents) or len(homes) > MAX_INSTALLS or (homes and "codex" not in agents)):
@@ -2188,10 +2170,6 @@ def _legacy_quota(text):
     if homes and homes.get("default") != str(dr.account_home() / ".codex"):
         raise ValueError("codex default home")
     area = {"enabled": True, "date": date, "agents": agents}
-    programs = {agent: {field: values[f"{kind} {agent}"] for kind, field in QUOTA_PROGRAM.items()
-                        if f"{kind} {agent}" in values} for agent in agents}
-    if any(programs.values()):
-        area["programs"] = {agent: program for agent, program in programs.items() if program}
     for kind, field in QUOTA_INSTALL.items():
         if installs[kind]:
             area[field] = [{"label": label, "folder": folder} for label, folder in installs[kind].items()]
@@ -2200,32 +2178,19 @@ def _legacy_quota(text):
     return area
 
 
-def _quota_view(area, inventory):
-    result = {}
+def _quota_view(area):
     if not area.get("enabled"):
-        return result
+        return {}
     homes = _quota_homes(area)
-    executable = {key.split("/")[0] for key in quota_installs(area)} if not inventory else set()
-    for agent in area.get("agents", []):
-        configs = homes.get(agent, {"default": None})
-        if inventory:
-            result[agent] = {"configs": configs}
-        elif agent in executable:
-            program = area["programs"][agent]
-            command, interpreter = program["executable"], program.get("interpreter")
-            if not Path(command).is_absolute() or (interpreter and not Path(interpreter).is_absolute()):
-                raise ValueError("absolute executable")
-            result[agent] = {"executable": command, "interpreter": interpreter, "configs": configs,
-                             "resolved": program["resolved"]}
-    return result
+    return {agent: {"configs": homes.get(agent, {"default": None})} for agent in area.get("agents", [])}
 
 
 def quota_probe(snap=None, *, inventory=False, strict=False):
-    """quota_probe.canonical_config: the inventory, executable and strict views."""
+    """Selected installs. The former inventory-only view now returns the same configuration."""
     snap = snap if snap is not None else load(canonical_only=True)
     current, area = _area(snap, "quota_probe")
     if current == "settings":
-        return _quota_view(area, inventory)
+        return _quota_view(area)
     if snap.source is not None:
         if strict and current in ("invalid", "unsupported"):
             raise ValueError("quota config invalid")
@@ -2238,7 +2203,7 @@ def quota_probe(snap=None, *, inventory=False, strict=False):
         text = snap.host()
         if strict and len(re.findall(r"^## Quota probe\s*$", text, re.M)) > 1:
             raise ValueError("duplicate quota section")
-        return _quota_view(_legacy_quota(text), inventory)
+        return _quota_view(_legacy_quota(text))
     except (OSError, ValueError, KeyError, UnicodeError):
         if strict:
             raise ValueError("quota config invalid") from None
@@ -2246,14 +2211,14 @@ def quota_probe(snap=None, *, inventory=False, strict=False):
 
 
 def quota_config(snap=None):
-    """quota_probe.config: the executable view with the runtime off switch."""
+    """Selected installs with the quota probe runtime off switch."""
     if os.environ.get("FNL_QUOTA_PROBE", "").lower() == "off":
         return {}
     return quota_probe(snap)
 
 
 def quota_doctor(snap):
-    """Doctor's configured agents, even if the legacy executable view refuses their section."""
+    """Doctor's configured agents, including those in an incomplete legacy section."""
     if snap.source is None:
         if isinstance(snap.error, FileNotFoundError):
             return None
@@ -2274,7 +2239,7 @@ def quota_revision(snap):
 
 
 def weekly_floors(snap=None, *, environment=True):
-    """The quota probe's floor view only for installations in its executable view."""
+    """The configured weekly floors for the selected installs."""
     snap = snap if snap is not None else load(canonical_only=True)
     if not (quota_config(snap) if environment else quota_probe(snap)):
         return {}
@@ -2517,10 +2482,6 @@ def _convert_quota(text, lines, today):
                 except Refused:
                     pass
         return area
-    try:
-        _quota_view(area, False)
-    except (ValueError, KeyError):
-        raise _CannotConvert("views") from None
     if set(area.get("weekly_floors", {})) - quota_installs(area):
         raise _CannotConvert("views")
     return area

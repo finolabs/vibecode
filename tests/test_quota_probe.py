@@ -303,6 +303,9 @@ class QuotaTest(unittest.TestCase):
         self.addCleanup(patch.stop)
         self.bin = self.base / "bin"
         self.bin.mkdir(mode=0o700)
+        patch = mock.patch.dict(os.environ, {"PATH": str(self.bin) + os.pathsep + os.defpath})
+        patch.start()
+        self.addCleanup(patch.stop)
         # The actual interpreter is used only for our fixed synthetic programs.
         self.interpreter = str(Path(sys.executable).resolve())
         # The test runner itself may be installed under a package manager's git
@@ -316,7 +319,7 @@ class QuotaTest(unittest.TestCase):
         patch = mock.patch.object(qp, "checked_path", side_effect=test_path)
         patch.start()
         self.addCleanup(patch.stop)
-        excluded = qp.excluded
+        excluded = self.real_excluded = qp.excluded
         def test_excluded(path):
             if "downloads" in (part.lower() for part in Path(path).parts):
                 return excluded(path)
@@ -361,7 +364,7 @@ class QuotaTest(unittest.TestCase):
                                         "XDG_CONFIG_HOME": str(self.base), "FNL_QUOTA_PROBE": "on"}):
             self.assertEqual(qp.config(), {})
             entries = self.configure({"agy": self.fake("agy")})
-            self.assertEqual(qp.config(), entries)
+            self.assertEqual(qp.config(), {name: {"configs": entry["configs"]} for name, entry in entries.items()})
             os.environ["FNL_QUOTA_PROBE"] = "off"
             self.assertEqual(qp.config(), {})
         dr.write_data("root.json", b"broken pointer")
@@ -408,14 +411,14 @@ class QuotaTest(unittest.TestCase):
         (planted / "claude").write_text("#!/bin/sh\ntouch " + str(sentinel))
         (planted / "claude").chmod(0o700)
         decoys = {k: "decoy" for k in ("ANTHROPIC_BASE_URL", "NODE_OPTIONS", "CODEX_HOME", "CLAUDE_CONFIG_DIR", "USER", "HOME")}
-        decoys["PATH"] = str(planted)
+        decoys["PATH"] = os.pathsep.join((str(self.bin), str(planted)))
         with mock.patch.dict(os.environ, decoys, clear=True), mock.patch.object(qp.subprocess, "Popen", wraps=subprocess.Popen) as spawn:
             data = json.loads(qp.command("claude", entry, "default"))
         # macOS Python may add its own runtime variables after exec. Pin the
         # exact environment supplied at the process boundary, and parent drops.
         child_keys = set(data["keys"])
         self.assertNotIn("CLAUDE_CONFIG_DIR", child_keys)
-        expected_keys = set(qp.environment(entry))
+        expected_keys = set(qp.environment("claude", [self.interpreter, str(self.bin / "claude")]))
         self.assertEqual(set(spawn.call_args.kwargs["env"]), expected_keys)
         runtime_keys = {"LC_CTYPE", "__CF_USER_TEXT_ENCODING"}
         self.assertLessEqual(child_keys, expected_keys | runtime_keys)
@@ -437,17 +440,17 @@ class QuotaTest(unittest.TestCase):
         entry = qp.config()["claude"]
         self.assertEqual(entry["configs"]["renamed"], str(self.config_dir))
         with mock.patch.dict(os.environ, {"USER": "decoy", "HOME": "decoy",
-                                          "CLAUDE_CONFIG_DIR": "decoy"}, clear=True):
+                                          "CLAUDE_CONFIG_DIR": "decoy", "PATH": str(self.bin)}, clear=True):
             data = json.loads(qp.command("claude", entry, "work"))
             self.assertGreaterEqual(set(data), {"CLAUDE_CONFIG_DIR", "HOME", "USER"})
             default = json.loads(qp.command("claude", entry, "renamed"))
             self.assertNotIn("CLAUDE_CONFIG_DIR", default)
             for agent in ("agy", "codex", "claude"):
                 # A probe runs no model turn, so the afk stop and permission hooks are off in every child.
-                env = qp.environment(self.fake(agent))
+                env = qp.environment(agent, [self.interpreter, self.fake(agent)["executable"]])
                 self.assertEqual((env["FNL_AFK_STOP"], env["FNL_AFK_PERMIT"], env["FNL_PROOF_NUDGE"]), ("off", "off", "off"))
             for agent in ("agy", "codex"):
-                keys = set(qp.environment(self.fake(agent)))
+                keys = set(qp.environment(agent, [self.interpreter, self.fake(agent)["executable"]]))
                 self.assertGreaterEqual(keys, {"USER", "HOME"})
                 self.assertNotIn("CLAUDE_CONFIG_DIR", keys)
 
@@ -455,7 +458,7 @@ class QuotaTest(unittest.TestCase):
         entry = self.fake("agy")
         Path(entry["executable"]).chmod(0o777)
         with self.assertRaises(ValueError):
-            qp.checked_executable("agy", entry)
+            qp.checked_executable("agy")
         Path(entry["executable"]).chmod(0o700)
         link = self.bin / "link"
         link.symlink_to(entry["executable"])
@@ -472,7 +475,7 @@ class QuotaTest(unittest.TestCase):
             return info
         with mock.patch.object(os, "fstat", side_effect=foreign):
             with self.assertRaises(ValueError):
-                qp.checked_executable("agy", entry)
+                qp.checked_executable("agy")
 
     def test_config_folder_rejections(self):
         qp.validate_configs({"default": str(self.config_dir)})
@@ -774,29 +777,16 @@ class QuotaTest(unittest.TestCase):
         with qp.state_folder() as folder:
             self.assertIn("default", qp.read_cache(folder)["claude"])
 
-    def test_resolved_consent_digest_and_excluded_path(self):
-        entry = self.fake("agy")
-        self.configure({"agy": entry})
-        host = dr.read_data("host.md").decode()
-        host = "\n".join(line for line in host.splitlines() if not line.startswith("- Resolved digest ")) + "\n"
-        for changed in (host, host + "- Resolved digest agy: " + "0" * 64 + "\n"):
-            dr.write_data("host.md", changed.encode())
-            self.assertNotIn("agy", qp.config())
-        dr.write_data("host.md", host.encode())
-        setup = self.setup_module()
-        with mock.patch.dict(os.environ, {"PATH": str(self.bin)}), mock.patch.object(setup, "excluded"), mock.patch.object(sys, "stderr", new_callable=io.StringIO) as errors:
-            setup.preview(["agy"])
-        self.assertIn("agy needs re-preview: missing Resolved digest.", errors.getvalue())
-        excluded = self.home / "Downloads" / "agy"
-        excluded.parent.mkdir()
-        excluded.write_text("binary")
-        excluded.chmod(0o700)
-        entry["executable"] = entry["resolved"] = str(excluded)
-        entry["resolved_digest"] = qp.hashlib.sha256(str(excluded).encode()).hexdigest()
-        with self.assertRaisesRegex(ValueError, "temporary or downloads path"):
-            qp.checked_executable("agy", entry)
+    def test_runtime_refuses_downloads_executable(self):
+        path = self.home / "Downloads" / "agy"
+        path.parent.mkdir()
+        path.write_text("synthetic binary")
+        path.chmod(0o700)
+        with mock.patch.dict(os.environ, {"PATH": str(path.parent)}, clear=True), \
+                self.assertRaisesRegex(qp.ProgramRefused, "excluded folder"):
+            qp.checked_executable("agy")
 
-    def test_runtime_refuses_excluded_recorded_interpreter(self):
+    def test_runtime_refuses_excluded_interpreter(self):
         entry = self.fake("agy")
         interpreter = self.home / "Downloads" / Path(self.interpreter).name
         interpreter.parent.mkdir(exist_ok=True)
@@ -804,8 +794,8 @@ class QuotaTest(unittest.TestCase):
         interpreter.chmod(0o700)
         Path(entry["executable"]).write_text("#!" + str(interpreter) + "\n")
         entry["interpreter"] = str(interpreter)
-        with self.assertRaisesRegex(ValueError, "temporary or downloads path"):
-            qp.checked_executable("agy", entry)
+        with self.assertRaisesRegex(ValueError, "excluded folder"):
+            qp.checked_executable("agy")
 
     def test_config_read_rejects_splitlines_separators_in_folder(self):
         self.configure({"claude": self.fake("claude")})
@@ -839,7 +829,7 @@ class QuotaTest(unittest.TestCase):
     def test_validate_plan_refuses_newlines_in_config_values(self):
         setup = self.setup_module()
         self.fake("claude")
-        with mock.patch.dict(os.environ, {"PATH": str(self.bin)}), mock.patch.object(setup, "excluded"):
+        with mock.patch.dict(os.environ, {"PATH": str(self.bin)}), mock.patch.object(qp, "excluded"):
             plan, _ = setup.preview(["claude"])
             for separator in ("\n", "\r", "\x0b", "\x0c", "\x1c", "\x1d", "\x1e", "\x85", "\u2028", "\u2029"):
                 for configs in ({"bad" + separator + "label": str(self.config_dir)},
@@ -855,19 +845,11 @@ class QuotaTest(unittest.TestCase):
         real_samefile = os.path.samefile
         def samefile(a, b):
             return real_samefile(str(a).replace(".CLAUDE", ".claude"), str(b).replace(".CLAUDE", ".claude"))
-        with mock.patch.object(os.path, "samefile", side_effect=samefile), mock.patch.object(setup, "excluded"), mock.patch.dict(os.environ, {"PATH": str(self.bin)}):
+        with mock.patch.object(os.path, "samefile", side_effect=samefile), mock.patch.object(qp, "excluded"), mock.patch.dict(os.environ, {"PATH": str(self.bin)}):
             plan, _ = setup.preview(["claude"], {"default": str(self.config_dir), "other": alternate})
             self.assertEqual(len(plan["configs"]), 1)
             with self.assertRaisesRegex(ValueError, "config folder missing"):
                 setup.preview(["claude"], {"other": str(self.home / "missing")})
-
-    def test_runtime_resolved_target_must_match_confirmed_path(self):
-        entry = self.fake("agy")
-        entry["resolved"] = self.fake("other", "print('unused')\n")["resolved"]
-        with mock.patch.object(qp.subprocess, "Popen") as spawn:
-            with self.assertRaisesRegex(ValueError, "target changed"):
-                qp.checked_executable("agy", entry)
-            spawn.assert_not_called()
 
     def versioned(self, agent, recorded, current):
         """A synthetic versioned install: <bin>/<agent> links to versions/<current>; setup confirmed <recorded>."""
@@ -883,31 +865,13 @@ class QuotaTest(unittest.TestCase):
         return {"executable": str(alias), "resolved": str(versions / recorded), "interpreter": self.interpreter,
                 "configs": {"default": str(self.config_dir) if agent == "claude" else None}}
 
-    def test_changed_program_path_is_reported_and_never_run(self):
-        expected = ("Quota claude: program changed since setup (2.1.318 to 2.1.319); "
-                    "run /setup quota to re-confirm the new path")
-        for current, line in (("2.1.319", expected),
-                              (str(self.bin / "renamed"), expected.replace(" (2.1.318 to 2.1.319)", ""))):
-            with self.subTest(current=current):
-                self.configure({"claude": self.versioned("claude", "2.1.318", current)})
-                with mock.patch.object(qp.subprocess, "Popen", side_effect=AssertionError("must not spawn")) as spawn, \
-                        mock.patch.object(qp, "command", side_effect=AssertionError("must not run")) as command:
-                    lines = qp.read_family("claude")
-                spawn.assert_not_called()
-                command.assert_not_called()
-                self.assertEqual(lines, [line])
-                self.assertNotIn(str(self.base), "\n".join(lines))
-                self.assertNotIn("versions", "\n".join(lines))
-
-    def test_unchanged_program_path_reads_as_before(self):
-        entry = self.versioned("claude", "2.1.319", "2.1.319")
-        self.configure({"claude": entry})
-        self.assertIsNone(qp.program_change(qp.config()["claude"]))
-        with mock.patch.object(qp, "command", side_effect=OSError("synthetic")) as command:
-            lines = qp.read_family("claude")
-        self.assertEqual(command.call_count, 1)
-        self.assertNotIn("program changed", "\n".join(lines))
-        self.assertIn(": unverified;", lines[0])
+    def test_quota_read_runs_upgraded_program_in_place(self):
+        entry = self.versioned("agy", "2.1.318", "2.1.319")
+        Path(entry["executable"]).resolve().write_text("#!" + self.interpreter + "\nprint(" +
+                                                     repr((FIXTURES / "agy-usage.json").read_text()) + ")\n")
+        self.configure({"agy": entry})
+        with mock.patch.dict(os.environ, {"PATH": str(self.bin)}, clear=True):
+            self.assertIn(": read;", qp.read_family("agy")[0])
 
     def failed_read(self, **patch):
         self.configure({"claude": self.versioned("claude", "2.1.319", "2.1.319")})
@@ -936,44 +900,14 @@ class QuotaTest(unittest.TestCase):
         self.assertTrue(line.endswith("; reason execution"), line)
         self.assertNotIn("private", line)
 
-    def test_program_change_versions_are_sanitized(self):
-        for recorded, current, expected in (
-                ("/x/versions/2.1.318", "/x/versions/2.1.319", ("2.1.318", "2.1.319")),
-                ("/x/versions/2.1.318", "/x/versions/2.1.319;rm", ("", "")),
-                ("/x/versions/2.1.318", "/y/versions/2.1.319", ("", "")),
-                ("/x/versions/2.1.318", "/x/other/2.1.318", ("", "")),
-                ("/x/versions/" + "1" * 40, "/x/versions/2", ("", ""))):
-            with self.subTest(current=current):
-                with mock.patch.object(qp.Path, "resolve", return_value=Path(current)):
-                    self.assertEqual(qp.program_change({"executable": "/x/claude", "resolved": recorded}), expected)
-
     def test_preview_refuses_line_breaks_in_recorded_values(self):
         setup = self.setup_module()
-        entry = self.fake("claude")
-        entry.pop("configs")
         for separator in ("\n", "\r", "\x0b", "\x0c", "\x1c", "\x1d", "\x1e", "\x85", "\u2028", "\u2029"):
-            for field in ("executable", "resolved", "interpreter", "label", "folder"):
-                with self.subTest(separator=repr(separator), field=field):
-                    changed = dict(entry)
-                    folders = {}
-                    if field in changed:
-                        path = self.bin / ("line" + separator + "break") / Path(entry[field]).name
-                        path.parent.mkdir(exist_ok=True)
-                        path.write_text("synthetic executable")
-                        path.chmod(0o700)
-                        changed[field] = str(path)
-                        if field in {"executable", "resolved"}:
-                            changed["executable"] = changed["resolved"] = str(path)
-                    elif field == "label":
-                        folders["line" + separator + "break"] = str(self.config_dir)
-                    else:
-                        path = self.home / ("line" + separator + "break")
-                        path.mkdir(mode=0o700, exist_ok=True)
-                        folders["work"] = str(path)
-                    with mock.patch.object(setup, "resolve_executable", return_value=changed), \
-                         mock.patch.object(setup, "excluded"), mock.patch.object(qp, "checked_executable"), \
-                         self.assertRaisesRegex(ValueError, "newline or carriage return"):
-                        setup.preview(["claude"], folders)
+            for folders in ({"line" + separator + "break": str(self.config_dir)},
+                            {"work": str(self.home / ("line" + separator + "break"))}):
+                with self.subTest(separator=repr(separator)), \
+                        self.assertRaisesRegex(ValueError, "newline or carriage return"):
+                    setup.preview(["claude"], folders)
 
     def test_folder_walk_terminates_and_refuses_writable_ancestor(self):
         parent = self.home / "profiles"
@@ -1004,7 +938,7 @@ class QuotaTest(unittest.TestCase):
         # Model case-insensitive lookup on hosts whose temporary volume is case-sensitive.
         with mock.patch.object(os.path, "samefile", side_effect=samefile), \
              mock.patch.object(qp, "identity", side_effect=identity), \
-             mock.patch.object(qp, "validate_configs"), mock.patch.object(setup, "excluded"), \
+             mock.patch.object(qp, "validate_configs"), mock.patch.object(qp, "excluded"), \
              mock.patch.object(qp, "checked_path", side_effect=lambda value, **kwargs:
                                None if kwargs.get("directory") else checked(value, **kwargs)), \
              mock.patch.dict(os.environ, {"PATH": str(self.bin)}, clear=True):
@@ -1036,7 +970,7 @@ class QuotaTest(unittest.TestCase):
                 "error": "", "retry_after": qp.stamp(current + qp.timedelta(minutes=30))}}})
 
         with mock.patch.dict(os.environ, {"PATH": str(self.bin)}, clear=True), \
-                mock.patch.object(setup, "excluded"), mock.patch.object(picker, "repository", return_value=None):
+                mock.patch.object(qp, "excluded"), mock.patch.object(picker, "repository", return_value=None):
             plan, token = setup.preview(["claude"], {"claudealt": str(new)})
             self.assertIn(("claudealt", "out of quota"), picker.answer(None, 3).drops)
             read = qp.read_cache
@@ -1068,20 +1002,11 @@ class QuotaTest(unittest.TestCase):
         self.assertEqual(qp.config(), {})
         self.assertEqual(dr.read_data("host.md"), prose)
 
-    def test_legacy_record_requires_repreview(self):
-        setup = self.setup_module()
+    def test_legacy_record_without_resolved_target_still_reads(self):
         entry = self.fake("agy")
         del entry["resolved"]
         self.configure({"agy": entry})
-        with mock.patch.object(qp.subprocess, "Popen") as spawn:
-            self.assertNotIn("agy", qp.config())
-            self.assertIn(": off;", qp.read_family("agy")[0])
-            spawn.assert_not_called()
-        with mock.patch.dict(os.environ, {"PATH": str(self.bin)}), \
-             mock.patch.object(setup, "excluded"), mock.patch.object(sys, "stderr", new_callable=io.StringIO) as errors:
-            plan, _ = setup.preview(["agy"])
-        self.assertIn("agy needs re-preview: missing Resolved", errors.getvalue())
-        self.assertEqual(plan["agents"]["agy"]["resolved"], entry["executable"])
+        self.assertIn(": read;", qp.read_family("agy")[0])
 
     def test_no_consent_hook_never_reads_stdin_or_writes(self):
         module = self.metrics_module()
@@ -1092,21 +1017,6 @@ class QuotaTest(unittest.TestCase):
         command.assert_not_called()
         self.assertFalse(self.root.exists())
 
-    def test_setup_wrong_filename_refused_by_preview_and_validation(self):
-        setup = self.setup_module()
-        entry = self.fake("other", "print('unused')\n")
-        entry.pop("configs")
-        entry["resolved"] = entry["executable"]
-        with mock.patch.object(setup, "excluded"), \
-             mock.patch.object(setup, "resolve_executable", return_value=entry):
-            with self.assertRaises(ValueError):
-                setup.preview(["agy"])
-            plan = {"choice": "on", "date": "2026-11-05", "created": qp.stamp(qp.now()), "root": str(self.root),
-                    "host_digest": setup.hashlib.sha256(b"").hexdigest(),
-                    "agents": {"agy": entry}, "configs": {}, "homes": {}, "floors": {}}
-            with self.assertRaisesRegex(ValueError, "wrong name"):
-                setup.validate_plan(plan)
-
     def test_setup_apply_requires_issued_preview(self):
         setup = self.setup_module()
         entry = self.fake("agy")
@@ -1114,14 +1024,14 @@ class QuotaTest(unittest.TestCase):
         plan = {"choice": "on", "date": "2026-11-05", "created": qp.stamp(qp.now()), "root": str(self.root),
                 "host_digest": setup.hashlib.sha256(b"").hexdigest(),
                 "agents": {"agy": entry}, "configs": {}}
-        with mock.patch.object(setup, "excluded"), self.assertRaises((OSError, ValueError)):
+        with mock.patch.object(qp, "excluded"), self.assertRaises((OSError, ValueError)):
             setup.apply(plan, setup.digest(plan), True)
         self.assertFalse(self.root.exists())
 
     def test_setup_edited_plan_is_not_a_preview(self):
         setup = self.setup_module()
         self.fake("agy")
-        with mock.patch.dict(os.environ, {"PATH": str(self.bin)}), mock.patch.object(setup, "excluded"):
+        with mock.patch.dict(os.environ, {"PATH": str(self.bin)}), mock.patch.object(qp, "excluded"):
             plan, value = setup.preview(["agy"])
             plan["date"] = "1999-01-01"
             with self.assertRaises(ValueError):
@@ -1139,23 +1049,23 @@ class QuotaTest(unittest.TestCase):
         self.fake("agy")
         original = "# Host\n\n## Existing\nkeep these bytes\n"
         dr.write_data("host.md", original.encode())
-        with mock.patch.dict(os.environ, {"PATH": str(self.bin)}), mock.patch.object(setup, "excluded"):
+        with mock.patch.dict(os.environ, {"PATH": str(self.bin)}), mock.patch.object(qp, "excluded"):
             plan, digest = setup.preview(["agy"])
             self.assertEqual(dr.read_data("host.md").decode(), original)
             with self.assertRaises(ValueError):
                 setup.apply(plan, digest, False)
             with self.assertRaises(ValueError):
                 setup.apply(plan, "0" * 64, True)
-            with mock.patch.object(setup.shutil, "which", side_effect=AssertionError("no second resolution")):
+            with mock.patch.object(qp.shutil, "which", side_effect=AssertionError("no second resolution")):
                 setup.apply(plan, digest, True)
         self.assertTrue(dr.read_data("host.md").decode().startswith(original))
-        self.assertEqual(qp.config()["agy"]["executable"], str(self.bin / "agy"))
+        self.assertEqual(qp.config()["agy"], {"configs": {"default": None}})
         self.assertEqual(stat.S_IMODE((self.root / "host.md").stat().st_mode), 0o600)
 
     def test_setup_stored_preview_is_private_consumed_and_not_replayable(self):
         setup = self.setup_module()
         self.fake("agy")
-        with mock.patch.dict(os.environ, {"PATH": str(self.bin)}), mock.patch.object(setup, "excluded"):
+        with mock.patch.dict(os.environ, {"PATH": str(self.bin)}), mock.patch.object(qp, "excluded"):
             plan, value = setup.preview(["agy"])
             saved = self.root / "state/quota/preview.json"
             self.assertEqual(stat.S_IMODE(saved.stat().st_mode), 0o600)
@@ -1170,10 +1080,10 @@ class QuotaTest(unittest.TestCase):
                 setup.apply(None, value, True)
             self.assertEqual(dr.read_data("host.md"), original)
 
-    def test_setup_edited_stored_plan_and_changed_executable_refused(self):
+    def test_setup_refuses_an_edited_plan_and_accepts_a_changed_executable(self):
         setup = self.setup_module()
         self.fake("agy")
-        with mock.patch.dict(os.environ, {"PATH": str(self.bin)}), mock.patch.object(setup, "excluded"):
+        with mock.patch.dict(os.environ, {"PATH": str(self.bin)}), mock.patch.object(qp, "excluded"):
             plan, value = setup.preview(["agy"])
             edited = copy.deepcopy(plan)
             edited["date"] = "1999-01-01"
@@ -1183,47 +1093,25 @@ class QuotaTest(unittest.TestCase):
                 setup.apply(None, value, True)
             plan, value = setup.preview(["agy"])
             (self.bin / "agy").chmod(0o777)
-            with self.assertRaisesRegex(ValueError, "unsafe"):
-                setup.apply(None, value, True)
-            self.assertFalse((self.root / "host.md").exists())
+            setup.apply(None, value, True)
+            self.assertIn("- Agents: agy", dr.read_data("host.md").decode())
+            self.assertIn("; reason mode", qp.read_family("agy")[0])
 
-    def test_setup_wrong_filename_refused_at_apply(self):
+    def test_setup_unknown_command_refused_at_apply(self):
         setup = self.setup_module()
         self.fake("agy")
-        wrong = self.fake("other", "print('unused')\n")
-        wrong.pop("configs")
-        wrong["resolved"] = wrong["executable"]
-        with mock.patch.dict(os.environ, {"PATH": str(self.bin)}), mock.patch.object(setup, "excluded"):
+        with mock.patch.dict(os.environ, {"PATH": str(self.bin)}), mock.patch.object(qp, "excluded"):
             plan, value = setup.preview(["agy"])
-            plan["agents"]["agy"] = wrong
+            plan["agents"] = ["other"]
             # Exercise re-validation independently of digest mismatch rejection.
             value = setup.digest(plan)
             with qp.state_folder() as folder:
                 qp.write_json(folder, "preview.json", {"plan": plan, "digest": value})
-            with self.assertRaisesRegex(ValueError, "wrong name"):
+            with self.assertRaisesRegex(ValueError, "agents"):
                 setup.apply(None, value, True)
             self.assertFalse((self.root / "host.md").exists())
 
-    def test_setup_versioned_target_is_recorded_and_used(self):
-        setup = self.setup_module()
-        entry = self.fake("2.1.318", "print('versioned')\n")
-        target = entry["executable"]
-        alias = self.bin / "claude"
-        alias.symlink_to(target)
-        with mock.patch.dict(os.environ, {"PATH": str(self.bin)}), mock.patch.object(setup, "excluded"):
-            plan, value = setup.preview(["claude"])
-            self.assertEqual(plan["agents"]["claude"]["executable"], str(alias))
-            self.assertEqual(plan["agents"]["claude"]["resolved"], target)
-            self.assertIn(str(alias), setup.render(plan))
-            self.assertIn(target, setup.render(plan))
-            setup.apply(None, value, True)
-        recorded = qp.config()["claude"]
-        self.assertEqual(recorded["resolved"], target)
-        self.assertEqual(qp.checked_executable("claude", recorded), [self.interpreter, target])
-        self.assertEqual(qp.command("claude", recorded, "default").strip(), b"versioned")
-
-    def test_setup_versioned_target_safety_checks(self):
-        setup = self.setup_module()
+    def test_runtime_versioned_target_safety_checks(self):
         entry = self.fake("2.1.318", "print('unused')\n")
         target = Path(entry["executable"])
         alias = self.bin / "claude"
@@ -1235,24 +1123,22 @@ class QuotaTest(unittest.TestCase):
                         (self.bin / ".git").mkdir()
                     elif unsafe == "group-writable":
                         target.chmod(0o720)
-                    # Allow only the fixture's temporary alias/interpreter;
-                    # exercise real exclusion on the target for the temp case.
-                    excluded = setup.excluded
+                    # The temporary fixture is allowed in general. For the temp
+                    # case, apply the production exclusion to its resolved target.
                     def check(path):
                         if unsafe == "temporary" and path == target:
-                            excluded(path)
-                    with mock.patch.object(setup, "excluded", side_effect=check):
-                        with self.assertRaises(ValueError):
-                            setup.preview(["claude"])
+                            self.real_excluded(path)
+                    with mock.patch.object(qp, "excluded", side_effect=check), self.assertRaises(ValueError):
+                        qp.checked_executable("claude")
                     if unsafe == "repository":
                         (self.bin / ".git").rmdir()
                     target.chmod(0o700)
 
-    def test_runtime_wrong_recorded_name_is_refused(self):
+    def test_runtime_missing_command_is_refused(self):
         entry = self.fake("sh", "print('unused')\n")
         self.configure({"codex": entry})
         with mock.patch.object(qp.subprocess, "Popen", side_effect=AssertionError("must not spawn")) as spawn:
-            with self.assertRaisesRegex(ValueError, "wrong name"):
+            with self.assertRaisesRegex(ValueError, "command missing"):
                 qp.command("codex", qp.config()["codex"], "default")
             spawn.assert_not_called()
 
@@ -1292,7 +1178,7 @@ class QuotaTest(unittest.TestCase):
     def test_weekly_floor_is_saved_by_setup_and_shown_in_status(self):
         setup = self.setup_module()
         self.fake("agy")
-        with mock.patch.dict(os.environ, {"PATH": str(self.bin)}), mock.patch.object(setup, "excluded"):
+        with mock.patch.dict(os.environ, {"PATH": str(self.bin)}), mock.patch.object(qp, "excluded"):
             plan, digest = setup.preview(["agy"], floors={"agy/default": 20})
             setup.apply(plan, digest, True)
         self.assertIn("- Weekly floor: agy/default=20\n", dr.read_data("host.md").decode())
@@ -1328,7 +1214,7 @@ class QuotaTest(unittest.TestCase):
     def test_weekly_floor_refuses_unknown_installs_and_out_of_range_values(self):
         setup = self.setup_module()
         self.fake("agy")
-        with mock.patch.dict(os.environ, {"PATH": str(self.bin)}), mock.patch.object(setup, "excluded"):
+        with mock.patch.dict(os.environ, {"PATH": str(self.bin)}), mock.patch.object(qp, "excluded"):
             for floors in ({"agy/other": 20}, {"agy/default": 5}, {"agy/default": 96}, {"codex/default": 20},
                            {"agy/default": "20"}):
                 with self.subTest(floors=floors), self.assertRaises((ValueError, TypeError)):
@@ -1336,7 +1222,7 @@ class QuotaTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 setup.preview([], off=True, floors={"agy/default": 20})
         entries = self.configure({"agy": self.fake("agy")})
-        self.assertEqual(qp.config(), entries)
+        self.assertEqual(qp.config(), {name: {"configs": entry["configs"]} for name, entry in entries.items()})
         for value in ("agy/default=9", "agy/default=20, agy/default=30", "agy/x=20", "agy/default=20,codex/default=20"):
             with self.subTest(value=value):
                 dr.write_data("host.md", dr.read_data("host.md").replace(b"- Weekly floor", b"- Old floor")
@@ -1356,46 +1242,10 @@ class QuotaTest(unittest.TestCase):
         self.assertEqual(qp.config(), {})
         self.assertIn("- Quota probe: off", dr.read_data("host.md").decode())
 
-    def test_setup_prefers_the_stable_link_only_when_it_passes_path_checks(self):
+    def test_package_opt_still_reports_version_bound_sandbox_tools(self):
         setup = self.setup_module()
-        path = self.home / "Cellar/codex/1.2.3/bin/codex"
-        path.parent.mkdir(parents=True)
-        path.write_bytes(b"fake executable")
-        path.chmod(0o700)
-        stable = self.home / "opt/codex"
-        stable.parent.mkdir()
-        stable.symlink_to(path.parents[1])
-        with mock.patch.object(setup.shutil, "which", return_value=str(path)), \
-                mock.patch.object(setup, "excluded"):
-            entry = setup.resolve_executable("codex")
-            self.assertEqual(entry["executable"], str(stable / "bin/codex"))
-            self.assertEqual(entry["resolved"], str(path))
-            checked = qp.checked_executable
-
-            def reject_link(agent, command):
-                if command["executable"] != str(path):
-                    raise ValueError("link refused")
-                return checked(agent, command)
-
-            with mock.patch.object(qp, "checked_executable", side_effect=reject_link):
-                self.assertEqual(setup.resolve_executable("codex")["executable"], str(path))
-            stable.unlink()
-            self.assertEqual(setup.resolve_executable("codex")["executable"], str(path))
-
-    def test_setup_refuses_temporary_downloads_repository_wrong_name(self):
-        setup = self.setup_module()
-        entry = self.fake("agy")
-        with self.assertRaises(ValueError):
-            setup.excluded(Path(entry["executable"]))
-        for path in (self.home / "Downloads/agy", self.home / "tmp/agy"):
-            with self.assertRaises(ValueError):
-                setup.excluded(path)
-        with mock.patch.object(setup.shutil, "which", return_value=str(self.bin / "other")):
-            with self.assertRaises(ValueError):
-                setup.resolve_executable("agy")
-        (self.bin / ".git").mkdir()
-        with self.assertRaises(ValueError):
-            qp.checked_path(entry["executable"])
+        path = self.home / "Cellar/node/1.2.3/bin/node"
+        self.assertEqual(setup.package_opt(path), self.home / "opt/node/bin/node")
 
     def test_setup_default_counts_toward_four(self):
         setup = self.setup_module()
@@ -1405,7 +1255,7 @@ class QuotaTest(unittest.TestCase):
             path = self.home / ("install" + str(i))
             path.mkdir(mode=0o700)
             folders["install" + str(i)] = str(path)
-        with mock.patch.dict(os.environ, {"PATH": str(self.bin)}), mock.patch.object(setup, "excluded"):
+        with mock.patch.dict(os.environ, {"PATH": str(self.bin)}), mock.patch.object(qp, "excluded"):
             with self.assertRaises(ValueError):
                 setup.preview(["claude"], folders)
             folders.pop("install3")
@@ -1434,7 +1284,7 @@ class QuotaTest(unittest.TestCase):
             path.mkdir(mode=0o700)
             folders["install" + str(i)] = str(path)
         homes = self.homes(4)
-        with mock.patch.dict(os.environ, {"PATH": str(self.bin)}), mock.patch.object(setup, "excluded"):
+        with mock.patch.dict(os.environ, {"PATH": str(self.bin)}), mock.patch.object(qp, "excluded"):
             with self.assertRaisesRegex(ValueError, "more than 4 Codex installs"):
                 setup.preview(["claude", "codex"], folders, homes=homes)
             with self.assertRaisesRegex(ValueError, "Codex not selected"):
@@ -1463,7 +1313,7 @@ class QuotaTest(unittest.TestCase):
             seen.append((argv[-1], kwargs["env"]))
             raise OSError("stop")
         with mock.patch.object(qp.subprocess, "Popen", side_effect=spawn), \
-                mock.patch.dict(os.environ, {"CODEX_HOME": "decoy"}, clear=True):
+                mock.patch.dict(os.environ, {"CODEX_HOME": "decoy", "PATH": str(self.bin)}, clear=True):
             for label in ("alt0", "default"):
                 with self.assertRaises(OSError):
                     qp.command("codex", entry, label)
@@ -1567,7 +1417,7 @@ class QuotaTest(unittest.TestCase):
         setup = self.setup_module()
         entry = self.codex_server()
         homes = self.homes(1)
-        with mock.patch.dict(os.environ, {"PATH": str(self.bin)}), mock.patch.object(setup, "excluded"):
+        with mock.patch.dict(os.environ, {"PATH": str(self.bin)}), mock.patch.object(qp, "excluded"):
             setup.apply(*setup.preview(["codex"], homes=homes), True)
         self.ready()
         moved = self.home / "codexmoved"
@@ -1577,7 +1427,7 @@ class QuotaTest(unittest.TestCase):
         def command(agent, entry, label, admit=None):
             if not seen:
                 # A concurrent setup rebinds alt0 while the first child runs.
-                with mock.patch.dict(os.environ, {"PATH": str(self.bin)}), mock.patch.object(setup, "excluded"):
+                with mock.patch.dict(os.environ, {"PATH": str(self.bin)}), mock.patch.object(qp, "excluded"):
                     setup.apply(*setup.preview(["codex"], homes={"alt0": str(moved)}), True)
                 with qp.state_folder(read_only=True) as folder:
                     seen.append(qp.read_json(folder, "inflight.json"))
@@ -1594,7 +1444,7 @@ class QuotaTest(unittest.TestCase):
         setup = self.setup_module()
         self.codex_server()
         homes = self.homes(1)
-        with mock.patch.dict(os.environ, {"PATH": str(self.bin)}), mock.patch.object(setup, "excluded"):
+        with mock.patch.dict(os.environ, {"PATH": str(self.bin)}), mock.patch.object(qp, "excluded"):
             setup.apply(*setup.preview(["codex"], homes=homes), True)
             before = dr.read_data("host.md")
             moved = self.home / "codexmoved"
@@ -1615,7 +1465,7 @@ class QuotaTest(unittest.TestCase):
 
     def setup_codex(self, homes):
         setup = self.setup_module()
-        with mock.patch.dict(os.environ, {"PATH": str(self.bin)}), mock.patch.object(setup, "excluded"):
+        with mock.patch.dict(os.environ, {"PATH": str(self.bin)}), mock.patch.object(qp, "excluded"):
             setup.apply(*setup.preview(["codex"], homes=homes), True)
         return setup
 
@@ -1630,7 +1480,7 @@ class QuotaTest(unittest.TestCase):
         def command(agent, entry, label, admit=None):
             if not done:
                 done.append(1)
-                with mock.patch.dict(os.environ, {"PATH": str(self.bin)}), mock.patch.object(setup, "excluded"):
+                with mock.patch.dict(os.environ, {"PATH": str(self.bin)}), mock.patch.object(qp, "excluded"):
                     for homes in changes:
                         setup.apply(*setup.preview(["codex"], homes=homes), True)
             return original(agent, entry, label, admit)
@@ -1713,7 +1563,7 @@ class QuotaTest(unittest.TestCase):
         other = self.homes(1)["alt0"]
         link = self.home / "codexlink"
         link.symlink_to(self.home / ".codex")
-        with mock.patch.dict(os.environ, {"PATH": str(self.bin)}), mock.patch.object(setup, "excluded"):
+        with mock.patch.dict(os.environ, {"PATH": str(self.bin)}), mock.patch.object(qp, "excluded"):
             for homes in ({"default": other}, {"work": str(self.home / ".codex")}, {"work": str(link)}):
                 with self.subTest(homes=homes), self.assertRaises(ValueError):
                     setup.preview(["codex"], homes=homes)
@@ -1726,7 +1576,7 @@ class QuotaTest(unittest.TestCase):
         setup = self.setup_module()
         self.fake("codex")
         homes = self.homes(1)
-        with mock.patch.dict(os.environ, {"PATH": str(self.bin)}), mock.patch.object(setup, "excluded"):
+        with mock.patch.dict(os.environ, {"PATH": str(self.bin)}), mock.patch.object(qp, "excluded"):
             plan, digest = setup.preview(["codex"], homes=homes)
             self.assertEqual(plan["homes"], {"default": str(self.home / ".codex"), **homes})
             setup.apply(plan, digest, True)
@@ -1737,7 +1587,7 @@ class QuotaTest(unittest.TestCase):
         entry = self.fake("codex")
         (self.home / ".codex").mkdir(mode=0o700)
         homes = self.homes(2)
-        with mock.patch.dict(os.environ, {"PATH": str(self.bin)}), mock.patch.object(setup, "excluded"):
+        with mock.patch.dict(os.environ, {"PATH": str(self.bin)}), mock.patch.object(qp, "excluded"):
             setup.apply(*setup.preview(["codex"], homes=homes), True)
             group = {"name": "codex", "window": "weekly", "remaining_fraction": 0.01,
                      "reset_time": qp.stamp(qp.now() + qp.timedelta(days=1))}
@@ -1799,15 +1649,15 @@ class QuotaTest(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(result.stdout, "synthetic-home\nguarded\n")
 
-    def test_env_shebang_uses_recorded_interpreter(self):
+    def test_env_shebang_resolves_interpreter_on_path(self):
         entry = self.fake("agy", "print('ok')\n")
         Path(entry["executable"]).write_text("#!/usr/bin/env " + Path(self.interpreter).name + "\nprint('ok')\n")
-        self.assertEqual(qp.checked_executable("agy", entry), [entry["interpreter"], entry["executable"]])
-        with mock.patch.dict(os.environ, {"PATH": str(self.base / "decoy")}):
-            self.assertEqual(qp.command("agy", entry, "default").strip(), b"ok")
+        (self.bin / Path(self.interpreter).name).symlink_to(self.interpreter)
+        self.assertEqual(qp.checked_executable("agy"), [entry["interpreter"], entry["executable"]])
+        self.assertEqual(qp.command("agy", entry, "default").strip(), b"ok")
         Path(entry["executable"]).write_text("#!/usr/bin/env -S python3\n")
         with self.assertRaises(ValueError):
-            qp.checked_executable("agy", entry)
+            qp.checked_executable("agy")
 
     def test_timeout_kills_descendants(self):
         sentinel = self.base / "descendant-survived"
@@ -1964,12 +1814,12 @@ class QuotaTest(unittest.TestCase):
         with self.assertRaises(qp.ShapeError):
             qp.command("codex", entry, "default")
 
-    def test_direct_shebang_symlink_keeps_recorded_real_interpreter(self):
+    def test_direct_shebang_resolves_interpreter_symlink(self):
         entry = self.fake("agy")
         alias = self.bin / "python-alias"
         alias.symlink_to(entry["interpreter"])
         Path(entry["executable"]).write_text("#!" + str(alias) + "\nprint('ok')\n")
-        self.assertEqual(qp.checked_executable("agy", entry), [entry["interpreter"], entry["executable"]])
+        self.assertEqual(qp.checked_executable("agy"), [entry["interpreter"], entry["executable"]])
 
 
     def test_claude_session_and_weekly_quota_states(self):

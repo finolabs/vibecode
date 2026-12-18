@@ -334,18 +334,18 @@ class SameFamilyFallbackTest(unittest.TestCase):
         @contextmanager
         def no_folder(**kw):
             yield None
-        def snapshot(change):
+        def snapshot(refusal):
             with patch.object(qp, "config", return_value={"codex": {"executable": "/x", "resolved": "/y"}}), \
-                    patch.object(qp, "program_change", return_value=change), \
+                    patch.object(qp, "checked_executable", side_effect=refusal), \
                     patch.object(qp, "canonical_config", return_value={"codex": {"configs": {"default": None}}}), \
                     patch.object(qp, "state_folder", no_folder), \
                     patch.object(qp, "read_cache", return_value=evidence["cache"]), \
                     patch.object(qp, "read_json", return_value=evidence["backoffs"]), \
                     patch.object(qp, "limit_markers", return_value={}):
                 return self.real_live_evidence(current)
-        self.assertEqual(snapshot(("1.0", "1.1"))["refused"], {"codex"})
+        self.assertEqual(snapshot(qp.ProgramRefused("mode"))["refused"], {"codex"})
         self.assertEqual(snapshot(None)["refused"], set())
-        refused = {**snapshot(("1.0", "1.1")), "config_changed": current - timedelta(hours=1)}
+        refused = {**snapshot(qp.ProgramRefused("mode")), "config_changed": current - timedelta(hours=1)}
         self.assertFalse(qp.live_out(refused, "codex"))
         self.assertTrue(qp.live_out({**refused, "refused": set()}, "codex"))
         self.assertFalse(qp.live_out(ev([line], current, {"codex": {"default", "work"}}), "codex"))  # one of two
