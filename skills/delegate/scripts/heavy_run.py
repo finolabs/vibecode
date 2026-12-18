@@ -11,10 +11,10 @@ Only a plain targeted unittest keeps waiting and may substitute a readable,
 sufficient free-memory estimate for unreadable pressure, with the same swap-out window. After admission its process group
 must stay within the sampled RSS ceiling (exit 125 on an over-limit or unreadable sample). `status` reports whether the lock is
 held, the light slots in use and whether a heavy job is waiting. Exit 64: detached work refused; 75: admission ended
-without a start; 77: a pause is active (`pause.py`, checked at entry and
+without a start; 76: command already passed at this head; 77: a pause is active (`pause.py`, checked at entry and
 again with the lock held; a missing, invalid or expired marker or any error means not paused); 78: the lock location
 is unsafe; 124: stopped after the maximum run time; 2: bad usage. Exit 75 means no command ran;
-exit 77 means a pause refused the start; a command that itself exits 75 or 77 is reported as 1.
+exit 77 means a pause refused the start; a command that itself exits 75, 76 or 77 is reported as 1.
 
 `run --batch [--max-minutes-each N] -- python3 -m unittest <module>...` is admitted as its modules would be one by one
 and runs each module as its own child. A heavy batch runs one module at a time under one exclusive lock. A
@@ -73,6 +73,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # support python -I
 from artificial_load import artificial_load
 import data_root
+import record as pass_records
 from host_limits import HEAVY_DEFAULTS as DEFAULTS, heavy_limits
 import parallel_slots as slots
 import run_env
@@ -92,7 +93,8 @@ PGREP_PIDS = 200
 EXE = re.compile(r'[A-Za-z0-9._+-]{1,40}')
 PRESSURE_LEVELS = {1: 'normal', 2: 'warning', 4: 'critical'}
 MODULE = re.compile(r'[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*', re.ASCII)
-RESERVED = (75, 77)  # heavy_run's own no-command codes: the wait cap and a pause
+ALREADY_PASSED = 76
+RESERVED = (75, ALREADY_PASSED, 77)  # heavy_run's own no-command codes
 TOOLS = {'vm_stat': '/usr/bin/vm_stat', 'ps': '/bin/ps', 'memory_pressure': '/usr/bin/memory_pressure',
          'sysctl': '/usr/sbin/sysctl', 'pgrep': '/usr/bin/pgrep'}
 
@@ -1034,6 +1036,17 @@ def worktree_state():
     return record.current_head('.'), not record.git('.', 'status', '--porcelain', '--untracked-files=all')
 
 
+def refuse_repeat(args, state, extra):
+    if state and args.again is None and os.environ.get('FNL_NO_RERUN') != 'off':
+        timestamp = pass_records.recorded_passes().get(pass_records.pass_key(state, args.command, extra))
+        if timestamp is not None:
+            when = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(timestamp))
+            print(f"the command already passed at this head at {when}; rerun only tests that failed, "
+                  "or tests of files changed since; pass --again '<reason>' to run it anyway.", file=sys.stderr)
+            return True
+    return False
+
+
 def test_counts(tail):
     """(passed, failed, skipped) from the one coherent unittest summary in `tail`, else None.
 
@@ -1552,6 +1565,12 @@ class Share:
         options = ['--poll', str(min(args.poll, SHARE_WAIT_SECONDS / 5)), 'run', '--batch', '--jobs', '1',
                    '--label', args.label, '--share-fd', str(writer),
                    '--wait-seconds', str(SHARE_WAIT_SECONDS)]
+        if args.again is not None:
+            options += ['--again', 'batch override']  # retain the flag without copying the user's reason
+        assigned = {modules[position] for position in positions}
+        for group in args.together:
+            if set(group.split(',')) <= assigned:
+                options += ['--together', group]
         for name in args.pass_env:
             options += ['--pass-env', name]
         if commit:
@@ -1698,18 +1717,35 @@ def run_batch(args, config, modules, unit_test, extra, wait, held, entry, last_w
     known = test_summary.load_baseline(code, commit) if commit else {}
     missing = [module for module in dict.fromkeys(modules) if commit and module not in known]
     units = batch_units(modules, args.together)
+    root = batch_root() if code is not None else os.getcwd()
+    batch_state = pass_records.pass_checkout(root)
+    grouping = {modules[position]: [modules[item] for item in unit]
+                for unit in units if len(unit) > 1 for position in unit}
+
+    def module_key(module, state):
+        group = grouping.get(module)
+        context = ['together', group, extra] if group else extra
+        return pass_records.pass_key(state, batch_launch(module), context)
+
+    skipped = set()
+    if batch_state and not sharing and args.again is None and os.environ.get('FNL_NO_RERUN') != 'off':
+        passes = pass_records.recorded_passes()
+        for unit in units:
+            if all(module_key(modules[position], batch_state) in passes for position in unit):
+                skipped.update(unit)
+        units = [unit for unit in units if unit[0] not in skipped]
     # The baseline's modules run first and alone; the next batch finds them cached and shares its modules out.
-    workers = 1 if missing or slot is None else min(batch_jobs(args, config, True), len(units))
+    workers = 1 if missing or slot is None else max(1, min(batch_jobs(args, config, True), len(units)))
     split = [[position for unit in units[worker::workers] for position in unit] for worker in range(workers)]
     shares, shared = [], {}
     order = list(split[0])  # the positions of the modules this process runs, in its order
     plan = [('baseline', module) for module in missing] + [('head', modules[position]) for position in order]
-    root = batch_root() if code is not None else os.getcwd()  # outside a repository no Git command runs
     # Head modules run at the checkout's top level, whatever the caller's folder, so a module name resolves to the
     # checkout's own test module; the receipt records whether that held (security review B3 of PR 557).
     at_top = code is not None and os.path.lexists(os.path.join(root, '.git'))
     previous = {}
     results, stop_reason, out, receipts = [], None, None, []
+    passes_to_keep, override = {}, None
     built, worktree, before, outputs, reports, baseline_note = {}, None, None, {}, [], None
     try:
         for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
@@ -1782,6 +1818,7 @@ def run_batch(args, config, modules, unit_test, extra, wait, held, entry, last_w
                 test_summary.remove_baseline_worktree('.', worktree)
                 worktree = None
             command = batch_command(module)
+            module_state = pass_records.pass_checkout(root) if phase == 'head' else None
             dispatch, module_before = (receipt_dispatch(command) if phase == 'head' else None), None
             if dispatch is not None:
                 try:
@@ -1812,6 +1849,8 @@ def run_batch(args, config, modules, unit_test, extra, wait, held, entry, last_w
                 continue
             # From here on the child holds the inherited lock: it is supervised, or stopped and reaped.
             display, errors, stderr, finished, readers = bytearray(), bytearray(), bytearray(), [], []
+            if args.again is not None and not sharing and override is None:
+                override = int(begin_wall)
             try:
                 state['child'] = child
                 record(own, source(args.label, command, limit - begin, child.pid, now=begin_wall))
@@ -1858,6 +1897,8 @@ def run_batch(args, config, modules, unit_test, extra, wait, held, entry, last_w
                 if report['complete'] and complete:
                     built[module] = report['failed_ids']
             else:
+                if status == 0 and not stop_message and module_state and pass_records.pass_checkout(root) == module_state:
+                    passes_to_keep[module_key(module, module_state)] = int(time.time())
                 counts = test_counts(bytes(errors))
                 full_pass = status == 0 and counts is not None and counts[0] > 0 and counts[1] == counts[2] == 0
                 if dispatch is not None and not stop_message and complete and not full_pass:
@@ -1927,6 +1968,7 @@ def run_batch(args, config, modules, unit_test, extra, wait, held, entry, last_w
     for receipt in receipts:
         write_receipt(*receipt[:6], after=receipt[6])
     if sharing:
+        pass_records.keep_passes(passes_to_keep)
         out.close(BATCH_OUTPUT_GRACE)
         send_share(args.share_fd, results, reports, outputs, stop_reason)
         return 128 + state['signal'] if state['signal'] else 0
@@ -1942,9 +1984,12 @@ def run_batch(args, config, modules, unit_test, extra, wait, held, entry, last_w
                 outputs[position] = kept
         else:
             report = test_summary.module_report(module, None, 'not-run', b'', root, set())
-            not_run.append(module)
             counts.append((0, 0, 0))
-            out.put('=== %s NOT RUN' % module)
+            if position in skipped:
+                out.put('=== %s SKIPPED (already passed at this head)' % module)
+            else:
+                not_run.append(module)
+                out.put('=== %s NOT RUN' % module)
         reports.append(report)
     passed = sum(1 for result in results if result[3] == 'OK')
     timeouts = sum(1 for result in results if result[3] == 'TIMEOUT')
@@ -1952,7 +1997,8 @@ def run_batch(args, config, modules, unit_test, extra, wait, held, entry, last_w
     out.put('=== batch: %d modules, %d OK, %d FAILED, %d TIMEOUT, %d NOT RUN; tests ran %d, failures %d, errors %d; %.1fs%s'
             % (len(modules), passed, failed, timeouts, len(not_run), sum(result[6] for result in results),
                sum(result[4] for result in results), sum(result[5] for result in results), time.monotonic() - started,
-               '; stopped: %s' % stop_reason if stop_reason else ''))
+               ('; %d SKIPPED' % len(skipped) if skipped else '')
+               + ('; stopped: %s' % stop_reason if stop_reason else '')))
     if commit:
         known_count = len({test for report in reports for test in report['known_ids']})
         out.put('=== baseline %s %s: %d known failure%s' % (commit[:12], 'built' if missing else 'cached', known_count,
@@ -1966,21 +2012,30 @@ def run_batch(args, config, modules, unit_test, extra, wait, held, entry, last_w
     except Exception:
         out.put('heavy_run: output not kept, so test_summary.py cannot print it again; the summary below is all there '
                 'is', err=True)
-    if any(report['result'] != 'passed' for report in reports) or commit:
-        for line in test_summary.summary_lines(reports):
+    executed = [report for position, report in enumerate(reports) if position not in skipped]
+    if any(report['result'] != 'passed' for report in executed) or commit:
+        for line in test_summary.summary_lines(executed):
             out.put(line)
     out.close(BATCH_OUTPUT_GRACE)  # the lock is already released: only this wrapper waits on a slow sink
-    clean = passed == len(modules)
+    clean = passed + len(skipped) == len(modules)
     record_job('ran', 'ok' if clean else ('stopped' if stop_reason or timeouts else 'failed'), last_wait,
                started - entry + readmit_wait, max(0, time.monotonic() - started - readmit_wait), queue)
+    successful = not state['signal'] and test_summary.only_known(executed)
+    if successful and batch_state and pass_records.pass_checkout(root) == batch_state:
+        context = ['batch', args.together, args.baseline, extra]
+        passes_to_keep[pass_records.pass_key(batch_state, args.command, context)] = int(time.time())
+    pass_records.keep_passes(passes_to_keep, override)
     if state['signal']:
         return 128 + state['signal']
-    return 0 if test_summary.only_known(reports) else 1
+    return 0 if successful else 1
 
 
 def run(args):
     if not LABEL.fullmatch(args.label):
         print('heavy_run: label must be 1 to 40 plain characters', file=sys.stderr)
+        return 2
+    if args.again is not None and (not args.again.strip() or len(args.again) > 200):
+        print('heavy_run: --again needs a reason of 1 to 200 characters', file=sys.stderr)
         return 2
     try:
         extra = [run_env.validate_name(name) for name in args.pass_env]
@@ -2046,6 +2101,8 @@ def run(args):
     if pause_active():
         record_job('denied', 'paused', 'none', 0, None, None)
         return refuse_paused()
+    if modules is None and refuse_repeat(args, pass_records.pass_checkout('.'), extra):
+        return ALREADY_PASSED
     config = limits()
     light = not any(heavy_command(command) for command in commands + launches)
     if light:
@@ -2140,6 +2197,12 @@ def run(args):
         finally:
             if keep_intent:
                 os.close(intent)
+    pass_state = pass_records.pass_checkout('.')
+    if refuse_repeat(args, pass_state, extra):
+        release(lock, slot)
+        os.close(lock)
+        os.close(fd)
+        return ALREADY_PASSED
     dispatch, before, tail, copier, finished = receipt_dispatch(args.command), None, bytearray(), None, []
     if dispatch is not None:
         try:
@@ -2178,6 +2241,8 @@ def run(args):
     ceiling = config['unit_test_ceiling_gb'] * 2 ** 30 if unit_test else None
     try:
         status, stop_message, stop_code = supervise(child, started, limit, ceiling, args.poll)
+        passed = status == 0 and not stop_message and pass_state and pass_records.pass_checkout('.') == pass_state
+        passed_at = int(time.time()) if passed else None
         # Keep the record while any member of the group is still alive, so the next start keeps waiting.
         if not group_alive(child.pid):
             try:
@@ -2196,6 +2261,8 @@ def run(args):
             # the exit status stays as it is and no receipt is written (the capture did not finish).
             copier.join(COPY_GRACE)
             child.stderr.close()
+    passes = {pass_records.pass_key(pass_state, args.command, extra): passed_at} if passed else {}
+    pass_records.keep_passes(passes, int(started_wall) if args.again is not None else None)
     ran = time.monotonic() - started
     if stop_message:
         print(stop_message, file=sys.stderr)
@@ -2570,6 +2637,7 @@ def main(argv=None):
     sub = parser.add_subparsers(dest='action', required=True)
     runner = sub.add_parser('run')
     runner.add_argument('--label', default='heavy job')
+    runner.add_argument('--again', metavar='REASON', help='run despite a previous pass at this head')
     runner.add_argument('--pass-env', action='append', default=[], metavar='NAME')
     runner.add_argument('--max-minutes', type=float, default=None, help='stop the command after this long (default 90)')
     runner.add_argument('--wait-seconds', type=float, default=None, help=argparse.SUPPRESS)

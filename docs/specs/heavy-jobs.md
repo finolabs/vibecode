@@ -166,10 +166,16 @@ must hold. How the lock is kept is an implementation choice, settled in the code
 - Signals: SIGINT and SIGTERM sent to the wrapper reach the child and the lock is kept until the child has exited;
   a wrapper killed outright with a child alive leaves the kernel lock held by the child's inherited read-only
   descriptor, and its holder record keeps every later start waiting while that child's process group is alive.
-- Exit codes: 64 detached work refused, 75 wait cap, 77 pause, 78 unsafe lock location, 124 maximum run time, 125
+- Exit codes: 64 detached work refused, 75 wait cap, 76 already passed at this head, 77 pause, 78 unsafe lock location, 124 maximum run time, 125
   unit test memory ceiling, 2 bad usage; otherwise the command's own status. Exit 75 means the wait cap ended and no
-  command ran; exit 77 means a pause refused the start; a command that itself exits 75 or 77 is reported as 1. In that
+  command ran; exit 77 means a pause refused the start; a command that itself exits 75, 76 or 77 is reported as 1. In that
   case `run` prints one fixed stderr line: `heavy_run: the command exited <n>, a code heavy_run reserves; reported as 1`.
+- Repeat refusal (owner decision, 2026-12-18): `run` records exit 0 when the Git tree is clean before and after at the
+  same head. A matching command at the same clean working directory and head exits 76 before launch and prints the
+  time of the pass. `--again '<reason>'` allows a repeat and records the override time. `FNL_NO_RERUN=off` disables
+  refusal and batch skips while still recording. The private atomic record keeps at most 512 entries and drops
+  entries older than 14 days on write. Storage errors let commands run. Verification can reuse exact-argv passes
+  without a dispatch.
 - Batch (owner decision, 2026-12-10): `heavy_run.py run --batch [--max-minutes-each N] -- <python> -m unittest
   <module>...` accepts only module names after `-m unittest` (no option, no `discover`) and, as the program, a bare
   `python3` or `python` or a path to the wrapper's own interpreter; anything else exits 2, and `--max-minutes-each`
@@ -214,7 +220,7 @@ must hold. How the lock is kept is an implementation choice, settled in the code
   A batch is kept for 14 days or among the 20 newest of its repository, whichever is fewer, pruned when the next is
   kept; `status purge` removes the folder. When it cannot be kept (no repository, an unsafe data root, the shared
   sandbox), one stderr line says so and the summary on stdout is all there is.
-  Exit 0 when every module passed or failed only tests in the baseline (a module whose every counted failure was read
+  Exit 0 when every module passed, was skipped using an exact launch pass, or failed only tests in the baseline (a module whose every counted failure was read
   and is in the baseline), 128 + the signal number after a forwarded signal, else 1; the entry and admission
   exits (2, 64, 75, 77, 78) are unchanged. The counts and the test receipt come from the last 8 KiB of the module's
   stderr alone, through the same strict summary parser as a single run; a missing, ambiguous or malformed summary
@@ -225,8 +231,9 @@ must hold. How the lock is kept is an implementation choice, settled in the code
   the list ends, on an error and after a signal, and the batch's signal handlers are put back. In a delegated run each
   module that did not fully pass (a zero exit with a skip, no test or no readable summary included) is one
   test-receipt entry, which stores the module name like any receipt: negative evidence
-  that hides an earlier pass. A pass in a batch records nothing, because neither its interpreter nor its order against
-  the dispatch's other runs can be bound to the verifier's own launch; run a module on its own for a reusable pass.
+  that hides an earlier dispatch pass. The separate pass record uses the module's actual launch argv and the ordered
+  `--together` group when present. A group skips only if every member matches. Skipped modules print `SKIPPED`
+  and provide no fresh execution evidence in the batch receipt. Use `--again` for a batch that needs fresh evidence.
   The entries are written after the lock is released, from the clean-state reading taken at each module's end. Without `--batch` the
   single-command behavior is unchanged.
 - Baseline (unit S3, review-scope I4): `run --batch --baseline <ref>` (refused without `--batch`; `<ref>` a plain
@@ -367,7 +374,7 @@ Limits: shares are dealt out in turn, not by duration, so one long module can ou
     light run or another heavy run.
 14. `Light slots` and `Light load` come from the canonical host config; invalid values use 3 and 15.
 15. `status` shows the light slots in use and a waiting heavy job; its heavy lines are unchanged.
-16. A command that exits 75 or 77 makes `run` exit 1 with the fixed reserved-code line; the wait cap still exits 75
+16. A command that exits 75, 76 or 77 makes `run` exit 1 with the fixed reserved-code line; the wait cap still exits 75
     with `no test ran:` and a pause 77.
 17. `run --batch` reuses its admission (one memory watch, one light slot per light worker) until a heavy waiter
     makes a light worker yield, and runs each module as its own

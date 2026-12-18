@@ -33,6 +33,7 @@ import os
 import re
 import stat
 import sys
+import time
 from pathlib import Path
 
 sys.dont_write_bytecode = True  # receipts never write import caches
@@ -233,6 +234,99 @@ def read_test_receipt(dispatch):
     if rec["id"] != dispatch:
         raise ValueError("receipt belongs to another dispatch")
     return rec
+
+
+PASS_FOLDER = "state/test-passes"
+PASS_FILE = "runs.json"
+PASS_LIMIT = 512
+PASS_BYTES = 360 * PASS_LIMIT
+PASS_AGE = 14 * 24 * 60 * 60
+HEX = re.compile(r"[0-9a-f]{64}")
+
+
+def digest_argv(argv):
+    return hashlib.sha256(json.dumps(argv).encode()).hexdigest()
+
+
+def pass_checkout(checkout):
+    """Identity of a clean working directory, or None when it cannot be established."""
+    try:
+        head = current_head(checkout)
+        if git(checkout, "status", "--porcelain", "--untracked-files=all", "--ignore-submodules=none"):
+            return None
+        common = git(checkout, "rev-parse", "--path-format=absolute", "--git-common-dir")
+        repository = hashlib.sha256(os.fsencode(Path(common).resolve())).hexdigest()
+        # Relative arguments can resolve differently in a subdirectory of the same checkout.
+        directory = hashlib.sha256(os.fsencode(Path(checkout).resolve())).hexdigest()
+        return repository, directory, head
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+
+
+def pass_key(state, argv, context=()):
+    return (*state, digest_argv(argv), digest_argv(context))
+
+
+def read_passes(folder, now):
+    import data_root as dr
+    raw, info = dr.read_file_stat(folder, PASS_FILE, PASS_BYTES)
+    if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077
+            or len(raw) > PASS_BYTES):
+        raise ValueError("unsafe test pass record")
+    entries = json.loads(raw)
+    if not isinstance(entries, list) or len(entries) > PASS_LIMIT:
+        raise ValueError("invalid test pass record")
+    active = []
+    for entry in entries:
+        if (not isinstance(entry, list) or len(entry) not in (1, 6)
+                or not bounded_count(entry[-1], 2 ** 40)):
+            raise ValueError("invalid test pass entry")
+        if len(entry) == 6:
+            if (not all(isinstance(value, str) for value in entry[:-1])
+                    or not all(HEX.fullmatch(entry[index]) for index in (0, 1, 3, 4))
+                    or not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", entry[2])):
+                raise ValueError("invalid test pass identity")
+        if now - PASS_AGE < entry[-1] <= now:
+            active.append(entry)
+    return active
+
+
+def recorded_passes():
+    import data_root as dr
+    try:
+        with dr.data_folder(PASS_FOLDER, private=True) as folder:
+            return {tuple(entry[:-1]): entry[-1] for entry in read_passes(folder, int(time.time()))
+                    if len(entry) == 6}
+    except (OSError, ValueError, RecursionError):
+        return {}
+
+
+def keep_passes(passes, override=None):
+    """Publish successful runs and an optional override time, best effort."""
+    if not passes and override is None:
+        return
+    import fcntl
+    import data_root as dr
+    try:
+        with dr.data_folder(PASS_FOLDER, create=True, private=True) as folder:
+            fcntl.flock(folder, fcntl.LOCK_EX)
+            now = int(time.time())
+            try:
+                entries = read_passes(folder, now)
+            except (FileNotFoundError, ValueError, RecursionError):
+                entries = []
+            previous = {tuple(entry[:-1]): entry[-1] for entry in entries if len(entry) == 6}
+            for key, timestamp in passes.items():
+                previous[key] = max(timestamp, previous.get(key, 0))
+            events = [entry for entry in entries if len(entry) == 1]
+            if override is not None:
+                events.append([override])
+            events.extend([*key, timestamp] for key, timestamp in previous.items())
+            events = sorted((entry for entry in events if now - PASS_AGE < entry[-1] <= now),
+                            key=lambda entry: entry[-1])
+            dr.atomic_write(folder, PASS_FILE, json.dumps(events[-PASS_LIMIT:], separators=(",", ":")).encode())
+    except (OSError, ValueError):
+        pass
 
 
 def write_relay(run, reviewer, kind, by, authority):

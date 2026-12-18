@@ -5,7 +5,8 @@ Brief: {"scope": ["relative/file"], "tests": [["executable", "arg"]],
 "criteria": [{"id": "C1", "question": "English statement"}]}.
 For document comparisons replace question with documents: two objects containing
 path and question; compare their independently judged answers in code.
-A heavy_run.py test receipt of the dispatch stands in for the rerun only when every brief test is exactly
+A heavy_run.py pass record covers the exact argv at the same clean head and checkout.
+A dispatch test receipt also covers a brief when every test is exactly
 `python3 -m unittest <module>...` and its latest run passed in full at the same clean head and checkout, at its top
 level with no extra environment name (docs/specs/worker-mode.md); otherwise the tests run as listed.
 """
@@ -34,7 +35,7 @@ LIMIT = 65536
 HEAVY = Path(__file__).resolve().parent / "heavy_run.py"  # the heavy-job lock checks.py also launches through
 GRACE = 10  # seconds of reading after the wrapper exits, and of margin past its own deadline handling
 HEAVY_GRACE = 20  # heavy_run.py's own wait after its deadline: TERM to KILL, then KILL to giving up
-NOT_RUN = {"75": "heavy-job lock wait cap", "77": "a pause is active"}  # heavy_run.py's reserved exits
+NOT_RUN = {"75": "heavy-job lock wait cap", "76": "the command already passed", "77": "a pause is active"}  # heavy_run.py's reserved exits
 
 
 def relative(value):
@@ -274,7 +275,8 @@ def verify(brief, base, head, dispatch, checkout, source, answers, timeout=300, 
 
 
 def run_verification(brief, base, head, dispatch, checkout, source, answers, timeout, items):
-    record.dispatch_id(dispatch)
+    if dispatch is not None:
+        record.dispatch_id(dispatch)
     for rev in (base, head):
         if not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", rev):
             raise ValueError("base and head must be full commit ids")
@@ -300,20 +302,36 @@ def run_verification(brief, base, head, dispatch, checkout, source, answers, tim
     check("scope", not outside, json.dumps(outside if outside else paths))
     diff = record.git(checkout, "diff", "--no-ext-diff", "--no-textconv", "--stat", base, head, "--")
     outputs, tests_passed, waited = [], True, False
-    reused = receipt_covers(brief["tests"], dispatch, head, checkout)
+    reused = dispatch is not None and receipt_covers(brief["tests"], dispatch, head, checkout)
     if reused:  # the worker's own recorded run stands in for the rerun; the receipt below is written as before
         for index in range(1, len(brief["tests"]) + 1):
             check(f"test {index}", True, "exit=0 receipt")
             items.append((RECEIPT_OUTPUT.removesuffix("\n"), False))
             outputs.append(f"Test {index}: PASS\n{RECEIPT_OUTPUT}")
+    passes = record.recorded_passes() if not reused else {}
+
+    def recorded(argv, entries):
+        state = record.pass_checkout(checkout) if entries and not names_wrapper(argv) else None
+        return state and state[2] == head and record.pass_key(state, argv) in entries
+
+    def reuse_pass(index):
+        check(f"test {index}", True, "exit=0 pass record (exact brief argv)")
+        outputs.append(f"Test {index}: PASS per the heavy_run.py pass record at this head")
+
     for index, argv in enumerate([] if reused else brief["tests"], 1):
+        if recorded(argv, passes):
+            reuse_pass(index)
+            continue
         try:
             passed, output, code = ((False, "Test names heavy_run.py; list the bare command; refused", "refused")
                                     if names_wrapper(argv) else run_test(argv, checkout, timeout, f"verify test {index}"))
         except OSError:
             passed, output, code = False, "Test executable unavailable", "unavailable"
+        if code == "76" and recorded(argv, record.recorded_passes()):
+            reuse_pass(index)
+            continue
         wait = code in NOT_RUN
-        if wait:  # heavy_run.py's reserved exit: no test ran, which is not a pass; it reports a test's own 75 or 77 as 1
+        if wait:  # heavy_run.py maps a command's own reserved exit to 1
             mechanical, waited = False, True
             items.append((f"WAIT test {index}: no test ran ({NOT_RUN[code]})", True))
         else:
@@ -358,8 +376,9 @@ def run_verification(brief, base, head, dispatch, checkout, source, answers, tim
             combined = "yes" if values == ["yes", "yes"] else "no" if "no" in values else "insufficient"
             criteria.append(dict(id=cid, answer=combined, source="host", fallback=any(a["fallback"] for a in judged)))
             items.append((f"{cid}: {combined} (document answers compared in code)", combined != "yes"))
-    record.write_verification(dispatch, head, "failed" if not tests_passed else "not-run" if waited else "passed",
-                              "passed" if mechanical else "failed", criteria, checkout, evidence_id(requests))
+    if dispatch is not None:
+        record.write_verification(dispatch, head, "failed" if not tests_passed else "not-run" if waited else "passed",
+                                  "passed" if mechanical else "failed", criteria, checkout, evidence_id(requests))
     return mechanical, requests
 
 
@@ -465,7 +484,7 @@ def main():
     parser.add_argument("--brief")
     parser.add_argument("--base")
     parser.add_argument("--head")
-    parser.add_argument("--ledger-id", required=True)
+    parser.add_argument("--ledger-id", help="write a verification receipt for this dispatch")
     parser.add_argument("--checkout", default=".")
     parser.add_argument("--judge", choices=("jev", "host"), help="jev is retired and reads as host")
     parser.add_argument("--host-answers", help="JSON object keyed by criterion id")
@@ -500,14 +519,15 @@ def main():
         if not isinstance(answers, dict):
             raise ValueError("invalid answer packet")
         if args.complete_host:
-            if not args.host_answers or args.requests_out or args.brief or args.base or args.judge:
+            if not args.ledger_id or not args.host_answers or args.requests_out or args.brief or args.base or args.judge:
                 raise ValueError("invalid host completion options")
             requests = json.loads(judge.read_text(args.complete_host, 8 * 1024 * 1024))
             return 0 if complete_host(requests, answers, args.ledger_id, args.head, args.checkout, full=args.full) else 1
         if not args.brief or not args.base:
             raise ValueError("brief and base required")
         brief = load_brief(args.brief, args.checkout)
-        passed, requests = verify(brief, args.base, args.head, args.ledger_id, args.checkout,
+        head = record.current_head(args.checkout) if args.head == "HEAD" else args.head
+        passed, requests = verify(brief, args.base, head, args.ledger_id, args.checkout,
                                   judge.judge_source(args.judge), answers, full=args.full)
         if args.requests_out:
             write_packet(args.requests_out, requests)

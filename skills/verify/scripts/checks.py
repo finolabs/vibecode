@@ -33,7 +33,7 @@ objects, extracts that tree with `git archive` into a private temporary folder o
 working tree and index are never touched; a path an archive's `export-ignore` drops is not in the candidate), runs each
 marked check there through `heavy_run.py`, and writes one merge-tree receipt for that head (base, head, tree, marked-check
 digest, result, the failing check). It first removes the head's earlier merge-tree receipt; a conflict, an unavailable
-object, a check that did not run (heavy_run's exit 75 or 77) or a policy change during the run writes none.
+object, a check that did not run (heavy_run's exit 75, 76 or 77) or a policy change during the run writes none.
 It edits no file of the
 repository and makes no network call. Exits: 0 passed, 1 a check failed, 2 refused or unknown, 3 invalid list or malformed
 usage input.
@@ -59,7 +59,8 @@ import select_tests
 from report_output import LIMIT as REPORT_LIMIT, bounded_lines
 
 HEAVY = Path(__file__).resolve().parent / 'heavy_run.py'
-RESERVED = (75, 77)  # heavy_run.py's own no-command exits (its RESERVED): the wait cap ended, a pause
+ALREADY_PASSED = 76
+RESERVED = (75, ALREADY_PASSED, 77)  # heavy_run.py's own no-command exits
 MODULE = re.compile(r'tests\.test_[A-Za-z0-9_]{1,100}')
 DEFAULT_BASE = 'origin/main'
 DISPATCH = re.compile(r'd[0-9]{8}-[0-9]{6}-[0-9a-f]{4}')  # the ids `ledger.py start` prints
@@ -84,10 +85,13 @@ def write_line(report, line, *, required=True, flush=False):
 
 
 def run_one(name, argv, root, *, report=None):
+    env = run_env.environment()
+    if os.environ.get('FNL_NO_RERUN') == 'off':
+        env['FNL_NO_RERUN'] = 'off'
     if report is None:
-        done = subprocess.run(launch_argv(name, argv), cwd=root, env=run_env.environment(), check=False)
+        done = subprocess.run(launch_argv(name, argv), cwd=root, env=env, check=False)
     else:
-        done = subprocess.run(launch_argv(name, argv), cwd=root, env=run_env.environment(), check=False,
+        done = subprocess.run(launch_argv(name, argv), cwd=root, env=env, check=False,
                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         if done.stdout:
             report.extend((line, done.returncode != 0)
@@ -301,6 +305,13 @@ def run_list(root, code, checks, changed, base, dispatch=None, *, mode, report=N
     for name, argv in plan:
         write_line(report, f'check {name}: {cl.check_argv(list(argv))}', required=False, flush=True)
         result = run_one(name, argv, root, report=report)
+        if result == ALREADY_PASSED:
+            import record
+            state = record.pass_checkout(root)
+            if (state and (start_head is None or state[2] == start_head)
+                    and record.pass_key(state, argv) in record.recorded_passes()):
+                write_line(report, f'check {name}: passed per the heavy_run.py pass record.')
+                continue
         if result != 0:
             write_line(report, f'check {name} failed with exit code {result}; later checks were not run.', flush=True)
             if mode:
