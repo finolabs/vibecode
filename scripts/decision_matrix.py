@@ -3003,7 +3003,7 @@ def candidate_of(run, pin_default):
     return item
 
 
-def convert_legacy(text, today=None):
+def convert_legacy(text, today=None, *, filed_installs=None):
     """(data, problems): the file conversion would write, or None with `not converted: <class>` problems."""
     matrix = am.parse(text)
     if not config.usable(matrix):
@@ -3011,11 +3011,14 @@ def convert_legacy(text, today=None):
     today = today or date.today()
     problems = []
     names = list(matrix.agents)
+    filed_installs = filed_installs or {}
     installs = {}
     for name, entry in matrix.agents.items():
         installs[name] = {"levels": list(entry["levels"])}
         if entry["works"]:
             installs[name]["works_on"] = list(entry["works"])
+        if "gateway" in filed_installs.get(name, {}):
+            installs[name]["gateway"] = filed_installs[name]["gateway"]
     # Part E2: a pool only where today's picker spreads installs, which it does nowhere since the owner decision of
     # 08/12/2026 (first eligible install per family), so conversion writes no pool (coordinator decision 09/12/2026
     # under B11; the owner may override).
@@ -3056,6 +3059,9 @@ def convert_legacy(text, today=None):
                 options = options[:1]  # Only direct attempts can reach this line, and they take its primary.
             for run in options:
                 item = candidate_of(run, not run.pinned or (kind.endswith("-review") and name in followers))
+                # Legacy rows can generate native models that a filed gateway does not serve.
+                if "gateway" in installs[name] and item["model"] not in installs[name]["gateway"]:
+                    continue
                 if pool:
                     seen_pools.add(pool)
                     del item["install"]
@@ -3118,7 +3124,7 @@ def convert_legacy(text, today=None):
                         del cell["types"]["*"]
                 else:
                     cell = compiled(kind, level, None, here)
-                    if row.startswith("review.") and twins.get(here) and within(matrix.agents[here], level):
+                    if cell and row.startswith("review.") and twins.get(here) and within(matrix.agents[here], level):
                         check_review_twin_order(row, here, cell)
                 if not cell or isinstance(cell, dict) and not cell["types"]:
                     cell = {"default": True}
@@ -3172,6 +3178,8 @@ def convert_legacy(text, today=None):
                     if family == "antigravity" and model in ("app", "default"):
                         effort = "app" if model == "app" else "none"
             item = {"install": name, "model": model, "effort": effort}
+            if "gateway" in installs[name] and model not in installs[name]["gateway"]:
+                continue
             if pin:
                 item["pin"] = "default"
             items.append(item)
