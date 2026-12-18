@@ -246,7 +246,7 @@ def config(snap=None):
 
 
 def canonical_config(*, inventory=False, strict=False, snap=None):
-    """Confirmed executables by default, or all recorded installs for routing and display."""
+    """Selected installs for probes, routing and display."""
     return machine_settings.quota_probe(snap, inventory=inventory, strict=strict)
 
 
@@ -280,24 +280,49 @@ def in_homebrew(path):
     return path == HOMEBREW_PREFIX or HOMEBREW_PREFIX in path.parents
 
 
+class ProgramRefused(ValueError):
+    """A fixed reason safe to report without disclosing the executable path."""
+
+
 def brew_links(path):
-    """Validate the lexical Homebrew path as well as its resolved target."""
+    """Check each component and link hop inside the Homebrew prefix."""
     path = Path(path)
     if not in_homebrew(path):
-        raise ValueError("outside Homebrew")
-    for component in [*reversed(path.parents), path]:
-        if not in_homebrew(component):
-            continue
-        info = component.lstat()
+        raise ProgramRefused("outside homebrew")
+    current = HOMEBREW_PREFIX
+    pending = list(path.relative_to(current).parts)
+    links = 0
+    while True:
+        info = current.lstat()
         if info.st_uid != os.getuid():
-            raise ValueError("Homebrew owner")
+            raise ProgramRefused("homebrew owner")
         if stat.S_ISLNK(info.st_mode):
-            if not in_homebrew(component.resolve(strict=True)):
-                raise ValueError("Homebrew symlink leaves prefix")
-        elif info.st_mode & 0o002 or (info.st_mode & 0o020 and info.st_gid != ADMIN_GID):
-            raise ValueError("Homebrew mode")
-        if component != path and os.path.lexists(component / ".git") and component != HOMEBREW_PREFIX:
-            raise ValueError("nested repository")
+            links += 1
+            target = Path(os.readlink(current))
+            if current == HOMEBREW_PREFIX or links > 40:
+                raise ProgramRefused("homebrew symlink")
+            if target.is_absolute():
+                if not in_homebrew(target):
+                    raise ProgramRefused("outside homebrew")
+                current = HOMEBREW_PREFIX
+                target = target.relative_to(current)
+            else:
+                current = current.parent
+            pending[:0] = target.parts
+            continue
+        if info.st_mode & 0o002 or (info.st_mode & 0o020 and info.st_gid != ADMIN_GID):
+            raise ProgramRefused("homebrew mode")
+        if not pending:
+            return
+        if current != HOMEBREW_PREFIX and os.path.lexists(current / ".git"):
+            raise ProgramRefused("repository")
+        part = pending.pop(0)
+        if part == "..":
+            if current == HOMEBREW_PREFIX:
+                raise ProgramRefused("outside homebrew")
+            current = current.parent
+        else:
+            current /= part
 
 
 def path_permissions(info, path, *, directory=False):
@@ -307,7 +332,7 @@ def path_permissions(info, path, *, directory=False):
     return info.st_uid in ({os.getuid()} if directory else {0, os.getuid()}) and not info.st_mode & 0o022
 
 
-def checked_path(value, *, directory=False):
+def checked_path(value, *, directory=False, owner=False):
     """No-follow component walk, with the single numeric-gid Homebrew exception."""
     path = Path(value)
     if not path.is_absolute() or ".." in path.parts:
@@ -333,7 +358,11 @@ def checked_path(value, *, directory=False):
             fd = child
             walked /= part
         info = os.fstat(fd)
+        if owner and info.st_uid != os.getuid():
+            raise ProgramRefused("owner")
         if not path_permissions(info, path, directory=directory):
+            if owner:
+                raise ProgramRefused("mode")
             raise ValueError("unsafe owner or mode")
         if directory:
             if not stat.S_ISDIR(info.st_mode):
@@ -367,69 +396,69 @@ def has_line_break(value):
     return any(char in "\n\r\x0b\x0c\x1c\x1d\x1e\x85\u2028\u2029" for char in value)
 
 
-VERSION_FOLDER = re.compile(r"[0-9]{1,6}(?:\.[0-9A-Za-z]{1,12}){0,4}(?:-[0-9A-Za-z]{1,12})?")
-
-
-def program_change(entry):
-    """(old, new) version names, ("", "") when they cannot be shown, or None when the
-    confirmed path still resolves; checks the path only and runs nothing."""
+def program_file(path, *, homebrew=False, owner=False):
+    """Check a PATH entry and return the resolved file and its first line."""
+    lexical = Path(path)
+    if homebrew:
+        brew_links(lexical)
+    resolved = lexical.resolve(strict=True)
+    if homebrew or in_homebrew(resolved):
+        brew_links(resolved)
+    for candidate in (lexical, resolved):
+        if any(os.path.lexists(parent / ".git") and parent != HOMEBREW_PREFIX
+               for parent in candidate.parents):
+            raise ProgramRefused("repository")
+    if owner and any(candidate.lstat().st_uid != os.getuid() for candidate in (lexical, resolved)):
+        raise ProgramRefused("owner")
+    for candidate in (lexical, resolved):
+        try:
+            excluded(candidate)
+        except ValueError as error:
+            raise ProgramRefused("excluded folder") from error
     try:
-        recorded = entry["resolved"]
-        current = str(Path(entry["executable"]).resolve(strict=True))
-    except (OSError, RuntimeError, KeyError, TypeError, ValueError):
-        return None
-    if not recorded or current == recorded:
-        return None
-    old, new = Path(recorded).parts, Path(current).parts
-    differ = [i for i, (a, b) in enumerate(zip(old, new)) if a != b]
-    if (len(old) == len(new) and len(differ) == 1 and len(old[differ[0]]) <= 32 and len(new[differ[0]]) <= 32
-            and VERSION_FOLDER.fullmatch(old[differ[0]]) and VERSION_FOLDER.fullmatch(new[differ[0]])):
-        return old[differ[0]], new[differ[0]]
-    return "", ""
+        first = checked_path(str(resolved), owner=owner)
+    except ProgramRefused:
+        raise
+    except ValueError as error:
+        raise ProgramRefused("unsafe executable") from error
+    return str(resolved), first
 
 
-def changed_line(agent, change):
-    """One fixed line: the agent and at most two sanitized version names, never a path."""
-    versions = f" ({change[0]} to {change[1]})" if change[0] else ""
-    return f"{agent}: program changed since setup{versions}; run /setup quota to re-confirm the new path"
-
-
-def checked_executable(agent, entry):
-    if agent not in SOURCES or Path(entry["executable"]).name != agent:
-        raise ValueError("executable missing or wrong name")
-    executable = entry.get("resolved")
-    if not executable:
-        raise ValueError("missing resolved target; preview again")
-    excluded(Path(entry["executable"]))
-    if str(Path(entry["executable"]).resolve(strict=True)) != executable:
-        raise ValueError("executable target changed; preview again")
-    if in_homebrew(Path(entry["executable"])):
-        brew_links(entry["executable"])
-        if not in_homebrew(Path(executable)):
-            raise ValueError("Homebrew target leaves prefix")
-    excluded(Path(executable))
-    first = checked_path(executable)
-    interpreter = entry.get("interpreter")
-    if first.startswith(b"#!"):
+def checked_program(agent):
+    """Find a named agent on the current PATH and return its entry and checked launch argv."""
+    if agent not in SOURCES:
+        raise ProgramRefused("unknown command")
+    # Relative entries would depend on the caller's checkout.
+    search = os.pathsep.join(p for p in os.get_exec_path() if Path(p).is_absolute() and ".." not in Path(p).parts)
+    found = shutil.which(agent, path=search) if search else None
+    if not found:
+        raise ProgramRefused("command missing")
+    try:
+        executable, first = program_file(found, homebrew=in_homebrew(found), owner=True)
+        homebrew = in_homebrew(executable)
+        if not first.startswith(b"#!"):
+            return found, [executable]
         words = first[2:].decode().strip().split()
-        if not words or not Path(words[0]).is_absolute() or not interpreter:
-            raise ValueError("recorded interpreter required")
-        if in_homebrew(Path(executable)):
-            brew_links(interpreter)
-            if words[0] != "/usr/bin/env":
-                brew_links(words[0])
-        excluded(Path(interpreter))
-        checked_path(interpreter)
+        if not words or not Path(words[0]).is_absolute():
+            raise ProgramRefused("interpreter")
         if words[0] == "/usr/bin/env":
-            # No env options, assignments, or extra interpreter arguments.
-            if len(words) != 2 or not re.fullmatch(r"[A-Za-z0-9._+-]+", words[1]) or Path(interpreter).name != words[1]:
-                raise ValueError("env interpreter")
-        elif len(words) != 1 or str(Path(words[0]).resolve(strict=True)) != interpreter:
-            raise ValueError("interpreter changed")
-        return [interpreter, executable]
-    if interpreter:
-        raise ValueError("unexpected interpreter")
-    return [executable]
+            if len(words) != 2 or not re.fullmatch(r"[A-Za-z0-9._+-]+", words[1]):
+                raise ProgramRefused("interpreter")
+            candidate = shutil.which(words[1], path=search)
+            if not candidate:
+                raise ProgramRefused("interpreter missing")
+        elif len(words) == 1:
+            candidate = words[0]
+        else:
+            raise ProgramRefused("interpreter")
+        interpreter, _ = program_file(candidate, homebrew=homebrew)
+        return found, [interpreter, executable]
+    except (OSError, RuntimeError, UnicodeError) as error:
+        raise ProgramRefused("unreadable executable") from error
+
+
+def checked_executable(agent):
+    return checked_program(agent)[1]
 
 
 def validate_configs(folders):
@@ -640,18 +669,15 @@ def due(configs, cache, delays, current, max_age=MIN_AGE):
     return result
 
 
-def environment(entry, config_path=None):
-    folders = [str(Path(entry["interpreter"]).parent)] if entry.get("interpreter") else []
-    folders.append(str(Path(entry.get("resolved", entry["executable"])).parent))
+def environment(agent, launch, config_path=None):
+    folders = [str(Path(word).parent) for word in launch]
     env = {"HOME": str(dr.account_home()), "PATH": ":".join(dict.fromkeys([*folders, *SYSTEM_PATH.split(":")])),
            "USER": pwd.getpwuid(os.getuid()).pw_name,
            "LANG": "C.UTF-8", "FNL_METRICS": "off", "FNL_UPDATE_CHECK": "off",
            # A probe runs no model turn: the afk stop and permission hooks must never answer in it.
            "FNL_AFK_STOP": "off", "FNL_AFK_PERMIT": "off", "FNL_PROOF_NUDGE": "off"}
     if config_path is not None:
-        # The confirmed executable's name is its agent (setup checks it): Codex takes its home as `CODEX_HOME`.
-        codex = Path(entry["executable"]).name == "codex"
-        env["CODEX_HOME" if codex else "CLAUDE_CONFIG_DIR"] = config_path
+        env["CODEX_HOME" if agent == "codex" else "CLAUDE_CONFIG_DIR"] = config_path
     return env
 
 
@@ -715,14 +741,14 @@ def command(agent, entry, label, admit=None):
     """Run one install's usage reading. `admit`, when given, is a context entered around the launch itself: the
     reader holds the state lock there and rechecks the recorded installs, so setup cannot change them between the
     check and the start of the process."""
-    argv = checked_executable(agent, entry)
+    launch = checked_executable(agent)
     folder = install_folder(agent, entry, label)
-    argv += ["app-server"] if agent == "codex" else ["-p", "/usage", "--output-format", "json"]
+    argv = launch + (["app-server"] if agent == "codex" else ["-p", "/usage", "--output-format", "json"])
     with working_folder() as cwd:
         with admit() if admit else nullcontext():  # held only while the process starts
             process = subprocess.Popen(argv, stdin=subprocess.PIPE if agent == "codex" else subprocess.DEVNULL,
                                        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, cwd=cwd,
-                                       env=environment(entry, folder), start_new_session=True, close_fds=True)
+                                       env=environment(agent, launch, folder), start_new_session=True, close_fds=True)
         try:
             selector = selectors.DefaultSelector()
             selector.register(process.stdout, selectors.EVENT_READ)
@@ -799,9 +825,6 @@ def read_family(family, max_age_minutes=15):
         current = machine_settings.load(canonical_only=True)
         return config(current).get(family) == entry and machine_settings.quota_revision(current) == machine_settings.quota_revision(initial)
 
-    change = program_change(entry)
-    if change:
-        return ["Quota " + changed_line(family, change)]  # never run the changed program
     configs = {family: entry}
     cache, states, reasons, token = {}, {}, {}, None
     labels = entry["configs"]
@@ -853,6 +876,9 @@ def read_family(family, max_age_minutes=15):
                 except Refused as refused:
                     states[label] = refused.state
                     continue
+                except ProgramRefused as refusal:
+                    reasons[label] = str(refusal)
+                    error, seconds = "unverified", 1800
                 except PromptError:
                     error, seconds = "prompt", 7 * 86400
                 except NoLimitsError:
@@ -1187,13 +1213,15 @@ def live_evidence(current=None):
     with state_folder(shared=True) as folder:
         snap = machine_settings.load(canonical_only=True)
         configs = canonical_config(inventory=True, strict=True, snap=snap)
-        # Agents whose live read this request would refuse: the probe is off, the install's executable is not
-        # confirmed, or the program changed since setup. Their cached readings are never evidence.
-        confirmed = config(snap)
         refused = set()
+        enabled = config(snap)
         for agent in configs:
-            entry = confirmed.get(agent)
-            if entry is None or program_change(entry) is not None:
+            if agent not in enabled:
+                refused.add(agent)
+                continue
+            try:
+                checked_executable(agent)
+            except ProgramRefused:
                 refused.add(agent)
         cache = read_cache(folder, strict=True)
         try:
@@ -1253,7 +1281,7 @@ def live_out(evidence, family, pool=None, installs=()):
 def configured_labels(strict=False, *, snap=None):
     """{family: labels} of the installs the canonical quota config records, for `quota_state`'s `configured`.
 
-    One snapshot lists every agent the config records, confirmed or not, for routing and the merge check alike; a
+    One snapshot lists every selected agent for routing and the merge check alike; a
     family the config does not record reads its installs from the status lines. With `strict` (the merge check's
     fallback evidence) a config that cannot be read raises ValueError, so a broken config is never taken for a
     missing one."""

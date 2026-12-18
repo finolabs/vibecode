@@ -696,7 +696,6 @@ class SettingsTransactions(E2aRoot):
             return b''
 
         with mock.patch.object(writer.settings, '_TEST_JSON_PATH', True), \
-                mock.patch.object(qp, 'program_change', return_value=None), \
                 mock.patch.object(qp, 'command', side_effect=rebind) as command, \
                 mock.patch.object(qp, 'parse', return_value=[]):
             self.assertIn(': off;', qp.read_family('claude')[0])
@@ -724,7 +723,7 @@ class SettingsTransactions(E2aRoot):
 
         def assert_fallback(expected, changed, measured, current):
             with mock.patch.object(writer.settings, '_TEST_JSON_PATH', True), \
-                    mock.patch.object(qp, 'program_change', return_value=None):
+                    mock.patch.object(qp, 'checked_executable', return_value=['/synthetic/claude']):
                 evidence = qp.live_evidence(current)
                 self.assertEqual(evidence['config_changed'], changed)
                 self.assertEqual(evidence['cache']['claude']['claudealt']['measured'], qp.stamp(measured))

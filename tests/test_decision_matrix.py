@@ -1278,7 +1278,6 @@ class RecordedQuota(unittest.TestCase):
         self.cache(self.NOW - timedelta(days=2), ("gemini", "5h", .7, self.NOW - timedelta(days=1, hours=22)),
                    ("gemini", "weekly", 0, reset))
         with mock.patch.object(self.qp, "config", return_value={"agy": {"configs": {"default": None}}}), \
-                mock.patch.object(self.qp, "program_change", return_value=None), \
                 mock.patch.object(self.qp, "command", side_effect=AssertionError("provider call")):
             self.assertIn("backoff", self.qp.read_family("agy")[0])
         self.finish()

@@ -122,10 +122,10 @@ def unsafe_launches(source, filename=''):
                 isinstance(n, ast.Return) and isinstance(n.value, ast.Call)
                 and target(n.value.func) == 'run_env.environment' for n in ast.walk(builder)))
         own = ((filename, function) == ('quota_probe.py', 'command')
-               and env is not None and ast.dump(env) == expression('environment(entry, folder)'))
+               and env is not None and ast.dump(env) == expression('environment(agent, launch, folder)'))
         # The context probe reuses the quota probe's allowlisted environment builder unchanged.
         own |= ((filename, function) == ('context_snapshot.py', 'run_program')
-                and env is not None and ast.dump(env) == expression('qp.environment(entry, folder)'))
+                and env is not None and ast.dump(env) == expression('qp.environment(host, launch, folder)'))
         own |= ((filename, function) == ('agent_processes.py', '_run')
                 and isinstance(env, ast.Dict) and {k.value for k in env.keys if isinstance(k, ast.Constant)} == {'PATH', 'LC_ALL'}
                 and len(env.keys) == 2)
@@ -203,10 +203,10 @@ class RunHygieneTest(unittest.TestCase):
                                  'os': SimpleNamespace(getuid=lambda: 123),
                                  'pwd': SimpleNamespace(getpwuid=lambda uid: SimpleNamespace(pw_name='fixture'))}
                     exec(compile(ast.Module(body=[builder], type_ignores=[]), '<synthetic-builder>', 'exec'), namespace)
-                    entry = {'executable': '/' + 'synthetic/bin/agent'}
+                    launch = ['/synthetic/bin/claude']
                     expected = {'HOME', 'PATH', 'USER', 'LANG', 'FNL_METRICS', 'FNL_UPDATE_CHECK', 'FNL_AFK_STOP', 'FNL_AFK_PERMIT', 'FNL_PROOF_NUDGE'}
-                    self.assertEqual(set(namespace['environment'](entry)), expected)
-                    self.assertEqual(set(namespace['environment'](entry, '/' + 'synthetic/config')),
+                    self.assertEqual(set(namespace['environment']('claude', launch)), expected)
+                    self.assertEqual(set(namespace['environment']('claude', launch, '/synthetic/config')),
                                      expected | {'CLAUDE_CONFIG_DIR'})
                 else:
                     builder = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == '_run')
