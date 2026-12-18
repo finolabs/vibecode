@@ -127,6 +127,16 @@ class VerificationTest(unittest.TestCase):
     def receipt(self):
         return json.loads((self.home / '.finolabs/vibecode/state/verification' / (self.dispatch + '.json')).read_text())
 
+    def test_reuses_arbitrary_command_without_dispatch(self):
+        with mock.patch.dict(os.environ, {'PATH': os.defpath}, clear=True):
+            passed, _, _ = verify.run_test(self.brief['tests'][0], self.checkout, 5)
+            self.assertTrue(passed)
+            self.dispatch = None
+            with mock.patch.object(verify, 'run_test', side_effect=AssertionError('test ran again')):
+                passed, _ = self.run_verify()
+        self.assertTrue(passed)
+        self.assertIn('PASS test 1: exit=0 pass record', self.output.getvalue())
+
     def test_pass_runs_exact_commands_and_stores_only_metadata(self):
         passed, requests = self.run_verify()
         self.assertTrue(passed)
@@ -368,9 +378,10 @@ class VerificationTest(unittest.TestCase):
         self.assertNotIn('FAIL test 1', self.output.getvalue())
         self.assertEqual(self.receipt()['tests'], 'not-run')
 
-    def test_a_test_that_itself_exits_75_or_77_fails_and_is_never_a_wait(self):
-        # heavy_run.py reserves 75 and 77 for its own refusals and reports a command's own 75 or 77 as 1.
-        for code in ('raise SystemExit(75)', 'import sys; print("no test ran"); sys.exit(75)', 'raise SystemExit(77)'):
+    def test_a_test_that_itself_uses_a_reserved_exit_fails_and_is_never_a_wait(self):
+        # heavy_run.py reports a command's own reserved exit as 1.
+        for code in ('raise SystemExit(75)', 'import sys; print("no test ran"); sys.exit(75)',
+                     'raise SystemExit(76)', 'raise SystemExit(77)'):
             with self.subTest(code=code):
                 self.output = io.StringIO()
                 self.brief['tests'] = [[sys.executable, '-c', code]]

@@ -4,6 +4,8 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 ## [Unreleased]
 
+- Refuse repeat tests at the same clean checkout and head, reuse exact-command passes in verification, and skip recorded modules in batches.
+
 - Fix `/setup output` so it can preview and save the output hook setting.
 
 ## [0.4.1] - 2026-12-21
