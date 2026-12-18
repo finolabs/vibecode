@@ -1,5 +1,7 @@
 # The setup flow in Advanced
 
+The agent passes preview tokens and digests between commands. Never ask the user to type one. If the host denies the approved write, give the user one complete command to copy, with all paths and values filled in.
+
 `/setup` covers user scope, `/setup project` the current repo. Scripts enforce writes. Other steps are advisory. After its screen, Default uses only this guide's named detection and onboarding steps.
 
 ## 1. Detect
@@ -17,7 +19,7 @@ Columns: Setting, Recommended, Why or source, Saved in. Keep saved values. Resho
 | Data folder | keep current | none; moving: G1 |
 | Settings storage | `settings.json` on a fresh install; else as recorded | `machine-settings.md` "Convert" |
 | Helpers and models | scan; tier-table ids, unverified against the account | `agent_scan.py` (`scan.md`) |
-| Assignment, review roles, plan, advisor; cost against quality | `matrix_setup.py recommend`; `balanced`. Helpers later receive task briefs and repository files through their providers | `matrix_setup.py` (`matrix.md`) |
+| Assignment, review roles, plan, advisor; cost against quality | Keep saved routing. For a first assignment use `matrix_setup.py recommend`; Default uses `recommend --default`. Helpers later receive task briefs and repository files through their providers | `matrix_setup.py` (`matrix.md`) |
 | Delegation mode, coding guide | recorded, else `suggest`, on | `mode.py set` (`mode.md`) |
 | Host config: how helpers start and reach | scan; unknown commands stay open | `features/delegation.md` |
 | Runtime settings passed to helpers | as recorded; names given are listed, not saved | none; a new name is G4 |

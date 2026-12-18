@@ -1,5 +1,7 @@
 # Feature: metrics (user scope)
 
+The agent passes preview tokens and digests between commands. Never ask the user to type one. If the host denies the approved write, give the user one complete command to copy, with all paths and values filled in.
+
 Needs: the plugin's hooks installed (the whole plugin on Claude Code, Codex or Antigravity; a single skill installed alone has none), otherwise skip. Optional. The Antigravity hook requires recorded metrics consent (declining it ends that step without recording any). Every question uses neutral Yes and No with none preselected or recommended; a default, a timeout or an auto-selected option never counts as the yes.
 
 Every question follows [interview.md](../interview.md): native question tool, neutral approvals, explicit yes; fallback only as stated there (advisory, agent judgment).

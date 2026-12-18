@@ -1,5 +1,7 @@
 # Feature: verify (project scope)
 
+The agent passes preview tokens and digests between commands. Never ask the user to type one. If the host denies the approved write, give the user one complete command to copy, with all paths and values filled in.
+
 Needs: a git repository; run it from inside the repository whose checks you set. Optional; nothing is stored before a yes.
 
 Every question follows [interview.md](../interview.md) (advisory, agent judgment).

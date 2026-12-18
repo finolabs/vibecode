@@ -722,6 +722,29 @@ class MatrixSetupTest(unittest.TestCase):
         self.assertFalse(result['recommend'])
         self.assertIn('/setup scan', result['advice'])
 
+    def test_default_assignment_rows_or_keep_routing_without_a_write(self):
+        for case in ('fresh', 'unavailable', 'saved'):
+            with self.subTest(case=case):
+                self.inventory([('Claude Code', 'yes'), ('Codex', 'no' if case == 'unavailable' else 'yes')])
+                if case == 'saved':
+                    self.host.write_bytes(self.host.read_bytes() + b'\r\n## Assignment matrix\r\n\r\n'
+                                          b'- Consent: yes (2026-11-01)\r\n- Judge: host\r\n'
+                                          b'- claude: levels 3-5; roles plan\r\n')
+                before = self.host.read_bytes()
+                code, out, err = self.cli('recommend', '--default')
+                self.assertEqual(code, 0, err)
+                result = json.loads(out)
+                if case == 'fresh':
+                    self.assertTrue(result['recommend'])
+                    self.assertEqual(result['lines'], ['claude: levels 1-5; roles plan', 'codex: levels 1-5; roles '
+                                                       'code-review, security-review, advisor, ui-review, docs-review'])
+                else:
+                    self.assertFalse(result['recommend'])
+                    self.assertNotIn('lines', result)
+                    self.assertEqual(result['screen'], 'Current routing is kept. To change it, use `/setup delegation`.')
+                self.assertEqual(self.host.read_bytes(), before)
+                self.assertFalse(self.plan.exists())
+
     def test_recommend_needs_a_current_scan(self):
         self.inventory([('Claude Code', 'yes'), ('Codex', 'yes')], checked='2026-09-01')
         result = self.recommend()

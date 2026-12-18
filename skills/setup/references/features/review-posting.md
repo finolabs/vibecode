@@ -1,5 +1,7 @@
 # Feature: review-posting (project scope)
 
+The agent passes preview tokens and digests between commands. Never ask the user to type one. If the host denies the approved write, give the user one complete command to copy, with all paths and values filled in.
+
 Needs: the agent scan (`scan.md`), saved under the one approval; declining it ends posting setup. `/setup project` reads only a saved scan. Without one, say "run /setup first".
 
 Follow [interview.md](../interview.md) for each approval.

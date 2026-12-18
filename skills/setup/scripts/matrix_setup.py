@@ -622,11 +622,11 @@ def parse_works(entries, helpers):
     return works
 
 
-def recommend(table=None, works_entries=(), detected=None):
+def recommend(table=None, works_entries=(), detected=None, *, default=False):
     """Read-only: matrix lines for the present families (never an extra install unless the user gave it work types),
     the review roles to the strongest family other than the coordinator's and plan to the strongest planner, by the
     plugin's tier table, and the work types the user named (none by default). `detected` takes the families from the
-    scan preview instead of the saved inventory."""
+    scan preview instead of the saved inventory. Default only proposes an initial assignment."""
     picked = choices() if detected is None else detected_choices(detected)
     works = parse_works(works_entries, picked['helpers'])
     table = mt.load() if table is None else table
@@ -639,13 +639,20 @@ def recommend(table=None, works_entries=(), detected=None):
     reviewers = [f for _, f in ranked if f != coordinator]
     try:
         text = dr.read_data('host.md', CAP).decode('utf-8')
+    except FileNotFoundError:
+        text = ''
     except (OSError, ValueError, UnicodeError):
+        if default:
+            result['screen'] = 'Current routing is kept. To change it, use `/setup delegation`.'
+            return result
         text = ''
     source = file_source(text)
     if source.state in ('invalid', 'unsupported', 'legacy-newer'):
         result['source'] = source.state
         result['note'] = source.note
-    if source.state == 'matrix':
+    if default and source.state != 'none':
+        result['reason'] = 'Saved routing takes precedence in Default setup.'
+    elif source.state == 'matrix':
         result['reason'] = ('decision-matrix.json is in force, so assignment matrix lines and roles would not be read; '
                             '/setup delegation proposes its cells (matrix_setup.py propose).')
     elif source.state in ('invalid', 'unsupported') and not source.legacy:
@@ -672,6 +679,8 @@ def recommend(table=None, works_entries=(), detected=None):
         result.update(recommend=True, judge='host', lines=lines,
                       reasons={'review': f'{reviewers[0]} is the strongest family other than the coordinator\'s',
                                'plan': f'{planner} has the strongest planning model'})
+    if default and not result['recommend']:
+        result['screen'] = 'Current routing is kept. To change it, use `/setup delegation`.'
     return result
 
 
@@ -1775,6 +1784,7 @@ def run(argv=None):
         recommend_parser = commands.add_parser('recommend')
         recommend_parser.add_argument('--works', action='append', default=[], metavar='HELPER=TYPES')
         recommend_parser.add_argument('--detected', metavar='HOST:FAMILIES')
+        recommend_parser.add_argument('--default', action='store_true')
         args = parser.parse_args(argv)
         if args.action == 'discover':
             return discover()
@@ -1805,7 +1815,8 @@ def run(argv=None):
             print(json.dumps(choices(), separators=(',', ':')))
             return 0
         if args.action == 'recommend':
-            print(json.dumps(recommend(works_entries=args.works, detected=args.detected), separators=(',', ':')))
+            print(json.dumps(recommend(works_entries=args.works, detected=args.detected, default=args.default),
+                             separators=(',', ':')))
             return 0
         if args.action == 'validate':
             print(am.render(build_values(args.line, args.judge, args.consent)), end='')

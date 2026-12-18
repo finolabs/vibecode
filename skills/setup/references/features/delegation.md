@@ -6,7 +6,7 @@ Use [interview.md](../interview.md) (advisory, agent judgment).
 
 Reuse this run's scan; if it is unavailable, leave the inventory unverified and point to `/setup scan`; never guess which families exist. `/setup project` runs no scan: it reads the saved inventory, and without one says "run /setup first".
 
-Show review and planning roles with the other assignment rows. Use [matrix.md](../matrix.md) for the rows and per-role questions. Say any `source=` in `matrix_setup.py show` first and respect existing assignments. Offer its "Decision matrix" procedure. For source states, migration or route refusal, read [Routing sources](../delegation-details.md#routing-sources).
+Show review and planning roles with the other assignment rows. Keep detected helpers and saved routing. Ask only what result the user wants if they have not said. Use [matrix.md](../matrix.md) for the effective grid and its approval. Ask about roles, levels or model IDs only when the user asks to change them. For source states, migration or route refusal, read [Routing sources](../delegation-details.md#routing-sources).
 
 Only on request in the target repository, follow [Project routing override](../delegation-details.md#project-routing-override).
 

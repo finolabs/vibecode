@@ -1,5 +1,7 @@
 # Load guard on macOS and Linux
 
+The agent passes preview tokens and digests between commands. Never ask the user to type one. If the host denies the approved write, give the user one complete command to copy, with all paths and values filled in.
+
 Offer from `setup delegation` as its own consent. Preserve existing thresholds when updating other heavy-job settings.
 
 Run `python3 -I <this skill folder>/scripts/load_guard_setup.py --on --dry-run` and the same command with `--remove` instead of `--on`. Show both previews before asking. If the canonical host config cannot be resolved, leave the load guard off.
