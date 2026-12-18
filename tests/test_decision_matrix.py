@@ -179,7 +179,6 @@ class SchemaRefusals(unittest.TestCase):
 
     def cases(self):
         fix = lambda d: d["rows"]["implement.fix"]  # noqa: E731
-        too_many = [C("claude", "claude-sonnet-5-5", "medium")] * 9
         return {
             "too large": b" " * (dm.SIZE_CAP + 1),
             "invalid json": b"{",
@@ -224,7 +223,6 @@ class SchemaRefusals(unittest.TestCase):
             "when misplaced": self.mutated(lambda d: fix(d)["1-4"][0].update(when="then")),
             "unknown type": self.mutated(lambda d: fix(d).update({"1-4": {"types": {"cobol": [
                 C("claude", "claude-sonnet-5-5", "medium")]}}})),
-            "too many candidates": self.mutated(lambda d: fix(d).update({"1-4": too_many})),
         }
 
     def test_one_refusal_per_class(self):

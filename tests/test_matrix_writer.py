@@ -210,6 +210,18 @@ class Apply(Base):
         self.assertEqual(code, 0, err)
         self.assertEqual(self.state().thin, ['review.docs 1-5'])
 
+    def test_a_confirmed_list_has_no_maximum(self):
+        nine = [C('codex', 'gpt-6.2-sol', 'medium'), C('claude', 'claude-opus-5-5', 'medium'),
+                C('antigravity', 'gemini-4-neon', 'medium'), C('codex', 'gpt-6.2-astra', 'medium'),
+                C('claude', 'claude-sonnet-5-5', 'medium'), C('antigravity', 'gemini-4-carbon', 'medium'),
+                C('codex', 'gpt-6.1-terra', 'medium'), C('claude', 'claude-haiku-5-5', 'low'),
+                C('antigravity', 'claude-opus-5-5', 'medium')]
+        cells = {'rows': {'review.docs': {'1-5': nine}}}
+        out, token = self.preview(cells)
+        self.assertNotIn('thin row review.docs', out)
+        self.assertEqual(self.cli('apply', '--cells', self.cells(cells), '--yes', token)[0], 0)
+        self.assertEqual(self.state().data['rows']['review.docs']['1-5'], nine)
+
     def test_newer_schema_is_unsupported_and_apply_refuses(self):
         self.matrix.write_text(json.dumps({'schema': 2}))
         self.matrix.chmod(0o600)
