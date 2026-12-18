@@ -13,6 +13,7 @@ All notable changes to this plugin are documented here. The format follows [Keep
 - Default enables Light units where supported. Tiny needs a build or syntax check, Small needs affected tests, and Large also needs reviews due by content. Current-head evidence is required. `LIGHT UNIT MERGE OK` permits merging into the release branch under the repository’s rules. Advanced offers Full, Light and tests on request.
 - Edit review and planning roles in the assignment rows of `/setup delegation`. The old shortcut opens delegation with a notice. Instruction checks and project review posting keep their separate approvals.
 - Setup shows the recommended assignment rows before the settings approval, then prepares the writer preview after the approved scan is saved.
+- Review posting requires the separate project grant. `/setup doctor` reports posting authority separately from gate adoption.
 - `/setup doctor` evidence (`checkup.py`) folds the rows that are fine and shortens long reasons. Use `--full` for every row.
 - Project-scope `/setup instructions` previews a `CLAUDE.md` companion importing `AGENTS.md` for its own approval, and `/setup doctor` flags a missing companion or import.
 - Release setup explains that commands such as `sh -c` with a command string are refused.

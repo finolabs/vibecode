@@ -14,7 +14,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 try:
     import data_root as dr
-    from instructions_write import companion_imports, unfenced
+    from instructions_write import Refusal, companion_imports, section_bounds, unfenced
 except ImportError as error:  # native Windows: one plain line, no traceback (issue 193)
     sys.exit(str(error))
 
@@ -395,6 +395,19 @@ def text_check(name, paths, predicate, present, absent, reader=read):
         return item(name, "ok", present)
     status = "unverified" if any(s == "unverified" for s, _ in evidence) else "missing"
     return item(name, status, "file unreadable or symlink refused" if status == "unverified" else absent)
+
+
+def review_posting_authorized(text):
+    lines = [line for _, line in unfenced(text)]
+    try:
+        bounds = section_bounds(lines, "Agent skills")
+    except Refusal:
+        return False
+    if bounds is None:
+        return False
+    start, end = bounds
+    return any(re.search(r"; reviewers may post code, security, docs and UI reviews(?:\.|$)", line)
+               for line in lines[start + 1:end])
 
 
 def user_instructions(paths, reader):
@@ -1833,6 +1846,8 @@ def collect(payload=False):
         text_check("review adoption", context,
                    lambda t: bool(re.search(r"(?:^|[.>]\s+)Pull requests (?:follow `(?:fnl-)?review-gate`|merge only after a code review and a security review are posted on them, as `(?:fnl-)?review-gate` says)", t, re.M)),
                    "review-gate adoption line present", "review-gate adoption line absent", reader=context_read),
+        text_check("review posting authority", context, review_posting_authorized,
+                   "Agent skills posting clause present", "Agent skills posting clause absent", reader=context_read),
         item("workflow", "unverified", "files cannot prove agents follow routing or review gates"),
     ]
     repository.extend(project_tracking(config_text, root, snap))
