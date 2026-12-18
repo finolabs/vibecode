@@ -154,7 +154,8 @@ class VerificationTest(unittest.TestCase):
         packet = requests['C1']
         answer = {k: packet[k] for k in ('question', 'evidence_sha256')}
         answer.update(answer='yes', quote='one test passed')
-        self.run_verify(answers={'C1': answer})
+        with contextlib.redirect_stdout(self.output), contextlib.redirect_stderr(self.output):
+            self.assertTrue(verify.complete_host(requests, {'C1': answer}, self.dispatch, self.head, self.checkout))
         self.assertEqual(self.receipt()['criteria'][0]['answer'], 'yes')
 
     def heavy_receipt(self, *runs, dispatch=None, writer=None):
@@ -619,7 +620,8 @@ class VerificationTest(unittest.TestCase):
     def test_oversized_combined_evidence_records_failure_without_judging(self):
         for text, count in [('a' * 34000, 2), ('a' * 65500, 1), ('\u1ebf' * 11000, 2)]:
             with self.subTest(size=len(text.encode()), count=count):
-                self.brief['tests'] = [[sys.executable, '-c', f'print({text!r})']] * count
+                self.brief['tests'] = [[sys.executable, '-c', f'print({text!r})', str(index)]
+                                       for index in range(count)]
                 with mock.patch.object(verify, 'ask', side_effect=AssertionError('must not judge incomplete evidence')):
                     passed, requests = self.run_verify(source='jev')
                 self.assertFalse(passed)

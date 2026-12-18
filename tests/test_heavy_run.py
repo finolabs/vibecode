@@ -33,6 +33,8 @@ def quiet(err):
 
 
 class HeavyRunBase(unittest.TestCase):
+    track_passes = False
+
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
@@ -42,6 +44,12 @@ class HeavyRunBase(unittest.TestCase):
         patch = mock.patch.dict(os.environ, {'PATH': os.environ.get('PATH', '')}, clear=True)
         patch.start()
         self.addCleanup(patch.stop)
+        # Lock and resource fixtures exercise child launches, often with a patched Popen.
+        # PassRecordTest exercises the real Git probes in its own temporary checkout.
+        if not self.track_passes:
+            lookup = mock.patch.object(heavy.pass_records, 'pass_checkout', return_value=None)
+            lookup.start()
+            self.addCleanup(lookup.stop)
         self.load = 1.0
         self.free = 8.0
         self.pressure = 'normal'
@@ -158,6 +166,8 @@ class HeavyRunBase(unittest.TestCase):
 
 
 class PassRecordTest(HeavyRunBase):
+    track_passes = True
+
     def setUp(self):
         super().setUp()
         repo = self.home / 'checkout'
@@ -294,7 +304,8 @@ class HeavyRunTest(HeavyRunBase):
         before = json.loads(self.lock_path().read_text())
         marker = self.root / 'ran'
         # Without the memory gates the lock is the first cause; with them the memory window's first poll reports first.
-        with mock.patch.object(heavy, 'memory_gates_available', lambda: False):
+        with mock.patch.object(heavy, 'memory_gates_available', return_value=False), \
+                mock.patch.object(heavy, 'process_age', return_value=0):
             code, _, err = self.run_cli('run', '--wait-seconds', '0.3', '--', sys.executable, '-c',
                                         'open(%r, "w").close()' % str(marker))
         self.assertEqual(code, 75)
@@ -313,7 +324,9 @@ class HeavyRunTest(HeavyRunBase):
             if self.lock_path().read_text():
                 break
             time.sleep(0.02)
-        _, _, err = self.run_cli('run', '--wait-seconds', '0.1', '--', sys.executable, '-c', 'pass')
+        with mock.patch.object(heavy, 'memory_gates_available', return_value=False), \
+                mock.patch.object(heavy, 'process_age', return_value=0):
+            _, _, err = self.run_cli('run', '--wait-seconds', '0.1', '--', sys.executable, '-c', 'pass')
         self.assertIn('holder dispatch d-0001;', err.splitlines()[0])
 
     def test_an_unreadable_holder_is_reported_as_unknown(self):
@@ -1037,9 +1050,9 @@ class HeavyRunTest(HeavyRunBase):
     def test_a_failed_receipt_write_changes_neither_exit_code_nor_output(self):
         repo, _ = self.worker_repo()
         quiet = self.run_worker(repo, False)
-        (self.root / 'state').mkdir(mode=0o700)
+        (self.root / 'state').mkdir(mode=0o700, exist_ok=True)
         (self.root / 'state' / 'test-receipts').write_text('not a folder')
-        done = self.run_worker(repo)
+        done = self.run_worker(repo, options=('--again', 'exercise dispatch receipt failure'))
         self.assertEqual(done.returncode, 0)
         timing = lambda text: __import__('re').sub(rb'in [0-9.]+s', b'in Ts', text)
         self.assertEqual((done.stdout, timing(done.stderr)), (quiet.stdout, timing(quiet.stderr)))
@@ -3080,6 +3093,7 @@ class JobEventTest(unittest.TestCase):
     """Metric 4 (docs/specs/dashboard-metrics.md): one heavy_job event per return branch, and the queue tickets."""
 
     run_cli = HeavyRunTest.run_cli
+    track_passes = False
 
     def setUp(self):
         HeavyRunTest.setUp(self)
