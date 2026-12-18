@@ -186,8 +186,8 @@ class Schema(unittest.TestCase):
         self.refused("bound", env("PLAIN_NAME", False))             # repeated name
         self.refused("bound", lambda d: d["delegate_environment"].update(codex_home_row=True))  # beside `none`
 
-    def test_weekly_floor_outside_the_executable_view(self):
-        self.refused("bound", lambda d: d["quota_probe"]["weekly_floors"].update({"codex/default": 20}))
+    def test_weekly_floor_outside_the_selected_installs(self):
+        self.refused("bound", lambda d: d["quota_probe"]["weekly_floors"].update({"codex/missing": 20}))
 
     def test_date(self):
         self.refused("date", lambda d: d.update(converted="2026-13-01"))
