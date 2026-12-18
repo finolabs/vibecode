@@ -606,6 +606,7 @@ def helpers_of(state, coordinator, rows):
     return result
 
 
+DEFAULT_KEEP = 'Current routing is kept. To change it, use `/setup delegation`.'
 REVIEW_ROLES = ('code-review', 'security-review', 'advisor', 'ui-review', 'docs-review')
 
 
@@ -643,7 +644,7 @@ def recommend(table=None, works_entries=(), detected=None, *, default=False):
         text = ''
     except (OSError, ValueError, UnicodeError):
         if default:
-            result['screen'] = 'Current routing is kept. To change it, use `/setup delegation`.'
+            result['screen'] = DEFAULT_KEEP
             return result
         text = ''
     source = file_source(text)
@@ -679,8 +680,10 @@ def recommend(table=None, works_entries=(), detected=None, *, default=False):
         result.update(recommend=True, judge='host', lines=lines,
                       reasons={'review': f'{reviewers[0]} is the strongest family other than the coordinator\'s',
                                'plan': f'{planner} has the strongest planning model'})
+        if default:
+            result['screen'] = '\n'.join(['Routing to save:'] + [f'- {line}' for line in lines] + ['- Judge: host'])
     if default and not result['recommend']:
-        result['screen'] = 'Current routing is kept. To change it, use `/setup delegation`.'
+        result['screen'] = DEFAULT_KEEP
     return result
 
 

@@ -738,6 +738,11 @@ class MatrixSetupTest(unittest.TestCase):
                     self.assertTrue(result['recommend'])
                     self.assertEqual(result['lines'], ['claude: levels 1-5; roles plan', 'codex: levels 1-5; roles '
                                                        'code-review, security-review, advisor, ui-review, docs-review'])
+                    self.assertEqual(result['screen'], 'Routing to save:\n'
+                                     '- claude: levels 1-5; roles plan\n'
+                                     '- codex: levels 1-5; roles code-review, security-review, advisor, ui-review, '
+                                     'docs-review\n'
+                                     '- Judge: host')
                 else:
                     self.assertFalse(result['recommend'])
                     self.assertNotIn('lines', result)
