@@ -4,6 +4,8 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 ## [Unreleased]
 
+- Fix `/setup output` so it can preview and save the output hook setting.
+
 ## [0.4.1] - 2026-12-21
 
 ### Setup and updates
