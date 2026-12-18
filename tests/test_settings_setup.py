@@ -290,6 +290,42 @@ class SettingsTransactions(E2aRoot):
                 self.assertEqual(settings_setup.main(args + [raw]), 1)
                 self.assertEqual(error.getvalue(), 'settings invalid: ' + word + '; run /setup doctor\n')
 
+    def test_manual_set_output_cut_previews_applies_and_refuses_invalid_values(self):
+        import settings_setup
+
+        self.save('convert')
+        before = self.path.read_bytes()
+        command = ['set', 'output_cut', '--value']
+        args = [*command, '{"enabled": true}']
+        out, error = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(error):
+            status = settings_setup.main(args)
+        self.assertEqual(status, 0, error.getvalue())
+        self.assertIn('Proposed output_cut:', out.getvalue())
+        self.assertIn('--approve output_cut.enabled', out.getvalue())
+        self.assertEqual(self.path.read_bytes(), before)
+
+        approval = ['--approve', 'output_cut.enabled']
+        args += approval
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(settings_setup.main(args), 0)
+        token = out.getvalue().split('Token: ')[1].splitlines()[0]
+        self.assertEqual(self.path.read_bytes(), before)
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(settings_setup.main([*args, '--yes', token]), 0)
+        self.assertEqual(writer.settings.load(canonical_only=True).data['output_cut'], {'enabled': True})
+
+        before = self.path.read_bytes()
+        backups = self.backups('settings.json')
+        for raw, word in [('{"enabled": "yes"}', 'type'), ('{"unknown": true}', 'unknown-key')]:
+            error = io.StringIO()
+            with self.subTest(word=word), contextlib.redirect_stderr(error):
+                self.assertEqual(settings_setup.main([*command, raw, *approval, '--yes', token]), 1)
+                self.assertEqual(error.getvalue(), 'settings invalid: ' + word + '; run /setup doctor\n')
+                self.assertEqual(self.path.read_bytes(), before)
+                self.assertEqual(self.backups('settings.json'), backups)
+
     def test_heavy_limit_and_command_cli_preserves_siblings_and_feature_consents(self):
         import settings_setup
 
