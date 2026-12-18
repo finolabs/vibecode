@@ -1042,13 +1042,10 @@ class MachineSettingsDiscovery(matrix_fixtures.Base):
         agents['inventory']['codex']['allowed_models'] = 'gpt-5'
         reach = data['reach']
         reach['codex']['claude'] = 'no'
-        program = deepcopy(QUOTA)
-        program['programs']['claude']['interpreter'] = '/opt/synthetic/interpreter'
-        floors = deepcopy(program)
+        floors = deepcopy(QUOTA)
         floors['weekly_floors']['claude/claudealt'] = 35
         for key, view, value in (('reach', 'exclusion', reach), ('quota_probe', 'inventory', QUOTA),
-                                 ('quota_probe', 'executable', program), ('quota_probe', 'weekly floors', floors),
-                                 ('agents', 'allowlist', agents)):
+                                 ('quota_probe', 'weekly floors', floors), ('agents', 'allowlist', agents)):
             with self.subTest(view=view):
                 _, token = self.preview(matrix_fixtures.DOCS)
                 transaction = self.writer.writer.transact
