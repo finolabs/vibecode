@@ -186,8 +186,8 @@ class Schema(unittest.TestCase):
         self.refused("bound", env("PLAIN_NAME", False))             # repeated name
         self.refused("bound", lambda d: d["delegate_environment"].update(codex_home_row=True))  # beside `none`
 
-    def test_weekly_floor_outside_the_executable_view(self):
-        self.refused("bound", lambda d: d["quota_probe"]["weekly_floors"].update({"codex/default": 20}))
+    def test_weekly_floor_outside_the_selected_installs(self):
+        self.refused("bound", lambda d: d["quota_probe"]["weekly_floors"].update({"codex/missing": 20}))
 
     def test_date(self):
         self.refused("date", lambda d: d.update(converted="2026-13-01"))
@@ -209,8 +209,6 @@ class Schema(unittest.TestCase):
         self.refused("path", lambda d: d["sandbox"]["extra_writable"].append("relative"))
         self.refused("path", lambda d: d["quota_probe"]["claude_configs"][0].update(folder="relative"))
         self.refused("path", lambda d: d["quota_probe"]["codex_homes"][0].update(folder="/opt/synthetic/codexalt"))
-        self.refused("path", lambda d: d["quota_probe"]["programs"]["claude"].update(executable="claudealt"))
-        self.refused("path", lambda d: d["quota_probe"]["programs"]["claude"].update(interpreter="python3"))
 
     def test_sandbox_paths_use_legacy_literal_rules(self):
         for key, value in (("extra_writable", ["/synthetic/*"]), ("extra_read_denied", ["/synthetic/../other"]),
@@ -218,9 +216,9 @@ class Schema(unittest.TestCase):
             with self.subTest(key=key):
                 self.refused("path", lambda d: d["sandbox"].update({key: value}))
 
-    def test_unconfirmed_agent_needs_no_absolute_executable(self):
+    def test_old_program_fields_do_not_affect_quota_configuration(self):
         data = copy.deepcopy(self.data)
-        data["quota_probe"]["programs"]["codex"]["resolved_digest"] = DIGEST  # still not the executable view
+        data["quota_probe"]["programs"]["codex"].update(executable="codex", resolved="/old/version")
         self.check(data)
 
     def test_required(self):

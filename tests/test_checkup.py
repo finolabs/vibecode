@@ -901,33 +901,19 @@ class CheckupTest(unittest.TestCase):
         self.assertFalse([r for r in self.data()["setup"] if r["check"] == "compaction settings"])
 
     def test_quota_config_names_each_broken_family_without_running_anything(self):
-        import hashlib as h
         import quota_probe
         config = self.home / ".finolabs/vibecode/host.md"
         self.assertIsNone(checkup.quota_config())
-        target = "/opt/example/codex-1.2"
-        section = ("## Quota probe\n- Quota probe: on\n- Date: 2026-11-01\n- Agents: agy, codex\n"
-                   "- Executable agy: /opt/example/agy\n"
-                   "- Executable codex: /opt/example/codex\n- Resolved codex: " + target + "\n"
-                   "- Resolved digest codex: " + h.sha256(target.encode()).hexdigest() + "\n")
-        self.write(config, section)
-        with mock.patch.object(quota_probe, "checked_executable", side_effect=FileNotFoundError) as checked, \
+        self.write(config, "## Quota probe\n- Quota probe: on\n- Date: 2026-11-01\n- Agents: agy, codex\n")
+        with mock.patch.object(quota_probe, "checked_executable",
+                               side_effect=[quota_probe.ProgramRefused("command missing"),
+                                            quota_probe.ProgramRefused("mode")]) as checked, \
                 mock.patch.object(quota_probe.subprocess, "run") as run, \
                 mock.patch.object(quota_probe.subprocess, "Popen") as popen:
-            self.assertEqual(checkup.quota_config(), (
-                "config: agy confirmation missing, codex executable gone; run /setup quota again", True))
+            self.assertEqual(checkup.quota_config(), ("config: agy command missing, codex mode", True))
         run.assert_not_called()
         popen.assert_not_called()
-        self.assertEqual([c.args[0] for c in checked.call_args_list], ["codex"])
-        with mock.patch.object(quota_probe, "checked_executable",
-                               side_effect=ValueError("executable target changed; preview again")):
-            self.assertIn("codex target changed", checkup.quota_config()[0])
-        with mock.patch.object(quota_probe, "checked_executable", side_effect=ValueError("unsafe owner or mode")):
-            self.assertIn("codex path refused", checkup.quota_config()[0])
-        self.write(config, section.replace("- Agents: agy, codex", "- Agents: codex")
-                   .replace("- Executable agy: /opt/example/agy\n", ""))
-        with mock.patch.object(quota_probe, "checked_executable", return_value=[target]):
-            self.assertEqual(checkup.quota_config(), ("config: codex ok", False))
+        self.assertEqual([c.args[0] for c in checked.call_args_list], ["agy", "codex"])
         self.write(config, "## Quota probe\n- Quota probe: off\n")
         self.assertIsNone(checkup.quota_config())
 
@@ -945,48 +931,6 @@ class CheckupTest(unittest.TestCase):
             _, rows = checkup.sandbox_evidence()
         self.assertIn("Antigravity desktop Node tied to one package version", rows[0]["reason"])
         self.assertIn("/setup delegation", rows[0]["reason"])
-
-    def test_doctor_names_the_setup_command_for_a_version_bound_program(self):
-        import quota_probe
-        target = str(self.base / "Cellar/example/1.2.3/bin/codex")
-        self.write(self.home / ".finolabs/vibecode/host.md",
-                   "## Quota probe\n- Quota probe: on\n- Date: 2026-11-01\n- Agents: codex\n"
-                   f"- Executable codex: {target}\n- Resolved codex: {target}\n"
-                   f"- Resolved digest codex: {hashlib.sha256(target.encode()).hexdigest()}\n")
-        with mock.patch.object(quota_probe, "checked_executable", return_value=[target]):
-            reason, _ = checkup.quota_config()
-        self.assertIn("tied to one package version", reason)
-        self.assertIn("/setup quota", reason)
-
-    def test_quota_config_names_a_changed_program_without_running_it(self):
-        import hashlib as h
-        import quota_probe
-        versions = self.home / "codex-install/versions"
-        versions.mkdir(parents=True)
-        current = versions / "0.58.0"
-        current.write_text("synthetic executable")
-        alias = self.home / "codex-install/codex"
-        alias.symlink_to(current)
-        config = self.home / ".finolabs/vibecode/host.md"
-        def record(resolved):
-            self.write(config, "## Quota probe\n- Quota probe: on\n- Date: 2026-11-01\n- Agents: codex\n"
-                               "- Executable codex: " + str(alias) + "\n- Resolved codex: " + resolved + "\n"
-                               "- Resolved digest codex: " + h.sha256(resolved.encode()).hexdigest() + "\n")
-        record(str(versions / "0.57.1"))
-        with mock.patch.object(quota_probe, "checked_executable", side_effect=AssertionError("not reached")) as checked, \
-                mock.patch.object(quota_probe.subprocess, "run") as run, \
-                mock.patch.object(quota_probe.subprocess, "Popen") as popen:
-            reason, broken = checkup.quota_config()
-        self.assertEqual((reason, broken), (
-            "config: codex: program changed since setup (0.57.1 to 0.58.0); "
-            "run /setup quota to re-confirm the new path", True))
-        self.assertNotIn(str(self.home), reason)
-        checked.assert_not_called()
-        run.assert_not_called()
-        popen.assert_not_called()
-        record(str(current))
-        with mock.patch.object(quota_probe, "checked_executable", return_value=[str(current)]):
-            self.assertEqual(checkup.quota_config(), ("config: codex ok", False))
 
     def test_missing_host_config(self):
         self.assertEqual(self.setup_item("host config")["status"], "missing")

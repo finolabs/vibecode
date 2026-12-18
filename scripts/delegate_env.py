@@ -34,6 +34,7 @@ import load_guard_config
 import run_env
 import sandbox_policy
 import settings as machine_settings
+from quota_probe import ProgramRefused
 
 REFUSED = 125
 
@@ -182,23 +183,24 @@ def watch_load(child, guard, deadline):
 
 def check_dispatch_program(family, argv):
     """Check the actual launch word, never a program nested in another launcher's arguments."""
-    program = Path(argv[0])
-    if not program.is_absolute() or not program.is_file() or not os.access(program, os.X_OK):
-        raise ValueError('unrecorded program')
     if family == 'zcode':
+        program = Path(argv[0])
+        if not program.is_absolute() or not program.is_file() or not os.access(program, os.X_OK):
+            raise ValueError('unrecorded program')
         text = dr.read_data('host.md').decode()
         _, rows = load_guard_config.heavy_jobs(text, '## ZCode')
         paths = [row[len('- Executable: '):] for row in rows.values() if row.startswith('- Executable: ')]
-        if len(paths) != 1 or not Path(paths[0]).is_absolute():
+        if len(paths) != 1 or not Path(paths[0]).is_absolute() or argv[0] != paths[0]:
             raise ValueError('unrecorded program')
-        if argv[0] != paths[0]:
-            raise ValueError('unrecorded program')
-        return
-    from quota_probe import canonical_config
-    entry = canonical_config(strict=True).get('agy' if family == 'antigravity' else family, {})
-    recorded = entry.get('executable')
-    if argv[0] != recorded or str(program.resolve(strict=True)) != entry.get('resolved'):
-        raise ValueError('unrecorded program')
+        return None
+    from quota_probe import checked_program
+    name = 'agy' if family == 'antigravity' else family
+    if Path(argv[0]).name != name:
+        raise ValueError('wrong command')
+    found, launch = checked_program(name)
+    if argv[0] not in (name, found):
+        raise ValueError('wrong command')
+    return found, launch
 
 
 class RouteRefused(ValueError):
@@ -560,12 +562,15 @@ def main():
                 reserved = {option for option, _ in options}
                 if any(word.partition('=')[0] in reserved for word in argv):
                     raise ValueError('repeated wrapper argument')
+        program = None
         ident = os.environ.get('FNL_DISPATCH_ID')
         if args.dispatch_id is not None:
             if not DISPATCH_ID.fullmatch(args.dispatch_id) or (ident is not None and ident != args.dispatch_id):
                 raise ValueError('invalid dispatch id')
             ident = args.dispatch_id
-            check_dispatch_program(args.family, argv)
+            program = check_dispatch_program(args.family, argv)
+            if program is not None:
+                argv[0] = program[0]
         cap = None
         if args.hard_cap_minutes is not None:
             if not re.fullmatch(r'[0-9]+', args.hard_cap_minutes):
@@ -585,12 +590,15 @@ def main():
         prepare_logs()
         sandbox = sandbox_policy.prepare(args.family, argv, env)
         if sandbox is not None:
-            argv = [*sandbox.prefix, *argv]
             env.update(sandbox.env)
         else:
             argv, copies = sandbox_policy.pin_settings(args.family, argv)
             if sandbox_policy.bypasses(args.family, argv):
                 raise ValueError('bypass outside the shared sandbox')
+        if program is not None:
+            argv = [*program[1], *argv[1:]]
+        if sandbox is not None:
+            argv = [*sandbox.prefix, *argv]
         # A piped stdin that never closes makes `codex exec` wait for EOF forever; a file always ends.
         stdin = None if args.family == 'antigravity' and stdin_is_file() else subprocess.DEVNULL
         if ident:
@@ -637,6 +645,9 @@ def main():
         return REFUSED
     except sandbox_policy.Unavailable as error:
         print(sandbox_policy.refusal(error.cause), file=sys.stderr)
+        return REFUSED
+    except ProgramRefused as refusal:
+        print(f'delegate_env: refused: {refusal}', file=sys.stderr)
         return REFUSED
     except (OSError, ValueError, UnicodeError):
         print('delegate_env: refused', file=sys.stderr)

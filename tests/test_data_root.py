@@ -538,7 +538,9 @@ class DataRootTest(unittest.TestCase):
             quota.write_json(folder, "quota.json", {"claude": {"claudealt": entry}})
             quota.write_json(folder, "backoff.json", {"claude": {"claudealt": backoff}})
         def evidence():
-            result = quota.live_evidence(measured)
+            # The move preserves the quota record. Program lookup is a separate runtime check.
+            with mock.patch.object(quota, "checked_executable", return_value=[str(program)]):
+                result = quota.live_evidence(measured)
             self.assertTrue(quota.live_out(result, "claude"))
             self.assertEqual(result["config_changed"], applied)
             return result

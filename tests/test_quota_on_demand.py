@@ -126,8 +126,8 @@ class OnDemandTest(unittest.TestCase):
         result = qp.command("claude", entry, "default")
         self.assertNotIn(b"UNEXPECTED", result)
         self.assertEqual(json.loads(result)["type"], "result")
-        self.assertEqual(qp.environment(entry)["FNL_UPDATE_CHECK"], "off")
-        self.assertEqual(qp.environment(entry)["FNL_METRICS"], "off")
+        self.assertEqual(qp.environment("agy", [self.interpreter, str(self.bin / "agy")])["FNL_UPDATE_CHECK"], "off")
+        self.assertEqual(qp.environment("agy", [self.interpreter, str(self.bin / "agy")])["FNL_METRICS"], "off")
 
     def hook(self, raw=None):
         spec = importlib.util.spec_from_file_location("quota_limit_test", ROOT / "scripts/quota_limit_hook.py")
@@ -309,12 +309,14 @@ class OnDemandTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 qp.brew_links(program)
             with self.assertRaises((ValueError, OSError)):
-                qp.checked_executable("codex", {"executable": str(program), "resolved": str(outside), "interpreter": None})
+                with mock.patch.dict(os.environ, {"PATH": str(bin_dir)}, clear=True):
+                    qp.checked_executable("codex")
             program.unlink()
             program.write_text("#!" + self.interpreter + "\n")
             program.chmod(0o755)
             with self.assertRaises(ValueError):
-                qp.checked_executable("codex", {"executable": str(program), "resolved": str(program), "interpreter": self.interpreter})
+                with mock.patch.dict(os.environ, {"PATH": str(bin_dir)}, clear=True):
+                    qp.checked_executable("codex")
             other = self.base / "clone"
             other.mkdir()
             (other / ".git").mkdir()
@@ -324,7 +326,7 @@ class OnDemandTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 qp.checked_path(executable)
 
-    def test_setup_homebrew_exception_and_preview_path(self):
+    def test_homebrew_path_is_checked_at_run_time(self):
         setup = tq.QuotaTest.setup_module(self)
         prefix = self.base / "brew"
         prefix.mkdir()
@@ -344,12 +346,12 @@ class OnDemandTest(unittest.TestCase):
         with mock.patch.object(qp, "HOMEBREW_PREFIX", prefix), \
              mock.patch.object(Path, "resolve", paths), \
              mock.patch.dict(os.environ, {"PATH": str(bin_dir)}):
-            setup.excluded(program)
+            self.assertEqual(qp.checked_executable("codex"), [str(program)])
             plan, _ = setup.preview(["codex"])
-            self.assertIn(str(program), setup.render(plan))
+            self.assertNotIn(str(program), setup.render(plan))
             (bin_dir / ".git").mkdir()
             with self.assertRaises(ValueError):
-                setup.excluded(program)
+                qp.checked_executable("codex")
 
     def test_off_displays_each_recorded_install_and_cached_age(self):
         entry = self.fake("claude")
@@ -385,14 +387,12 @@ class OnDemandTest(unittest.TestCase):
 
     def test_setup_preview_discloses_on_demand_cadence(self):
         setup = tq.QuotaTest.setup_module(self)
-        entry = self.fake("agy")
-        with mock.patch.object(setup, "resolve_executable", return_value={k: entry[k] for k in ("executable", "resolved", "interpreter")}), \
-             mock.patch.object(setup, "excluded"), \
-             mock.patch.object(sys, "argv", ["quota_setup.py", "preview", "--agents", "agy"]), \
+        with mock.patch.object(sys, "argv", ["quota_setup.py", "preview", "--agents", "agy"]), \
              mock.patch.object(sys, "stdout", new_callable=io.StringIO) as out:
             self.assertEqual(setup.main(), 0)
         self.assertIn(setup.ON_DEMAND_CONSENT, out.getvalue())
-        self.assertIn(str(self.bin / "agy"), out.getvalue())
+        self.assertIn("- Agents: agy", out.getvalue())
+        self.assertNotIn(str(self.bin / "agy"), out.getvalue())
         self.assertNotIn("4 hours", out.getvalue())
         self.assertFalse((self.root / "host.md").exists())
 
