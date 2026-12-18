@@ -4,6 +4,8 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 ## [Unreleased]
 
+- Route code, security, UI and docs reviews across model families first. A qualifying higher-model role pin takes the review when no cross-family candidate for that kind and level is reachable with usable quota.
+
 - Refuse repeat tests at the same clean checkout and head, reuse exact-command passes in verification, and skip recorded modules in batches.
 - Find agent programs through PATH for delegation and probes so CLI upgrades work without rerunning quota setup.
 

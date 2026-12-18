@@ -2664,12 +2664,12 @@ class ReviewCell:
         return self.selected != self.requested
 
 
-def independent_review(ctx, source, row, level, *, retry=False, recorded_drops=None):
-    """Resolve the actual row first, then each distance in turn. Never search defaults without an approved source."""
+def independent_review(ctx, source, row, level, *, retry=False, recorded_drops=None, same_level=False):
+    """Resolve the actual row first, then each distance in turn unless testing a competing role pin."""
     authors = set(ctx.authors or ())
     if not row.startswith("review.") or row not in ROWS or not authors or authors - set(config.FAMILIES):
         raise ValueError("invalid review query")
-    if source.state != "matrix" and not source.legacy:
+    if not (source.state == "matrix" or source.legacy or (same_level and source.state == "none" and ctx.data)):
         return None
     kind = LEGACY_KIND[row]
     legacy = am.parse(ctx.text) if source.legacy else None
@@ -2678,7 +2678,7 @@ def independent_review(ctx, source, row, level, *, retry=False, recorded_drops=N
     present_families = config.present_families(ctx.text)
     posting = config.read_posting(ctx.text)
     # A rejected file may leave a usable legacy section. Preserve its in-level route only.
-    radius = 0 if source.state in ("invalid", "unsupported") else max(level - 1, 5 - level)
+    radius = 0 if same_level or source.state in ("invalid", "unsupported") else max(level - 1, 5 - level)
     for distance in range(radius + 1):
         choices = []
         for at in all_levels(row):
@@ -2687,7 +2687,7 @@ def independent_review(ctx, source, row, level, *, retry=False, recorded_drops=N
             if source.legacy:
                 _, entries, drops = legacy_pick(ctx.text, kind, at, authors=ctx.authors, lines=ctx.lines,
                                                 dispatcher=ctx.coordinator, retry=retry, configured=ctx.configured,
-                                                independent=bool(distance))
+                                                independent=same_level or bool(distance))
                 holder = family_of(legacy.roles[kind])
             else:
                 if retry:
@@ -2695,7 +2695,7 @@ def independent_review(ctx, source, row, level, *, retry=False, recorded_drops=N
                 # The resolver applies the author rule while it selects each family's seat (part E8).
                 seats, drops = matrix_review_entries(ctx, row, at)
                 entries = seats.values()
-                listed, _ = configured_entries(ctx, source, row, at)
+                listed = configured_entries(ctx, source, row, at)[0] if source.state == "matrix" else []
                 holder = listed[0].quota if listed else None
             if recorded_drops is not None:
                 recorded_drops.extend(drop for drop in drops if drop[1].endswith(RECORDED_SUFFIX))
