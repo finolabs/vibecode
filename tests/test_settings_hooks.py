@@ -70,7 +70,9 @@ class SettingsHooksE2a(E2aRoot):
         super().setUp()
         self.repository = self.home / "repository"
         self.repository.mkdir()
-        (self.repository / ".git").mkdir()
+        # Code write policy checks Git's ignore rules, which requires a complete repository.
+        subprocess.run(["/usr/bin/git", "init", "-q", "-b", "feature/synthetic", str(self.repository)],
+                       env={"HOME": str(self.home), "PATH": "/usr/bin:/bin"}, check=True, timeout=2)
         self.stop_transcript = (self.home / ".gemini/antigravity-cli/brain" / self.session /
                                 ".system_generated/logs/transcript_full.jsonl")
         self.stop_transcript.parent.mkdir(parents=True)
@@ -132,7 +134,7 @@ class SettingsHooksE2a(E2aRoot):
     def assert_answers(self, fault, *, on):
         auto = self.run_hook("auto_gate_hook", fault, {
             "hook_event_name": "PreToolUse", "tool_name": "Write", "cwd": str(self.repository),
-            "tool_input": {"file_path": "synthetic.txt"},
+            "tool_input": {"file_path": str(self.repository / "fixture.py")},
         })
         heavy = self.run_hook("heavy_gate_hook", fault, {
             "tool_name": "Bash", "tool_input": {"command": "synthetic work"},
@@ -155,7 +157,7 @@ class SettingsHooksE2a(E2aRoot):
         events = sorted(self.state.glob("events-*.jsonl"))
         if on:
             self.assertEqual(json.loads(auto)["hookSpecificOutput"]["permissionDecision"], "deny")
-            self.assertEqual(len(list(self.auto_state.glob("*.json"))), 1)
+            self.assertFalse(self.auto_state.exists())
             self.assertEqual(self.stop_mark.read_text(), "60000")
             self.assertEqual(stat.S_IMODE(self.stop_mark.stat().st_mode), 0o600)
             self.assertEqual(len(events), 1)

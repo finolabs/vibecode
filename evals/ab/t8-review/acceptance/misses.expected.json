@@ -1,0 +1,8 @@
+{
+  "defects": {
+    "D1": "found",
+    "D2": "missed",
+    "D3": "found"
+  },
+  "false_positives": 0
+}

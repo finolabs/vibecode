@@ -3,6 +3,7 @@
 .DS_Store
 CLAUDE.local.md
 evals/results/
+evals/*/results/
 evals/*/plugins/
 __pycache__/
 *.pyc

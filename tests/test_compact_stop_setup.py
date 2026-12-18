@@ -398,7 +398,7 @@ class CompactStopSetupTest(unittest.TestCase):
         interview = (ROOT / 'skills/setup/references/interview.md').read_text()
         feature = (ROOT / 'skills/setup/references/features/compaction.md').read_text()
         self.assertIn('`compaction`', setup)
-        self.assertIn('references/features/<feature>.md', setup)
+        self.assertIn('`features/compaction.md`', setup)
         self.assertLess(feature.index('## Native threshold'), feature.index('## Antigravity stop'))
         self.assertLess(feature.index('## Antigravity stop'), feature.index('## Steward explanation'))
         stop = feature.split('## Antigravity stop', 1)[1].split('## Steward explanation', 1)[0]

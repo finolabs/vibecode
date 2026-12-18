@@ -14,14 +14,14 @@ svg{width:100%;min-width:900px;display:block}
 </style></head><body><div class="frame">
 <p class="eyebrow">Swimlane · finolabs-vibecode</p>
 <h1>One request, from your words to a merged pull request</h1>
-<p class="sub">Shape helps when the idea is unclear. In Delegation mode auto, your agent decides whether to keep or hand off each task before work starts. Each unit gets one draft pull request. The merge waits for your yes unless auto-merge is on. Release preparation includes a backlog completeness check.</p>
+<p class="sub">The router sets depth and gates. Each unit gets one draft pull request. Full or Light unit evidence comes before the full suite and version security. The release pull request waits for your approval.</p>
 <svg viewBox="0 0 1280 1400" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="request-to-merge-light-title request-to-merge-light-desc">
 <title id="request-to-merge-light-title">One request, from your words to a merged pull request</title>
-<desc id="request-to-merge-light-desc">Swimlane of one coding request: you describe it; when the idea is unclear, shape asks your decisions in rounds and builds nothing until you confirm; your agent&#x27;s coding-router names the session and picks depth and gates. In Delegation mode auto the coordinator decides whether to keep or hand off every implementation task before its first write or branch or worktree creation. The unit gets one draft pull request; delegate uses the decision matrix resolver to pick the install, model and effort, with a legacy assignment fallback, and records the dispatch; another agent builds it in a worktree of its own branch while the main checkout stays on the default branch; verify checks the worker&#x27;s own tests and receipt for its head, which acceptance normally needs, and sends missing proof back to the implementer; at the pull request, the repository&#x27;s required checks pass at the head, with deferred tests on, for example a batch receipt from the ready point; reviewers of another model family post markers for the reviews the changed files need; the flow waits for your go unless auto-merge is on; the agent merges only if merge_check.py passes, follows tidy cleanup, and reports what stayed; with release flow enabled, units land on one version branch before the release pull request. A release backlog completeness check precedes the tag and publication, which wait for your approval.</desc>
+<desc id="request-to-merge-light-desc">A coding request goes through shape if needed, then routing, a draft pull request and implementation. In auto mode the coordinator routes each task and records a dispatch before handing it off. Delegate picks the install, model and effort. Verify checks the worker’s targeted tests and receipt at its head and sends missing proof back. A standalone pull request carries its required checks and reviews at its own head. With release flow enabled, Light Tiny units need a build or syntax check, Small units need affected existing tests once, and Large units also need reviews due. A passing receipt or hosted check and applicable independent reviews support LIGHT UNIT MERGE OK at that head for merge into the release branch. Once all units merge, the full suite runs at the version head, then security reviews the tested version and code review covers previously unreviewed commits. The release gate requires review coverage, clean full-suite proof and security approval at its head. The coordinator runs merge_check.py, pins the merge to the checked head and follows tidy cleanup. Full units use owner approval or eligible auto-merge. The release merge needs your approval. Backlog completeness precedes tag and publication, which wait for your approval.</desc>
 <defs><marker id="request-to-merge-light-default" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#5B5B79"/></marker><marker id="request-to-merge-light-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4B1E73"/></marker><marker id="request-to-merge-light-link" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#14627A"/></marker></defs>
 <rect width="100%" height="100%" fill="#F7F7FB"/>
-<line x1="440" y1="32" x2="440" y2="1288" stroke="rgba(11,11,23,0.12)" stroke-width="1"/>
-<line x1="840" y1="32" x2="840" y2="1288" stroke="rgba(11,11,23,0.12)" stroke-width="1"/>
+<line x1="440" y1="32" x2="440" y2="1296" stroke="rgba(11,11,23,0.12)" stroke-width="1"/>
+<line x1="840" y1="32" x2="840" y2="1296" stroke="rgba(11,11,23,0.12)" stroke-width="1"/>
 <text x="240" y="56" fill="#0B0B17" font-size="12" font-weight="500" font-family="'JetBrains Mono', ui-monospace, monospace" letter-spacing="0.14em" text-anchor="middle">YOU</text>
 <text x="240" y="80" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">waits for your answer</text>
 <text x="640" y="56" fill="#0B0B17" font-size="12" font-weight="500" font-family="'JetBrains Mono', ui-monospace, monospace" letter-spacing="0.14em" text-anchor="middle">YOUR AGENT</text>
@@ -88,24 +88,27 @@ svg{width:100%;min-width:900px;display:block}
 <rect x="480" y="640" width="320" height="104" rx="8" fill="#F7F7FB"/>
 <rect x="480" y="640" width="320" height="104" rx="8" fill="#FFFFFF" stroke="rgba(11,11,23,0.70)" stroke-width="1"/>
 <text x="640" y="664" fill="#0B0B17" font-size="16" font-weight="600" font-family="'Space Grotesk', system-ui, sans-serif" text-anchor="middle">verify</text>
-<text x="640" y="684" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">worker: own tests, receipt at head</text>
-<text x="640" y="700" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">missing proof goes back to worker</text>
-<text x="640" y="716" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">PR: required checks at head</text>
-<text x="640" y="732" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">deferred tests on: e.g. batch receipt</text>
+<text x="640" y="684" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">Light Tiny: build or syntax check</text>
+<text x="640" y="700" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">Small: affected existing tests once</text>
+<text x="640" y="716" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">Large: same tests + reviews due</text>
+<text x="640" y="732" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">Receipt or hosted pass at head</text>
 </g>
 <g class="node">
 <rect x="880" y="768" width="320" height="104" rx="8" fill="#F7F7FB"/>
 <rect x="880" y="768" width="320" height="104" rx="8" fill="#FFFFFF" stroke="rgba(11,11,23,0.70)" stroke-width="1"/>
-<text x="1040" y="796" fill="#0B0B17" font-size="16" font-weight="600" font-family="'Space Grotesk', system-ui, sans-serif" text-anchor="middle">Required reviews</text>
-<text x="1040" y="820" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">another model family</text>
-<text x="1040" y="840" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">each posts a marker</text>
+<text x="1040" y="792" fill="#0B0B17" font-size="16" font-weight="600" font-family="'Space Grotesk', system-ui, sans-serif" text-anchor="middle">Required reviews</text>
+<text x="1040" y="812" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">standalone: required kinds</text>
+<text x="1040" y="828" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">unit: required kinds when due</text>
+<text x="1040" y="844" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">version: security after full suite</text>
 <text x="1040" y="860" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">REWORK sends it back</text>
 </g>
 <g class="node">
 <rect x="80" y="896" width="320" height="104" rx="8" fill="#F7F7FB"/>
 <rect x="80" y="896" width="320" height="104" rx="8" fill="#EDDFF7" stroke="#4B1E73" stroke-width="1.2"/>
-<text x="240" y="944" fill="#0B0B17" font-size="16" font-weight="600" font-family="'Space Grotesk', system-ui, sans-serif" text-anchor="middle">Your go to merge</text>
-<text x="240" y="968" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">unless auto-merge is on</text>
+<text x="240" y="924" fill="#0B0B17" font-size="16" font-weight="600" font-family="'Space Grotesk', system-ui, sans-serif" text-anchor="middle">What authorizes merge</text>
+<text x="240" y="944" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">Light: LIGHT UNIT MERGE OK</text>
+<text x="240" y="964" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">Release branch · pin checked head</text>
+<text x="240" y="984" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">Full: owner yes or eligible auto</text>
 </g>
 <g class="node">
 <rect x="480" y="1024" width="320" height="104" rx="8" fill="#F7F7FB"/>
@@ -116,14 +119,17 @@ svg{width:100%;min-width:900px;display:block}
 <text x="640" y="1116" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">reports what stayed and why</text>
 </g>
 <g class="node">
-<rect x="80" y="1152" width="320" height="104" rx="8" fill="#F7F7FB"/>
-<rect x="80" y="1152" width="320" height="104" rx="8" fill="rgba(91,91,121,0.10)" stroke="#8B8BA6" stroke-width="1" stroke-dasharray="4,3"/>
-<text x="240" y="1180" fill="#0B0B17" font-size="16" font-weight="600" font-family="'Space Grotesk', system-ui, sans-serif" text-anchor="middle">Release</text>
-<text x="240" y="1204" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">opt in: one branch per version</text>
-<text x="240" y="1224" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">check release backlog completeness</text>
-<text x="240" y="1244" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">tag and publish on your yes</text>
+<rect x="80" y="1152" width="320" height="144" rx="8" fill="#F7F7FB"/>
+<rect x="80" y="1152" width="320" height="144" rx="8" fill="rgba(91,91,121,0.10)" stroke="#8B8BA6" stroke-width="1" stroke-dasharray="4,3"/>
+<text x="240" y="1176" fill="#0B0B17" font-size="16" font-weight="600" font-family="'Space Grotesk', system-ui, sans-serif" text-anchor="middle">Release</text>
+<text x="240" y="1196" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">merge units with required evidence</text>
+<text x="240" y="1214" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">full suite → version security</text>
+<text x="240" y="1232" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">code review for uncovered commits</text>
+<text x="240" y="1250" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">merge release PR on your go</text>
+<text x="240" y="1268" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">check backlog before tagging</text>
+<text x="240" y="1286" fill="#5B5B79" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">tag and publish on your yes</text>
 </g>
-<text x="40" y="1316" fill="#5B5B79" font-size="16" font-weight="400" font-family="'Space Grotesk', system-ui, sans-serif" text-anchor="start" font-style="italic">In a repository covered by afk, your agent merges on its own after the same merge_check.py.</text>
+<text x="40" y="1330" fill="#5B5B79" font-size="16" font-weight="400" font-family="'Space Grotesk', system-ui, sans-serif" text-anchor="start" font-style="italic">In a repository covered by afk, your agent merges on its own after the same merge_check.py.</text>
 <line x1="40" y1="1344" x2="1240" y2="1344" stroke="rgba(11,11,23,0.12)" stroke-width="0.8"/>
 <text x="40" y="1376" fill="#5B5B79" font-size="12" font-weight="500" font-family="'JetBrains Mono', ui-monospace, monospace" letter-spacing="0.14em" text-anchor="start">LEGEND</text>
 <rect x="160" y="1364" width="32" height="16" rx="4" fill="rgba(91,91,121,0.10)" stroke="#8B8BA6" stroke-width="1" stroke-dasharray="4,3"/>

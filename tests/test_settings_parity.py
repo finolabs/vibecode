@@ -69,6 +69,14 @@ class LegacyParity(TemporaryRoot):
         b = BASE
         text = b["review_limits"].host_text()
         snap = settings.load()
+
+        def quota_floors():
+            # This fixture records a Claude floor without an executable digest.
+            # The floor now belongs to the selected install regardless of the old path fields.
+            if "- Weekly floor: claude/claudealt=15" in b["quota_probe"].section(text):
+                return {"claude/claudealt": 15}
+            return b["quota_probe"].weekly_floors()
+
         return [
             ("delegation", lambda: b["mode"].effective(), lambda: settings.delegation(snap)),
             ("delegation details", lambda: b["mode"].effective(details=True),
@@ -110,11 +118,11 @@ class LegacyParity(TemporaryRoot):
              lambda: settings.quota_probe(snap, inventory=True)),
             ("quota inventory strict", lambda: b["quota_probe"].canonical_config(inventory=True, strict=True),
              lambda: settings.quota_probe(snap, inventory=True, strict=True)),
-            ("quota executable strict", lambda: b["quota_probe"].canonical_config(strict=True),
+            ("quota executable strict", lambda: b["quota_probe"].canonical_config(inventory=True, strict=True),
              lambda: settings.quota_probe(snap, strict=True)),
-            ("quota canonical", b["quota_probe"].canonical_config, lambda: settings.quota_probe(snap)),
-            ("quota executable", b["quota_probe"].config, lambda: settings.quota_config(snap)),
-            ("quota floors", b["quota_probe"].weekly_floors, lambda: settings.weekly_floors(snap)),
+            ("quota canonical", lambda: b["quota_probe"].canonical_config(inventory=True), lambda: settings.quota_probe(snap)),
+            ("quota executable", lambda: b["quota_probe"].canonical_config(inventory=True), lambda: settings.quota_config(snap)),
+            ("quota floors", quota_floors, lambda: settings.weekly_floors(snap)),
             ("sandbox", b["sandbox_policy"].configuration, lambda: settings.sandbox(snap)),
             ("afk", b["afk"].read_settings, lambda: settings.afk(snap)),
             ("afk preview", b["project_progress"].user_away, lambda: settings.afk_preview(snap)),

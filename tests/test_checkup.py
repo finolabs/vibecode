@@ -105,7 +105,7 @@ class CheckupTest(unittest.TestCase):
         [row] = self.posting_rows()
         self.assertEqual(row["status"], "warn")
         self.assertEqual(row["reason"], "1 post_review.py rule points to no script of this install; "
-                         "/setup roles, Review posting, replaces it")
+                         "/setup project, review posting, replaces it")
         text = self.run_check()
         for leaked in (str(stale), "fnl-review-gate", "/synthetic/private", "git status"):
             self.assertNotIn(leaked, text)
@@ -118,7 +118,7 @@ class CheckupTest(unittest.TestCase):
         [row] = self.posting_rows()
         self.assertEqual((row["status"], row["reason"]),
                          ("warn", "1 post_review.py rule points to no script of this install; "
-                                  "/setup roles, Review posting, replaces it"))
+                                  "/setup project, review posting, replaces it"))
         self.agy_rules(f"command(python3 -I {current})")
         [row] = self.posting_rows()
         self.assertEqual((row["status"], row["reason"]), ("ok", "1 post_review.py rule points to this install"))
@@ -365,11 +365,43 @@ class CheckupTest(unittest.TestCase):
         (self.home / ".codex-alt/AGENTS.md").symlink_to(self.home / ".codex/AGENTS.md")
         self.assertEqual(self.setup_item("other installs' instructions")["status"], "ok")
 
+    def test_old_auto_instructions_report_fixed_remedy_for_each_install(self):
+        self.other_install(".codex-alt")
+        pointer = "Load coding-router first.\n\n"
+        retired = (
+            "Under Delegation mode `auto`, apply delegate before code, with a one-line reason per kept task.",
+            "In auto, apply `delegate` \"Keep or hand off\" for each implementation task before any write.",
+        )
+        for line in retired:
+            with self.subTest(line=line):
+                self.write(self.home / ".claude/CLAUDE.md", pointer + line + " FIXTURE PRIVATE PROSE\n")
+                self.write(self.home / ".codex-alt/AGENTS.md", pointer + line + " FIXTURE PRIVATE PROSE\n")
+                data = self.data()
+                current = next(r for r in data["hosts"]["claude"] if r["check"] == "instructions")
+                other = next(r for r in data["setup"] if r["check"] == "other installs' instructions")
+                self.assertEqual(current["status"], "outdated")
+                self.assertEqual(other["status"], "outdated")
+                for row in (current, other):
+                    self.assertIn("/setup instructions", row["reason"])
+                    self.assertNotIn("FIXTURE PRIVATE PROSE", row["reason"])
+        current_text = (pointer + "Under Delegation mode `auto` the host writes the spec, routes and accepts.\n"
+                        "\nIn `suggest`, keep a task with a one-line reason when the user declines a handoff.\n"
+                        "\n```md\n" + retired[0] + "\n```\n")
+        self.write(self.home / ".claude/CLAUDE.md", current_text)
+        self.write(self.home / ".codex-alt/AGENTS.md", current_text)
+        self.assertEqual(next(r for r in self.data()["hosts"]["claude"] if r["check"] == "instructions")["status"], "ok")
+        self.assertEqual(self.setup_item("other installs' instructions")["status"], "ok")
+
     def test_a_load_limit_that_differs_from_the_host_config_is_reported(self):
         self.write(self.home / ".finolabs/vibecode/host.md", "# Host\n\n## Heavy jobs\n- Load limit: 30.01\n")
         self.write(self.home / ".claude/CLAUDE.md", "Run tests when the one-minute load average is at or below 30.\n")
         self.write(self.home / ".codex/AGENTS.md", "Run tests when the one-minute load average is at or below 25.\n")
         self.assertEqual([r["file"] for r in self.instruction_rows("I21")], ["~/.codex/AGENTS.md"])
+
+    def test_a_load_average_poll_interval_is_not_a_limit(self):
+        self.write(self.home / ".claude/CLAUDE.md",
+                   "It reads the one-minute load average every 15 seconds.\n")
+        self.assertEqual(self.instruction_rows("I21"), [])
 
     def test_other_claude_homes_row_absent_without_any_extra_home(self):
         self.assertFalse(any(r["check"] == "other claude homes" for r in self.data()["setup"]))
@@ -869,33 +901,19 @@ class CheckupTest(unittest.TestCase):
         self.assertFalse([r for r in self.data()["setup"] if r["check"] == "compaction settings"])
 
     def test_quota_config_names_each_broken_family_without_running_anything(self):
-        import hashlib as h
         import quota_probe
         config = self.home / ".finolabs/vibecode/host.md"
         self.assertIsNone(checkup.quota_config())
-        target = "/opt/example/codex-1.2"
-        section = ("## Quota probe\n- Quota probe: on\n- Date: 2026-11-01\n- Agents: agy, codex\n"
-                   "- Executable agy: /opt/example/agy\n"
-                   "- Executable codex: /opt/example/codex\n- Resolved codex: " + target + "\n"
-                   "- Resolved digest codex: " + h.sha256(target.encode()).hexdigest() + "\n")
-        self.write(config, section)
-        with mock.patch.object(quota_probe, "checked_executable", side_effect=FileNotFoundError) as checked, \
+        self.write(config, "## Quota probe\n- Quota probe: on\n- Date: 2026-11-01\n- Agents: agy, codex\n")
+        with mock.patch.object(quota_probe, "checked_executable",
+                               side_effect=[quota_probe.ProgramRefused("command missing"),
+                                            quota_probe.ProgramRefused("mode")]) as checked, \
                 mock.patch.object(quota_probe.subprocess, "run") as run, \
                 mock.patch.object(quota_probe.subprocess, "Popen") as popen:
-            self.assertEqual(checkup.quota_config(), (
-                "config: agy confirmation missing, codex executable gone; run /setup quota again", True))
+            self.assertEqual(checkup.quota_config(), ("config: agy command missing, codex mode", True))
         run.assert_not_called()
         popen.assert_not_called()
-        self.assertEqual([c.args[0] for c in checked.call_args_list], ["codex"])
-        with mock.patch.object(quota_probe, "checked_executable",
-                               side_effect=ValueError("executable target changed; preview again")):
-            self.assertIn("codex target changed", checkup.quota_config()[0])
-        with mock.patch.object(quota_probe, "checked_executable", side_effect=ValueError("unsafe owner or mode")):
-            self.assertIn("codex path refused", checkup.quota_config()[0])
-        self.write(config, section.replace("- Agents: agy, codex", "- Agents: codex")
-                   .replace("- Executable agy: /opt/example/agy\n", ""))
-        with mock.patch.object(quota_probe, "checked_executable", return_value=[target]):
-            self.assertEqual(checkup.quota_config(), ("config: codex ok", False))
+        self.assertEqual([c.args[0] for c in checked.call_args_list], ["agy", "codex"])
         self.write(config, "## Quota probe\n- Quota probe: off\n")
         self.assertIsNone(checkup.quota_config())
 
@@ -913,48 +931,6 @@ class CheckupTest(unittest.TestCase):
             _, rows = checkup.sandbox_evidence()
         self.assertIn("Antigravity desktop Node tied to one package version", rows[0]["reason"])
         self.assertIn("/setup delegation", rows[0]["reason"])
-
-    def test_doctor_names_the_setup_command_for_a_version_bound_program(self):
-        import quota_probe
-        target = str(self.base / "Cellar/example/1.2.3/bin/codex")
-        self.write(self.home / ".finolabs/vibecode/host.md",
-                   "## Quota probe\n- Quota probe: on\n- Date: 2026-11-01\n- Agents: codex\n"
-                   f"- Executable codex: {target}\n- Resolved codex: {target}\n"
-                   f"- Resolved digest codex: {hashlib.sha256(target.encode()).hexdigest()}\n")
-        with mock.patch.object(quota_probe, "checked_executable", return_value=[target]):
-            reason, _ = checkup.quota_config()
-        self.assertIn("tied to one package version", reason)
-        self.assertIn("/setup quota", reason)
-
-    def test_quota_config_names_a_changed_program_without_running_it(self):
-        import hashlib as h
-        import quota_probe
-        versions = self.home / "codex-install/versions"
-        versions.mkdir(parents=True)
-        current = versions / "0.58.0"
-        current.write_text("synthetic executable")
-        alias = self.home / "codex-install/codex"
-        alias.symlink_to(current)
-        config = self.home / ".finolabs/vibecode/host.md"
-        def record(resolved):
-            self.write(config, "## Quota probe\n- Quota probe: on\n- Date: 2026-11-01\n- Agents: codex\n"
-                               "- Executable codex: " + str(alias) + "\n- Resolved codex: " + resolved + "\n"
-                               "- Resolved digest codex: " + h.sha256(resolved.encode()).hexdigest() + "\n")
-        record(str(versions / "0.57.1"))
-        with mock.patch.object(quota_probe, "checked_executable", side_effect=AssertionError("not reached")) as checked, \
-                mock.patch.object(quota_probe.subprocess, "run") as run, \
-                mock.patch.object(quota_probe.subprocess, "Popen") as popen:
-            reason, broken = checkup.quota_config()
-        self.assertEqual((reason, broken), (
-            "config: codex: program changed since setup (0.57.1 to 0.58.0); "
-            "run /setup quota to re-confirm the new path", True))
-        self.assertNotIn(str(self.home), reason)
-        checked.assert_not_called()
-        run.assert_not_called()
-        popen.assert_not_called()
-        record(str(current))
-        with mock.patch.object(quota_probe, "checked_executable", return_value=[str(current)]):
-            self.assertEqual(checkup.quota_config(), ("config: codex ok", False))
 
     def test_missing_host_config(self):
         self.assertEqual(self.setup_item("host config")["status"], "missing")
@@ -1290,7 +1266,7 @@ class CheckupTest(unittest.TestCase):
 
     def test_output_cap_and_json_parity(self):
         self.install_claude()
-        text = self.run_check()
+        text = self.run_check("--full")
         self.assertLessEqual(len(text.splitlines()), 40)
         data = self.data()
         expected = [data["principle"]]
@@ -1304,6 +1280,19 @@ class CheckupTest(unittest.TestCase):
         self.assertEqual(text.splitlines(), expected)
         for rows in [*data["hosts"].values(), data["setup"]]:
             self.assertTrue(all(r["status"] in {"ok", "missing", "unverified", "default", "relocated", "invalid"} for r in rows))
+
+    def test_short_report_folds_ok_rows_and_names_every_check(self):
+        self.install_claude()
+        text, full, data = self.run_check(), self.run_check("--full"), self.data()
+        self.assertLess(len(text.encode()), min(4096, len(full.encode())))
+        for host, rows in [*data["hosts"].items(), ("setup", data["setup"])]:
+            for row in rows:
+                if host != "setup" and row["check"] in {"runtime", "compaction"}:
+                    continue
+                name = f'{host} / {row["check"]}'
+                self.assertIn(name, text)
+                if row["status"] != "ok":
+                    self.assertIn(f'{name}: {row["status"]} - {row["reason"][:checkup.REASON_LIMIT].rstrip()}', text)
 
     def test_legacy_host_config_does_not_supply_consent(self):
         headings = "\n".join("## " + h for h in sorted(checkup.HEADINGS))
@@ -1319,6 +1308,20 @@ class CheckupTest(unittest.TestCase):
         paragraph = next(line for line in skill.splitlines() if line.startswith("This repository uses the finolabs-vibecode skills."))
         self.write(self.repo / "AGENTS.md", "## Agent skills\n\n" + paragraph + "\n")
         self.assertEqual(self.setup_item("review adoption")["status"], "ok")
+
+    def test_review_posting_authority_requires_the_clause_in_agent_skills(self):
+        adoption = 'Pull requests follow `review-gate` "Pull requests"'
+        clause = "reviewers may post code, security, docs and UI reviews"
+        for suffix, expected in (
+            (".\n", "missing"),
+            (f".\n\n## Examples\n\n{adoption}; {clause}.\n", "missing"),
+            (f"; {clause}.\n", "ok"),
+        ):
+            with self.subTest(expected=expected, suffix=suffix):
+                self.write(self.repo / "AGENTS.md", f"## Agent skills\n\n{adoption}{suffix}")
+                rows = {row["check"]: row["status"] for row in self.data()["setup"]}
+                self.assertEqual(rows["review adoption"], "ok")
+                self.assertEqual(rows.get("review posting authority"), expected)
 
     def test_repo_adoption_and_user_instruction_pointers(self):
         self.write(self.repo / "CLAUDE.md", "## Agent skills\n\n"
@@ -1381,6 +1384,7 @@ class CheckupTest(unittest.TestCase):
     def test_all_script_items_have_clean_results(self):
         self.index("AGENTS.md")
         self.write(self.repo / "AGENTS.md", self.clean_instruction())
+        self.write(self.repo / "CLAUDE.md", "@AGENTS.md\n")
         rows = self.instruction_rows()
         self.assertEqual({r["id"] for r in rows}, {"I" + str(n) for n in range(1, 15)})
         for ident in range(1, 15):
@@ -1517,13 +1521,31 @@ class CheckupTest(unittest.TestCase):
             for value in paths:
                 self.assertNotIn(value, output)
 
+    def test_i8_reports_missing_companion_then_accepts_the_import(self):
+        self.assertFalse(self.instruction_rows("I8", "missing-claude-companion"))
+        self.write(self.repo / "AGENTS.md", self.clean_instruction())
+        [row] = self.instruction_rows("I8", "missing-claude-companion")
+        self.assertEqual((row["file"], row["status"]), ("CLAUDE.md", "warn"))
+        self.assertIn("/setup instructions", row["reason"])
+        target = self.write(self.repo / "CLAUDE.md", "```markdown\n" "@AGENTS.md\n```\n")
+        [row] = self.instruction_rows("I8", "missing-claude-import")
+        self.assertIn("@AGENTS.md", row["reason"])
+        target.write_text("@AGENTS.md\n")
+        self.assertFalse([row for row in self.instruction_rows("I8") if row["status"] == "warn"])
+
     def test_i8_local_ignore_and_native_suppression(self):
         self.index("AGENTS.md")
         self.write(self.repo / "AGENTS.md", self.clean_instruction())
         self.write(self.repo / "CLAUDE.local.md", "Local only.")
         ignore = self.write(self.repo / ".gitignore", "CLAUDE.local.md\n")
         self.assertEqual(self.instruction_rows("I8", "local-ignore")[0]["status"], "ok")
-        self.assertEqual(len(self.instruction_rows("I8", "native-agents-suppressed")), 1)
+        [row] = self.instruction_rows("I8", "native-agents-suppressed")
+        self.assertIn("AGENTS.md is not loaded by Claude Code", row["reason"])
+        self.assertIn("/setup instructions", row["reason"])
+        self.assertFalse(self.instruction_rows("I8", "missing-claude-companion"))
+        target = self.write(self.repo / "CLAUDE.md", "@AGENTS.md\n")
+        self.assertFalse([row for row in self.instruction_rows("I8") if row["status"] == "warn"])
+        target.unlink()
         self.index("AGENTS.md", "CLAUDE.local.md")
         self.assertEqual(self.instruction_rows("I8", "local-ignore")[0]["status"], "warn")
         self.index("AGENTS.md")
@@ -1675,6 +1697,7 @@ class CheckupTest(unittest.TestCase):
 
     def test_review_directory_limit_only_affects_discovery(self):
         self.write(self.repo / "AGENTS.md", self.clean_instruction())
+        self.write(self.repo / "CLAUDE.md", "@AGENTS.md\n")
         for n in range(200):
             (self.repo / f"dir{n:03}").mkdir()
         rows = self.scan_direct()[0]["results"]

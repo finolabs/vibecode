@@ -11,30 +11,27 @@ def read(file='SKILL.md', skill='setup'):
 
 
 class WorkTrackingSkillsTests(unittest.TestCase):
-    def test_scope_question_precedes_the_beginner_offer(self):
+    def test_the_command_chooses_the_scope(self):
         text = read()
-        scope = text.index('one scope question, user, project or both')
-        self.assertLess(scope, text.index('Start with only the essential setup questions?'))
-        for phrase in ('recommendation first', 'new computer', 'repository that is not set up'):
-            self.assertIn(phrase, text[scope - 200:scope + 400])
-        self.assertNotIn('Set up, or check what is already set up?', text)
+        self.assertIn("| none | Default or Advanced for user settings |", text)
+        self.assertIn("| `project` | Default or Advanced for the repository holding the working folder |", text)
+        for old in ('one scope question', 'Start with only the essential setup questions?', 'Set up, or check what is already set up?'):
+            self.assertNotIn(old, text)
 
     def test_every_feature_has_exactly_one_scope(self):
-        text = read('references/menu.md')
-        expected = {'delegation': 'user', 'roles': 'user', 'quota': 'user', 'afk': 'user', 'metrics': 'user',
+        expected = {'delegation': 'user', 'instruction-check': 'user', 'review-posting': 'project',
+                    'quota': 'user', 'afk': 'user', 'metrics': 'user',
                     'compaction': 'user', 'companions': 'user', 'project': 'project'}
         for name, scope in expected.items():
-            row = next(line for line in text.splitlines() if line.startswith('| `%s` |' % name))
-            self.assertIn('| %s |' % scope, row)
             heading = read('references/features/%s.md' % name).splitlines()[0]
             self.assertEqual(heading, '# Feature: %s (%s scope)' % (name, scope))
         core = read('references/core.md')
-        self.assertEqual(core.count('\n## User scope\n'), 1)
-        self.assertEqual(core.count('\n## Project scope\n'), 1)
+        self.assertEqual(core.count('\n| User row |'), 1)
+        self.assertEqual(core.count('\n| Project row |'), 1)
         self.assertIn('There is no user-scope default workflow', read('references/features/project.md'))
         self.assertIn('<Spec Kit line, when present:', core)
         self.assertIn('<Work-record line, when adopted:', core)
-        self.assertIn('Include only the confirmed workflow line, neither when none', core)
+        self.assertIn('with only the confirmed workflow line, neither when none', core)
 
     def test_check_mirrors_user_and_project_groups(self):
         check = read('references/check.md')
@@ -50,7 +47,9 @@ class WorkTrackingSkillsTests(unittest.TestCase):
 
     def test_settings_are_separate_neutral_approvals_and_script_writes(self):
         text = read('references/project-settings.md')
-        for phrase in ('metrics consent', 'project progress are on', 'separate question',
+        # PR 599: the ledger and task-file rows are saved under the one approval, not a separate question.
+        self.assertNotIn('separate question', text)
+        for phrase in ('metrics consent', 'project progress are on', 'The one approval (`core.md`)',
                        'neutral Yes and No', 'none preselected or marked recommended',
                        'only after its explicit yes', 'one argument', 'verbatim',
                        'script validates', '"ledger": "<name>"', '"tasks": "<relative path>"',

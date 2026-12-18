@@ -249,7 +249,7 @@ class ReviewKindsTest(unittest.TestCase):
         self.assertIsNotNone(mc.diagram_note(renamed))
 
     def test_one_pr_per_unit_note_preserves_merge_result(self):
-        note = "note  one unit takes one pull request"
+        note = "note: one unit takes one pull request"
         current = {"number": 7, "isDraft": False, "baseRefName": "main", "state": "OPEN",
                    "author": {"login": "owner"}}
         same_base = dict(current, number=8)
@@ -272,6 +272,18 @@ class ReviewKindsTest(unittest.TestCase):
             note_lines = [line for line in result.stdout.splitlines() if line.startswith(note)]
             self.assertEqual(len(note_lines), 1, result.stdout)
             self.assertEqual(result.stdout.replace(note_lines[0] + "\n", ""), baseline.stdout)
+
+    def test_query_modes_do_not_call_release_or_unit_advisories(self):
+        from unittest.mock import patch
+        from tests.test_merge_check_auto import AutoMergeFlagTest
+        data = dict(pr(comments=[comment(marker("docs", "APPROVE"))], body=ROUTED), baseRefName="main")
+        compare = lambda repo, base, head: (files("docs/a.md"), OLD)  # noqa: E731
+        for flags in (("--kinds",), ("--lane",), ("--ci-context", "merge-check")):
+            with self.subTest(flags=flags), patch.object(mc, "release_flow_note") as release, \
+                    patch.object(mc, "unit_note") as unit:
+                AutoMergeFlagTest.main(self, data, *flags, compare=compare)
+                release.assert_not_called()
+                unit.assert_not_called()
 
     def test_cli_kinds_and_the_lane_alias(self):
         result = run_cli(pr(), "--kinds", files="CHANGELOG.md,docs/a.md")

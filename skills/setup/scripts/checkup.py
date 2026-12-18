@@ -14,6 +14,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 try:
     import data_root as dr
+    from instructions_write import Refusal, companion_imports, section_bounds, unfenced
 except ImportError as error:  # native Windows: one plain line, no traceback (issue 193)
     sys.exit(str(error))
 
@@ -100,6 +101,26 @@ def renamed_in(line):
 def names_router(text):
     """Whether the text names the current skill: the retired `fnl-coding-router` points at nothing."""
     return re.search(r"(?<![\w-])coding-router(?![\w-])", text) is not None
+
+
+OLD_DELEGATION = "outdated delegation wording; refresh with /setup instructions"
+
+
+def outdated_delegation(text):
+    """Recognize retired auto instructions without returning any instruction text."""
+    paragraphs = (" ".join(block.split()) for block in re.split(r"\n\s*\n", "\n".join(
+        line for _, line in unfenced(text)).replace("`", "").lower()))
+    for block in paragraphs:
+        if re.match(r"^[-* ]*(?:in|under) (?:delegation mode )?(?:suggest|manual)\b", block) and "auto" not in block:
+            continue
+        if re.search(r"\bone[- ]line reason\b.{0,50}\bkept tasks?\b|"
+                     r"\b(?:kept tasks?|keep (?:a |the )?tasks?)\b.{0,50}\bone[- ]line reason\b", block):
+            return True
+        if (re.search(r"\bkeep[- ]or[- ]hand[- ]off\b", block)
+                and re.search(r"\b(?:per|each|every) implementation task\b", block)
+                and not ("writes the spec" in block and "routes" in block and "accepts" in block)):
+            return True
+    return False
 
 
 def open_safe(path, directory=False, shared=None):
@@ -376,6 +397,27 @@ def text_check(name, paths, predicate, present, absent, reader=read):
     return item(name, status, "file unreadable or symlink refused" if status == "unverified" else absent)
 
 
+def review_posting_authorized(text):
+    lines = [line for _, line in unfenced(text)]
+    try:
+        bounds = section_bounds(lines, "Agent skills")
+    except Refusal:
+        return False
+    if bounds is None:
+        return False
+    start, end = bounds
+    return any(re.search(r"; reviewers may post code, security, docs and UI reviews(?:\.|$)", line)
+               for line in lines[start + 1:end])
+
+
+def user_instructions(paths, reader):
+    selected = next(((state, text) for state, text in map(reader, paths) if state != "missing"), ("missing", ""))
+    if selected[0] == "ok" and outdated_delegation(selected[1]):
+        return item("instructions", "outdated", OLD_DELEGATION)
+    return text_check("instructions", paths, names_router, "user file names coding-router; pointer only",
+                      "user file or coding-router pointer absent", reader=reader)
+
+
 def agents_evidence(status, text, snap=None):
     import settings
     if snap is None:
@@ -480,10 +522,10 @@ def decision_matrix_evidence(status, text, root=None):
         return item("decision matrix", "ok", "source=none; no matrix file and no assignment matrix; defaults route")
     if source.state == "legacy":
         return item("decision matrix", "ok", "source=legacy; routing reads the assignment matrix as before; "
-                                              "/setup delegation converts it (matrix_setup.py convert)")
+                                              "/setup doctor offers the conversion (matrix_setup.py convert)")
     if source.state == "legacy-newer":
         return item("decision matrix", "missing", "source=legacy-newer; " + source.note +
-                    "; routing reads the assignment matrix; /setup delegation converts again")
+                    "; routing reads the assignment matrix; /setup doctor offers to convert again")
     if source.state == "unsupported":
         return item("decision matrix", "missing", "source=unsupported; matrix written by a newer version; "
                     + ("routing reads the assignment matrix; " if source.legacy else "no route; ") + "update the plugin")
@@ -592,22 +634,6 @@ SECRET_PATTERNS = [(name, re.compile(pattern)) for name, pattern in (
     ("encoded-assignment", r"[:=]\s*[\"']?[A-Za-z0-9+/]{40,}={0,2}"),
 )]
 MACHINE_PATH = re.compile(r"""/Users/|(?<![A-Za-z0-9.-])/home/|(?<![A-Za-z0-9./-])/(?:var/home|usr/home|root)(?=/|\b)|(?<![\w/~])~[A-Za-z_][\w.-]*(?=/|\b)|(?<![A-Za-z])[A-Za-z]:[\\/]""")
-
-
-def unfenced(text):
-    """Keep line numbers; recognize both Markdown fence characters."""
-    fence = None
-    for number, line in enumerate(text.splitlines(), 1):
-        match = re.match(r"^\s{0,3}(`{3,}|~{3,})", line)
-        if match:
-            mark = match[1]
-            if fence is None:
-                fence = mark
-            elif mark[0] == fence[0] and len(mark) >= len(fence) and not line.strip()[len(mark):].strip():
-                fence = None
-            continue
-        if fence is None:
-            yield number, line
 
 
 def instruction_consent(text=None):
@@ -896,7 +922,10 @@ def instruction_scan(home, codex, root, cwd, git, common_git=None, claude=None):
                 in_comment = False
             if skill_names(line, RETIRED):
                 add("I14", "warn", path, number, "retired-skill", "retired skill pointer")
-            stated = re.search(r"\bload average\b[^.;\n]{0,40}?\b(\d+(?:\.\d+)?)\b", visible, re.I)
+            stated = re.search(
+                r"\bload average\b[^.;\n]{0,40}?\b(?<![\d.])(\d+(?:\.\d+)?)\b(?!\.\d)"
+                r"(?![ \t-]*(?:ms|s|sec(?:ond)?s?|mins?|minutes?|hrs?|hours?|days?)\b)",
+                visible, re.I)
             if stated and abs(float(stated.group(1)) - load_limit) >= 0.5:
                 add("I21", "warn", path, number, "load-limit", "differs from the host config's limit, which scripts enforce")
             for name in renamed_in(line):
@@ -991,8 +1020,19 @@ def instruction_scan(home, codex, root, cwd, git, common_git=None, claude=None):
         add("I8", "ok" if ignored is True else "warn" if ignored is False else "unverified", local, 1,
             "local-ignore", "ignored by local git rules" if ignored is True else
             "tracked or not ignored by local git rules" if ignored is False else "git ignore state unverified")
-        if root / "AGENTS.md" in files and root / "CLAUDE.md" not in files:
-            add("I8", "warn", local, 1, "native-agents-suppressed", "suppresses Claude Code native AGENTS.md read")
+    if root / "AGENTS.md" in files and os.path.lexists(root / ".git"):
+        companion = root / "CLAUDE.md"
+        status, content = cache.get(companion, ("unverified", ""))
+        remedy = "preview the companion with /setup instructions"
+        if status == "missing":
+            if local in files:
+                add("I8", "warn", local, 1, "native-agents-suppressed",
+                    "CLAUDE.md is missing and AGENTS.md is not loaded by Claude Code by default while "
+                    "CLAUDE.local.md exists; " + remedy)
+            else:
+                add("I8", "warn", companion, 1, "missing-claude-companion", "AGENTS.md exists; " + remedy)
+        elif status == "ok" and not companion_imports(content)[0]:
+            add("I8", "warn", companion, 1, "missing-claude-import", "standalone @AGENTS.md is missing; " + remedy)
     for ident in range(1, 15):
         key = "I" + str(ident)
         if not any(r["id"] == key for r in results):
@@ -1298,49 +1338,28 @@ def legacy_evidence(status, text):
 
 
 def quota_config():
-    """(reason, broken) for the recorded quota programs, checked without running any; None when not set up."""
+    """(reason, broken) for the selected quota programs, checked without running any."""
     import quota_probe as qp
-    from quota_setup import package_opt
     import settings as machine_settings
     try:
         snap = machine_settings.load(canonical_only=True)
         agents = machine_settings.quota_doctor(snap)
+        qp.canonical_config(snap=snap, strict=True)
     except (OSError, ValueError, UnicodeError):
         return "config: unreadable; run /setup quota again", True
     if agents is None:
         return None
     if not agents:
-        return "config: no recorded program; run /setup quota again", True
-    entries, rows, changed, broken = qp.canonical_config(snap=snap), [], False, False
-    tied = []
+        return "config: no selected command; run /setup quota again", True
+    rows, broken = [], False
     for agent in agents:
-        problem = None
-        entry = entries.get(agent, {})
-        if any(package_opt(entry[key]) for key in ("executable", "interpreter") if entry.get(key)):
-            tied.append(agent)
-        change = qp.program_change(entry) if entry else None
-        if agent not in entries:
-            problem = "confirmation missing"
-        elif change:
-            rows.append(qp.changed_line(agent, change).split(";")[0])
-            changed = broken = True
-            continue
-        else:
-            try:
-                qp.checked_executable(agent, entries[agent])  # path and owner checks only; nothing runs
-            except FileNotFoundError:
-                problem = "executable gone"
-            except ValueError as error:
-                problem = "target changed" if "changed" in str(error) else "path refused"
-            except OSError:
-                problem = "executable unreadable"
-        rows.append(agent + " " + (problem or "ok"))
-        broken |= problem is not None
-    if tied:
-        rows.append(", ".join(tied) + " tied to one package version")
-
-    fix = "; run /setup quota to re-confirm the new path" if changed else "; run /setup quota again"
-    return "config: " + ", ".join(rows) + (fix if broken or tied else ""), broken
+        try:
+            qp.checked_executable(agent)
+            rows.append(f"{agent} ok")
+        except qp.ProgramRefused as refusal:
+            rows.append(f"{agent} {refusal}")
+            broken = True
+    return "config: " + ", ".join(rows), broken
 
 
 def sandbox_evidence():
@@ -1523,7 +1542,7 @@ def other_home_instructions(home, claude, codex):
     names = {".claude": ("CLAUDE.md",), ".codex": ("AGENTS.override.md", "AGENTS.md")}
     homes = [(stem, home / name) for stem in names for name in claude_home_names(home, stem)[0]]
     known = {folder / name for stem, folder in homes for name in names[stem]}
-    rows, gaps = [], False
+    rows, states = [], set()
     for stem, folder in homes:
         if os.path.abspath(folder) in {os.path.abspath(claude), os.path.abspath(codex)}:
             continue
@@ -1547,15 +1566,17 @@ def other_home_instructions(home, claude, codex):
             state = ("unread" if status != "ok"
                      else "names retired skills" if any(renamed_in(line) for line in text.splitlines()
                                                         if len(line) <= 4096)
+                     else "outdated delegation wording" if outdated_delegation(text)
                      else "ok" if names_router(text) else "no coding-router line")
             break
-        gaps |= state != "ok"
+        states.add(state)
         rows.append(folder.name + ": " + state)
     if not rows:
         return []
-    return [item("other installs' instructions", "missing" if gaps else "ok", "; ".join(rows[:8]) +
+    status = "outdated" if "outdated delegation wording" in states else "ok" if states == {"ok"} else "missing"
+    return [item("other installs' instructions", status, "; ".join(rows[:8]) +
                  ("; more not shown" if len(rows) > 8 else "") +
-                 ("; write them with /setup instructions" if gaps else ""))]
+                 ("; refresh with /setup instructions" if status != "ok" else ""))]
 
 
 def claude_plugin_enablement(home, active):
@@ -1596,8 +1617,8 @@ def posting_rule_evidence(home):
     """Antigravity allow-rules naming `post_review.py`, as counts only: no rule text, path or other rule is shown.
 
     Reads `permissions.allow` of the Antigravity CLI settings and never writes it; a rule counts as current only
-    when its absolute script path resolves to a `post_review.py` of this install. The fix is the Review posting step
-    of `/setup roles`, with its preview and yes."""
+    when its absolute script path resolves to a `post_review.py` of this install. The fix is the review posting step
+    of `/setup project`, with its preview and yes."""
     status, data = read_json(home / ".gemini/antigravity-cli/settings.json")
     if status == "missing":
         return []
@@ -1616,7 +1637,7 @@ def posting_rule_evidence(home):
     if stale:
         return [item("antigravity posting rule", "warn",
                      f"{stale} post_review.py {'rule points' if stale == 1 else 'rules point'} to no script of this "
-                     f"install; /setup roles, Review posting, replaces {'it' if stale == 1 else 'them'}")]
+                     f"install; /setup project, review posting, replaces {'it' if stale == 1 else 'them'}")]
     count = len(rules)
     return [item("antigravity posting rule", "ok",
                  f"{count} post_review.py {'rule points' if count == 1 else 'rules point'} to this install")]
@@ -1718,6 +1739,20 @@ def repo_registry_evidence():
     return item("repository registry", "unverified" if stale else "ok", reason)
 
 
+def git_rows(root):
+    from git_setup import Repository, doctor_rows
+    from git_metadata import NoCheckout
+    from project_progress import budget, ProgressTimeout
+
+    try:
+        with budget():
+            return [item(*row) for row in doctor_rows(Repository(root, seconds=0.9))]
+    except NoCheckout:
+        return []
+    except (OSError, ValueError, ProgressTimeout) as error:
+        return [item('Git', 'unverified', f'Review /setup project: inspection failed ({type(error).__name__})')]
+
+
 def collect(payload=False):
     # A local copy keeps this skill usable when installed alone, including under -I.
     sys.dont_write_bytecode = True
@@ -1758,9 +1793,7 @@ def collect(payload=False):
         plugin, found = plugin_evidence(host, folder)
         active_installs[host, folder] = (plugin, found)
         hosts[host] = [cli_present(host), plugin, hooks_evidence(host, folder, found),
-                       text_check("instructions", instructions, names_router,
-                                  "user file names coding-router; pointer only",
-                                  "user file or coding-router pointer absent", reader=context_read),
+                       user_instructions(instructions, context_read),
                        item("runtime", "unverified", "hook trust/execution and approval policy not exercised"),
                        item("compaction", "unverified", "host threshold enforcement not exercised")]
         enforcement = {
@@ -1792,9 +1825,13 @@ def collect(payload=False):
         text_check("review adoption", context,
                    lambda t: bool(re.search(r"(?:^|[.>]\s+)Pull requests (?:follow `(?:fnl-)?review-gate`|merge only after a code review and a security review are posted on them, as `(?:fnl-)?review-gate` says)", t, re.M)),
                    "review-gate adoption line present", "review-gate adoption line absent", reader=context_read),
+        text_check("review posting authority", context, review_posting_authorized,
+                   "Agent skills posting clause present", "Agent skills posting clause absent", reader=context_read),
         item("workflow", "unverified", "files cannot prove agents follow routing or review gates"),
     ]
     repository.extend(project_tracking(config_text, root, snap))
+    if os.path.lexists(root / '.git'):
+        repository.extend(git_rows(root))
     data_path, data_source = dr.data_root()
     from quota_probe import status_lines
     quota = item("quota", "unverified", "advisory cache; " + " | ".join(status_lines()))
@@ -1842,11 +1879,14 @@ def collect(payload=False):
                  f"; compaction nudge bands={first}% and {second}%; selected values only, not runtime proof"), *repository]}
 
 
+REASON_LIMIT = 160  # characters of a reason in the short report
+
+
 def main():
     try:
-        if any(arg not in {"--json", "--judge-payload", "--grid"} for arg in sys.argv[1:]) or len(sys.argv[1:]) > 1:
+        if any(arg not in {"--json", "--judge-payload", "--grid", "--full"} for arg in sys.argv[1:]) or len(sys.argv[1:]) > 1:
             result = {"principle": PRINCIPLE, "hosts": {},
-                      "setup": [item("arguments", "unverified", "usage: checkup.py [--json | --judge-payload | --grid]")]}
+                      "setup": [item("arguments", "unverified", "usage: checkup.py [--full | --json | --judge-payload | --grid]")]}
         elif "--grid" in sys.argv[1:]:
             cwd = Path.cwd()
             root = next((p for p in (cwd, *cwd.parents) if os.path.lexists(p / ".git")), None)
@@ -1864,14 +1904,24 @@ def main():
         elif "--json" in sys.argv[1:]:
             print(json.dumps(result, ensure_ascii=True))
         else:
+            full = "--full" in sys.argv[1:]
             print(result["principle"])
-            printed = 1
+            printed, fine = 1, []
             for host, rows in [*result["hosts"].items(), ("setup", result["setup"])]:
                 for row in rows:
                     if host != "setup" and row["check"] in {"runtime", "compaction"}:
                         continue  # Keep the combined report within forty lines.
-                    print(f'{host} / {row["check"]}: {row["status"]} - {row["reason"]}')
+                    reason = row["reason"]
+                    if not full and row["status"] == "ok" and row["check"] != "effective settings":
+                        fine.append(f'{host} / {row["check"]}')
+                        continue
+                    if not full and row["status"] != "ok" and len(reason) > REASON_LIMIT:
+                        reason = reason[:REASON_LIMIT].rstrip() + "... (--full)"
+                    print(f'{host} / {row["check"]}: {row["status"]} - {reason}')
                     printed += 1
+            if fine:
+                print(f'ok ({len(fine)}; reasons with --full): ' + "; ".join(fine))
+                printed += 1
             limits = limit_lines(result["limits"]) if "limits" in result else []
             for line in limits:
                 print(line)

@@ -237,6 +237,48 @@ class LoadingTest(OverlayTest):
         hook = importlib.import_module("session_start")
         return hook.overlay_lines()
 
+    def test_compact_with_full_live_overlay_preserves_overlay_and_leads_with_recovery(self):
+        import handover_state
+        import output_cut_hook
+        import output_store
+        import session_start
+
+        session = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+        data = TEXT + b"x" * (8192 - len(TEXT) - 1) + b"\n"
+        body = "Next step\n" * 819 + "ok"
+        event = json.dumps({"source": "compact", "session_id": session, "cwd": str(self.repo)}).encode()
+        with mock.patch.object(time, "time", return_value=time.time()):
+            self.lease()
+            self.overlay(data)
+        store = self.data / "state/output" / output_store.session_name(self.repo, session)
+        store.mkdir(mode=0o700, parents=True)
+        store.parent.chmod(0o700)
+        record = store / "1-log.txt"
+        record.write_text("Stored output fixture.\n")
+        record.chmod(0o600)
+        handover_state.write(session, body)
+        overlay = self.hook_state()
+        self.assertIn(data.decode(), overlay)
+        code = handover_state.handover_code(body)
+        expected = (f"finolabs-vibecode: Handover incomplete: 0 of 8192 bytes shown. Code {code}. "
+                    "State it with your next action in your first message (advisory). Read all: python3 -I "
+                    f"{ROOT / 'scripts/handover_state.py'} read --session {session}")
+        for args in ([], ["--output-cut-health"]):
+            out = io.StringIO()
+            with self.subTest(args=args), mock.patch.dict(os.environ, {}, clear=True), \
+                    mock.patch.object(sys, "stdin", io.TextIOWrapper(io.BytesIO(event), encoding="utf-8")), \
+                    mock.patch.object(output_cut_hook, "health_line", return_value="Health check failed.\n"), \
+                    mock.patch.object(handover_state, "holder", return_value="other codex 2026-01-01T00:00:00Z"), \
+                    contextlib.redirect_stdout(out):
+                self.assertEqual(session_start.main(args), 0)
+            raw = out.getvalue().encode("utf-8")
+            self.assertLessEqual(len(raw), 9500)
+            self.assertEqual(raw.decode("utf-8").splitlines()[0], expected)
+            self.assertIn(overlay, raw.decode("utf-8"))
+            self.assertIn(session_start.AWAY_LINE.encode(), raw)
+            self.assertNotIn(b"Stored outputs:", raw)
+            self.assertNotIn(b"Next step", raw)
+
     def test_the_hook_stays_silent_outside_coverage_or_on_an_invalid_lease(self):
         self.lease()
         other = self.repo.parent / "other"

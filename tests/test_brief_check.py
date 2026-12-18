@@ -32,6 +32,22 @@ class BriefCheckTest(unittest.TestCase):
         self.assertIn(('rule_1_heading', 1), brief_check.lint(self.brief().replace('## Task', 'Task')))
         self.assertIn('rule_1_environment', [e[0] for e in brief_check.lint(self.brief().replace('never print', 'print'))])
 
+    def test_review_kinds_must_fit_the_declared_release_stage(self):
+        for stage, kind, accepted in ((None, 'security', True), ('unit-review', 'code', True),
+                                      ('unit-review', 'security', False), ('test-fix', 'security', False),
+                                      ('security-fix', 'docs', True), ('version-test', 'security', False),
+                                      ('version-security', 'security', True), ('version-security', 'ui', False),
+                                      ('unknown', 'code', False)):
+            with self.subTest(stage=stage, kind=kind):
+                text = '# Review brief\n' + (f'Stage: {stage}\n' if stage else '') + self.brief()
+                text += f'\n## Scope\n### {kind}\nScope: whole (round 1)\n## Depth\n### {kind}\nRound: 1\n'
+                text += '## Proportion\nSmall change\n## Earlier findings\nNone\n'
+                errors = brief_check.lint(text)
+                self.assertEqual(errors, [] if accepted else [('rule_10_stage', 2)])
+                if stage == 'unit-review' and kind == 'security':
+                    self.assertEqual(brief_check.lint(text.replace('Stage: unit-review\n',
+                                                                   'Stage: unit-review\nRouter adds security.\n')), [])
+
     def test_unfilled_placeholder_is_refused_but_bracketed_syntax_is_allowed(self):
         for content, rule in (
             ('- [ ] [Checkable criterion]', 'rule_1_placeholder'),
@@ -277,6 +293,10 @@ class BriefCheckTest(unittest.TestCase):
         text = (ROOT / 'skills/handoff/references/brief-template.md').read_text().split('```\n', 1)[1].split('\n```', 1)[0]
         self.assertEqual({rule for rule, _ in brief_check.lint(text)}, {'rule_1_placeholder'})
         self.assertIn('never read env or credential files; ' + brief_check.ENV_RULE, text)
+        self.assertIn('Write to no knowledge store, including native memory and file-backed stores.', text)
+        self.assertIn('Put decisions and lessons in your report for the coordinator.', text)
+        loop = (ROOT / 'skills/delegate/references/loop.md').read_text()
+        self.assertIn('even when writing the brief by hand', loop)
 
     def test_the_worker_rule_is_required_in_constraints(self):
         # docs/specs/worker-mode.md A3: the template's line, case, backticks and wrapping aside.

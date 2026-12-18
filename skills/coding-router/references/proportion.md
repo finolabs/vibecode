@@ -1,6 +1,23 @@
 # Proportion
 
-Apply before planning or building. Enforcer for these rules: agent judgment (advisory).
+Apply before planning or building (advisory, agent judgment).
+
+## Release scale
+
+Read the scale before planning. A repository instruction file or constitution that already states it wins. Use the approved project scale or, where the project states none, the user's instructions. If missing, propose the smallest scale that fits the repository and keep working.
+
+Write the scale once in the version plan or release record and copy it into each implementation and review brief:
+
+- Users and load now and expected for this release, in bands such as under 100 users.
+- Stage: trial, internal use, public or critical.
+- Cost of a failure: cheap to undo, costs money or time, or loses data or trust.
+- Simple answer that is enough at this scale.
+- Revisit when the answer stops being enough.
+- Review stance in three lines: supported systems and tool versions, actors the product defends against, and risks the owner accepts.
+
+Defer any plan step, hunk or finding that matters only above this scale, with the same revisit condition. Data-loss and exposure protections and the owner's rules apply at every scale. See `review-gate` `references/convergence.md` for stance and security, and [version-flow.md](version-flow.md) for advisories.
+
+## Other proportion rules
 
 - **Spikes.** Prove feasibility. Give production hardening (timeouts, limits, rollback and policy beyond safety) its own task unless an acceptance criterion names it.
 - **Map before you build.** Before changing what a view shows, write a five-line note mapping the new data to the existing model and renderer. Reuse the renderer and change only the data.

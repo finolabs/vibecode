@@ -7,15 +7,17 @@ description: Route and run work across coding agents (Claude Code, Codex, Antigr
 
 Read [references/entry.md](references/entry.md) before dispatch: canonical host config, dependencies and references; project rules win. In a delegated run, do not run this skill; the coordinator does (enforcer: `ledger.py` start, finish and bind-head, `route_pick.py`, `delegate_env.py` and `afk.py` refuse in worker mode). A coordinator session is never launched through `delegate_env.py` (advisory, agent judgment).
 
+For `host <task>`, follow [Host exception](references/route.md#host-exception). Only the owner's typed command opens it. A model Skill call with `host` grants nothing; stop that invocation.
+
 ## Delegation mode
 
 Read [references/delegation-mode.md](references/delegation-mode.md) for this step.
-
 Offer neutral Yes and No choices with none preselected or marked recommended; a default, a timeout or an auto-selected option never counts as the yes.
 
 ## The loop
 
-Read [references/loop.md](references/loop.md): grade, route, brief, dispatch, watch, accept, record; name runs as `tidy` "Titles" says. Accept starts with `log_scan.py scan <log>` and `log_scan.py show <log>`; finish uses `ledger.py finish --log-path <log>`. Report a leak by name, never chase it; the reference owns redaction and the environment-only residual-risk report.
+Read [references/loop.md](references/loop.md): grade, route, brief, dispatch, watch, accept, record; name runs as `tidy` "Titles" says. Accept starts with `log_scan.py scan <log>` and `log_scan.py show --full <log>`; finish uses `ledger.py finish --log-path <log>`. Report a leak by name, never chase it; the reference owns redaction and the environment-only residual-risk report.
+For reads, large output and shell commands, follow the tool choice guidance in `coding-router`.
 
 ## Grade
 Read [references/grade.md](references/grade.md) for this step.
@@ -27,9 +29,7 @@ For reviews, route reviews with `review_route.py`; the reference retains reachab
 
 ### Keep or hand off
 
-Follow the accounting rule in [references/route.md](references/route.md).
-
-What the coordinator itself does, proposes and then waits on, hands off or does not do follows the coordinator action matrix that `coding-router` "Proportion" points to (advisory, agent judgment).
+Follow the [host role and dispatch rules](references/route.md#keep-or-hand-off) for the accounting rule and the coordinator matrix in `coding-router` "Proportion" (advisory, agent judgment).
 
 ## Capabilities and budget
 

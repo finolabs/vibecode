@@ -14,10 +14,10 @@ svg{width:100%;min-width:900px;display:block}
 </style></head><body><div class="frame">
 <p class="eyebrow">Flow · finolabs-vibecode</p>
 <h1>afk: how decisions flow in covered repositories</h1>
-<p class="sub">The shared repository registry names the coordinators. The /afk session gathers their work and asks which repositories to cover. Covered sessions check actions and route questions through the ladder. Outside the lease, host prompts and questions work as usual.</p>
+<p class="sub">The /afk session gathers work from registered coordinators and asks which repositories to cover. Covered sessions check each action and route questions through the ladder, including one-task host exceptions and named quota grants.</p>
 <svg viewBox="0 0 1280 1048" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="away-decision-sequence-dark-title away-decision-sequence-dark-desc">
 <title id="away-decision-sequence-dark-title">afk: how decisions flow in covered repositories</title>
-<desc id="away-decision-sequence-dark-desc">The shared repositories.json registry lists repositories and their coordinator sessions. It grants nothing. The session where you type /afk collects questions, queues and blockers from every registered coordinator. Coordinators reply without starting work. After five minutes, the initiating session checks any missing reply from outside and marks it unverified. Only that session asks you to tick repositories, then asks each repository’s questions in turn. One machine lease covers the selected repositories. The initiating session notifies each selected coordinator, or prints the message for you to paste. Each coordinator checks coverage, reads its answers and queue, and sets its own host goal to the line the queue prints; when it has to wait, it starts a self-paced loop on Claude Code (/loop). Elsewhere, host prompts and questions work as usual, and check returns not-covered unless the credential floor applies, which it classifies first. In covered repositories, the credential floor and enabled default-branch guard park work. A question or denied permission prompt goes through recorded rules, an evaluation table, an advisor and the host. The choice is checked again. On Claude Code, the permission hook then allows that recorded request once. Host rules and server-side merge gates still apply. /afk stop lists merges, decisions and parked work by repository. You mark each decision kept or reversed.</desc>
+<desc id="away-decision-sequence-dark-desc">The shared repositories.json registry lists repositories and their coordinator sessions. It grants nothing. The session where you type /afk collects questions, queues and blockers from every registered coordinator. Coordinators reply without starting work. After five minutes, the initiating session checks any missing reply from outside and marks it unverified. Only that session asks you to tick repositories, then asks each repository’s questions in turn. One machine lease covers the selected repositories. The initiating session notifies each selected coordinator, or prints the message for you to paste. Each coordinator checks coverage, reads its answers and queue, and sets its own host goal to the line the queue prints; when it has to wait, it starts a self-paced loop on Claude Code (/loop). Elsewhere, host prompts and questions work as usual, and check returns not-covered unless the credential floor applies, which it classifies first. After the credential floor, GitHub organization and GraphQL requests and targets outside the covered repository are Tier 3 and stay parked. The enabled default-branch guard and unsafe requests also park. A question or denied permission prompt goes through recorded rules, an evaluation table, an advisor and the host. The choice is checked again. On Claude Code, the permission hook then allows that recorded request once. With a live lease and no usable delegate, approval logged with a current host-task code opens one task on one branch for that turn. A logged quota grant names one install. The route pick previews the grant and the first matching start consumes it. Host rules and server-side merge gates still apply. /afk stop lists merges, decisions and parked work by repository. You mark each decision kept or reversed.</desc>
 <defs><marker id="away-decision-sequence-dark-default" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#BCBCD0"/></marker><marker id="away-decision-sequence-dark-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#E5D2F4"/></marker><marker id="away-decision-sequence-dark-link" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#87D3E1"/></marker></defs>
 <rect width="100%" height="100%" fill="#050510"/>
 <rect x="360" y="440" width="400" height="376" rx="12" fill="rgba(255,255,255,0.02)" stroke="rgba(255,255,255,0.14)" stroke-width="1"/>
@@ -30,8 +30,8 @@ svg{width:100%;min-width:900px;display:block}
 <path d="M360,296 H280" fill="none" stroke="#BCBCD0" stroke-width="1.2" marker-end="url(#away-decision-sequence-dark-default)"/>
 <path d="M440,344 V440" fill="none" stroke="#BCBCD0" stroke-width="1.2" marker-end="url(#away-decision-sequence-dark-default)"/>
 <path d="M560,344 V440" fill="none" stroke="#BCBCD0" stroke-width="1.2" marker-end="url(#away-decision-sequence-dark-default)"/>
-<path d="M760,528 H992 Q1000,528 1000,520 V384" fill="none" stroke="#BCBCD0" stroke-width="1.2" marker-end="url(#away-decision-sequence-dark-default)"/>
-<path d="M1120,384 V896 Q1120,904 1112,904 H760" fill="none" stroke="#BCBCD0" stroke-width="1.2" stroke-dasharray="5,4" marker-end="url(#away-decision-sequence-dark-default)"/>
+<path d="M760,528 H992 Q1000,528 1000,520 V404" fill="none" stroke="#BCBCD0" stroke-width="1.2" marker-end="url(#away-decision-sequence-dark-default)"/>
+<path d="M1120,404 V896 Q1120,904 1112,904 H760" fill="none" stroke="#BCBCD0" stroke-width="1.2" stroke-dasharray="5,4" marker-end="url(#away-decision-sequence-dark-default)"/>
 <path d="M280,904 H360" fill="none" stroke="#BCBCD0" stroke-width="1.2" marker-end="url(#away-decision-sequence-dark-default)"/>
 <rect class="lm" x="778" y="80" width="84" height="16" rx="2" fill="#050510"/><text x="820" y="92" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">OUTSIDE</text>
 <rect class="lm" x="792" y="272" width="56" height="16" rx="2" fill="#050510"/><text x="820" y="284" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">TIER 1</text>
@@ -39,7 +39,7 @@ svg{width:100%;min-width:900px;display:block}
 <rect class="lm" x="356" y="384" width="76" height="16" rx="2" fill="#050510"/><text x="428" y="396" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="end" letter-spacing="0.06em">A PROMPT</text>
 <rect class="lm" x="568" y="384" width="88" height="16" rx="2" fill="#050510"/><text x="572" y="396" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="start" letter-spacing="0.06em">A QUESTION</text>
 <rect class="lm" x="824" y="504" width="112" height="16" rx="2" fill="#050510"/><text x="880" y="516" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">CHECKED AGAIN</text>
-<rect class="lm" x="772" y="536" width="216" height="16" rx="2" fill="#050510"/><text x="880" y="548" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">CLAUDE CODE: ONCE, SAME CALL</text>
+<rect class="lm" x="776" y="536" width="208" height="16" rx="2" fill="#050510"/><text x="880" y="548" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">CLAUDE CODE: SAME CALL ×1</text>
 <rect class="lm" x="1128" y="632" width="104" height="16" rx="2" fill="#050510"/><text x="1132" y="644" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="start" letter-spacing="0.06em">DECISION LOG</text>
 <g class="node">
 <rect x="40" y="40" width="240" height="156" rx="8" fill="#050510"/>
@@ -73,35 +73,37 @@ svg{width:100%;min-width:900px;display:block}
 <g class="node">
 <rect x="360" y="248" width="400" height="96" rx="8" fill="#050510"/>
 <rect x="360" y="248" width="400" height="96" rx="8" fill="#16162A" stroke="rgba(255,255,255,0.55)" stroke-width="1"/>
-<text x="560" y="280" fill="#FFFFFF" font-size="16" font-weight="600" font-family="'Space Grotesk', system-ui, sans-serif" text-anchor="middle">Before each covered action</text>
-<text x="560" y="304" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">afk.py check</text>
-<text x="560" y="324" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">floor and guards, else Tier 1</text>
+<text x="560" y="280" fill="#FFFFFF" font-size="16" font-weight="600" font-family="'Space Grotesk', system-ui, sans-serif" text-anchor="middle">Before each action</text>
+<text x="560" y="304" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">afk.py check: credential floor first</text>
+<text x="560" y="324" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">then repo, target, guard and safety</text>
 </g>
 <g class="node">
-<rect x="880" y="248" width="360" height="136" rx="8" fill="#050510"/>
-<rect x="880" y="248" width="360" height="136" rx="8" fill="#16162A" stroke="rgba(255,255,255,0.55)" stroke-width="1"/>
+<rect x="880" y="248" width="360" height="156" rx="8" fill="#050510"/>
+<rect x="880" y="248" width="360" height="156" rx="8" fill="#16162A" stroke="rgba(255,255,255,0.55)" stroke-width="1"/>
 <text x="1060" y="280" fill="#FFFFFF" font-size="16" font-weight="600" font-family="'Space Grotesk', system-ui, sans-serif" text-anchor="middle">Act and log</text>
 <text x="1060" y="304" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">Tier 1, afk.py log</text>
-<text x="1060" y="324" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">reviews: another family, else</text>
-<text x="1060" y="344" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">the same family, logged;</text>
-<text x="1060" y="364" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">merge gate advisory</text>
+<text x="1060" y="324" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">No delegate? Use approved host code</text>
+<text x="1060" y="344" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">One task, branch and turn</text>
+<text x="1060" y="364" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">Log quota grant for one named install</text>
+<text x="1060" y="384" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">First matching start uses the grant</text>
 </g>
 <g class="node">
 <rect x="40" y="248" width="240" height="96" rx="8" fill="#050510"/>
 <rect x="40" y="248" width="240" height="96" rx="8" fill="rgba(151,80,196,0.18)" stroke="#E5D2F4" stroke-width="1.2"/>
 <text x="160" y="280" fill="#FFFFFF" font-size="16" font-weight="600" font-family="'Space Grotesk', system-ui, sans-serif" text-anchor="middle">Park it</text>
-<text x="160" y="304" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">Tier 3: never done</text>
+<text x="160" y="304" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">Tier 3: stays parked</text>
 <text x="160" y="324" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">tells you once</text>
 </g>
 <g class="node">
-<rect x="40" y="440" width="240" height="148" rx="8" fill="#050510"/>
-<rect x="40" y="440" width="240" height="148" rx="8" fill="rgba(229,210,244,0.05)" stroke="rgba(229,210,244,0.50)" stroke-width="1" stroke-dasharray="4,4"/>
-<text x="160" y="468" fill="#FFFFFF" font-size="16" font-weight="600" font-family="'Space Grotesk', system-ui, sans-serif" text-anchor="middle">Always parks</text>
-<text x="160" y="492" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">the credential floor:</text>
-<text x="160" y="512" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">changing a credential,</text>
-<text x="160" y="532" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">reading or sending a secret</text>
-<text x="160" y="552" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">the default-branch guard,</text>
-<text x="160" y="572" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">when it is on</text>
+<rect x="40" y="440" width="240" height="164" rx="8" fill="#050510"/>
+<rect x="40" y="440" width="240" height="164" rx="8" fill="rgba(229,210,244,0.05)" stroke="rgba(229,210,244,0.50)" stroke-width="1" stroke-dasharray="4,4"/>
+<text x="160" y="468" fill="#FFFFFF" font-size="16" font-weight="600" font-family="'Space Grotesk', system-ui, sans-serif" text-anchor="middle">Tier 3 refusals</text>
+<text x="160" y="492" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">credential floor</text>
+<text x="160" y="512" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">enabled branch guard</text>
+<text x="160" y="532" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">unsafe request</text>
+<text x="160" y="552" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">GitHub org or GraphQL</text>
+<text x="160" y="572" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">out-of-repo targets</text>
+<text x="160" y="592" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">uncovered checkout</text>
 </g>
 <g class="node">
 <rect x="40" y="612" width="240" height="140" rx="8" fill="#050510"/>

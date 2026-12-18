@@ -538,7 +538,9 @@ class DataRootTest(unittest.TestCase):
             quota.write_json(folder, "quota.json", {"claude": {"claudealt": entry}})
             quota.write_json(folder, "backoff.json", {"claude": {"claudealt": backoff}})
         def evidence():
-            result = quota.live_evidence(measured)
+            # The move preserves the quota record. Program lookup is a separate runtime check.
+            with mock.patch.object(quota, "checked_executable", return_value=[str(program)]):
+                result = quota.live_evidence(measured)
             self.assertTrue(quota.live_out(result, "claude"))
             self.assertEqual(result["config_changed"], applied)
             return result
@@ -572,8 +574,8 @@ class DataRootTest(unittest.TestCase):
         self.pointer_to()
         import auto_gate
         with mock.patch.dict(os.environ, {"FNL_STATE_DIR": str(self.default / "state"), "HOME": str(self.default)}):
-            auto_gate.write_decision("a" * 12, "keep")
-        self.assertTrue((self.target / "state/auto-gate" / ("a" * 12 + ".json")).is_file())
+            auto_gate.write_decision("a" * 12 + "-" + "b" * 12, "keep")
+        self.assertTrue((self.target / "state/auto-gate" / ("a" * 12 + "-" + "b" * 12 + ".json")).is_file())
         self.assertFalse((self.default / "state/auto-gate").exists())
 
     def test_foreign_root(self):
@@ -697,6 +699,9 @@ class DataRootCopiesTest(unittest.TestCase):
         import ast
         import re
         scripts = [*(ROOT / "scripts").glob("*.py"), *(ROOT / "skills").glob("*/scripts/*.py")]
+        scratch_functions = {"skills/verify/scripts/checks.py": (None, "merge_tree_run"),
+                             "skills/review-gate/scripts/merge_check.py": (None, "release_objects"),
+                             "skills/setup/scripts/git_setup.py": ("Repository", "ignored_after")}
         bad = []
         for path in scripts:
             if path.name == "data_root.py":
@@ -735,23 +740,30 @@ class DataRootCopiesTest(unittest.TestCase):
                             or isinstance(node, ast.Import) and any(a.name == "tempfile" for a in node.names)):
                         allowed.update(range(node.lineno, node.end_lineno + 1))
             scratch = set()
-            if path.relative_to(ROOT).as_posix() == "skills/verify/scripts/checks.py":
-                # The merged tree is materialized in isolated scratch that holds no plugin data
-                # (review-merge-throughput.md D and Q3). Only the import and that one TemporaryDirectory call may name
-                # tempfile; both data-path rules stay in force everywhere in the file.
-                for node in ast.parse(source).body:
+            if target := scratch_functions.get(path.relative_to(ROOT).as_posix()):
+                # The isolated merge tree and scratch Git repositories hold no plugin data. Only the import and
+                # one TemporaryDirectory call may name tempfile; both data-path rules stay in force.
+                owner, function = target
+                nodes = ast.parse(source).body
+                for node in nodes:
                     if isinstance(node, ast.Import) and any(a.name == "tempfile" for a in node.names):
                         scratch.update(range(node.lineno, node.end_lineno + 1))
-                    if isinstance(node, ast.FunctionDef) and node.name == "merge_tree_run":
+                if owner is not None:
+                    nodes = [member for node in nodes if isinstance(node, ast.ClassDef) and node.name == owner
+                             for member in node.body]
+                for node in nodes:
+                    if isinstance(node, ast.FunctionDef) and node.name == function:
                         for inner in ast.walk(node):
                             if (isinstance(inner, ast.Call) and isinstance(inner.func, ast.Attribute)
                                     and inner.func.attr == "TemporaryDirectory"
                                     and isinstance(inner.func.value, ast.Name) and inner.func.value.id == "tempfile"):
                                 scratch.update(range(inner.lineno, inner.end_lineno + 1))
+                                break
             for line, text in enumerate(source.splitlines(), 1):
                 if line in allowed:
                     continue
+                temp_uses = len(re.findall(r"\btempfile\b", text))
                 if (re.search(r"\.finolabs/vibecode|FNL_STATE_DIR", text)
-                        or re.search(r"\btempfile\b", text) and line not in scratch):
+                        or (temp_uses and (line not in scratch or temp_uses > 1))):
                     bad.append((str(path.relative_to(ROOT)), line))
         self.assertEqual(bad, [])

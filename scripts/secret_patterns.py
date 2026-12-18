@@ -9,6 +9,8 @@ MAX_BYTES = 8 * 1024 * 1024
 NAME = re.compile(r'^[A-Z][A-Z0-9_]{0,63}$')
 SENSITIVE = re.compile(r'KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL|SESSIONID|SESSID|(?:^|_)(?:PASS|PASSWD|PASSPHRASE|AUTH|COOKIE|COOKIES|SESSION|PRIVATE)(?:_|$)', re.I)
 ANSI = re.compile(r'\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\))')
+NON_ASCII = re.compile(r'[^\x00-\x7f]')
+NEWLINE = re.compile(r'\n')
 TOKEN = r'[A-Za-z0-9+/_=.-]'
 PREFIX = re.compile(r'(?:sk-ant-|sk-|sk_live_|sk_test_|ghp_|gho_|ghu_|ghs_|github_pat_|glpat-|xoxb-|xoxp-|npm_|AKIA|ASIA|AIza)' + TOKEN + r'{16,}')
 BEARER = re.compile(r'Authorization[ \t]*:[ \t]*Bearer[ \t]+' + TOKEN + r'{16,}', re.I)
@@ -58,12 +60,13 @@ def findings(text):
         if '\x1b' in text[pos:match.start()]:
             raise ValueError('unsupported escape')
         pos = match.end()
-    if '\x1b' in text[pos:] or any(0x80 <= ord(c) <= 0x9f or unicodedata.category(c) == 'Cf'
-                                  for c in text[start:]):
+    if '\x1b' in text[pos:] or (not text.isascii() and any(
+            0x80 <= ord(m[0]) <= 0x9f or unicodedata.category(m[0]) == 'Cf'
+            for m in NON_ASCII.finditer(text, start))):
         raise ValueError('unsupported control')
     hits, seen = [], set()
     # Lines always refer to raw input, even when an OSC contains newlines.
-    newlines = [i for i, char in enumerate(text) if char == '\n']
+    newlines = [m.start() for m in NEWLINE.finditer(text)]
     count = 0
 
     def scan(clean, offsets):
@@ -106,14 +109,13 @@ def findings(text):
             if pair_count > MAX_PAIRS:
                 raise ValueError('pair limit')
             name = match['name']
-            line = bisect_right(newlines, offsets[match.start()]) + 1
             group = value_group(match)
             # Prefer false positives; quoted values may include spaces or punctuation.
             if SENSITIVE.search(name) and len(match[group]) >= 16:
                 candidate()
                 add('named_token', *match.span(group), name)
             if '_' in name and NAME.fullmatch(name):
-                named.append((line, match))
+                named.append((bisect_right(newlines, offsets[match.start()]) + 1, match))
         left, windows, names = 0, [], Counter()
         for right, (line, match) in enumerate(named):
             names[match['name']] += 1
@@ -144,7 +146,7 @@ def findings(text):
     return sorted(hits, key=lambda h: (h['line'], h['start'], h['kind']))
 
 
-def redacted(text, hits):
+def redaction_spans(text, hits):
     spans = []
     for hit in hits:
         start, end = hit.get('start'), hit.get('end')
@@ -155,9 +157,14 @@ def redacted(text, hits):
             spans[-1] = (spans[-1][0], max(end, spans[-1][1]))
         else:
             spans.append((start, end))
+    return spans
+
+
+def redacted(text, hits, *, keep_lines=False):
     pieces, previous = [], 0
-    for start, end in spans:
-        pieces.extend((text[previous:start], '[REDACTED]'))
+    for start, end in redaction_spans(text, hits):
+        replacement = '[REDACTED]' + ('\n' * text.count('\n', start, end) if keep_lines else '')
+        pieces.extend((text[previous:start], replacement))
         previous = end
     pieces.append(text[previous:])
     return ''.join(pieces)

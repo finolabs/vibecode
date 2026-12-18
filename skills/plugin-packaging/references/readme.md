@@ -1,6 +1,6 @@
 # README standard and checklist
 
-The README of a plugin or skill repository is read by two audiences: people deciding whether to install it, and AI agents asked to install it for them. This standard fixes the sections both need, in order, and a checklist that proves the README agrees with what the repository ships. Read it on every release (`versioning` "Cadence") and in any pull request that adds, removes or renames a skill, agent, command or host.
+Use this README structure and checklist for readers and agents installing the plugin. Check what ships at every release (`versioning` "Cadence") and in any pull request that adds, removes or renames a skill, agent, command or host.
 
 A repository that is not a plugin or skill package (it has no host manifest) needs only the header, What you get and Install; the other sections it has keep their order. It applies the checklist items that fit and skips the skills, agents, commands and host items.
 
@@ -66,7 +66,7 @@ Run `python3 -I <this skill folder>/scripts/readme_check.py [repository root]`. 
 
 ### Counts and tables
 
-- **C1** (script) Every "N skills", "N skill folders", "N agents" and "N commands" in the README and the manifests' descriptions equals the shipped count. A number that counts something else (skills of one kind, or another repository's) is reworded, for example "13 of the skills", or recorded in the release pull request as a false positive.
+- **C1** (script) Counts in the README and manifest descriptions must match shipped skills, skill folders, agents and commands. In "N skills the model calls, M commands you type", N + M is the shipped skill count. Reword other counts (e.g. "13 of the skills") or note false positives in the release pull request.
 - **C2** (script) Every shipped skill, agent and command appears as a table row `` | `name` | ``, and every row in the Skills, Agents and Commands tables names one that ships. A first cell may name several, each in its own backticks (`` | `status`, `update` | ``), and may carry the `/plugin:` or `$` prefix the host types.
 - **C3** (agent) Each row's "Use it when" agrees with that skill's `description` or that agent's or command's frontmatter.
 
@@ -124,7 +124,9 @@ A house style (colours, catalog, wording rules of an organization) belongs in th
 
 ## In a release
 
-1. Run the script and walk the agent items above on the release branch.
-2. Fix each FAIL in the release pull request. For an item you do not fix, write one line in the pull request body: the item id, why not, and who decides.
-3. List PENDING owner decisions in the release proposal; the release waits for them only when the owner says so.
-4. Rerun the script on the final commit before the tag.
+In `auto`, delegate these steps.
+
+1. Run the script and agent checks on the release branch.
+2. Fix FAILs or record each item ID, reason and decision owner in the release pull request.
+3. List PENDING decisions in the release proposal. Wait for the decisions the owner requires.
+4. Rerun the script before tagging the final commit.

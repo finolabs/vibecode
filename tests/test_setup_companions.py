@@ -44,7 +44,7 @@ class CompanionQuestionsTest(unittest.TestCase):
             self.assertTrue(condition)
             self.assertIn('Fallback:', note)
             if name == '`typesafe-ai`':
-                self.assertEqual(condition, 'Advanced only; never selected by Quick')
+                self.assertEqual(condition, 'on request only')
             else:
                 self.assertIn(condition, CHOICES[:-1])
                 selected.append(condition)
@@ -52,33 +52,17 @@ class CompanionQuestionsTest(unittest.TestCase):
         self.assertEqual(set(selected), set(CHOICES[:-1]))
         self.assertTrue(all(len(line) <= 600 for line in text.splitlines()))
 
-    def test_quick_has_exactly_one_selection_and_at_most_four_followups(self):
+    def test_the_row_prints_without_a_question(self):
         procedure = (REFS / 'features/companions.md').read_text()
-        quick = procedure.split('## Quick (row 22)', 1)[1].split('## Advanced', 1)[0]
-        self.assertEqual(procedure.count('Which kinds of work would you like optional helpers for?'), 1)
-        self.assertEqual(quick.count('multi-select question'), 1)
-        for choice in CHOICES:
-            self.assertIn(choice, quick)
-        for rule in ('at most four', 'five companion questions', 'none preselected',
-                     'setup_features.py decline companions --dry-run', '`--yes --token <full token>`', 'records nothing',
-                     '`/setup companions` always asks again', 'never combine'):
+        row = procedure.split('## The companions row', 1)[1].split('## Review instruments', 1)[0]
+        for rule in ('Printing needs no question', 'verbatim with source, license, pin or absence of a tag, check date and data note',
+                     'records nothing', 'never for install in Antigravity', '`typesafe-ai` only on request',
+                     'what it does for this user', 'concrete example in their stack', 'what it costs or sends', 'fallback'):
+            self.assertIn(rule, row)
+        self.assertNotIn('Ask:', procedure)
+        for rule in ('install everything', 'Install nothing yourself', 'Never execute an install command'):
             self.assertIn(rule, procedure)
-        skill = (REFS / 'menu.md').read_text()
-        self.assertIn('Quick opens `companions` directly', skill)
-        self.assertIn('beginner skips companion questions', skill)
-
-    def test_advanced_interviews_before_the_same_neutral_offer(self):
-        procedure = (REFS / 'features/companions.md').read_text()
-        advanced = procedure.split('## Advanced', 1)[1]
-        for rule in ('skips the Quick selection', 'what it does for this user', 'concrete example in their stack',
-                     'what it costs or sends', 'fallback', 'then the same offer', 'row 24'):
-            self.assertIn(rule, advanced)
-        for rule in ('Yes, show me how to install', 'No, not now', 'only prints', 'records nothing',
-                     'native question tool', 'install everything', 'Install nothing yourself'):
-            self.assertIn(rule, procedure)
-        contract = (REFS / 'interview.md').read_text()
-        for rule in ('none preselected', 'a default, a timeout or an auto-selected option never counts as the yes'):
-            self.assertIn(rule, contract)
+        self.assertIn('| Companions |', (REFS / 'core.md').read_text())
 
     def test_printable_install_commands_are_pinned_table_entries_only(self):
         data = (REFS / 'companions.md').read_text()
@@ -119,20 +103,8 @@ class CompanionQuestionsTest(unittest.TestCase):
         self.assertNotIn("Check the host's official docs for its command", procedure)
         for command in ('codex' + ' review', '/' + 'code-review', '/' + 'security-review'):
             self.assertNotIn('`' + command + '`', procedure)
-        self.assertIn('security-audit', procedure.split('## Advanced', 1)[1])
+        self.assertIn('security-audit', procedure.split('## Review instruments (on request)', 1)[1])
         self.assertIn('Fallback:', data.split('| `security-audit`', 2)[2])
-
-    def test_quick_reason_precedes_offer_and_command_follows_yes_only(self):
-        procedure = (REFS / 'features' / 'companions.md').read_text()
-        quick = procedure.split('## Quick', 1)[1].split('## Shared offer', 1)[0]
-        offer = procedure.split('## Shared offer', 1)[1].split('## Advanced', 1)[0]
-        self.assertIn('show only one line of reason before the question', quick)
-        self.assertIn('print no command before Yes', quick)
-        self.assertIn("the user's explicit No", quick)
-        self.assertLess(quick.index("the user's explicit No"), quick.index('--yes'))
-        self.assertIn('A Yes only prints', offer)
-        for field in ('source', 'license', 'pin', 'check date', 'data note'):
-            self.assertIn(field, offer)
 
     def test_no_executable_script_installs_a_companion(self):
         # Inspect code as data; never execute the printed installation commands.

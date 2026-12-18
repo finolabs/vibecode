@@ -35,9 +35,14 @@ CLI = ('import importlib.util, sys\nfrom pathlib import Path\n'
 HELD = ('import os, sys\nsys.path.insert(0, %r)\nimport heavy_run\nfd = heavy_run.open_lock()\n'
         'who = heavy_run.read_record(fd)\nos.close(fd)\n'
         'held = heavy_run.lock_state() == "held" and bool(who) and who["label"] == sys.argv[2]\n'
-        'slots = [heavy_run.holder(heavy_run.SLOT_NAME %% i) for i in range(1, heavy_run.SLOT_MAX + 1)\n'
-        '         if heavy_run.slot_held(i)]\n'
-        'held = held or any(who and who["label"] == sys.argv[2] for who in slots)\n'
+        'for i in range(1, heavy_run.SLOT_MAX + 1):\n'
+        '    if heavy_run.slot_held(i):\n'
+        '        fd = heavy_run.open_record(heavy_run.SLOT_NAME %% i)\n'
+        '        try:\n'
+        '            who = heavy_run.read_record(fd)\n'
+        '            held = held or bool(who and who["label"] == sys.argv[2])\n'
+        '        finally:\n'
+        '            os.close(fd)\n'
         'open(sys.argv[1], "a").write("%%s %%s\\n" %% (sys.argv[2], held))\n')
 
 
@@ -71,6 +76,41 @@ class VerificationTest(unittest.TestCase):
         patch.start()
         self.addCleanup(patch.stop)
 
+    def large_verification(self, passed, *extra):
+        output = "synthetic test detail café\n" * 200
+        args = ["verify_claim.py", "--brief", "fixture.json", "--base", self.base, "--head", self.head,
+                "--ledger-id", self.dispatch, "--checkout", str(self.checkout), *extra]
+        brief = dict(scope=["target.txt"], tests=[["synthetic"]], criteria=[])
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.object(sys, "argv", args), mock.patch.object(verify, "retire"), \
+                mock.patch.object(verify, "load_brief", return_value=brief), \
+                mock.patch.object(verify, "receipt_covers", return_value=False), \
+                mock.patch.object(verify, "run_test", return_value=(passed, output, 0 if passed else 1)), \
+                mock.patch.object(verify.record, "write_verification"), \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = verify.main()
+        return code, out.getvalue(), err.getvalue()
+
+    def test_large_passing_verification_caps_output_without_changing_full_report(self):
+        code, out, err = self.large_verification(True)
+        self.assertLessEqual(len((out + err).encode()), 4096)
+        self.assertEqual(code, 0)
+        self.assertTrue(out.startswith("PASS verification mechanics"))
+        self.assertTrue(out.rstrip().endswith("use --full."))
+        full_code, full, full_err = self.large_verification(True, "--full")
+        self.assertEqual((full_code, full_err), (code, err))
+        self.assertEqual(full.count("synthetic test detail"), 200)
+
+    def test_large_failed_verification_keeps_all_failed_test_output(self):
+        code, out, err = self.large_verification(False)
+        full_code, full, full_err = self.large_verification(False, "--full")
+        self.assertEqual((code, err), (full_code, full_err))
+        self.assertEqual(code, 1)
+        self.assertGreater(len((out + err).encode()), 4096)
+        self.assertEqual(out.count("synthetic test detail"), 200)
+        self.assertEqual(full.count("synthetic test detail"), 200)
+        self.assertIn("FAIL test 1: exit=1", out)
+
     def cli(self, script, *args):
         """Run a verify_claim.py copy from the command line, its tests launched through the gates-open wrapper."""
         return subprocess.run([sys.executable, '-I', str(self.cli_launcher), str(script), *args],
@@ -86,6 +126,16 @@ class VerificationTest(unittest.TestCase):
 
     def receipt(self):
         return json.loads((self.home / '.finolabs/vibecode/state/verification' / (self.dispatch + '.json')).read_text())
+
+    def test_reuses_arbitrary_command_without_dispatch(self):
+        with mock.patch.dict(os.environ, {'PATH': os.defpath}, clear=True):
+            passed, _, _ = verify.run_test(self.brief['tests'][0], self.checkout, 5)
+            self.assertTrue(passed)
+            self.dispatch = None
+            with mock.patch.object(verify, 'run_test', side_effect=AssertionError('test ran again')):
+                passed, _ = self.run_verify()
+        self.assertTrue(passed)
+        self.assertIn('PASS test 1: exit=0 pass record', self.output.getvalue())
 
     def test_pass_runs_exact_commands_and_stores_only_metadata(self):
         passed, requests = self.run_verify()
@@ -104,7 +154,8 @@ class VerificationTest(unittest.TestCase):
         packet = requests['C1']
         answer = {k: packet[k] for k in ('question', 'evidence_sha256')}
         answer.update(answer='yes', quote='one test passed')
-        self.run_verify(answers={'C1': answer})
+        with contextlib.redirect_stdout(self.output), contextlib.redirect_stderr(self.output):
+            self.assertTrue(verify.complete_host(requests, {'C1': answer}, self.dispatch, self.head, self.checkout))
         self.assertEqual(self.receipt()['criteria'][0]['answer'], 'yes')
 
     def heavy_receipt(self, *runs, dispatch=None, writer=None):
@@ -328,9 +379,10 @@ class VerificationTest(unittest.TestCase):
         self.assertNotIn('FAIL test 1', self.output.getvalue())
         self.assertEqual(self.receipt()['tests'], 'not-run')
 
-    def test_a_test_that_itself_exits_75_or_77_fails_and_is_never_a_wait(self):
-        # heavy_run.py reserves 75 and 77 for its own refusals and reports a command's own 75 or 77 as 1.
-        for code in ('raise SystemExit(75)', 'import sys; print("no test ran"); sys.exit(75)', 'raise SystemExit(77)'):
+    def test_a_test_that_itself_uses_a_reserved_exit_fails_and_is_never_a_wait(self):
+        # heavy_run.py reports a command's own reserved exit as 1.
+        for code in ('raise SystemExit(75)', 'import sys; print("no test ran"); sys.exit(75)',
+                     'raise SystemExit(76)', 'raise SystemExit(77)'):
             with self.subTest(code=code):
                 self.output = io.StringIO()
                 self.brief['tests'] = [[sys.executable, '-c', code]]
@@ -568,7 +620,8 @@ class VerificationTest(unittest.TestCase):
     def test_oversized_combined_evidence_records_failure_without_judging(self):
         for text, count in [('a' * 34000, 2), ('a' * 65500, 1), ('\u1ebf' * 11000, 2)]:
             with self.subTest(size=len(text.encode()), count=count):
-                self.brief['tests'] = [[sys.executable, '-c', f'print({text!r})']] * count
+                self.brief['tests'] = [[sys.executable, '-c', f'print({text!r})', str(index)]
+                                       for index in range(count)]
                 with mock.patch.object(verify, 'ask', side_effect=AssertionError('must not judge incomplete evidence')):
                     passed, requests = self.run_verify(source='jev')
                 self.assertFalse(passed)

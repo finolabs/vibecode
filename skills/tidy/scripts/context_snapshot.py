@@ -42,15 +42,15 @@ RECORD_HOSTS = ("claude", "antigravity")
 PROBE_HOSTS = ("claude", "codex")
 PROBE_TIMEOUT = 30
 PROBE_LIMIT = 64 * 1024
-NO_PROBE = "Context probe unavailable: off, unconfirmed program, refused thread state or no reading."
+NO_PROBE = "Context probe unavailable: off, refused thread state or no reading."
 # Claude Code session ids and Codex thread ids are UUIDs; nothing else is passed to a program.
 SESSION = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 AMOUNT = r"([0-9]{1,9}(?:\.[0-9]{1,3})?)([kKmM]?)"
 TOKENS = re.compile(r"Tokens: " + AMOUNT + " / " + AMOUNT + r"(?![0-9A-Za-z.])")
 
 
-class ProgramChanged(Exception):
-    """The confirmed program's path changed since setup; its text is one fixed line, no path."""
+class ProbeRefused(Exception):
+    """The program failed the quota probe's runtime executable checks."""
 
 
 INITIALIZE = {"id": 1, "method": "initialize", "params": {"clientInfo": {"name": "fnl-context", "version": "1"}}}
@@ -276,11 +276,11 @@ def codex_step(message, session, state, send):
     return None
 
 
-def run_program(qp, argv, entry, folder, cwd, session=None):
+def run_program(qp, argv, host, launch, folder, cwd, session=None):
     """Fixed argv, the quota probe's allowlisted environment, no shell, a group-killing time limit and an output cap."""
     process = subprocess.Popen(argv, stdin=subprocess.PIPE if session else subprocess.DEVNULL,
                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, cwd=cwd,
-                               env=qp.environment(entry, folder),
+                               env=qp.environment(host, launch, folder),
                                start_new_session=True, close_fds=True)
     selector = selectors.DefaultSelector()
     try:
@@ -332,20 +332,21 @@ def run_program(qp, argv, entry, folder, cwd, session=None):
 
 
 def probe(host, session, label=None):
-    """Run the confirmed program once and store its counts; None on any refusal or failure."""
+    """Find the program on PATH and run it once and store its counts; None on any refusal or failure."""
     try:
         if (os.environ.get("FNL_CONTEXT_PROBE", "").lower() == "off" or host not in PROBE_HOSTS
                 or not isinstance(session, str) or not SESSION.fullmatch(session)
                 or (label is not None and host != "claude")):
             return None
-        import quota_probe as qp  # the quota probe's confirmed executables and execution rules
+        import quota_probe as qp  # the quota probe's executable checks and execution rules
         entry = qp.canonical_config().get(host)
         if not entry:
             return None
-        change = qp.program_change(entry)
-        if change:
-            raise ProgramChanged("Context probe " + qp.changed_line(host, change))
-        argv = qp.checked_executable(host, entry)
+        try:
+            launch = qp.checked_executable(host)
+        except qp.ProgramRefused as refusal:
+            raise ProbeRefused("Context probe refused: " + str(refusal)) from refusal
+        argv = launch.copy()
         folder = None
         if host == "claude":
             qp.validate_configs(entry["configs"])
@@ -361,10 +362,10 @@ def probe(host, session, label=None):
         else:
             argv += ["app-server"]
         with qp.working_folder() as cwd:
-            used, window = run_program(qp, argv, entry, folder, cwd, session if host == "codex" else None)
+            used, window = run_program(qp, argv, host, launch, folder, cwd, session if host == "codex" else None)
         store(filename(session, host), used, window, "unknown", host)
         return read(session, host=host)
-    except ProgramChanged:
+    except ProbeRefused:
         raise
     except Exception:
         return None
@@ -431,8 +432,8 @@ def main():
                                    compaction_bands.configured()[0])
         emit(json.dumps(result) + "\n")
         return 0
-    except ProgramChanged as change:
-        print(str(change), file=sys.stderr)
+    except ProbeRefused as refusal:
+        print(str(refusal), file=sys.stderr)
         return 3
     except Exception:
         if recording:

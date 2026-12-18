@@ -21,6 +21,7 @@ from tests.data_root_fixture import account
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'scripts'))
 import delegate_env
+import quota_probe
 import agent_processes
 import away_lease
 import log_scan
@@ -44,11 +45,29 @@ class EndedLineTest(unittest.TestCase):
         self.programs = {}
         for family, name in [('codex', 'codex'), ('antigravity', 'agy')]:
             program = base / name
-            program.symlink_to(sys.executable)
+            program.write_text(f"#!/bin/sh\nexec {shlex.quote(sys.executable)} \"$@\"\n")
+            program.chmod(0o700)
             self.programs[family] = str(program)
         self.ledger.chmod(0o600)
         self.logs = base / 'logs'
         self.source = {'PATH': os.defpath, 'HOME': str(self.home), 'LANG': 'C', 'TMPDIR': str(base)}
+        # Permit the system temporary ancestors while checking the synthetic files.
+        ancestors = {p.stat().st_ino for p in base.parents if p.stat().st_mode & 0o022}
+        original = os.fstat
+        def fstat(fd):
+            info = original(fd)
+            if info.st_ino in ancestors and stat.S_ISDIR(info.st_mode):
+                fields = list(info)
+                fields[0] &= ~0o022
+                return os.stat_result(fields)
+            return info
+        for obj, attr, handler in (
+            (quota_probe, 'excluded', lambda path: None),
+            (os, 'fstat', fstat),
+        ):
+            patch = mock.patch.object(obj, attr, side_effect=handler)
+            patch.start()
+            self.addCleanup(patch.stop)
         self.real_start_drain = delegate_env.start_event_drain
         drain = mock.patch.object(delegate_env, 'start_event_drain')
         self.start_drain = drain.start()
@@ -58,7 +77,7 @@ class EndedLineTest(unittest.TestCase):
         self.ledger.write_text(''.join(json.dumps(row) + '\n' for row in self.starts.values()))
 
     def run_wrapper(self, child, dispatch=DISPATCH, prefix=(), family='codex', options=(), suffix=(), before_family=()):
-        source = dict(self.source)
+        source = {**self.source, "PATH": str(self.home.parent) + os.pathsep + os.defpath}
         if dispatch is not None:
             source['FNL_DISPATCH_ID'] = self.starts[family]['id'] if dispatch == DISPATCH else dispatch
         argv = ['delegate_env.py', *before_family, '--family', family, *options, '--', *prefix, self.programs[family],
@@ -102,6 +121,17 @@ class EndedLineTest(unittest.TestCase):
             self.assertEqual(code, 0)
             self.assertEqual((self.lines()[-1]['id'], self.lines()[-1]['exit']), (DISPATCH, 0))
 
+    def test_quota_exception_is_a_ledger_start_fact_and_the_wrapper_does_not_check_quota(self):
+        import quota_probe
+
+        self.record_program()
+        self.starts['codex']['quota_exception'] = 'owner'
+        self.write_starts()
+        with mock.patch.object(quota_probe, 'quota_state', side_effect=AssertionError('wrapper checked quota')), \
+                mock.patch.object(quota_probe, 'read_family', side_effect=AssertionError('wrapper ran a probe')):
+            self.assertEqual(self.run_wrapper('pass', options=['--dispatch-id', DISPATCH]), 0)
+        self.assertEqual(self.lines()[-1]['event'], 'ended')
+
     def test_conflicting_or_invalid_argument_id_is_refused_before_launch(self):
         self.record_program()
         for arg, inherited in [(DISPATCH, 'd20261112-101500-dcba'), ('invalid', None)]:
@@ -110,7 +140,7 @@ class EndedLineTest(unittest.TestCase):
             self.assertEqual(error.getvalue(), 'delegate_env: refused\n')
             self.assertEqual(len(self.lines()), 2)
 
-    def test_argument_id_requires_recorded_first_executable(self):
+    def test_argument_id_requires_first_path_executable(self):
         self.record_program()
         other = self.home / 'codex'
         other.write_text('#!/bin/sh\nexit 9\n')
@@ -121,23 +151,57 @@ class EndedLineTest(unittest.TestCase):
         self.assertEqual(error.getvalue(), 'delegate_env: refused\n')
         self.assertEqual(len(self.lines()), 2)
 
+    def test_dispatch_program_follows_a_versioned_path_upgrade(self):
+        program = Path(self.programs['codex'])
+        old = program.with_name('0.178.0')
+        new = program.with_name('0.179.0')
+        for target in (old, new):
+            target.write_bytes(b'synthetic binary')
+            target.chmod(0o700)
+        program.unlink()
+        program.symlink_to(old)
+        self.record_program()
+        program.unlink()
+        program.symlink_to(new)
+        with mock.patch.dict(os.environ, {'PATH': str(program.parent)}, clear=True):
+            self.assertEqual(delegate_env.check_dispatch_program('codex', ['codex']), (str(program), [str(new)]))
+
+    def test_dispatch_program_refuses_a_git_worktree(self):
+        self.assert_unsafe_dispatch_program('repository', lambda path: (path.parent / '.git').mkdir())
+
+    def test_dispatch_program_refuses_a_world_writable_file(self):
+        self.assert_unsafe_dispatch_program('mode', lambda path: path.chmod(0o707))
+
+    def assert_unsafe_dispatch_program(self, cause, make_unsafe):
+        program = Path(self.programs['codex'])
+        program.unlink()
+        program.write_bytes(b'synthetic binary')
+        program.chmod(0o700)
+        self.record_program()
+        make_unsafe(program)
+        with mock.patch.dict(os.environ, {'PATH': str(program.parent)}, clear=True), \
+                self.assertRaisesRegex(ValueError, cause):
+            delegate_env.check_dispatch_program('codex', [str(program)])
+
     def test_argument_form_reserves_wrapper_options_and_one_delimiter(self):
         self.record_program()
         ident = ['--dispatch-id', DISPATCH]
         cap = ['--hard-cap-minutes', '1']
-        for kwargs in [
-            dict(before_family=ident),
-            dict(options=[*ident, '--family', 'codex']),
-            dict(options=ident + ident),
-            dict(options=ident + cap + cap),
-            dict(options=[*ident, '--codex-home', 'first', '--codex-home', 'last']),
-            dict(options=[*ident, '--hard-cap-minutes', '--family']),
-            dict(options=['--dispatch-id', '--hard-cap-minutes']),
-            dict(options=[*ident, '--']),
-            dict(options=ident + cap + ['--']),
-            dict(options=ident + cap + ['--family', 'codex']),
-            *(dict(options=ident, suffix=[word]) for word in
-              ('--', '--family', '--family=codex', '--dispatch-id', '--hard-cap-minutes')),
+        order = ': invalid wrapper argument order or format'
+        delimiter = ': extra -- inside the child command'
+        for kwargs, reason in [
+            (dict(before_family=ident), order),
+            (dict(options=[*ident, '--family', 'codex']), order),
+            (dict(options=ident + ident), order),
+            (dict(options=ident + cap + cap), order),
+            (dict(options=[*ident, '--codex-home', 'first', '--codex-home', 'last']), order),
+            (dict(options=[*ident, '--hard-cap-minutes', '--family']), ''),
+            (dict(options=['--dispatch-id', '--hard-cap-minutes']), ''),
+            (dict(options=[*ident, '--']), delimiter),
+            (dict(options=ident + cap + ['--']), delimiter),
+            (dict(options=ident + cap + ['--family', 'codex']), order),
+            *((dict(options=ident, suffix=[word]), '') for word in
+               ('--family', '--family=codex', '--dispatch-id', '--hard-cap-minutes')),
         ]:
             self.write_starts()
             with self.subTest(kwargs=kwargs), contextlib.redirect_stderr(io.StringIO()) as error:
@@ -146,10 +210,23 @@ class EndedLineTest(unittest.TestCase):
                 except SystemExit as refused:
                     code = refused.code
                 self.assertEqual(code, 125)
-                self.assertEqual(error.getvalue(), 'delegate_env: refused\n')
+                self.assertEqual(error.getvalue(), f'delegate_env: refused{reason}\n')
                 self.assertEqual(len(self.lines()), 2)
 
-    def test_argument_id_refuses_an_unrecorded_path_to_the_same_binary(self):
+    def test_wrapper_reports_argument_order_and_child_delimiter_separately(self):
+        self.record_program()
+        ident = ['--dispatch-id', DISPATCH]
+        cases = (
+            (dict(before_family=ident), 'invalid wrapper argument order or format'),
+            (dict(options=ident, suffix=['--', 'synthetic prompt']), 'extra -- inside the child command'),
+        )
+        for kwargs, reason in cases:
+            with self.subTest(reason=reason), contextlib.redirect_stderr(io.StringIO()) as error:
+                self.assertEqual(self.run_wrapper('pass', **kwargs), 125)
+                self.assertEqual(error.getvalue(), f'delegate_env: refused: {reason}\n')
+                self.assertEqual(len(self.lines()), 2)
+
+    def test_argument_id_refuses_a_non_path_alias_to_the_same_binary(self):
         self.record_program()
         alias = self.home / 'codex'
         alias.symlink_to(self.programs['codex'])
@@ -304,7 +381,7 @@ class EndedLineTest(unittest.TestCase):
                 declared = next(line for line in doc_lines if line.startswith('- **Declared '))
                 shell_form, = [form for form in re.findall(r'`([^`]+)`', declared)
                                if '<headless arguments>' in form]
-                commands.append(('python3 -I ' + shell_form.replace('<headless arguments>', command.split('> ', 1)[1]),
+                commands.append(('python3 -I ' + shell_form.replace('<headless arguments>', command.split(maxsplit=1)[1]),
                                  False))
             record = {'event': 'start', 'id': DISPATCH, 'agent': family, 'install': install,
                       'model': routed_model, 'effort': routed_effort, 'kind': 'implement'}
@@ -324,9 +401,10 @@ class EndedLineTest(unittest.TestCase):
                     full = re.sub(r'<([^>]+)>', lambda m: shlex.quote(values[m[1]]), command)
                     argv = shlex.split(full)[2:]
                     start = argv.index('--') + 1
-                    if argv[start] == 'codex':  # The nested review form names the same recorded executable.
-                        argv[start] = executable
-                    expected = argv[start:]
+                    # Exercise the documented command name, with the routed test install
+                    # supplied by the synthetic program lookup.
+                    lookup = (executable, [executable]) if argv[start] == program and family != 'zcode' else None
+                    expected = [executable, *argv[start + 1:]] if lookup else argv[start:]
                     sandbox = types.SimpleNamespace(prefix=['synthetic-sandbox'], env={}, close=mock.Mock())
                     if wrapped:
                         expected = sandbox.prefix + expected
@@ -358,7 +436,7 @@ class EndedLineTest(unittest.TestCase):
                         env = {**self.source, 'FNL_DISPATCH_ID': DISPATCH} if inherited else self.source
                         with mock.patch.dict(os.environ, env, clear=True), \
                                 mock.patch.object(sys, 'argv', actual), \
-                                mock.patch.object(delegate_env, 'check_dispatch_program'), \
+                                mock.patch.object(delegate_env, 'check_dispatch_program', return_value=lookup), \
                                 mock.patch.object(delegate_env.sandbox_policy, 'prepare',
                                                   return_value=sandbox if wrapped else None), \
                                 mock.patch.object(delegate_env, 'stage_event_drain', return_value=None), \
@@ -712,6 +790,41 @@ class EndedLineTest(unittest.TestCase):
         code = self.run_wrapper('import os, signal; os.kill(os.getpid(), signal.SIGTERM)')
         self.assertEqual(code, 1)  # the wrapper's own status is unchanged by this feature
         self.assertEqual(self.lines()[-1]['exit'], -15)
+
+    def test_hard_cap_handles_kill_permission_error_only_if_the_leader_exited(self):
+        for exited in (True, False):
+            with self.subTest(leader_exited=exited):
+                self.write_starts()
+                child = mock.Mock(pid=1234)
+                child.poll.side_effect = [None, None, -signal.SIGTERM if exited else None]
+                child.wait.return_value = -signal.SIGTERM
+                clock = mock.Mock()
+                clock.monotonic.side_effect = [0, 60]
+
+                def send(group, number):
+                    if number == signal.SIGKILL:
+                        clock.sleep.assert_called_once_with(10)
+                        self.assertEqual(child.poll.call_count, 2)
+                        child.wait.assert_not_called()
+                        raise PermissionError
+
+                stderr = io.StringIO()
+                with mock.patch.object(delegate_env, 'time', clock), \
+                        mock.patch.object(subprocess, 'Popen', side_effect=[child, OSError]), \
+                        mock.patch.object(os, 'getpgid', return_value=child.pid), \
+                        mock.patch.object(os, 'killpg', side_effect=send) as killpg, \
+                        contextlib.redirect_stderr(stderr):
+                    code = self.run_wrapper('pass', options=('--hard-cap-minutes', '1'))
+                self.assertEqual(killpg.call_args_list, [mock.call(child.pid, signal.SIGTERM),
+                                                        mock.call(child.pid, signal.SIGKILL)])
+                ended = [line for line in self.lines() if line['event'] == 'ended']
+                if exited:
+                    self.assertEqual((code, stderr.getvalue()), (124, ''))
+                    child.wait.assert_called_once_with()
+                    self.assertEqual([(line['id'], line['exit']) for line in ended], [(DISPATCH, 'hard_cap')])
+                else:
+                    self.assertEqual(code, 125)
+                    self.assertEqual(ended, [])
 
     def guarded_run(self, load, rows, *, config='- Load guard: on\n', ends_at=None, exits_on_term=False):
         self.write_starts()  # each load scenario exercises a separate dispatch

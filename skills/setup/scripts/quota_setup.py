@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Preview resolved quota commands, then apply only that digest-bound plan."""
+"""Preview quota configuration, then apply only that digest-bound plan."""
 import argparse
 try:
     import fcntl
@@ -10,7 +10,6 @@ import json
 import os
 from pathlib import Path
 import re
-import shutil
 import sys
 
 sys.dont_write_bytecode = True
@@ -25,18 +24,7 @@ ON_DEMAND_CONSENT = (
 )
 
 
-def excluded(path):
-    path = Path(path)
-    roots = [Path(p).resolve() for p in ("/tmp", "/var/tmp", "/var/folders")]
-    roots += [dr.account_home() / "Downloads", dr.account_home() / "tmp"]
-    root = dr.consent_root()
-    if root is not None:
-        roots.append(root / "tmp")
-    if any(path == base or base in path.parents for base in roots) or any(p.lower() == "downloads" for p in path.parts):
-        raise ValueError("temporary or downloads path")
-    if any(os.path.lexists(p / ".git") and not (qp.in_homebrew(path) and p == qp.HOMEBREW_PREFIX)
-           for p in path.parents):
-        raise ValueError("repository path")
+VERSION_FOLDER = r"[0-9]{1,6}(?:\.[0-9A-Za-z]{1,12}){0,4}(?:-[0-9A-Za-z]{1,12})?"
 
 
 def package_opt(path):
@@ -45,55 +33,9 @@ def package_opt(path):
     if not path.is_absolute():
         return None
     for index, part in enumerate(path.parts[:-3]):
-        if part == "Cellar" and re.fullmatch(qp.VERSION_FOLDER.pattern + r"(?:_[0-9]+)?", path.parts[index + 2]):
+        if part == "Cellar" and re.fullmatch(VERSION_FOLDER + r"(?:_[0-9]+)?", path.parts[index + 2]):
             return Path(*path.parts[:index], "opt", path.parts[index + 1], *path.parts[index + 3:])
     return None
-
-
-def resolve_executable(agent):
-    if agent not in qp.SOURCES:
-        raise ValueError("agent")
-    # Ignore relative and empty PATH entries; resolution happens only in preview.
-    search = os.pathsep.join(p for p in os.get_exec_path() if Path(p).is_absolute())
-    found = shutil.which(agent, path=search)
-    if not found or Path(found).name != agent:
-        raise ValueError("executable missing or wrong name")
-    excluded(Path(found).absolute())
-    path = Path(found).resolve(strict=True)
-    excluded(path)
-    first = qp.checked_path(path)
-    interpreter = None
-    if first.startswith(b"#!"):
-        words = first[2:].decode().strip().split()
-        if not words or not Path(words[0]).is_absolute():
-            raise ValueError("shebang")
-        if words[0] == "/usr/bin/env":
-            if len(words) != 2 or not re.fullmatch(r"[A-Za-z0-9._+-]+", words[1]):
-                raise ValueError("env shebang")
-            candidate = shutil.which(words[1], path=search)
-            if not candidate:
-                raise ValueError("interpreter missing")
-        elif len(words) == 1:
-            candidate = words[0]
-        else:
-            raise ValueError("interpreter options unsupported")
-        excluded(Path(candidate).absolute())
-        interpreter = str(Path(candidate).resolve(strict=True))
-        excluded(Path(interpreter))
-        qp.checked_path(interpreter)
-    entry = {"executable": str(Path(found).absolute()), "resolved": str(path), "interpreter": interpreter}
-    qp.checked_executable(agent, entry)
-    stable = package_opt(entry["executable"])
-    if stable is not None:
-        try:
-            excluded(stable)
-            if stable.resolve(strict=True) == path:
-                candidate = dict(entry, executable=str(stable))
-                qp.checked_executable(agent, candidate)
-                return candidate
-        except (OSError, RuntimeError, ValueError):
-            pass
-    return entry
 
 
 def read_host():
@@ -103,17 +45,10 @@ def read_host():
         return ""
 
 
-def render(plan, confirmed=False):
+def render(plan):
     lines = ["## Quota probe", "", "- Quota probe: " + plan["choice"], "- Date: " + plan["date"]]
     if plan["choice"] == "on":
         lines.append("- Agents: " + ", ".join(plan["agents"]))
-        for agent, entry in plan["agents"].items():
-            lines.append(f"- Executable {agent}: {entry['executable']}")
-            lines.append(f"- Resolved {agent}: {entry['resolved']}")
-            if confirmed:
-                lines.append(f"- Resolved digest {agent}: {hashlib.sha256(entry['resolved'].encode()).hexdigest()}")
-            if entry["interpreter"]:
-                lines.append(f"- Interpreter {agent}: {entry['interpreter']}")
         for label, path in plan["configs"].items():
             lines.append(f"- Claude config: {label}: {path}")
         for label, path in plan["homes"].items():
@@ -220,7 +155,7 @@ def codex_homes(homes, default):
 
 
 def settings_value(plan):
-    raw = render(plan, confirmed=True).encode()
+    raw = render(plan).encode()
     data, _ = qp.machine_settings.build_conversion(raw, qp.now().date())
     return json.loads(data)["quota_probe"]
 
@@ -248,16 +183,9 @@ def preview(agents, configs=None, off=False, floors=None, homes=None):
     if snap.error is not None and not isinstance(snap.error, FileNotFoundError):
         raise snap.error
     text = snap.host()
-    old = qp.section(text).splitlines() if not snap.converted else []
-    for agent in agents:
-        if any(line.startswith(f"- Executable {agent}: ") for line in old):
-            if not any(line.startswith(f"- Resolved {agent}: ") for line in old):
-                print(f"Quota probe {agent} needs re-preview: missing Resolved record.", file=sys.stderr)
-            elif not any(line.startswith(f"- Resolved digest {agent}: ") for line in old):
-                print(f"Quota probe {agent} needs re-preview: missing Resolved digest.", file=sys.stderr)
     plan = {"choice": "off" if off else "on", "date": qp.now().date().isoformat(),
             "created": qp.stamp(qp.now()), "root": str(root), "host_digest": hashlib.sha256(text.encode()).hexdigest(),
-            "agents": {a: resolve_executable(a) for a in agents} if not off else {}, "configs": folders,
+            "agents": list(agents) if not off else [], "configs": folders,
             "homes": codex, "floors": {} if off else dict(floors or {})}
     validate_plan(plan)
     if snap.converted:
@@ -286,7 +214,8 @@ def validate_plan(plan):
     for mapping in (folders, homes):
         if isinstance(mapping, dict) and any(isinstance(value, str) and qp.has_line_break(value) for pair in mapping.items() for value in pair):
             raise ValueError("newline or carriage return in quota label or path")
-    if (not isinstance(agents, dict) or set(agents) - qp.SOURCES.keys() or not isinstance(folders, dict)
+    if (not isinstance(agents, list) or any(not isinstance(agent, str) or agent not in qp.SOURCES for agent in agents) or len(set(agents)) != len(agents)
+            or not isinstance(folders, dict)
             or not isinstance(homes, dict)):
         raise ValueError("agents")
     floors = plan["floors"]
@@ -298,22 +227,6 @@ def validate_plan(plan):
         return
     if not agents:
         raise ValueError("agents")
-    for agent, entry in agents.items():
-        if not isinstance(entry, dict) or set(entry) != {"executable", "resolved", "interpreter"}:
-            raise ValueError("executable")
-        if any(qp.has_line_break(value) for value in entry.values() if isinstance(value, str)):
-            raise ValueError("newline or carriage return in quota path")
-        path = Path(entry["executable"])
-        if not path.is_absolute() or ".." in path.parts or path.name != agent:
-            raise ValueError("executable missing or wrong name")
-        excluded(path)
-        resolved = path.resolve(strict=True)
-        if str(resolved) != entry["resolved"]:
-            raise ValueError("executable target changed; preview again")
-        excluded(resolved)
-        if entry["interpreter"]:
-            excluded(Path(entry["interpreter"]))
-        qp.checked_executable(agent, entry)
     if "claude" in agents:
         validate_folders(folders)
         if not any(os.path.samefile(path, dr.account_home() / ".claude") for path in folders.values()):
@@ -363,7 +276,7 @@ def apply(plan, supplied_digest, yes=False):
                     text = ""
                 if hashlib.sha256(text.encode()).hexdigest() != plan["host_digest"]:
                     raise ValueError("host changed; preview again")
-                result = replace_section(text, render(plan, confirmed=True)).encode()
+                result = replace_section(text, render(plan)).encode()
                 if len(result) > 262144:
                     raise ValueError("host too large")
                 # Drop the readings of removed or rebound labels before the new section is visible, under the state lock

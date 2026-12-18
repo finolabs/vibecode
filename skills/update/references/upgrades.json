@@ -220,13 +220,13 @@
         {
           "id": "0.2.5/compaction-config",
           "kind": "setup",
-          "text": "Compaction setup now warns when a Claude Code setting or environment variable turns auto-compaction off, so the threshold you choose would never fire; it changes nothing.",
+          "text": "Compaction setup warns when a Claude Code setting or environment variable turns auto-compaction off, so your threshold would never fire.",
           "setup": "/setup compaction"
         },
         {
           "id": "0.2.5/shape",
           "kind": "info",
-          "text": "New shape skill: brainstorming or discussing an idea or design runs an interview through the question tool; the router sends open ideas to it first, and grilling only if you ask for it."
+          "text": "New shape skill: it interviews you about an open idea or design before building."
         },
         {
           "id": "0.2.5/zcode",
@@ -241,7 +241,7 @@
         {
           "id": "0.2.5/dispatch-nudge",
           "kind": "info",
-          "text": "On Claude Code a hook reminds a session, at most every 30 minutes, of its own delegated runs that ended or ran past their budget with no outcome. FNL_DISPATCH_NUDGE=off turns it off."
+          "text": "On Claude Code a hook reminds a session of its own delegated runs that ended or ran past their budget with no outcome. FNL_DISPATCH_NUDGE=off turns it off."
         },
         {
           "id": "0.2.5/afk-check",
@@ -273,7 +273,7 @@
         {
           "id": "0.2.6/afk-end",
           "kind": "info",
-          "text": "afk.py check answers exhausted when a lease's runs or runtime are spent (limit is now only the hourly cap) and adds an end line telling the agent to stop its loop once the lease ends."
+          "text": "afk.py check answers exhausted when a lease's runs are spent (limit is the hourly cap), with an end line telling the agent to stop its loop."
         },
         {
           "id": "0.2.6/setup-beginner",
@@ -288,7 +288,7 @@
         {
           "id": "0.2.6/afk-worktree-cleanup",
           "kind": "info",
-          "text": "With Merge allowed, an install read from the main checkout may remove the worktree of a pull request the lease merged; never the main or current checkout, a forced removal or the install's own."
+          "text": "With Merge allowed, an install read from the main checkout may remove the worktree of a pull request the lease merged."
         }
       ]
     },
@@ -319,18 +319,18 @@
         {
           "id": "0.3.0/same-family-fallback",
           "kind": "info",
-          "text": "Under a lease, the author's own family may review only when every other family shows out of quota; merge_check.py --independent --fallback-family checks that and refuses on anything unknown."
+          "text": "Under a lease, the author's own family may review only when every other family shows out of quota; merge_check.py --independent --fallback-family checks that."
         },
         {
           "id": "0.3.0/matrix-models",
           "kind": "setup",
-          "text": "An agent line in the assignment matrix may now choose a model per kind of work and level (models rules, with a then fallback when a pool is out of quota); add rules only if you want them.",
+          "text": "An agent line in the assignment matrix may now choose a model per kind of work and level (models rules); add rules only if you want them.",
           "setup": "/setup delegation"
         },
         {
           "id": "0.3.0/afk-new-branch",
           "kind": "info",
-          "text": "Under a lease, git switch -c <branch> or git checkout -b <branch> with no start point creates an own work branch when Push and pull requests or Merge is yes; never a default-branch name."
+          "text": "Under a lease, git switch -c <branch> or git checkout -b <branch> with no start point creates an own work branch when Push and pull requests or Merge is yes."
         },
         {
           "id": "0.3.0/afk-test-commands",
@@ -411,7 +411,7 @@
         {
           "id": "0.3.1/repository-moved",
           "kind": "info",
-          "text": "The repository moved to github.com/finolabs/vibecode; the plugin keeps its name finolabs-vibecode. Installs of 0.3.0 and earlier stop seeing update notices, so update those once by hand."
+          "text": "The repository moved to github.com/finolabs/vibecode. Installs of 0.3.0 and earlier stop seeing update notices; update them once by hand."
         }
       ]
     },
@@ -453,7 +453,7 @@
         {
           "id": "0.3.2/afk-check-hook",
           "kind": "info",
-          "text": "Claude Code: under a lease a Bash hook judges each command like afk.py check and denies forms it cannot read in full ($VAR, $(...), xargs, find -exec); commit with -F <file>."
+          "text": "Removed again in 0.3.3: a Claude Code Bash hook judged each command under a lease."
         },
         {
           "id": "0.3.2/proof-nudge",
@@ -469,8 +469,8 @@
         {
           "id": "0.3.2/security-fallback",
           "kind": "setup",
-          "text": "Outside a lease you can record a same-family security fallback for when no other family can review; setup asks it with the review roles.",
-          "setup": "/setup roles"
+          "text": "Outside a lease you can record a same-family security fallback for when no other family can review.",
+          "setup": "/setup project"
         },
         {
           "id": "0.3.2/codex-hook-trust",
@@ -529,17 +529,17 @@
         {
           "id": "0.3.3/afk-goals",
           "kind": "info",
-          "text": "afk keeps a queue per repository (afk.py goal); idle is refused while items are open, a park no longer ends a turn, and only /afk stop ends the lease. /afk start [hours] wakes coordinators."
+          "text": "afk keeps a queue per repository (afk.py goal); idle is refused while items are open, and only /afk stop ends the lease. /afk start [hours] wakes coordinators."
         },
         {
           "id": "0.3.3/instructions-conflict-scan",
           "kind": "info",
-          "text": "/setup instructions now flags lines in your instruction files that stop afk or delegate (merge only where you said so, own away rules, machine facts) and proposes fixes."
+          "text": "/setup instructions flags lines in your instruction files that stop afk or delegate and proposes fixes."
         },
         {
           "id": "0.3.3/ui-review-gate",
           "kind": "info",
-          "text": "New ui-review-gate: a report-only UI review (audit, forms, responsive, WCAG 2.2 AA) with read-only measurement snippets in your host's browser; advisory beside the code and security reviews."
+          "text": "New ui-review-gate: a report-only UI review (audit, forms, responsive, WCAG 2.2 AA) beside the code and security reviews."
         },
         {
           "id": "0.3.3/quota-weekly-floor",
@@ -556,7 +556,7 @@
         {
           "id": "0.3.3/heavy-job-gate",
           "kind": "setup",
-          "text": "On Claude Code you may turn on the heavy-job gate: a heavy command such as docker compose up is refused unless it runs through heavy_run.py. Heavy jobs now wait at a load of 25, not 12.",
+          "text": "On Claude Code you may turn on the heavy-job gate: a heavy command such as docker compose up is refused unless it runs through heavy_run.py.",
           "setup": "/setup delegation"
         },
         {
@@ -597,8 +597,8 @@
         {
           "id": "0.3.5/review-kinds",
           "kind": "info",
-          "text": "Use the review kinds required by the changed files. Optionally assign ui-review and docs-review. Update all installs sharing your host config first; older installs reject matrices with unknown roles.",
-          "setup": "/setup roles"
+          "text": "Use the review kinds required by the changed files. Update all installs sharing your host config first; older installs reject matrices with unknown roles.",
+          "setup": "/setup delegation"
         },
         {
           "id": "0.3.5/codex-hook-trust",
@@ -624,13 +624,13 @@
           "id": "0.3.5/antigravity-desktop",
           "kind": "setup",
           "text": "Antigravity can work and review again through the agybird 0.4.8 desktop app (macOS). To use it, add it back to your helpers in setup; agy -p is only the fallback.",
-          "setup": "/setup roles"
+          "setup": "/setup delegation"
         },
         {
           "id": "0.3.5/plan-role",
           "kind": "setup",
           "text": "Assign plan for Spec Kit specify, clarify, plan, tasks, analyze and checklist. Update all installs sharing your host config first; older installs reject matrices with unknown roles.",
-          "setup": "/setup roles"
+          "setup": "/setup delegation"
         },
         {
           "id": "0.3.5/auto-merge",
@@ -641,30 +641,30 @@
         {
           "id": "0.3.5/setup-defaults",
           "kind": "info",
-          "text": "Setup is shorter: /setup scan proposes the plugin's model ids for you to confirm, and /setup roles offers a recommended assignment to preview and save instead of one question per role.",
-          "setup": "/setup roles"
+          "text": "Setup proposes the plugin's model ids for you to confirm and one recommended assignment.",
+          "setup": "/setup delegation"
         },
         {
           "id": "0.3.5/work-types",
           "kind": "setup",
           "text": "A work preference written as prose in host.md (for example design goes to claudealt first) is not read by routing. Record it as the helper's work types in setup.",
-          "setup": "/setup roles"
+          "setup": "/setup delegation"
         },
         {
           "id": "0.3.5/effort-medium-default",
           "kind": "info",
           "text": "Use the model and effort from route_pick.py for each dispatch. First runs are capped at medium through level 3 and high at levels 4 and 5. Use --retry after a run falls short.",
-          "setup": "/setup roles"
+          "setup": "/setup delegation"
         },
         {
           "id": "0.3.5/review-independence",
           "kind": "info",
-          "text": "Bind a local or desktop session head with ledger.py bind-head --agent <agent>. Keep recognized co-author trailers on non-merge commits. Finish each review with one --review-url per posted comment."
+          "text": "Bind a local or desktop session head with ledger.py bind-head --agent <agent>. Keep co-author trailers on non-merge commits. Finish each review with one --review-url per comment."
         },
         {
           "id": "0.3.5/codex-installs",
           "kind": "setup",
-          "text": "Add an extra Codex home as a codex<suffix> helper, for example codexwork. Register its home in /setup quota for a separate reading. Each of Claude Code and Codex can probe four installs.",
+          "text": "Add an extra Codex home as a codex<suffix> helper. Register its home in /setup quota for a separate reading. Each of Claude Code and Codex can probe four installs.",
           "setup": "/setup delegation"
         },
         {
@@ -675,8 +675,8 @@
         {
           "id": "0.3.5/antigravity-posting-rule",
           "kind": "setup",
-          "text": "If /setup doctor reports antigravity posting rule: warn, rerun the Review posting step to preview and replace stale allow-rules.",
-          "setup": "/setup roles"
+          "text": "If /setup doctor reports antigravity posting rule: warn, rerun the review posting step to preview and replace stale allow-rules.",
+          "setup": "/setup project"
         },
         {
           "id": "0.3.5/brief-review",
@@ -691,29 +691,29 @@
         {
           "id": "0.3.5/command-metrics",
           "kind": "setup",
-          "text": "Existing metrics consent covers merge checks, merges and heavy jobs. FNL_METRICS=off stops recording. FNL_STATE_DIR suppresses command events. Use status purge to remove events and queue tickets.",
+          "text": "Existing metrics consent covers merge checks, merges and heavy jobs. FNL_METRICS=off stops recording; status purge removes events.",
           "setup": "/setup metrics"
         },
         {
           "id": "0.3.5/dispatch-metrics",
           "kind": "info",
-          "text": "Pass the routed effort to ledger.py start --effort. The ledger copies cached quota at start and finish when available. View it with ledger.py summary --scorecard or --quota. No metrics consent needed."
+          "text": "Pass the routed effort to ledger.py start --effort. ledger.py summary --scorecard or --quota shows it; no metrics consent needed."
         },
         {
           "id": "0.3.5/merge-metrics",
           "kind": "info",
-          "text": "After a merge on your go, use auto_merge.py merged --repo <owner/name> --pr <n> from that checkout to record it with metrics consent. The merge check and automatic merge record their own events."
+          "text": "After a merge on your go, auto_merge.py merged --repo <owner/name> --pr <n> from that checkout records it, with metrics consent."
         },
         {
           "id": "0.3.5/heavy-job-metrics",
           "kind": "setup",
-          "text": "Run heavy commands through heavy_run.py for wait, outcome and queue figures. With metrics consent the optional Claude Code gate records denials too. Rerun /setup delegation if you use the gate.",
+          "text": "Run heavy commands through heavy_run.py for wait, outcome and queue figures.",
           "setup": "/setup delegation"
         },
         {
           "id": "0.3.5/dashboard-metrics",
           "kind": "info",
-          "text": "With metrics consent, open the plugin status. Overview shows model x effort, merge outcomes and quota per dispatch. Now shows 14 days of heavy jobs. Older runs can lack effort or quota readings."
+          "text": "Removed in 0.4.0: a status dashboard showed metrics per model and effort."
         },
         {
           "id": "0.3.5/load-guard",
@@ -745,7 +745,7 @@
         {
           "id": "0.3.6/review-carry-checkout",
           "kind": "info",
-          "text": "A review now carries over base merges that change nothing of the pull request. If merge_check.py runs in your CI, check out full history (fetch-depth: 0) and fetch the pull request's head."
+          "text": "A review now carries over base merges that change nothing of the pull request. If merge_check.py runs in CI, check out full history (fetch-depth: 0) and the pull request's head."
         },
         {
           "id": "0.3.6/one-install-at-a-time",
@@ -761,7 +761,7 @@
         {
           "id": "0.3.6/shared-sandbox",
           "kind": "setup",
-          "text": "Optional, macOS: rerun /setup delegation to run delegated agents inside one shared sandbox. You install srt yourself; setup shows the limits first. Off by default. /setup doctor reports its state.",
+          "text": "Optional, macOS: rerun /setup delegation to run delegated agents in one shared sandbox. You install srt; setup shows the limits first. /setup doctor reports its state.",
           "setup": "/setup delegation"
         }
       ]
@@ -772,13 +772,13 @@
         {
           "id": "0.3.7/sandbox-push",
           "kind": "setup",
-          "text": "If the shared sandbox is on, rerun /setup delegation and answer yes to letting delegated runs push to GitHub by themselves, with your gh login. Otherwise they commit and the coordinator pushes.",
+          "text": "With the shared sandbox on, rerun /setup delegation and answer yes to let delegated runs push to GitHub with your gh login. Otherwise the coordinator pushes.",
           "setup": "/setup delegation"
         },
         {
           "id": "0.3.7/release-channel",
           "kind": "info",
-          "text": "/update now installs the official release: on Claude Code and Codex once the catalog pins it, on Antigravity straight from its tag. It also moves a plugin off main. /update dev: development build."
+          "text": "/update installs the official release: on Claude Code and Codex once the catalog pins it, on Antigravity from its tag. It also moves a plugin off main. /update dev: development build."
         },
         {
           "id": "0.3.7/hosted-merge-check",
@@ -842,8 +842,8 @@
         {
           "id": "0.4.0/decision-matrix",
           "kind": "setup",
-          "text": "/setup delegation converts the assignment matrix to decision-matrix.json. Routing reads the current matrix until conversion.",
-          "setup": "/setup delegation",
+          "text": "/setup doctor offers to convert the assignment matrix to decision-matrix.json. Routing reads the current matrix until conversion.",
+          "setup": "/setup doctor",
           "check": ["skills/setup/scripts/upgrade_state.py", "decision-matrix"]
         },
         {
@@ -864,7 +864,7 @@
         {
           "id": "0.4.0/removed-navigator",
           "kind": "removed",
-          "text": "The navigator agent and role were removed: use /advisor goal. A matrix line naming navigator reads as advisor until you save /setup roles again; /setup doctor lists files that name it."
+          "text": "The navigator agent and role were removed: use /advisor goal. A matrix line naming it reads as advisor until you save /setup delegation again; /setup doctor lists files naming it."
         },
         {
           "id": "0.4.0/restore-point-cleanup",
@@ -874,7 +874,7 @@
         {
           "id": "0.4.0/review-kind-required",
           "kind": "info",
-          "text": "ledger.py start --kind review now needs --review-kind (code, security, docs, ui or both); it defaulted to code. Update your scripts or briefs that start a review without it; they exit non-zero."
+          "text": "ledger.py start --kind review now needs --review-kind (code, security, docs, ui or both) and exits non-zero without it. Update scripts and briefs that start reviews."
         },
         {
           "id": "0.4.0/review-reconcile",
@@ -920,6 +920,20 @@
           "kind": "info",
           "text": "Update scripts and kept briefs: ledger.py start needs --level and the routed install; finish reviews with --actual-model <id>; briefs need the worker and foreground rules."
         }
+      ]
+    },
+    {
+      "version": "0.4.1",
+      "items": [
+        {"id": "0.4.1/auto-gate-branch", "kind": "info", "text": "Rerun /setup instructions for the host role. Hand off the rest after reaching 12,000 Markdown characters in a turn, or type /delegate host <task>. A keep opens recognized Bash starts only."},
+        {"id": "0.4.1/quota-exception", "kind": "info", "text": "With probing on, type /delegate on Claude Code to allow a named install below reserve or weekly floor this turn. An afk grant covers one run."},
+        {"id": "0.4.1/keep-missing", "kind": "info", "text": "record.py keep --reason needs-context needs --missing: live-state, user-turns, observed-only or too-large."},
+        {"id": "0.4.1/version-flow", "kind": "info", "text": "With release branches on, run full tests and security once per version. Keep both for hotfixes and one-unit releases. Keep unit security with add=security."},
+        {"id": "0.4.1/setup-three-commands", "kind": "info", "text": "Default: one screen, one yes. Advanced: One table, one yes. A prompt per grant (/setup output). Preview Git in /setup project and check it in /setup doctor."},
+        {"id": "0.4.1/handover-coordinator", "kind": "info", "text": "If the old coordinator is still listed, use afk.py repos coordinator with the verified new session ID."},
+        {"id": "0.4.1/delegate-knowledge", "kind": "info", "text": "Tell delegates to put decisions and lessons in their report and skip knowledge-store writes."},
+        {"id": "0.4.1/release-scale", "kind": "info", "text": "Optional release-scale: update all installs first. 0.4.0 rejects only the project file. Set in /setup project. Confirm in /setup release. Security NEEDS-VALIDATION blocks without a review stance."},
+        {"id": "0.4.1/unit-review", "kind": "info", "text": "Update all installs first. 0.4.0 rejects machine settings with output_cut (/setup output) or release_flow.unit_review (all opt-ins off, shared sandbox included) and project settings with unit-review."}
       ]
     }
   ]

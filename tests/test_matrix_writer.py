@@ -210,6 +210,18 @@ class Apply(Base):
         self.assertEqual(code, 0, err)
         self.assertEqual(self.state().thin, ['review.docs 1-5'])
 
+    def test_a_confirmed_list_has_no_maximum(self):
+        nine = [C('codex', 'gpt-6.2-sol', 'medium'), C('claude', 'claude-opus-5-5', 'medium'),
+                C('antigravity', 'gemini-4-neon', 'medium'), C('codex', 'gpt-6.2-astra', 'medium'),
+                C('claude', 'claude-sonnet-5-5', 'medium'), C('antigravity', 'gemini-4-carbon', 'medium'),
+                C('codex', 'gpt-6.1-terra', 'medium'), C('claude', 'claude-haiku-5-5', 'low'),
+                C('antigravity', 'claude-opus-5-5', 'medium')]
+        cells = {'rows': {'review.docs': {'1-5': nine}}}
+        out, token = self.preview(cells)
+        self.assertNotIn('thin row review.docs', out)
+        self.assertEqual(self.cli('apply', '--cells', self.cells(cells), '--yes', token)[0], 0)
+        self.assertEqual(self.state().data['rows']['review.docs']['1-5'], nine)
+
     def test_newer_schema_is_unsupported_and_apply_refuses(self):
         self.matrix.write_text(json.dumps({'schema': 2}))
         self.matrix.chmod(0o600)
@@ -842,6 +854,7 @@ class DoctorAndUpgrade(Base):
         self.assertEqual(self.step(), self.upgrade.NOT_APPLICABLE)
         self.set_host(LEGACY)
         self.assertIn('source=legacy;', self.row()['reason'])
+        self.assertIn('/setup doctor offers the conversion', self.row()['reason'])  # the one advertised path
         self.assertEqual(self.step(), self.upgrade.OPEN)
         self.convert()
         row = self.row()
@@ -853,6 +866,7 @@ class DoctorAndUpgrade(Base):
         self.set_host(LEGACY + '- antigravity: levels 1-5\n')
         row = self.row()
         self.assertEqual((row['status'], row['reason'].split(';')[0]), ('missing', 'source=legacy-newer'))
+        self.assertIn('/setup doctor offers to convert again', row['reason'])
         self.assertEqual(self.step(), self.upgrade.OPEN)
 
     def test_invalid_and_unsupported_show_the_class(self):

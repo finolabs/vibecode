@@ -11,7 +11,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from tests.data_root_fixture import account
 from unittest import mock
@@ -40,6 +40,62 @@ class LedgerTest(unittest.TestCase):
         if check:
             self.assertEqual(result.returncode, 0, result.stderr)
         return result
+
+    def large_ledger(self, *, finished=False, blocked=False):
+        records = []
+        started = datetime.now(timezone.utc)
+        for index in range(80):
+            dispatch = f"fixture-{index:03d}"
+            records.append(dict(event="start", id=dispatch, ts=started.isoformat(timespec="seconds"),
+                                project="demo", task="measure café output length", budget_min=40,
+                                kind="implement", grade="medium", agent="codex",
+                                model=f"synthetic-model-{index:03d}", reason="routing"))
+            if finished:
+                records.append(dict(event="finish", id=dispatch, ts=(started + timedelta(minutes=1)).isoformat(timespec="seconds"),
+                                    outcome="error" if blocked else "accepted", rework_rounds=0))
+            elif blocked:
+                records.append(dict(event="ended", id=dispatch, ts=(started + timedelta(minutes=1)).isoformat(timespec="seconds"), exit=7))
+        self.path.write_text("".join(json.dumps(row) + "\n" for row in records))
+
+    def test_large_open_and_summary_show_a_verdict_and_keep_full_output(self):
+        for args, finished, prefix in ((("open",), False, "ledger: 80 open dispatches"),
+                                      (("summary",), True, "ledger: 80 finished dispatches"),
+                                      (("summary", "--scorecard"), True, "ledger: 80 finished dispatches")):
+            with self.subTest(args=args):
+                self.large_ledger(finished=finished)
+                short = self.run_ledger(*args)
+                self.assertLessEqual(len((short.stdout + short.stderr).encode()), 4096)
+                full = self.run_ledger(*args, "--full")
+                self.assertGreater(len(full.stdout.encode()), 4096)
+                visible = short.stdout.splitlines()
+                self.assertTrue(visible[0].startswith(prefix))
+                omitted = len(full.stdout.splitlines()) - sum(line in full.stdout.splitlines() for line in visible)
+                self.assertEqual(visible[-1], f"{omitted} items omitted; use --full.")
+                if args[0] == "summary":
+                    self.assertEqual(self.run_ledger(*args, "--json").stdout,
+                                     self.run_ledger(*args, "--json", "--full").stdout)
+
+    def test_open_and_summary_keep_all_blockers_when_they_exceed_the_budget(self):
+        for command, marker in (("open", "ended exit=7"), ("summary", "synthetic-model-")):
+            with self.subTest(command=command):
+                self.large_ledger(finished=command == "summary", blocked=True)
+                default = self.run_ledger(command)
+                full = self.run_ledger(command, "--full")
+                self.assertGreater(len(default.stdout.encode()), 4096)
+                blockers = [line for line in full.stdout.splitlines() if marker in line]
+                self.assertEqual(len(blockers), 80)
+                for line in blockers:
+                    self.assertIn(line, default.stdout.splitlines())
+                self.assertEqual(default.returncode, full.returncode)
+
+    def test_start_help_has_a_short_default_and_a_full_form(self):
+        short = self.run_ledger("start", "--help")
+        self.assertLessEqual(len((short.stdout + short.stderr).encode()), 4096)
+        self.assertTrue(short.stdout.rstrip().endswith("use --full."))
+        full = self.run_ledger("start", "--full", "--help")
+        self.assertGreater(len(full.stdout.encode()), 4096)
+        self.assertIn("decision-matrix row implement.<shape>", " ".join(full.stdout.split()))
+        self.assertEqual(full.stdout, self.run_ledger("start", "--help", "--full").stdout)
 
     def test_log_scan_records_only_status_and_preserves_head_and_receipt_gate(self):
         logs = Path(self.dir.name).resolve() / '.finolabs' / 'logs'
@@ -188,7 +244,7 @@ class LedgerTest(unittest.TestCase):
         self.set_mode("manual")
         scripts = Path(self.dir.name) / "scripts"
         scripts.mkdir()
-        for name in ("ledger.py", "data_root.py", "run_env.py"):
+        for name in ("ledger.py", "data_root.py", "run_env.py", "run_names.py"):
             shutil.copy(LEDGER.parent / name, scripts / name)
         result = subprocess.run([sys.executable, "-I", str(scripts / "ledger.py"), *START],
                                 capture_output=True, text=True, env=self.env)
@@ -1194,6 +1250,52 @@ else:
                         "--agent", "codex", "--model", "gpt-6.1-terra", "--budget", "5", "--level", "2", "--retry")
         self.assertEqual(self.records()[-1]["pick_query"]["kind"], "advisor")
         self.assertTrue(self.records()[-1]["pick_query"]["retry"])
+
+    def test_start_records_head0_and_keep_lines_load_quietly(self):
+        # docs/specs/route-evidence.md part B: a start records the checkout's head; keep lines and older starts
+        # without head0 load without a malformed warning and change no summary.
+        repo = Path(self.dir.name).resolve() / "repo"
+        repo.mkdir()
+        env = {**os.environ, "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull}
+        git = lambda *args: subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True, text=True,
+                                           env=env).stdout.strip()
+        git("init", "-q")
+        git("config", "user.name", "Synthetic Author")
+        git("config", "user.email", "author@example.com")
+        git("commit", "--allow-empty", "-qm", "Base")
+        head = git("rev-parse", "HEAD")
+        self.run_ledger(*START, "--checkout", str(repo))
+        self.assertEqual(self.records()[-1]["head0"], head)
+        self.run_ledger(*START, "--checkout", str(Path(self.dir.name)))
+        self.assertIsNone(self.records()[-1]["head0"])
+        for branch in ("fix/\u00e4nderung", "fix/a+b"):  # names the gate accepts but refs/ ASCII paths do not
+            git("checkout", "-qb", branch)
+            git("commit", "--allow-empty", "-qm", branch)
+            self.run_ledger(*START, "--checkout", str(repo))
+            self.assertEqual(self.records()[-1]["head0"], git("rev-parse", "HEAD"))
+        git("pack-refs", "--all")
+        self.run_ledger(*START, "--checkout", str(repo))
+        self.assertEqual(self.records()[-1]["head0"], git("rev-parse", "HEAD"))
+        git("checkout", "-q", head)
+        before = self.run_ledger("open").stdout
+        with self.path.open("a") as stream:
+            stream.write(json.dumps({"event": "keep", "ts": "2026-12-15T00:00:00+00:00", "project": "demo",
+                                     "kind": "implement", "level": 1, "tasks": 1, "reason": "brief-costs-more",
+                                     "route_by": "table", "head": head, "branch": "0" * 12,
+                                     "checkout_id": None, "coord_session": None}) + "\n")
+            stream.write(json.dumps({"event": "start", "id": "d20261201-000000-0000", "ts": "2026-12-01T00:00:00+00:00",
+                                     "project": "demo", "task": "old", "kind": "implement", "grade": "easy",
+                                     "agent": "codex", "model": "m1", "reason": "routing"}) + "\n")
+        result = self.run_ledger("open")
+        self.assertNotIn("malformed", result.stderr)
+        self.assertIn("d20261201-000000-0000", result.stdout)
+        self.assertEqual(result.stdout.count("\n"), before.count("\n") + 1)
+
+    def test_start_branch_is_validated_and_never_stored(self):
+        result = self.run_ledger(*START, "--branch", "a..b", check=False)
+        self.assertEqual(result.returncode, 2)
+        self.run_ledger(*START, "--branch", "feature/synthetic")
+        self.assertNotIn("feature/synthetic", self.path.read_text())
 
     def test_bind_head_binds_the_current_head_for_review_routing(self):
         # AC4: a desktop or local session binds its head without hand-written implement records.

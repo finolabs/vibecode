@@ -33,6 +33,50 @@ echo '[]'
 READ_ONLY_GIT = {"worktree", "status", "rev-parse", "rev-list", "symbolic-ref", "merge-base"}
 
 
+class SweepOutputTest(unittest.TestCase):
+    def listing(self, blocked, *args):
+        import contextlib
+        import importlib.util
+        import io
+        from unittest.mock import patch
+
+        spec = importlib.util.spec_from_file_location("sweep_output", SWEEP)
+        sweep = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(sweep)
+        paths = [dict(path="/synthetic/demo")] + [
+            dict(path=f"/synthetic/demo-work-{i:03d}") for i in range(80)
+        ]
+
+        def describe(entry, default):
+            return dict(entry, branch="feature-" + entry["path"][-3:], size=(1024, False),
+                        state="dirty" if blocked else "clean", unpushed=(0, True), merged="yes",
+                        forge_head=False, missing=False, locked=False)
+
+        out, err = io.StringIO(), io.StringIO()
+        with patch.multiple(sweep, worktrees=lambda _: paths, default_ref=lambda _: "main",
+                            describe=describe, nesting=lambda *_: None, spellings=lambda _: set()), \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = sweep.main(["list", *args])
+        return code, out.getvalue(), err.getvalue()
+
+    def test_large_listing_keeps_worktrees_and_commands_together(self):
+        code, out, err = self.listing(False)
+        self.assertLessEqual(len((out + err).encode()), 4096)
+        self.assertEqual(code, 0)
+        full = self.listing(False, "--full")[1]
+        self.assertGreater(len(full.encode()), 4096)
+        self.assertEqual(out.splitlines()[0], "worktree_sweep: 80 linked worktree(s)")
+        self.assertEqual(out.count("candidate=yes"), out.count("  git worktree remove -- "))
+        self.assertEqual(out.count("candidate=yes"), out.count("  git branch -d -- "))
+        self.assertEqual(out.splitlines()[-1], f"{80 - out.count('candidate=yes')} items omitted; use --full.")
+
+    def test_large_listing_keeps_every_ineligible_worktree_and_its_reason(self):
+        default = self.listing(True)
+        self.assertGreater(len(default[1].encode()), 4096)
+        self.assertEqual(default, self.listing(True, "--full"))
+        self.assertEqual(default[1].count("candidate=no (dirty)"), 80)
+
+
 class SweepTest(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.TemporaryDirectory()

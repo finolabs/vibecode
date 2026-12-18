@@ -58,7 +58,7 @@ Claude Code [official hooks docs](https://code.claude.com/docs/en/hooks.md), res
 
 ## C. The Homebrew exception to the executable check
 
-`quota_setup.py` (`excluded()`) and `quota_probe.py` (`checked_path`) refuse an executable inside a git work tree. The narrow exception, now in `CLAUDE.md`: the walk from the file up to the root may meet a `.git` only at exactly `/opt/homebrew`; a `.git` at any other level (a tap under `Library/Taps`, a clone) still refuses. The resolved target and any interpreter (for example `node`) must lie inside `/opt/homebrew`, with no symlink leaving it. Every component from the prefix to the file is owned by the user and not world-writable; a component may be group-writable only when its group is `admin` (the stock Homebrew layout is `drwxrwxr-x user admin`, and members of `admin` already hold `sudo`). The preview shows the path for the user to confirm. All other checks stay (owner, no temporary or downloads folder, interpreter rules). The Intel prefix needs no exception (its repository is `/usr/local/Homebrew`, not an ancestor of `bin` or `Cellar`; its modes are unverified).
+The quota probe finds each agent by its command name on PATH at each run. It checks the executable and refuses programs inside a git work tree. The narrow exception, now in `CLAUDE.md`: the walk from the file up to the root may meet a `.git` only at exactly `/opt/homebrew`; a `.git` at any other level (a tap under `Library/Taps`, a clone) still refuses. The resolved target and any interpreter (for example `node`) must lie inside `/opt/homebrew`, with no symlink leaving it. Every component from the prefix to the file is owned by the user and not world-writable; a component may be group-writable only when its group is `admin` (the stock Homebrew layout is `drwxrwxr-x user admin`, and members of `admin` already hold `sudo`). All other checks stay (owner, no temporary or downloads folder, interpreter rules). The Intel prefix needs no exception (its repository is `/usr/local/Homebrew`, not an ancestor of `bin` or `Cellar`; its modes are unverified).
 
 ## D. Not in scope
 
@@ -90,6 +90,10 @@ start; any new network call by the plugin; changing which commands are run.
 
 None blocking. Later: a status-line feed for Claude (documented `rate_limits` fields, account-or-session scope
 unverified); whether Codex hooks expose a rate-limit event.
+
+## Recorded quota outcomes, 15/12/2026
+
+Routing also uses [recorded quota outcomes](quota-outcome.md). The existing cache can supply a reset even when the probe is in backoff or another group has already reset. A recorded outcome supplies no proof to the merge check.
 
 ## Owner decisions, 19/11/2026
 

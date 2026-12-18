@@ -5,7 +5,7 @@ description: Verify before claiming or accepting work. Use before saying done, f
 
 # Checks
 
-A report is a claim. The diff and the test output you read yourself are the evidence.
+A report is a claim. The diff and test output support it. In `auto`, the host accepts delegated work on receipts at the task head (advisory, agent judgment).
 
 Pairs with `tdd` and `diagnosing-bugs` from [mattpocock/skills](https://github.com/mattpocock/skills), which produce the red and green evidence this skill reads.
 
@@ -15,11 +15,12 @@ Pairs with `tdd` and `diagnosing-bugs` from [mattpocock/skills](https://github.c
 
 - **Pick the level first.** Before you run, propose or brief any test, eval or manual trial, take the lowest level of [Test levels](references/proportion.md#test-levels) that answers a question the evidence does not already answer. Level 1 is the default; from level 3 up, say the question, the cost and the stop before you ask. Advisory (agent judgment); in a brief, `handoff`'s `brief_check.py` warns without the line.
 - At checkpoints, run **targeted tests** for the changed code and, from level 2, its traced consumers. Include package lint and unit checks. Use end-to-end tests only for a changed user-facing path. Report coverage gaps and propose a test for changed runtime behavior. Advisory (agent judgment): `scripts/select_tests.py [--base <ref>]` lists modules from the diff.
-- **While fixing**, rerun only the failing test class (or the classes `select_tests.py` suggests when the change sits inside a few functions) after each edit; run the selected modules once when the fix is done, and leave the rest to CI. Advisory (agent judgment).
-- Run a **full suite** only when the owner asks. Use targeted tests for gates and pull requests; CI runs the rest after an authorized push. Propose a full suite if you cannot trace all consumers.
+- **While fixing**, rerun failing classes or those from `select_tests.py --full`. Run selected modules once after the fix. Same-head repeats at a clean checkout exit 76. `verify_claim.py` reuses matching passes.
+- Run a **full suite** only when the owner asks, or at a version's `version-test` stage: once when every unit is merged, and once more at the last head if code changed after it (`coding-router` `version-flow.md`). Use targeted tests for gates and pull requests; CI runs the rest after an authorized push. Propose a full suite if you cannot trace all consumers.
 - Run a stored list (`/setup verify`, any language) with `<this skill folder>/scripts/checks.py run [--changed] [--base <ref>]`; see [references/checks.md](references/checks.md) for `--changed`, lock, light checks, local receipt and pre-push hook, and [references/ci.md](references/ci.md) for a cheaper cloud workflow and `checks.py usage`.
 - Before choosing how many tests to write or run, read [Proportion](references/proportion.md) for regression coverage, timing tests, UI iteration, browsers and fixtures.
 - **Every local test and heavy job**, a light targeted test included, runs through `scripts/heavy_run.py` (`checks.py` and `verify_claim.py` launch theirs through it). A heavy job (listed in `heavy_jobs.gate.commands`, else the built-in list) runs alone per machine at or below the one-minute `Load limit` (default 25); every other command, such as `python3 -m unittest <module> [<module>]`, takes one of `Light slots` (default 3) at or below `Light load` (default 15), and never starts while a heavy job holds or waits for the lock. A running review or delegated run does not block tests.
+For tool choice, follow the tool choice guidance in `coding-router`.
   Run more than two test modules with `run --batch`. Heavy batches run one module at a time. Light batches use free light slots and keep dependent modules together with `--together a,b`. Only plain targeted unittest commands use the lower memory minimum and the macOS fallback described by `delegate` "Heavy jobs". Keep the machine awake.
 
 ## Read the evidence
@@ -44,7 +45,7 @@ Never print, dump, log or assert on the process environment; test synthetic mapp
 
 ## Accepting someone else's work
 
-Before accepting, verify branch, base, criteria per hunk, delegate test output and receipt without rerunning tests (advisory, agent judgment). The delegate writes the receipt `ledger.py finish` checks using `checks.py run --dispatch <id>` for approved lists, else `<this skill folder>/scripts/verify_claim.py`. See [references/accepting.md](references/accepting.md) for the brief, commands, worker receipts and gate.
+Before accepting, verify branch, base, criteria per hunk, delegate test output and receipt without rerunning tests (advisory, agent judgment). The delegate writes the receipt `ledger.py finish` checks with `checks.py run --dispatch <id>` for approved lists or `<this skill folder>/scripts/verify_claim.py`. The host runs either command only for a check the delegate's sandbox cannot run (advisory, agent judgment). See [references/accepting.md](references/accepting.md).
 
 ## Claims
 
