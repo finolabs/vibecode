@@ -5,7 +5,7 @@ Needs: the agent scan (`scan.md`), saved under the one approval; declining it en
 Follow [interview.md](../interview.md) for each approval.
 
 Asked in `/setup project` (G11). Explain pull requests as proposals to add code changes. Per family, one at a time, show the exact setup step before any write.
-When the Agent skills block lacks the posting line (the review gate's standing authority), the first step adds it: its review sentence gains "; reviewers may post code, security, docs and UI reviews", previewed with `instructions_write.py preview --target <file> --content-file <draft> --block "Agent skills"`, applied after the yes with `apply --digest <full digest> --yes`. Ask: "Set up this AI helper to post its own review comments on this repository’s pull requests?"
+The Agent skills posting clause is the review gate's standing authority to post. If absent, the first G11 approval adds it: its review sentence gains "; reviewers may post code, security, docs and UI reviews", previewed with `instructions_write.py preview --target <file> --content-file <draft> --block "Agent skills"`, applied after the yes with `apply --digest <full digest> --yes`. Ask: "Set up this AI helper to post its own review comments on this repository’s pull requests?"
 Yes: Apply the exact shown permission or approved credential injection and posting line, and record the posting state as unverified. A posting check sends the review to GitHub; permission alone proves no successful post.
 No: Leave posting setup unchanged; ask later.
 Undo: Revoke the injected permission or remembered rule and update the posting record.

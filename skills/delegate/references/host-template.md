@@ -8,7 +8,7 @@ Every limit a script reads has a `settings.json` key: under `reviews`, `review_t
 
 ## Machine rules
 
-The parallel run limit, ledger name, task file and display label live in each repository's own settings file (set with `setup delegation`); a `## Limits` section sets nothing (`parallel_slots.py check-config` reports it).
+The parallel run limit, ledger name, task file and display label live in each repository's own settings file (set with `/setup project`); a `## Limits` section sets nothing (`parallel_slots.py check-config` reports it).
 
 - Machine role: <daily workstation | CI box>. Heavy jobs at one time: <1>.
 - Heavy jobs: <container-backed suites, scale measurements, end-to-end suites>.

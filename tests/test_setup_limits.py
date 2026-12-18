@@ -916,6 +916,21 @@ class ReadOnlyTableDisplayTests(unittest.TestCase):
         steps = [recommended.index(text) for text in ("Only after the one approval", "`preview ", "`apply`")]
         self.assertEqual(steps, sorted(steps))
 
+    def test_edited_matrix_rows_wait_for_approval_before_preview(self):
+        matrix = (REFS / "matrix.md").read_text()
+        assignment = section(matrix, "Before asking for approval", "Moving from the old sections")
+        before, after = assignment.split("Only after Yes", 1)
+        self.assertIn("matrix_setup.py validate", before)
+        self.assertIn("Read the rules back", before)
+        self.assertNotIn("matrix_setup.py preview", before)
+        self.assertLess(after.index("matrix_setup.py preview"), after.index("matrix_setup.py apply"))
+        cells = section(matrix, "4. **Discuss and adjust**", "Every write takes")
+        before, after = cells.split("Only after Yes", 1)
+        self.assertIn("read back the edited cells", before)
+        self.assertIn("On No, stop.", before)
+        self.assertNotIn("matrix_setup.py preview", before)
+        self.assertLess(after.index("matrix_setup.py preview --cells"), after.index("matrix_setup.py apply --cells"))
+
     def test_every_row_display_creates_nothing_and_starts_no_program(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)

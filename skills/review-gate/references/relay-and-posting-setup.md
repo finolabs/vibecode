@@ -22,6 +22,4 @@ A relay needs a dated rule in the default branch's agent context file or the own
 
 Before recording `yes`, the coordinator calls `post_review.posting_verified(comments, expected_identity, expected_marker)` with the family's exact marker and the identity the user expected, after observing the comment on the intended PR. The pure function requires both; a marker posted by a coordinator does not verify the reviewer's identity. A configured permission or enabled setting is not proof. Reading the PR, associating the marker with the family and calling the function before setup writes are advisory (agent judgment); the function enforces the supplied evidence check.
 
-## Adoption
-
-Where the repository has not adopted it, ask the user once whether to add that line (`setup` writes it) before posting. It grants no authority to merge, which stays with the owner unless auto-merge is on ([merge-check.md](merge-check.md) "Auto-merge").
+The Agent skills posting clause grants standing authority to post. If it is absent, use the review posting grant in `/setup project` before posting. Gate adoption and merge authority are separate.

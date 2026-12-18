@@ -89,7 +89,8 @@ The skill folders and their purposes match the README.
 | Gather units on one release branch or use a local development build | `/setup release` for this repository, or user setup for defaults. `dev_build.py show` reads settings and approvals. | |
 | Set Full or Light unit reviews or tests on request | Advanced in `/setup release`; `project_progress.py settings --show release` shows the saved policy | |
 | Set the release scale and review stance | `/setup project` first and `/setup release` on each new release branch. `project_progress.py settings --show release` shows the approved scale. | |
-| Set concurrent-run total and optional family caps, or the assignment matrix | `/setup delegation` | |
+| Set the concurrent-run total and optional family caps | `/setup project` | |
+| Edit the assignment matrix | `/setup delegation` | |
 | Read how much quota each agent has left before routing, or stop using one install before its week runs out | `/setup quota` (opt-in, off by default; `--weekly-floor` per install) | |
 | Turn usage metrics on or off | `/setup metrics` for consent and `usage.py consent --revoke --yes` to withdraw after confirmation | |
 | Optional companion skills from other packs | `/setup companions` (questions and install commands only; installs nothing) | |

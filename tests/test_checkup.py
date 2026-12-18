@@ -1365,6 +1365,20 @@ class CheckupTest(unittest.TestCase):
         self.write(self.repo / "AGENTS.md", "## Agent skills\n\n" + paragraph + "\n")
         self.assertEqual(self.setup_item("review adoption")["status"], "ok")
 
+    def test_review_posting_authority_requires_the_clause_in_agent_skills(self):
+        adoption = 'Pull requests follow `review-gate` "Pull requests"'
+        clause = "reviewers may post code, security, docs and UI reviews"
+        for suffix, expected in (
+            (".\n", "missing"),
+            (f".\n\n## Examples\n\n{adoption}; {clause}.\n", "missing"),
+            (f"; {clause}.\n", "ok"),
+        ):
+            with self.subTest(expected=expected, suffix=suffix):
+                self.write(self.repo / "AGENTS.md", f"## Agent skills\n\n{adoption}{suffix}")
+                rows = {row["check"]: row["status"] for row in self.data()["setup"]}
+                self.assertEqual(rows["review adoption"], "ok")
+                self.assertEqual(rows.get("review posting authority"), expected)
+
     def test_repo_adoption_and_user_instruction_pointers(self):
         self.write(self.repo / "CLAUDE.md", "## Agent skills\n\n"
                    "Pull requests follow `review-gate` \"Pull requests\".\n")

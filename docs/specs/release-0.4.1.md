@@ -1,6 +1,6 @@
 # Release 0.4.1
 
-Status: in progress; the version branch includes the 44 merged pull requests listed below, and the release gates are open.
+Status: in progress; the version branch includes the 46 merged pull requests listed below, and the release gates are open.
 
 ## Why 0.4.1
 
@@ -8,7 +8,7 @@ Setup offers Default or Advanced and previews project Git changes. Release branc
 
 ## Already merged
 
-The 41 pull request merges in `v0.4.0..dc993d8d` on the original release branch, followed by #641–#643, in landing order.
+The 41 pull request merges in `v0.4.0..dc993d8d` on the original release branch, followed by #641–#644 and the release review fix, in landing order.
 
 | PR | Merge | What users see |
 | --- | --- | --- |
@@ -56,6 +56,8 @@ The 41 pull request merges in `v0.4.0..dc993d8d` on the original release branch,
 | #641 | `c7d91987` | Aligns the version manifests, changelog, release record and product documentation with 0.4.1. |
 | #642 | `0b936fcd` | Corrects the upgrade warning and setup pages for settings compatibility and prerequisites. |
 | #643 | `b9540009` | Updates the ten release diagrams in both themes and their README descriptions. |
+| #644 | `f6b00b9f` | Tracks writes and checkout changes across shell function definitions and calls, and gives each merged unit its own release merge-check deadline. |
+| fix PR (this one) | Pending | Separates review posting authority from gate adoption, puts matrix edit approval before previews, and points parallel capacity settings to project setup. |
 
 ## Release gate
 
@@ -116,6 +118,12 @@ The original review covered the 29 merges through `4a6cd3c6`. The rows below rec
 | Handoff brief template | #640. Review stance and fallback. | Merged | Review briefs include the stance or state the fallback. |
 | Setup interview references | #640. Core, project and release interviews. | Merged | Setup proposes scale and stance together and confirms them for the next release branch. |
 | Project settings readers and review brief output | #640. All settings reader copies and the brief generator. | Merged | Readers accept five scale fields or all eight fields. Needed review briefs print saved values and give fallback guidance when the saved stance is absent. |
+
+| Route evidence, host-role gate and troubleshooting | #644. Bash functions and checkout tracking. | Guidance and tests updated in #644 | Reviewed against the merged parser behavior. |
+| Version flow and changelog | #644. Per-unit merge-check deadline. | Updated in #644 | Both describe a separate budget for each merged unit. |
+| Review gate, posting setup and doctor | fix PR (this one). Posting clause, gate adoption and the doctor report. | Updated here | Posting authority comes from the G11 clause in the Agent skills block. |
+| Setup matrix guidance and help | fix PR (this one). Read-back, approval and preview order. | Updated here | Assignment validation and edited-cell read-back precede approval. |
+| README, Help map and delegation references | fix PR (this one). Parallel capacity and assignment entry points. | Updated here | The total and family caps live in project setup. Assignment edits live under delegation. |
 
 ### Diagrams
 
