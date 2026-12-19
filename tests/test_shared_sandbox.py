@@ -32,7 +32,7 @@ DISPATCH = 'd20261203-101500-abcd'
 VERSION = '0.0.83'
 BYPASS = '--dangerously-bypass-approvals-and-sandbox'
 AGY_SKIP_PERMISSIONS = '--dangerously-skip-permissions'
-REFUSED_LINE = re.compile(re.escape(sp.UNAVAILABLE) + r' \(cause: ([a-zA-Z ,]+)\); [a-z /.:,-]+\n')
+REFUSED_LINE = re.compile(re.escape(sp.UNAVAILABLE) + r" \(cause: ([a-zA-Z ,]+)\); [a-z /.:,'-]+\n")
 SHIPPED_PLATFORMS = sp.PLATFORMS
 
 FAKE_SRT = '''#!{python}
@@ -170,7 +170,7 @@ class SandboxFixture(unittest.TestCase):
             self.assertEqual(line, sp.refusal(cause) + '\n')
             self.assertEqual(found.group(1), cause)
         self.assertNotIn('FNL_SHARED_SANDBOX', line)
-        self.assertNotIn('/', line.replace('/setup', ''))
+        self.assertNotIn('/', line.replace('/setup', '').replace('logs/', ''))
         self.assertNotIn(str(self.base), line)
 
     def assert_clean(self):
@@ -180,6 +180,23 @@ class SandboxFixture(unittest.TestCase):
 
 
 class SharedSandboxTest(SandboxFixture):
+    def test_codex_last_message_requires_a_writable_folder_when_wrapped(self):
+        self.config()
+        prefix = [str(self.bin / 'codex'), 'exec']
+        outside = self.base / 'last-message.txt'
+        self.assert_refused(*prefix, '-o', str(outside), 'a brief', cause='output outside sandbox')
+        self.assert_refused(*prefix, f'--output-last-message={outside}', 'a brief', cause='output outside sandbox')
+        (self.worktree / 'redirect').symlink_to(self.base, target_is_directory=True)
+        self.assert_refused(*prefix, '-o', 'redirect/last-message.txt', 'a brief', cause='output outside sandbox')
+        for option in (['-o', 'last-message.txt'],
+                       ['--output-last-message', str(self.root / 'logs/last-message.txt')]):
+            with self.subTest(option=option):
+                command = [*prefix, *option, 'a brief']
+                self.assertEqual(self.run_wrapper(*command), (3, ''))
+                self.assertEqual(self.rows('agent')[-1]['argv'], command)
+        self.config(state='off')
+        self.assertEqual(self.run_wrapper(*prefix, '-o', str(outside), 'a brief'), (3, ''))
+
     # 1. Off
 
     def test_off_runs_the_argv_unchanged(self):

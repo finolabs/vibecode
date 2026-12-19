@@ -526,6 +526,16 @@ def stdin_is_file():
         return False
 
 
+def check_codex_output(command, policy):
+    """Check directory grants for Codex's last-message file, relative to the launch directory."""
+    writable = policy['filesystem']['allowWrite']
+    for output in sandbox_policy.values(command, '-o', '--output-last-message', joined_short=True):
+        parent = Path(os.path.realpath(output)).parent
+        if output and not any(sandbox_policy.inside(parent, folder) and not Path(folder).is_file()
+                              for folder in writable):
+            raise sandbox_policy.Unavailable('output outside sandbox')
+
+
 def main():
     from run_env import refuse_in_worker_mode  # docs/specs/worker-mode.md B1
     refuse_in_worker_mode()
@@ -590,6 +600,8 @@ def main():
         prepare_logs()
         sandbox = sandbox_policy.prepare(args.family, argv, env)
         if sandbox is not None:
+            if args.family == 'codex':
+                check_codex_output(sandbox_policy.agent_command(argv), sandbox.policy)
             env.update(sandbox.env)
         else:
             argv, copies = sandbox_policy.pin_settings(args.family, argv)

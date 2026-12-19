@@ -31,8 +31,10 @@ UNAVAILABLE = 'delegate_env: refused: the shared sandbox is on but could not be 
 # The causes a refusal may name: the fixed messages this module raises, matched by exact string. Any other error is
 # `unknown`; no exception text, path, argument or environment value ever reaches the line an agent reads.
 CAUSES = ('another checkout', 'another install', 'unknown install', 'srt changed', 'policy refused', 'missing command',
-          'unsupported', 'unsupported platform, data root or HOME', 'refused settings', 'not executable')
-FIX = {'another checkout': 'start the run from inside the checkout it works on'}
+          'unsupported', 'unsupported platform, data root or HOME', 'refused settings', 'not executable',
+          'output outside sandbox')
+FIX = {'another checkout': 'start the run from inside the checkout it works on',
+       'output outside sandbox': "write the last message under the run's worktree or the data root's logs/"}
 REPORT = 'do not turn the sandbox off: report this line to the user, who can run /setup doctor'
 # The heavy-job lock files `heavy_run.py` opens in the plugin's fixed folder: each one writable, never the folder.
 LOCK_FILES = ('heavy.lock', 'heavy-intent.lock', *(f'light-{index}.lock' for index in range(1, 7)))
@@ -238,13 +240,16 @@ def program_name(argv):
     return next((Path(item).name for item in agent_command(argv)[:1]), None)
 
 
-def values(argv, *names):
+def values(argv, *names, joined_short=False):
     """Every value the command line gives an option, in both spellings."""
     found = []
     for index, item in enumerate(argv):
         if item in names:
             found.append(argv[index + 1] if index + 1 < len(argv) else '')
         found += [item[len(name) + 1:] for name in names if len(name) > 2 and item.startswith(name + '=')]
+        if joined_short:
+            found += [item[2:].removeprefix('=') for name in names
+                      if len(name) == 2 and item.startswith(name) and item != name]
     return found
 
 
