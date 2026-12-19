@@ -627,6 +627,15 @@ def start_dispatch(args, *, quota_exception=None):
     family = "claude" if args.agent in ("claude", "claude-session", "subagent") else args.agent
     if manual and family != (args.coordinator or "claude") and args.route_by != "user":
         sys.exit("Delegation mode is manual: another agent family needs --route-by user")
+    import quota_probe
+    import route_pick
+    runner = args.install or family
+    if (runner.startswith(family) and quota_probe._agent(family) in quota_probe.SOURCES
+            and quota_probe.config()):
+        text = route_pick.host_text()
+        _, unread = route_pick.refresh_quota(text, (runner,), route_pick.routing_evidence(text))
+        if runner in unread and quota_exception is None and quota_probe.config():
+            sys.exit(f"ledger: refused: quota unread; run quota_probe.py read --family {unread[runner]}")
     picked, notice = pick_fields(args)
     warnings = label_warnings(args)
     snapshot = quota_snapshot(args.agent, args.install, args.model)  # never raises; None leaves the key out

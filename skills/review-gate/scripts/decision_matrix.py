@@ -465,6 +465,16 @@ def with_recorded_quota(lines):
         return lines
 
 
+QUOTA_UNREAD = "quota unread"
+QUOTA_UNREAD_PREFIX = "Unread quota install "
+
+
+def blocked_quota_drop(lines, install, model):
+    if QUOTA_UNREAD_PREFIX + install in lines:
+        return QUOTA_UNREAD
+    return recorded_quota_drop(lines, install, model)
+
+
 def recorded_quota_drop(lines, install, model):
     if not isinstance(lines, (list, tuple)) or not lines or not lines[-1].startswith(RECORDED_QUOTA):
         return None
@@ -525,7 +535,7 @@ def legacy_runs(text, lines, kind, level, work_type=None, dispatcher=None, retry
                 found.append(run)
                 continue
             for option in offered:
-                option.drop = recorded_quota_drop(lines, agent, option.model)
+                option.drop = blocked_quota_drop(lines, agent, option.model)
                 option.state = ("out" if option.drop else
                                 quota_of(lines, agent, option.model, (configured or {}).get(option.family),
                                          quota_exception=quota_exception))
@@ -1699,7 +1709,7 @@ def member_drop(ctx, row, cand, member, first_explicit, quota=False, authors=Tru
         if ctx.coordinator and family == ctx.coordinator and not named:
             return "coordinator family"
     if quota:
-        recorded = recorded_quota_drop(ctx.lines, member, shown)
+        recorded = blocked_quota_drop(ctx.lines, member, shown)
         if recorded:
             return recorded
         state = quota_state(ctx, member, cand)
@@ -1844,7 +1854,7 @@ def dispatch(ctx, row, cands):
             member = cand.install
             explicit = [firsts.get(model_family(family_of(member), printed(member, c.model, c.effort))) is c
                         for c in slot]
-            reasons = [member_drop(ctx, row, c, member, e, authors=False) or recorded_quota_drop(
+            reasons = [member_drop(ctx, row, c, member, e, authors=False) or blocked_quota_drop(
                 ctx.lines, member, printed(member, c.model, c.effort)) for c, e in zip(slot, explicit)]
             states = []
             for option, reason in zip(slot, reasons):
@@ -2138,7 +2148,7 @@ def legacy_entries(ctx, row, level, work_type, retry=False, reach=True):
 
 
 def quota_drop(lines, install, model, *, quota_exception=None):
-    recorded = recorded_quota_drop(lines, install, model)
+    recorded = blocked_quota_drop(lines, install, model)
     if recorded:
         return recorded
     state = quota_of(lines, install, model, quota_exception=quota_exception)
@@ -2574,7 +2584,7 @@ def review_states(text, lines, kind, level=None, current=None, configured=None, 
     source = source or source_state(text, None)
 
     def state(family, install, model):
-        reason = recorded_quota_drop(lines, install, model) if install is not None else None
+        reason = blocked_quota_drop(lines, install, model) if install is not None else None
         if reason:
             if recorded_drops is not None:
                 recorded_drops.append((install, reason))

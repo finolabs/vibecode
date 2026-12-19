@@ -43,10 +43,7 @@ Claude Code [official hooks docs](https://code.claude.com/docs/en/hooks.md), res
 - The session-start and `PostToolUse` hooks stop starting workers: they keep reading the cache only. The worker
   code, its nonce guard (`FNL_QUOTA_WORKER`, imported today by `session_start.py`, `metrics_hook.py`, `update_check.py`, `auto_gate_hook.py` and `precompact.py`) and its tests are removed, each importer updated; the guard test that no hook starts a
   worker is kept and strengthened (no hook starts any process).
-- `delegate` Route step 4 now says: before routing, for each candidate family run
-  `quota_probe.py read --family <f>` (advisory, agent judgment; the script enforces the age, backoff and limits),
-  then `quota_probe.py status`; honor markers (part B); a reading with a future measurement or any group reset that has passed is `unverified`; the user's own
-  statement wins. A delegated headless run reads and does not start readings (advisory, agent judgment; the script enforces the age and busy rules for everyone). Autopilot (`autopilot.md`) stops on a missing reading, so it runs `read` first.
+- Owner decision, 19/12/2026. With the probe on, `route_pick.py pick` and `ledger.py start` read quota in process for each candidate family and the dispatched family, respectively, when its cached reading is older than 30 minutes or missing. An install still without a successful reading of at most 30 minutes is dropped from the pick and refused at start. An install with no plan limits and a run covered by the owner's quota exception pass the freshness check. Off or unresolved settings disable this check and these reads.
 
 ## B. The rate-limit marker
 
