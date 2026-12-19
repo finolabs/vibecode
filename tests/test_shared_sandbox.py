@@ -4,7 +4,6 @@ A fake `srt` and fake agent commands record what they were given (of the environ
 sandbox or load.
 """
 import contextlib
-import hashlib
 import io
 import json
 import os
@@ -26,6 +25,7 @@ sys.path.insert(0, str(ROOT / 'scripts'))
 import agent_processes
 import delegate_env
 import log_scan
+import quota_probe
 import sandbox_policy as sp
 
 DISPATCH = 'd20261203-101500-abcd'
@@ -1255,15 +1255,41 @@ class SharedSandboxTest(SandboxFixture):
 
     # 7. Load guard
 
-    def test_recorded_programs_run_inside_srt_with_an_argument_id(self):
+    def test_routed_programs_run_inside_srt_with_an_argument_id(self):
+        # Permit the system temporary ancestors while checking the synthetic files.
+        ancestors = {(info.st_dev, info.st_ino) for info in (path.stat() for path in self.base.parents)
+                     if info.st_mode & 0o022}
+        original_fstat = os.fstat
+        original_excluded = quota_probe.excluded
+        original_checked_path = quota_probe.checked_path
+        interpreter = Path(sys.executable).resolve()
+
+        def fstat(fd):
+            info = original_fstat(fd)
+            if stat.S_ISDIR(info.st_mode) and (info.st_dev, info.st_ino) in ancestors:
+                fields = list(info)
+                fields[0] &= ~0o022
+                return os.stat_result(fields)
+            return info
+
+        def excluded(path):
+            if Path(path) != interpreter and self.bin not in Path(path).parents:
+                original_excluded(path)
+
+        def checked_path(path, **kwargs):
+            # The fake agents use this runner's Python, which may be installed group-writable.
+            if Path(path) == interpreter and not kwargs.get('directory') and not kwargs.get('owner'):
+                return b''
+            return original_checked_path(path, **kwargs)
+
+        for obj, attr, handler in ((quota_probe, 'excluded', excluded), (os, 'fstat', fstat),
+                                   (quota_probe, 'checked_path', checked_path)):
+            patch = mock.patch.object(obj, attr, side_effect=handler)
+            patch.start()
+            self.addCleanup(patch.stop)
+
         self.source.pop('FNL_DISPATCH_ID')
-        entries = ['## Quota probe', '- Quota probe: on', '- Date: 2026-12-08', '- Agents: codex, agy']
-        for name in ('codex', 'agy'):
-            path = str(self.bin / name)
-            digest = hashlib.sha256(path.encode()).hexdigest()
-            entries.extend([f'- Executable {name}: {path}', f'- Resolved {name}: {path}',
-                            f'- Resolved digest {name}: {digest}'])
-        self.config(before='\n'.join(entries) + '\n\n')
+        self.config(before='## Quota probe\n- Quota probe: on\n- Date: 2026-12-08\n- Agents: codex, agy\n\n')
         for family, name, args in [('codex', 'codex', ['exec', BYPASS]),
                                    ('antigravity', 'agy', ['-p', 'brief', AGY_SKIP_PERMISSIONS])]:
             with self.subTest(family=family):
