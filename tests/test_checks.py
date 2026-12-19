@@ -1015,17 +1015,18 @@ class ChecksRunTest(unittest.TestCase):
         for ident in (first, second):
             code, out, err = self.run_cli(module, 'run', '--dispatch', ident)
             self.assertEqual(code, 0, out + err)
-        # One launch per check, in order. The heavy check holds the exclusive lock; the light one holds a light slot, or
-        # the exclusive lock when light slots are unavailable (heavy-jobs.md, "Light slots").
-        self.assertEqual([line.rsplit(' ', 1)[0] for line in launches()], ['check a', 'check b'] * 2)
-        kinds = [line.rsplit(' ', 1)[1] for line in launches()]
-        self.assertEqual(kinds[1::2], ['exclusive', 'exclusive'])
-        self.assertTrue(set(kinds[0::2]) <= {'light', 'exclusive'}, kinds)
+        self.assertIn('check a: passed per the heavy_run.py pass record.', out)
+        self.assertIn('check b: passed per the heavy_run.py pass record.', out)
+        # The first dispatch launches both checks under the lock. The second reuses both passes.
+        names, kinds = zip(*(line.rsplit(' ', 1) for line in launches()))
+        self.assertEqual(names, ('check a', 'check b'))
+        self.assertEqual(kinds[1], 'exclusive')
+        self.assertIn(kinds[0], {'light', 'exclusive'})
         done = self.accept(first, self.repo)
         self.assertEqual(done.returncode, 0, done.stderr)
         self.commit_empty('Move after the run')
         self.assertNotEqual(self.accept(second, self.repo).returncode, 0)  # the receipt names an older head
-        self.assertEqual(len(launches()), 4)  # acceptance launched no check
+        self.assertEqual(len(launches()), 2)  # acceptance launched no check
 
     def commit_empty(self, message):
         self.git('-c', 'user.name=Synthetic', '-c', 'user.email=synthetic@example.com', 'commit', '-q',

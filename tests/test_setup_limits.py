@@ -40,7 +40,6 @@ INVENTORY = [
     (3, GATE_CONSENT, "mode.md"),
     (5, "Let Antigravity run this exact test command again in this repository without asking?", "features/delegation.md"),
     (6, "Let this plugin check your AI usage limits before sharing work with helpers?", "features/quota.md"),
-    (6, "Use the programs at the locations shown to check your AI usage limits?", "features/quota.md"),
     (8, "Let your AI provider review your saved instructions during setup checks?", "features/instruction-check.md"),
     (9, "Set up this AI helper to post its own review comments on this repository’s pull requests?", "features/review-posting.md"),
     (10, "Let this plugin keep a private record of how its skills and helpers are used on this computer?", "features/metrics.md"),

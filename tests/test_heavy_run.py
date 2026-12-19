@@ -33,6 +33,8 @@ def quiet(err):
 
 
 class HeavyRunBase(unittest.TestCase):
+    track_passes = False
+
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
@@ -42,6 +44,12 @@ class HeavyRunBase(unittest.TestCase):
         patch = mock.patch.dict(os.environ, {'PATH': os.environ.get('PATH', '')}, clear=True)
         patch.start()
         self.addCleanup(patch.stop)
+        # Lock and resource fixtures exercise child launches, often with a patched Popen.
+        # PassRecordTest exercises the real Git probes in its own temporary checkout.
+        if not self.track_passes:
+            lookup = mock.patch.object(heavy.pass_records, 'pass_checkout', return_value=None)
+            lookup.start()
+            self.addCleanup(lookup.stop)
         self.load = 1.0
         self.free = 8.0
         self.pressure = 'normal'
@@ -157,6 +165,103 @@ class HeavyRunBase(unittest.TestCase):
         return json.loads(report.read_text())
 
 
+class PassRecordTest(HeavyRunBase):
+    track_passes = True
+
+    def setUp(self):
+        super().setUp()
+        repo = self.home / 'checkout'
+        repo.mkdir()
+        here = os.getcwd()
+        os.chdir(repo)
+        self.addCleanup(os.chdir, here)
+        Path('.gitignore').write_text('__pycache__/\n')
+        for module in ('test_first', 'test_second'):
+            Path(module + '.py').write_text(
+                'import unittest\nclass T(unittest.TestCase):\n    def test_pass(self):\n        pass\n')
+        self.git('init', '-q')
+        self.git('add', '.')
+        self.git('commit', '-qm', 'Create fixture')
+        self.command = [sys.executable, '-c', 'print("command ran")']
+
+    def git(self, *args):
+        subprocess.run(['git', '-c', 'user.name=Synthetic', '-c', 'user.email=synthetic@example.com',
+                        *args], env={'PATH': os.defpath}, check=True, capture_output=True)
+
+    def run_command(self, *options):
+        return self.run_cli('run', *options, '--', *self.command)
+
+    def test_repeat_refused(self):
+        self.assertEqual(self.run_command()[0], 0)
+        code, out, err = self.run_command()
+        self.assertEqual((code, out), (76, ''))
+        self.assertRegex(err, r"^the command already passed at this head at .*; rerun only tests that failed, "
+                              r"or tests of files changed since; pass --again '<reason>' to run it anyway\.\n$")
+
+    def test_dirty_tree_allowed(self):
+        self.assertEqual(self.run_command()[0], 0)
+        Path('untracked').touch()
+        self.assertEqual(self.run_command()[0], 0)
+        Path('untracked').unlink()
+        self.assertEqual(self.run_command()[0], 76)
+
+    def test_new_head_allowed(self):
+        self.assertEqual(self.run_command()[0], 0)
+        self.git('commit', '--allow-empty', '-qm', 'Advance head')
+        self.assertEqual(self.run_command()[0], 0)
+        self.assertEqual(self.run_command()[0], 76)
+
+    def test_again_allowed(self):
+        self.assertEqual(self.run_command()[0], 0)
+        self.assertEqual(self.run_command('--again', 'synthetic explanation')[0], 0)
+        self.assertEqual(self.run_command()[0], 76)
+        path = self.root / 'state' / 'test-passes' / 'runs.json'
+        contents = path.read_text()
+        self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
+        self.assertEqual(stat.S_IMODE(path.parent.stat().st_mode), 0o700)
+        self.assertNotIn('synthetic explanation', contents)
+        self.assertNotIn('command ran', contents)
+        self.assertNotIn(str(self.home), contents)
+        self.assertEqual(sorted(len(entry) for entry in json.loads(contents)), [1, 6])
+        for reason in (' ', 'x' * 201):
+            self.assertEqual(self.run_command('--again', reason)[0], 2)
+
+    def test_off_allows_repeats_and_still_records(self):
+        with mock.patch.dict(os.environ, {'PATH': os.defpath, 'FNL_NO_RERUN': 'off'}, clear=True):
+            self.assertEqual(self.run_command()[0], 0)
+            self.assertEqual(self.run_command()[0], 0)
+        self.assertEqual(self.run_command()[0], 76)
+
+    def test_dirty_after_does_not_record(self):
+        self.command = [sys.executable, '-c', 'open("untracked", "w").close()']
+        self.assertEqual(self.run_command()[0], 0)
+        Path('untracked').unlink()
+        self.assertEqual(self.run_command()[0], 0)
+        self.assertTrue(Path('untracked').exists())
+
+    def test_batch_skips_passed_module(self):
+        prefix = ('run', '--batch', '--', sys.executable, '-m', 'unittest')
+        self.assertEqual(self.run_cli(*prefix, 'test_first')[0], 0)
+        code, out, _ = self.run_cli(*prefix, 'test_first', 'test_second')
+        self.assertEqual(code, 0)
+        self.assertIn('=== test_first SKIPPED (already passed at this head)', out)
+        self.assertIn('=== test_second rc=0', out)
+        self.assertIn('tests ran 1', out)
+
+    def test_batch_preserves_grouping_and_order(self):
+        prefix = ('run', '--batch')
+        command = ('--', sys.executable, '-m', 'unittest', 'test_first', 'test_second')
+        self.assertEqual(self.run_cli(*prefix, *command)[0], 0)
+        group = ('--together', 'test_second,test_first')
+        code, out, _ = self.run_cli(*prefix, *group, *command)
+        self.assertEqual(code, 0)
+        self.assertLess(out.index('=== test_second rc=0'), out.index('=== test_first rc=0'))
+        code, out, _ = self.run_cli(*prefix, *group, *command)
+        self.assertEqual(code, 0)
+        self.assertIn('2 SKIPPED', out)
+
+
+
 class HeavyRunTest(HeavyRunBase):
     def test_runs_the_command_and_returns_its_exit_status(self):
         self.assertEqual(self.run_cli('run', '--', sys.executable, '-c', 'raise SystemExit(7)')[0], 7)
@@ -170,7 +275,7 @@ class HeavyRunTest(HeavyRunBase):
         self.assertEqual(result['seen'], [['heavy.lock', 'r']])
 
     def test_a_command_exiting_a_reserved_code_is_reported_as_1(self):
-        for status in (75, 77):
+        for status in (75, 76, 77):
             with self.subTest(status=status):
                 code, _, err = self.run_cli('run', '--', sys.executable, '-c', 'raise SystemExit(%d)' % status)
                 self.assertEqual(code, 1)
@@ -199,7 +304,8 @@ class HeavyRunTest(HeavyRunBase):
         before = json.loads(self.lock_path().read_text())
         marker = self.root / 'ran'
         # Without the memory gates the lock is the first cause; with them the memory window's first poll reports first.
-        with mock.patch.object(heavy, 'memory_gates_available', lambda: False):
+        with mock.patch.object(heavy, 'memory_gates_available', return_value=False), \
+                mock.patch.object(heavy, 'process_age', return_value=0):
             code, _, err = self.run_cli('run', '--wait-seconds', '0.3', '--', sys.executable, '-c',
                                         'open(%r, "w").close()' % str(marker))
         self.assertEqual(code, 75)
@@ -218,7 +324,9 @@ class HeavyRunTest(HeavyRunBase):
             if self.lock_path().read_text():
                 break
             time.sleep(0.02)
-        _, _, err = self.run_cli('run', '--wait-seconds', '0.1', '--', sys.executable, '-c', 'pass')
+        with mock.patch.object(heavy, 'memory_gates_available', return_value=False), \
+                mock.patch.object(heavy, 'process_age', return_value=0):
+            _, _, err = self.run_cli('run', '--wait-seconds', '0.1', '--', sys.executable, '-c', 'pass')
         self.assertIn('holder dispatch d-0001;', err.splitlines()[0])
 
     def test_an_unreadable_holder_is_reported_as_unknown(self):
@@ -942,9 +1050,9 @@ class HeavyRunTest(HeavyRunBase):
     def test_a_failed_receipt_write_changes_neither_exit_code_nor_output(self):
         repo, _ = self.worker_repo()
         quiet = self.run_worker(repo, False)
-        (self.root / 'state').mkdir(mode=0o700)
+        (self.root / 'state').mkdir(mode=0o700, exist_ok=True)
         (self.root / 'state' / 'test-receipts').write_text('not a folder')
-        done = self.run_worker(repo)
+        done = self.run_worker(repo, options=('--again', 'exercise dispatch receipt failure'))
         self.assertEqual(done.returncode, 0)
         timing = lambda text: __import__('re').sub(rb'in [0-9.]+s', b'in Ts', text)
         self.assertEqual((done.stdout, timing(done.stderr)), (quiet.stdout, timing(quiet.stderr)))
@@ -2985,6 +3093,7 @@ class JobEventTest(unittest.TestCase):
     """Metric 4 (docs/specs/dashboard-metrics.md): one heavy_job event per return branch, and the queue tickets."""
 
     run_cli = HeavyRunTest.run_cli
+    track_passes = False
 
     def setUp(self):
         HeavyRunTest.setUp(self)
