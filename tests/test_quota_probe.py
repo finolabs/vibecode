@@ -980,13 +980,26 @@ class QuotaTest(unittest.TestCase):
                 setup.apply(plan, token, True)
                 return captured
 
-            with mock.patch.object(qp, "read_cache", side_effect=publish_after_read):
+            with mock.patch.object(qp, "read_cache", side_effect=publish_after_read), \
+                    mock.patch.object(qp, "read_family") as read_family:
                 result = picker.answer(None, 3)
-            self.assertIn("claudealt", [install for install, _ in result.survivors])
+            read_family.assert_called_once_with("claude", 30)
+            self.assertIn(("claudealt", "quota unread"), result.drops)
             self.assertEqual(qp.config()["claude"]["configs"]["claudealt"], str(new))
-        with qp.state_folder(read_only=True) as state:
-            for name in ("quota.json", "backoff.json"):
-                self.assertNotIn("claudealt", qp.read_json(state, name).get("claude", {}))
+            with qp.state_folder(read_only=True) as state:
+                for name in ("quota.json", "backoff.json"):
+                    self.assertNotIn("claudealt", qp.read_json(state, name).get("claude", {}))
+
+            def publish_fresh_reading(*_):
+                cache["claude"]["claudealt"]["groups"][0]["remaining_fraction"] = .80
+                cache["claude"]["claudealt"]["measured"] = qp.stamp(qp.now())
+                with qp.state_folder(writer=True) as state:
+                    qp.write_json(state, "quota.json", cache)
+
+            with mock.patch.object(qp, "read_family", side_effect=publish_fresh_reading) as read_family:
+                result = picker.answer(None, 3)
+            read_family.assert_called_once_with("claude", 30)
+            self.assertIn("claudealt", [install for install, _ in result.survivors])
 
     def test_converted_quota_setup_ignores_stale_executable_lines(self):
         from settings_writer import transact
