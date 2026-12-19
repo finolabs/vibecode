@@ -9,6 +9,7 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 - Fix `/setup output` so it can preview and save the output hook setting.
 - Let a list the user confirms in the decision matrix hold any number of candidates; proposals keep at most four.
+- Keep `USER` and `LOGNAME` in a delegated run's environment so a second Claude install reaches its Keychain login (`run_env.py` and its copies).
 
 ## [0.4.1] - 2026-12-21
 
