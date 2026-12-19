@@ -1,5 +1,7 @@
 ## Budget and liveness
 
+
+`ledger.py start` enforces `--budget` from 1 to 240 minutes.
 Every dispatch carries a **budget**, written into the brief, and three numbers derived from it (below). Implementation budgets follow the grade in the decision matrix; the other kinds:
 
 | Work | Budget |

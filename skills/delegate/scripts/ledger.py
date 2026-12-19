@@ -2938,7 +2938,7 @@ def build_parser(*, full_start_help=False):
     s.add_argument("--route-by", default="table", choices=ROUTE_BY)
     s.add_argument("--quota-exception", type=install_name, metavar="INSTALL",
                    help="use the typed or afk quota exception for this install")
-    s.add_argument("--budget", type=int, required=True, help="time budget in minutes")
+    s.add_argument("--budget", type=budget_minutes, required=True, help="time budget in minutes (1 to 240)")
     s.add_argument("--checkout", default=".", help="delegated checkout; only its hash is stored")
     s.add_argument("--details", action="store_true",
                    help="after the id, print the run's label:, slug: and log: (stem of its log files) lines")
@@ -3069,6 +3069,16 @@ def build_parser(*, full_start_help=False):
     c.add_argument("--background", action="store_true", help="a detached run: one at a time, prints nothing")
     c.set_defaults(func=cmd_clean_worktrees)
     return p
+
+
+def budget_minutes(value):
+    try:
+        minutes = int(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError("budget must be between 1 and 240 minutes")
+    if not 1 <= minutes <= 240:
+        raise argparse.ArgumentTypeError("budget must be between 1 and 240 minutes")
+    return minutes
 
 
 def main():
