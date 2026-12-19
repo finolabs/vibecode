@@ -1,10 +1,10 @@
 # Capability map
 
-Checked 2026-12-01. Review by 2026-12-31.
+Checked 2026-12-19. Review by 2027-01-18.
 
 Benchmark figures below are BenchLM's (benchlm.ai, data as of 2026-12-06, read 2026-12-07): its BenchAlign surface scores on a 0-100 scale, with 90% intervals of about ±7 points that BenchLM marks unvalidated, so a gap of a few points ranks models only loosely.
 
-Codex and Antigravity lineups come from `codex debug models` (codex-cli 0.177.3) and `agy models` (agy 1.5.29), their tiers from the providers' model pages.
+Codex and Antigravity lineups come from `codex debug models` (codex-cli 0.177.3) and `agy models` (agy 1.6.1), their tiers from the providers' model pages.
 
 This file is seed data and evidence, not a routing table. The machine's user-confirmed agent inventory wins for presence, coordinator family and allowed models; `unverified` is not permission to probe or dispatch. Refresh it with `/setup scan`.
 
@@ -23,7 +23,7 @@ The block below is generated from the resolver's catalog by `decision_matrix.py 
 | Tier | Claude Code | Codex | Antigravity | ZCode |
 | --- | --- | --- | --- | --- |
 | frontier | `claude-opus-5-5`, `claude-fable-5-2`, `claude-mythos-5-2` | `gpt-6.3-astra`, `gpt-6.2-astra` | `gemini-4-neon-*`, `gemini-4-carbon-*` | unverified |
-| strong | `claude-sonnet-5-5` | `gpt-6.2-sol`, `gpt-6.1-sol` | `gemini-4-hydrogen-*`, `gemini-helium-*` | unverified |
+| strong | `claude-sonnet-5-5` | `gpt-6.2-sol`, `gpt-6.1-sol` | `gemini-helium-*`, `gemini-4-hydrogen-*` | unverified |
 | fast | `claude-haiku-5-5` | `gpt-6.1-terra`, `gpt-6-luna` | none | unverified |
 
 | Model | Served by | Notes |
@@ -60,38 +60,38 @@ Model and effort per family where no matrix states a row, before the ceiling and
 
 | Row | Level | claude | codex | antigravity |
 | --- | --- | --- | --- | --- |
-| implement.mechanical | 1 | `claude-haiku-5-5` low | `gpt-6.1-terra` low | `gemini-4-hydrogen` low |
-| implement.mechanical | 2 | `claude-sonnet-5-5` medium | `gpt-6.2-sol` low | `gemini-4-hydrogen` medium |
-| implement.mechanical | 3 | `claude-sonnet-5-5` medium | `gpt-6.2-sol` medium | `gemini-4-hydrogen` medium |
+| implement.mechanical | 1 | `claude-haiku-5-5` low | `gpt-6.1-terra` low | `gemini-helium` low |
+| implement.mechanical | 2 | `claude-sonnet-5-5` medium | `gpt-6.2-sol` low | `gemini-helium` medium |
+| implement.mechanical | 3 | `claude-sonnet-5-5` medium | `gpt-6.2-sol` medium | `gemini-helium` medium |
 | implement.mechanical | 4 | `claude-opus-5-5` medium | `gpt-6.2-sol` high | `gemini-pro-orchestrator-neon` planner |
 | implement.mechanical | 5 | `claude-opus-5-5` high | `gpt-6.3-astra` medium | `gemini-pro-orchestrator` planner |
-| implement.feature | 1 | `claude-haiku-5-5` low | `gpt-6.1-terra` low | `gemini-4-hydrogen` low |
-| implement.feature | 2 | `claude-sonnet-5-5` medium | `gpt-6.2-sol` low | `gemini-4-hydrogen` medium |
-| implement.feature | 3 | `claude-sonnet-5-5` medium | `gpt-6.2-sol` medium | `gemini-4-hydrogen` medium |
+| implement.feature | 1 | `claude-haiku-5-5` low | `gpt-6.1-terra` low | `gemini-helium` low |
+| implement.feature | 2 | `claude-sonnet-5-5` medium | `gpt-6.2-sol` low | `gemini-helium` medium |
+| implement.feature | 3 | `claude-sonnet-5-5` medium | `gpt-6.2-sol` medium | `gemini-helium` medium |
 | implement.feature | 4 | `claude-opus-5-5` medium | `gpt-6.2-sol` high | `gemini-pro-orchestrator-neon` planner |
 | implement.feature | 5 | `claude-opus-5-5` high | `gpt-6.3-astra` medium | `gemini-pro-orchestrator` planner |
-| implement.fix | 1 | `claude-haiku-5-5` low | `gpt-6.1-terra` low | `gemini-4-hydrogen` low |
-| implement.fix | 2 | `claude-sonnet-5-5` medium | `gpt-6.2-sol` low | `gemini-4-hydrogen` medium |
-| implement.fix | 3 | `claude-sonnet-5-5` medium | `gpt-6.2-sol` medium | `gemini-4-hydrogen` medium |
+| implement.fix | 1 | `claude-haiku-5-5` low | `gpt-6.1-terra` low | `gemini-helium` low |
+| implement.fix | 2 | `claude-sonnet-5-5` medium | `gpt-6.2-sol` low | `gemini-helium` medium |
+| implement.fix | 3 | `claude-sonnet-5-5` medium | `gpt-6.2-sol` medium | `gemini-helium` medium |
 | implement.fix | 4 | `claude-opus-5-5` medium | `gpt-6.2-sol` high | `gemini-pro-orchestrator-neon` planner |
 | implement.fix | 5 | `claude-opus-5-5` high | `gpt-6.3-astra` medium | `gemini-pro-orchestrator` planner |
-| implement.migrate | 1 | `claude-haiku-5-5` low | `gpt-6.1-terra` low | `gemini-4-hydrogen` low |
-| implement.migrate | 2 | `claude-sonnet-5-5` medium | `gpt-6.2-sol` low | `gemini-4-hydrogen` medium |
-| implement.migrate | 3 | `claude-sonnet-5-5` medium | `gpt-6.2-sol` medium | `gemini-4-hydrogen` medium |
+| implement.migrate | 1 | `claude-haiku-5-5` low | `gpt-6.1-terra` low | `gemini-helium` low |
+| implement.migrate | 2 | `claude-sonnet-5-5` medium | `gpt-6.2-sol` low | `gemini-helium` medium |
+| implement.migrate | 3 | `claude-sonnet-5-5` medium | `gpt-6.2-sol` medium | `gemini-helium` medium |
 | implement.migrate | 4 | `claude-opus-5-5` medium | `gpt-6.2-sol` high | `gemini-pro-orchestrator-neon` planner |
 | implement.migrate | 5 | `claude-opus-5-5` high | `gpt-6.3-astra` medium | `gemini-pro-orchestrator` planner |
-| implement.design | 1 | `claude-haiku-5-5` low | `gpt-6.1-terra` low | `gemini-4-hydrogen` low |
-| implement.design | 2 | `claude-sonnet-5-5` medium | `gpt-6.2-sol` low | `gemini-4-hydrogen` medium |
-| implement.design | 3 | `claude-sonnet-5-5` medium | `gpt-6.2-sol` medium | `gemini-4-hydrogen` medium |
+| implement.design | 1 | `claude-haiku-5-5` low | `gpt-6.1-terra` low | `gemini-helium` low |
+| implement.design | 2 | `claude-sonnet-5-5` medium | `gpt-6.2-sol` low | `gemini-helium` medium |
+| implement.design | 3 | `claude-sonnet-5-5` medium | `gpt-6.2-sol` medium | `gemini-helium` medium |
 | implement.design | 4 | `claude-opus-5-5` medium | `gpt-6.2-sol` high | `gemini-pro-orchestrator-neon` planner |
 | implement.design | 5 | `claude-opus-5-5` high | `gpt-6.3-astra` medium | `gemini-pro-orchestrator` planner |
-| plan | 1 | `claude-sonnet-5-5` medium | `gpt-6.2-sol` low | `gemini-4-hydrogen` medium |
-| plan | 2 | `claude-sonnet-5-5` medium | `gpt-6.2-sol` low | `gemini-4-hydrogen` medium |
+| plan | 1 | `claude-sonnet-5-5` medium | `gpt-6.2-sol` low | `gemini-helium` medium |
+| plan | 2 | `claude-sonnet-5-5` medium | `gpt-6.2-sol` low | `gemini-helium` medium |
 | plan | 3 | `claude-opus-5-5` medium | `gpt-6.2-sol` medium | `gemini-4-neon` medium |
 | plan | 4 | `claude-opus-5-5` medium | `gpt-6.2-sol` high | `gemini-4-neon` high |
 | plan | 5 | `claude-opus-5-5` high | `gpt-6.3-astra` medium | `gemini-4-carbon` high |
-| review.code | 1 | `claude-sonnet-5-5` low | `gpt-6.1-terra` medium | `gemini-4-hydrogen` medium |
-| review.code | 2 | `claude-sonnet-5-5` low | `gpt-6.1-terra` medium | `gemini-4-hydrogen` medium |
+| review.code | 1 | `claude-sonnet-5-5` low | `gpt-6.1-terra` medium | `gemini-helium` medium |
+| review.code | 2 | `claude-sonnet-5-5` low | `gpt-6.1-terra` medium | `gemini-helium` medium |
 | review.code | 3 | `claude-sonnet-5-5` medium | `gpt-6.2-sol` medium | `gemini-4-neon` medium |
 | review.code | 4 | `claude-fable-5-2` medium | `gpt-6.2-sol` high | `gemini-4-neon` high |
 | review.code | 5 | `claude-fable-5-2` medium | `gpt-6.3-astra` medium | `gemini-4-carbon` high |
@@ -100,30 +100,30 @@ Model and effort per family where no matrix states a row, before the ceiling and
 | review.security | 3 | `claude-sonnet-5-5` medium | `gpt-6.2-sol` medium | `gemini-4-neon` medium |
 | review.security | 4 | `claude-fable-5-2` medium | `gpt-6.2-sol` high | `gemini-4-carbon` medium |
 | review.security | 5 | `claude-fable-5-2` medium | `gpt-6.3-astra` medium | `gemini-4-carbon` high |
-| review.docs | 1 | `claude-haiku-5-5` low | `gpt-6.1-terra` low | `gemini-4-hydrogen` low |
-| review.docs | 2 | `claude-haiku-5-5` low | `gpt-6.1-terra` low | `gemini-4-hydrogen` low |
-| review.docs | 3 | `claude-sonnet-5-5` medium | `gpt-6.2-sol` medium | `gemini-4-hydrogen` medium |
-| review.docs | 4 | `claude-sonnet-5-5` medium | `gpt-6.2-sol` medium | `gemini-4-hydrogen` high |
+| review.docs | 1 | `claude-haiku-5-5` low | `gpt-6.1-terra` low | `gemini-helium` low |
+| review.docs | 2 | `claude-haiku-5-5` low | `gpt-6.1-terra` low | `gemini-helium` low |
+| review.docs | 3 | `claude-sonnet-5-5` medium | `gpt-6.2-sol` medium | `gemini-helium` medium |
+| review.docs | 4 | `claude-sonnet-5-5` medium | `gpt-6.2-sol` medium | `gemini-helium` high |
 | review.docs | 5 | `claude-sonnet-5-5` high | `gpt-6.2-sol` high | `gemini-4-neon` high |
 | review.ui | 1 | `claude-sonnet-5-5` medium | `gpt-6.2-sol` medium | `gemini-4-neon` medium |
 | review.ui | 2 | `claude-sonnet-5-5` medium | `gpt-6.2-sol` medium | `gemini-4-neon` medium |
 | review.ui | 3 | `claude-opus-5-5` medium | `gpt-6.2-sol` medium | `gemini-4-neon` medium |
 | review.ui | 4 | `claude-opus-5-5` high | `gpt-6.2-sol` high | `gemini-4-neon` high |
 | review.ui | 5 | `claude-opus-5-5` high | `gpt-6.3-astra` medium | `gemini-4-neon` high |
-| advisor | 1 | `claude-sonnet-5-5` low | `gpt-6.1-terra` medium | `gemini-4-hydrogen` medium |
-| advisor | 2 | `claude-sonnet-5-5` low | `gpt-6.1-terra` medium | `gemini-4-hydrogen` medium |
+| advisor | 1 | `claude-sonnet-5-5` low | `gpt-6.1-terra` medium | `gemini-helium` medium |
+| advisor | 2 | `claude-sonnet-5-5` low | `gpt-6.1-terra` medium | `gemini-helium` medium |
 | advisor | 3 | `claude-sonnet-5-5` medium | `gpt-6.2-sol` medium | `gemini-4-neon` medium |
 | advisor | 4 | `claude-sonnet-5-5` medium | `gpt-6.2-sol` medium | `gemini-4-neon` high |
 | advisor | 5 | `claude-opus-5-5` high | `gpt-6.3-astra` medium | `gemini-4-carbon` high |
-| advisor.goal | 1 | `claude-sonnet-5-5` low | `gpt-6.1-terra` medium | `gemini-4-hydrogen` medium |
-| advisor.goal | 2 | `claude-sonnet-5-5` low | `gpt-6.1-terra` medium | `gemini-4-hydrogen` medium |
+| advisor.goal | 1 | `claude-sonnet-5-5` low | `gpt-6.1-terra` medium | `gemini-helium` medium |
+| advisor.goal | 2 | `claude-sonnet-5-5` low | `gpt-6.1-terra` medium | `gemini-helium` medium |
 | advisor.goal | 3 | `claude-sonnet-5-5` medium | `gpt-6.2-sol` medium | `gemini-4-neon` medium |
 | advisor.goal | 4 | `claude-sonnet-5-5` medium | `gpt-6.2-sol` medium | `gemini-4-neon` high |
 | advisor.goal | 5 | `claude-opus-5-5` high | `gpt-6.3-astra` medium | `gemini-4-carbon` high |
-| mechanical | 1 | `claude-haiku-5-5` low | `gpt-6-luna` low | `gemini-4-hydrogen` low |
-| mechanical | 2 | `claude-haiku-5-5` low | `gpt-6-luna` low | `gemini-4-hydrogen` low |
-| mechanical | 3 | `claude-sonnet-5-5` low | `gpt-6.1-terra` low | `gemini-4-hydrogen` medium |
-| mechanical | 4 | `claude-sonnet-5-5` low | `gpt-6.1-terra` low | `gemini-4-hydrogen` medium |
+| mechanical | 1 | `claude-haiku-5-5` low | `gpt-6-luna` low | `gemini-helium` low |
+| mechanical | 2 | `claude-haiku-5-5` low | `gpt-6-luna` low | `gemini-helium` low |
+| mechanical | 3 | `claude-sonnet-5-5` low | `gpt-6.1-terra` low | `gemini-helium` medium |
+| mechanical | 4 | `claude-sonnet-5-5` low | `gpt-6.1-terra` low | `gemini-helium` medium |
 
 `image`: codex `default` medium. Visual work types (frontend, design, video, three-d) on claude at level 3: `claude-opus-5-5` medium. Transcription on codex: levels 1-3 `gpt-6.1-terra` low; levels 4-5 `gpt-6.2-sol` medium.
 
@@ -155,9 +155,9 @@ Recheck: `codex debug models`, `codex exec --help`, and the [models page](https:
 
 Recheck: `agy models`, `agy --help`, and `agy -p /usage --output-format json`.
 
-- Models (agy 1.5.29, [models page](https://antigravity.google/docs/models) and the [Hydrogen announcement](https://antigravity.google/blog/gemini-4-hydrogen-in-google-antigravity), read 2026-12-01): Neon (the default, deepest reasoning) and Carbon (frontier reasoning); Hydrogen (fast everyday coding and the default executor, on every plan, scoring at Argon's level); Argon, 3.8 Flash and GPT-OSS 120B, removed on 30/11/2026 (never routed); the Pro orchestrators (with a Carbon planner, Neon or Argon), which pair a planner that plans and reviews with Hydrogen as executor and set their own effort; and Anthropic models served through Antigravity (Opus 5.5 and Sonnet 5.5 on paid plans; their tier through Antigravity is unverified). The effort is the model id's suffix, and the suffix and `--effort` set the same effort. Ids and words: the block above.
+- Models (agy 1.6.1, [models page](https://antigravity.google/docs/models) and the [Hydrogen announcement](https://antigravity.google/blog/gemini-4-hydrogen-in-google-antigravity), read 2026-12-19): Neon (the default, deepest reasoning) and Carbon (frontier reasoning); Helium (fast everyday coding and the default executor; released 18/12/2026 as the faster, cheaper successor to Hydrogen at its top score) and Hydrogen (still offered, on every plan, scoring at Argon's level); Argon, 3.8 Flash and GPT-OSS 120B, removed on 30/11/2026 (never routed); the Pro orchestrators (with a Carbon planner, Neon or Argon), which pair a planner that plans and reviews with Hydrogen as executor and set their own effort; and Anthropic models served through Antigravity (Opus 5.5 and Sonnet 5.5 on paid plans; their tier through Antigravity is unverified). The effort is the model id's suffix, and the suffix and `--effort` set the same effort. Ids and words: the block above.
 - Frontier comparison (BenchLM, 2026-12-06): Neon ahead for general work (agentic 92.3 against Carbon's 88.9, reasoning 93.9 against 89.1, coding 91.6 against 91.8); Carbon ahead on vision-grounded and UI work (multimodal grounded 85.7 against 82.6) and on cybersecurity (90.9, an estimate, not a supported score).
-- Strengths: 1M context on Hydrogen with image, video, audio and PDF input: inputs above 512K tokens, long logs, recordings and large documents go to Hydrogen; Neon's context in Antigravity is 512K (unverified against the API page, which says 1M). Hydrogen `low` is the cheapest model for trivial work.
+- Strengths: 1M context on Hydrogen with image, video, audio and PDF input: inputs above 512K tokens, long logs, recordings and large documents go to Hydrogen; Neon's context in Antigravity is 512K (unverified against the API page, which says 1M). Helium `low` is the cheapest model for trivial work.
 - Weak spots: terminal-heavy work (third-party reports put Gemini behind Opus 5.5). Headless runs outside the shared sandbox soft-deny every shell command outside the allow-rules.
 - Quota: separate pools for the Gemini models and for the Claude and GPT models (the plugin's quota reader still names an Argon pool from before the removal); each pool has a 5-hour and a weekly limit. `/usage` in JSON gives `remaining_fraction` and `reset_time` per bucket. One empty pool leaves the others usable.
 

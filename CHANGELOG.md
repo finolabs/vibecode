@@ -4,6 +4,7 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 ## [Unreleased]
 
+- Know Antigravity's Gemini Helium: `gemini-helium` (with its effort suffix) is served and ranks level with Hydrogen, becomes the family's strong default, and every default cell that named `gemini-4-hydrogen` names `gemini-helium` at the same effort; Hydrogen stays served (decision 44 of the decision-matrix spec).
 - Refuse repeat tests at the same clean checkout and head, reuse exact-command passes in verification, and skip recorded modules in batches.
 - Find agent programs through PATH for delegation and probes so CLI upgrades work without rerunning quota setup.
 

@@ -322,7 +322,7 @@ class SourceStates(unittest.TestCase):
         lines = dm.resolve_lines(dm.Context(BARE, None, "none"), source, "implement.feature", 3)
         self.assertTrue(lines[0].startswith("runnable source=none origin=implement.feature:3:"))
         self.assertEqual(tuples(lines), [("claude", "claude-sonnet-5-5", "medium"), ("codex", "gpt-6.2-sol", "medium"),
-                                         ("antigravity", "gemini-4-hydrogen-medium", "medium")])  # part E7: the default rows
+                                         ("antigravity", "gemini-helium-medium", "medium")])  # part E7: the default rows
 
     def test_legacy(self):
         source = dm.source_state(self.LEGACY, None, TODAY)

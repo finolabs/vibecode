@@ -196,7 +196,7 @@
     "app",
     "default"
    ],
-   "strong": "gemini-4-hydrogen",
+   "strong": "gemini-helium",
    "frontier": "gemini-4-neon"
   },
   "zcode": {
@@ -318,15 +318,15 @@
    ],
    "antigravity": [
     [
-     "gemini-4-hydrogen",
+     "gemini-helium",
      "low"
     ],
     [
-     "gemini-4-hydrogen",
+     "gemini-helium",
      "medium"
     ],
     [
-     "gemini-4-hydrogen",
+     "gemini-helium",
      "medium"
     ],
     [
@@ -386,11 +386,11 @@
    ],
    "antigravity": [
     [
-     "gemini-4-hydrogen",
+     "gemini-helium",
      "medium"
     ],
     [
-     "gemini-4-hydrogen",
+     "gemini-helium",
      "medium"
     ],
     [
@@ -522,19 +522,19 @@
    ],
    "antigravity": [
     [
-     "gemini-4-hydrogen",
+     "gemini-helium",
      "low"
     ],
     [
-     "gemini-4-hydrogen",
+     "gemini-helium",
      "low"
     ],
     [
-     "gemini-4-hydrogen",
+     "gemini-helium",
      "medium"
     ],
     [
-     "gemini-4-hydrogen",
+     "gemini-helium",
      "high"
     ],
     [
@@ -658,11 +658,11 @@
    ],
    "antigravity": [
     [
-     "gemini-4-hydrogen",
+     "gemini-helium",
      "medium"
     ],
     [
-     "gemini-4-hydrogen",
+     "gemini-helium",
      "medium"
     ],
     [
@@ -726,11 +726,11 @@
    ],
    "antigravity": [
     [
-     "gemini-4-hydrogen",
+     "gemini-helium",
      "medium"
     ],
     [
-     "gemini-4-hydrogen",
+     "gemini-helium",
      "medium"
     ],
     [
@@ -794,23 +794,23 @@
    ],
    "antigravity": [
     [
-     "gemini-4-hydrogen",
+     "gemini-helium",
      "low"
     ],
     [
-     "gemini-4-hydrogen",
+     "gemini-helium",
      "low"
     ],
     [
-     "gemini-4-hydrogen",
+     "gemini-helium",
      "medium"
     ],
     [
-     "gemini-4-hydrogen",
+     "gemini-helium",
      "medium"
     ],
     [
-     "gemini-4-hydrogen",
+     "gemini-helium",
      "medium"
     ]
    ]
