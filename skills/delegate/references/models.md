@@ -23,7 +23,7 @@ The block below is generated from the resolver's catalog by `decision_matrix.py 
 | Tier | Claude Code | Codex | Antigravity | ZCode |
 | --- | --- | --- | --- | --- |
 | frontier | `claude-opus-5-5`, `claude-fable-5-2`, `claude-mythos-5-2` | `gpt-6.3-astra`, `gpt-6.2-astra` | `gemini-4-neon-*`, `gemini-4-carbon-*` | unverified |
-| strong | `claude-sonnet-5-5` | `gpt-6.2-sol`, `gpt-6.1-sol` | `gemini-4-hydrogen-*` | unverified |
+| strong | `claude-sonnet-5-5` | `gpt-6.2-sol`, `gpt-6.1-sol` | `gemini-4-hydrogen-*`, `gemini-helium-*` | unverified |
 | fast | `claude-haiku-5-5` | `gpt-6.1-terra`, `gpt-6-luna` | none | unverified |
 
 | Model | Served by | Notes |
@@ -35,7 +35,7 @@ The block below is generated from the resolver's catalog by `decision_matrix.py 
 | `claude-opus-5-5` | antigravity | claude model family, frontier tier; top effort `high` |
 | `claude-sonnet-5-5` | antigravity | claude model family, strong tier; top effort `high` |
 
-Ladders, low to high (the higher-model rule of `review-gate`): claude `claude-haiku-5-5` < `claude-sonnet-5-5` < `claude-opus-5-5` < `claude-fable-5-2` < `claude-mythos-5-2`; codex `gpt-6-luna` < `gpt-6.1-terra` < `gpt-6.2-sol` < `gpt-6.3-astra`; antigravity `gemini-4-hydrogen` < `gemini-4-neon` < `gemini-4-carbon`.
+Ladders, low to high (the higher-model rule of `review-gate`): claude `claude-haiku-5-5` < `claude-sonnet-5-5` < `claude-opus-5-5` < `claude-fable-5-2` = `claude-mythos-5-2`; codex `gpt-6-luna` < `gpt-6.1-terra` < `gpt-6.2-sol` < `gpt-6.3-astra`; antigravity `gemini-4-hydrogen` = `gemini-helium` < `gemini-4-neon` < `gemini-4-carbon`.
 
 Special model words: codex `default`; antigravity `app`, `default`; zcode `default`.
 
