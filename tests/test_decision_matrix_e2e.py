@@ -189,14 +189,24 @@ class ShortWindowFirst(unittest.TestCase):
 
     def test_matrix_order_without_two_usable_readings_and_only_one_short_window(self):
         self.matrix()
-        for reading in ({"age": (16, 5)}, {"age": (5, 16)}, {"age": (-1, 5)}, {"age": (5, -1)},
-                        {"age": (None, 5)}, {"age": (5, None)}, {"short": (0.8, 0.1)},
+        for reading in ({"age": (16, 5)}, {"age": (5, 16)}, {"short": (0.8, 0.1)},
                         {"short": (None, None)}, {"weekly": (0.8, 0.2)}, {"short": (None, 0.099)},
                         {"errors": ("timeout", "")}, {"errors": ("", "unfinished")},
                         {"errors": ("", "timeout"), "delay": -1}):
             with self.subTest(reading=reading):
                 self.quota(**reading)
                 self.assert_winner(self.pick(), "codex")
+        for age in ((-1, 5), (5, -1), (None, 5), (5, None)):
+            with self.subTest(age=age):
+                self.quota(age=age)
+                with mock.patch.dict(os.environ, {"FNL_QUOTA_PROBE": "off"}):
+                    self.assert_winner(self.pick(), "codex")
+                with mock.patch.object(qp, "read_family") as read_family:
+                    lines = self.pick()
+                read_family.assert_called_once_with("codex", 30)
+                unread, winner = ("codexalt", "codex") if age[0] == 5 else ("codex", "codexalt")
+                self.assert_winner(lines, winner)
+                self.assertIn(f"drop {unread}: quota unread", lines)
         self.quota()
         self.host(changed=-5)
         self.assert_winner(self.pick(), "codex")

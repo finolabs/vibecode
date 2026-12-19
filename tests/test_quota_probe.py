@@ -980,13 +980,26 @@ class QuotaTest(unittest.TestCase):
                 setup.apply(plan, token, True)
                 return captured
 
-            with mock.patch.object(qp, "read_cache", side_effect=publish_after_read):
+            with mock.patch.object(qp, "read_cache", side_effect=publish_after_read), \
+                    mock.patch.object(qp, "read_family") as read_family:
                 result = picker.answer(None, 3)
-            self.assertIn("claudealt", [install for install, _ in result.survivors])
+            read_family.assert_called_once_with("claude", 30)
+            self.assertIn(("claudealt", "quota unread"), result.drops)
             self.assertEqual(qp.config()["claude"]["configs"]["claudealt"], str(new))
-        with qp.state_folder(read_only=True) as state:
-            for name in ("quota.json", "backoff.json"):
-                self.assertNotIn("claudealt", qp.read_json(state, name).get("claude", {}))
+            with qp.state_folder(read_only=True) as state:
+                for name in ("quota.json", "backoff.json"):
+                    self.assertNotIn("claudealt", qp.read_json(state, name).get("claude", {}))
+
+            def publish_fresh_reading(*_):
+                cache["claude"]["claudealt"]["groups"][0]["remaining_fraction"] = .80
+                cache["claude"]["claudealt"]["measured"] = qp.stamp(qp.now())
+                with qp.state_folder(writer=True) as state:
+                    qp.write_json(state, "quota.json", cache)
+
+            with mock.patch.object(qp, "read_family", side_effect=publish_fresh_reading) as read_family:
+                result = picker.answer(None, 3)
+            read_family.assert_called_once_with("claude", 30)
+            self.assertIn("claudealt", [install for install, _ in result.survivors])
 
     def test_converted_quota_setup_ignores_stale_executable_lines(self):
         from settings_writer import transact
@@ -2048,12 +2061,14 @@ class CopiesTest(unittest.TestCase):
 
 
 class DocumentationTest(unittest.TestCase):
-    def test_routing_thresholds_and_advisory(self):
+    def test_routing_enforces_freshness_and_keeps_quota_limits(self):
         text = (ROOT / "skills/delegate/references/route.md").read_text()
         step = text.split("4. **Reachability and quota**", 1)[1].split("5. **Effort**", 1)[0]
-        for phrase in ("advisory, agent judgment", "Below 10%", "reset time still ahead", "every group reset still ahead",
-                       "excludes nothing", "week-all", "state/quota/quota.json", "typed `/delegate`",
-                       "--quota-exception <install>", "Zero, a live marker and a recorded quota finish still refuse"):
+        for phrase in ("`route_pick.py pick`", "`ledger.py start`", "older than 30 minutes or missing",
+                       "`drop <install>: quota unread`", "no plan limits", "probe off or its settings unresolved",
+                       "Below 10%", "reset time still ahead", "every group reset still ahead", "week-all",
+                       "typed `/delegate`", "--quota-exception <install>",
+                       "Zero, a live marker and a recorded quota finish still refuse"):
             self.assertIn(phrase, step)
 
     def test_privacy_sentences(self):

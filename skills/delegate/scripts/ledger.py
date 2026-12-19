@@ -509,6 +509,11 @@ def pick_fields(args):
         import route_pick
         # One resolver snapshot for the routing answer, the review route and the recorded rank (part G2).
         text = route_pick.host_text()
+        probe = dm.quota_probe
+        if runner.startswith(family) and probe._agent(family) in probe.SOURCES and probe.config():
+            _, unread = route_pick.refresh_quota(text, (runner,), route_pick.routing_evidence(text))
+            if runner in unread and quota_exception is None and probe.config():
+                sys.exit(f"ledger: refused: quota unread; run quota_probe.py read --family {unread[runner]}")
         source = dm.load_source(text)
         repo = route_pick.repository(args.checkout)
         if args.kind == "review":

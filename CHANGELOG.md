@@ -4,6 +4,8 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 ## [Unreleased]
 
+- Refresh quota older than 30 minutes in routing and dispatch when the probe is on. Drop or refuse installs that still lack a fresh reading, with allowances for API billing and authorized quota exceptions.
+
 - Refuse repeat tests at the same clean checkout and head, reuse exact-command passes in verification, and skip recorded modules in batches.
 - Find agent programs through PATH for delegation and probes so CLI upgrades work without rerunning quota setup.
 
