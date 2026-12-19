@@ -266,6 +266,22 @@ class LedgerTest(unittest.TestCase):
         self.assertEqual([(r["grade"], r["n"]) for r in rows], [("ultra-hard", 1)])
         self.assertIn("ultra-hard", self.run_ledger("summary").stdout)
 
+    def test_start_budget_range(self):
+        for value in ("241", "0", "-1"):
+            with self.subTest(value=value):
+                args = START.copy()
+                args[args.index("--budget") + 1] = value
+                result = self.run_ledger(*args, check=False)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("budget must be between 1 and 240 minutes", result.stderr)
+                self.assertFalse(self.path.exists())
+        for value in ("1", "240"):
+            with self.subTest(value=value):
+                args = START.copy()
+                args[args.index("--budget") + 1] = value
+                self.run_ledger(*args)
+                self.assertEqual(json.loads(self.path.read_text().splitlines()[-1])["budget_min"], int(value))
+
     def test_start_writes_a_start_line_and_prints_its_id(self):
         dispatch_id = self.run_ledger(*START).stdout.strip()
         [rec] = self.records()

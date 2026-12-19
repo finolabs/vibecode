@@ -1,5 +1,7 @@
 # Ledger
 
+
+`ledger.py start` enforces `--budget` from 1 to 240 minutes.
 Record every dispatch with `scripts/ledger.py` in this skill's base directory. It appends to `ledger.jsonl` under the resolved data root, ignoring environment overrides. The ledger measures whether this routing works, so write each line at the moment it happens:
 
 ```bash
