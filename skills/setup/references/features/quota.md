@@ -1,8 +1,8 @@
 # Feature: quota (user scope)
 
-The agent passes preview tokens and digests between commands. Never ask the user to type one. If the host denies the approved write, give the user one complete command to copy, with all paths and values filled in.
-
 Needs: the agent scan (`scan.md`), saved under the one approval; declining it ends this feature. Optional, off by default. Offer only agents the scan recorded present.
+
+The agent passes preview tokens and digests between commands. Never ask the user to type one. If the host denies the approved write, give the user one complete command to copy, with all paths and values filled in.
 
 Every question follows [interview.md](../interview.md): native question tool, neutral approvals, explicit yes; fallback only as stated there (advisory, agent judgment).
 

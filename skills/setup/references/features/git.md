@@ -1,8 +1,8 @@
 # Project Git setup
 
-The agent passes preview tokens and digests between commands. Never ask the user to type one. If the host denies the approved write, give the user one complete command to copy, with all paths and values filled in.
-
 Needs: a git repository on a branch with a writable checkout. Show the reason when Git is unavailable.
+
+The agent passes preview tokens and digests between commands. Never ask the user to type one. If the host denies the approved write, give the user one complete command to copy, with all paths and values filled in.
 
 From the checkout, run `python3 -I <resolved plugin root>/skills/setup/scripts/git_setup.py report`. Paths, ignore lines and current Git config values enter the host model's context. Ignore checks use a private temporary directory. Apply keeps a private backup.
 

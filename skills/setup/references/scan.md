@@ -1,6 +1,6 @@
 # Scan agents (`/setup scan`)
 
-The agent passes preview tokens and digests between commands. Never ask the user to type one. If the host denies the approved write, give the user one complete command to copy, with all paths and values filled in.
+The agent passes preview tokens and digests itself; never ask the user to type one.
 
 Script: preview, atomic section-only writes, no symlinks.
 

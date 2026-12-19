@@ -1,6 +1,6 @@
 # Delegation mode and Routing (`/setup mode`)
 
-The agent passes preview tokens and digests between commands. Never ask the user to type one. If the host denies the approved write, give the user one complete command to copy, with all paths and values filled in.
+The agent passes preview tokens and digests itself; never ask the user to type one.
 
 Offer neutral Yes and No choices with none preselected or marked recommended; a default, a timeout or an auto-selected option never counts as the yes. See `interview.md`.
 1. Report values and sources from `python3 -I <this skill folder>/scripts/mode.py show`. `FNL_DELEGATION_MODE`/`FNL_ROUTING` override host config.

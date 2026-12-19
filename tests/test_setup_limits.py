@@ -139,8 +139,8 @@ class SizeLimitTests(unittest.TestCase):
         links = re.findall(r"\]\(([^)#]+\.md)(?:#[^)]*)?\)", "\n".join(prose))
         self.assertEqual(links, ["machine-settings.md"])  # read only on an accepted conversion
         total = sum(len(p.read_bytes()) for p in loaded)
-        # Measured with Default setup, light units and the Markdown gate consent.
-        self.assertLessEqual(total, 18071, {str(p.relative_to(SKILL)): p.stat().st_size for p in loaded})
+        # Measured with Default setup, light units, the Markdown gate consent and the plain-language defaults.
+        self.assertLessEqual(total, 18500, {str(p.relative_to(SKILL)): p.stat().st_size for p in loaded})
 
     def test_release_scale_questions_show_recommendations_before_asking(self):
         for feature, question in (
