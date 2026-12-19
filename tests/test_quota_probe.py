@@ -2048,12 +2048,14 @@ class CopiesTest(unittest.TestCase):
 
 
 class DocumentationTest(unittest.TestCase):
-    def test_routing_thresholds_and_advisory(self):
+    def test_routing_enforces_freshness_and_keeps_quota_limits(self):
         text = (ROOT / "skills/delegate/references/route.md").read_text()
         step = text.split("4. **Reachability and quota**", 1)[1].split("5. **Effort**", 1)[0]
-        for phrase in ("advisory, agent judgment", "Below 10%", "reset time still ahead", "every group reset still ahead",
-                       "excludes nothing", "week-all", "state/quota/quota.json", "typed `/delegate`",
-                       "--quota-exception <install>", "Zero, a live marker and a recorded quota finish still refuse"):
+        for phrase in ("`route_pick.py pick`", "`ledger.py start`", "older than 30 minutes or missing",
+                       "`drop <install>: quota unread`", "no plan limits", "probe off or its settings unresolved",
+                       "Below 10%", "reset time still ahead", "every group reset still ahead", "week-all",
+                       "typed `/delegate`", "--quota-exception <install>",
+                       "Zero, a live marker and a recorded quota finish still refuse"):
             self.assertIn(phrase, step)
 
     def test_privacy_sentences(self):

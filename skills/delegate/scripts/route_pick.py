@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Answer the routing query from the assignment matrix and local state only.
+"""Answer the routing query from the assignment matrix and quota evidence.
 
 A caller of the one resolver, `decision_matrix.py` (docs/specs/decision-matrix.md part G1): every candidate, model,
 effort and drop below comes from its reader; this script keeps only the arguments and the output format.
