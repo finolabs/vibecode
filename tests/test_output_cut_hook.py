@@ -669,7 +669,7 @@ class OutputCutTest(unittest.TestCase):
         self.assertEqual(report.returncode, 0, report.stderr)
         values = f"{kept} kept out, 6 reopened, {added} added, {net} net."
         self.assertEqual(json.loads(report.stdout)["output_saving"],
-                         f"Output cutting (bytes)\nThis session: {values}\nLast 7 days: {values}")
+                         f"Token saver (bytes)\nThis session: {values}\nLast 7 days: {values}")
 
     def test_damaged_counters_do_not_stop_the_hook(self):
         from output_store import SAVINGS
