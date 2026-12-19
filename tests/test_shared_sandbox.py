@@ -26,6 +26,7 @@ sys.path.insert(0, str(ROOT / 'scripts'))
 import agent_processes
 import delegate_env
 import log_scan
+import quota_probe
 import sandbox_policy as sp
 
 DISPATCH = 'd20261203-101500-abcd'
@@ -1255,15 +1256,10 @@ class SharedSandboxTest(SandboxFixture):
 
     # 7. Load guard
 
-    def test_recorded_programs_run_inside_srt_with_an_argument_id(self):
+    @mock.patch.object(quota_probe, 'excluded')
+    def test_routed_programs_run_inside_srt_with_an_argument_id(self, _excluded):
         self.source.pop('FNL_DISPATCH_ID')
-        entries = ['## Quota probe', '- Quota probe: on', '- Date: 2026-12-08', '- Agents: codex, agy']
-        for name in ('codex', 'agy'):
-            path = str(self.bin / name)
-            digest = hashlib.sha256(path.encode()).hexdigest()
-            entries.extend([f'- Executable {name}: {path}', f'- Resolved {name}: {path}',
-                            f'- Resolved digest {name}: {digest}'])
-        self.config(before='\n'.join(entries) + '\n\n')
+        self.config(before='## Quota probe\n- Quota probe: on\n- Date: 2026-12-08\n- Agents: codex, agy\n\n')
         for family, name, args in [('codex', 'codex', ['exec', BYPASS]),
                                    ('antigravity', 'agy', ['-p', 'brief', AGY_SKIP_PERMISSIONS])]:
             with self.subTest(family=family):
