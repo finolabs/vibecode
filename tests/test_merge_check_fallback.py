@@ -496,14 +496,15 @@ class SameFamilyFallbackTest(unittest.TestCase):
                 patch.object(quota_probe, "canonical_config", self.real_config):
             self.assertEqual(quota_probe.configured_labels(strict=True), {})
         # Round-2 review of PR 418: one snapshot lists every recorded agent, so an enabled agent still awaiting its
-        # confirmation is expected (no reading for it is no evidence), never read as an absent family.
+        # first reading is expected (no reading for it is no evidence), never read as an absent family. Programs are
+        # found on PATH at launch, so the legacy executable rows are ignored and both views list every agent.
         import hashlib
         digest = hashlib.sha256(b"/opt/x/codex").hexdigest()
         text = ("## Quota probe\n\n- Quota probe: on\n- Date: 2026-11-14\n- Agents: codex, agy\n"
                 f"- Executable codex: /opt/x/codex\n- Resolved codex: /opt/x/codex\n- Resolved digest codex: {digest}\n")
         with patch.object(quota_probe.dr, "read_data", return_value=text.encode()), \
                 patch.object(quota_probe, "canonical_config", self.real_config):
-            self.assertEqual(set(quota_probe.canonical_config()), {"codex"})
+            self.assertEqual(set(quota_probe.canonical_config()), {"codex", "agy"})
             self.assertEqual(quota_probe.configured_labels(strict=True),
                              {"codex": {"default"}, "antigravity": {"default"}})
         # A strict read takes a cache of the wrong shape as a failure; a status read still takes it as no reading.
