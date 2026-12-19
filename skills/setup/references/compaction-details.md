@@ -1,5 +1,7 @@
 # Compaction implementation details
 
+The agent passes preview tokens and digests between commands. Never ask the user to type one. If the host denies the approved write, give the user one complete command to copy, with all paths and values filled in.
+
 For each change read the matching procedure. Approval questions are in [features/compaction.md](features/compaction.md).
 
 ## Recommended threshold

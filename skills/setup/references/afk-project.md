@@ -1,5 +1,7 @@
 # afk: one repository's own away rules
 
+The agent passes preview tokens and digests between commands. Never ask the user to type one. If the host denies the approved write, give the user one complete command to copy, with all paths and values filled in.
+
 This page applies inside a repository and overrides the two guards. Select lease repositories in `/afk start`. Questions follow [interview.md](interview.md) (advisory, agent judgment).
 
 Offered only inside a repository; host.md stays unchanged. First read the repository's stored object: run `settings --clear autopilot --dry-run` (below), report a refusal, and name the values in its `current` field.

@@ -1,5 +1,7 @@
 # Verify setup details
 
+The agent passes preview tokens and digests between commands. Never ask the user to type one. If the host denies the approved write, give the user one complete command to copy, with all paths and values filled in.
+
 ## Cloud workflow (optional, its own question)
 
 Only after a list is saved, for a GitHub repository; never during an away lease, as CI configuration is a shared setting (advisory). Run `checks_setup.py ci preview [--branch <default branch>]`, show it, then ask: "Write this workflow file to the repository?"

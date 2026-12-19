@@ -19,7 +19,7 @@ A plain sentence selects rows or grants; it never answers a consent question. "T
 
 **Advisory (agent judgment):** Talk to the user in the language they are using, including questions and option labels; keep command names, flags, file paths, skill names and other technical names unchanged. All questions: native question tool/shape in `references/interview.md`. Plain words on request: `plain-language.md`.
 
-Ask “Default or Advanced?” first for `/setup` and `/setup project`. Default: one screen and one approval in `references/default.md`. Advanced settings in `references/core.md` grant nothing. Ask each grant separately, with no default. A targeted sentence opens its Advanced rows or grants. Show the data root before any approval.
+Ask “Default or Advanced?” for `/setup` and `/setup project`; “Default (recommended)” first: one screen of suggested changes; “Advanced” second: individual settings. Default saves only after its own neutral approval in `references/default.md`. Advanced settings in `references/core.md` grant nothing. Ask each grant separately, with no default. A targeted sentence opens its Advanced rows or grants. Show the data root before any approval.
 
 ## Old words
 

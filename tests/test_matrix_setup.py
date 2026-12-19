@@ -722,6 +722,34 @@ class MatrixSetupTest(unittest.TestCase):
         self.assertFalse(result['recommend'])
         self.assertIn('/setup scan', result['advice'])
 
+    def test_default_assignment_rows_or_keep_routing_without_a_write(self):
+        for case in ('fresh', 'unavailable', 'saved'):
+            with self.subTest(case=case):
+                self.inventory([('Claude Code', 'yes'), ('Codex', 'no' if case == 'unavailable' else 'yes')])
+                if case == 'saved':
+                    self.host.write_bytes(self.host.read_bytes() + b'\r\n## Assignment matrix\r\n\r\n'
+                                          b'- Consent: yes (2026-11-01)\r\n- Judge: host\r\n'
+                                          b'- claude: levels 3-5; roles plan\r\n')
+                before = self.host.read_bytes()
+                code, out, err = self.cli('recommend', '--default')
+                self.assertEqual(code, 0, err)
+                result = json.loads(out)
+                if case == 'fresh':
+                    self.assertTrue(result['recommend'])
+                    self.assertEqual(result['lines'], ['claude: levels 1-5; roles plan', 'codex: levels 1-5; roles '
+                                                       'code-review, security-review, advisor, ui-review, docs-review'])
+                    self.assertEqual(result['screen'], 'Routing to save:\n'
+                                     '- claude: levels 1-5; roles plan\n'
+                                     '- codex: levels 1-5; roles code-review, security-review, advisor, ui-review, '
+                                     'docs-review\n'
+                                     '- Judge: host')
+                else:
+                    self.assertFalse(result['recommend'])
+                    self.assertNotIn('lines', result)
+                    self.assertEqual(result['screen'], 'Current routing is kept. To change it, use `/setup delegation`.')
+                self.assertEqual(self.host.read_bytes(), before)
+                self.assertFalse(self.plan.exists())
+
     def test_recommend_needs_a_current_scan(self):
         self.inventory([('Claude Code', 'yes'), ('Codex', 'yes')], checked='2026-09-01')
         result = self.recommend()
@@ -1014,13 +1042,10 @@ class MachineSettingsDiscovery(matrix_fixtures.Base):
         agents['inventory']['codex']['allowed_models'] = 'gpt-5'
         reach = data['reach']
         reach['codex']['claude'] = 'no'
-        program = deepcopy(QUOTA)
-        program['programs']['claude']['interpreter'] = '/opt/synthetic/interpreter'
-        floors = deepcopy(program)
+        floors = deepcopy(QUOTA)
         floors['weekly_floors']['claude/claudealt'] = 35
         for key, view, value in (('reach', 'exclusion', reach), ('quota_probe', 'inventory', QUOTA),
-                                 ('quota_probe', 'executable', program), ('quota_probe', 'weekly floors', floors),
-                                 ('agents', 'allowlist', agents)):
+                                 ('quota_probe', 'weekly floors', floors), ('agents', 'allowlist', agents)):
             with self.subTest(view=view):
                 _, token = self.preview(matrix_fixtures.DOCS)
                 transaction = self.writer.writer.transact

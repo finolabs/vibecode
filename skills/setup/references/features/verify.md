@@ -2,6 +2,8 @@
 
 Needs: a git repository; run it from inside the repository whose checks you set. Optional; nothing is stored before a yes.
 
+The agent passes preview tokens and digests itself; never ask the user to type one.
+
 Every question follows [interview.md](../interview.md) (advisory, agent judgment).
 
 ## Find the checks
@@ -17,9 +19,9 @@ At detection, preview and read, the best-effort guard refuses shells, launchers 
 
 ## Save the list
 
-Show the detected argv as the checks row of the `/setup project` table, saved under the one approval (`core.md`): the list goes to this repository's .finolabs/vibecode/checks.json and its approval to your private state folder. Only after that yes run `checks_setup.py preview --check '<name>=<JSON array>'`, one `--check` per check in order, safely quoted. Named unittest modules save light (a mark; all take the heavy-job lock); `--heavy <name>` overrides.
-The checks run this repository's own code on your computer, as cloud CI does, so use them only on code you are willing to run. Nothing runs now. Undo: `checks_setup.py remove` and approve its preview.
-Run `checks_setup.py apply --yes --digest <Digest>` only when the preview's list equals the argv shown; else ask again. It refuses a preview older than 60 minutes, a file changed since the preview, a link on the path and anything the limits above refuse.
+Show the detected argv as the checks row of the `/setup project` table, saved under the one approval (`core.md`): the list goes to this repository's .finolabs/vibecode/checks.json and its approval to your private state folder. Only after that yes run `checks_setup.py preview --check '<name>=<JSON array>'`, one `--check` per check, safely quoted. Named unittest modules save light (a mark; all take the heavy-job lock); `--heavy <name>` overrides.
+The checks run this repository's own code on your computer, as cloud CI does; use them only on code you are willing to run. Nothing runs now. Undo: `checks_setup.py remove` and approve its preview.
+Run `checks_setup.py apply --yes --digest <Digest>` only when the preview's list equals the argv shown; else ask again. It refuses a stale or superseded preview, a link on the path and anything the limits above refuse.
 
 Worktrees share the main checkout's file. Apply adds `.finolabs/` to `.git/info/exclude` once, never to `.gitignore`, and keeps a replaced file as `checks.json.bak-<date>`. A file edited or supplied by a branch no longer matches its approval: nothing runs and the receipt is off until setup runs again. An invalid file is unset for that repository only, never repaired. Resave any host.md `## Checks` list and delete that unread section manually.
 
