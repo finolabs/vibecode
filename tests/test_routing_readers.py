@@ -384,15 +384,15 @@ class ReviewRouteMatrix(unittest.TestCase):
                 self.assertEqual(borrowed[:3], ("codex", "headless", "independence-level-band"))
                 self.assertIn("selected-level=3", borrowed)
 
-    def route(self, row, **kwargs):
+    def route(self, row, lines=(), **kwargs):
         found = source(BARE, matrix({"review.code": {"1-5": row}}))
-        return rr.route("claude", BARE, [], kinds=("code",), level=3, ranks={"claude": (2, True)}, source=found,
+        return rr.route("claude", BARE, list(lines), kinds=("code",), level=3, ranks={"claude": (2, True)}, source=found,
                         **kwargs)
 
     def test_only_the_first_explicit_pin_of_a_family_keeps_a_same_family_review(self):
         sonnet, opus = C("claude", "claude-sonnet-5-5", "medium"), C("claude", "claude-opus-5-5", "medium")
         codex = C("codex", "gpt-6.2-sol", "medium")
-        self.assertEqual(self.route([opus, sonnet, codex]),
+        self.assertEqual(self.route([opus, sonnet, codex], [reading("codex", "default", five=0)]),
                          [("claude", "agent", "assigned-higher-model", "claude", "claude-opus-5-5", "effort=medium")])
         # A later explicit candidate of the family never keeps it, even when it ranks higher.
         self.assertEqual(self.route([sonnet, opus, codex]), [("codex", "headless", "capability")])
@@ -401,9 +401,10 @@ class ReviewRouteMatrix(unittest.TestCase):
         # The pin keeps the review only when it is what its family would run: out of quota, it does not.
         found = source(BARE, matrix({"review.code": {"1-5": [C("codex", "gpt-6.2-astra", "medium"),
                                                              C("claude", "claude-sonnet-5-5", "medium")]}}))
-        for lines, want in (([], ("codex", "headless", "assigned-higher-model", "codex", "gpt-6.2-astra", "effort=medium")),
+        for lines, want in (([reading("claude", "default", week=0)],
+                             ("codex", "headless", "assigned-higher-model", "codex", "gpt-6.2-astra", "effort=medium")),
                             ([reading("codex", "default", five=0)], ("claude", "agent", "capability"))):
-            with self.subTest(out=bool(lines)):
+            with self.subTest(lines=lines):
                 self.assertEqual(rr.route("codex", BARE, lines, kinds=("code",), level=3, ranks={"codex": (3, True)},
                                           source=found), [want])
 

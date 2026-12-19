@@ -999,7 +999,8 @@ def resolve_reviews(author, text, quota_lines, *, lane=False, kinds=("code", "se
     (decision B11). In a confirmed matrix a review role is its row: the row's first candidate at the level holds it
     at every level (decision B14), and for each author family only its first `pin=explicit` candidate of the row,
     when it is what that family would run at the level after the quota and reach filters, keeps a same-family review
-    with a higher model (decision B21, `CLAUDE.md` "Reviews"). With neither file nor section (state `none`) the
+    with a higher model if no independent seat can run that kind at that level (decision B21, `CLAUDE.md` "Reviews").
+    With neither file nor section (state `none`) the
     owner-marked review pins of the default rows (decision 37) are the role pins, and every other choice keeps the
     legacy order. A family other than the authors' reviews through the resolver's answer with the author rule applied
     while it selects among that family's entries (code review B3 of PR 529).
@@ -1028,7 +1029,8 @@ def resolve_reviews(author, text, quota_lines, *, lane=False, kinds=("code", "se
     open_runs = cache(open_runs)  # One pool-load snapshot across review kinds and candidate levels.
     listed, independent, pinned = {}, {}, {}
     effective, cells = {}, {}
-    ctx = dm.Context(text, source.data, source.state, dispatcher, quota_lines, open_runs,
+    pin_source = defaults or source
+    ctx = dm.Context(text, pin_source.data, source.state, dispatcher, quota_lines, open_runs,
                      authors=dict.fromkeys(authors), configured=configured)
 
     def runs(kind, at):
@@ -1141,8 +1143,21 @@ def resolve_reviews(author, text, quota_lines, *, lane=False, kinds=("code", "se
         return found
     # The low-risk lane folded into the docs kind (docs/specs/review-kinds.md decision 6): `lane` is one docs review.
     kinds = ("docs",) if lane else kinds
-    own = {kind: run for kind in kinds if (run := higher(kind))}
-    picks = {kind: (own[kind].family, "assigned-higher-model") if kind in own else excepted(kind) for kind in kinds}
+    own, picks = {}, {}
+    for kind in kinds:
+        pin = higher(kind)
+        if pin is None:
+            picks[kind] = excepted(kind)
+            continue
+        # Check this kind's own row before a docs/UI code fallback or a search of neighboring levels.
+        cell = dm.independent_review(ctx, pin_source, "review." + kind, level, retry=retry,
+                                     recorded_drops=recorded_drops, same_level=True)
+        if cell:
+            cells[kind] = cell
+            picks[kind] = cell.entry.quota, cell.reason
+        else:
+            own[kind] = pin
+            picks[kind] = pin.family, "assigned-higher-model"
     if any(reason == "same-family" for _, reason in picks.values()):
         # The merge check accepts one fallback family for the whole pull request and no higher-model review beside it, so
         # every kind that stays with an author family becomes the fallback of one family that can run them all.

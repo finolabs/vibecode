@@ -622,27 +622,29 @@ class HigherModelRouteTest(unittest.TestCase):
 
     def test_the_holder_stays_and_the_row_names_its_run(self):
         row = ("claude", "agent", "assigned-higher-model-one-run-two-comments", "claudealt", "claude-fable-5-2", "effort=medium")
-        self.assertEqual(self.pick(self.work()), [row, row])
-        self.assertEqual(self.pick(self.work(), kinds=("code",)), [row[:2] + ("assigned-higher-model",) + row[3:]])
+        spent = [self.quota("codex", "default", 0, pool="codex")]
+        self.assertEqual(self.pick(self.work(), spent), [row, row])
+        self.assertEqual(self.pick(self.work(), spent, kinds=("code",)), [row[:2] + ("assigned-higher-model",) + row[3:]])
         # No reading is unknown, which excludes nothing; the default install's quota says nothing about the holder.
-        self.assertEqual(self.pick(self.work(), [self.quota("claude", "default", 2)]), [row, row])
+        self.assertEqual(self.pick(self.work(), spent + [self.quota("claude", "default", 2)]), [row, row])
         # Fable counts without complete evidence of the author's model, unless it wrote part of the change.
-        self.assertEqual(self.pick(self.work(), ranks={"claude": (0, False)}), [row, row])
+        self.assertEqual(self.pick(self.work(), spent, ranks={"claude": (0, False)}), [row, row])
 
     def test_an_owner_marked_default_is_the_codex_review_pin(self):
         # Spec decision 37 (owner decision 10/12/2026): the level-5 Codex default of the code and security rows counts
         # as `pin=explicit`; an unmarked default (level 4, Sol over a Terra author) still supplies no pin.
         from datetime import date
         data = {"schema": 1, "consent": "2026-12-07", "source": {"legacy_digest": None, "converted": None},
-                "installs": {name: {"levels": [1, 5]} for name in ("claude", "codex", "antigravity")}, "rows": {}}
-        text = host()
+                "installs": {name: {"levels": [1, 5]} for name in ("claude", "codex")}, "rows": {}}
+        text = host(("claude", "codex"))
         confirmed = route.dm.source_state(text, json.dumps(data).encode(), date(2026, 12, 9))
         self.assertEqual(confirmed.state, "matrix")
         sol = {"codex": (route.model_rank("codex", "gpt-6.2-sol"), True)}
         row = ("codex", "headless", "assigned-higher-model", "codex", "gpt-6.3-astra", "effort=medium")
         for kind in ("code", "security"):
             with self.subTest(kind=kind):
-                self.assertEqual(self.pick(text, author="codex", ranks=sol, level=5, kinds=(kind,), source=confirmed),
+                self.assertEqual(self.pick(text, [self.quota("claude", "default", 0)],
+                                           author="codex", ranks=sol, level=5, kinds=(kind,), source=confirmed),
                                  [row])
         terra = {"codex": (route.model_rank("codex", "gpt-6.1-terra"), True)}
         rows = self.pick(text, author="codex", ranks=terra, level=4, kinds=("code",), source=confirmed)
@@ -651,15 +653,18 @@ class HigherModelRouteTest(unittest.TestCase):
     def test_state_none_keeps_the_owner_marked_codex_pin(self):
         # Code review B7 of PR 529: with neither file nor section the default rows still hold decision 37's pin, and
         # every other choice keeps the legacy order (the default rows' family order stays deferred).
-        text = host()
+        text = host(("claude", "codex"))
         none = route.dm.source_state(text, None)
         self.assertEqual(none.state, "none")
         sol = {"codex": (route.model_rank("codex", "gpt-6.2-sol"), True)}
         row = ("codex", "headless", "assigned-higher-model", "codex", "gpt-6.3-astra", "effort=medium")
         for kind in ("code", "security"):
             with self.subTest(kind=kind):
-                self.assertEqual(self.pick(text, author="codex", ranks=sol, level=5, kinds=(kind,), source=none),
+                self.assertEqual(self.pick(text, [self.quota("claude", "default", 0)],
+                                           author="codex", ranks=sol, level=5, kinds=(kind,), source=none),
                                  [row])
+                self.assertEqual(self.pick(text, author="codex", ranks=sol, level=5, kinds=(kind,), source=none),
+                                 [("claude", "agent", "capability")])
         terra = {"codex": (route.model_rank("codex", "gpt-6.1-terra"), True)}
         rows = self.pick(text, author="codex", ranks=terra, level=4, kinds=("code",), source=none)
         self.assertEqual(rows[0][:3], ("claude", "agent", "capability"))
@@ -687,6 +692,26 @@ class HigherModelRouteTest(unittest.TestCase):
             C("antigravity", "claude-opus-5-5"), C("antigravity", "gemini-4-carbon"), C("codex", "gpt-6.2-sol")]}})
         self.assertEqual(self.pick(host(), author="claude", level=3, kinds=("code",), source=source),
                          [("antigravity", "headless", "assigned")])
+
+    def cross_family_fixture(self, text):
+        source = self.confirmed(text, {"review.code": {"1-4": {"default": True}, "5": [
+            {"install": "codex", "model": "gpt-6.3-astra", "effort": "medium"},
+            {"install": "claude", "model": "claude-fable-5-2", "effort": "medium"},
+            {"install": "antigravity", "model": "gemini-4-carbon", "effort": "medium"}]}})
+        return dict(author="codex", ranks={"codex": (3, True)}, level=5, kinds=("code",), source=source)
+
+    def test_cross_family_reviewer_precedes_the_higher_role_pin(self):
+        text = host()
+        lines = [self.quota("claude", "default", 80)]
+        self.assertEqual(self.pick(text, lines, **self.cross_family_fixture(text)),
+                         [("claude", "agent", "capability")])
+
+    def test_higher_role_pin_survives_unreachable_and_depleted_alternatives(self):
+        from tests.decision_matrix_fixture import machine, reach
+        text = machine() + reach(blocked=("antigravity",))
+        lines = [self.quota("claude", "default", 0)]
+        self.assertEqual(self.pick(text, lines, dispatcher="claude", **self.cross_family_fixture(text)),
+                         [("codex", "headless", "assigned-higher-model", "codex", "gpt-6.3-astra", "effort=medium")])
 
     def test_a_docs_review_follows_the_dispatching_coordinator(self):
         # Code review B1 of PR 529: the docs owner is checked from the coordinator that dispatches, not the one the
@@ -734,7 +759,9 @@ class HigherModelRouteTest(unittest.TestCase):
                                                         "code-review, security-review; roles code-review, security-review")
         self.assertEqual({r[0] for r in self.pick(astra, author="codex", ranks={"codex": (3, True)})}, {"claude"})
         real = astra.replace("gpt-6-astra", "gpt-6.2-astra")
-        self.assertEqual(self.pick(real, author="codex", ranks={"codex": (3, True)})[0][3:], ("codex", "gpt-6.2-astra", "effort=high"))
+        spent = [self.quota("claude", "default", 0)]
+        self.assertEqual(self.pick(real, spent, author="codex", ranks={"codex": (3, True)})[0][3:],
+                         ("codex", "gpt-6.2-astra", "effort=high"))
 
     def test_docs_and_ui_never_take_the_code_role_s_exception(self):
         for more in (("codex: levels 1-5; roles ui-review, docs-review",), ("codex: levels 1-5",)):
@@ -744,14 +771,17 @@ class HigherModelRouteTest(unittest.TestCase):
         own = self.work("claude-fable-5-2 for ui-review", "ui-review", "codex: levels 1-5; roles code-review, security-review")
         self.assertEqual(self.pick(own, kinds=("code", "ui")), [
             ("codex", "headless", "assigned"),
+            ("codex", "headless", "capability")])
+        self.assertEqual(self.pick(own, [self.quota("codex", "default", 0, pool="codex")], kinds=("ui",)), [
             ("claude", "agent", "assigned-higher-model", "claudealt", "claude-fable-5-2", "effort=high")])
 
     def test_one_run_needs_one_install_and_one_model(self):
         both = "claude-mythos-5-2 for security-review, levels 5-5 | " + self.FABLE
-        rows = self.pick(self.work(both), level=5)
+        spent = [self.quota("codex", "default", 0, pool="codex")]
+        rows = self.pick(self.work(both), spent, level=5)
         self.assertEqual([r[2:5] for r in rows], [("assigned-higher-model", "claudealt", "claude-fable-5-2"),
                                                   ("assigned-higher-model", "claudealt", "claude-mythos-5-2")])
-        self.assertTrue(all(r[2].endswith("two-comments") for r in self.pick(self.work(both), level=4)))
+        self.assertTrue(all(r[2].endswith("two-comments") for r in self.pick(self.work(both), spent, level=4)))
         # A Codex author: two Claude lines with their own pins, then one line with two pins, are two runs.
         split = host(("claude", "codex")) + self.matrix(
             "claude: levels 1-5; models claude-sonnet-5-5 for code-review; roles code-review",
@@ -826,7 +856,8 @@ class HigherModelRouteTest(unittest.TestCase):
     def test_an_antigravity_higher_model_runs_where_its_model_can_be_chosen(self):
         text = host(("claude", "antigravity")) + self.matrix(
             "claude: levels 1-5", "antigravity: levels 1-5; model gemini-4-carbon-high; roles code-review, security-review")
-        rows = self.pick(text, author="antigravity", ranks={"antigravity": (2, True)})
+        rows = self.pick(text, [self.quota("claude", "default", 0)], author="antigravity",
+                         ranks={"antigravity": (2, True)})
         self.assertEqual(set(rows), {("antigravity", "headless", "assigned-higher-model-one-run-two-comments", "antigravity",
                                       "gemini-4-carbon-high", "effort=high")})
         # Every other Antigravity review is headless too (owner decision 09/12/2026).

@@ -2661,12 +2661,12 @@ class ReviewCell:
         return self.selected != self.requested
 
 
-def independent_review(ctx, source, row, level, *, retry=False, recorded_drops=None):
-    """Resolve the actual row first, then each distance in turn. Never search defaults without an approved source."""
+def independent_review(ctx, source, row, level, *, retry=False, recorded_drops=None, same_level=False):
+    """Resolve the actual row first, then each distance in turn unless testing a competing role pin."""
     authors = set(ctx.authors or ())
     if not row.startswith("review.") or row not in ROWS or not authors or authors - set(config.FAMILIES):
         raise ValueError("invalid review query")
-    if source.state != "matrix" and not source.legacy:
+    if not (source.state == "matrix" or source.legacy or (same_level and source.state == "none" and ctx.data)):
         return None
     kind = LEGACY_KIND[row]
     legacy = am.parse(ctx.text) if source.legacy else None
@@ -2675,7 +2675,7 @@ def independent_review(ctx, source, row, level, *, retry=False, recorded_drops=N
     present_families = config.present_families(ctx.text)
     posting = config.read_posting(ctx.text)
     # A rejected file may leave a usable legacy section. Preserve its in-level route only.
-    radius = 0 if source.state in ("invalid", "unsupported") else max(level - 1, 5 - level)
+    radius = 0 if same_level or source.state in ("invalid", "unsupported") else max(level - 1, 5 - level)
     for distance in range(radius + 1):
         choices = []
         for at in all_levels(row):
@@ -2684,7 +2684,7 @@ def independent_review(ctx, source, row, level, *, retry=False, recorded_drops=N
             if source.legacy:
                 _, entries, drops = legacy_pick(ctx.text, kind, at, authors=ctx.authors, lines=ctx.lines,
                                                 dispatcher=ctx.coordinator, retry=retry, configured=ctx.configured,
-                                                independent=bool(distance))
+                                                independent=same_level or bool(distance))
                 holder = family_of(legacy.roles[kind])
             else:
                 if retry:
@@ -2692,7 +2692,7 @@ def independent_review(ctx, source, row, level, *, retry=False, recorded_drops=N
                 # The resolver applies the author rule while it selects each family's seat (part E8).
                 seats, drops = matrix_review_entries(ctx, row, at)
                 entries = seats.values()
-                listed, _ = configured_entries(ctx, source, row, at)
+                listed = configured_entries(ctx, source, row, at)[0] if source.state == "matrix" else []
                 holder = listed[0].quota if listed else None
             if recorded_drops is not None:
                 recorded_drops.extend(drop for drop in drops if drop[1].endswith(RECORDED_SUFFIX))
@@ -3000,7 +3000,7 @@ def candidate_of(run, pin_default):
     return item
 
 
-def convert_legacy(text, today=None):
+def convert_legacy(text, today=None, *, filed_installs=None):
     """(data, problems): the file conversion would write, or None with `not converted: <class>` problems."""
     matrix = am.parse(text)
     if not config.usable(matrix):
@@ -3008,11 +3008,14 @@ def convert_legacy(text, today=None):
     today = today or date.today()
     problems = []
     names = list(matrix.agents)
+    filed_installs = filed_installs or {}
     installs = {}
     for name, entry in matrix.agents.items():
         installs[name] = {"levels": list(entry["levels"])}
         if entry["works"]:
             installs[name]["works_on"] = list(entry["works"])
+        if "gateway" in filed_installs.get(name, {}):
+            installs[name]["gateway"] = filed_installs[name]["gateway"]
     # Part E2: a pool only where today's picker spreads installs, which it does nowhere since the owner decision of
     # 08/12/2026 (first eligible install per family), so conversion writes no pool (coordinator decision 09/12/2026
     # under B11; the owner may override).
@@ -3053,6 +3056,9 @@ def convert_legacy(text, today=None):
                 options = options[:1]  # Only direct attempts can reach this line, and they take its primary.
             for run in options:
                 item = candidate_of(run, not run.pinned or (kind.endswith("-review") and name in followers))
+                # Legacy rows can generate native models that a filed gateway does not serve.
+                if "gateway" in installs[name] and item["model"] not in installs[name]["gateway"]:
+                    continue
                 if pool:
                     seen_pools.add(pool)
                     del item["install"]
@@ -3115,7 +3121,7 @@ def convert_legacy(text, today=None):
                         del cell["types"]["*"]
                 else:
                     cell = compiled(kind, level, None, here)
-                    if row.startswith("review.") and twins.get(here) and within(matrix.agents[here], level):
+                    if cell and row.startswith("review.") and twins.get(here) and within(matrix.agents[here], level):
                         check_review_twin_order(row, here, cell)
                 if not cell or isinstance(cell, dict) and not cell["types"]:
                     cell = {"default": True}
@@ -3169,6 +3175,8 @@ def convert_legacy(text, today=None):
                     if family == "antigravity" and model in ("app", "default"):
                         effort = "app" if model == "app" else "none"
             item = {"install": name, "model": model, "effort": effort}
+            if "gateway" in installs[name] and model not in installs[name]["gateway"]:
+                continue
             if pin:
                 item["pin"] = "default"
             items.append(item)

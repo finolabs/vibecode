@@ -527,7 +527,7 @@ Release 0.3.6 ([release record](docs/specs/release-0.3.6.md)):
 
 - **One sandbox for every helper, opt-in on macOS.** `/setup delegation` can run every delegated Claude Code, Codex and Antigravity command-line run inside one set of limits, built on the open source `srt`. Inside it an agent still commits, uses `gh` and posts its own review. Off by default.
 - **Fewer repeated reviews.** A posted review still counts after you merge the base branch into a pull request, when that merge changes nothing of the pull request.
-- **A higher model can review a lower one.** Fable may review a change Opus wrote, for example. Give an install the review role and pin the model; otherwise another family reviews, as before.
+- **A higher model can review a lower one.** Fable may review a change Opus wrote, for example. Another family reviews first; a higher model pinned to the review role takes over only when every other family is unreachable or out of quota.
 - **One install at a time.** With several installs of a family, work goes to the first one with quota left, then moves to the next.
 - **Current models and an earlier reminder.** Fable 5.2 replaces Fable 5.1, Mythos 5.2 runs only where you pin it, and on Claude Code the compaction reminder assumes 400K when you saved no number.
 
