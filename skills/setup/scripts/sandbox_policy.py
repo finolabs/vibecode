@@ -32,9 +32,10 @@ UNAVAILABLE = 'delegate_env: refused: the shared sandbox is on but could not be 
 # `unknown`; no exception text, path, argument or environment value ever reaches the line an agent reads.
 CAUSES = ('another checkout', 'another install', 'unknown install', 'srt changed', 'policy refused', 'missing command',
           'unsupported', 'unsupported platform, data root or HOME', 'refused settings', 'not executable',
-          'output outside sandbox')
+          'output outside sandbox', 'nested sandbox')
 FIX = {'another checkout': 'start the run from inside the checkout it works on',
-       'output outside sandbox': "write the last message under the run's worktree or the data root's logs/"}
+       'output outside sandbox': "write the last message under the run's worktree or the data root's logs/",
+       'nested sandbox': 'use the shared-sandbox form in references/agents/codex.md'}
 REPORT = 'do not turn the sandbox off: report this line to the user, who can run /setup doctor'
 # The heavy-job lock files `heavy_run.py` opens in the plugin's fixed folder: each one writable, never the folder.
 LOCK_FILES = ('heavy.lock', 'heavy-intent.lock', *(f'light-{index}.lock' for index in range(1, 7)))

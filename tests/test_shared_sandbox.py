@@ -139,7 +139,7 @@ class SandboxFixture(unittest.TestCase):
         return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
 
     def codex(self, *extra):
-        return [str(self.bin / 'codex'), 'exec', '-s', 'workspace-write', *extra, 'a brief']
+        return [str(self.bin / 'codex'), 'exec', *extra, 'a brief']
 
     def policy(self, *command, family='codex', options=()):
         command = command or self.codex()
@@ -170,7 +170,7 @@ class SandboxFixture(unittest.TestCase):
             self.assertEqual(line, sp.refusal(cause) + '\n')
             self.assertEqual(found.group(1), cause)
         self.assertNotIn('FNL_SHARED_SANDBOX', line)
-        self.assertNotIn('/', line.replace('/setup', '').replace('logs/', ''))
+        self.assertNotIn('/', line.replace('/setup', '').replace('logs/', '').replace('references/agents/codex.md', ''))
         self.assertNotIn(str(self.base), line)
 
     def assert_clean(self):
@@ -180,6 +180,24 @@ class SandboxFixture(unittest.TestCase):
 
 
 class SharedSandboxTest(SandboxFixture):
+    def test_codex_explicit_inner_sandbox_is_refused_when_wrapped(self):
+        self.config()
+        prefix = [str(self.bin / 'codex'), 'exec']
+        for option in (['-s', 'workspace-write'], ['--sandbox=read-only'],
+                       ['-s=read-only'], ['-sworkspace-write'], ['--sandbox', 'workspace-write']):
+            with self.subTest(option=option):
+                self.assert_refused(*prefix, *option, 'a brief', cause='nested sandbox')
+        for options in ([], [BYPASS], ['-s', 'workspace-write', BYPASS],
+                        ['-s', 'danger-full-access'], ['--', '--sandbox=read-only']):
+            with self.subTest(options=options):
+                command = [*prefix, *options, 'a brief']
+                self.assertEqual(self.run_wrapper(*command), (3, ''))
+                self.assertEqual(self.rows('agent')[-1]['argv'], command)
+        self.config(state='off')
+        command = [*prefix, '-s', 'workspace-write', 'a brief']
+        self.assertEqual(self.run_wrapper(*command), (3, ''))
+        self.assertEqual(self.rows('agent')[-1]['argv'], command)
+
     def test_codex_last_message_requires_a_writable_folder_when_wrapped(self):
         self.config()
         prefix = [str(self.bin / 'codex'), 'exec']

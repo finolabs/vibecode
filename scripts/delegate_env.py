@@ -526,8 +526,13 @@ def stdin_is_file():
         return False
 
 
-def check_codex_output(command, policy):
-    """Check directory grants for Codex's last-message file, relative to the launch directory."""
+def check_wrapped_codex(argv, policy):
+    """Reject explicit nesting and last-message paths outside the generated directory grants."""
+    command = sandbox_policy.agent_command(argv)
+    if '--dangerously-bypass-approvals-and-sandbox' not in command and any(
+            mode in ('read-only', 'workspace-write')
+            for mode in sandbox_policy.values(command, '-s', '--sandbox', joined_short=True)):
+        raise sandbox_policy.Unavailable('nested sandbox')
     writable = policy['filesystem']['allowWrite']
     for output in sandbox_policy.values(command, '-o', '--output-last-message', joined_short=True):
         parent = Path(os.path.realpath(output)).parent
@@ -601,7 +606,7 @@ def main():
         sandbox = sandbox_policy.prepare(args.family, argv, env)
         if sandbox is not None:
             if args.family == 'codex':
-                check_codex_output(sandbox_policy.agent_command(argv), sandbox.policy)
+                check_wrapped_codex(argv, sandbox.policy)
             env.update(sandbox.env)
         else:
             argv, copies = sandbox_policy.pin_settings(args.family, argv)
