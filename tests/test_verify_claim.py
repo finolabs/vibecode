@@ -227,10 +227,12 @@ class VerificationTest(unittest.TestCase):
             self.assertFalse((self.home / ".finolabs/vibecode/state/test-passes").exists())
 
             run.chmod(0o755)
-            stderr.seek(0)
-            stderr.truncate()
-            self.assertEqual(heavy.main(["run", "--", *command]), 0)
-            self.assertEqual(stderr.getvalue().count("heavy_run: could not keep the test pass record\n"), 1)
+            # Capture the child's descriptor writes so its unittest summary stays out of the parent suite's stderr.
+            rerun = subprocess.run([sys.executable, "-I", str(self.heavy), "run", "--", *command],
+                                   env=env, capture_output=True)
+            self.assertEqual(rerun.returncode, 0, rerun.stderr)
+            self.assertEqual(heavy.test_counts(rerun.stderr), (1, 0, 0))
+            self.assertEqual(rerun.stderr.count(b"heavy_run: could not keep the test pass record\n"), 1)
 
     def test_verifier_passes_sandbox_presence_to_wrapper(self):
         with mock.patch.dict(os.environ, {"PATH": os.defpath, "FNL_SHARED_SANDBOX_RUN": "synthetic"}, clear=True), \
