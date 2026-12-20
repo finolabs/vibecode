@@ -133,7 +133,7 @@ In a run that `delegate_env.py` started in the shared sandbox, the store is the 
 
 **D6. Doubt.** Any error, a timeout, an unknown shape, a full or unsafe store: the hook prints nothing and the original output stays. It never denies a tool, always exits 0 and records no metrics event.
 
-**D7. Switches.** Off until the user turns it on in `/setup` with a question of its own (`output_cut` in the canonical machine settings). `FNL_OUTPUT_CUT=off` disables it.
+**D7. Switches.** Off until the user turns it on in `/setup` (`output_cut` in the canonical machine settings), with a question of its own in Advanced or with the one yes to the Default screen that lists it (owner decision, 18/12/2026). `FNL_OUTPUT_CUT=off` disables it.
 
 **D10. Output the host already kept.** Claude Code 2.1.346 writes a Bash output above about 30 KB to a file of its own and shows the model a preview of the first 2 KB. Its record still holds the first 30,000 characters. In 204 such outputs of four days, 99 showed a failure word only after the preview. The hook replaces that preview with its own short form, built from the 30,000 characters and with every failure line, names the host's file for the rest, says that only the first 30,000 characters were checked, and stores nothing. It never opens the host's file.
 

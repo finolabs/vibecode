@@ -97,15 +97,19 @@ class RunEnvironmentTest(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         account(self, Path(tmp.name))  # never this machine's own converted settings
         source = {'PATH': os.defpath, 'HOME': '/' + 'synthetic', 'LANG': 'C',
-                  'TMPDIR': tempfile.gettempdir(), 'FNL_DISPATCH_ID': 'synthetic', 'FNL_RUN_ROLE': 'synthetic',
+                  'TMPDIR': tempfile.gettempdir(), 'USER': 'synthetic', 'LOGNAME': 'synthetic',
+                  'FNL_DISPATCH_ID': 'synthetic', 'FNL_RUN_ROLE': 'synthetic',
                   'EXTRA': 'synthetic', 'BUILD_MODE': 'synthetic', 'ACCOUNT_TOKEN': 'synthetic'}
         host = '## Delegate environment\n- codex: BUILD_MODE\n'
         env = delegate_env.environment('codex', source, host)
         self.assertEqual(set(env), {*run_env.BASE_NAMES, 'BUILD_MODE'})
+        self.assertIn('USER', env)
+        self.assertIn('LOGNAME', env)
         # Python may add locale/runtime names; no values are emitted or compared.
-        code = ('import os,sys; allowed={"PATH","HOME","LANG","TMPDIR","FNL_DISPATCH_ID",'
+        code = ('import os,sys; allowed={"PATH","HOME","LANG","TMPDIR","USER","LOGNAME","FNL_DISPATCH_ID",'
                 '"FNL_RUN_ROLE","BUILD_MODE","LC_CTYPE","__CF_USER_TEXT_ENCODING"}; '
-                'sys.exit(0 if set(os.environ) <= allowed and "BUILD_MODE" in os.environ else 1)')
+                'sys.exit(0 if set(os.environ) <= allowed and "BUILD_MODE" in os.environ '
+                'and "USER" in os.environ and "LOGNAME" in os.environ else 1)')
         child = subprocess.run([sys.executable, '-I', '-c', code], env=env, capture_output=True)
         self.assertEqual(child.returncode, 0)
         self.assertEqual(child.stdout, b'')

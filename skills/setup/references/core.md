@@ -84,7 +84,7 @@ In grant order, use each home's wording and preview to ask one neutral question,
 | G18 to G20 | afk permissions, native rules, excerpts | on request | `features/afk.md` |
 | G26 | Development build | on request | `release-flow.md` |
 | G22 | Each instruction file write | after a requested draft | `instructions/procedure.md` |
-| G28 | Shorten tool output; Antigravity hook | a converted install | `features/output.md` |
+| G28 | Token saver; Antigravity hook | a converted install | `features/output.md` |
 | G27 | Auto-merge | request only; never offered | `features/auto-merge.md` |
 
 `/setup project` asks: G5 Antigravity test command (per detected command; `features/delegation.md`), G11 review posting (per family with a review role; `features/review-posting.md`), then G12 same-family fallback (`security-fallback.md`), G24 on GitHub with checks and no workflow (`features/verify.md`), and on request G21 (`afk-project.md`), G23/G24 (`features/verify.md`), G25 (`features/release.md`), G26 (`release-flow.md`) and G27 (`features/auto-merge.md`) for this repository.

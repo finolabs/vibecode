@@ -929,11 +929,11 @@
         {"id": "0.4.1/quota-exception", "kind": "info", "text": "With probing on, type /delegate on Claude Code to allow a named install below reserve or weekly floor this turn. An afk grant covers one run."},
         {"id": "0.4.1/keep-missing", "kind": "info", "text": "record.py keep --reason needs-context needs --missing: live-state, user-turns, observed-only or too-large."},
         {"id": "0.4.1/version-flow", "kind": "info", "text": "With release branches on, run full tests and security once per version. Keep both for hotfixes and one-unit releases. Keep unit security with add=security."},
-        {"id": "0.4.1/setup-three-commands", "kind": "info", "text": "Default: one screen, one yes. Advanced: One table, one yes. A prompt per grant (/setup output). Preview Git in /setup project and check it in /setup doctor."},
+        {"id": "0.4.1/setup-three-commands", "kind": "info", "text": "Default: one screen, one yes. Advanced: One table, one yes. A prompt per grant. Preview Git in /setup project and check it in /setup doctor."},
         {"id": "0.4.1/handover-coordinator", "kind": "info", "text": "If the old coordinator is still listed, use afk.py repos coordinator with the verified new session ID."},
         {"id": "0.4.1/delegate-knowledge", "kind": "info", "text": "Tell delegates to put decisions and lessons in their report and skip knowledge-store writes."},
         {"id": "0.4.1/release-scale", "kind": "info", "text": "Optional release-scale: update all installs first. 0.4.0 rejects only the project file. Set in /setup project. Confirm in /setup release. Security NEEDS-VALIDATION blocks without a review stance."},
-        {"id": "0.4.1/unit-review", "kind": "info", "text": "Update all installs first. 0.4.0 rejects machine settings with output_cut (/setup output) or release_flow.unit_review (all opt-ins off, shared sandbox included) and project settings with unit-review."}
+        {"id": "0.4.1/unit-review", "kind": "info", "text": "Update all installs first. 0.4.0 rejects machine settings with output_cut (Token saver) or release_flow.unit_review (all opt-ins off, shared sandbox included) and project settings with unit-review."}
       ]
     }
   ]

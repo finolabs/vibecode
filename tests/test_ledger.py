@@ -1162,7 +1162,7 @@ else:
         from tests.test_route_pick import host
         (self.path.parent / "host.md").write_text(host(agy="no"))
         argv = ["start", "--project", "demo", "--task", "t", "--kind", "implement", "--grade", "easy", "--budget", "5",
-                "--agent", "antigravity", "--model", "gemini-4-hydrogen-medium", "--work-type", "transcription",
+                "--agent", "antigravity", "--model", "gemini-helium-medium", "--work-type", "transcription",
                 "--level", "2"]
         self.run_ledger(*argv, "--coordinator", "codex")
         self.assertEqual(self.records()[-1]["pick_rank"], 2)
@@ -1176,12 +1176,12 @@ else:
         (self.path.parent / "host.md").write_text(host(
             "## Assignment matrix\n\n- Consent: yes (2026-11-14)\n- Judge: host\n"
             "- antigravity: levels 1-5; works on frontend; model gemini-4-argon-high\n\n"))
-        result = self.start_picked("antigravity", "gemini-4-hydrogen-medium")
+        result = self.start_picked("antigravity", "gemini-helium-medium")
         self.assertNotIn("off the preferred", result.stderr)
         self.assertEqual(self.records()[-1]["pick_rank"], 1)
         pinned = self.start_picked("antigravity", "gemini-4-argon-high", check=False)
         self.assertNotEqual(pinned.returncode, 0)
-        self.assertIn("antigravity gemini-4-hydrogen-medium", pinned.stderr)
+        self.assertIn("antigravity gemini-helium-medium", pinned.stderr)
         self.assertEqual(len(self.records()), 1)
 
     def test_no_pick_rank_without_a_matrix(self):

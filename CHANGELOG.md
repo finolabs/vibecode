@@ -5,12 +5,15 @@ All notable changes to this plugin are documented here. The format follows [Keep
 ## [Unreleased]
 
 - Show exact Default assignments or keep saved routing, simplify quota and delegation setup, and lead help, doctor and update with what to do next.
-
+- Know Antigravity's Gemini Helium: `gemini-helium` (with its effort suffix) is served and ranks level with Hydrogen, becomes the family's strong default, and every default cell that named `gemini-4-hydrogen` names `gemini-helium` at the same effort; Hydrogen stays served (decision 44 of the decision-matrix spec).
 - Refuse repeat tests at the same clean checkout and head, reuse exact-command passes in verification, and skip recorded modules in batches.
 - Find agent programs through PATH for delegation and probes so CLI upgrades work without rerunning quota setup.
 
-- Fix `/setup output` so it can preview and save the output hook setting.
+- Rename the opt-in output-cutting feature to Token saver everywhere users see it; the `output` setup word is gone. `/setup` Default and Advanced, a plain sentence such as "shorten long tool output" and `/help` still reach it.
+- The Default setup screen includes Token saver and turns it on with its one approval, writing `output_cut.enabled` the same way the Advanced question does. Advanced keeps its separate question.
+- Fix the Token saver (output cut) setting so it can preview and save.
 - Let a list the user confirms in the decision matrix hold any number of candidates; proposals keep at most four.
+- Keep `USER` and `LOGNAME` in a delegated run's environment so a second Claude install reaches its Keychain login (`run_env.py` and its copies).
 
 ## [0.4.1] - 2026-12-21
 
@@ -68,11 +71,11 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 - Give saved handovers an eight-character code. On Claude Code, `handover_state.py check --session <id>` checks delivery after the latest compaction and whether the agent stated the code in its first message.
 - After compaction, Claude Code and Codex show the saved handover within a 9,500-byte UTF-8 budget. An excerpt or unreadable handover comes with the exact read command. Up to five recent stored outputs and their search command appear only when there is room. The hook keeps the live afk overlay and reminds agents to route reviews to another family when available.
-- Output cutting is opt-in through `/setup output`. It covers eligible Claude Code Bash, Read, WebFetch and MCP text, Codex stdout from plain shell commands, and Antigravity `run_command`. The Antigravity installer previews or removes the hook and backs up the user’s hooks file.
+- Token saver is opt-in; `/setup` turns it on (Default includes it, Advanced asks its own question). It covers eligible Claude Code Bash, Read, WebFetch and MCP text, Codex stdout from plain shell commands, and Antigravity `run_command`. The Antigravity installer previews or removes the hook and backs up the user’s hooks file.
 - `output.py` finds, lists and purges saved text and filters piped text or JSON. The hook masks detected secrets in stored text.
-- The output hook keeps more failure lines: a table of failure forms by tool family (runtimes, compilers, signals, shells, package managers, test runners, Git and CI, the network, checkers), and on Codex the output of a checker command stays whole. The measured saving on large Bash output goes from 47% to 43%.
+- Token saver keeps more failure lines: a table of failure forms by tool family (runtimes, compilers, signals, shells, package managers, test runners, Git and CI, the network, checkers), and on Codex the output of a checker command stays whole. The measured saving on large Bash output goes from 47% to 43%.
 - For Bash output already saved by Claude Code, the hook shows failure lines from the first 30,000 characters and points to the host's file. Shortened Read results label original failure line numbers and give the exact offset to continue.
-- Status reports the net byte saving from output cutting for the current session and the last seven days.
+- Status reports the net byte saving from Token saver for the current session and the last seven days.
 - Large worktree, merge, review, ledger, log, handover and verification reports and ledger start help omit routine detail. Use `--full` for the complete report. Blocking lines stay visible.
 - Coding router gives one tool table for reading files, reducing large output and running shell commands.
 - Session start, handoff briefs and reviewers ask for whole instruction files through ranged file reads.
