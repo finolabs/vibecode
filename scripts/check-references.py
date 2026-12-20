@@ -79,7 +79,7 @@ SECTION = re.compile(r"`((?:fnl-)?[a-z][a-z-]*)`(?:'s)? \(?\"([^\"]+)\"")
 # Files that may name a renamed skill by its older fnl- name; elsewhere only a line about the old name may.
 OLD_NAME_FILES = {"CHANGELOG.md", "docs/specs/release-0.2.5.md"}
 OLD_NAME_LINE = re.compile(r"\balias|\bolder name", re.I)
-FILE_SECTION = re.compile(r"(?:`([A-Za-z0-9_-][A-Za-z0-9_/-]*\.md)`|\[[^\]]+\]\(([A-Za-z0-9_/.-]+\.md)\))(?:'s)? \(?\"([^\"]+)\"")
+FILE_SECTION = re.compile(r"(?:`([A-Za-z0-9_-][A-Za-z0-9_/-]*\.md)`|\[[^\]]+\]\(([A-Za-z0-9_/.-]+\.md)\))(?:'s)?[ ,()]*\"([^\"]+)\"")
 REVIEW_BY = re.compile(r"^Checked \d{4}-\d{2}-\d{2}\. Review by \d{4}-\d{2}-\d{2}\.$", re.M)
 LINK = re.compile(r"\]\(([^)\s]+)\)")
 HEADING = re.compile(r"^#{1,6}\s+(.+?)\s*$", re.M)

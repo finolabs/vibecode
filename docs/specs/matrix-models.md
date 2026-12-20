@@ -82,3 +82,4 @@ Example (the owner's rules):
 ## Settled
 
 - Hydrogen (owner, 14/11/2026): design and video work first, at level 4 or above; it codes well, but code at level 4 or above goes to Argon.
+- Helium (owner, 19/12/2026): `gemini-helium`, released 18/12/2026, replaces Hydrogen wherever the product defaults name the family's strong model, at the same efforts, and ranks level with it; Hydrogen stays served, so a rule or matrix that names it still works. Decision 44 of [decision-matrix.md](decision-matrix.md) names the cells.

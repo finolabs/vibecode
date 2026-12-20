@@ -199,7 +199,7 @@ def output_saving(session):
     totals = savings_totals(session)
     if totals is None:
         return None
-    lines = ["Output cutting (bytes)"]
+    lines = ["Token saver (bytes)"]
     for label, (kept, reopened, added) in zip(("This session", "Last 7 days"), totals):
         if label == "This session" and session is None:
             continue
