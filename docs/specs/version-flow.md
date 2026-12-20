@@ -31,7 +31,7 @@ The effective `release-branch` setting is on (the approved project settings, els
 | `release` | coverage, full suite and security review all hold at the head | merge the release pull request on the owner's go; tag per `versioning` | |
 | `unknown` | evidence is missing, unreadable or contradicts itself | the reason is printed; settle it first | any step that depends on it |
 
-**Fix rounds.** Review the fix and run only failed and affected modules during the fix loop. The release gate still requires clean version evidence at the release head.
+**Fix rounds.** Review each fix. After a fix only the failed and affected modules rerun, and once every fix is merged the full suite runs once more at the final head before `main` (owner decision, 20/12/2026).
 
 ## Scripts
 

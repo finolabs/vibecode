@@ -166,7 +166,7 @@ def quota_views(snap):
     except ValueError:
         strict = "refused"
     return (settings.quota_probe(snap, inventory=True), settings.quota_probe(snap),
-            strict, settings.weekly_floors(snap, environment=False))
+            strict, settings.weekly_floors(snap, environment=False), settings.quota_threshold(snap))
 
 
 def bindings(snap):

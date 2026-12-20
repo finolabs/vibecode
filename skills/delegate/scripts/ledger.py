@@ -1854,9 +1854,16 @@ def low_coordinator_quota(coordinator):
         current = qp.now()
         with qp.state_folder(read_only=True) as folder:
             cache = qp.read_cache(folder)
-            if any(qp.fresh(entry, current) and any(pool["remaining_fraction"] <= 0.10 for pool in entry["groups"])
-                   for entry in cache.get(agent, {}).values()):
-                return True
+            settings = qp.machine_settings.load(canonical_only=True)
+            threshold = qp.machine_settings.quota_threshold(settings)
+            floors = qp.weekly_floors(settings, environment=False)
+            for label, entry in cache.get(agent, {}).items():
+                floor = floors.get(f"{agent}/{label}")
+                if qp.fresh(entry, current) and any(
+                    qp.exact_percent(pool["remaining_fraction"]) < qp.routing_limit(pool["window"], threshold, floor)
+                    for pool in entry["groups"]
+                ):
+                    return True
             marked = qp.limit_markers(folder).get(agent)
             if marked:
                 try:

@@ -926,7 +926,7 @@
       "version": "0.4.1",
       "items": [
         {"id": "0.4.1/auto-gate-branch", "kind": "info", "text": "Rerun /setup instructions for the host role. Hand off the rest after reaching 12,000 Markdown characters in a turn, or type /delegate host <task>. A keep opens recognized Bash starts only."},
-        {"id": "0.4.1/quota-exception", "kind": "info", "text": "With probing on, type /delegate on Claude Code to allow a named install below reserve or weekly floor this turn. An afk grant covers one run."},
+        {"id": "0.4.1/quota-exception", "kind": "info", "text": "Quota defaults to 5%; weekly floors override it. With probing on, type /delegate on Claude Code to allow one install, or use afk."},
         {"id": "0.4.1/keep-missing", "kind": "info", "text": "record.py keep --reason needs-context needs --missing: live-state, user-turns, observed-only or too-large."},
         {"id": "0.4.1/version-flow", "kind": "info", "text": "Version tests and security. Keep both on hotfixes and one-unit releases. Unit: add=security."},
         {"id": "0.4.1/setup-three-commands", "kind": "info", "text": "Default: one screen, one yes. Advanced: One table, one yes. A prompt per grant. Preview Git in /setup project and check it in /setup doctor."},

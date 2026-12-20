@@ -88,6 +88,10 @@ start; any new network call by the plugin; changing which commands are run.
 None blocking. Later: a status-line feed for Claude (documented `rate_limits` fields, account-or-session scope
 unverified); whether Codex hooks expose a rate-limit event.
 
+## Routing thresholds, 18/12/2026
+
+Implementation and review routing drop an install when a pool the run spends has less quota left than its threshold. The threshold is the install's weekly floor for a weekly window when set, or `quota_probe.reserve` in the canonical machine settings. Both settings accept whole percents from 5 to 95. Setup records 5% by default. The owner's exception covers one named install and refuses 0%. Same-family security fallback still uses the raw fraction below 10% as live evidence, independent of weekly floors.
+
 ## Recorded quota outcomes, 15/12/2026
 
 Routing also uses [recorded quota outcomes](quota-outcome.md). The existing cache can supply a reset even when the probe is in backoff or another group has already reset. A recorded outcome supplies no proof to the merge check.

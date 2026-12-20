@@ -1216,7 +1216,7 @@ class QuotaSnapshot(unittest.TestCase):
             lines = dm.quota_lines(text)
         self.assertEqual(len(lines), 1)
         self.assertTrue(lines[0].endswith("; weekly floor 20%"), lines)
-        self.assertEqual(dm.quota_of(lines, "codex", "gpt-6.2-sol"), "reserve")
+        self.assertEqual(dm.quota_of(lines, "codex", "gpt-6.2-sol"), "out")
 
     def test_the_resolver_names_no_environment_reader(self):
         source = (ROOT / "scripts/decision_matrix.py").read_text()
@@ -1552,7 +1552,7 @@ def git_blob(data):
 
 
 class PinnedBaseline(unittest.TestCase):
-    def test_copies_are_the_blobs_of_the_pinned_commit(self):
+    def test_copies_match_the_pinned_baseline_blobs(self):
         self.assertEqual(sorted(path.name for path in BASELINE_DIR.iterdir()),
                          sorted(f"{name}.py.baseline" for name in BASELINE_BLOBS))
         for name, blob in BASELINE_BLOBS.items():
@@ -1735,21 +1735,27 @@ class LegacyParity(unittest.TestCase):
             self.same(text, quota=quota, authors={"claude": "claude-sonnet-5-5", "codex": None}, levels=(3, 5),
                       types=(None,), counts={"claudealt": 1})
 
+    def test_machine_threshold_and_weekly_floor(self):
+        text = host(["codex: levels 1-5", "claude: levels 1-5"])
+        for remaining, floor, threshold, dropped in (
+            (7, None, "", False), (7, 5, "", False), (7, None, "; threshold 10%", True),
+            (4, 5, "", True), (15, 20, "", True),
+        ):
+            with self.subTest(remaining=remaining, floor=floor, threshold=threshold):
+                answers = self.same(text, quota=[reading("codex", "default", week=remaining, floor=floor) + threshold],
+                                    levels=(3,), types=(None,), kinds=("implement", "code-review"))
+                for answer in answers:
+                    self.assertEqual(any(install == "codex" for install, _ in answer["drops"]), dropped)
+
     THEN = host(["antigravity: levels 1-5; models gemini-4-neon then claude-opus-5-5 for code-review, implement",
                  "codex: levels 1-5"])
     THEN_CASES = {("ready", "ready"): ("gemini-4-neon-medium", None, False),
                   ("out", "ready"): ("claude-opus-5-5-medium", None, True),
-                  ("reserve", "ready"): ("claude-opus-5-5-medium", None, True),
-                  ("reserve", "reserve"): ("gemini-4-neon-medium", "below weekly floor", None),
+                  ("below floor", "ready"): ("claude-opus-5-5-medium", None, True),
+                  ("below floor", "below floor"): ("gemini-4-neon-medium", "below weekly floor", None),
                   ("out", "out"): ("gemini-4-neon-medium", "out of quota", None),
-                  ("out", "reserve"): ("claude-opus-5-5-medium", "out of quota", None),
-                  ("reserve", "out"): ("gemini-4-neon-medium", "out of quota", None)}
-    # Reviews spend a weekly reserve after every ordinary candidate (`route_pick.pick`): a slot whose representative
-    # is on reserve routes with it instead of being dropped.
-    REVIEW_CASES = {**THEN_CASES, ("reserve", "reserve"): ("gemini-4-neon-medium", None, False),
-                    ("out", "reserve"): ("claude-opus-5-5-medium", None, True),
-                    ("reserve", "out"): ("gemini-4-neon-medium", None, False)}
-
+                  ("out", "below floor"): ("gemini-4-neon-medium", "out of quota", None),
+                  ("below floor", "out"): ("gemini-4-neon-medium", "out of quota", None)}
     @staticmethod
     def then_case(primary, alternative):
         """Quota lines with the primary (gemini pool) and alternative (claude-gpt pool) in the given states."""
@@ -1758,14 +1764,14 @@ class LegacyParity(unittest.TestCase):
         parts = []
         for pool, state in (("gemini", primary), ("claude-gpt", alternative)):
             five = 0 if state == "out" else 80
-            week = 10 if state == "reserve" else 80
+            week = 10 if state == "below floor" else 80
             parts += [f"{pool} 5h: {five}% remaining, resets {soon}", f"{pool} weekly: {week}% remaining, resets {later}"]
         return [f"Quota agy/default: measured {stamp(now - timedelta(minutes=5))}; " + "; ".join(parts)
                 + "; weekly floor 20%"]
 
     def test_then_transitions(self):
         # Each case asserts the representative option, its drop reason and the routing outcome against the baseline.
-        for kind, table in (("implement", self.THEN_CASES), ("code-review", self.REVIEW_CASES)):
+        for kind, table in (("implement", self.THEN_CASES), ("code-review", self.THEN_CASES)):
             for (primary, alternative), (model, drop, fell_back) in table.items():
                 quota = self.then_case(primary, alternative)
                 with self.subTest(kind=kind, primary=primary, alternative=alternative):
@@ -2126,8 +2132,7 @@ class ConversionParity(unittest.TestCase):
         """Class 2's keep rule, with each candidate's pin read from the original host (never from the converter). It
         also decides the installs `route_pick` dropped as `author family`: its author rule keeps no same-family review
         whose author model it cannot rank, where part E8 (unchanged from `review_route.higher_model`) keeps Claude
-        Fable and Mythos; such an install comes back in its line place, the holder first (J2 class 2). An author family's
-        install on weekly reserve never reviews, in either state."""
+        Fable and Mythos; such an install comes back in its line place, the holder first (J2 class 2)."""
         kept, dropped = [], []
         agents = am.parse(text).agents
         first = [holder, *twins_of(text, holder)] if holder else []
@@ -2142,7 +2147,7 @@ class ConversionParity(unittest.TestCase):
             if family == mfamily and \
                     self.first_pin(text, kind, level, holder, mfamily, install, run.model, default_cell) and \
                     higher(mfamily, run.model, authors.get(mfamily)) and \
-                    dm.quota_of(list(quota), install, run.model) != "reserve":
+                    dm.quota_of(list(quota), install, run.model) != "out":
                 entry = [install, run.model, run.effort, run.reason_required, False]
                 later = [i for i, e in enumerate(entries) if e[0] in order and
                          order.index(e[0]) > order.index(install)]
@@ -2177,7 +2182,7 @@ class ConversionParity(unittest.TestCase):
                     family == mfamily and self.first_pin(text, kind, level, holder, mfamily, install, run.model,
                                                          default_cell)
                     and higher(mfamily, run.model, authors.get(mfamily))
-                    and dm.quota_of(list(quota), install, run.model) != "reserve"):
+                    and dm.quota_of(list(quota), install, run.model) != "out"):
                 dropped[position] = [install, "author family"]
             elif family in held:
                 continue
@@ -2401,7 +2406,7 @@ class ConversionParity(unittest.TestCase):
     def test_then_slot_switches_with_quota_after_conversion(self):
         data, problems = dm.convert_legacy(LegacyParity.THEN, TODAY)
         self.assertEqual(problems, [])
-        for (primary, alternative), (model, drop, fell_back) in LegacyParity.REVIEW_CASES.items():
+        for (primary, alternative), (model, drop, fell_back) in LegacyParity.THEN_CASES.items():
             quota = LegacyParity.then_case(primary, alternative)
             expected = run_baseline([pick_case(LegacyParity.THEN, "code-review", 3, None, None, quota, "claude", False,
                                                {})])[0]
@@ -2492,7 +2497,7 @@ class ConversionParity(unittest.TestCase):
         data, problems = dm.convert_legacy(text, TODAY)
         self.assertEqual(problems, [])
         self.assertEqual(data["pools"], {})
-        states = ((80, 80), (80, 12), (3, 80))  # ready, weekly reserve, out
+        states = ((80, 80), (80, 12), (3, 80))   # ready, below the weekly floor, below the machine threshold
         cases, queries = [], []
         for row in ("plan", "review.code", "review.security", "review.docs", "review.ui"):
             for level in range(3, 6):
@@ -2557,18 +2562,17 @@ class ConversionParity(unittest.TestCase):
         self.assertEqual([run[0] for run in phases["run"]], ["claude"], lines)
         self.assertIn(["codexalt", "author family"], drops)
 
-    def test_reversed_review_twins_cannot_keep_weekly_reserve_order(self):
+    def test_reversed_pinned_review_twins_convert_and_drop_below_floor(self):
         fields = "levels 3-5; model gpt-6.2-sol"
         text = host([f"codexalt: {fields}", f"codex: {fields}; roles code-review"])
-        ready = [reading("codex", label, five=80, week=80, floor=20) for label in ("default", "alt")]
-        reserve = [reading("codex", label, five=80, week=12, floor=20) for label in ("default", "alt")]
-        answers = run_baseline([pick_case(text, "code-review", 3, None, None, quota, "claude", False, {})
-                                for quota in (ready, reserve)])
-        self.assertEqual([answer["survivors"][0][0] for answer in answers], ["codex", "codexalt"])
         data, problems = dm.convert_legacy(text, TODAY)
-        self.assertIsNone(data)
-        self.assertEqual(problems, ["not converted: role twin order (codex, codexalt) for review.code. "
-                                    "Put the holder first and its twins directly after it in the assignment matrix."])
+        self.assertEqual(problems, [])
+        for quota in ([], [reading("codex", label, week=12, floor=20) for label in ("default", "alt")]):
+            expected = run_baseline([pick_case(text, "code-review", 3, None, None, quota, "claude", False, {})])[0]
+            phases, drops, _, lines = self.matrix_answer(text, data, "review.code", 3, None, quota,
+                                                         "claude", None, {})
+            self.assertEqual(phases.get("run", []), self.survivors(expected), lines)
+            self.assertCountEqual(drops, expected["drops"], lines)
 
     def test_typed_call_with_no_line_of_the_type_is_routes_step_2(self):
         # Finding 2 of the code review, answered with the spec: part E1 makes `route.md` step 2 (run `pick` again

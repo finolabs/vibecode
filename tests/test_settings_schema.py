@@ -44,7 +44,7 @@ def valid(home):
                         "claude_configs": [{"label": "default", "folder": "/opt/synthetic/a"},
                                            {"label": "claudealt", "folder": "/opt/synthetic/b"}],
                         "codex_homes": [{"label": "default", "folder": str(home / ".codex")}],
-                        "weekly_floors": {"claude/claudealt": 10, "claude/default": 95}},
+                        "weekly_floors": {"claude/claudealt": 5, "claude/default": 45}},
         "heavy_jobs": {"limits": {"load": 256, "memory_gb": 0, "memory_window_seconds": 1,
                                   "swapout_mb_per_second": 10000, "wait_minutes": 720, "max_minutes": 1.125,
                                   "unit_test_memory_gb": 0.125, "unit_test_ceiling_gb": 4, "light_slots": 6,
@@ -165,7 +165,11 @@ class Schema(unittest.TestCase):
         self.refused("type", lambda d: d["heavy_jobs"]["limits"].update(light_slots=2.5))
         self.refused("type", lambda d: d["reviews"].update(pr_size_limit=1500.5))
         self.refused("bound", lambda d: d["heavy_jobs"]["load_guard"].update(limit=0))
-        self.refused("bound", lambda d: d["quota_probe"]["weekly_floors"].update({"claude/default": 9}))
+        for value in (4, 96, True, 5.5):
+            with self.subTest(reserve=value):
+                self.refused("type" if type(value) is not int else "bound",
+                             lambda d: d["quota_probe"].update(reserve=value))
+        self.refused("bound", lambda d: d["quota_probe"]["weekly_floors"].update({"claude/default": 4}))
         self.refused("bound", lambda d: d["quota_probe"]["weekly_floors"].update({"claude/default": 96}))
         self.refused("bound", lambda d: d["heavy_jobs"]["gate"]["commands"].append([]))
         self.refused("bound", lambda d: d["afk"]["hosts"].append("Codex"))

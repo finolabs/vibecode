@@ -732,24 +732,25 @@ class IndependentReviewLevelTest(unittest.TestCase):
         self.assertEqual(row, ("codex", "headless", "independence-level-band", "codexalt", "gpt-6.2-sol",
                                "effort=medium", "requested-level=2", "selected-level=3", "pick-kind=code-review"))
 
-    def test_in_level_reserve_wins_before_search(self):
+    def test_below_floor_candidate_yields_to_independence_search(self):
         from tests.decision_matrix_fixture import reading
         lines = ["claude: levels 1-5; roles code-review", "codexalt: levels 2-2", "antigravity: levels 3-5"]
-        for quota in ([], [reading("codex", "alt", week=12, floor=20)]):
+        for quota, expected in (([], ("codexalt", 2, False)),
+                                ([reading("codex", "alt", week=12, floor=20)], ("antigravity", 3, True))):
             with self.subTest(quota=bool(quota)):
                 picked = self.query(lines, quota).assignment
-                self.assertEqual((picked.run.agent, picked.selected, picked.borrowed), ("codexalt", 2, False))
+                self.assertEqual((picked.run.agent, picked.selected, picked.borrowed), expected)
 
-    def test_distance_then_reserve_then_lower_level(self):
+    def test_distance_then_lower_eligible_level(self):
         from tests.decision_matrix_fixture import reading
         lines = ["claude: levels 1-5; roles code-review", "codexalt: levels 1-1", "antigravity: levels 3-3"]
-        reserve = reading("codex", "alt", week=12, floor=20)
-        agy_reserve = reading("antigravity", "default", week=12, floor=20, pool="gemini")
-        for high, quota, expected in ((3, [reserve], "antigravity"), (3, [], "codexalt"),
-                                      (3, [reserve, agy_reserve], "codexalt"), (4, [reserve], "codexalt")):
+        floored = reading("codex", "alt", week=12, floor=20)
+        agy_floored = reading("antigravity", "default", week=12, floor=20, pool="gemini")
+        for high, quota, expected in ((3, [floored], "antigravity"), (3, [], "codexalt"),
+                                      (3, [floored, agy_floored], None), (4, [floored], "antigravity")):
             with self.subTest(high=high, readings=len(quota)):
                 picked = self.query([*lines[:2], f"antigravity: levels {high}-{high}"], quota)
-                self.assertEqual(picked.assignment.run.agent, expected)
+                self.assertEqual(picked.assignment.run.agent if picked.assignment else None, expected)
 
     def test_role_then_matrix_order_and_first_eligible_install(self):
         from tests.decision_matrix_fixture import reading

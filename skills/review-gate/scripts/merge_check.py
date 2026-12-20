@@ -125,7 +125,7 @@ family has positive evidence of being out by the shared quota decision routing u
 (quota_probe.quota_state through review_route.review_states: a live rate-limit marker, or a
 fresh reading for every configured install (measured no later than now, with every group reset
 still ahead) with a pool its review of that kind would spend below 10%; no reading or a partial
-one is no evidence, and a family held back only by its weekly floor is a reserve, not out); and each counted
+one supplies no evidence, and a weekly floor supplies no evidence); and each counted
 marker's second line starts with the exact fallback reviewer line. When an
 enforcer script or instruction file changed, each kind also needs approvals at
 the head from two different models, each named as ` model=<name>` right after

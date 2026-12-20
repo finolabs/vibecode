@@ -4,6 +4,8 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 ## [Unreleased]
 
+- Apply a 5% default quota threshold to implementation and review routing, with a machine setting and per-install weekly floors.
+
 - Admit light commands on macOS when pressure is unreadable and the free-memory estimate meets the configured minimum and the 4 GB floor through the swap-out window. Plain targeted unittests keep their own minimum.
 
 - Group Light unit reviews and tests at the version. Writers test changes once, and verification reuses passing receipts or batch modules at the same clean head.

@@ -500,9 +500,8 @@ class RouteTest(unittest.TestCase):
         def line(remaining, window="weekly", floor=None):
             return (f"Quota claude/work: measured {qp.stamp(now)}; week-all {window}: {remaining}% remaining, "
                     f"resets {reset}" + (f"; weekly floor {floor}%" if floor else ""))
-        # The floor is a routing preference: the install is a reserve, never out (routing-resolver.md decision 5).
-        self.assertEqual(route.blocked_families([line(14, floor=15)], now), set())
-        self.assertEqual(qp.quota_state([line(14, floor=15)], "claude", current=now), "reserve")
+        self.assertEqual(route.blocked_families([line(14, floor=15)], now), {"claude"})
+        self.assertEqual(qp.quota_state([line(14, floor=15)], "claude", current=now), "out")
         self.assertEqual(qp.quota_state([line(15, floor=15)], "claude", current=now), "ok")
         self.assertEqual(route.blocked_families([line(15, floor=15)], now), set())
         self.assertEqual(route.blocked_families([line(14)], now), set())
@@ -953,34 +952,44 @@ class SharedQuotaTest(unittest.TestCase):
         self.assertTrue(all(r[2].startswith("same-family") for r in rows))
 
     def test_the_decision_keeps_the_cached_precision(self):
-        # Round-2 review of PR 418: a fresh 9.6% is below 10%, so the line keeps a decimal instead of rounding to 10%.
-        for fraction, text, state in ((.096, "9.6%", "out"), (.0996, "9.9%", "out"), (.1, "10%", "ok"),
+        # Round-2 review of PR 418: the displayed precision keeps readings just under the threshold out.
+        for fraction, text, state in ((.046, "4.6%", "out"), (.0496, "4.9%", "out"), (.05, "5%", "ok"),
                                       (.104, "10.4%", "ok"), (.29, "29%", "ok"), (1, "100%", "ok")):
             with self.subTest(fraction=fraction):
                 self.assertEqual(qp.percent_text(fraction), text)
                 self.assertEqual(qp.quota_state(self.codex(80, text[:-1]), "codex"), state)
-        self.assertEqual(qp.quota_state(self.codex(80, "19.9", floor=20), "codex"), "reserve")
+        self.assertEqual(qp.quota_state(self.codex(80, "19.9", floor=20), "codex"), "out")
         self.assertEqual(qp.quota_state(self.codex(80, "20", floor=20), "codex"), "ok")
 
-    def test_weekly_floor_is_a_reserve_used_before_same_family(self):
-        # AC2: weekly 12% under a 20% floor: reserve, picked before the author's own family, never out.
-        lines = self.codex(80, 12, floor=20)
-        self.assertEqual(qp.quota_state(lines, "codex"), "reserve")
-        self.assertEqual(route.blocked_families(lines), set())
-        rows = route.route("claude", host(("claude", "codex")) + matrix(code="codex", security="codex", advisor="claude"), lines)
-        self.assertEqual([r[0] for r in rows], ["codex", "codex"])
-        # The implementation picker keeps dropping it, as the floor intends.
+    def test_threshold_applies_to_implementation_and_review(self):
         sys.path.insert(0, str(ROOT / "skills/delegate/scripts"))
         import route_pick
         text = host() + matrix(code="codex", security="codex", advisor="claude")
-        self.assertIn(("codex", "below weekly floor"), route_pick.pick(text, None, 3, quota_lines=lines).drops)
-        review = route_pick.pick(text, None, 3, author="claude", quota_lines=lines, kind="code-review")
-        self.assertEqual(route_pick.rank(review, "codex", "gpt-6.2-sol"), (1, None))
-        self.assertNotIn("codex", [a for a, _ in route_pick.pick(text, None, 3, quota_lines=self.codex(80, 50)).drops])
-        self.assertTrue(all(r[2].startswith("weekly-reserve") for r in rows))
-        # A family that is not held back still goes first.
-        rows = route.route("claude", host() + matrix(code="codex", security="codex", advisor="antigravity"), lines)
-        self.assertEqual([r[:1] + r[2:] for r in rows], [("antigravity", "capability-one-run-two-comments")] * 2)
+        for weekly, floor, threshold, expected in (
+            (7, None, "", "ok"), (7, 5, "", "ok"),
+            (7, None, "; threshold 10%", "out"), (4, 5, "", "out"), (15, 20, "", "out"),
+        ):
+            with self.subTest(weekly=weekly, floor=floor, threshold=threshold):
+                lines = [self.codex(80, weekly, floor)[0] + threshold]
+                self.assertEqual(qp.quota_state(lines, "codex"), expected)
+                for kind in ("implement", "code-review"):
+                    result = route_pick.pick(text, None, 3, author="claude", quota_lines=lines, kind=kind)
+                    if expected == "out":
+                        reason = "below weekly floor" if floor else "out of quota"
+                        self.assertIn(("codex", reason), result.drops)
+                    else:
+                        self.assertIn("codex", [name for name, _ in result.survivors])
+
+    def test_only_the_named_install_can_run_below_its_threshold_and_zero_still_drops(self):
+        import route_pick
+        text = host() + matrix(code="codex", security="codex", advisor="claude")
+        for left, expected in ((15, True), (0, False)):
+            with self.subTest(left=left):
+                lines = self.codex(80, left, floor=20)
+                for allowed in ("claude", "codex"):
+                    picked = route_pick.pick(text, None, 3, quota_lines=lines, quota_exception=allowed)
+                    self.assertEqual(any(name == "codex" for name, _ in picked.survivors),
+                                     expected and allowed == "codex")
 
     def test_app_model_parity_with_route_pick(self):
         # AC3: the app model's pool is unknown: out only when every pool is out, unknown when some are.

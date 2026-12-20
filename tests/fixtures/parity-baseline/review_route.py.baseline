@@ -723,14 +723,14 @@ def review_states(text, lines, kind, level=None, current=None, configured=None):
 
 def effective_kind(text, lines, kind, authors, level=None, current=None, configured=None):
     """The kind whose route a review of `kind` takes (routing-resolver.md decision 6): a ui or docs review goes to its
-    role's owner when that family is present, none of `authors` and neither out nor reserve for that kind, else it is
+    role's owner when that family is present, none of `authors` and eligible for that kind, else it is
     routed as a code review. Routing and the merge check's fallback evidence both read this."""
     if kind not in ("ui", "docs"):
         return kind
     owner = config.read_roles(text).get(kind + " review")
     if owner is None or owner in authors or owner not in config.review_families(text):
         return "code"
-    if review_states(text, lines, kind + "-review", level, current, configured).get(owner) in ("out", "reserve"):
+    if review_states(text, lines, kind + "-review", level, current, configured).get(owner) == "out":
         return "code"
     return kind
 
@@ -759,7 +759,7 @@ def family_run(found, family):
     """The run of `found` (`run_choice.runs`) this family's review would be: the first install the picker lists, else the
     first one held back only by its weekly floor; None without a matrix or an install that could take it."""
     mine = [run for run in found if run.family == family]
-    return next((run for run in mine if run.drop is None), None) or next((run for run in mine if run.state == "reserve"), None)
+    return next((run for run in mine if run.drop is None), None)
 
 
 def one_run(code, security):
@@ -780,8 +780,7 @@ def route(author, text, quota_lines, *, lane=False, kinds=("code", "security"), 
     """Rows for each kind. `author` is one family or every author family (`author_families`). None of them reviews
     independently, except through the install that holds that review's own role with a pinned model ranking above the
     family's authors (`ranks` from `author_evidence`; docs/specs/higher-model-reviews.md part F): its row also names the
-    install, the model and the effort. A family held back only by its weekly floor (`reserve`) reviews before the
-    authors' own family. Each family's install is the one `route_pick.py` would list first (`run_choice.runs`), so two reviews are one run only when the picker sends both there."""
+    install, the model and the effort. Each family's install is the one `route_pick.py` would list first (`run_choice.runs`), so two reviews are one run only when the picker sends both there."""
     authors = {author} if isinstance(author, str) else set(author)
     if not authors or authors - set(ORDER):
         raise ValueError("unverified author")
@@ -822,15 +821,11 @@ def route(author, text, quota_lines, *, lane=False, kinds=("code", "security"), 
         assigned = roles.get(kind + " review")
         if matrix == "valid" and assigned is None:
             raise ValueError("review role unassigned")
-        first = [f for f in other if states[f] != "reserve"]
-        if assigned in first:
+        if assigned in other:
             return assigned, "assigned"
-        if first:
-            return first[0], "capability"
         if other:
-            return (assigned if assigned in other else other[0]), "weekly-reserve"
+            return other[0], "capability"
         same = [f for f in ORDER if f in authors and f in present and states[f] != "out"]
-        same.sort(key=lambda f: states[f] == "reserve")
         if same:
             return same[0], "same-family"
         raise NoFallbackFamily(kind)
@@ -851,7 +846,6 @@ def route(author, text, quota_lines, *, lane=False, kinds=("code", "security"), 
             """Whether the picker has an install for every kind; a family without a line is judged on its quota alone."""
             return level is None or family not in lined or all(family_run(runs(kind, level), family) for kind in taken)
         usable = [f for f in ORDER if f in authors and f in present and all(state[f] != "out" for state in states) and runnable(f)]
-        usable.sort(key=lambda f: any(state[f] == "reserve" for state in states))
         if not usable:
             raise NoFallbackFamily(", ".join(staying))
         own = {}

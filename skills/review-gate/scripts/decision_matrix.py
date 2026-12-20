@@ -285,17 +285,21 @@ def quota_pool(family, model):
 
 
 def quota_of(lines, install, model, configured=None, *, quota_exception=None):
-    """The one quota decision (`quota_probe.quota_state`) for one install's run of `model`."""
+    return install_quota(lines, install, model, configured, quota_exception=quota_exception)[0]
+
+
+def install_quota(lines, install, model, configured=None, *, quota_exception=None):
+    """The state and drop reason for one install's run of the model."""
     family = family_of(install)
     excepted = install == quota_exception
     labels = install_labels(install)
     if excepted and family == "antigravity":
         labels = ("default",)
     try:
-        return quota_probe.quota_state(lines, family, pool=quota_pool(family, model), labels=labels,
-                                       configured=configured, quota_exception=excepted)
+        return quota_probe.quota_decision(lines, family, pool=quota_pool(family, model), labels=labels,
+                                          configured=configured, quota_exception=excepted)
     except (ValueError, TypeError):
-        return "unknown"
+        return "unknown", None
 
 
 DISPLAY = {"Claude Code": "claude", "Codex": "codex", "Antigravity": "antigravity", "ZCode": "zcode"}
@@ -426,14 +430,13 @@ def recorded_until(readings, family, pool, finished, current):
         body = match[4].removesuffix(" (unverified: reset passed or future measurement)")
         if measured > finished and quota_probe.install_state(body, match[3], family, pool, measured) == "ok":
             return None
-        groups, _, floor = body.partition("; weekly floor ")
-        weekly = max(quota_probe.OUT_PERCENT, int(floor.rstrip("%"))) if floor else quota_probe.OUT_PERCENT
+        groups, threshold, floor = quota_probe.reading_thresholds(body)
         for part in groups.split("; "):
             group = quota_probe.POOL.fullmatch(part)
             if not group or (family == "antigravity" and group[1] != pool) or (
                     family == "claude" and group[1] not in quota_probe.CLAUDE_POOLS):
                 continue
-            limit = weekly if group[2] == "weekly" else quota_probe.OUT_PERCENT
+            limit = quota_probe.routing_limit(group[2], threshold, floor)
             reset = quota_probe.timestamp(group[4])
             if float(group[3]) < limit and reset > max(measured, finished) and quota_probe.reset_within_window(
                     {"window": group[2], "reset_time": group[4]}, measured):
@@ -536,16 +539,16 @@ def legacy_runs(text, lines, kind, level, work_type=None, dispatcher=None, retry
                 continue
             for option in offered:
                 option.drop = blocked_quota_drop(lines, agent, option.model)
-                option.state = ("out" if option.drop else
-                                quota_of(lines, agent, option.model, (configured or {}).get(option.family),
-                                         quota_exception=quota_exception))
-            left = [option for option in offered if option.state not in ("out", "reserve")]
-            held = [option for option in offered if option.state == "reserve"]
-            run = (left or held or offered)[0]
+                if option.drop:
+                    option.state = "out"
+                else:
+                    option.state, option.drop = install_quota(lines, agent, option.model,
+                        (configured or {}).get(option.family), quota_exception=quota_exception)
+            left = [option for option in offered if option.drop is None]
+            run = (left or offered)[0]
             if not left:
-                waits = [o.drop for o in offered if o.drop]
-                run.drop = (min(waits) if waits else "out of quota" if any(o.state == "out" for o in offered)
-                            else "below weekly floor")
+                waits = [option.drop for option in offered if option.drop.endswith(RECORDED_SUFFIX)]
+                run.drop = min(waits) if waits else quota_slot_drop(option.drop for option in offered)
         found.append(run)
     holder = matrix.roles.get(kind) if kind == "plan" or kind.endswith("-review") else None
     found.sort(key=lambda run: not (run.agent == holder and run.drop is None and (kind == "plan" or run.pinned)))
@@ -633,25 +636,17 @@ def legacy_author_drop(run_family, model, kind, authors):
 
 def legacy_pick(text, kind, level, work_type=None, authors=None, lines=(), dispatcher=None, retry=False,
                 reach=True, author=None, configured=None, independent=False, quota_exception=None):
-    """`route_pick.pick` on legacy rows: (state, entries, drops). Reviews spend a weekly reserve only when no
-    ordinary install of that family is left, and only the first eligible install of each family survives."""
+    """`route_pick.pick` on legacy rows: (state, entries, drops). The first eligible install per family survives."""
     matrix = am.parse(text)
     state = "absent" if matrix.state == "absent" else "valid" if config.usable(matrix) else "invalid"
     if state != "valid":
         return state, [], []
-    review = kind.endswith("-review")
     entries, drops, families = [], [], set()
     runs = legacy_runs(text, list(lines), kind, level, work_type, dispatcher, retry, configured, reach=reach,
                        author=author, quota_exception=quota_exception)
-    if review:
-        runs.sort(key=lambda run: run.state == "reserve")
     allowed = host_allowed(text) if independent else None
     for run in runs:
-        reserve = review and run.state == "reserve"
-        if reserve:
-            run.drop = None
-        if kind != "base-merge" and run.drop is None and (
-                reserve and run.family in (authors or {}) or legacy_author_drop(run.family, run.model, kind, authors)):
+        if kind != "base-merge" and run.drop is None and legacy_author_drop(run.family, run.model, kind, authors):
             run.drop = "author family"
         if independent and run.drop is None:
             model = base_model(run.family, run.model)
@@ -1712,9 +1707,10 @@ def member_drop(ctx, row, cand, member, first_explicit, quota=False, authors=Tru
         recorded = blocked_quota_drop(ctx.lines, member, shown)
         if recorded:
             return recorded
-        state = quota_state(ctx, member, cand)
-        if state in ("out", "reserve"):
-            return "out of quota" if state == "out" else "below weekly floor"
+        _, reason = install_quota(ctx.lines, member, shown, ctx.configured.get(family),
+                                  quota_exception=ctx.quota_exception)
+        if reason:
+            return reason
     return author_drop(ctx, row, cand, member, first_explicit) if authors else None
 
 
@@ -1738,11 +1734,6 @@ def author_drop(ctx, row, cand, member, first_explicit):
     return None
 
 
-def quota_state(ctx, member, cand):
-    return quota_of(ctx.lines, member, printed(member, cand.model, cand.effort), ctx.configured.get(family_of(member)),
-                    quota_exception=ctx.quota_exception)
-
-
 def first_explicits(cands):
     """Part E8 (decision B21): the first `pin=explicit` candidate of each model family in the row's configured list.
     First dispatch and retry both read this one map, so a later explicit candidate never keeps a same-family review."""
@@ -1759,18 +1750,9 @@ def is_first_explicit(firsts, cand, member, model, effort):
     return firsts.get(model_family(family_of(member), printed(member, model, effort))) is cand
 
 
-def reserve_member(ctx, row, cand, member, fell_back, reserved, drops):
-    """Review rows spend a weekly reserve only after every ordinary candidate (`route_pick.pick`); an author family's
-    reserve never reviews, and the rest of the author rule still applies."""
-    shown = printed(member, cand.model, cand.effort)
-    if {family_of(member), model_family(family_of(member), shown, gateway(ctx.data, member))} & set(ctx.authors or {}):
-        drops.append((member, "author family"))
-        return
-    reason = author_drop(ctx, row, cand, member, False)
-    if reason:
-        drops.append((member, reason))
-    else:
-        reserved.append((cand, member, fell_back))
+def quota_slot_drop(reasons):
+    """Prefer a generic quota drop when one option fails on a window without a weekly floor."""
+    return min(reasons, key=lambda reason: reason != "out of quota")
 
 
 def prefer_short_window(runnable, lines, describe):
@@ -1827,8 +1809,7 @@ def first_per_family(ctx, row, runnable, cands):
 
 def dispatch(ctx, row, cands):
     """Step 6 over one list: (runnable (cand, member, fell_back) in order, drops)."""
-    runnable, drops, reserved = [], [], []
-    review = bool(row) and row.startswith("review.")
+    runnable, drops = [], []
     firsts = first_explicits(cands)
     index = 0
     while index < len(cands):
@@ -1849,24 +1830,15 @@ def dispatch(ctx, row, cands):
         if not live:
             continue
         if len(slot) == 2 and len(live) == 2:
-            # A legacy `then` slot (part E3): the first option neither out nor on weekly reserve; with none ready, the
-            # drop reason is `out of quota` when either is out, else `below weekly floor`.
+            # A legacy `then` slot (part E3) uses the first otherwise eligible option.
             member = cand.install
             explicit = [firsts.get(model_family(family_of(member), printed(member, c.model, c.effort))) is c
                         for c in slot]
-            reasons = [member_drop(ctx, row, c, member, e, authors=False) or blocked_quota_drop(
-                ctx.lines, member, printed(member, c.model, c.effort)) for c, e in zip(slot, explicit)]
-            states = []
-            for option, reason in zip(slot, reasons):
-                if reason and reason.startswith("out of quota"):
-                    states.append("out")
-                elif reason:
-                    states.append("blocked")
-                else:
-                    states.append(quota_state(ctx, member, option))
+            reasons = [member_drop(ctx, row, c, member, e, quota=True, authors=False)
+                       for c, e in zip(slot, explicit)]
             recorded = [(member, reason) for reason in reasons if reason and reason.endswith(RECORDED_SUFFIX)]
             drops.extend(recorded)
-            ready = [i for i, s in enumerate(states) if s not in ("out", "reserve", "blocked")]
+            ready = [i for i, reason in enumerate(reasons) if reason is None]
             if ready:
                 reason = author_drop(ctx, row, slot[ready[0]], member, explicit[ready[0]])
                 if reason:
@@ -1874,25 +1846,17 @@ def dispatch(ctx, row, cands):
                 else:
                     runnable.append((slot[ready[0]], member, ready[0] == 1))
                 continue
-            blocked = [r for r, s in zip(reasons, states) if s == "blocked"]
-            if blocked and len(blocked) == 2:
-                drops.append((member, blocked[0]))
-                continue
-            if review and "reserve" in states:
-                held = states.index("reserve")
-                reserve_member(ctx, row, slot[held], member, held == 1, reserved, drops)
-                continue
             if not recorded:
-                drops.append((member, "out of quota" if "out" in states else "below weekly floor"))
+                quota_reasons = [reason for reason in reasons
+                                 if reason.startswith("out of quota") or reason == "below weekly floor"]
+                drops.append((member, quota_slot_drop(quota_reasons) if quota_reasons else reasons[0]))
             continue
         cand = live[0]
         ready = []
         for member in cand.members:
             first_explicit = firsts.get(model_family(family_of(member), printed(member, cand.model, cand.effort))) is cand
             reason = member_drop(ctx, row, cand, member, first_explicit, quota=True)
-            if review and reason == "below weekly floor":
-                reserve_member(ctx, row, cand, member, False, reserved, drops)
-            elif reason:
+            if reason:
                 drops.append((member, reason))
             else:
                 ready.append(member)
@@ -1902,7 +1866,7 @@ def dispatch(ctx, row, cands):
             cand.why.append("pool-spread")
         for member in ready:
             runnable.append((cand, member, False))
-    return runnable + reserved, drops
+    return runnable, drops
 
 
 def dispatch_advice(ctx, row, cands, level_drops):
@@ -2151,8 +2115,7 @@ def quota_drop(lines, install, model, *, quota_exception=None):
     recorded = blocked_quota_drop(lines, install, model)
     if recorded:
         return recorded
-    state = quota_of(lines, install, model, quota_exception=quota_exception)
-    return {"out": "out of quota", "reserve": "below weekly floor"}.get(state)
+    return install_quota(lines, install, model, quota_exception=quota_exception)[1]
 
 
 def lease_drop(lease_hosts, family, mfamily):
@@ -2625,7 +2588,7 @@ def review_states(text, lines, kind, level=None, current=None, configured=None, 
 
 
 def matrix_review_entries(ctx, row, level):
-    """The first runnable seat of each quota family, in confirmed row order (B22). Ordinary seats precede reserves.
+    """The first runnable seat of each quota family, in confirmed row order (B22).
     With `ctx.authors` the resolver applies the author rule of part E8 while it selects among each family's entries."""
     phases, drops = matrix_answer(ctx, row, level)
     seats = {}
@@ -2637,7 +2600,7 @@ def matrix_review_entries(ctx, row, level):
 def effective_kind(text, lines, kind, authors, level=None, current=None, configured=None, source=None, *,
                    dispatcher=None, open_runs=dict):
     """The kind whose route a review of `kind` takes (routing-resolver.md decision 6): a ui or docs review goes to its
-    role's owner when that family is present, none of `authors` and neither out nor reserve for that kind, else it is
+    role's owner when that family is present, none of `authors` and eligible for that kind, else it is
     routed as a code review. Routing and the merge check's fallback evidence both read this."""
     if kind not in ("ui", "docs"):
         return kind
@@ -2645,7 +2608,7 @@ def effective_kind(text, lines, kind, authors, level=None, current=None, configu
     owner = role_family(text, source, kind, level)
     if owner is None or owner in authors or owner not in config.review_families(text, source):
         return "code"
-    if review_states(text, lines, kind + "-review", level, current, configured, source).get(owner) in ("out", "reserve"):
+    if review_states(text, lines, kind + "-review", level, current, configured, source).get(owner) == "out":
         return "code"
     if source.state == "matrix" and level is not None:
         ctx = Context(text, source.data, source.state, dispatcher, lines, open_runs, authors=dict.fromkeys(authors),
@@ -2653,8 +2616,6 @@ def effective_kind(text, lines, kind, authors, level=None, current=None, configu
         seats, _ = matrix_review_entries(ctx, "review." + kind, level)
         seat = seats.get(owner)
         if seat is None or seat.family in set(authors) | {"unknown"}:
-            return "code"
-        if quota_of(lines, seat.install, seat.model, ctx.configured.get(owner)) == "reserve":
             return "code"
     return kind
 
@@ -2716,9 +2677,8 @@ def independent_review(ctx, source, row, level, *, retry=False, recorded_drops=N
                 state = quota_of(ctx.lines, entry.install, entry.model, ctx.configured.get(entry.quota))
                 if state == "out":
                     continue
-                reserve = state == "reserve"
-                reason = "weekly-reserve" if reserve else "assigned" if entry.quota == holder else "capability"
-                order = (reserve, at)
+                reason = "assigned" if entry.quota == holder else "capability"
+                order = (at,)
                 # Confirmed rows already encode role and fallback order. A docs/UI owner keeps its
                 # effective row. Legacy roles and their in-level posting tie-break remain explicit.
                 if source.legacy or kind in ("docs-review", "ui-review"):
@@ -3093,11 +3053,8 @@ def convert_legacy(text, today=None, *, filed_installs=None):
         order = list(dict.fromkeys(item["install"] for item in items if item.get("install") in group
                                    and serves(None, item["install"], item["model"], item["effort"], allowed)))
         original = [name for name in names if name in order]
-        # A ready, pinned review promotes the holder or its first ready twin. The reserve keeps assignment order.
-        # An unpinned review keeps assignment order even when ready.
-        reserve = {name for name in order if family_of(name) in ("claude", "codex", "antigravity")}
-        if (items[0].get("pin") == "default" and order != original
-                or [name for name in order if name in reserve] != [name for name in original if name in reserve]):
+        # An unpinned review keeps assignment order among eligible twins.
+        if items[0].get("pin") == "default" and order != original:
             problems.append(f"not converted: role twin order ({', '.join(group)}) for {row}. "
                             "Put the holder first and its twins directly after it in the assignment matrix.")
 
@@ -3274,7 +3231,7 @@ def host_text():
 
 def snapshot_floors(text):
     """The weekly floors recorded in the canonical host config's `## Quota probe`, read whatever the process
-    environment says: an off switch for the probe stops readings, never the reserve a cached reading is judged by."""
+    environment says: an off switch for the probe stops readings, while cached readings still use the configured floors."""
     return config.settings.weekly_floors(config.settings.snapshot_for(text), environment=False)
 
 

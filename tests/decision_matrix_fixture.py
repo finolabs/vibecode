@@ -186,17 +186,18 @@ def random_host(rng, twins=None):
 # and run only in an interpreter of their own.
 BASELINE_COMMIT = "ca32290ff1dbb143b74643c9e0b94a31f2afdd97"
 BASELINE_DIR = ROOT / "tests/fixtures/parity-baseline"
+# Quota-related blobs are re-pinned for the 18/12/2026 threshold decision.
 BASELINE_BLOBS = {
     "assignments": "866b675bf998d0d74b2f4736092927d13c1c7f19",
     "data_root": "9330e004a76ee97cdbc7fd1edaf387e75c0dd366",
     "git_metadata": "62388de963d8a10d322c2bd476214fd2c2dc3f4a",
-    "quota_probe": "7a88b65dc0079b9ea7b4228b6e4ee0d242a82f7b",
+    "quota_probe": "79991a7b7b4884ebdeedbda7ba56e65d29fe48c6",
     "review_config": "75d63eefed34b97151f3d453b221c61b17c1be15",
     "review_limits": "1982b7a4f242939c9568f40825a8668229d14f5c",
     "review_pr": "d58a5b48c42bbc695781538f30389b6cea5cbfbf",
-    "review_route": "a324ebddfff29babf075ad71b85fa3ca3f8c9f86",
-    "route_pick": "a9204635b7c7c5987bdf3c3015d1874b48da3a45",
-    "run_choice": "129ff6e0d69e3c1738a64f6bb716923d54f73496",
+    "review_route": "ed33d3f3e2101a9f180fd9e0d46b06e47e1e5279",
+    "route_pick": "94309f75615f20aab0bd35d48fe028af1a7b965d",
+    "run_choice": "e68249698bfe8f3ca513e7b75aa4e69d8f79cd8e",
 }
 # Owner decision 09/12/2026 (decision-matrix spec decisions 37 to 40, parts J2 and J3): the owner's yes to break
 # parity for the review rows, the Astra and Fable efforts and the desktop review transport only. These are the only

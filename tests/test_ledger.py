@@ -2359,11 +2359,11 @@ class DashboardMetricsLedgerTest(unittest.TestCase):
         reset = self.qp.stamp(current + timedelta(hours=1))
         warning = "Save the handover now:"
         self.assertNotIn(warning, self.run_ledger(*START, "--coordinator", "codex").stderr)
-        for fraction in (0.11, 0.10):
+        for fraction in (0.07, 0.05, 0.04):
             self.cache({"codex": {"codex": self.entry("codex-rate-limits", [
                 ("codex", "5h", 0.8, reset), ("codex", "weekly", fraction, reset)], measured)}})
             result = self.run_ledger(*START, "--coordinator", "codex")
-            self.assertEqual(result.stderr.count(warning), int(fraction <= 0.10))
+            self.assertEqual(result.stderr.count(warning), int(fraction < 0.05))
         self.assertIn("handover_state.py write --repo . --session", result.stderr)
         self.assertIn("--host codex", result.stderr)
         self.assertNotIn(warning, self.run_ledger(*START, "--coordinator", "claude").stderr)

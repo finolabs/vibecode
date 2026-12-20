@@ -151,7 +151,7 @@ def assignments_line(text=None):
 
 
 # The word printed for each state of `quota_probe.quota_state`, the one quota decision routing and the merge check use.
-QUOTA_WORDS = {"ok": "ok", "unknown": "unverified", "reserve": "reserve", "out": "out"}
+QUOTA_WORDS = {"ok": "ok", "unknown": "unverified", "out": "out"}
 
 
 def family_quota(probe, agent, labels, lines, configured, current):
