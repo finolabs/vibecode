@@ -112,7 +112,7 @@ The four pages were read again and compared with the table above. A was publishe
 | Scan the working tree to catch files a shell command changed, and add an edit deny rule beside an edit hook. | Out of scope: project hooks and permissions belong to the host and the project, as for C26 and C27. |
 | List the ignored files a new worktree needs in `.worktreeinclude`. | Deferred: such files can hold credentials, so the project's owner decides. |
 | Link large directories into a new worktree with `worktree.symlinkDirectories`, or keep the dependency install command in the instruction file so the agent runs it in a new checkout. | Deferred: which directories a new checkout links and which dependencies it installs are the project owner's choice, and the plugin ships no worktree setting. A project can record the install command as an exact command (C1, C2; advisory (agent judgment)). |
-| Remove worktrees of headless runs yourself. | Covered: `skills/commit-messages/references/branches.md`, "Worktree sweep" (advisory (agent judgment)). |
+| Remove worktrees of headless runs yourself. | Covered: the "Worktree sweep" entry of `skills/commit-messages/references/branches.md` (advisory (agent judgment)). |
 | Watch the first runs of a new scheduled task. | Out of scope: the plugin ships no scheduler. C33 covers watching the start of a run. |
 | Start fresh after a long idle time, when the prompt cache has expired. | Deferred: a cost hint with no acceptance criterion in this release. |
 

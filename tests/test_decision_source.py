@@ -403,11 +403,18 @@ class ReviewsLadder(unittest.TestCase):
         top = len(stated) + 1
         stated.update({claude[2].lower(): top, claude[3].lower(): top})
         self.assertEqual(stated, FAM["claude"]["ranks"])
-        for ordinal, family in (("second", "codex"), ("third", "antigravity")):
+        for ordinal, family in (("second", "codex"),):
             match = re.search(rf"([A-Z][a-z]+(?:, [A-Z][a-z]+)+) form the {ordinal}\b", text)
             self.assertIsNotNone(match, ordinal)
             names = [n.lower() for n in match[1].split(", ")]
             self.assertEqual({n: r for r, n in enumerate(names, 1)}, FAM[family]["ranks"])
+        third = re.search(r"([A-Z][a-z]+) and ([A-Z][a-z]+) tied, then "
+                          r"([A-Z][a-z]+(?:, [A-Z][a-z]+)+) form the third\b", text)
+        self.assertIsNotNone(third, "third")
+        self.assertEqual({third[1].lower(), third[2].lower()},
+                         {name for name, rank in FAM["antigravity"]["ranks"].items() if rank == 1})
+        rest = {n.lower(): rank for rank, n in enumerate(third[3].split(", "), 2)}
+        self.assertEqual(rest, {name: rank for name, rank in FAM["antigravity"]["ranks"].items() if rank > 1})
 
     def test_level_floors(self):
         match = re.search(r"Fable runs only at levels (\d) and (\d) and Mythos only at level (\d)", self.reviews())
