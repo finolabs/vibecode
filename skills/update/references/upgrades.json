@@ -926,6 +926,7 @@
       "version": "0.4.1",
       "items": [
         {"id": "0.4.1/auto-gate-branch", "kind": "info", "text": "Rerun /setup instructions for the host role. Hand off the rest after reaching 12,000 Markdown characters in a turn, or type /delegate host <task>. A keep opens recognized Bash starts only."},
+        {"id": "0.4.1/quota-reserve", "kind": "info", "text": "The quota threshold defaults to 5% instead of 10%; quota_probe.reserve changes it. A weekly floor overrides the threshold and now also stops reviews. Update every install before setting quota_probe.reserve: 0.4.0 rejects settings containing it."},
         {"id": "0.4.1/quota-exception", "kind": "info", "text": "Quota defaults to 5%; weekly floors override it. With probing on, type /delegate on Claude Code to allow one install, or use afk."},
         {"id": "0.4.1/keep-missing", "kind": "info", "text": "record.py keep --reason needs-context needs --missing: live-state, user-turns, observed-only or too-large."},
         {"id": "0.4.1/version-flow", "kind": "info", "text": "Version tests and security. Keep both on hotfixes and one-unit releases. Unit: add=security."},

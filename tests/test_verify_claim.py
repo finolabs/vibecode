@@ -232,6 +232,13 @@ class VerificationTest(unittest.TestCase):
             self.assertEqual(heavy.main(["run", "--", *command]), 0)
             self.assertEqual(stderr.getvalue().count("heavy_run: could not keep the test pass record\n"), 1)
 
+    def test_verifier_passes_sandbox_presence_to_wrapper(self):
+        with mock.patch.dict(os.environ, {"PATH": os.defpath, "FNL_SHARED_SANDBOX_RUN": "synthetic"}, clear=True), \
+                mock.patch.object(verify.subprocess, "Popen", side_effect=RuntimeError("captured")) as launch:
+            with self.assertRaisesRegex(RuntimeError, "captured"):
+                verify.run_test([sys.executable, "-c", "pass"], self.checkout, 5)
+        self.assertIn("FNL_SHARED_SANDBOX_RUN", launch.call_args.kwargs["env"])
+
     def test_shared_sandbox_rejects_unsafe_run_folders(self):
         import record
 

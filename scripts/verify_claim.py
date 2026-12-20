@@ -135,8 +135,11 @@ def run_test(argv, checkout, timeout, label="verify test", *, again=False):
     launch = [sys.executable, "-I", str(HEAVY), "run", "--label", label, "--max-minutes", repr(timeout / 60)]
     if again:
         launch.extend(("--again", "verify_claim --again"))
+    env = run_env.environment()
+    if "FNL_SHARED_SANDBOX_RUN" in os.environ:
+        env["FNL_SHARED_SANDBOX_RUN"] = ""
     process = subprocess.Popen([*launch, "--", *argv], cwd=checkout, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                               start_new_session=True, env=run_env.environment())
+                               start_new_session=True, env=env)
     chunks, total, over, kill_at, exited_at, ended = [], 0, False, None, None, False
     selector = selectors.DefaultSelector()
     try:

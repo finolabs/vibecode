@@ -86,6 +86,8 @@ def write_line(report, line, *, required=True, flush=False):
 
 def run_one(name, argv, root, *, report=None):
     env = run_env.environment()
+    if 'FNL_SHARED_SANDBOX_RUN' in os.environ:
+        env['FNL_SHARED_SANDBOX_RUN'] = ''
     if os.environ.get('FNL_NO_RERUN') == 'off':
         env['FNL_NO_RERUN'] = 'off'
     if report is None:
