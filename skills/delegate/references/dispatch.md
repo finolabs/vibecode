@@ -1,5 +1,7 @@
 # Dispatch mechanics
 
+
+`ledger.py start` enforces `--budget` from 1 to 240 minutes.
 ## Quota fallback
 
 Classify the stopped run using the routed family's contract under [agents.md](agents.md) before applying this fallback (advisory, agent judgment).
