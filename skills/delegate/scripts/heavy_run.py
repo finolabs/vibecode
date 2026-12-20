@@ -1897,15 +1897,16 @@ def run_batch(args, config, modules, unit_test, extra, wait, held, entry, last_w
                 if report['complete'] and complete:
                     built[module] = report['failed_ids']
             else:
-                if status == 0 and not stop_message and module_state and pass_records.pass_checkout(root) == module_state:
-                    passes_to_keep[module_key(module, module_state)] = int(time.time())
                 counts = test_counts(bytes(errors))
                 full_pass = status == 0 and counts is not None and counts[0] > 0 and counts[1] == counts[2] == 0
+                if status == 0 and not stop_message and module_state and pass_records.pass_checkout(root) == module_state:
+                    finished_at = int(time.time())
+                    passes_to_keep[module_key(module, module_state)] = finished_at
+                    if complete and full_pass and not extra:
+                        key = pass_records.pass_key(module_state, batch_launch(module), pass_records.BATCH_MODULE_PASS)
+                        passes_to_keep[key] = finished_at
                 if dispatch is not None and not stop_message and complete and not full_pass:
-                    # Only a module that did not fully pass is recorded (a zero exit with a skip, no test or no readable
-                    # summary included): negative evidence that hides an earlier pass. A full pass in a batch is never
-                    # reused, since its interpreter and its order against other runs of the dispatch cannot be bound to
-                    # the verifier's own launch (code round 3 B1, B2; final round B1).
+                    # Keep negative evidence in the dispatch receipt, including a zero exit with skips or no tests.
                     # The clean-state evidence is read at this module's boundary; the receipt is published after the
                     # lock is released, so a stalled receipt writer never holds admission (security round 2 B3).
                     try:

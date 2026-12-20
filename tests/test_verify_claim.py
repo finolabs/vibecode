@@ -127,6 +127,53 @@ class VerificationTest(unittest.TestCase):
     def receipt(self):
         return json.loads((self.home / '.finolabs/vibecode/state/verification' / (self.dispatch + '.json')).read_text())
 
+    def test_default_dispatch_receipt_is_accepted_and_prevents_a_repeat_unless_forced(self):
+        self.dispatch = self.start()
+        brief = self.root / "brief.json"
+        brief.write_text(json.dumps(self.brief))
+        argv = ["verify_claim.py", "--brief", str(brief), "--base", self.base, "--head", self.head,
+                "--checkout", str(self.checkout)]
+        env = {"PATH": os.defpath, "FNL_DISPATCH_ID": self.dispatch}
+        out = io.StringIO()
+        with mock.patch.dict(os.environ, env, clear=True), mock.patch.object(sys, "argv", argv), \
+                mock.patch.object(verify, "run_test", return_value=(True, "ran\n", "0")) as run, \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(verify.main(), 0)
+            self.assertEqual(run.call_count, 1)
+            self.assertEqual(self.receipt()["tests"], "passed")
+            out.truncate(0)
+            out.seek(0)
+            self.assertEqual(verify.main(), 0)
+            self.assertEqual(len(out.getvalue().splitlines()), 1)
+            self.assertIn("already passed", out.getvalue())
+            self.assertEqual(run.call_count, 1)
+            with mock.patch.object(sys, "argv", [*argv, "--again"]):
+                self.assertEqual(verify.main(), 0)
+            self.assertEqual(run.call_count, 2)
+        accepted = self.accept(self.dispatch)
+        self.assertEqual(accepted.returncode, 0, accepted.stderr)
+
+    def test_passing_batch_modules_write_the_first_verification_receipt_without_rerunning(self):
+        (self.checkout / ".git/info/exclude").write_text("__pycache__/\n")
+        for name in ("test_alpha.py", "test_beta.py", "test_gamma.py"):
+            (self.checkout / name).write_text("import unittest\nclass Example(unittest.TestCase):\n"
+                                              "    def test_passes(self):\n        pass\n")
+        self.git("add", ".")
+        self.git("commit", "-qm", "Add synthetic modules")
+        self.head = self.git("rev-parse", "HEAD")
+        self.dispatch = self.start()
+        self.brief = {"scope": ["target.txt", "test_*.py"], "criteria": [],
+                      "tests": [["python3", "-m", "unittest", "test_beta", "test_alpha"]]}
+        batch = subprocess.run([sys.executable, "-I", str(self.heavy), "run", "--batch", "--jobs", "1", "--",
+                                "python3", "-m", "unittest", "test_alpha", "test_beta", "test_gamma"],
+                               cwd=self.checkout, env={"PATH": os.defpath}, capture_output=True, text=True)
+        self.assertEqual(batch.returncode, 0, batch.stdout + batch.stderr)
+        self.assertEqual(self.verify_with_receipt(), (True, False))
+        self.assertIn("whole batch modules", self.output.getvalue())
+        self.assertEqual(self.receipt()["tests"], "passed")
+        accepted = self.accept(self.dispatch)
+        self.assertEqual(accepted.returncode, 0, accepted.stderr)
+
     def test_reuses_arbitrary_command_without_dispatch(self):
         with mock.patch.dict(os.environ, {'PATH': os.defpath}, clear=True):
             passed, _, _ = verify.run_test(self.brief['tests'][0], self.checkout, 5)

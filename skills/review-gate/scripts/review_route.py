@@ -1729,10 +1729,21 @@ def version_gate():
 def version_route(gate, repo, context, pr, kinds):
     """Return a stage refusal and the code review's uncovered commits, if any."""
     mode = gate.version_mode(pr, repo, context)
-    if mode == "unit" and "security" in kinds and "security" not in gate.added_kinds(pr.get("body")):
-        if pr.get("isDraft") is True:
-            return "build: mark the unit pull request ready for review. Security is at the version.", []
-        return "unit-review: check `merge_check.py --kinds` for reviews due. Security is at the version.", []
+    if mode == "unit":
+        from project_progress import unit_review
+
+        root = context[0]
+        added = gate.added_kinds(pr.get("body"))
+        if unit_review(root)[0] == "light":
+            with gate.release_objects(root) as git:
+                level = gate.unit_level(git, pr)
+            if level == "Tiny" and set(kinds) - added:
+                return ("unit-merge: route this unit at the version review. "
+                        "For an owner-requested early review, add `Unit review level: Large` to the pull request body."), []
+        if "security" in kinds and "security" not in added:
+            if pr.get("isDraft") is True:
+                return "build: mark the unit pull request ready for review. Security is at the version.", []
+            return "unit-review: check `merge_check.py --kinds` for reviews due. Security is at the version.", []
     if mode != "version" or not {"code", "security"}.intersection(kinds):
         return None, []
     root, hosted = context

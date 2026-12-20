@@ -238,6 +238,7 @@ def read_test_receipt(dispatch):
 
 PASS_FOLDER = "state/test-passes"
 PASS_FILE = "runs.json"
+BATCH_MODULE_PASS = ("batch-module",)
 PASS_LIMIT = 512
 PASS_BYTES = 360 * PASS_LIMIT
 PASS_AGE = 14 * 24 * 60 * 60

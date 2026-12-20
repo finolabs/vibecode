@@ -4,6 +4,8 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 ## [Unreleased]
 
+- Group Light unit reviews and tests at the version. Writers test changes once, and verification reuses passing receipts or batch modules at the same clean head.
+
 - Route code, security, UI and docs reviews across model families first. A qualifying higher-model role pin takes the review when no cross-family candidate for that kind and level is reachable with usable quota.
 
 - Keep filed gateway model IDs for installs that remain in the assignment matrix when setup converts it again.
@@ -30,7 +32,7 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 - `/setup` and `/setup project` offer Default, with one screen and one approval, or Advanced, with a settings table and separate grants such as review posting and Antigravity test commands. Writers still check their own token or digest. `/setup doctor` offers fixes individually, including `convert` and `rollback`. Older commands open the matching rows. The scope question, beginner path, Quick and feature menu are gone. Auto-merge requires a separate explicit request. [Setup spec](docs/specs/setup-simple.md)
 - The Git row in `/setup project` previews local excludes and config, shared ignore removals and stale pre-push hook repair. Approved shared ignore removals make one commit. Doctor checks those settings, the main checkout and merged worktrees. Setup never pushes.
-- Default enables Light units where supported. Tiny needs a build or syntax check, Small needs affected tests, and Large also needs reviews due by content. Current-head evidence is required. `LIGHT UNIT MERGE OK` permits merging into the release branch under the repository’s rules. Advanced offers Full, Light and tests on request.
+- Default enables Light units where supported. Tiny is the default, Small and Large are explicit raises, and Large brings reviews due by content forward. Current-head evidence is required. `LIGHT UNIT MERGE OK` permits merging into the release branch under the repository’s rules. Advanced offers Full, Light and tests on request.
 - Edit review and planning roles in the assignment rows of `/setup delegation`. The old shortcut opens delegation with a notice. Instruction checks and project review posting keep their separate approvals.
 - Setup shows the recommended assignment rows before the settings approval, then prepares the writer preview after the approved scan is saved.
 - Review posting requires the separate project grant. `/setup doctor` reports posting authority separately from gate adoption.

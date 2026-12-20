@@ -2257,6 +2257,27 @@ class VersionRouteTest(unittest.TestCase):
                                "--base", self.repo.base])
         return code, out.getvalue().splitlines(), error.getvalue()
 
+    def test_grouped_unit_routes_code_only_once_raised_or_base_requires_full(self):
+        import project_store
+        self.repo.commit({"AGENTS.md": "# Instructions\n"})
+        project_store.write_setting(self.repo.root, "unit-review", "light")
+        unit = self.repo.unit(2, {"auth/login.py": "line\n" * 2000})
+        code, lines, err = self.route(2, "code")
+        self.assertEqual((code, len(lines), err), (1, 1, ""), lines)
+        self.assertIn("version review", lines[0])
+        self.assertIn("Unit review level: Large", lines[0])
+        unit["body"] = "Unit review level: Large"
+        self.assertEqual(self.route(2, "code")[:2], (0, ["claude agent capability"]))
+
+        unit["body"] = ""
+        for branch in ("test-fix/v1.2.3/failing-test", "security-fix/v1.2.3/finding"):
+            unit["headRefName"] = branch
+            self.assertEqual(self.route(2, "code")[:2], (0, ["claude agent capability"]))
+
+        self.repo.commit({"AGENTS.md": "Unit reviews: full\n"})
+        self.repo.unit(3, {"AGENTS.md": "# Full line removed in this pull request\n"})
+        self.assertEqual(self.route(3, "code")[:2], (0, ["claude agent capability"]))
+
     def test_unit_security_refuses_until_the_router_marker_adds_it(self):
         unit = self.repo.unit(2, {"code.py": "unit\n"})
         unit["isDraft"] = True

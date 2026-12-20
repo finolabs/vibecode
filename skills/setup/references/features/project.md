@@ -11,7 +11,7 @@ Settings in `host.md` (`## Project settings`, global `Ledger project:` and `Task
 
 ## Unit reviews
 
-Use [the release rows](release.md#unit-reviews-and-tests-on-request) to show and approve this repository's policy. The approved project setting takes precedence over the user default. Read the repository's agent context for a stricter rule. Only its owner can change it.
+Use [the release rows](release.md#unit-reviews-and-tests-on-request) to show and approve this repository's policy. The approved project setting takes precedence over the user default. Light groups unit reviews at the version, with early reviews by explicit request. Read the repository’s base agent context for a stricter rule. Only its owner can change it.
 
 ## First release scale
 
