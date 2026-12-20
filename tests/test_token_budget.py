@@ -401,7 +401,7 @@ class TokenBudgetTest(unittest.TestCase):
         note = next(entry["text"] for release in upgrades["versions"] for entry in release["items"]
                     if entry["id"] == "0.4.1/setup-three-commands")
         self.assertIn("One table, one yes.", note)
-        self.assertIn("A prompt per grant (/setup output).", note)
+        self.assertIn("A prompt per grant. Preview Git", note)
 
 
 class GuardTest(unittest.TestCase):

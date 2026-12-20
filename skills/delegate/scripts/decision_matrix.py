@@ -2954,9 +2954,19 @@ def render_models():
             notes = [note for note in notes if note]
             if notes:
                 out.append(f"| `{model}` | {family} | {'; '.join(notes)} |")
+    def ladder_words(family):
+        # The rank code's reading: members of one rank are a tie (` = `), never an order.
+        parts, previous = [], None
+        for model in FAM[family]["ladder"]:
+            rank = model_rank(family, model)
+            parts.append("" if not parts else " = " if rank == previous and rank is not None else " < ")
+            parts.append(f"`{model}`")
+            previous = rank
+        return "".join(parts)
+
     out += ["", "Ladders, low to high (the higher-model rule of `review-gate`): " +
-            "; ".join(f"{family} " + " < ".join(f"`{m}`" for m in FAM[family]["ladder"])
-                      for family in FAMILY_ORDER if FAM[family]["ladder"]) + ".", "",
+            "; ".join(f"{family} {ladder_words(family)}" for family in FAMILY_ORDER
+                      if FAM[family]["ladder"]) + ".", "",
             "Special model words: " + "; ".join(f"{family} {code(FAM[family]['special'])}"
                                                 for family in FAMILY_ORDER if FAM[family]["special"]) + ".", ""]
     out += ["### Efforts", "", "| Family | Words (common scale) | Passed as | Never routed |",

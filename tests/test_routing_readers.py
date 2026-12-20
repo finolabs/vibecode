@@ -62,7 +62,7 @@ class ResolverIsTheAuthority(unittest.TestCase):
 
 NONE = ["claude claude-sonnet-5-5 effort=medium why=default-row,level-3 self",
         "codex gpt-6.2-sol effort=medium why=default-row,level-3",
-        "antigravity gemini-4-hydrogen-medium effort=medium why=default-row,level-3"]  # part E7: the default rows
+        "antigravity gemini-helium-medium effort=medium why=default-row,level-3"]  # part E7: the default rows
 
 
 class SourceStates(unittest.TestCase):

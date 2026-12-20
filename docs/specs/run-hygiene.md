@@ -24,7 +24,7 @@ agent that reads credential **files** it can reach (see rule 2, residual risk).
    never the matched text. The dispatch command forms in `delegate` `references/agents.md` call it before a dispatch. It is a lint, not a control: the
    allowlist in rule 2 is the control.
 2. **A headless delegate starts with an allowlisted environment.** `delegate_env.py`, called by the dispatch command forms in `agents.md` and never by a hook (it runs only when the coordinator dispatches), reuses the `environment()` pattern of `quota_probe.py` and runs the agent command with only
-   `PATH`, `HOME`, `LANG`, `TMPDIR`, `FNL_DISPATCH_ID` and the names listed in a `## Delegate environment` section of
+   `PATH`, `HOME`, `LANG`, `TMPDIR`, `USER`, `LOGNAME`, `FNL_DISPATCH_ID` and the names listed in a `## Delegate environment` section of
    the host config for that agent family (empty by default), plus what the command form of a family sets explicitly
    (for example `CLAUDE_CONFIG_DIR` for a second Claude install, whose value the form chooses and the coordinator's
    environment does not supply). A family whose login lives in its own store needs no inherited variable. Scope: headless

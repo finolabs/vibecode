@@ -141,6 +141,8 @@ Reviewed all ten diagram sources, both themes, the renders and the README descri
 | `settings-scopes` | Default and Advanced setup, Light settings, release scale and local Git scope (#634, #635, #638). | Fixed here | One project approval covers the release scale and review stance. |
 | `skills-architecture` | Setup choices, project Git and doctor, compact handover, and release scale and Light units (#631, #634, #635, #638). | Fixed here | Project setup saves the stance and security review applies it. |
 | `task-lifecycle` | Host write limits, recognized Bash starts, owner exception and Light evidence before version checks (#629, #632, #635, #636). | Fixed here | The review loop still applies. |
+| `settings-scopes` | Token saver rename. The render still labels the grant "separate grant: output cutting"; the setup word is gone and the feature is Token saver. README alt text uses the new name. | Render unchanged here | Render and label update deferred to the release diagram pull request. |
+| `skills-architecture` | Token saver rename. The render still says "User output cutting keeps failure lines and a link to eligible full output saved locally."; the feature is Token saver. README alt text uses the new name. | Render unchanged here | Render and label update deferred to the release diagram pull request. |
 
 ## Deferred to 0.4.2
 

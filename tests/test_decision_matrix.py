@@ -153,6 +153,24 @@ class Defaults(unittest.TestCase):
         self.assertNotIn("light", dm.FAM["codex"]["words"])
         self.assertIn("ultra", dm.FAM["codex"]["never"])
 
+    def test_helium_is_a_served_strong_antigravity_model(self):
+        # Owner decision, 19/12/2026: agy 1.6.1 offers Gemini Helium; the catalog knows it as a served id.
+        for suffix in ("", "-low", "-medium", "-high", "-xhigh"):
+            with self.subTest(model=f"gemini-helium{suffix}"):
+                self.assertEqual(dm.model_rank("antigravity", f"gemini-helium{suffix}"), 1)
+                self.assertEqual(dm.tier_of("antigravity", f"gemini-helium{suffix}"), "strong")
+                self.assertEqual(dm.catalog_family("antigravity", f"gemini-helium{suffix}"), "antigravity")
+
+    def test_helium_ranks_level_with_hydrogen_below_neon_and_carbon(self):
+        ranks = dm.FAM["antigravity"]["ranks"]
+        self.assertEqual(ranks["helium"], ranks["hydrogen"])
+        self.assertLess(ranks["helium"], ranks["neon"])
+        self.assertLess(ranks["neon"], ranks["carbon"])
+        # The higher-model rule: neither of the tied pair outranks the other; a rank above theirs qualifies.
+        for model in ("gemini-helium", "gemini-4-hydrogen"):
+            self.assertFalse(dm.higher_model("antigravity", model, {"antigravity": (1, True)}), model)
+            self.assertTrue(dm.higher_model("antigravity", model, {"antigravity": (0, True)}), model)
+
     def test_defaults_command_prints_the_table(self):
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
@@ -304,7 +322,7 @@ class SourceStates(unittest.TestCase):
         lines = dm.resolve_lines(dm.Context(BARE, None, "none"), source, "implement.feature", 3)
         self.assertTrue(lines[0].startswith("runnable source=none origin=implement.feature:3:"))
         self.assertEqual(tuples(lines), [("claude", "claude-sonnet-5-5", "medium"), ("codex", "gpt-6.2-sol", "medium"),
-                                         ("antigravity", "gemini-4-hydrogen-medium", "medium")])  # part E7: the default rows
+                                         ("antigravity", "gemini-helium-medium", "medium")])  # part E7: the default rows
 
     def test_legacy(self):
         source = dm.source_state(self.LEGACY, None, TODAY)
