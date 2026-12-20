@@ -1150,6 +1150,48 @@ class HeavyRunTest(HeavyRunBase):
         self.assertNotIn('FNL_TEST_SECRET', ''.join(out[1:]))
 
 
+class LightPressureFallbackTest(HeavyRunBase):
+    def admission(self, free, *, light=True, slots=True, minimum=3, swapped=lambda now: 0,
+                  command=('go', 'test', './pkg')):
+        self.classify = lambda argv: not light
+        self.pressure = None
+        clock = [0]
+        config = dict(heavy.DEFAULTS, memory_gb=minimum, memory_window_seconds=4)
+        with mock.patch.object(heavy, 'limits', return_value=config), \
+                mock.patch.object(heavy, 'slots_usable', return_value=slots), \
+                mock.patch.object(heavy, 'read_free_gb', lambda: free(clock[0])), \
+                mock.patch.object(heavy, 'read_swapout_bytes', lambda: swapped(clock[0])), \
+                mock.patch.object(heavy.time, 'monotonic', lambda: clock[0]), \
+                mock.patch.object(heavy.time, 'sleep', lambda seconds: clock.__setitem__(0, clock[0] + seconds)), \
+                mock.patch.object(heavy.subprocess, 'Popen', side_effect=OSError) as launch:
+            code, _, err = self.run_cli('run', '--wait-seconds', '15', '--', *command, poll='1')
+        self.assertEqual(launch.call_count, int(code == 127), err)
+        return code, clock[0]
+
+    def test_light_command_uses_the_full_window_even_with_the_exclusive_lock(self):
+        for slots in (True, False):
+            with self.subTest(slots=slots):
+                self.assertEqual(self.admission(lambda now: 4, slots=slots), (127, 4))
+
+    def test_light_command_waits_for_the_larger_minimum_then_the_window(self):
+        for minimum in (3, 5):
+            with self.subTest(minimum=minimum):
+                floor = max(minimum, 4)
+                self.assertEqual(self.admission(lambda now: floor - (now < 5), minimum=minimum), (127, 9))
+
+    def test_light_command_keeps_the_swapout_gate(self):
+        self.assertEqual(self.admission(lambda now: 4, swapped=lambda now: 10 * 2 ** 20 * min(now, 4)),
+                         (127, 6))
+
+    def test_missing_free_estimate_and_heavy_pressure_each_end_after_three_polls(self):
+        self.assertEqual(self.admission(lambda now: None), (75, 2))
+        self.assertEqual(self.admission(lambda now: 8, light=False), (75, 2))
+
+    def test_plain_unit_test_keeps_its_own_minimum(self):
+        self.assertEqual(self.admission(lambda now: 2, command=('python3', '-m', 'unittest', 'tests.one')),
+                         (127, 4))
+
+
 class LightSlotTest(HeavyRunBase):
     """Light runs share slots; held locks are fakes the test process takes itself, readings are injected."""
 
@@ -1992,7 +2034,7 @@ class BatchTest(HeavyRunBase):
         answers = [('load 40.0 is above 25.0', 'load'), ('load 40.0 is above 25.0', 'load'), (None, None)]
         held = []
 
-        def recheck(config, deadline=None, *, unit_test=False):
+        def recheck(config, deadline=None, *, unit_test=False, watch=None):
             held.append(heavy.lock_state())
             return answers.pop(0) if answers else (None, None)
         with mock.patch.object(heavy, 'batch_recheck', recheck):
@@ -2060,7 +2102,7 @@ class BatchTest(HeavyRunBase):
         # Final round B2: the pause is checked during the inter-module wait, not only after a healthy recheck.
         calls, held = [], []
 
-        def recheck(config, deadline=None, *, unit_test=False):
+        def recheck(config, deadline=None, *, unit_test=False, watch=None):
             held.append(heavy.lock_state())
             return 'load 40.0 is above 25.0', 'load'
 
@@ -2148,7 +2190,7 @@ class BatchTest(HeavyRunBase):
     def test_a_recheck_that_recovers_after_the_batch_end_starts_nothing(self):
         healthy_at = []
 
-        def recheck(config, deadline=None, *, unit_test=False):
+        def recheck(config, deadline=None, *, unit_test=False, watch=None):
             if not healthy_at:
                 healthy_at.append(time.monotonic() + 1.5)
             return (None, None) if time.monotonic() >= healthy_at[0] else ('load 40.0 is above 25.0', 'load')
@@ -2162,7 +2204,7 @@ class BatchTest(HeavyRunBase):
     def test_a_signal_during_a_successful_recheck_starts_nothing_and_restores_handlers(self):
         before = signal.getsignal(signal.SIGTERM)
 
-        def recheck(config, deadline=None, *, unit_test=False):
+        def recheck(config, deadline=None, *, unit_test=False, watch=None):
             os.kill(os.getpid(), signal.SIGTERM)  # handled by the batch's own handler in this thread
             return None, None
         with mock.patch.object(heavy, 'batch_recheck', recheck):
@@ -2233,7 +2275,7 @@ class BatchTest(HeavyRunBase):
                 release.wait(10)
                 return super().write(text)
 
-        def recheck(config, deadline=None, *, unit_test=False):
+        def recheck(config, deadline=None, *, unit_test=False, watch=None):
             os.kill(os.getpid(), signal.SIGTERM)
             return None, None
         start = time.monotonic()
@@ -2269,7 +2311,7 @@ class BatchTest(HeavyRunBase):
             with self.subTest(poll=poll, readings=len(answers)):
                 clock, pending = [0.0], list(answers)
 
-                def recheck(config, deadline=None, *, unit_test=False):
+                def recheck(config, deadline=None, *, unit_test=False, watch=None):
                     clock[0] += 6  # each reading takes 6 s of fake time
                     return pending.pop(0)
                 fake = types.SimpleNamespace(monotonic=lambda: clock[0],

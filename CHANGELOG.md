@@ -4,6 +4,8 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 ## [Unreleased]
 
+- Admit light commands on macOS when pressure is unreadable and the free-memory estimate meets the configured minimum and the 4 GB floor through the swap-out window. Plain targeted unittests keep their own minimum.
+
 - Group Light unit reviews and tests at the version. Writers test changes once, and verification reuses passing receipts or batch modules at the same clean head.
 
 - Route code, security, UI and docs reviews across model families first. A qualifying higher-model role pin takes the review when no cross-family candidate for that kind and level is reachable with usable quota.

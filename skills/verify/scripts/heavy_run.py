@@ -6,9 +6,11 @@ allow a start, then runs the command and returns its exit status. A command the 
 holds the lock alone; any other command holds it shared plus one of `Light slots` slot files, starts only at or below
 `Light load` (never above `Load limit`), and never while a heavy job holds the lock or waits for it (a waiting heavy job holds an intent lock).
 On macOS the whole window before the start needs acceptable pressure (normal, or warning without low free memory) and swap-outs averaging at most the limit.
-An unreadable swap-out reading waits. Three consecutive unreadable pressure readings end admission with exit 75.
-Only a plain targeted unittest keeps waiting and may substitute a readable,
-sufficient free-memory estimate for unreadable pressure, with the same swap-out window. After admission its process group
+An unreadable swap-out reading waits. When pressure is unreadable, light commands can use a free-memory estimate of
+at least 4 GB and the configured minimum, even with the exclusive lock. Plain targeted unittests use their own
+minimum. Admission by estimate keeps the full swap-out window. Three consecutive polls without readable pressure
+end admission with exit 75 for heavy commands and for other light commands when the estimate is also unreadable.
+Only a plain targeted unittest can start on the first normal poll. After admission its process group
 must stay within the sampled RSS ceiling (exit 125 on an over-limit or unreadable sample). `status` reports whether the lock is
 held, the light slots in use and whether a heavy job is waiting. Exit 64: detached work refused; 75: admission ended
 without a start; 76: command already passed at this head; 77: a pause is active (`pause.py`, checked at entry and
@@ -228,6 +230,10 @@ def read_swapout_bytes():
         return None
 
 
+def estimate_minimum(config, unit_test):
+    return config['memory_gb'] if unit_test else max(config['memory_gb'], 4)
+
+
 class MemoryWatch:
     """Pressure and swap-out readings across the polls of one wait.
 
@@ -238,22 +244,26 @@ class MemoryWatch:
     A plain targeted unit test starts at the first poll that reads normal pressure and enough free memory: it is small
     and its group is stopped at its own memory ceiling (docs/specs/heavy-jobs.md part F)."""
 
-    def __init__(self, *, unit_test=False):
+    def __init__(self, *, light=False, unit_test=False):
+        self.use_estimate = light or unit_test
         self.unit_test = unit_test
-        self.unreadable_pressure_polls = 0
+        self.missing_reading_polls = 0
         self.healthy_since = None
         self.samples = []
 
     def reason(self, config, now=None, *, free=None):
         if not memory_gates_available():
             return None
+        return self.check(config, read_pressure(), free, now)
+
+    def check(self, config, level, free, now=None):
         window, limit = config['memory_window_seconds'], config['swapout_mb_per_second']
-        level, swapped = read_pressure(), read_swapout_bytes()
-        self.unreadable_pressure_polls = self.unreadable_pressure_polls + 1 if level is None else 0
+        swapped = read_swapout_bytes()
+        missing = level is None and not self.unit_test and (not self.use_estimate or free is None)
+        self.missing_reading_polls = self.missing_reading_polls + 1 if missing else 0
         blocked = level == 'critical' or (level == 'warning' and free is not None and free < config['memory_gb'])
-        # A delegated unit test can use the available-memory estimate without inferring a pressure state.
-        fallback = self.unit_test and free is not None and free >= config['memory_gb']
-        pressure_unknown = level is None and not fallback
+        minimum = estimate_minimum(config, self.unit_test)
+        pressure_unknown = level is None and (not self.use_estimate or free is None or free < minimum)
         now = time.monotonic() if now is None else now
         if swapped is not None and self.samples and swapped < self.samples[-1][1]:
             self.samples, self.healthy_since = [], None
@@ -264,12 +274,14 @@ class MemoryWatch:
         if swapped is not None:
             self.samples.append((now, swapped))
         if pressure_unknown:
+            if self.use_estimate and not self.unit_test and free is not None:
+                return 'memory minimum %.1f GB exceeds free memory %.1f GB' % (minimum, free)
             return 'memory pressure is unreadable'
         if blocked:
             return 'memory pressure is %s' % level
         if swapped is None:
             return 'the swap-out count is unreadable'
-        if level == 'normal' and fallback:
+        if level == 'normal' and self.unit_test and free is not None and free >= config['memory_gb']:
             return None
         if now - self.healthy_since < window:
             return 'memory pressure has been acceptable for %d of %d s' % (now - self.healthy_since, window)
@@ -1213,13 +1225,13 @@ def batch_launch(module):
     return [sys.executable, '-m', 'unittest', module]
 
 
-def batch_recheck(config, deadline=None, *, unit_test=False):
+def batch_recheck(config, deadline=None, *, unit_test=False, watch=None):
     """(reason, kind) to wait before the next module of a batch, else (None, None).
 
     A cheap reading only: the one-minute load and, where the memory gates exist, the kernel's pressure level (a
-    warning blocks only below the memory minimum, as at admission). A plain unit test can use the free-memory
-    estimate if pressure is unreadable. No swap-out window. With a `deadline` (monotonic), no probe starts at or
-    after it and each probe's timeout ends at it."""
+    warning blocks only below the memory minimum, as at admission). If pressure is unreadable, plain unit tests
+    keep the cheap estimate check and other light commands need the full window. With a `deadline` (monotonic),
+    no probe starts at or after it and each probe's timeout ends at it."""
     global PROBE_DEADLINE
     load = read_load()
     if load is None:
@@ -1233,7 +1245,9 @@ def batch_recheck(config, deadline=None, *, unit_test=False):
         if probe_late():
             return 'the wait cap ended before the memory pressure reading', 'memory'
         level = read_pressure()
-        if level is None and not unit_test:
+        if watch is not None and level is not None:
+            watch.healthy_since = None
+        if level is None and not unit_test and watch is None:
             return 'memory pressure is unreadable', 'memory'
         if level == 'critical':
             return 'memory pressure is critical', 'memory'
@@ -1241,6 +1255,11 @@ def batch_recheck(config, deadline=None, *, unit_test=False):
             if probe_late():
                 return 'the wait cap ended before the free memory reading', 'memory'
             free = read_free_gb()
+            if level is None and watch is not None:
+                if probe_late():
+                    return 'the wait cap ended before the swap-out reading', 'memory'
+                reason = watch.check(config, level, free)
+                return (reason, 'memory') if reason is not None else (None, None)
             if free is None or free < config['memory_gb']:
                 if level is None:
                     return 'memory pressure is unreadable', 'memory'
@@ -1250,7 +1269,7 @@ def batch_recheck(config, deadline=None, *, unit_test=False):
         PROBE_DEADLINE = None
 
 
-def batch_wait(config, wait, poll, stopped, end, out, *, unit_test=False):
+def batch_wait(config, wait, poll, stopped, end, out, *, light=False, unit_test=False):
     """None once the recheck passes; else the reason to stop: the last reading when the wait cap ends, or the stop
     that `stopped()` names (a signal or the batch's own end). The wait never runs past `end` (a monotonic time or
     None); the lock stays held throughout, and progress goes through `out` once a minute."""
@@ -1259,13 +1278,14 @@ def batch_wait(config, wait, poll, stopped, end, out, *, unit_test=False):
     if end is not None:
         deadline = min(deadline, end)
     reason = 'no reading was taken'
+    watch = MemoryWatch(light=True) if light and not unit_test else None
     while True:
         why = stopped()
         if why:
             return why
         if time.monotonic() >= deadline:  # never start a reading past the cap
             return stopped() or 'the wait cap ended before the next module: %s' % reason
-        reason, kind = batch_recheck(config, deadline, unit_test=unit_test)
+        reason, kind = batch_recheck(config, deadline, unit_test=unit_test, watch=watch)
         now = time.monotonic()
         if reason is None:
             # A healthy reading counts only when it came back within the cap.
@@ -1623,7 +1643,7 @@ def batch_readmit(args, config, lock, intent, began, deadline, stopped, out, *, 
     """Queue for normal light admission after a yield. Return the slot, stop reason and last wait kind."""
     _, ticket = enqueue()
     reason, last_wait, next_report = YIELD_TO_HEAVY, 'lock', began
-    watch = MemoryWatch(unit_test=unit_test)
+    watch = MemoryWatch(light=True, unit_test=unit_test)
     try:
         while True:
             why = stopped()
@@ -1641,6 +1661,8 @@ def batch_readmit(args, config, lock, intent, began, deadline, stopped, out, *, 
             if why:
                 return None, why, kind
             last_wait = kind
+            if watch.missing_reading_polls >= 3:
+                return None, reason, kind
             if now >= next_report:
                 out.put(waiting_line(kind, now - began, deadline - now, holder()), err=True)
                 next_report = now + REPORT_SECONDS
@@ -1654,7 +1676,7 @@ def batch_readmit(args, config, lock, intent, began, deadline, stopped, out, *, 
 YIELD_TO_HEAVY = 'a heavy job is waiting for the lock'
 
 
-def run_batch(args, config, modules, unit_test, extra, wait, held, entry, last_wait, queue, intent, wait_left):
+def run_batch(args, config, modules, unit_test, extra, wait, held, entry, last_wait, queue, intent, wait_left, *, light):
     """Run each module as its own child with the caller's admission, yielding between light modules for heavy work.
 
     Each module runs as `sys.executable -m unittest <module>`. With `--baseline`, the modules the cached baseline of
@@ -1789,7 +1811,8 @@ def run_batch(args, config, modules, unit_test, extra, wait, held, entry, last_w
                 break
             if index:
                 # A pause stops the wait too, so a batch never keeps admission through an unhealthy wait (final round B2).
-                stop_reason = batch_wait(config, wait, args.poll, before_next, end, out, unit_test=unit_test)
+                stop_reason = batch_wait(config, wait, args.poll, before_next, end, out,
+                                         light=light, unit_test=unit_test)
                 if stop_reason == YIELD_TO_HEAVY:
                     # The previous group is gone; only this wrapper holds the slot and shared lock now.
                     release(lock, slot)
@@ -2130,10 +2153,10 @@ def run(args):
         record_job('denied', 'unsafe-lock', 'none', 0, None, None)
         return 78
     intent = optional_lock(INTENT_NAME)
-    if light and (intent is None or not slots_usable(config['light_slots'])):
+    use_slots = light and intent is not None and slots_usable(config['light_slots'])
+    if light and not use_slots:
         # A sandbox that allows only the lock file still runs every job, one at a time as before light slots.
         print('heavy_run: light slots unavailable (lock location refused); waiting for the lock alone', file=sys.stderr)
-        light = False
     queue, ticket = enqueue()
     slot = None
     keep_intent = False
@@ -2142,22 +2165,22 @@ def run(args):
         reason = None
         last_wait = 'none'
         next_report = None
-        watch = MemoryWatch(unit_test=unit_test)
+        watch = MemoryWatch(light=light, unit_test=unit_test)
         while True:
-            if not light:
+            if not use_slots:
                 announce_waiting(intent, until=deadline)
-            reason, wait_kind, slot = try_admission(config, watch, lock, intent, light)
+            reason, wait_kind, slot = try_admission(config, watch, lock, intent, use_slots)
             if reason is None:
                 if time.monotonic() > deadline:
                     release(lock, slot)
                     slot = None
                     reason, wait_kind = 'the wait cap ended before the start', 'cap'
                 else:
-                    if not light:
+                    if not use_slots:
                         os.ftruncate(fd, 0)
                     break
             last_wait = wait_kind
-            pressure_unreadable = not unit_test and watch.unreadable_pressure_polls >= 3
+            pressure_unreadable = watch.missing_reading_polls >= 3
             remaining = deadline - time.monotonic()
             if next_report is None or time.monotonic() >= next_report:
                 print(waiting_line(wait_kind, time.monotonic() - entry, remaining, holder()), file=sys.stderr)
@@ -2194,7 +2217,7 @@ def run(args):
     if modules is not None:
         try:
             return run_batch(args, config, modules, unit_test, extra, wait, (fd, lock, slot), entry, last_wait, queue,
-                             intent if keep_intent else None, deadline - time.monotonic())
+                             intent if keep_intent else None, deadline - time.monotonic(), light=light)
         finally:
             if keep_intent:
                 os.close(intent)

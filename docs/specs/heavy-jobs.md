@@ -64,10 +64,14 @@ Two gaps caused it:
   A wait that reaches its cap exits 75 with `no test ran:` and the gate that held the start.
 - **Targeted unittest update (2026-12-08):** the exact direct form `python3 -m unittest <module> [<module>]`
   (dotted names, no flags or discovery), unless the heavy patterns name it, uses `Unit test memory minimum GB` (default 1.5 GiB, bounds 0.125 to 4,
-  at most three decimal places). When macOS pressure is unreadable, only this form can instead use a readable
-  free-memory estimate at or above its minimum at each such poll and the same swap-out window. This does not
-  infer a pressure level. Critical pressure or unreadable free memory on macOS always blocks. Heavy jobs
-  still need readable pressure on macOS and use `Memory minimum GB`, default 4 GiB. Discovery in any letter case uses heavy admission.
+  at most three decimal places). Critical pressure or unreadable free memory on macOS always blocks.
+  Heavy jobs need readable pressure and use `Memory minimum GB`, default 4 GiB. Discovery in any letter case uses heavy admission.
+- **Light memory estimate (owner decision, 2026-12-20):** when macOS pressure is unreadable, any light command may
+  use a readable free-memory estimate at or above the larger of `Memory minimum GB` and 4 GiB. Plain targeted
+  unittests keep their own minimum. This applies even when light slots are unavailable and the command takes the
+  exclusive lock. Admission and readmission by estimate keep the full swap-out window. Below its floor, a light
+  command waits. Three consecutive polls with unreadable pressure end admission with exit 75 for heavy commands and
+  for other light commands when the estimate is also unreadable. Plain targeted unittests keep waiting up to the cap.
 - **Unit-tier memory ceiling (2026-12-08):** runtime enforcement replaces the acknowledged limitation that a named
   module can become a heavy suite. For each unit-tier launch, sample the resident bytes of the entire child process
   group immediately and every 15 seconds, including workers left after the leader exits. Equality with
@@ -187,8 +191,9 @@ must hold. How the lock is kept is an implementation choice, settled in the code
   (wait, lock or light slot, second pause check), then runs the modules in order, one child each. Heavy batches keep
   the exclusive lock. Light workers keep their slot and shared lock between modules unless a heavy job is waiting
   (part F). Before every module after the first under a continuous admission it rechecks the one-minute load (against the
-  limit of its tier) and, where the memory gates exist, the pressure level (critical or unreadable waits; warning waits
-  below the memory minimum), with no swap-out window; a failed recheck polls with the lock held up to the wait cap or
+  limit of its tier) and, where the memory gates exist, the pressure level (critical waits; warning waits
+  below the memory minimum). With unreadable pressure, a light batch can use the estimate under the rules in part F.
+  A failed recheck polls with the lock held up to the wait cap or
   the batch's end, whichever comes first (no reading or probe starts past that cap, each probe's timeout ends at it,
   and a healthy reading counts only when it came back within it), and a cap that ends, the batch's end, a pause that began (checked before every reading of
   that wait, so a pause releases the lock or slot without waiting for a healthy reading) or a forwarded
@@ -336,7 +341,7 @@ A `PreToolUse` hook with a `Bash|Monitor` matcher (it makes no decision for `Mon
 
 The owner asked to split tests so they run in parallel and to keep only tests that depend on each other in one runner. On one machine, 3,323 recorded runs (1 November to 12 December 2026) waited 178 hours to run 49, and the 2,686 that ran for at most a minute waited 118 hours to run 7: each start first read memory for a full window of 60 seconds.
 
-1. A plain targeted unit test starts at the first poll that reads `normal` pressure, a readable swap-out count, free memory at or above its floor and load at or below its limit. Any other pressure, and every heavy job, keeps the window. When pressure is unreadable, a plain targeted unit test can use the available-memory estimate at admission and between modules of a batch. The unit test's own memory ceiling still stops a group that grows.
+1. A plain targeted unit test starts at the first poll that reads `normal` pressure, a readable swap-out count, free memory at or above its floor and load at or below its limit. Any other pressure, and every heavy job, keeps the window. When pressure is unreadable, the 2026-12-20 decision allows light commands to use the free-memory estimate at admission, readmission and between modules. The ordinary recheck with readable pressure and the plain unit test recheck remain cheap. Other light commands using the estimate need the full swap-out window. The unit test's own memory ceiling still stops a group that grows.
 2. `run --batch --jobs N|auto` (default `auto`) shares a light batch's modules out to as many workers as the machine has light slots, at most N. The first worker is the batch itself. Each other one is a `run --batch` of its own over its share, so admission, the lock, its slot record, limits, signals and reaping are the serial ones. It gives up on a slot after 5 seconds, and the first worker then runs its modules. A heavy batch runs one module at a time.
 3. `--together a,b` keeps modules that share state or an order in one worker, in that order. Which modules depend on each other is the caller's judgment (advisory); a group that names a module outside the batch, or one twice, is refused.
 4. One receipt lists every module in the order given, with the worktree state read before the first worker starts and after the last one ends, so `merge_check.py` reads it as before. A worker that ends without its results fails the batch.
