@@ -77,7 +77,7 @@ def install(digest=None, remove=False):
                 raise common.Refusal("target changed during backup; preview again")
             print("Backup: " + str(path.with_name(backup)))
         common.write_target(folder, path.name, updated, mode)
-    print("Antigravity output hook removed." if remove else "Antigravity output hook installed.")
+    print("Antigravity Token saver hook removed." if remove else "Antigravity Token saver hook installed.")
 
 
 def main(argv=None):
@@ -99,9 +99,9 @@ def main(argv=None):
             raise common.Refusal("clear yes and full 64-hex preview digest required")
         return 0
     except common.Refusal as error:
-        print("Output hook setup refused: " + str(error), file=sys.stderr)
+        print("Token saver hook setup refused: " + str(error), file=sys.stderr)
     except (OSError, ValueError, RecursionError):
-        print("Output hook setup refused: unsafe, unreadable or invalid file", file=sys.stderr)
+        print("Token saver hook setup refused: unsafe, unreadable or invalid file", file=sys.stderr)
     return 1
 
 
