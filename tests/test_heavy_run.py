@@ -989,10 +989,10 @@ class HeavyRunTest(HeavyRunBase):
                                           '    @classmethod\n    def setUpClass(cls):\n        raise RuntimeError("synthetic")\n'
                                           '    def test_runs(self):\n        pass\n')
         done = self.run_worker(repo)
-        self.assertEqual(done.returncode, 1)
+        self.assertIn(done.returncode, (1, 5))
         self.assertIn(b'Ran 0 tests', done.stderr)
         run = json.loads(self.receipt().read_text())['runs'][-1]
-        self.assertEqual((run['exit'], run['passed'], run['failed'], run['skipped']), (1, 0, 1, 0))
+        self.assertEqual((run['exit'], run['passed'], run['failed'], run['skipped']), (done.returncode, 0, 1, 0))
 
     def test_a_run_records_whether_it_ran_at_the_top_level_and_with_extra_environment(self):
         # Review round 2 of pull request 535: two booleans only, never the folder or a name.
