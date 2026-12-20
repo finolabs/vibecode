@@ -95,7 +95,7 @@ The skill folders and their purposes match the README.
 | Turn usage metrics on or off | `/setup metrics` for consent and `usage.py consent --revoke --yes` to withdraw after confirmation | |
 | Optional companion skills from other packs | `/setup companions` (questions and install commands only; installs nothing) | |
 | Choose when the host compacts, so the `tidy` nudge has a threshold | `/setup compaction` (rows of the `/setup` table): an advisory value by session kind, your number, two reminder bands, user scope or one repository's untracked Claude Code local file | Without a threshold of yours (or on `auto`) the Claude Code nudge assumes 400K (not with a smaller window or a percent override), so it can come early on a session that compacts later |
-| Shorten eligible tool output and reopen saved text with `output.py find` or the host’s file link | `/setup output` (opt-in, off by default) | Claude Code; on Codex shell commands once you trust the hook there; on Antigravity shell commands through a hook setup shows first |
+| Shorten eligible tool output and reopen saved text with `output.py find` or the host’s file link | `/setup` — Default turns on Token saver, Advanced asks its own question (opt-in, off by default) | Claude Code; on Codex shell commands once you trust the hook there; on Antigravity shell commands through a hook setup shows first |
 | Read context counts for compaction | `/setup compaction`, then `tidy` | Claude Code/Antigravity status line only; live delivery unverified |
 | Read this session's context size on request | `tidy` (`context_snapshot.py probe`, needs `/setup quota` to confirm `claude` or `codex`) | Claude Code and Codex; live delivery unverified |
 | Long session, phase change, compaction | `tidy` | `/ask-matt` covers its phase-boundary choices |
@@ -135,8 +135,8 @@ Paths below are relative to the full plugin root. There are two agent definition
 | `scripts/shell_writes.py` | Reads literal shell write targets and flags commands for observation without running them. |
 | `scripts/output.py` | Finds, lists, shows and purges saved tool output, and filters a command's output through a pipe. |
 | `scripts/output_bash.py` | Reads a shell command lexically to choose or refuse an output cut; runs nothing. |
-| `scripts/output_codex.py` | Codex shell hook and cutter for opt-in output cutting: passes the output of plain commands through a pipe; `FNL_OUTPUT_CUT=off` turns it off. |
-| `scripts/output_cut_hook.py` | Claude Code and Antigravity hook for opt-in output cutting; any failure keeps the whole output. |
+| `scripts/output_codex.py` | Codex shell hook and cutter for the opt-in Token saver: passes the output of plain commands through a pipe; `FNL_OUTPUT_CUT=off` turns it off. |
+| `scripts/output_cut_hook.py` | Claude Code and Antigravity hook for the opt-in Token saver; any failure keeps the whole output. |
 | `scripts/output_secrets.py` | Masks found secrets before output is stored. |
 | `scripts/output_store.py` | Private store of cut output: 8 MiB per output, 256 MiB in all, 24 hours. |
 | `scripts/run_name_gate.py` | Claude Code run-name gate: denies a `delegate_env.py` dispatch whose Bash description or stdout log name does not match its open ledger record; no decision on every other path. |
@@ -243,7 +243,7 @@ Paths below are relative to the full plugin root. There are two agent definition
 | `skills/setup/scripts/claude_rules_setup.py` | Previews and adds permissions for direct and capped dispatches. Removal covers current and stale dispatch rules in the selected Claude Code install. |
 | `skills/setup/scripts/agy_rules_setup.py` | Previews/adds Antigravity reviewer allow-rules from a closed list (read-only git prefixes, this install's `post_review.py`), with a backup; prints no other rule. |
 | `skills/setup/scripts/compact_stop_setup.py` | Previews/installs/removes the separately consented Antigravity size-stop hook. |
-| `skills/setup/scripts/output_cut_setup.py` | Dry-run preview and backed-up installation for Antigravity `run_command` output cutting. |
+| `skills/setup/scripts/output_cut_setup.py` | Dry-run preview and backed-up installation for the Antigravity `run_command` hook of Token saver. |
 | `skills/setup/scripts/data_location.py` | Previews/copies plugin data into an empty approved folder and publishes the pointer last. |
 | `skills/setup/scripts/dev_build_setup.py` | Previews, approves, shows or removes the `apply`, `return`, `current` and `backup` commands in `.finolabs/vibecode/dev-build.json`; each is an argument array. |
 | `skills/setup/scripts/model_table.py` | Reads the `delegate` tier table below the installed skills folder (no-follow, 64 KiB cap, whole table only) for the model ids `agent_scan.py` proposes and the family strength `matrix_setup.py recommend` uses; runs no command. |

@@ -31,7 +31,6 @@ DEFAULTS_FILE = "matrix_defaults.json"
 MATRIX_FILE = "decision-matrix.json"
 SIZE_CAP = 65536
 SCHEMA = 1
-MAX_CANDIDATES = 8  # up to 8 from `convert` (P9); `apply` writes at most 4 and enforces that itself
 NO_ELIGIBLE = "no eligible candidate"
 LEGACY_INVALID = "matrix invalid; no route, run /setup delegation"
 
@@ -76,7 +75,7 @@ CLASSES = ("unsafe file", "too large", "invalid json", "repeated key", "bad sche
            "bad consent", "bad source", "bad install", "bad pool", "pool mixed", "bad modifier", "unknown row",
            "level gap", "level overlap", "bad cell", "alias chain", "alias cycle", "alias target", "level5 not plan",
            "inline planner", "bad candidate", "unknown install", "unknown pool", "model not served", "unknown effort",
-           "committee family", "judge row", "when misplaced", "unknown type", "too many candidates")
+           "committee family", "judge row", "when misplaced", "unknown type")
 OVERRIDE_CLASSES = ("bad override", "forbidden row", "added candidate")
 POOL_NAME = re.compile(r"[a-z][a-z0-9-]{0,23}")
 GATEWAY_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,95}")  # Proposed P8, argv only
@@ -903,7 +902,7 @@ class Checker:
             raise Refused("bad source")
 
     def installs(self, installs):
-        if not isinstance(installs, dict) or not installs or len(installs) > MAX_CANDIDATES:
+        if not isinstance(installs, dict) or not installs:
             raise Refused("bad install")
         for name, entry in installs.items():
             if not isinstance(name, str) or not am.NAME.fullmatch(name):
@@ -1023,8 +1022,6 @@ class Checker:
     def candidates(self, items, allow_empty=False):
         if not isinstance(items, list) or (not items and not allow_empty):
             raise Refused("bad cell")
-        if len(items) > MAX_CANDIDATES:
-            raise Refused("too many candidates")
         previous = None
         for item in items:
             self.candidate(item)
@@ -2947,9 +2944,19 @@ def render_models():
             notes = [note for note in notes if note]
             if notes:
                 out.append(f"| `{model}` | {family} | {'; '.join(notes)} |")
+    def ladder_words(family):
+        # The rank code's reading: members of one rank are a tie (` = `), never an order.
+        parts, previous = [], None
+        for model in FAM[family]["ladder"]:
+            rank = model_rank(family, model)
+            parts.append("" if not parts else " = " if rank == previous and rank is not None else " < ")
+            parts.append(f"`{model}`")
+            previous = rank
+        return "".join(parts)
+
     out += ["", "Ladders, low to high (the higher-model rule of `review-gate`): " +
-            "; ".join(f"{family} " + " < ".join(f"`{m}`" for m in FAM[family]["ladder"])
-                      for family in FAMILY_ORDER if FAM[family]["ladder"]) + ".", "",
+            "; ".join(f"{family} {ladder_words(family)}" for family in FAMILY_ORDER
+                      if FAM[family]["ladder"]) + ".", "",
             "Special model words: " + "; ".join(f"{family} {code(FAM[family]['special'])}"
                                                 for family in FAMILY_ORDER if FAM[family]["special"]) + ".", ""]
     out += ["### Efforts", "", "| Family | Words (common scale) | Passed as | Never routed |",

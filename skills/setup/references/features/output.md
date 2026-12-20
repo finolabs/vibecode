@@ -1,6 +1,6 @@
-# Feature: output cutting (user scope)
+# Feature: Token saver (user scope)
 
-Needs: a converted install (`/setup convert`), since the setting lives only in `settings.json`. Optional and off until a yes here. Each question follows [interview.md](../interview.md). A default, timeout or auto-selected option never counts as the yes.
+Needs: a converted install (`/setup convert`), since the setting lives only in `settings.json`. Token saver: shortens long tool output so the model reads fewer tokens. Optional and off until a yes here. Each question follows [interview.md](../interview.md). A default, timeout or auto-selected option never counts as the yes.
 
 If another plugin shortens output, flag the conflict. Both may change the same output with undefined results. The user chooses which to keep. Leave other plugins alone (advisory, agent judgment).
 
@@ -18,7 +18,7 @@ Then say what each host needs:
 
 - **Claude Code**: nothing more.
 - **Codex**: the user trusts the plugin's new hook when Codex asks. Never answer that prompt for them.
-- **Antigravity**, when present: preview `python3 -I <this skill folder>/scripts/output_cut_setup.py preview`, which changes only the user's hooks file. Ask "Add the shown output hook to Antigravity?"
+- **Antigravity**, when present: preview `python3 -I <this skill folder>/scripts/output_cut_setup.py preview`, which changes only the user's hooks file. Ask "Add the shown Token saver hook to Antigravity?"
   Yes: Save the shown hook, with a backup beside the file. It acts only while the setting above is on.
   No: Antigravity keeps whole output.
   Undo: `output_cut_setup.py preview --remove`, then the same apply.

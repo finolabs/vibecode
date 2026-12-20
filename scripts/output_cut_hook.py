@@ -23,7 +23,7 @@ from secret_patterns import ANSI
 MAX_INPUT = 6 * MAX_BYTES + 65536
 HOST_PREVIEW_BYTES = 2048
 EDGE_LINE, EDGE_BYTES = 160, 512
-WARNING = "Output cutting unavailable ({error}).\n"
+WARNING = "Token saver unavailable ({error}).\n"
 AGY_STATUS = re.compile(r"Command exited with code (-?[0-9]{1,3})\.\r?\n"
                         r"(?:[ \t]*\r?\n|(?:There were sandbox errors [^\r\n]*?)?"
                         r"If you think the failure is because of running in the sandbox, [^\r\n]+\r?\n)*"

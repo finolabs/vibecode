@@ -40,7 +40,6 @@ INVENTORY = [
     (3, GATE_CONSENT, "mode.md"),
     (5, "Let Antigravity run this exact test command again in this repository without asking?", "features/delegation.md"),
     (6, "Let this plugin check your AI usage limits before sharing work with helpers?", "features/quota.md"),
-    (6, "Use the programs at the locations shown to check your AI usage limits?", "features/quota.md"),
     (8, "Let your AI provider review your saved instructions during setup checks?", "features/instruction-check.md"),
     (9, "Set up this AI helper to post its own review comments on this repository’s pull requests?", "features/review-posting.md"),
     (10, "Let this plugin keep a private record of how its skills and helpers are used on this computer?", "features/metrics.md"),
@@ -83,7 +82,7 @@ RETIRED = [
     "Run each task's own tests in this repository instead of deferring them to the test points?",
     "Gather a version's pull requests on one release branch?", "Save this assignment matrix", "Save this decision matrix?",
 ]
-OLD_WORDS = ["afk", "auto-merge", "companions", "compaction", "delegation", "git", "metrics", "output", "project", "quota", "release",
+OLD_WORDS = ["afk", "auto-merge", "companions", "compaction", "delegation", "git", "metrics", "project", "quota", "release",
              "verify", "instructions", "convert", "rollback", "doctor", "scan", "mode [args]"]
 PREREQUISITES = {
     "output": "a converted install",
@@ -408,7 +407,7 @@ class EntryAndVocabularyTests(unittest.TestCase):
         for word, procedure in rows.items():
             self.assertTrue((REFS / procedure).is_file(), word)
         for path in FEATURES:
-            if path.stem in ("instruction-check", "review-posting"):
+            if path.stem in ("instruction-check", "review-posting", "output"):
                 self.assertNotIn(path.stem, rows)
             else:
                 self.assertEqual(rows[path.stem], "core.md" if path.stem == "project" else "features/" + path.name)
@@ -553,7 +552,7 @@ OLD_WORD_CONTENT = {
     "afk": "Which AI apps may run while you are away?", "metrics": GRANTS[14][1], "compaction": GRANTS[16][1],
     "companions": "companions.md", "instructions": GRANTS[22][1], "mode [args]": "--delegation-mode auto",
     "scan": "agent_scan.py", "project": "| Project row |", "git": "git_setup.py report", "verify": "checks_setup.py receipt on",
-    "release": "settings_setup.py set release_flow", "auto-merge": GRANTS[27][1], "output": GRANTS[28][1], "doctor": "/setup doctor",
+    "release": "settings_setup.py set release_flow", "auto-merge": GRANTS[27][1], "doctor": "/setup doctor",
     "convert": "settings_setup.py convert", "rollback": "settings_setup.py rollback --to host",
 }
 
@@ -971,13 +970,25 @@ class DefaultSetupTest(unittest.TestCase):
             "Unit reviews and tests", "Version checks and review", "Release branches", "Git", "Blocking findings",
             "Fix rounds", "Model choice", "Parallel runs", "Planning", "Delegation and auto gate",
             "Quota probe", "Load guard", "Heavy-job gate", "Instruction check", "Project progress",
-            "Shared sandbox", "Compaction stop",
+            "Shared sandbox", "Compaction stop", "Token saver",
         ])
         for name in ("Usage metrics", "Shorten tool output", "Same-family security fallback",
                      "Review posting", "afk", "Auto-merge into the default branch"):
             self.assertNotIn(name, show)
         self.assertIn("usable second agent and an eligible reviewer", guide)
         self.assertIn("Default or Advanced", (SKILL / "SKILL.md").read_text())
+
+    def test_default_screen_lists_token_saver_and_apply_writes_output_cut(self):
+        guide = (REFS / "default.md").read_text()
+        show = section(guide, "## One screen", "## Save the approved screen")
+        self.assertIn("Token saver", show)
+        self.assertIn("Shortens long tool output so the model reads fewer tokens", show)
+        self.assertIn("24 hours", show)
+        self.assertIn("256 MiB", show)
+        self.assertIn("FNL_OUTPUT_CUT=off", show)
+        save = guide.split("## Save the approved screen", 1)[1]
+        self.assertIn("settings_setup.py set output_cut --value '{\"enabled\": true}'", save)
+        self.assertIn("protected_servers", save)
 
     def test_project_and_user_unit_review_defaults_are_valid_and_fail_closed(self):
         from skills.setup.scripts import project_progress as progress

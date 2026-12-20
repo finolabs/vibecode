@@ -7,7 +7,8 @@ import stat
 import subprocess
 import sys
 
-BASE_NAMES = ('PATH', 'HOME', 'LANG', 'TMPDIR', 'FNL_DISPATCH_ID', 'FNL_RUN_ROLE')
+# USER and LOGNAME hold the account name, not a secret; Claude Code on macOS finds its Keychain login by USER.
+BASE_NAMES = ('PATH', 'HOME', 'LANG', 'TMPDIR', 'USER', 'LOGNAME', 'FNL_DISPATCH_ID', 'FNL_RUN_ROLE')
 # The ids `ledger.py start` writes; with FNL_RUN_ROLE=worker they mark a run `delegate_env.py` launched (worker mode).
 DISPATCH_ID = re.compile(r'd[0-9]{8}-[0-9]{6}-[0-9a-f]{4}')
 # Plugin hooks a caller may switch off in a child; the only explicit value they take is `off`.

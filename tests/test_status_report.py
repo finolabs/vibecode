@@ -64,7 +64,7 @@ class StatusReportTest(unittest.TestCase):
                    str(today - 8): {sid: [80, 9, 4]}}
         counters.write_text(json.dumps(records))
         counters.chmod(0o600)
-        display = ("Output cutting (bytes)\n"
+        display = ("Token saver (bytes)\n"
                    "This session: 130 kept out, 16 reopened, 4 added, 110 net.\n"
                    "Last 7 days: 150 kept out, 15 reopened, 5 added, 130 net.")
         self.assertIn(display, self.run_report("--table", "--session", "synthetic-session"))

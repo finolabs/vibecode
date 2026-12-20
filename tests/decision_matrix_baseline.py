@@ -28,7 +28,10 @@ NAMES = ("route_pick", "run_choice", "assignments", "review_config", "quota_prob
          "git_metadata", "review_limits", "review_pr")
 # `delegate` references/models.md at the baseline: "Tiers" (strong and frontier per family) and the order the
 # families are listed in, which the contrast rule follows.
-STRONG = {"claude": ("claude-sonnet-5-5",), "codex": ("gpt-6.2-sol", "gpt-6.1-sol"), "antigravity": ("gemini-4-hydrogen",)}
+# Re-pinned 19/12/2026 (decision-matrix spec decision 44): Helium is the family's strong default, Hydrogen stays
+# strong and served, so a pinned Hydrogen cell keeps its tier.
+STRONG = {"claude": ("claude-sonnet-5-5",), "codex": ("gpt-6.2-sol", "gpt-6.1-sol"),
+          "antigravity": ("gemini-helium", "gemini-4-hydrogen")}
 FRONTIER = {"claude": ("claude-opus-5-5", "claude-fable-5-2", "claude-mythos-5-2"), "codex": ("gpt-6.3-astra", "gpt-6.2-astra"),
             "antigravity": ("gemini-4-neon", "gemini-4-carbon")}
 FAST = {"claude": ("claude-haiku-5-5",), "codex": ("gpt-6.1-terra", "gpt-6-luna"), "antigravity": ()}

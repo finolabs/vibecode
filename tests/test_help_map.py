@@ -25,7 +25,8 @@ class HelpMapTest(unittest.TestCase):
 
     def test_every_setup_feature_is_listed(self):
         features = sorted(p.stem for p in (ROOT / "skills/setup/references/features").glob("*.md"))
-        grant_entries = {"instruction-check": "`/setup allow instruction checks`", "review-posting": "Set up review posting"}
+        grant_entries = {"instruction-check": "`/setup allow instruction checks`", "review-posting": "Set up review posting",
+                         "output": "Token saver"}
         missing = [f for f in features if grant_entries.get(f, f"`/setup {f}`") not in self.text]
         self.assertEqual(missing, [], "setup features missing from the map")
 
