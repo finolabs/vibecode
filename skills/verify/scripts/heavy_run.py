@@ -1580,6 +1580,7 @@ class Share:
 
     def __init__(self, args, modules, positions, commit, end):
         self.positions = positions
+        self.pass_write_failed = False
         reader, writer = os.pipe()
         self.file = os.fdopen(reader, 'rb')
         options = ['--poll', str(min(args.poll, SHARE_WAIT_SECONDS / 5)), 'run', '--batch', '--jobs', '1',
@@ -1604,8 +1605,11 @@ class Share:
         command = ['python3', '-m', 'unittest', *(modules[position] for position in positions)]
         try:
             # Its waiting lines would repeat this batch's own, so only its module lines are shown.
+            env = run_env.environment(names=args.pass_env)
+            if 'FNL_SHARED_SANDBOX_RUN' in os.environ:
+                env['FNL_SHARED_SANDBOX_RUN'] = ''  # only presence matters to the batch worker
             self.child = subprocess.Popen(share_launch([*options, '--', *command]), stdin=subprocess.DEVNULL,
-                                          env=run_env.environment(names=args.pass_env),
+                                          env=env,
                                           stderr=subprocess.DEVNULL, pass_fds=(writer,))
         except OSError:
             self.file.close()
@@ -1622,13 +1626,14 @@ class Share:
         if not raw:
             return {}, None if code == 75 else 'a parallel worker ended without its results'
         data = json.loads(raw)
+        self.pass_write_failed = data['pass_write_failed']
         rows = {}
         for position, (result, report, kept) in zip(self.positions, data['rows']):
             rows[position] = (tuple(result), report, None if kept is None else tuple(map(base64.b64decode, kept)))
         return rows, data['stopped']
 
 
-def send_share(number, results, reports, outputs, stop_reason):
+def send_share(number, results, reports, outputs, stop_reason, pass_write_failed):
     """Hand a worker's results to the batch that started it."""
     rows = [(result, report, None if index not in outputs else
              [base64.b64encode(part).decode('ascii') for part in outputs[index]])
@@ -1636,7 +1641,7 @@ def send_share(number, results, reports, outputs, stop_reason):
     # A wait that ended only leaves modules for the batch to run itself; any other stop ends the whole batch.
     stopped = stop_reason if stop_reason and not stop_reason.startswith('the wait cap ended') else None
     with os.fdopen(number, 'w', encoding='utf-8') as stream:
-        json.dump({'rows': rows, 'stopped': stopped}, stream)
+        json.dump({'rows': rows, 'stopped': stopped, 'pass_write_failed': pass_write_failed}, stream)
 
 
 def batch_readmit(args, config, lock, intent, began, deadline, stopped, out, *, unit_test):
@@ -1674,6 +1679,7 @@ def batch_readmit(args, config, lock, intent, began, deadline, stopped, out, *, 
 
 
 YIELD_TO_HEAVY = 'a heavy job is waiting for the lock'
+PASS_WRITE_WARNING = 'heavy_run: could not keep the test pass record'
 
 
 def run_batch(args, config, modules, unit_test, extra, wait, held, entry, last_wait, queue, intent, wait_left, *, light):
@@ -1992,9 +1998,9 @@ def run_batch(args, config, modules, unit_test, extra, wait, held, entry, last_w
     for receipt in receipts:
         write_receipt(*receipt[:6], after=receipt[6])
     if sharing:
-        pass_records.keep_passes(passes_to_keep)
+        kept = pass_records.keep_passes(passes_to_keep)
         out.close(BATCH_OUTPUT_GRACE)
-        send_share(args.share_fd, results, reports, outputs, stop_reason)
+        send_share(args.share_fd, results, reports, outputs, stop_reason, not kept)
         return 128 + state['signal'] if state['signal'] else 0
     for index, (result, report) in enumerate(zip(results, reports)):
         shared[order[index]] = (result, report, outputs.get(index))
@@ -2040,15 +2046,17 @@ def run_batch(args, config, modules, unit_test, extra, wait, held, entry, last_w
     if any(report['result'] != 'passed' for report in executed) or commit:
         for line in test_summary.summary_lines(executed):
             out.put(line)
-    out.close(BATCH_OUTPUT_GRACE)  # the lock is already released: only this wrapper waits on a slow sink
-    clean = passed + len(skipped) == len(modules)
-    record_job('ran', 'ok' if clean else ('stopped' if stop_reason or timeouts else 'failed'), last_wait,
-               started - entry + readmit_wait, max(0, time.monotonic() - started - readmit_wait), queue)
     successful = not state['signal'] and test_summary.only_known(executed)
     if successful and batch_state and pass_records.pass_checkout(root) == batch_state:
         context = ['batch', args.together, args.baseline, extra]
         passes_to_keep[pass_records.pass_key(batch_state, args.command, context)] = int(time.time())
-    pass_records.keep_passes(passes_to_keep, override)
+    kept = pass_records.keep_passes(passes_to_keep, override)
+    if (not kept and passes_to_keep) or any(share.pass_write_failed for share in shares):
+        out.put(PASS_WRITE_WARNING, err=True)
+    out.close(BATCH_OUTPUT_GRACE)  # the lock is already released: only this wrapper waits on a slow sink
+    clean = passed + len(skipped) == len(modules)
+    record_job('ran', 'ok' if clean else ('stopped' if stop_reason or timeouts else 'failed'), last_wait,
+               started - entry + readmit_wait, max(0, time.monotonic() - started - readmit_wait), queue)
     if state['signal']:
         return 128 + state['signal']
     return 0 if successful else 1
@@ -2286,7 +2294,10 @@ def run(args):
             copier.join(COPY_GRACE)
             child.stderr.close()
     passes = {pass_records.pass_key(pass_state, args.command, extra): passed_at} if passed else {}
-    pass_records.keep_passes(passes, int(started_wall) if args.again is not None else None)
+    kept = pass_records.keep_passes(passes, int(started_wall) if args.again is not None else None)
+    if not kept and passes:
+        with suppress(OSError):
+            emit(sys.stderr, PASS_WRITE_WARNING + '\n')
     ran = time.monotonic() - started
     if stop_message:
         print(stop_message, file=sys.stderr)

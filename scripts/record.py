@@ -26,6 +26,7 @@ An exception receipt checks routing itself and prints a one-use code for the own
 """
 
 import argparse
+from contextlib import contextmanager
 import hashlib
 import json
 import subprocess
@@ -236,7 +237,8 @@ def read_test_receipt(dispatch):
     return rec
 
 
-PASS_FOLDER = "state/test-passes"
+PASS_FOLDER = "test-passes"
+PASS_RUN = re.compile(r"fnl-run-[0-9a-f]{16}")
 PASS_FILE = "runs.json"
 BATCH_MODULE_PASS = ("batch-module",)
 PASS_LIMIT = 512
@@ -292,10 +294,31 @@ def read_passes(folder, now):
     return active
 
 
-def recorded_passes():
+@contextmanager
+def pass_folder(*, create=False):
     import data_root as dr
+    from run_env import worker_mode
+
+    if "FNL_SHARED_SANDBOX_RUN" not in os.environ or not worker_mode():
+        with dr.data_folder("state/" + PASS_FOLDER, create=create, private=True) as folder:
+            yield folder
+        return
+
+    from git_metadata import opened
+
+    run = Path(os.environ.get("TMPDIR", ""))
+    if not run.is_absolute() or ".." in run.parts or not PASS_RUN.fullmatch(run.name):
+        raise ValueError("invalid run folder")
+    with opened(run, directory=True) as parent:
+        if stat.S_IMODE(os.fstat(parent).st_mode) != 0o700:
+            raise ValueError("unsafe run folder")
+        with dr.descend(parent, PASS_FOLDER, create=create, private=True) as folder:
+            yield folder
+
+
+def recorded_passes():
     try:
-        with dr.data_folder(PASS_FOLDER, private=True) as folder:
+        with pass_folder() as folder:
             return {tuple(entry[:-1]): entry[-1] for entry in read_passes(folder, int(time.time()))
                     if len(entry) == 6}
     except (OSError, ValueError, RecursionError):
@@ -303,13 +326,13 @@ def recorded_passes():
 
 
 def keep_passes(passes, override=None):
-    """Publish successful runs and an optional override time, best effort."""
+    """Publish successful runs and an optional override time. Return whether storage succeeded."""
     if not passes and override is None:
-        return
+        return True
     import fcntl
     import data_root as dr
     try:
-        with dr.data_folder(PASS_FOLDER, create=True, private=True) as folder:
+        with pass_folder(create=True) as folder:
             fcntl.flock(folder, fcntl.LOCK_EX)
             now = int(time.time())
             try:
@@ -327,7 +350,8 @@ def keep_passes(passes, override=None):
                             key=lambda entry: entry[-1])
             dr.atomic_write(folder, PASS_FILE, json.dumps(events[-PASS_LIMIT:], separators=(",", ":")).encode())
     except (OSError, ValueError):
-        pass
+        return False
+    return True
 
 
 def write_relay(run, reviewer, kind, by, authority):

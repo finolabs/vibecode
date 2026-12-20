@@ -178,8 +178,9 @@ must hold. How the lock is kept is an implementation choice, settled in the code
   same head. A matching command at the same clean working directory and head exits 76 before launch and prints the
   time of the pass. `--again '<reason>'` allows a repeat and records the override time. `FNL_NO_RERUN=off` disables
   refusal and batch skips while still recording. The private atomic record keeps at most 512 entries and drops
-  entries older than 14 days on write. Storage errors let commands run. Verification can reuse exact-argv passes
-  without a dispatch.
+  entries older than 14 days on write. A delegated worker in the shared sandbox reads and writes the same record in
+  its private run folder, which is removed when the run ends. A pass write failure prints one fixed stderr line and
+  preserves the command's exit status. Verification can reuse exact-argv passes without a dispatch.
 - Batch (owner decision, 2026-12-10): `heavy_run.py run --batch [--max-minutes-each N] -- <python> -m unittest
   <module>...` accepts only module names after `-m unittest` (no option, no `discover`) and, as the program, a bare
   `python3` or `python` or a path to the wrapper's own interpreter; anything else exits 2, and `--max-minutes-each`
