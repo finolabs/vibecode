@@ -7,6 +7,9 @@ All notable changes to this plugin are documented here. The format follows [Keep
 - Route code, security, UI and docs reviews across model families first. A qualifying higher-model role pin takes the review when no cross-family candidate for that kind and level is reachable with usable quota.
 
 - Keep filed gateway model IDs for installs that remain in the assignment matrix when setup converts it again.
+
+- Refresh quota older than 30 minutes in routing and dispatch when the probe is on. Drop or refuse installs that still lack a fresh reading, with allowances for API billing and authorized quota exceptions.
+
 - Know Antigravity's Gemini Helium: `gemini-helium` (with its effort suffix) is served and ranks level with Hydrogen, becomes the family's strong default, and every default cell that named `gemini-4-hydrogen` names `gemini-helium` at the same effort; Hydrogen stays served (decision 44 of the decision-matrix spec).
 - Refuse repeat tests at the same clean checkout and head, reuse exact-command passes in verification, and skip recorded modules in batches.
 - Find agent programs through PATH for delegation and probes so CLI upgrades work without rerunning quota setup.

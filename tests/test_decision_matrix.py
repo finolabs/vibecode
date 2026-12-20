@@ -1285,7 +1285,9 @@ class RecordedQuota(unittest.TestCase):
                 argv += ["--author", family]
         else:
             argv = ["--base", "a" * 40, "--kind", "code", "--level", "3"]
-        with contextlib.redirect_stdout(io.StringIO()) as output, contextlib.redirect_stderr(io.StringIO()) as error:
+        # These cases exercise the recorded-outcome policy with the live probe off.
+        with mock.patch.object(self.qp, "config", return_value={}), \
+                contextlib.redirect_stdout(io.StringIO()) as output, contextlib.redirect_stderr(io.StringIO()) as error:
             code = router.main(argv)
         return code, output.getvalue().splitlines(), error.getvalue()
 
