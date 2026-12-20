@@ -202,6 +202,8 @@ BASELINE_BLOBS = {
 # parity for the review rows, the Astra and Fable efforts and the desktop review transport only. These are the only
 # edits made to the pinned copies, each a (pinned text, re-pinned text) pair; `PinnedBaseline` reverses them and checks
 # the pinned blob, so every other row keeps exact parity.
+# Owner decision 19/12/2026 (decision-matrix spec decision 44): Gemini Helium replaces Hydrogen in the family's
+# strong default and in every product default cell that named it, at the same effort; Hydrogen stays served.
 REPINNED = {
     "run_choice": (
         # Owner decision 12/12/2026 (decision 43): GPT-6.3 Astra replaces 6.2 in every default Astra cell.
@@ -255,6 +257,47 @@ REPINNED = {
          '    excluded = easy or bool(model) and bool(EXCLUDED.search(model) or (model == '
          'LUNA and kind != "mechanical")\n'
          '                                            or model == "app")\n'),
+        # Decision 44 (19/12/2026): every default cell that named Hydrogen names Helium at the same effort. The
+        # identical review-shaped rows of code-review, advisor and plan carry their codex line for uniqueness.
+        ('HYDROGEN, NEON, CARBON = "gemini-4-hydrogen", "gemini-4-neon", "gemini-4-carbon"\n',
+         'HELIUM, HYDROGEN, NEON, CARBON = "gemini-helium", "gemini-4-hydrogen", "gemini-4-neon", '
+         '"gemini-4-carbon"\n'),
+        ('        "antigravity": _row((HYDROGEN, "low"), (HYDROGEN, "medium"), (HYDROGEN, "medium"),\n'
+         '                            (ORCHESTRATOR_NEON, None), (ORCHESTRATOR_CARBON, None)),\n',
+         '        "antigravity": _row((HELIUM, "low"), (HELIUM, "medium"), (HELIUM, "medium"),\n'
+         '                            (ORCHESTRATOR_NEON, None), (ORCHESTRATOR_CARBON, None)),\n'),
+        ('        "codex": _row((TERRA, "medium"), (TERRA, "medium"), (SOL, "medium"), (SOL, "high"), '
+         '(ASTRA, "high")),\n'
+         '        "antigravity": _row((HYDROGEN, "medium"), (HYDROGEN, "medium"), (NEON, "medium"), (NEON, "high"),\n'
+         '                            (CARBON, "high")),\n',
+         '        "codex": _row((TERRA, "medium"), (TERRA, "medium"), (SOL, "medium"), (SOL, "high"), '
+         '(ASTRA, "high")),\n'
+         '        "antigravity": _row((HELIUM, "medium"), (HELIUM, "medium"), (NEON, "medium"), (NEON, "high"),\n'
+         '                            (CARBON, "high")),\n'),
+        ('        "antigravity": _row((HYDROGEN, "low"), (HYDROGEN, "low"), (HYDROGEN, "medium"), '
+         '(HYDROGEN, "high"),\n'
+         '                            (NEON, "high")),\n',
+         '        "antigravity": _row((HELIUM, "low"), (HELIUM, "low"), (HELIUM, "medium"), (HELIUM, "high"),\n'
+         '                            (NEON, "high")),\n'),
+        ('        "codex": _row((TERRA, "medium"), (TERRA, "medium"), (SOL, "medium"), (SOL, "medium"), '
+         '(ASTRA, "high")),\n'
+         '        "antigravity": _row((HYDROGEN, "medium"), (HYDROGEN, "medium"), (NEON, "medium"), (NEON, "high"),\n'
+         '                            (CARBON, "high")),\n',
+         '        "codex": _row((TERRA, "medium"), (TERRA, "medium"), (SOL, "medium"), (SOL, "medium"), '
+         '(ASTRA, "high")),\n'
+         '        "antigravity": _row((HELIUM, "medium"), (HELIUM, "medium"), (NEON, "medium"), (NEON, "high"),\n'
+         '                            (CARBON, "high")),\n'),
+        ('        "codex": _row((SOL, "low"), (SOL, "low"), (SOL, "medium"), (SOL, "high"), (ASTRA, "high")),\n'
+         '        "antigravity": _row((HYDROGEN, "medium"), (HYDROGEN, "medium"), (NEON, "medium"), (NEON, "high"),\n'
+         '                            (CARBON, "high")),\n',
+         '        "codex": _row((SOL, "low"), (SOL, "low"), (SOL, "medium"), (SOL, "high"), (ASTRA, "high")),\n'
+         '        "antigravity": _row((HELIUM, "medium"), (HELIUM, "medium"), (NEON, "medium"), (NEON, "high"),\n'
+         '                            (CARBON, "high")),\n'),
+        ('        "antigravity": _row((HYDROGEN, "low"), (HYDROGEN, "low"), (HYDROGEN, "medium"), '
+         '(HYDROGEN, "medium"),\n'
+         '                            (HYDROGEN, "medium")),\n',
+         '        "antigravity": _row((HELIUM, "low"), (HELIUM, "low"), (HELIUM, "medium"), (HELIUM, "medium"),\n'
+         '                            (HELIUM, "medium")),\n'),
     ),
 }
 
