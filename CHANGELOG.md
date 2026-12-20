@@ -22,7 +22,7 @@ All notable changes to this plugin are documented here. The format follows [Keep
 - Let a list the user confirms in the decision matrix hold any number of candidates; proposals keep at most four.
 - Refuse a shared-sandbox Codex launch when the last-message file is outside the policy's writable directory grants.
 - Refuse explicit Codex read-only and workspace-write sandbox modes inside the shared sandbox unless the command supplies Codex's bypass flag.
-- Keep `USER` and `LOGNAME` in a delegated run's environment so a second Claude install reaches its Keychain login (`run_env.py` and its copies).
+- Keep `USER` and `LOGNAME` in a delegated run's environment so a second Claude install reaches its Keychain login (`run_env.py` and its copies). Settings that already list them stay valid.
 
 ## [0.4.1] - 2026-12-21
 
