@@ -12,7 +12,7 @@ All notable changes to this plugin are documented here. The format follows [Keep
 - The Default setup screen includes Token saver and turns it on with its one approval, writing `output_cut.enabled` the same way the Advanced question does. Advanced keeps its separate question.
 - Fix the Token saver (output cut) setting so it can preview and save.
 - Let a list the user confirms in the decision matrix hold any number of candidates; proposals keep at most four.
-- Keep `USER` and `LOGNAME` in a delegated run's environment so a second Claude install reaches its Keychain login (`run_env.py` and its copies).
+- Keep `USER` and `LOGNAME` in a delegated run's environment so a second Claude install reaches its Keychain login (`run_env.py` and its copies). Settings that already list them stay valid.
 
 ## [0.4.1] - 2026-12-21
 

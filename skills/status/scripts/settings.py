@@ -213,7 +213,6 @@ def _check_reach(area, today):
 
 def _check_delegate_environment(area, today):
     _obj(area, (*FAMILIES, "codex_home_row"))
-    reserved = {*run_env.BASE_NAMES, "CLAUDE_CONFIG_DIR", "CODEX_HOME"}
     for family in FAMILIES:
         if family not in area:
             continue
@@ -229,7 +228,7 @@ def _check_delegate_environment(area, today):
                 run_env.validate_name(name)
             except ValueError:
                 raise Refused("bound") from None
-            if name in reserved or (run_env.SENSITIVE.search(name) and not approved):
+            if name in run_env.RESERVED_DELEGATE_NAMES or (run_env.SENSITIVE.search(name) and not approved):
                 raise Refused("bound")
             names.append(name)
         _unique(names)
@@ -1341,7 +1340,8 @@ def _legacy_delegate_environment(text):
         if name == 'FNL_STATE_DIR':
             continue  # legacy row saved before 0.3.5: never forwarded (the child gets FNL_METRICS=off), others still apply
         run_env.validate_name(name)
-        if agent in empty or any(row["name"] == name for row in names[agent]) or name in (*run_env.BASE_NAMES, 'CLAUDE_CONFIG_DIR', 'CODEX_HOME'):
+        if (agent in empty or any(row["name"] == name for row in names[agent])
+                or name in run_env.RESERVED_DELEGATE_NAMES):
             raise ValueError('duplicate environment name')
         if run_env.SENSITIVE.search(name) and not approval:
             raise ValueError('missing individual approval')
