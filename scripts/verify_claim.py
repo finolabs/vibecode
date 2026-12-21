@@ -310,6 +310,7 @@ def run_verification(brief, base, head, dispatch, checkout, source, answers, tim
     paths = [p for p in changed.split("\x00") if p]
     outside = [p for p in paths if not any(fnmatch.fnmatchcase(p, pattern) for pattern in brief["scope"])]
     check("scope", not outside, json.dumps(outside if outside else paths))
+    brief_digest = evidence_id({key: brief[key] for key in ("tests", "criteria")})
     if replace_receipt and dispatch is not None:
         if mechanical and not again and not any(names_wrapper(argv) for argv in brief["tests"]):
             try:
@@ -317,6 +318,7 @@ def run_verification(brief, base, head, dispatch, checkout, source, answers, tim
             except (OSError, ValueError):
                 prior = None
             if (prior and prior["head"] == head and prior["checkout_id"] == record.checkout_identity(checkout)
+                    and prior.get("brief_digest") == brief_digest
                     and prior["tests"] == prior["mechanical"] == "passed"):
                 return True, None
         retire(dispatch)
@@ -408,7 +410,7 @@ def run_verification(brief, base, head, dispatch, checkout, source, answers, tim
             items.append((f"{cid}: {combined} (document answers compared in code)", combined != "yes"))
     if dispatch is not None:
         record.write_verification(dispatch, head, "failed" if not tests_passed else "not-run" if waited else "passed",
-                                  "passed" if mechanical else "failed", criteria, checkout, evidence_id(requests))
+                                  "passed" if mechanical else "failed", criteria, checkout, evidence_id(requests), brief_digest=brief_digest)
     return mechanical, requests
 
 
@@ -467,7 +469,7 @@ def complete_host(requests, answers, dispatch, head, checkout, *, full=False):
         line = f"{item['id']}: {item['answer']} source={item['source']} fallback={str(item['fallback']).lower()}"
         items.append((line, item["answer"] != "yes"))
     record.write_verification(dispatch, head, receipt["tests"], receipt["mechanical"], criteria,
-                              checkout, receipt["evidence_id"])
+                              checkout, receipt["evidence_id"], brief_digest=receipt.get("brief_digest"))
     passed = receipt["mechanical"] == "passed"
     print_verification(items, "PASS host completion" if passed else "FAIL host completion", full, terminal=False)
     return passed

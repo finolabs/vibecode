@@ -106,12 +106,14 @@ def current_head(checkout):
 
 
 def validate_verification(rec):
-    if (not isinstance(rec, dict) or set(rec) !=
+    if (not isinstance(rec, dict) or set(rec) - {"brief_digest"} !=
             {"kind", "id", "head", "checkout_id", "tests", "mechanical", "criteria", "evidence_id"}
             or rec["kind"] != "verify" or dispatch_id(rec["id"]) != rec["id"]
             or not isinstance(rec["head"], str) or not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", rec["head"])
             or not isinstance(rec["checkout_id"], str) or not re.fullmatch(r"[0-9a-f]{64}", rec["checkout_id"])
             or (rec["evidence_id"] is not None and (not isinstance(rec["evidence_id"], str) or not re.fullmatch(r"[0-9a-f]{64}", rec["evidence_id"])))
+            or ("brief_digest" in rec and (not isinstance(rec["brief_digest"], str)
+                or not re.fullmatch(r"[0-9a-f]{64}", rec["brief_digest"])))
             or rec["tests"] not in ("passed", "failed", "not-run")
             or rec["mechanical"] not in ("passed", "failed")
             or not isinstance(rec["criteria"], list) or len(rec["criteria"]) > 150):
@@ -128,11 +130,13 @@ def validate_verification(rec):
     return rec
 
 
-def write_verification(dispatch, head, tests, mechanical, criteria, checkout, evidence_id=None):
+def write_verification(dispatch, head, tests, mechanical, criteria, checkout, evidence_id=None, *, brief_digest=None):
     import data_root as dr
-    rec = validate_verification(dict(kind="verify", id=dispatch, head=head, tests=tests,
-                                    mechanical=mechanical, criteria=criteria, evidence_id=evidence_id,
-                                    checkout_id=checkout_identity(checkout)))
+    rec = dict(kind="verify", id=dispatch, head=head, tests=tests, mechanical=mechanical,
+               criteria=criteria, evidence_id=evidence_id, checkout_id=checkout_identity(checkout))
+    if brief_digest is not None:
+        rec["brief_digest"] = brief_digest
+    validate_verification(rec)
     if current_head(checkout) != head:
         raise ValueError("checkout head changed")
     with dr.data_folder("state/verification", create=True, private=True) as folder:
