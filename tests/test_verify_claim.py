@@ -153,6 +153,25 @@ class VerificationTest(unittest.TestCase):
         accepted = self.accept(self.dispatch)
         self.assertEqual(accepted.returncode, 0, accepted.stderr)
 
+    def test_passing_receipt_for_other_tests_does_not_skip_verification(self):
+        self.dispatch = self.start()
+        brief = self.root / "brief.json"
+        brief.write_text(json.dumps(self.brief))
+        argv = ["verify_claim.py", "--brief", str(brief), "--base", self.base, "--head", self.head,
+                "--ledger-id", self.dispatch, "--checkout", str(self.checkout)]
+        out = io.StringIO()
+        with mock.patch.object(sys, "argv", argv), \
+                mock.patch.object(verify, "run_test", return_value=(True, "ran\n", "0")) as run, \
+                contextlib.redirect_stdout(out):
+            self.assertEqual(verify.main(), 0)
+            digest = self.receipt()["brief_digest"]
+            self.brief["tests"] = [["python3", "-m", "unittest", "tests.test_other"]]
+            brief.write_text(json.dumps(self.brief))
+            self.assertEqual(verify.main(), 0)
+            self.assertEqual(run.call_count, 2)
+            self.assertNotIn("already passed", out.getvalue())
+            self.assertNotEqual(self.receipt()["brief_digest"], digest)
+
     def test_passing_batch_modules_write_the_first_verification_receipt_without_rerunning(self):
         (self.checkout / ".git/info/exclude").write_text("__pycache__/\n")
         for name in ("test_alpha.py", "test_beta.py", "test_gamma.py"):

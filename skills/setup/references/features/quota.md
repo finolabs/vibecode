@@ -7,6 +7,8 @@ The agent passes preview tokens and digests between commands. Never ask the user
 Every question follows [interview.md](../interview.md): native question tool, neutral approvals, explicit yes; fallback only as stated there (advisory, agent judgment).
 
 Ask as a separate consent, with neutral Yes and No, none preselected or recommended: "Let this plugin check your AI usage limits before sharing work with helpers?"
+With probing on, an install missing from quota settings gets no reading. Routing drops it and `ledger.py start` refuses it. Add it in `/setup quota`.
+
 Yes: After approval of the configuration preview, save the local quota opt-in. When about to hand off work, read limits older than 15 minutes using agy, claude or codex; those programs contact their providers with your accounts. The plugin sends nothing about you.
 No: Leave usage checks off; ask later.
 Undo: Preview --off and approve it, or use FNL_QUOTA_PROBE=off.

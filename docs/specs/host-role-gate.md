@@ -1,6 +1,8 @@
 # Host role gate
 
-Status: implemented; approved 16/12/2026 for 0.4.1. The auto gate bullet in [CLAUDE.md](../../CLAUDE.md) governs.
+Status: implemented; approved for 0.4.1
+
+The auto gate bullet in [CLAUDE.md](../../CLAUDE.md) governs.
 
 ## Problem and observations
 

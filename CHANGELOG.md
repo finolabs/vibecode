@@ -4,41 +4,13 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 ## [Unreleased]
 
-- Show exact Default assignments or keep saved routing, simplify quota and delegation setup, and lead help, doctor and update with what to do next.
-
-- Apply a 5% default quota threshold to implementation and review routing, with a machine setting and per-install weekly floors.
-
-- Admit light commands on macOS when pressure is unreadable and the free-memory estimate meets the configured minimum and the 4 GB floor through the swap-out window. Plain targeted unittests keep their own minimum.
-
-- Group Light unit reviews and tests at the version. Writers test changes once, and verification reuses passing receipts or batch modules at the same clean head.
-
-- Route code, security, UI and docs reviews across model families first. A qualifying higher-model role pin takes the review when no cross-family candidate for that kind and level is reachable with usable quota.
-
-- Keep filed gateway model IDs for installs that remain in the assignment matrix when setup converts it again.
-
-- Refresh quota older than 30 minutes in routing and dispatch when the probe is on. Drop or refuse installs that still lack a fresh reading, with allowances for API billing and authorized quota exceptions.
-
-- Limit dispatch budgets to 1–240 minutes at `ledger.py start`.
-
-- Know Antigravity's Gemini Helium: `gemini-helium` (with its effort suffix) is served and ranks level with Hydrogen, becomes the family's strong default, and every default cell that named `gemini-4-hydrogen` names `gemini-helium` at the same effort; Hydrogen stays served (decision 44 of the decision-matrix spec).
-- Refuse repeat tests at the same clean checkout and head, reuse exact-command passes in verification, and skip recorded modules in batches.
-- Find agent programs through PATH for delegation and probes so CLI upgrades work without rerunning quota setup.
-
-- Rename the opt-in output-cutting feature to Token saver everywhere users see it; the `output` setup word is gone. `/setup` Default and Advanced, a plain sentence such as "shorten long tool output" and `/help` still reach it.
-- The Default setup screen includes Token saver and turns it on with its one approval, writing `output_cut.enabled` the same way the Advanced question does. Advanced keeps its separate question.
-- Fix the Token saver (output cut) setting so it can preview and save.
-- Let a list the user confirms in the decision matrix hold any number of candidates; proposals keep at most four.
-- Refuse a shared-sandbox Codex launch when the last-message file is outside the policy's writable directory grants.
-- Refuse explicit Codex read-only and workspace-write sandbox modes inside the shared sandbox unless the command supplies Codex's bypass flag.
-- Keep `USER` and `LOGNAME` in a delegated run's environment so a second Claude install reaches its Keychain login (`run_env.py` and its copies). Settings that already list them stay valid.
-
 ## [0.4.1] - 2026-12-21
 
 ### Setup and updates
 
-- `/setup` and `/setup project` offer Default, with one screen and one approval, or Advanced, with a settings table and separate grants such as review posting and Antigravity test commands. Writers still check their own token or digest. `/setup doctor` offers fixes individually, including `convert` and `rollback`. Older commands open the matching rows. The scope question, beginner path, Quick and feature menu are gone. Auto-merge requires a separate explicit request. [Setup spec](docs/specs/setup-simple.md)
+- `/setup` and `/setup project` offer Default, with one screen and one approval, or Advanced, with a settings table and one settings approval and separate grants such as review posting and Antigravity test commands. Writers still check their own token or digest. `/setup doctor` offers fixes individually, including `convert` and `rollback`. Older commands open the matching rows. Default shows exact assignments or keeps saved routing. Help, doctor and update lead with the next action. The scope question, beginner path, Quick and feature menu are gone. Auto-merge requires a separate explicit request. [Setup spec](docs/specs/setup-simple.md)
 - The Git row in `/setup project` previews local excludes and config, shared ignore removals and stale pre-push hook repair. Approved shared ignore removals make one commit. Doctor checks those settings, the main checkout and merged worktrees. Setup never pushes.
-- Default enables Light units where supported. Tiny is the default, Small and Large are explicit raises, and Large brings reviews due by content forward. Current-head evidence is required. `LIGHT UNIT MERGE OK` permits merging into the release branch under the repository’s rules. Advanced offers Full, Light and tests on request.
+- Default enables grouped release units where supported. The writer tests the change once. A clean merge and a passing build or syntax check let the unit merge without owner approval. An owner-requested `Unit review level: Large` brings reviews due by content forward. Advanced offers grouped or per-unit reviews and tests on request.
 - Edit review and planning roles in the assignment rows of `/setup delegation`. The old shortcut opens delegation with a notice. Instruction checks and project review posting keep their separate approvals.
 - Setup shows the recommended assignment rows before the settings approval, then prepares the writer preview after the approved scan is saved.
 - Review posting requires the separate project grant. `/setup doctor` reports posting authority separately from gate adoption.
@@ -51,12 +23,13 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 ### Release flow and reviews
 
-- [Version flow](docs/specs/version-flow.md) runs the full suite at the release head after all units merge. Security reviews the tested version once. Unit reviews count toward coverage, and the release code review covers outstanding commits. Fixes get focused reviews and rerun affected and failed tests. The gate accepts split security reviews and qualifying fix rounds. The merge check gives each merged unit its own 120-second budget and reports when a local Git read times out.
+- [Version flow](docs/specs/version-flow.md) runs the full suite at the release head after all units merge. One review pass covers code and security on the tested version, with earlier unit reviews counting toward coverage. Fixes get focused reviews and rerun affected and failed tests. After the last fix, run the full suite again at the final head before `main`. The gate accepts split security reviews and qualifying fix rounds. The merge check gives each merged unit its own 120-second budget and reports when a local Git read times out.
 - Briefs and session reminders show the release stage. The review brief checker rejects unknown stages and review kinds that do not fit. `release_stage.py` reads the open release pull request’s head or the hosted release branch head before it opens. Units can have different review bases.
 - `select_tests.py --all` lists the full suite. A full batch off the release branch prints an advisory. Unit pull requests into this repository’s release branches skip test shards.
 - The optional release scale has five lines for users and load, stage, failure cost, the simplest sufficient design and when to revisit. Its three review stance lines cover supported environments, actors the product defends against and accepted risks. Use applicable instructions or approve the values in project settings. Unit briefs carry the scale, and `release_stage.py` flags excess size, test scope, plan growth and overlapping units.
 - Review briefs print the saved scale and stance or point to applicable instructions and the fallback. With an approved stance, only Critical or High security findings in scope block, including `NEEDS-VALIDATION`. Without an approved stance, Critical, High and security `NEEDS-VALIDATION` still block.
 - Targeted test selection covers skill Markdown, new scripts and spec Markdown. A release-stage report still works when its advisory checks fail.
+- Refuse an exact repeat at a clean checkout and head (exit 76). Batches skip modules with a recorded pass. Verification reuses recorded test passes and skips a passing receipt only when its brief tests and criteria match.
 - Review carry can preserve approvals on a base merge that keeps both sides' `Unreleased` entries, including bullets before the first subsection.
 - Merge check omits release and unit notes in kinds, lane and CI modes.
 
@@ -72,8 +45,13 @@ All notable changes to this plugin are documented here. The format follows [Keep
 - An allowed `record.py keep` appends one `keep` line to the local ledger, and `ledger.py start` records the checkout's head (`head0`). Neither stores a branch name or a path.
 - `merge_check.py` prints an advisory `note  route evidence:` line naming agent commits of the pull request that no dispatch range or keep ties. It changes no verdict, exit code or auto-merge answer.
 - Delegation and review routing skip installs or Antigravity model pools with a recorded quota failure until quota returns.
-- A typed `/delegate` on Claude Code can allow a named install below its 10% reserve or weekly floor for the turn. A covered afk decision can allow it for one run. The quota probe warns when installs report identical windows, balances and resets. Claude weekly-only readings leave the 5-hour window unknown.
-- Among equally eligible installs of a family, routing prefers a fresh cached 5-hour window with at least 10% left when the other install has a fresh reading with no 5-hour window. The resolver prints `5h-window-first` when it promotes an install.
+- Routing uses a 5% default threshold with per-install weekly floors. With probing on, routing and dispatch refresh missing readings or readings older than 30 minutes and require fresh evidence, with exceptions for API billing and authorized quota exceptions. A typed `/delegate` on Claude Code can allow a named install below its threshold for the turn. A covered afk decision can allow it for one run. The quota probe warns when installs report identical windows, balances and resets. Claude weekly-only readings leave the 5-hour window unknown.
+- Among equally eligible installs of a family, routing prefers a fresh cached 5-hour window that meets the routing threshold when the other install has a fresh reading with no 5-hour window. The resolver prints `5h-window-first` when it promotes an install.
+- Code, security, UI and docs reviews go to a usable family outside the author's families first. A qualifying higher-model role pin can take over when no such family can run the review.
+- Agent programs are resolved through PATH for delegation and probes.
+- Setup keeps saved gateway model IDs during matrix conversion. Confirmed candidate lists may exceed four entries. Proposals are capped at four.
+- Antigravity serves `gemini-helium` as its strong default at the same rank and effort as Hydrogen, which remains served.
+- Dispatch start accepts budgets of 1–240 minutes.
 - Antigravity quota readings skip unused weekly windows that have no reset.
 - `ledger.py start --details` prints the run's label, slug and log stem after the id.
 - `delegate_env.py` passes the ledger label to a covered `claude -p` run as `-n`, and refuses a different run name (exit 64).
@@ -82,13 +60,15 @@ All notable changes to this plugin are documented here. The format follows [Keep
 - The run-name gate keeps working on a dispatch ledger above 4 MiB: it reads only the last 4 MiB.
 - Delegated briefs keep decisions and lessons in the report. The host template shows how to disable knowledge tools for a launch.
 - Dispatch launches explain wrapper argument order and extra child delimiters.
+- On macOS, light commands can start with unreadable pressure once free memory meets both their configured minimum and the 4 GB floor through the swap-out window. Plain targeted unittests keep their own minimum.
+- The shared sandbox refuses a Codex last-message file outside its writable grants and conflicting nested sandbox modes. Delegation retains `USER` and `LOGNAME` for secondary Claude logins.
 - Runs that require memory pressure readings release their place in the queue and exit 75 after three consecutive unreadable readings. The dispatch wrapper records a hard cap even if the process group leader has already exited.
 
 ### Sessions, output and cleanup
 
 - Give saved handovers an eight-character code. On Claude Code, `handover_state.py check --session <id>` checks delivery after the latest compaction and whether the agent stated the code in its first message.
 - After compaction, Claude Code and Codex show the saved handover within a 9,500-byte UTF-8 budget. An excerpt or unreadable handover comes with the exact read command. Up to five recent stored outputs and their search command appear only when there is room. The hook keeps the live afk overlay and reminds agents to route reviews to another family when available.
-- Token saver is opt-in; `/setup` turns it on (Default includes it, Advanced asks its own question). It covers eligible Claude Code Bash, Read, WebFetch and MCP text, Codex stdout from plain shell commands, and Antigravity `run_command`. The Antigravity installer previews or removes the hook and backs up the user’s hooks file.
+- Token saver is opt-in; `/setup` turns it on (Default includes it, Advanced asks its own question). Use the Token saver name in setup or describe the desired behavior in plain words. Its preview and save share the same setting. It covers eligible Claude Code Bash, Read, WebFetch and MCP text, Codex stdout from plain shell commands, and Antigravity `run_command`. The Antigravity installer previews or removes the hook and backs up the user’s hooks file.
 - `output.py` finds, lists and purges saved text and filters piped text or JSON. The hook masks detected secrets in stored text.
 - Token saver keeps more failure lines: a table of failure forms by tool family (runtimes, compilers, signals, shells, package managers, test runners, Git and CI, the network, checkers), and on Codex the output of a checker command stays whole. The measured saving on large Bash output goes from 47% to 43%.
 - For Bash output already saved by Claude Code, the hook shows failure lines from the first 30,000 characters and points to the host's file. Shortened Read results label original failure line numbers and give the exact offset to continue.
@@ -111,7 +91,7 @@ All notable changes to this plugin are documented here. The format follows [Keep
 - The README check counts split model-called skills and typed commands. Reference-check tests copy tracked working-tree files to exclude ignored local data.
 - A/B evaluation helper `scripts/ab_eval.py` checks the case folders, exports the plugin without hidden fixtures, records the plan, checks isolation, computes the stop codes, aggregates and renders the charts, from recorded files only; launching runs, acceptance tests, packets and review dispatch land in a follow-up. The eight task cases T1 to T8, with their acceptance files, and the frozen UI rubric ship under `evals/ab/`; the stages that run the acceptance files, take screenshots and dispatch reviews are pending, and no paid run exists yet ([spec](docs/specs/ab-eval.md)).
 - `related_places.py` reports related files and host instructions before a pull request is marked ready. It groups identical copies, suggests narrower searches when it omits rows, and exits 1 on a failed Git comparison.
-- #626 refreshed the ten product diagrams, both themes and the README descriptions. See the [release diagram review](docs/specs/release-0.4.1.md#diagrams) for follow-up.
+- #626, #643 and #661 refreshed the product diagrams, both themes and the README descriptions. See the [release diagram review](docs/specs/release-0.4.1.md#diagrams) for follow-up.
 
 ## [0.4.0] - 2026-12-12
 
