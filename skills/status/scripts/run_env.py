@@ -8,7 +8,9 @@ import subprocess
 import sys
 
 # USER and LOGNAME hold the account name, not a secret; Claude Code on macOS finds its Keychain login by USER.
-BASE_NAMES = ('PATH', 'HOME', 'LANG', 'TMPDIR', 'USER', 'LOGNAME', 'FNL_DISPATCH_ID', 'FNL_RUN_ROLE')
+ACCOUNT_NAMES = ('USER', 'LOGNAME')
+BASE_NAMES = ('PATH', 'HOME', 'LANG', 'TMPDIR', *ACCOUNT_NAMES, 'FNL_DISPATCH_ID', 'FNL_RUN_ROLE')
+RESERVED_DELEGATE_NAMES = (set(BASE_NAMES) - set(ACCOUNT_NAMES)) | {'CLAUDE_CONFIG_DIR', 'CODEX_HOME'}
 # The ids `ledger.py start` writes; with FNL_RUN_ROLE=worker they mark a run `delegate_env.py` launched (worker mode).
 DISPATCH_ID = re.compile(r'd[0-9]{8}-[0-9]{6}-[0-9a-f]{4}')
 # Plugin hooks a caller may switch off in a child; the only explicit value they take is `off`.
@@ -84,8 +86,10 @@ def environment(source=None, names=(), explicit=None):
         raise ValueError('duplicate environment name')
     for name in names:
         validate_name(name)
+    # Older allowlists can still name account variables already supplied by BASE_NAMES.
+    additions = (name for name in names if name not in ACCOUNT_NAMES)
     # FNL_METRICS is reserved for the derived literal `off` below; a named copy never carries the raw value.
-    result = {name: source[name] for name in (*BASE_NAMES, *names) if name in source and name != 'FNL_METRICS'}
+    result = {name: source[name] for name in (*BASE_NAMES, *additions) if name in source and name != 'FNL_METRICS'}
     if _metrics_off(source):
         result['FNL_METRICS'] = 'off'  # the caller's metrics off switch reaches the child; the override path never does
     for name, value in (explicit or {}).items():

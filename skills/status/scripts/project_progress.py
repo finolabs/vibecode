@@ -209,7 +209,7 @@ def release_flow(root, *, stored=None, user=None):
 
 
 def unit_review(root, *, stored=None, user=None):
-    """Use the approved project policy, then the saved user default."""
+    """Resolve grouped Light or per-unit Full from project policy, then the user default."""
     import settings
 
     source, values = store.release_project_settings(root) if stored is None else stored

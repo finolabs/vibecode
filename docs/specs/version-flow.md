@@ -1,10 +1,10 @@
 # Version flow: one order from unit to release
 
-Status: accepted; owner decision, 15/12/2026 (the table and the four points below). It replaces, for a repository that uses a release branch, the ready point of `review-scope.md` I1, the rule that a unit pull request needs a security review, and the review of the release pull request's whole diff. R2 of the same spec (coverage by unit reviews) is built here.
+Status: accepted; owner decision, 15/12/2026 (the table and the four points below). It replaces, for a repository that uses a release branch, the ready point of `review-scope.md` I1, the rule that a unit pull request needs a security review, and the review of the release pull request's whole diff. R2 of the same spec (coverage by unit reviews) is built here. The owner decision of 20/12/2026 groups Light units at the version.
 
 ## Goal
 
-A version is built from several unit pull requests. Each is reviewed for code at once, so faults are fixed while the change is small and branches do not drift apart. Tests run after every unit is merged. Security is reviewed once, on the tested version. Then the version goes to the default branch.
+Writers can build units in parallel worktrees and pull requests, running the tests of each change once. Light units go straight to merge on a clean merge and a passing build or syntax check unless the body raises the level. Once all units land, run the full suite with its end-to-end tests, then review the version in one pass for code and security. Full units keep reviews by content. The release pull request goes to the default branch on the owner's go.
 
 The order is a routing rule, so `coding-router` owns it. Text alone does not hold an order, so scripts decide the stage and refuse a step that comes too early, and hooks remind.
 
@@ -22,16 +22,16 @@ The effective `release-branch` setting is on (the approved project settings, els
 | Stage | Recognised by | Next action | Not done here |
 | --- | --- | --- | --- |
 | `build` | a unit of the version is a draft or not in a pull request yet | finish it; its delegate runs its own targeted tests once | full suite, security review |
-| `unit-review` | a ready pull request into the release branch has no counted `APPROVE` for code (docs or UI by content) | one review of each kind its content needs | full suite, security review |
-| `unit-merge` | it has them | merge on the owner's go or under auto-merge | another review or test round |
-| `version-test` | every unit is merged; the last run has no open failure and no clean full run holds at the release branch head | open the release pull request as a draft; run the full suite once | security review |
+| `unit-review` | a ready unit with reviews due lacks an approval | one review of each kind its content needs | full suite, security review |
+| `unit-merge` | a ready unit has all reviews it needs | merge on `LIGHT UNIT MERGE OK`, or for Full units on the owner's go or under auto-merge | another review or test round |
+| `version-test` | every unit is merged; the last run has no open failure and no clean full run holds at the release branch head | open the release pull request as a draft; run the full suite including end-to-end tests | version review |
 | `test-fix` | the last run at the head has new failures, or a fix pull request is open | one fix pull request per cause; its code review covers the fix only; after the merge rerun the failed and affected modules | security review, review of the rest |
-| `version-security` | the full suite is clean at the head; no counted security approval covers it, or a part of a split review has not ruled at the head yet | mark the release pull request ready; one security review of the whole version, every part of a split before any fix is merged | code review of covered commits |
+| `version-security` | the full suite is clean at the head; no counted security approval covers it, or a part of a split review has not ruled at the head yet | mark the release pull request ready; one code and security pass over the version, every part of a split before any fix is merged | code review of covered commits |
 | `security-fix` | a blocking security finding has no merged fix, and the review that found it is complete at its head (a whole review, every part of the split, or a fix round) | a fix pull request as in `test-fix`; after the merge the stage is `version-test` again at the new head, and then the next security round covers only the fix and the open finding ids | a new whole review |
 | `release` | coverage, full suite and security review all hold at the head | merge the release pull request on the owner's go; tag per `versioning` | |
 | `unknown` | evidence is missing, unreadable or contradicts itself | the reason is printed; settle it first | any step that depends on it |
 
-**Reruns.** Inside a fix loop only the failed and affected modules run. When the code changed after the last full run, the full suite runs once more at the last head, before the release.
+**Fix rounds.** Review each fix. After a fix only the failed and affected modules rerun, and once every fix is merged the full suite runs once more at the final head before `main` (owner decision, 20/12/2026).
 
 ## Scripts
 
@@ -49,14 +49,14 @@ Two release branches open at once, a missing object, an unreadable setting or a 
 
 With `--pr` it reads the base branch.
 
-- A pull request into the release branch: `security` is refused unless the router marker adds it. The refusal names the stage and the next action.
+- A Light unit without a raised level is routed to the version review. The refusal shows `Unit review level: Large` for an owner-requested early review. Full units and version fixes follow their normal routes. Unit security is routed only when the router marker adds it.
 - The release pull request: `security` is refused until the full suite is clean at its head, a later round on the fixes included. `code` is refused while the unit reviews cover every commit; uncovered commits are listed and only they are routed.
 
 ### `merge_check.py`
 
 Both modes hold only when the checkout's `origin` is the repository named and its effective `release-branch` setting is on. Otherwise today's rules apply.
 
-- **Unit mode** (base is a release branch): needs the code review, and the docs or UI review its content needs. It asks for no security review and no test receipt. Hosted checks that exist must pass. The line `security: at the version` says where that review is.
+- **Unit mode** (base is a release branch): Light defaults to Tiny and needs passing build or syntax evidence. A body declaring `Unit review level: Small` or `Unit review level: Large` applies the [raised evidence rule](setup-default.md#grouped-units). Full units need reviews by content and passing reported checks. The line `security: at the version` says where that review is.
 - **Version mode** (head is a release branch, base is the default branch):
   1. **Coverage.** Every non-merge commit in `base..head` lies in the reviewed range of a merged pull request into that release branch with a counted review of each kind its files need, security excepted. A merge commit counts when its tree is the one `git merge-tree` computes, or differs only in `CHANGELOG.md` with both sides' entries kept. What is left is listed by commit and needs a code review on the release pull request.
   2. **Tests.** A full run at the head with no new failure: the batch receipt over every test module, or passing hosted checks where `hosted-ci` is on. A matching local receipt of `checks.py run` at the head also counts when no batch receipt exists there. With local receipts enabled, every check of the approved list must run and pass, including in repositories that use other test runners. The local check list receipt does not count for `--auto-merge`.

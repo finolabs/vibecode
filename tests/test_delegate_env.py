@@ -405,7 +405,10 @@ class EndedLineTest(unittest.TestCase):
                     # supplied by the synthetic program lookup.
                     lookup = (executable, [executable]) if argv[start] == program and family != 'zcode' else None
                     expected = [executable, *argv[start + 1:]] if lookup else argv[start:]
-                    sandbox = types.SimpleNamespace(prefix=['synthetic-sandbox'], env={}, close=mock.Mock())
+                    sandbox = types.SimpleNamespace(
+                        prefix=['synthetic-sandbox'], env={}, close=mock.Mock(),
+                        policy={'filesystem': {'allowWrite': [str(self.home)]}},
+                    )
                     if wrapped:
                         expected = sandbox.prefix + expected
                     inherited = '--dispatch-id' not in argv

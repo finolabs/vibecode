@@ -49,6 +49,8 @@ Defects outside both rings are follow-ups under `### Deferrable`. A diff over ab
 **Blocking (advisory, agent judgment).** Before reviewing or briefing review or rework, read [convergence.md](references/convergence.md) for blocking thresholds, the review stance, dispositions and rework limits. The stance governs security in every round. See [rework.md](references/rework.md) for cross-cutting findings.
 ## Pull requests
 
+For Grouped Light units and owner-requested early reviews, see [merge-check.md](references/merge-check.md).
+
 Merge needs one `APPROVE` comment per required kind (rule 7) on the head or carried under rule 2:
 - a **code review** by the directly routed code reviewer;
 - a **security review** by the directly routed security reviewer; with no security trigger it still reviews and lists the trust paths it checked;

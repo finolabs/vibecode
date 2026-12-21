@@ -80,7 +80,7 @@ class RunEnvironmentTest(unittest.TestCase):
         bad = ['lower', 'A-B', 'A*', 'A=value', 'A' * 65, 'LD_PRELOAD', 'DYLD_INSERT_LIBRARIES',
                'BASH_ENV', 'ENV', 'NODE_OPTIONS', 'PYTHONPATH', 'PERL5OPT', 'RUBYOPT',
                'GIT_CONFIG_COUNT', 'HTTPS_PROXY', 'SSL_CERT_FILE', 'A\n- codex: A',
-               'none\n- codex: BUILD_MODE', 'PATH', 'CLAUDE_CONFIG_DIR', 'ACCOUNT_PASSWORD']
+               'none\n- codex: BUILD_MODE', 'PATH', 'HOME', 'CLAUDE_CONFIG_DIR', 'ACCOUNT_PASSWORD']
         for name in bad:
             with self.subTest(case=bad.index(name)), self.assertRaises(ValueError):
                 delegate_env.names_from_host('## Delegate environment\n- codex: ' + name + '\n', 'codex')
@@ -88,6 +88,8 @@ class RunEnvironmentTest(unittest.TestCase):
                      '## Delegate environment\n## Delegate environment\n',
                      '## Delegate environment\n## Delegate environment',
                      '## Delegate environment\n- unknown: BUILD_MODE\n',
+                     '## Delegate environment\n- claude: CODEX_HOME\n',
+                     '## Delegate environment\n- codex: USER\n- codex: USER\n',
                      '## Delegate environment\n- codex: BUILD_MODE; approved: no\n'):
             with self.assertRaises(ValueError):
                 delegate_env.names_from_host(text, 'codex')
@@ -100,7 +102,8 @@ class RunEnvironmentTest(unittest.TestCase):
                   'TMPDIR': tempfile.gettempdir(), 'USER': 'synthetic', 'LOGNAME': 'synthetic',
                   'FNL_DISPATCH_ID': 'synthetic', 'FNL_RUN_ROLE': 'synthetic',
                   'EXTRA': 'synthetic', 'BUILD_MODE': 'synthetic', 'ACCOUNT_TOKEN': 'synthetic'}
-        host = '## Delegate environment\n- codex: BUILD_MODE\n'
+        host = '## Delegate environment\n- codex: BUILD_MODE\n- codex: USER\n- codex: LOGNAME\n'
+        self.assertEqual(delegate_env.names_from_host(host, 'codex'), ['BUILD_MODE', 'USER', 'LOGNAME'])
         env = delegate_env.environment('codex', source, host)
         self.assertEqual(set(env), {*run_env.BASE_NAMES, 'BUILD_MODE'})
         self.assertIn('USER', env)

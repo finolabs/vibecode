@@ -127,6 +127,144 @@ class VerificationTest(unittest.TestCase):
     def receipt(self):
         return json.loads((self.home / '.finolabs/vibecode/state/verification' / (self.dispatch + '.json')).read_text())
 
+    def test_default_dispatch_receipt_is_accepted_and_prevents_a_repeat_unless_forced(self):
+        self.dispatch = self.start()
+        brief = self.root / "brief.json"
+        brief.write_text(json.dumps(self.brief))
+        argv = ["verify_claim.py", "--brief", str(brief), "--base", self.base, "--head", self.head,
+                "--checkout", str(self.checkout)]
+        env = {"PATH": os.defpath, "FNL_DISPATCH_ID": self.dispatch}
+        out = io.StringIO()
+        with mock.patch.dict(os.environ, env, clear=True), mock.patch.object(sys, "argv", argv), \
+                mock.patch.object(verify, "run_test", return_value=(True, "ran\n", "0")) as run, \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(verify.main(), 0)
+            self.assertEqual(run.call_count, 1)
+            self.assertEqual(self.receipt()["tests"], "passed")
+            out.truncate(0)
+            out.seek(0)
+            self.assertEqual(verify.main(), 0)
+            self.assertEqual(len(out.getvalue().splitlines()), 1)
+            self.assertIn("already passed", out.getvalue())
+            self.assertEqual(run.call_count, 1)
+            with mock.patch.object(sys, "argv", [*argv, "--again"]):
+                self.assertEqual(verify.main(), 0)
+            self.assertEqual(run.call_count, 2)
+        accepted = self.accept(self.dispatch)
+        self.assertEqual(accepted.returncode, 0, accepted.stderr)
+
+    def test_passing_batch_modules_write_the_first_verification_receipt_without_rerunning(self):
+        (self.checkout / ".git/info/exclude").write_text("__pycache__/\n")
+        for name in ("test_alpha.py", "test_beta.py", "test_gamma.py"):
+            (self.checkout / name).write_text("import unittest\nclass Example(unittest.TestCase):\n"
+                                              "    def test_passes(self):\n        pass\n")
+        self.git("add", ".")
+        self.git("commit", "-qm", "Add synthetic modules")
+        self.head = self.git("rev-parse", "HEAD")
+        self.dispatch = self.start()
+        self.brief = {"scope": ["target.txt", "test_*.py"], "criteria": [],
+                      "tests": [["python3", "-m", "unittest", "test_beta", "test_alpha"]]}
+        batch = subprocess.run([sys.executable, "-I", str(self.heavy), "run", "--batch", "--jobs", "1", "--",
+                                "python3", "-m", "unittest", "test_alpha", "test_beta", "test_gamma"],
+                               cwd=self.checkout, env={"PATH": os.defpath}, capture_output=True, text=True)
+        self.assertEqual(batch.returncode, 0, batch.stdout + batch.stderr)
+        self.assertEqual(self.verify_with_receipt(), (True, False))
+        self.assertIn("whole batch modules", self.output.getvalue())
+        self.assertEqual(self.receipt()["tests"], "passed")
+        accepted = self.accept(self.dispatch)
+        self.assertEqual(accepted.returncode, 0, accepted.stderr)
+
+    def test_shared_sandbox_reuses_batch_passes_and_reports_storage_failure(self):
+        import heavy_run as heavy
+        import data_root as dr
+
+        self.checkout.joinpath(".git/info/exclude").write_text("__pycache__/\n")
+        for name in ("test_sandbox_alpha", "test_sandbox_beta"):
+            self.checkout.joinpath(name + ".py").write_text(
+                "import unittest\nclass Example(unittest.TestCase):\n    def test_passes(self):\n        pass\n")
+        self.git("add", ".")
+        self.git("commit", "-qm", "Add synthetic sandbox modules")
+        self.head = self.git("rev-parse", "HEAD")
+        self.dispatch = self.start()
+        run = self.root.resolve() / "fnl-run-0123456789abcdef"
+        run.mkdir(mode=0o700)
+        env = {"PATH": os.defpath, "TMPDIR": str(run), "FNL_RUN_ROLE": "worker",
+               "FNL_DISPATCH_ID": self.dispatch, "FNL_SHARED_SANDBOX_RUN": "synthetic"}
+        folder = dr.data_folder
+
+        def sandbox_folder(relative=".", **kwargs):
+            if kwargs.get("create") and relative == "state/test-passes":
+                raise PermissionError("synthetic sandbox denial")
+            return folder(relative, **kwargs)
+
+        self.brief = {"scope": ["target.txt", "test_sandbox_*.py"], "criteria": [],
+                      "tests": [["python3", "-m", "unittest", "test_sandbox_beta", "test_sandbox_alpha"]]}
+        brief_file = self.root / "brief.json"
+        brief_file.write_text(json.dumps(self.brief))
+        argv = ["verify_claim.py", "--brief", str(brief_file), "--base", self.base, "--head", self.head,
+                "--ledger-id", self.dispatch, "--checkout", str(self.checkout)]
+        command = [sys.executable, "-m", "unittest", "test_sandbox_alpha"]
+        stderr = io.StringIO()
+        launch = lambda options: [sys.executable, "-I", str(self.heavy), *options]
+        here = os.getcwd()
+        os.chdir(self.checkout)
+        self.addCleanup(os.chdir, here)
+        with mock.patch.dict(os.environ, env, clear=True), mock.patch.object(dr, "data_folder", sandbox_folder), \
+                mock.patch.object(heavy, "memory_gates_available", return_value=False), \
+                mock.patch.object(heavy, "read_load", return_value=1.0), \
+                mock.patch.object(heavy, "read_free_gb", return_value=8.0), \
+                mock.patch.object(heavy, "share_launch", launch), \
+                contextlib.redirect_stdout(self.output), contextlib.redirect_stderr(stderr):
+            self.assertEqual(heavy.main(["run", "--batch", "--jobs", "2", "--",
+                                        "python3", "-m", "unittest", "test_sandbox_alpha", "test_sandbox_beta"]), 0)
+            with mock.patch.object(sys, "argv", argv), \
+                    mock.patch.object(verify, "run_test", side_effect=AssertionError("test ran again")):
+                self.assertEqual(verify.main(), 0)
+            self.assertIn("whole batch modules", self.output.getvalue())
+            self.assertEqual(self.receipt()["tests"], "passed")
+            self.assertEqual(heavy.main(["run", "--", *command]), 76)
+            self.assertEqual((run / "test-passes").stat().st_mode & 0o777, 0o700)
+            self.assertFalse((self.home / ".finolabs/vibecode/state/test-passes").exists())
+
+            run.chmod(0o755)
+            # Capture the child's descriptor writes so its unittest summary stays out of the parent suite's stderr.
+            rerun = subprocess.run([sys.executable, "-I", str(self.heavy), "run", "--", *command],
+                                   env=env, capture_output=True)
+            self.assertEqual(rerun.returncode, 0, rerun.stderr)
+            self.assertEqual(heavy.test_counts(rerun.stderr), (1, 0, 0))
+            self.assertEqual(rerun.stderr.count(b"heavy_run: could not keep the test pass record\n"), 1)
+
+    def test_verifier_passes_sandbox_presence_to_wrapper(self):
+        with mock.patch.dict(os.environ, {"PATH": os.defpath, "FNL_SHARED_SANDBOX_RUN": "synthetic"}, clear=True), \
+                mock.patch.object(verify.subprocess, "Popen", side_effect=RuntimeError("captured")) as launch:
+            with self.assertRaisesRegex(RuntimeError, "captured"):
+                verify.run_test([sys.executable, "-c", "pass"], self.checkout, 5)
+        self.assertIn("FNL_SHARED_SANDBOX_RUN", launch.call_args.kwargs["env"])
+
+    def test_shared_sandbox_rejects_unsafe_run_folders(self):
+        import record
+
+        state = record.pass_checkout(self.checkout)
+        key = record.pass_key(state, ["python3", "-m", "unittest", "test_sandbox"])
+        real = self.root.resolve() / "fnl-run-0123456789abcdef"
+        real.mkdir(mode=0o700)
+        link = real.with_name("fnl-run-fedcba9876543210")
+        link.symlink_to(real, target_is_directory=True)
+        env = {"TMPDIR": str(real), "FNL_RUN_ROLE": "worker", "FNL_DISPATCH_ID": self.dispatch,
+               "FNL_SHARED_SANDBOX_RUN": "synthetic"}
+        with mock.patch.dict(os.environ, env, clear=True):
+            self.assertTrue(record.keep_passes({key: int(time.time())}))
+            self.assertIn(key, record.recorded_passes())
+            with mock.patch.dict(os.environ, {"TMPDIR": str(link)}):
+                self.assertEqual(record.recorded_passes(), {})
+                self.assertFalse(record.keep_passes({key: int(time.time())}))
+            with mock.patch.object(os, "getuid", return_value=real.stat().st_uid + 1):
+                self.assertEqual(record.recorded_passes(), {})
+                self.assertFalse(record.keep_passes({key: int(time.time())}))
+            real.chmod(0o755)
+            self.assertEqual(record.recorded_passes(), {})
+            self.assertFalse(record.keep_passes({key: int(time.time())}))
+
     def test_reuses_arbitrary_command_without_dispatch(self):
         with mock.patch.dict(os.environ, {'PATH': os.defpath}, clear=True):
             passed, _, _ = verify.run_test(self.brief['tests'][0], self.checkout, 5)

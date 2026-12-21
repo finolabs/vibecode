@@ -125,7 +125,7 @@ family has positive evidence of being out by the shared quota decision routing u
 (quota_probe.quota_state through review_route.review_states: a live rate-limit marker, or a
 fresh reading for every configured install (measured no later than now, with every group reset
 still ahead) with a pool its review of that kind would spend below 10%; no reading or a partial
-one is no evidence, and a family held back only by its weekly floor is a reserve, not out); and each counted
+one supplies no evidence, and a weekly floor supplies no evidence); and each counted
 marker's second line starts with the exact fallback reviewer line. When an
 enforcer script or instruction file changed, each kind also needs approvals at
 the head from two different models, each named as ` model=<name>` right after
@@ -196,7 +196,6 @@ import time
 from collections import Counter
 from contextlib import contextmanager
 from datetime import datetime, timezone
-from fnmatch import fnmatchcase
 from pathlib import Path
 
 sys.dont_write_bytecode = True
@@ -1408,9 +1407,18 @@ def security_progress(pr, can_write, root, history=None):
                   and version_fix_problem(pr, can_write, root, report["cid"]) is None)
 
 
+def release_fix_unit(pr, branch, kind):
+    stem = kind + "-fix/" + branch.removeprefix("dev/")
+    head = pr.get("headRefName", "")
+    return isinstance(head, str) and (head == stem or head.startswith(stem + "/"))
+
+
+def test_fix_unit(pr, branch):
+    return release_fix_unit(pr, branch, "test")
+
+
 def security_fix_unit(pr, branch):
-    stem = "security-fix/" + branch.removeprefix("dev/")
-    return pr["headRefName"] == stem or pr["headRefName"].startswith(stem + "/")
+    return release_fix_unit(pr, branch, "security")
 
 
 def evaluate_reviews(pr, can_write, kinds, *, independent=False, families=None, fallback_family=None,
@@ -1902,61 +1910,16 @@ def local_compare(git, pr):
     return files, bases[0]
 
 
-def unit_numstat(git, pr):
-    """Changed line totals, both names of renames, and binary or gitlink changes at the unit's merge base."""
+def unit_merge_base(git, pr):
     base, head = release_refs(pr)
     bases = git.words("merge-base", "--all", base, head)
     if len(bases) != 1:
         raise Unknown("the unit has no single merge base")
-    raw = git.run("diff-tree", "-r", "-z", "--raw", "--numstat", "--no-commit-id", "--find-renames",
-                  "--no-ext-diff", "--no-textconv", "--ignore-submodules=none", bases[0], head)[1]
-    rows = iter(raw.split(b"\0")[:-1])
-    gitlinks, mode_only = set(), set()
-    row = next(rows, b"")
-    # Git emits all raw mode and object records before the numstat records.
-    while row.startswith(b":"):
-        old_mode, new_mode, old_blob, new_blob, status = row[1:].split()
-        names = (next(rows), next(rows)) if status.startswith((b"R", b"C")) else (next(rows),)
-        if b"160000" in (old_mode, new_mode):
-            gitlinks.update(names)
-        if status == b"M" and old_blob == new_blob and old_mode != new_mode:
-            mode_only.update(names)
-        row = next(rows, b"")
-    entries = []
-    while row:
-        added, removed, path = row.split(b"\t", 2)
-        names = (path,) if path else (next(rows), next(rows))
-        counts = added, removed
-        opaque = bool(gitlinks.intersection(names)) or (b"-" in counts and not mode_only.issuperset(names))
-        entries.append((sum(int(count) for count in counts if count != b"-"),
-                        tuple(os.fsdecode(name) for name in names), opaque))
-        row = next(rows, b"")
-    return entries, bases[0], head
+    return bases[0], head
 
 
 UNIT_LEVELS = ("Tiny", "Small", "Large")
 UNIT_POLICY = re.compile(r"^(?:Unit reviews|Unit review level|Sensitive unit path|Test policy):")
-UNIT_SENSITIVE = re.compile(
-    r"(?:^|/)\.env[^/]*|(?:^|[/._-])(?:auths?|authn|authz|authentication|authorization|sign[-_]?in|log[-_]?in|oauth2?|sso|"
-    r"passwords?|permissions?|access[-_]control|rbac|acl|payments?|billing|pii|personal[-_]data|privacy|"
-    r"migrate|migrations?|secrets?|credentials?|api[-_]?keys?|tokens?|roles?|jwts?|cryptos?)(?:$|[/._-])")
-# Split camel case and acronym prefixes, keeping a final plural s with its acronym.
-UNIT_CAMEL_BOUNDARY = re.compile(r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])(?![A-Z]s(?:$|[/._A-Z-]))")
-UNIT_DEPENDENCY = re.compile(r"(?:^|/)(?:requirements|constraints)[^/]*$|(?:^|/)requirements/.+\.txt$")
-UNIT_UNCOUNTED = re.compile(
-    r"(?:^|/)(?:tests?|__tests__|evals|generated|__generated__|_generated|dist)/"
-    r"|(?:^|/)(?:conftest\.py|readme|changelog|license|notice|authors)$"
-    r"|(?:^|/)(?:package-lock\.json|npm-shrinkwrap\.json|pnpm-lock\.ya?ml|go\.sum)$"
-    r"|\.(?:lockb?|lock\.(?:hcl|json))$"
-    r"|(?:\.spec|\.test|_test|\.pb|\.gen|\.min|(?:^|[/._-])generated)\.[^/]+$"
-    r"|_pb2(?:_grpc)?\.py$")
-
-
-def unit_counts_path(path):
-    folded = path.casefold()
-    if instruction_path(path) or UNIT_DEPENDENCY.search(folded):
-        return True
-    return "docs" not in path_class(path)[1] and not UNIT_UNCOUNTED.search(folded)
 
 
 def unit_context(git, tree):
@@ -1978,13 +1941,16 @@ def unit_level(git, pr):
 
     if not isinstance(pr.get("body"), str):
         return None
+    branch = pr.get("baseRefName")
+    if isinstance(branch, str) and (test_fix_unit(pr, branch) or security_fix_unit(pr, branch)):
+        return None
     try:
         base, _ = release_refs(pr)
         context = unit_context(git, base)
         rules = {line for lines in context.values() for line in lines}
         if not context or {"Unit reviews: full", "Test policy: on request"} & rules:
             return None
-        entries, merge_base, head = unit_numstat(git, pr)
+        merge_base, head = unit_merge_base(git, pr)
         original = context if merge_base == base else unit_context(git, merge_base)
         if any(original.values()):
             proposed = unit_context(git, head)
@@ -1992,16 +1958,8 @@ def unit_level(git, pr):
                 return None
     except (Unreadable, Unknown, OSError, ValueError, IndexError, StopIteration):
         return None
-    custom = [line.removeprefix("Sensitive unit path: ") for line in rules if line.startswith("Sensitive unit path: ")]
-    paths = {path for _, names, _ in entries for path in names}
-    sensitive = any(UNIT_SENSITIVE.search(UNIT_CAMEL_BOUNDARY.sub("-", path).casefold())
-                    or any(fnmatchcase(path, pattern) for pattern in custom) for path in paths)
-    counted = [(count, opaque) for count, names, opaque in entries if any(unit_counts_path(path) for path in names)]
-    code = sum(count for count, _ in counted)
-    automatic = 2 if sensitive or any(opaque for _, opaque in counted) or code > 500 else 1 if code > 50 else 0
     raised = re.findall(r"^Unit review level: (Small|Large)$", pr["body"], re.MULTILINE)
-    requested = max((UNIT_LEVELS.index(level) for level in raised), default=0)
-    return UNIT_LEVELS[max(automatic, requested)]
+    return max(raised, key=UNIT_LEVELS.index, default="Tiny")
 
 
 def local_floor(git, files):

@@ -3,6 +3,7 @@
 import argparse
 from itertools import combinations
 import json
+import os
 from pathlib import Path
 import re
 import sys
@@ -12,16 +13,12 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import data_root
 import merge_check as gate
+from merge_check import test_fix_unit
 from project_progress import RELEASE_STAGE_FOLDER, RELEASE_STAGE_NEXT, unit_review
 import project_store
 from review_limits import pr_size_limit
 import select_tests
 import test_summary
-
-
-def test_fix_unit(pr, branch):
-    stem = "test-fix/" + branch.removeprefix("dev/")
-    return pr["headRefName"] == stem or pr["headRefName"].startswith(stem + "/")
 
 
 def local_refs(root, default):
@@ -57,8 +54,17 @@ def plan_count(pr, label, default=None):
 
 def unit_diff(git, unit):
     """The changed lines and paths from the unit's own merge base."""
-    entries, base, head = gate.unit_numstat(git, unit)
-    return sum(size for size, _, _ in entries), {path for _, names, _ in entries for path in names}, base, head
+    base, head = gate.unit_merge_base(git, unit)
+    raw = git.run("diff-tree", "-r", "-z", "--numstat", "--no-commit-id", "--find-renames",
+                  "--no-ext-diff", "--no-textconv", "--ignore-submodules=none", base, head)[1]
+    rows = iter(raw.split(b"\0")[:-1])
+    size, paths = 0, set()
+    for row in rows:
+        added, removed, path = row.split(b"\t", 2)
+        names = (path,) if path else (next(rows), next(rows))
+        paths.update(os.fsdecode(name) for name in names)
+        size += sum(int(count) for count in (added, removed) if count != b"-")
+    return size, paths, base, head
 
 
 def excess_tests(root, git, unit, paths, merge_base, head):
@@ -227,9 +233,12 @@ def inspect(root, repo, settings, report, over=None):
                 if level is None:
                     if not gate.unit_checks(unit)[0]:
                         return "unit-merge", "passing hosted checks", "Get passing hosted checks on the reviewed units."
-                elif not gate.light_unit_checks(unit, repo, root, level, *gate.local_compare(git, unit),
-                                                gate.local_receipt)[0]:
-                    return "unit-merge", "passing checks or a receipt at the unit head", None
+                    continue
+                files, merge_base = ([], None) if level == "Tiny" else gate.local_compare(git, unit)
+                if not gate.light_unit_checks(unit, repo, root, level, files, merge_base, gate.local_receipt)[0]:
+                    missing = ("passing build or syntax check at the unit head" if level == "Tiny"
+                               else "passing checks or a receipt at the unit head")
+                    return "unit-merge", missing, None
             action = "Run the merge check on the ready units." if any(levels) else None
             return "unit-merge", "unit merges", action
         files, merge_base = gate.local_compare(git, pr)

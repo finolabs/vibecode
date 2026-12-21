@@ -346,6 +346,35 @@ class Convert(Base):
         super().setUp()
         self.set_host(LEGACY)
 
+    def test_reconvert_keeps_gateway_ids_only_for_retained_installs(self):
+        gateways = ['auto/coding:fast', 'auto/best-coding']
+        kept = 'claudegw: levels 1-5'
+        removed = 'claudegone: levels 1-5'
+        holder = 'codex: levels 1-5; roles code-review'
+        self.set_host(host([holder, kept, removed]))
+        self.matrix.write_text(json.dumps({
+            'schema': 1, 'consent': TODAY,
+            'source': {'legacy_digest': self.dm.legacy_digest(self.host.read_text()), 'converted': TODAY},
+            'installs': {'codex': {'levels': [1, 5]},
+                         'claudegw': {'levels': [1, 5], 'gateway': gateways},
+                         'claudegone': {'levels': [1, 5], 'gateway': ['old/model']}},
+            'rows': {},
+        }))
+        self.assertEqual(self.state().state, 'matrix')
+        self.set_host(host([holder, kept]))
+        self.assertEqual(self.state().state, 'legacy-newer')
+        code, out, err = self.cli('convert')
+        self.assertEqual(code, 0, err)
+        code, _, err = self.cli('convert', '--yes', self.token(out))
+        self.assertEqual(code, 0, err)
+        data = self.state().data
+        self.assertEqual(data['installs']['claudegw'].get('gateway'), gateways)
+        self.assertNotIn('claudegone', data['installs'])
+        self.preview({'rows': {'implement.fix': {
+            '1-4': [C('claudegw', gateways[0], 'medium')],
+            '5': {'plan': True, 'run': [C('claudegw', gateways[1], 'medium')]},
+        }}})
+
     def test_apply_keeps_a_slot_and_its_holder_when_another_candidate_is_removed(self):
         self.set_host(host(['codex: levels 1-5; roles advisor', 'claude: levels 1-5', 'codexalt: levels 1-5']))
         code, out, err = self.cli('convert')

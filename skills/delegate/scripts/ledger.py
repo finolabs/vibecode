@@ -509,6 +509,11 @@ def pick_fields(args):
         import route_pick
         # One resolver snapshot for the routing answer, the review route and the recorded rank (part G2).
         text = route_pick.host_text()
+        probe = dm.quota_probe
+        if runner.startswith(family) and probe._agent(family) in probe.SOURCES and probe.config():
+            _, unread = route_pick.refresh_quota(text, (runner,), route_pick.routing_evidence(text))
+            if runner in unread and quota_exception is None and probe.config():
+                sys.exit(f"ledger: refused: quota unread; run quota_probe.py read --family {unread[runner]}")
         source = dm.load_source(text)
         repo = route_pick.repository(args.checkout)
         if args.kind == "review":
@@ -1849,9 +1854,16 @@ def low_coordinator_quota(coordinator):
         current = qp.now()
         with qp.state_folder(read_only=True) as folder:
             cache = qp.read_cache(folder)
-            if any(qp.fresh(entry, current) and any(pool["remaining_fraction"] <= 0.10 for pool in entry["groups"])
-                   for entry in cache.get(agent, {}).values()):
-                return True
+            settings = qp.machine_settings.load(canonical_only=True)
+            threshold = qp.machine_settings.quota_threshold(settings)
+            floors = qp.weekly_floors(settings, environment=False)
+            for label, entry in cache.get(agent, {}).items():
+                floor = floors.get(f"{agent}/{label}")
+                if qp.fresh(entry, current) and any(
+                    qp.exact_percent(pool["remaining_fraction"]) < qp.routing_limit(pool["window"], threshold, floor)
+                    for pool in entry["groups"]
+                ):
+                    return True
             marked = qp.limit_markers(folder).get(agent)
             if marked:
                 try:
@@ -2938,7 +2950,7 @@ def build_parser(*, full_start_help=False):
     s.add_argument("--route-by", default="table", choices=ROUTE_BY)
     s.add_argument("--quota-exception", type=install_name, metavar="INSTALL",
                    help="use the typed or afk quota exception for this install")
-    s.add_argument("--budget", type=int, required=True, help="time budget in minutes")
+    s.add_argument("--budget", type=budget_minutes, required=True, help="time budget in minutes (1 to 240)")
     s.add_argument("--checkout", default=".", help="delegated checkout; only its hash is stored")
     s.add_argument("--details", action="store_true",
                    help="after the id, print the run's label:, slug: and log: (stem of its log files) lines")
@@ -3069,6 +3081,16 @@ def build_parser(*, full_start_help=False):
     c.add_argument("--background", action="store_true", help="a detached run: one at a time, prints nothing")
     c.set_defaults(func=cmd_clean_worktrees)
     return p
+
+
+def budget_minutes(value):
+    try:
+        minutes = int(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError("budget must be between 1 and 240 minutes")
+    if not 1 <= minutes <= 240:
+        raise argparse.ArgumentTypeError("budget must be between 1 and 240 minutes")
+    return minutes
 
 
 def main():

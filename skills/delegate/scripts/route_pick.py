@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Answer the routing query from the assignment matrix and local state only.
+"""Answer the routing query from the assignment matrix and quota evidence.
 
 A caller of the one resolver, `decision_matrix.py` (docs/specs/decision-matrix.md part G1): every candidate, model,
 effort and drop below comes from its reader; this script keeps only the arguments and the output format.
@@ -37,6 +37,7 @@ aliases (proposal P7). `--shape` names the `implement` row's shape. `--ui` selec
 is a confirmed matrix; the legacy reader keeps today's answers, where `--type` alone selects the visual rule.
 """
 import argparse
+from datetime import timedelta
 from contextlib import ExitStack, contextmanager
 from functools import cache
 import os
@@ -227,7 +228,8 @@ def routed_pick(text, work_type, level, author=None, quota_lines=(), dispatcher=
                         configured=configured, source=source, open_runs=open_runs, independent=assignment.borrowed)
         selected.note = result.note
         selected.drops = dm.dedupe_drops([(install, reason) for install, reason in result.drops
-                                          if reason.endswith(dm.RECORDED_SUFFIX)] + selected.drops)
+                                          if reason == dm.QUOTA_UNREAD or reason.endswith(dm.RECORDED_SUFFIX)]
+                                         + selected.drops)
         result = selected
     return review_result(assignment, result)
 
@@ -261,6 +263,8 @@ def review_result(assignment, result):
 
 
 def with_workspace_warning(result, install, reason):
+    if reason == dm.QUOTA_UNREAD:
+        return reason
     warning = dm.quota_probe.workspace_warning(result.quota_lines, family(install), install_labels(install))
     return f"{reason}; {warning}" if warning else reason
 
@@ -289,7 +293,9 @@ def lines(result, coordinator_install=None):
         answer.append(result.note)
     answer += [f"drop {agent}: {with_workspace_warning(result, agent, reason)}" for agent, reason in result.drops]
     if result.kind != "base-merge":
-        answer = answer[:MAX_LINES]
+        # Keep the ordinary output bound and report every install blocked by the freshness gate.
+        answer = answer[:MAX_LINES] + [line for line in answer[MAX_LINES:]
+                                      if line.endswith(f": {dm.QUOTA_UNREAD}")]
     if not rows and (wait := dm.recorded_wait(result.drops)):
         answer.append(wait)
     return answer
@@ -319,6 +325,70 @@ def routing_evidence(text, *, environment=True):
     lines, labels = quota_probe.routing_evidence(snap=config.settings.snapshot_for(text), include_expired=True,
                                                  environment=environment)
     return dm.with_recorded_quota(lines), labels
+
+
+QUOTA_AGE_MINUTES = 30
+
+
+def refresh_quota(text, installs, evidence):
+    """Read each overdue probe family once, then judge the stored evidence, not the command's status."""
+    qp = dm.quota_probe
+
+    def unread(lines):
+        current = qp.now()
+        cutoff = current - timedelta(minutes=QUOTA_AGE_MINUTES)
+        fresh = {(match[1], match[2]) for line in lines
+                 if (match := qp.READING.fullmatch(line)) and "unverified" not in match[4]
+                 and cutoff <= qp.timestamp(match[3]) <= current}
+        fresh.update(("claude", match[1]) for line in lines if (match := qp.UNLIMITED.fullmatch(line)))
+        return {install: agent for install in installs
+                if (agent := qp._agent(family(install))) in qp.SOURCES
+                and all((agent, label) not in fresh for label in install_labels(install) or ("default",))}
+
+    attempted = set()
+    while True:
+        due = unread(evidence[0])
+        pending = dict.fromkeys(agent for agent in due.values() if agent not in attempted)
+        if not pending:
+            return evidence, due
+        for agent in pending:
+            qp.read_family(agent, QUOTA_AGE_MINUTES)
+        attempted.update(pending)
+        evidence = routing_evidence(text)
+
+
+def quota_candidates(text, work_type, level, options):
+    """The resolver's candidates before quota and same-family filtering."""
+    kind = legacy_kind(options["kind"], options["shape"])
+    source = options["source"]
+    levels = (level,)
+    kinds = (options["kind"],)
+    if kind.endswith("-review") and options["author"] and work_type is None:
+        # Independent reviews can borrow a nearby level. Docs and UI can use the code row.
+        if source.state == "matrix" or source.state in ("legacy", "legacy-newer"):
+            levels = range(1, 6)
+        if kind in ("docs-review", "ui-review"):
+            kinds += ("code-review",)
+
+    if source.state in ("matrix", "none") and kind != "base-merge":
+        if options["retry"]:
+            return ()  # The confirmed route needs a retry cursor, which pick cannot supply.
+        data = source.data if source.state == "matrix" else dm.default_data(text)
+        ctx = dm.Context(text, data, source.state, options["dispatcher"])
+        if options["repo"] is not None and source.state == "matrix":
+            ctx.override, _ = dm.read_override(options["repo"], data, text)
+        return dict.fromkeys(member for row_kind in kinds for at in levels
+                            for _, cands, _ in dm.configured_phases(
+                                ctx, row_of(row_kind, options["shape"]), at, work_type, options["ui"])
+                            for cand in cands if not cand.drop
+                            for member in cand.members if family(member) not in ctx.unreached)
+    if source.state in ("invalid", "unsupported") and not source.legacy:
+        return ()
+    return dict.fromkeys(run.agent for review_kind in kinds for at in levels
+                        for run in dm.legacy_runs(text, (), legacy_kind(review_kind, options["shape"]), at,
+                                                  work_type, options["dispatcher"], options["retry"],
+                                                  author=options["author"] if kind == "base-merge" else None)
+                        if not run.drop)
 
 
 def repository(checkout):
@@ -374,11 +444,18 @@ def answer(work_type, level, author=None, dispatcher=None, kind="implement", ret
         with quota_authority(quota_exception, os.getcwd()):
             pass  # A query checks an afk grant without spending it.
     text = host_text()
-    lines, configured = routing_evidence(text)
-    return routed_pick(text, work_type, level, author=author, quota_lines=lines, dispatcher=dispatcher,
-                       configured=configured, kind=kind, retry=retry, author_model=author_model, shape=shape, ui=ui,
-                       source=dm.load_source(text), open_runs=dm.ledger_counts, repo=repository("."),
-                       quota_exception=quota_exception)
+    options = dict(author=author, dispatcher=dispatcher, kind=kind, retry=retry, author_model=author_model,
+                   shape=shape, ui=ui, source=dm.load_source(text), open_runs=cache(dm.ledger_counts),
+                   repo=repository("."), quota_exception=quota_exception)
+    evidence = routing_evidence(text)
+    unread = {}
+    if dm.quota_probe.config():
+        evidence, unread = refresh_quota(text, quota_candidates(text, work_type, level, options), evidence)
+    lines, configured = evidence
+    if unread and dm.quota_probe.config():
+        missing = [dm.QUOTA_UNREAD_PREFIX + install for install in unread if install != quota_exception]
+        lines = missing + list(lines)
+    return routed_pick(text, work_type, level, quota_lines=lines, configured=configured, **options)
 
 
 def build_parser():

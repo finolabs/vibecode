@@ -29,7 +29,7 @@ The deferred tests row of the `/setup project` table shows the effective value; 
 
 ## Unit reviews and tests on request
 
-Advanced offers Full or Light for release units and “Test only when asked”. Show the current values and follow [the setters and approval](../project-settings.md#unit-reviews).
+Advanced offers Full or Light for release units and “Test only when asked”. Light units use a build or syntax check to merge and group code and security review after the version’s full suite. On the owner’s request, `Unit review level: Large` brings the reviews due forward. Show the current values and follow [the setters and approval](../project-settings.md#unit-reviews).
 
 ## Hosted CI
 

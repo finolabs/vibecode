@@ -500,9 +500,8 @@ class RouteTest(unittest.TestCase):
         def line(remaining, window="weekly", floor=None):
             return (f"Quota claude/work: measured {qp.stamp(now)}; week-all {window}: {remaining}% remaining, "
                     f"resets {reset}" + (f"; weekly floor {floor}%" if floor else ""))
-        # The floor is a routing preference: the install is a reserve, never out (routing-resolver.md decision 5).
-        self.assertEqual(route.blocked_families([line(14, floor=15)], now), set())
-        self.assertEqual(qp.quota_state([line(14, floor=15)], "claude", current=now), "reserve")
+        self.assertEqual(route.blocked_families([line(14, floor=15)], now), {"claude"})
+        self.assertEqual(qp.quota_state([line(14, floor=15)], "claude", current=now), "out")
         self.assertEqual(qp.quota_state([line(15, floor=15)], "claude", current=now), "ok")
         self.assertEqual(route.blocked_families([line(15, floor=15)], now), set())
         self.assertEqual(route.blocked_families([line(14)], now), set())
@@ -622,27 +621,29 @@ class HigherModelRouteTest(unittest.TestCase):
 
     def test_the_holder_stays_and_the_row_names_its_run(self):
         row = ("claude", "agent", "assigned-higher-model-one-run-two-comments", "claudealt", "claude-fable-5-2", "effort=medium")
-        self.assertEqual(self.pick(self.work()), [row, row])
-        self.assertEqual(self.pick(self.work(), kinds=("code",)), [row[:2] + ("assigned-higher-model",) + row[3:]])
+        spent = [self.quota("codex", "default", 0, pool="codex")]
+        self.assertEqual(self.pick(self.work(), spent), [row, row])
+        self.assertEqual(self.pick(self.work(), spent, kinds=("code",)), [row[:2] + ("assigned-higher-model",) + row[3:]])
         # No reading is unknown, which excludes nothing; the default install's quota says nothing about the holder.
-        self.assertEqual(self.pick(self.work(), [self.quota("claude", "default", 2)]), [row, row])
+        self.assertEqual(self.pick(self.work(), spent + [self.quota("claude", "default", 2)]), [row, row])
         # Fable counts without complete evidence of the author's model, unless it wrote part of the change.
-        self.assertEqual(self.pick(self.work(), ranks={"claude": (0, False)}), [row, row])
+        self.assertEqual(self.pick(self.work(), spent, ranks={"claude": (0, False)}), [row, row])
 
     def test_an_owner_marked_default_is_the_codex_review_pin(self):
         # Spec decision 37 (owner decision 10/12/2026): the level-5 Codex default of the code and security rows counts
         # as `pin=explicit`; an unmarked default (level 4, Sol over a Terra author) still supplies no pin.
         from datetime import date
         data = {"schema": 1, "consent": "2026-12-07", "source": {"legacy_digest": None, "converted": None},
-                "installs": {name: {"levels": [1, 5]} for name in ("claude", "codex", "antigravity")}, "rows": {}}
-        text = host()
+                "installs": {name: {"levels": [1, 5]} for name in ("claude", "codex")}, "rows": {}}
+        text = host(("claude", "codex"))
         confirmed = route.dm.source_state(text, json.dumps(data).encode(), date(2026, 12, 9))
         self.assertEqual(confirmed.state, "matrix")
         sol = {"codex": (route.model_rank("codex", "gpt-6.2-sol"), True)}
         row = ("codex", "headless", "assigned-higher-model", "codex", "gpt-6.3-astra", "effort=medium")
         for kind in ("code", "security"):
             with self.subTest(kind=kind):
-                self.assertEqual(self.pick(text, author="codex", ranks=sol, level=5, kinds=(kind,), source=confirmed),
+                self.assertEqual(self.pick(text, [self.quota("claude", "default", 0)],
+                                           author="codex", ranks=sol, level=5, kinds=(kind,), source=confirmed),
                                  [row])
         terra = {"codex": (route.model_rank("codex", "gpt-6.1-terra"), True)}
         rows = self.pick(text, author="codex", ranks=terra, level=4, kinds=("code",), source=confirmed)
@@ -651,15 +652,18 @@ class HigherModelRouteTest(unittest.TestCase):
     def test_state_none_keeps_the_owner_marked_codex_pin(self):
         # Code review B7 of PR 529: with neither file nor section the default rows still hold decision 37's pin, and
         # every other choice keeps the legacy order (the default rows' family order stays deferred).
-        text = host()
+        text = host(("claude", "codex"))
         none = route.dm.source_state(text, None)
         self.assertEqual(none.state, "none")
         sol = {"codex": (route.model_rank("codex", "gpt-6.2-sol"), True)}
         row = ("codex", "headless", "assigned-higher-model", "codex", "gpt-6.3-astra", "effort=medium")
         for kind in ("code", "security"):
             with self.subTest(kind=kind):
-                self.assertEqual(self.pick(text, author="codex", ranks=sol, level=5, kinds=(kind,), source=none),
+                self.assertEqual(self.pick(text, [self.quota("claude", "default", 0)],
+                                           author="codex", ranks=sol, level=5, kinds=(kind,), source=none),
                                  [row])
+                self.assertEqual(self.pick(text, author="codex", ranks=sol, level=5, kinds=(kind,), source=none),
+                                 [("claude", "agent", "capability")])
         terra = {"codex": (route.model_rank("codex", "gpt-6.1-terra"), True)}
         rows = self.pick(text, author="codex", ranks=terra, level=4, kinds=("code",), source=none)
         self.assertEqual(rows[0][:3], ("claude", "agent", "capability"))
@@ -687,6 +691,26 @@ class HigherModelRouteTest(unittest.TestCase):
             C("antigravity", "claude-opus-5-5"), C("antigravity", "gemini-4-carbon"), C("codex", "gpt-6.2-sol")]}})
         self.assertEqual(self.pick(host(), author="claude", level=3, kinds=("code",), source=source),
                          [("antigravity", "headless", "assigned")])
+
+    def cross_family_fixture(self, text):
+        source = self.confirmed(text, {"review.code": {"1-4": {"default": True}, "5": [
+            {"install": "codex", "model": "gpt-6.3-astra", "effort": "medium"},
+            {"install": "claude", "model": "claude-fable-5-2", "effort": "medium"},
+            {"install": "antigravity", "model": "gemini-4-carbon", "effort": "medium"}]}})
+        return dict(author="codex", ranks={"codex": (3, True)}, level=5, kinds=("code",), source=source)
+
+    def test_cross_family_reviewer_precedes_the_higher_role_pin(self):
+        text = host()
+        lines = [self.quota("claude", "default", 80)]
+        self.assertEqual(self.pick(text, lines, **self.cross_family_fixture(text)),
+                         [("claude", "agent", "capability")])
+
+    def test_higher_role_pin_survives_unreachable_and_depleted_alternatives(self):
+        from tests.decision_matrix_fixture import machine, reach
+        text = machine() + reach(blocked=("antigravity",))
+        lines = [self.quota("claude", "default", 0)]
+        self.assertEqual(self.pick(text, lines, dispatcher="claude", **self.cross_family_fixture(text)),
+                         [("codex", "headless", "assigned-higher-model", "codex", "gpt-6.3-astra", "effort=medium")])
 
     def test_a_docs_review_follows_the_dispatching_coordinator(self):
         # Code review B1 of PR 529: the docs owner is checked from the coordinator that dispatches, not the one the
@@ -734,7 +758,9 @@ class HigherModelRouteTest(unittest.TestCase):
                                                         "code-review, security-review; roles code-review, security-review")
         self.assertEqual({r[0] for r in self.pick(astra, author="codex", ranks={"codex": (3, True)})}, {"claude"})
         real = astra.replace("gpt-6-astra", "gpt-6.2-astra")
-        self.assertEqual(self.pick(real, author="codex", ranks={"codex": (3, True)})[0][3:], ("codex", "gpt-6.2-astra", "effort=high"))
+        spent = [self.quota("claude", "default", 0)]
+        self.assertEqual(self.pick(real, spent, author="codex", ranks={"codex": (3, True)})[0][3:],
+                         ("codex", "gpt-6.2-astra", "effort=high"))
 
     def test_docs_and_ui_never_take_the_code_role_s_exception(self):
         for more in (("codex: levels 1-5; roles ui-review, docs-review",), ("codex: levels 1-5",)):
@@ -744,14 +770,17 @@ class HigherModelRouteTest(unittest.TestCase):
         own = self.work("claude-fable-5-2 for ui-review", "ui-review", "codex: levels 1-5; roles code-review, security-review")
         self.assertEqual(self.pick(own, kinds=("code", "ui")), [
             ("codex", "headless", "assigned"),
+            ("codex", "headless", "capability")])
+        self.assertEqual(self.pick(own, [self.quota("codex", "default", 0, pool="codex")], kinds=("ui",)), [
             ("claude", "agent", "assigned-higher-model", "claudealt", "claude-fable-5-2", "effort=high")])
 
     def test_one_run_needs_one_install_and_one_model(self):
         both = "claude-mythos-5-2 for security-review, levels 5-5 | " + self.FABLE
-        rows = self.pick(self.work(both), level=5)
+        spent = [self.quota("codex", "default", 0, pool="codex")]
+        rows = self.pick(self.work(both), spent, level=5)
         self.assertEqual([r[2:5] for r in rows], [("assigned-higher-model", "claudealt", "claude-fable-5-2"),
                                                   ("assigned-higher-model", "claudealt", "claude-mythos-5-2")])
-        self.assertTrue(all(r[2].endswith("two-comments") for r in self.pick(self.work(both), level=4)))
+        self.assertTrue(all(r[2].endswith("two-comments") for r in self.pick(self.work(both), spent, level=4)))
         # A Codex author: two Claude lines with their own pins, then one line with two pins, are two runs.
         split = host(("claude", "codex")) + self.matrix(
             "claude: levels 1-5; models claude-sonnet-5-5 for code-review; roles code-review",
@@ -826,7 +855,8 @@ class HigherModelRouteTest(unittest.TestCase):
     def test_an_antigravity_higher_model_runs_where_its_model_can_be_chosen(self):
         text = host(("claude", "antigravity")) + self.matrix(
             "claude: levels 1-5", "antigravity: levels 1-5; model gemini-4-carbon-high; roles code-review, security-review")
-        rows = self.pick(text, author="antigravity", ranks={"antigravity": (2, True)})
+        rows = self.pick(text, [self.quota("claude", "default", 0)], author="antigravity",
+                         ranks={"antigravity": (2, True)})
         self.assertEqual(set(rows), {("antigravity", "headless", "assigned-higher-model-one-run-two-comments", "antigravity",
                                       "gemini-4-carbon-high", "effort=high")})
         # Every other Antigravity review is headless too (owner decision 09/12/2026).
@@ -922,34 +952,44 @@ class SharedQuotaTest(unittest.TestCase):
         self.assertTrue(all(r[2].startswith("same-family") for r in rows))
 
     def test_the_decision_keeps_the_cached_precision(self):
-        # Round-2 review of PR 418: a fresh 9.6% is below 10%, so the line keeps a decimal instead of rounding to 10%.
-        for fraction, text, state in ((.096, "9.6%", "out"), (.0996, "9.9%", "out"), (.1, "10%", "ok"),
+        # Round-2 review of PR 418: the displayed precision keeps readings just under the threshold out.
+        for fraction, text, state in ((.046, "4.6%", "out"), (.0496, "4.9%", "out"), (.05, "5%", "ok"),
                                       (.104, "10.4%", "ok"), (.29, "29%", "ok"), (1, "100%", "ok")):
             with self.subTest(fraction=fraction):
                 self.assertEqual(qp.percent_text(fraction), text)
                 self.assertEqual(qp.quota_state(self.codex(80, text[:-1]), "codex"), state)
-        self.assertEqual(qp.quota_state(self.codex(80, "19.9", floor=20), "codex"), "reserve")
+        self.assertEqual(qp.quota_state(self.codex(80, "19.9", floor=20), "codex"), "out")
         self.assertEqual(qp.quota_state(self.codex(80, "20", floor=20), "codex"), "ok")
 
-    def test_weekly_floor_is_a_reserve_used_before_same_family(self):
-        # AC2: weekly 12% under a 20% floor: reserve, picked before the author's own family, never out.
-        lines = self.codex(80, 12, floor=20)
-        self.assertEqual(qp.quota_state(lines, "codex"), "reserve")
-        self.assertEqual(route.blocked_families(lines), set())
-        rows = route.route("claude", host(("claude", "codex")) + matrix(code="codex", security="codex", advisor="claude"), lines)
-        self.assertEqual([r[0] for r in rows], ["codex", "codex"])
-        # The implementation picker keeps dropping it, as the floor intends.
+    def test_threshold_applies_to_implementation_and_review(self):
         sys.path.insert(0, str(ROOT / "skills/delegate/scripts"))
         import route_pick
         text = host() + matrix(code="codex", security="codex", advisor="claude")
-        self.assertIn(("codex", "below weekly floor"), route_pick.pick(text, None, 3, quota_lines=lines).drops)
-        review = route_pick.pick(text, None, 3, author="claude", quota_lines=lines, kind="code-review")
-        self.assertEqual(route_pick.rank(review, "codex", "gpt-6.2-sol"), (1, None))
-        self.assertNotIn("codex", [a for a, _ in route_pick.pick(text, None, 3, quota_lines=self.codex(80, 50)).drops])
-        self.assertTrue(all(r[2].startswith("weekly-reserve") for r in rows))
-        # A family that is not held back still goes first.
-        rows = route.route("claude", host() + matrix(code="codex", security="codex", advisor="antigravity"), lines)
-        self.assertEqual([r[:1] + r[2:] for r in rows], [("antigravity", "capability-one-run-two-comments")] * 2)
+        for weekly, floor, threshold, expected in (
+            (7, None, "", "ok"), (7, 5, "", "ok"),
+            (7, None, "; threshold 10%", "out"), (4, 5, "", "out"), (15, 20, "", "out"),
+        ):
+            with self.subTest(weekly=weekly, floor=floor, threshold=threshold):
+                lines = [self.codex(80, weekly, floor)[0] + threshold]
+                self.assertEqual(qp.quota_state(lines, "codex"), expected)
+                for kind in ("implement", "code-review"):
+                    result = route_pick.pick(text, None, 3, author="claude", quota_lines=lines, kind=kind)
+                    if expected == "out":
+                        reason = "below weekly floor" if floor else "out of quota"
+                        self.assertIn(("codex", reason), result.drops)
+                    else:
+                        self.assertIn("codex", [name for name, _ in result.survivors])
+
+    def test_only_the_named_install_can_run_below_its_threshold_and_zero_still_drops(self):
+        import route_pick
+        text = host() + matrix(code="codex", security="codex", advisor="claude")
+        for left, expected in ((15, True), (0, False)):
+            with self.subTest(left=left):
+                lines = self.codex(80, left, floor=20)
+                for allowed in ("claude", "codex"):
+                    picked = route_pick.pick(text, None, 3, quota_lines=lines, quota_exception=allowed)
+                    self.assertEqual(any(name == "codex" for name, _ in picked.survivors),
+                                     expected and allowed == "codex")
 
     def test_app_model_parity_with_route_pick(self):
         # AC3: the app model's pool is unknown: out only when every pool is out, unknown when some are.
@@ -2225,6 +2265,27 @@ class VersionRouteTest(unittest.TestCase):
             code = route.main(["--kind", kind, "--pr", str(number), "--repo", self.repo.slug,
                                "--base", self.repo.base])
         return code, out.getvalue().splitlines(), error.getvalue()
+
+    def test_grouped_unit_routes_code_only_once_raised_or_base_requires_full(self):
+        import project_store
+        self.repo.commit({"AGENTS.md": "# Instructions\n"})
+        project_store.write_setting(self.repo.root, "unit-review", "light")
+        unit = self.repo.unit(2, {"auth/login.py": "line\n" * 2000})
+        code, lines, err = self.route(2, "code")
+        self.assertEqual((code, len(lines), err), (1, 1, ""), lines)
+        self.assertIn("version review", lines[0])
+        self.assertIn("Unit review level: Large", lines[0])
+        unit["body"] = "Unit review level: Large"
+        self.assertEqual(self.route(2, "code")[:2], (0, ["claude agent capability"]))
+
+        unit["body"] = ""
+        for branch in ("test-fix/v1.2.3/failing-test", "security-fix/v1.2.3/finding"):
+            unit["headRefName"] = branch
+            self.assertEqual(self.route(2, "code")[:2], (0, ["claude agent capability"]))
+
+        self.repo.commit({"AGENTS.md": "Unit reviews: full\n"})
+        self.repo.unit(3, {"AGENTS.md": "# Full line removed in this pull request\n"})
+        self.assertEqual(self.route(3, "code")[:2], (0, ["claude agent capability"]))
 
     def test_unit_security_refuses_until_the_router_marker_adds_it(self):
         unit = self.repo.unit(2, {"code.py": "unit\n"})

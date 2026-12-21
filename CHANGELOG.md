@@ -5,6 +5,21 @@ All notable changes to this plugin are documented here. The format follows [Keep
 ## [Unreleased]
 
 - Show exact Default assignments or keep saved routing, simplify quota and delegation setup, and lead help, doctor and update with what to do next.
+
+- Apply a 5% default quota threshold to implementation and review routing, with a machine setting and per-install weekly floors.
+
+- Admit light commands on macOS when pressure is unreadable and the free-memory estimate meets the configured minimum and the 4 GB floor through the swap-out window. Plain targeted unittests keep their own minimum.
+
+- Group Light unit reviews and tests at the version. Writers test changes once, and verification reuses passing receipts or batch modules at the same clean head.
+
+- Route code, security, UI and docs reviews across model families first. A qualifying higher-model role pin takes the review when no cross-family candidate for that kind and level is reachable with usable quota.
+
+- Keep filed gateway model IDs for installs that remain in the assignment matrix when setup converts it again.
+
+- Refresh quota older than 30 minutes in routing and dispatch when the probe is on. Drop or refuse installs that still lack a fresh reading, with allowances for API billing and authorized quota exceptions.
+
+- Limit dispatch budgets to 1–240 minutes at `ledger.py start`.
+
 - Know Antigravity's Gemini Helium: `gemini-helium` (with its effort suffix) is served and ranks level with Hydrogen, becomes the family's strong default, and every default cell that named `gemini-4-hydrogen` names `gemini-helium` at the same effort; Hydrogen stays served (decision 44 of the decision-matrix spec).
 - Refuse repeat tests at the same clean checkout and head, reuse exact-command passes in verification, and skip recorded modules in batches.
 - Find agent programs through PATH for delegation and probes so CLI upgrades work without rerunning quota setup.
@@ -13,7 +28,9 @@ All notable changes to this plugin are documented here. The format follows [Keep
 - The Default setup screen includes Token saver and turns it on with its one approval, writing `output_cut.enabled` the same way the Advanced question does. Advanced keeps its separate question.
 - Fix the Token saver (output cut) setting so it can preview and save.
 - Let a list the user confirms in the decision matrix hold any number of candidates; proposals keep at most four.
-- Keep `USER` and `LOGNAME` in a delegated run's environment so a second Claude install reaches its Keychain login (`run_env.py` and its copies).
+- Refuse a shared-sandbox Codex launch when the last-message file is outside the policy's writable directory grants.
+- Refuse explicit Codex read-only and workspace-write sandbox modes inside the shared sandbox unless the command supplies Codex's bypass flag.
+- Keep `USER` and `LOGNAME` in a delegated run's environment so a second Claude install reaches its Keychain login (`run_env.py` and its copies). Settings that already list them stay valid.
 
 ## [0.4.1] - 2026-12-21
 
@@ -21,7 +38,7 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 - `/setup` and `/setup project` offer Default, with one screen and one approval, or Advanced, with a settings table and separate grants such as review posting and Antigravity test commands. Writers still check their own token or digest. `/setup doctor` offers fixes individually, including `convert` and `rollback`. Older commands open the matching rows. The scope question, beginner path, Quick and feature menu are gone. Auto-merge requires a separate explicit request. [Setup spec](docs/specs/setup-simple.md)
 - The Git row in `/setup project` previews local excludes and config, shared ignore removals and stale pre-push hook repair. Approved shared ignore removals make one commit. Doctor checks those settings, the main checkout and merged worktrees. Setup never pushes.
-- Default enables Light units where supported. Tiny needs a build or syntax check, Small needs affected tests, and Large also needs reviews due by content. Current-head evidence is required. `LIGHT UNIT MERGE OK` permits merging into the release branch under the repository’s rules. Advanced offers Full, Light and tests on request.
+- Default enables Light units where supported. Tiny is the default, Small and Large are explicit raises, and Large brings reviews due by content forward. Current-head evidence is required. `LIGHT UNIT MERGE OK` permits merging into the release branch under the repository’s rules. Advanced offers Full, Light and tests on request.
 - Edit review and planning roles in the assignment rows of `/setup delegation`. The old shortcut opens delegation with a notice. Instruction checks and project review posting keep their separate approvals.
 - Setup shows the recommended assignment rows before the settings approval, then prepares the writer preview after the approved scan is saved.
 - Review posting requires the separate project grant. `/setup doctor` reports posting authority separately from gate adoption.

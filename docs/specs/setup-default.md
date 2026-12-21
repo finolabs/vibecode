@@ -12,18 +12,16 @@ Default combines the quota probe, load guard, heavy-job gate, instruction check,
 
 Usage metrics, same-family security fallback, review posting, afk and the separate auto-merge permission are outside the Default approval. Advanced retains a settings table and separate grants. It also offers a tests-on-request choice. The writer reports “not tested” until the user requests tests. Required repository and hosted checks still apply, and the unit follows Full merge authority.
 
-## Light units
+## Grouped units
 
-An approved project setting `unit-review` overrides the user's `release_flow.unit_review`. With neither, Full applies. Full keeps the existing review and check behavior, with merges on the owner's go or under auto-merge. Unreadable or unapproved project settings also keep Full. With release branches on, `merge_check.py` uses the exact base commit of the unit to read the root agent context. A standalone `Unit reviews: full` or `Test policy: on request` there, a missing context or an unreadable context keeps Full. The plugin's own repository records Full.
+An approved project setting `unit-review` overrides the user's `release_flow.unit_review`. With neither, or with unreadable or unapproved project settings, Full applies. Full keeps per-unit reviews and merges on the owner's go or under auto-merge. On a release branch the gate reads root instructions at the unit's exact base. `Unit reviews: full`, `Test policy: on request`, missing or unreadable instructions, or a removed or replaced root policy line keep the Full gate. An existing `Sensitive unit path:` line is still read as a policy line for that check.
 
-Light counts additions plus deletions against the unit's merge base. The count includes instruction files, code under documentation folders and dependency lists. It excludes documents, tests, lock files and named generated files. Both names of a rename are considered. A binary or submodule change on a counted path makes the unit Large. A path for sign-in, permissions, payments, personal data, migrations or secrets makes a unit Large even at one line. The repository can add patterns in its base agent context, one `Sensitive unit path: <glob>` per line. A writer can raise a level with `Unit review level: Small` or `Unit review level: Large` in the pull request body. Changes that remove or replace a root policy line withhold Light. Drafts are ineligible for `LIGHT UNIT MERGE OK`. Content whose sensitivity is not visible in the path needs agent judgment.
-
-| Level | Changed code lines | Evidence |
+| Level | Selected by | Evidence |
 | --- | --- | --- |
-| Tiny | Up to 50 | Build or syntax check |
-| Small | 51 to 500 | One run of the existing affected tests by the writer |
-| Large | Above 500 or any sensitive path | That test run and a review of each kind due by content, with security at the version |
+| Tiny | Default | Passing build or syntax check at the unit head |
+| Small | `Unit review level: Small` in the body | The writer's affected tests once |
+| Large | `Unit review level: Large` in the body on the owner's request | The writer's affected tests and reviews due by content |
 
-Only failed tests rerun within a unit. No new test is required. Where there is no matching test, use the build or syntax check and report “not tested”. Explicit review kinds in the router marker still apply. The merge check needs a receipt for the head or a passed hosted check at that head, along with the counted head reviews due. Its own hosted status is excluded as evidence. Running and failed hosted checks block. The coordinator can merge a light unit pinned to the head named by `LIGHT UNIT MERGE OK` when each review due also passes the independence checks at that head. Host permission rules still apply.
+Writers run the tests of their changes once during implementation. Parallel worktrees and pull requests can land independently. Optional unit review is brought forward by raising the level in the pull request body. With no matching test, use the build or syntax check and report “not tested”. An explicit review kind in the router marker still applies. The gate excludes its own hosted status and blocks on running or failed hosted checks. With a clean merge and passing head evidence, `LIGHT UNIT MERGE OK` lets the coordinator merge without asking. Counted reviews must be independent and findings resolved before this verdict.
 
-The release-stage script skips `unit-review` for a light unit with no review due and no open findings. A counted `REWORK` with open findings at this or an earlier head withholds `LIGHT UNIT MERGE OK`. Version coverage still counts approvals from reviewed units. Unreviewed commits go to the release head's code reviewer, with a security pass for the whole version and a clean full run at the head. After fixes rerun failed and affected modules, then finish with the required full run. The release pull request waits for the owner's go.
+`release_stage.py` sends a ready unit with no review due straight to `unit-merge`. When all units land, run the full suite including end-to-end tests, then one version review pass for code and security. Earlier counted approvals cover their reviewed commits. A fix after review gets only the checks and review of the fix. The release pull request waits for the owner's go.

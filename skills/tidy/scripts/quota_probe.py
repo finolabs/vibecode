@@ -257,7 +257,7 @@ def parse_floors(value, agents, folders, homes=None):
     """{"<family>/<label>": percent} from a `Weekly floor` value such as `claude/work=15, codex/default=20`.
 
     Each install names a recorded agent (a Claude label from `Claude config`, `default` for the others) once, with a
-    whole percent of weekly quota remaining from 10 to 95: below it the install counts as out of quota for routing."""
+    whole percent of weekly quota remaining from 5 to 95: below it the install counts as out of quota for routing."""
     floors = {}
     for item in value.split(", "):
         match = FLOOR.fullmatch(item)
@@ -265,7 +265,7 @@ def parse_floors(value, agents, folders, homes=None):
             raise ValueError("weekly floor")
         family, label, percent = match[1], match[2], int(match[3])
         known = folders if family == "claude" else homes if family == "codex" and homes else {"default": None}
-        if family not in agents or label not in known or not 10 <= percent <= 95 or f"{family}/{label}" in floors:
+        if family not in agents or label not in known or not DEFAULT_THRESHOLD <= percent <= 95 or f"{family}/{label}" in floors:
             raise ValueError("weekly floor")
         floors[f"{family}/{label}"] = percent
     return floors
@@ -1071,9 +1071,10 @@ def no_limits(folder, snap=None):
 
 # The quota decision for cached readings and rate-limit markers (docs/specs/routing-resolver.md).
 # It reads `status_lines` output only. Recorded run outcomes are handled by the routing resolver.
-OUT_PERCENT = 10  # a pool below this whole percent remaining is spent: the install is out, for routing and evidence
+DEFAULT_THRESHOLD = machine_settings.DEFAULT_QUOTA_THRESHOLD
+OUT_PERCENT = 10  # Raw quota evidence for same-family security fallback.
 CLAUDE_POOLS = {"session", "week-all"}  # `week-model` has no mapping to the routed model
-STATES = ("ok", "unknown", "reserve", "out")
+STATES = ("ok", "unknown", "out")
 READING = re.compile(r"Quota (claude|codex|agy)/([^:]+): measured ([^;]+); (.+)")
 POOL = re.compile(r"([a-zA-Z0-9_-]+) ([^:;]+): (\d+(?:\.\d+)?)% remaining, resets ([^ ;]+)")
 MARKED = re.compile(r"Quota (claude|codex|agy): rate-limit marker ([^;]+); out of quota until ([^ ]+) \(advisory\)")
@@ -1084,25 +1085,38 @@ def _agent(family):
     return "agy" if family == "antigravity" else family
 
 
-def install_state(body, measured, family, pool=None, current=None, *, quota_exception=False):
-    """One install's state from the text after `measured <time>; ` of its status line.
+def routing_limit(window, threshold, floor):
+    return floor if window == "weekly" and floor is not None else threshold
 
-    `unknown`: the reading is stale, from the future or unparsable. `out`: a pool the run spends is below
-    `OUT_PERCENT`; for Antigravity with no known model pool (`pool` None: the `app`, unset or default model) only when
-    every bucket of every pool is (several buckets can share a pool name), and `unknown` when some are. `reserve`: not out, and a weekly pool it spends is below the user's
-    weekly floor (a routing preference, never evidence). `ok` otherwise."""
+
+def reading_thresholds(body):
+    """Split a status reading into its pool text, machine threshold and optional weekly floor."""
+    groups, marker, value = body.partition("; threshold ")
+    threshold = int(value.removesuffix("%")) if marker else DEFAULT_THRESHOLD
+    groups, marker, value = groups.partition("; weekly floor ")
+    floor = int(value.removesuffix("%")) if marker else None
+    if not DEFAULT_THRESHOLD <= threshold <= 95 or floor is not None and not DEFAULT_THRESHOLD <= floor <= 95:
+        raise ValueError("quota threshold")
+    return groups, threshold, floor
+
+
+def install_state(body, measured, family, pool=None, current=None, *, quota_exception=False):
+    return install_decision(body, measured, family, pool, current, quota_exception=quota_exception)[0]
+
+
+def install_decision(body, measured, family, pool=None, current=None, *, quota_exception=False):
+    """The state and drop reason for one install's cached quota reading."""
     current = current or now()
     if "unverified" in body or "reset passed at" in body:
-        return "unknown"
-    floor = re.search(r"; weekly floor (\d+)%(?= \(|$)", body)
-    body = re.sub(r"; weekly floor \d+%(?= \(|$)", "", body)
-    pools = [POOL.fullmatch(part) for part in body.split("; ")]
+        return "unknown", None
     try:
+        groups, threshold, floor = reading_thresholds(body)
+        pools = [POOL.fullmatch(part) for part in groups.split("; ")]
         if not pools or not all(pools) or not fresh({"measured": measured, "groups": [
                 {"window": p[2], "reset_time": p[4]} for p in pools]}, current):
-            return "unknown"
+            return "unknown", None
     except (ValueError, TypeError):
-        return "unknown"
+        return "unknown", None
     if family == "claude":
         spent = [p for p in pools if p[1] in CLAUDE_POOLS]
     elif family == "antigravity" and pool is not None:
@@ -1110,34 +1124,28 @@ def install_state(body, measured, family, pool=None, current=None, *, quota_exce
     else:
         spent = pools
     if not spent:
-        return "unknown" if family == "antigravity" and pool is not None else "ok"
+        return ("unknown" if family == "antigravity" and pool is not None else "ok"), None
     if quota_exception:
-        return "out" if any(float(p[3]) == 0 for p in spent) else "ok"
-    low = [p for p in spent if float(p[3]) < OUT_PERCENT]
-    if family == "antigravity" and pool is None:
-        if low and len(low) == len(spent):
-            return "out"
-        if low:
-            return "unknown"
-    elif low:
-        return "out"
-    weekly = max(OUT_PERCENT, int(floor[1])) if floor else OUT_PERCENT
-    if any(p[2] == "weekly" and float(p[3]) < weekly for p in spent):
-        return "reserve"
-    return "ok"
+        return ("out", "out of quota") if any(float(p[3]) == 0 for p in spent) else ("ok", None)
+    low = [p for p in spent if float(p[3]) < routing_limit(p[2], threshold, floor)]
+    if not low:
+        return "ok", None
+    if family == "antigravity" and pool is None and len(low) != len(spent):
+        return "unknown", None
+    reason = "below weekly floor" if floor is not None and all(p[2] == "weekly" for p in low) else "out of quota"
+    return "out", reason
 
 
-def quota_state(lines, family, *, pool=None, labels=None, configured=None, current=None, quota_exception=False):
-    """`ok`, `unknown`, `reserve` or `out` for one family (or the one install `labels` names) from status lines.
+def quota_state(lines, family, **options):
+    return quota_decision(lines, family, **options)[0]
 
-    Out: a live rate-limit marker, or every expected install out. Expected installs: `configured` when it names any
-    (the canonical quota config's labels of the family, which `configured_labels` reads), else the installs that have
-    a status line. A missing reading is `unknown`. The family's state is the best of its installs: `ok`, then
-    `unknown`, then `reserve`, then `out`."""
+
+def quota_decision(lines, family, *, pool=None, labels=None, configured=None, current=None, quota_exception=False):
+    """The best expected install's state, or out for a live rate-limit marker."""
     current = current or now()
     agent = _agent(family)
     if agent not in SOURCES:
-        return "unknown"
+        return "unknown", None
     quota_exception = quota_exception and labels is not None
     readings, unlimited_labels = {}, set()
     for line in lines:
@@ -1145,14 +1153,14 @@ def quota_state(lines, family, *, pool=None, labels=None, configured=None, curre
         if marker:
             try:
                 if marker[1] == agent and timestamp(marker[2]) <= current < timestamp(marker[3]):
-                    return "out"
+                    return "out", "out of quota"
             except ValueError:
                 pass
             continue
         unlimited = UNLIMITED.fullmatch(line)
         if unlimited and agent == "claude":
             # A live "no plan limits" record wins over a cached reading of the same install, which it supersedes.
-            readings[unlimited[1]] = "ok"
+            readings[unlimited[1]] = ("ok", None)
             unlimited_labels.add(unlimited[1])
             continue
         match = READING.fullmatch(line)
@@ -1160,11 +1168,11 @@ def quota_state(lines, family, *, pool=None, labels=None, configured=None, curre
             excepted = quota_exception and match[2] in labels
             if not excepted and match[2] in unlimited_labels:
                 continue
-            state = install_state(match[4], match[3], family, pool, current, quota_exception=excepted)
-            if excepted and state == "out":
-                return "out"  # A matching zero cannot be hidden by another label for this install.
+            decision = install_decision(match[4], match[3], family, pool, current, quota_exception=excepted)
+            if excepted and decision[0] == "out":
+                return decision  # A matching zero cannot be hidden by another label for this install.
             if match[2] not in unlimited_labels:
-                readings[match[2]] = max(readings.get(match[2], state), state, key=STATES.index)
+                readings[match[2]] = max(readings.get(match[2], decision), decision, key=decision_rank)
     if labels is not None:
         # One install known under several labels (`route_pick`: `default` or `claude`): the labels that have a line.
         expected = {label for label in labels if label in readings} or set(labels)
@@ -1173,9 +1181,13 @@ def quota_state(lines, family, *, pool=None, labels=None, configured=None, curre
     else:
         expected = set(readings)
     if not expected:
-        return "unknown"
-    states = [readings.get(label, "unknown") for label in expected]
-    return min(states, key=STATES.index)
+        return "unknown", None
+    return min((readings.get(label, ("unknown", None)) for label in expected), key=decision_rank)
+
+
+def decision_rank(decision):
+    state, reason = decision
+    return STATES.index(state), reason == "out of quota"
 
 
 # The merge check's same-family fallback evidence (docs/specs/routing-resolver.md decision 12, owner decision
@@ -1328,11 +1340,12 @@ def short_window_state(lines, family, labels, pool=None):
         if (match.groups()[:3] not in verified or timestamp(match[3]) < current - FRESH_EVIDENCE
                 or install_state(match[4], match[3], family, pool, current) != "ok"):
             return None
-        groups = [group for part in match[4].split("; ") if (group := POOL.fullmatch(part))]
+        body, threshold, _ = reading_thresholds(match[4])
+        groups = [group for part in body.split("; ") if (group := POOL.fullmatch(part))]
         short = [float(group[3]) for group in groups if group[2] == "5h"]
         if agent == "claude" and not short:
             return None  # Claude can omit the session group even when a 5-hour limit applies.
-        if short and max(short) < OUT_PERCENT:
+        if short and max(short) < threshold:
             return None
         states.add(bool(short))
     return states.pop() if len(states) == 1 else None
@@ -1372,6 +1385,7 @@ def status_lines(strict=False, *, snap=None, environment=True, include_expired=F
             end = limited_until(agent, marked, cache, now(), backoffs)
             if end:
                 lines.append(f"Quota {agent}: rate-limit marker {marked}; out of quota until {stamp(end)} (advisory)")
+        threshold = machine_settings.quota_threshold(snap)
         floors = weekly_floors() if snap is None and environment else weekly_floors(snap, environment=environment)
         for agent, labels in cache.items():
             for label, entry in labels.items():
@@ -1384,6 +1398,7 @@ def status_lines(strict=False, *, snap=None, environment=True, include_expired=F
                 floor = floors.get(f"{agent}/{label}")
                 lines.append(f"Quota {agent}/{label}: measured {entry['measured']}; {pools}" +
                              (f"; weekly floor {floor}%" if floor else "") +
+                             (f"; threshold {threshold}%" if threshold != DEFAULT_THRESHOLD else "") +
                              (" (unverified: reset passed or future measurement)" if not fresh(entry, current) else ""))
                 if changed is not None and routing_fresh(entry, agent, label, backoffs, current, changed):
                     lines.append(f"Fresh cached quota {agent}/{label}: {entry['measured']}")
@@ -1414,7 +1429,8 @@ def routing_evidence(*, environment=True, snap=None, include_expired=False):
     def binding(snap):
         executable = config(snap) if environment else canonical_config(snap=snap)
         return (snap.state("quota_probe"), machine_settings.quota_revision(snap),
-                canonical_config(inventory=True, snap=snap), executable, weekly_floors(snap, environment=environment))
+                canonical_config(inventory=True, snap=snap), executable, weekly_floors(snap, environment=environment),
+                machine_settings.quota_threshold(snap))
 
     labels = configured_labels(snap=after)
     if binding(before) != binding(after) or after.state("quota_probe") in {"missing", "invalid", "unsupported"}:
