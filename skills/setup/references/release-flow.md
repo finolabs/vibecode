@@ -1,5 +1,7 @@
 # Release flow setup
 
+The agent passes preview tokens and digests between commands. Never ask the user to type one. If the host denies the approved write, give the user one complete command to copy, with all paths and values filled in.
+
 Use [interview.md](interview.md) for the previews and decisions below (advisory, agent judgment). Use the selected user or project scope for questions 1 and 2. Questions 3 and 4 need a repository. Pending answers grant nothing.
 
 From a checkout, `dev_build.py show` (in the `verify` skill) reads both effective values, their sources and the approved commands. Both switches default to off. An approved project value wins over the user value. Unapproved or unreadable project settings read as off.

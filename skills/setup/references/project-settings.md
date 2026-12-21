@@ -1,5 +1,7 @@
 # Project progress: repository settings
 
+The agent passes preview tokens and digests between commands. Never ask the user to type one. If the host denies the approved write, give the user one complete command to copy, with all paths and values filled in.
+
 Enforcers: `project_progress.py` for the project settings file, its approval and grammar; agent judgment (advisory) for these questions, previews and scope boundaries.
 
 **Configuration is local by default.** Save plugin and agent configuration in the data root or in untracked local files. Use a tracked file only when the owner names it. Advisory (agent judgment).

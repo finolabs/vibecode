@@ -1,5 +1,7 @@
 # Shared sandbox for delegated runs (macOS)
 
+The agent passes preview tokens and digests between commands. Never ask the user to type one. If the host denies the approved write, give the user one complete command to copy, with all paths and values filled in.
+
 Offer from `setup delegation` as its own consent, after the load guard. Skip it on Linux, where every covered run would be refused, unless existing sandbox settings need removal. Each question offers neutral Yes and No with none preselected; a default, a skipped or an unclear answer is not consent.
 
 1. Find the Antigravity desktop script when the user runs Antigravity through the desktop app: the real path of `scripts/desktop.mjs` in the installed `agybird` skill or plugin. Without it, desktop runs are refused while the sandbox is on; say so.

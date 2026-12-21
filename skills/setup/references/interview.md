@@ -12,4 +12,4 @@ Choices: outcome labels ("Yes, record it" / "No, leave it off"), neutral; native
 
 Ask in text only: no tool, the tool is refused or fails, nobody can answer, or free text. Headless: record open, invent nothing. Clarify; read back; explicit yes before writes. Companions: none preselected; "install everything" grants nothing; Yes prints only, never installs/stores consent.
 
-For “Default or Advanced?” describe Default as one screen and Advanced as a settings table followed by separate grants. The choice opens a flow. It approves no write. Ask the Default screen's own neutral Yes or No after showing the whole plan.
+Offer “Default (recommended)” first: one screen of suggested changes; “Advanced” second: individual settings, separate grants. The choice opens a flow. It approves no write. Ask the Default screen's own neutral Yes or No after showing the whole plan.

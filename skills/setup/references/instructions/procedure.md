@@ -1,5 +1,7 @@
 # Instructions component (`/setup instructions`)
 
+The agent passes preview tokens and digests between commands. Never ask the user to type one. If the host denies the approved write, give the user one complete command to copy, with all paths and values filled in.
+
 User-scope instruction files load in every session the user starts, in every repository. Write them as a short **working contract**: who the user is, how to work with them, what needs their approval, and where the detailed practice lives. Detailed engineering rules stay in this plugin's skills; the contract points to them. Project-scope files hold only repository-specific build and test commands, conventions, work-tracking facts, adopted gates and skill pointers; never repeat the user-scope contract in them. The skeleton and question bank are in [contract-template.md](contract-template.md); file locations, include syntax and limits per host are in [hosts.md](hosts.md), rechecked against each host's docs before writing. Talk in the user's language, as `SKILL.md` says (advisory, agent judgment).
 
 Ask one scope question, recommendation first: user for a bare invocation or preferences across repositories, project for repository context, both when the request covers both. Wait for the answer before scope-dependent exploration.

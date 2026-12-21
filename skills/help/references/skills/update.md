@@ -12,7 +12,7 @@ Typed by the user only.
 
 - In a delegated run, do not run `/update`; the coordinator does.
 - A notice is not permission: nothing is installed before your yes to the exact host command.
-- Claude Code needs a restart after updating; on Codex, open `/hooks` in a new session and trust the plugin's hooks again. Claude Code and Codex install the release their catalog pins, which a catalog pull request moves to the new tag after each release; until then `/update` says the catalog has not moved and leaves the installed plugin as it is. Antigravity installs straight from the release tag.
+- Update reports the install result first, then the first step needed to use it. Restart Claude Code if the old copy is loaded. On Codex, open `/hooks` in a new session and trust the plugin’s hooks again when asked. Claude Code and Codex install the release their catalog pins, which a catalog pull request moves to the new tag after each release; until then `/update` says the catalog has not moved and leaves the installed plugin as it is. Antigravity installs straight from the release tag.
 - On Claude Code and Codex, `/update` checks that the catalog it is about to install from is the official one, and it stops when it is not. Antigravity installs from the official address directly.
 - On Codex, the plan lists installed plugins for each known catalog. If your CLI lacks `--marketplace` on `plugin list`, upgrade Codex before using the plan or update the plugin through the host yourself.
 - The plan skips Claude Code project scopes that point to the default install's settings. Update those copies from the default Claude Code install.

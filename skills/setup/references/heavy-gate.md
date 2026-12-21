@@ -1,5 +1,7 @@
 # Heavy-job gate (Claude Code only)
 
+The agent passes preview tokens and digests between commands. Never ask the user to type one. If the host denies the approved write, give the user one complete command to copy, with all paths and values filled in.
+
 Offered from `setup delegation` as its own consent; design in the plugin's heavy-jobs spec, part D.
 
 First run `python3 -I <this skill folder>/scripts/heavy_gate_setup.py preview --on [--folder <config folder>]...` and the same with `--remove` instead of `--on` (default `~/.claude`; name each config folder the user runs Claude Code with, such as a `CLAUDE_CONFIG_DIR`, at most four, the same in both). Each is a dry run that writes only its private plan. Show both outputs, the Yes change and the No change with their `Digest:` lines, then ask:

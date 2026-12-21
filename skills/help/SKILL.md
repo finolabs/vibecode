@@ -6,7 +6,7 @@ disable-model-invocation: true
 
 # Help: where do I start, what is here, which skill next?
 
-Read [references/plain-language.md](references/plain-language.md) first to decide whether to use the beginner register in any mode, including how to handle a bare invocation. Then pick the mode that fits the user's question and read its reference:
+For bare `/help`, use Start in plain words and end with one next step. Give developer detail on request. For other questions, read [references/plain-language.md](references/plain-language.md) and pick the matching mode:
 
 **Advisory (agent judgment):** Talk to the user in the language they are using, including questions and option labels; keep command names, flags, file paths, skill names and other technical names unchanged.
 
