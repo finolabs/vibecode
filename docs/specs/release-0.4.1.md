@@ -1,14 +1,14 @@
 # Release 0.4.1
 
-Status: in progress; the version branch includes the 46 merged pull requests listed below, and the release gates are open.
+Status: in progress; the version branch includes the 57 merged pull requests listed below, and the release gates are open.
 
 ## Why 0.4.1
 
-Setup offers Default or Advanced and previews project Git changes. Release branches collect unit evidence, then run the full suite and one version-wide security review before merge. The approved review stance sets which security findings block. The release also adds opt-in output cutting, the Claude Code host role gate, and fixes to routing, handovers, updates and cleanup.
+Setup offers Default or Advanced and previews project Git changes. Release branches collect grouped units, then run the full suite and one code and security review pass. After fixes, rerun the full suite before merging into `main`. The approved review stance sets which security findings block. The release also adds opt-in Token saver, the Claude Code host role gate, and fixes to routing, handovers, updates and cleanup.
 
 ## Already merged
 
-The 41 pull request merges in `v0.4.0..dc993d8d` on the original release branch, followed by #641–#644 and the release review fix, in landing order.
+The 57 first-parent pull request merges in `v0.4.0..9b7f12f2`, in landing order.
 
 | PR | Merge | What users see |
 | --- | --- | --- |
@@ -57,14 +57,25 @@ The 41 pull request merges in `v0.4.0..dc993d8d` on the original release branch,
 | #642 | `0b936fcd` | Corrects the upgrade warning and setup pages for settings compatibility and prerequisites. |
 | #643 | `b9540009` | Updates the ten release diagrams in both themes and their README descriptions. |
 | #644 | `f6b00b9f` | Tracks writes and checkout changes across shell function definitions and calls, and gives each merged unit its own release merge-check deadline. |
-| fix PR (this one) | Pending | Separates review posting authority from gate adoption, puts matrix edit approval before previews, and points parallel capacity settings to project setup. |
+| #645 | `25169a36` | Separates review posting from adoption, puts assignment approval before preview, and points parallel capacity to project setup. |
+| #646 | `a452567f` | Repairs the output-cutting preview and save. |
+| #647 | `8ce4cd44` | Finds agent executables through PATH for delegation and probes. |
+| #648 | `40dc577e` | Refuses same-head repeats, records exact passes and skips previously passed batch modules. |
+| #649 | `a3ee7eac` | Lets confirmed matrix cells keep more than four candidates. |
+| #653 | `3cfdf227` | Records the two-red-tests lesson and fixes reference parsing and a quota fixture. |
+| #654 | `19d9807e` | Preserves USER and LOGNAME in delegated runs for Claude logins. |
+| #656 | `2a647954` | Adds Gemini Helium as the Antigravity strong default. |
+| #651 | `30f6f5ba` | Renames output cutting to Token saver and adds it to Default approval. |
+| #650 | `0f1e9bec` | Groups release units, routes reviews across families first, refreshes quota at pick and start, defaults to 5%, preserves gateway model IDs on conversion, limits dispatch budgets, and requires the final full run. |
+| #655 | `28962977` | Simplifies setup, doctor, help and update prompts and preserves saved routing. |
+| #661 | `9b7f12f2` | Updates eight diagrams, both themes and their README descriptions. |
 
 ## Release gate
 
-- [x] Merge the diagram pull request (#643) after its UI review.
+- [x] Merge the diagram updates (#643 and #661).
 - [ ] Confirm the changelog date, manifests, marketplace description and README checklist at the release head. The owner kept 0.4.1 despite the incompatible `record.py keep --reason needs-context` change.
 - [ ] Run the full suite at the final release pull request head.
-- [ ] Record one security review of the tested version and account for any parts and fix round.
+- [ ] Record one code and security review pass of the tested version. Review and test each fix, then run the full suite at the final head before `main`.
 - [ ] Record the owner's go to merge and tag `v0.4.1`.
 
 ## Drift review
@@ -121,9 +132,41 @@ The original review covered the 29 merges through `4a6cd3c6`. The rows below rec
 
 | Route evidence, host-role gate and troubleshooting | #644. Bash functions and checkout tracking. | Guidance and tests updated in #644 | Reviewed against the merged parser behavior. |
 | Version flow and changelog | #644. Per-unit merge-check deadline. | Updated in #644 | Both describe a separate budget for each merged unit. |
-| Review gate, posting setup and doctor | fix PR (this one). Posting clause, gate adoption and the doctor report. | Updated here | Posting authority comes from the G11 clause in the Agent skills block. |
-| Setup matrix guidance and help | fix PR (this one). Read-back, approval and preview order. | Updated here | Assignment validation and edited-cell read-back precede approval. |
-| README, Help map and delegation references | fix PR (this one). Parallel capacity and assignment entry points. | Updated here | The total and family caps live in project setup. Assignment edits live under delegation. |
+| Review gate, posting setup and doctor | #645. Posting clause, gate adoption and the doctor report. | Updated here | Posting authority comes from the G11 clause in the Agent skills block. |
+| Setup matrix guidance and help | #645. Read-back, approval and preview order. | Updated here | Assignment validation and edited-cell read-back precede approval. |
+| README, Help map and delegation references | #645. Parallel capacity and assignment entry points. | Updated here | The total and family caps live in project setup. Assignment edits live under delegation. |
+
+### Drift through #661
+
+Each row lists the merges that affected that surface. The other merges in #641–#661 required no change to it.
+
+| Surface | Checked at the release branch head |
+| --- | --- |
+| README skill table and workflow | #641, #645, #650, #655. Grouped units, cross-family review and setup entry points aligned. |
+| README setup table | #641, #645, #651, #655. Token saver, assignments and permissions match setup. |
+| README release and quota guidance | #641, #646–#649, #654, #656, #651, #650, #655. Grouped units, threshold, refresh and the 5-hour preference corrected. Changelog carries the smaller fixes. |
+| README diagram alt text and links | #643, #661. Descriptions and links match the updated renders. |
+| Help skill `afk` | #641, #650. Named quota exception still follows the lease and current threshold. |
+| Help skill `coding-router` | #650. Grouped units and version review sequence apply. |
+| Help skill `delegate` | #647–#649, #654, #656, #650. Existing launch guidance applies. Clarified the threshold, skipped modules and receipt defaults. |
+| Help skill `handoff` | #641. Brief and coordinator guidance aligned. |
+| Help skill `help` | #655. Help leads with the next action. |
+| Help skill `review-gate` | #641, #645, #650. Review posting is separate. Independent evidence requires an accepted local dispatch for the comment and head. |
+| Help skill `setup` | #645, #646, #651, #650, #655. Setup names Token saver and previews assignments before saving. |
+| Help skill `status` | #651. Savings reporting uses Token saver. |
+| Help skill `tidy` | #641. Handover read and cleanup guidance applies. |
+| Help skill `update` | #641, #642, #655. Update leads with the next action and links to upgrade guidance. |
+| Help skill `verify` | #648, #650. Documented exit 76, overrides, skipped modules and dispatch defaults. |
+| Help map | #641, #645, #651, #650, #655. Updated the grouped-unit and setup entries. |
+| Help tips | #641, #655. The handover read command and simpler setup guidance apply. |
+| Help troubleshooting | #641, #642, #644, #648, #651, #650, #655. Added the action for missing quota installs. Existing receipt, hook and setup recovery applies. |
+| Setup Check | #641, #645, #647, #651, #650, #655. Doctor separates posting authority from adoption, names Token saver and reports cached quota. Routing and start refresh quota. |
+| Upgrade notes | #641, #642, #651, #650. Clarified the all-install prerequisite and the review stance fallback for five saved scale lines. |
+| Privacy | #641, #647, #648, #651, #650. PATH lookup, pass records, Token saver and quota storage covered. Added the brief digest to the receipt fields. |
+| Host comparison | #641, #650. Aligned grouped units and the final full run. |
+| Maintainer lessons | #653. Records a testing lesson, fixes comma-separated reference checks and refreshes a quota fixture. No user workflow or setting changed. |
+
+The gate still parses legacy unit evidence markers. The grouped-unit procedure follows the December 20 owner decision.
 
 ### Diagrams
 
@@ -142,18 +185,18 @@ Reviewed all ten diagram sources, both themes, the renders and the README descri
 | `skills-architecture` | Setup choices, project Git and doctor, compact handover, and release scale and Light units (#631, #634, #635, #638). | Fixed here | Project setup saves the stance and security review applies it. |
 | `task-lifecycle` | Host write limits, recognized Bash starts, owner exception and Light evidence before version checks (#629, #632, #635, #636). | Fixed here | The review loop still applies. |
 
-The final diagram update follows the December 18 and 20 owner decisions in `CLAUDE.md`.
+#661 closed the remaining diagram drift in the rows below. It follows the December 18 and 20 owner decisions in `CLAUDE.md`.
 
 | Diagram | Final change | Result |
 | --- | --- | --- |
-| `afk-mechanism` | One quota threshold for named grants and cross-family review first. | Updated both themes, renders and README alt text. |
-| `assignment-matrix` | Weekly floor, then `quota_probe.reserve`, then 5%. Review-role pins within the author's family apply only when no other family is usable. | Updated both themes, renders and README alt text. |
-| `delegation-sequence` | Worker tests once, grouped unit merges on build or syntax and a clean merge, and the version suite precedes the combined review. After the last fix, run the suite at the final head. | Updated both themes, renders and README alt text. |
-| `host-vs-vibecode` | Grouped unit checks and merge without owner approval, combined version review, and the final-head suite. | Updated both themes, renders and README alt text. |
-| `request-to-merge` | Grouped-unit merge conditions, early review by request, the version suite and combined review, and the final-head suite before the owner-approved release merge. | Updated both themes, renders and README alt text. |
-| `settings-scopes` | Grouped and full unit policies, the Git row outside the approved settings card, and the Token saver grant. | Updated both themes, renders and README alt text. |
-| `skills-architecture` | Grouped units, version and final-head checks, and the Token saver label. | Updated both themes, renders and README alt text. |
-| `task-lifecycle` | Grouped-unit proof and review routing, combined version review, and the full suite after the last fix. | Updated both themes, renders and README alt text. |
+| `afk-mechanism` | One quota threshold for named grants and cross-family review first. | Closed in #661 for both themes, renders and README alt text. |
+| `assignment-matrix` | Weekly floor, then `quota_probe.reserve`, then 5%. Review-role pins within the author's family apply only when no other family is usable. | Closed in #661 for both themes, renders and README alt text. |
+| `delegation-sequence` | Worker tests once, grouped unit merges on build or syntax and a clean merge, and the version suite precedes the combined review. After the last fix, run the suite at the final head. | Closed in #661 for both themes, renders and README alt text. |
+| `host-vs-vibecode` | Grouped unit checks and merge without owner approval, combined version review, and the final-head suite. | Closed in #661 for both themes, renders and README alt text. |
+| `request-to-merge` | Grouped-unit merge conditions, early review by request, the version suite and combined review, and the final-head suite before the owner-approved release merge. | Closed in #661 for both themes, renders and README alt text. |
+| `settings-scopes` | Grouped and full unit policies, the Git row outside the approved settings card, and the Token saver grant. | Closed in #661 for both themes, renders and README alt text. |
+| `skills-architecture` | Grouped units, version and final-head checks, and the Token saver label. | Closed in #661 for both themes, renders and README alt text. |
+| `task-lifecycle` | Grouped-unit proof and review routing, combined version review, and the full suite after the last fix. | Closed in #661 for both themes, renders and README alt text. |
 
 ## Deferred to 0.4.2
 

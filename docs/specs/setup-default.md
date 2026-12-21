@@ -16,12 +16,6 @@ Usage metrics, same-family security fallback, review posting, afk and the separa
 
 An approved project setting `unit-review` overrides the user's `release_flow.unit_review`. With neither, or with unreadable or unapproved project settings, Full applies. Full keeps per-unit reviews and merges on the owner's go or under auto-merge. On a release branch the gate reads root instructions at the unit's exact base. `Unit reviews: full`, `Test policy: on request`, missing or unreadable instructions, or a removed or replaced root policy line keep the Full gate. An existing `Sensitive unit path:` line is still read as a policy line for that check.
 
-| Level | Selected by | Evidence |
-| --- | --- | --- |
-| Tiny | Default | Passing build or syntax check at the unit head |
-| Small | `Unit review level: Small` in the body | The writer's affected tests once |
-| Large | `Unit review level: Large` in the body on the owner's request | The writer's affected tests and reviews due by content |
+Writers test their changes once. Grouped units need a clean merge and a passed build or syntax check. On the owner's request, add `Unit review level: Large` to bring reviews due by content forward. Explicit added review kinds still apply. Running or failed hosted checks block. `LIGHT UNIT MERGE OK` permits merging without asking the owner.
 
-Writers run the tests of their changes once during implementation. Parallel worktrees and pull requests can land independently. Optional unit review is brought forward by raising the level in the pull request body. With no matching test, use the build or syntax check and report “not tested”. An explicit review kind in the router marker still applies. The gate excludes its own hosted status and blocks on running or failed hosted checks. With a clean merge and passing head evidence, `LIGHT UNIT MERGE OK` lets the coordinator merge without asking. Counted reviews must be independent and findings resolved before this verdict.
-
-`release_stage.py` sends a ready unit with no review due straight to `unit-merge`. When all units land, run the full suite including end-to-end tests, then one version review pass for code and security. Earlier counted approvals cover their reviewed commits. A fix after review gets only the checks and review of the fix. The release pull request waits for the owner's go.
+`release_stage.py` sends a ready unit with no review due straight to `unit-merge`. When all units land, run the full suite including end-to-end tests, then one version review pass for code and security. Earlier counted approvals cover their reviewed commits. A fix after review gets focused checks and review. After the last fix, rerun the full suite at the final head before `main`. The release pull request waits for the owner's go.

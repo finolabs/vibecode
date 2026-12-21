@@ -175,7 +175,7 @@ must hold. How the lock is kept is an implementation choice, settled in the code
   command ran; exit 77 means a pause refused the start; a command that itself exits 75, 76 or 77 is reported as 1. In that
   case `run` prints one fixed stderr line: `heavy_run: the command exited <n>, a code heavy_run reserves; reported as 1`.
 - Repeat refusal (owner decision, 2026-12-18): `run` records exit 0 when the Git tree is clean before and after at the
-  same head. A matching command at the same clean working directory and head exits 76 before launch and prints the
+  same head. `heavy_run.py` exits 76 before launching a matching command at the same clean working directory and head and prints the
   time of the pass. `--again '<reason>'` allows a repeat and records the override time. `FNL_NO_RERUN=off` disables
   refusal and batch skips while still recording. The private atomic record keeps at most 512 entries and drops
   entries older than 14 days on write. A delegated worker in the shared sandbox reads and writes the same record in
@@ -298,6 +298,8 @@ builds, a repository's whole-package suite) are left to patterns the owner confi
 rule in part C. `setup delegation` asks for the values, each write after a yes.
 
 ## C. Rules for agents (advisory, agent judgment)
+
+- While fixing, rerun failing classes, then run selected modules once after the fix.
 
 - `delegate` replaces the recipe with this script and keeps one Codex or Antigravity run at a
   time per coordinator.

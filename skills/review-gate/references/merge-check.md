@@ -26,7 +26,7 @@ A code or security verdict marked ` lane=yes` (the retired low-risk lane) blocks
 
 Deferred tests: while the project settings leave `deferred-tests` on, the checks line takes the test point's batch receipt in place of hosted checks; [merge-check-deferred.md](merge-check-deferred.md) gives when a receipt counts and what the line prints. A present hosted check that failed always blocks.
 
-On a release branch, **Full units** need content reviews and passing reported checks, then owner go or auto-merge. **Light units** default to Tiny: clean merge and passing build or syntax check. The body raises the level with `Unit review level: Small` or, on owner request for early review, `Unit review level: Large`. Both accept the writer's test evidence. Large needs content reviews. The router marker can add kinds. `LIGHT UNIT MERGE OK` needs independent reviews where due and resolved findings. Failing or running hosted checks block. The gate excludes its own status. **Version mode** needs a full run and code and security coverage before owner go. See [routing diagnostics](routing-diagnostics.md) for fix rounds.
+On a release branch, **Full units** need content reviews and passing reported checks, then owner go or auto-merge. **Grouped units** need a clean merge and passing build or syntax check. On owner request, `Unit review level: Large` brings reviews forward and can use the writer's test evidence. `LIGHT UNIT MERGE OK` lets the coordinator merge a grouped unit without owner approval.
 
 `kind=ui` is the `ui-review-gate` result; the merge check requires it when UI files change or the router marker adds it (`add=ui`, or the older `ui=yes`). Naming `ui-review-gate` in `## Agent skills` no longer changes the check.
 
