@@ -2,7 +2,7 @@
 
 Status: implemented; for 0.4.1, with local fixtures and live delivery unverified.
 
-[CLAUDE.md](../../CLAUDE.md) governs the exception. With the quota probe on, `route_pick.py pick --quota-exception <install>` and `ledger.py start --quota-exception <install> --route-by user --reason user-choice` can use the named install below its 10% reserve or its weekly floor. Pass the exact tuple the pick returns. Zero quota, a live rate-limit marker and a recorded quota finish still refuse the run. Reviews, independence, same-family review fallback and merge authority keep their ordinary rules.
+[CLAUDE.md](../../CLAUDE.md) governs the exception. With the quota probe on, `route_pick.py pick --quota-exception <install>` and `ledger.py start --quota-exception <install> --route-by user --reason user-choice` can use the named install below its threshold (its weekly floor for a weekly window, otherwise the machine setting `quota_probe.reserve`, which defaults to 5%). Pass the exact tuple the pick returns. Zero quota, a live rate-limit marker and a recorded quota finish still refuse the run. Reviews, independence, same-family review fallback and merge authority keep their ordinary rules.
 
 ## Typed turn
 

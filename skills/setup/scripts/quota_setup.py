@@ -53,6 +53,7 @@ def render(plan):
             lines.append(f"- Claude config: {label}: {path}")
         for label, path in plan["homes"].items():
             lines.append(f"- Codex home: {label}: {path}")
+        lines.append(f'- Threshold: {plan["threshold"]}')
         if plan["floors"]:
             lines.append("- Weekly floor: " + ", ".join(f"{name}={percent}" for name, percent in sorted(plan["floors"].items())))
     return "\n".join(lines) + "\n\n"
@@ -160,7 +161,7 @@ def settings_value(plan):
     return json.loads(data)["quota_probe"]
 
 
-def preview(agents, configs=None, off=False, floors=None, homes=None):
+def preview(agents, configs=None, off=False, floors=None, homes=None, *, threshold=None):
     root = dr.consent_root()
     if root is None:
         raise ValueError("invalid data root")
@@ -183,10 +184,11 @@ def preview(agents, configs=None, off=False, floors=None, homes=None):
     if snap.error is not None and not isinstance(snap.error, FileNotFoundError):
         raise snap.error
     text = snap.host()
+    threshold = qp.machine_settings.quota_threshold(snap) if threshold is None else threshold
     plan = {"choice": "off" if off else "on", "date": qp.now().date().isoformat(),
             "created": qp.stamp(qp.now()), "root": str(root), "host_digest": hashlib.sha256(text.encode()).hexdigest(),
             "agents": list(agents) if not off else [], "configs": folders,
-            "homes": codex, "floors": {} if off else dict(floors or {})}
+            "homes": codex, "floors": {} if off else dict(floors or {}), "threshold": threshold}
     validate_plan(plan)
     if snap.converted:
         import settings_writer
@@ -201,7 +203,7 @@ def preview(agents, configs=None, off=False, floors=None, homes=None):
 
 
 def validate_plan(plan):
-    if not isinstance(plan, dict) or set(plan) - {"settings_token"} != {"choice", "date", "created", "root", "host_digest", "agents", "configs", "homes", "floors"}:
+    if not isinstance(plan, dict) or set(plan) - {"settings_token"} != {"choice", "date", "created", "root", "host_digest", "agents", "configs", "homes", "floors", "threshold"}:
         raise ValueError("plan")
     if plan["choice"] not in {"on", "off"} or plan["root"] != str(dr.consent_root()):
         raise ValueError("choice or root changed")
@@ -218,6 +220,9 @@ def validate_plan(plan):
             or not isinstance(folders, dict)
             or not isinstance(homes, dict)):
         raise ValueError("agents")
+    threshold = plan["threshold"]
+    if type(threshold) is not int or not qp.DEFAULT_THRESHOLD <= threshold <= 95:
+        raise ValueError("quota threshold")
     floors = plan["floors"]
     if not isinstance(floors, dict) or not all(isinstance(k, str) and type(v) is int for k, v in floors.items()):
         raise ValueError("weekly floor")
@@ -334,8 +339,9 @@ def main():
     parser.add_argument("--agents", nargs="*", choices=tuple(qp.SOURCES), default=[])
     parser.add_argument("--claude-config", action="append", default=[], metavar="LABEL:/ABS/PATH")
     parser.add_argument("--codex-home", action="append", default=[], metavar="LABEL:/ABS/PATH")
+    parser.add_argument("--threshold", type=int, help="quota left (5-95) below which routing drops an install")
     parser.add_argument("--weekly-floor", action="append", default=[], metavar="FAMILY/LABEL=PERCENT",
-                        help="weekly quota left (10-95) below which that install counts as out of quota for routing")
+                        help="weekly quota left (5-95) below which that install counts as out of quota for routing")
     parser.add_argument("--off", action="store_true")
     parser.add_argument("--plan", help="optional consistency check against the stored preview; never applied directly")
     parser.add_argument("--digest")
@@ -356,7 +362,7 @@ def main():
                 if name in floors or not re.fullmatch(r"[0-9]{1,2}", percent):
                     raise ValueError("weekly floor")
                 floors[name] = int(percent)
-            plan, value = preview(args.agents, folders, args.off, floors, homes)
+            plan, value = preview(args.agents, folders, args.off, floors, homes, threshold=args.threshold)
             if plan["choice"] == "on":
                 print(ON_DEMAND_CONSENT)
             print(render(plan), end="")

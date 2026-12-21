@@ -64,17 +64,11 @@ def pick(rp, rc, case):
     result.retry = case["retry"]
     author = next(iter(authors), None) if kind == "base-merge" else None
     if state == "valid":
-        review = kind.endswith("-review")
         families = set()
         runs = rc.runs(text, case["quota"], kind, level, work_type, case["coordinator"], case["retry"], author=author)
-        if review:
-            runs.sort(key=lambda run: run.state == "reserve")
         for run in runs:
-            reserve = review and run.state == "reserve"
-            if reserve:
-                run.drop = None
-            if kind != "base-merge" and run.drop is None and run.family in authors and (
-                    reserve or not rp.reviews_own_family(run.agent, kind, run.model, authors[run.family])):
+            if kind != "base-merge" and run.drop is None and run.family in authors and not rp.reviews_own_family(
+                    run.agent, kind, run.model, authors[run.family]):
                 run.drop = "author family"
             if run.drop is None and run.family in families:
                 run.drop = "earlier eligible install of the same family"
@@ -144,11 +138,12 @@ def advice(rp, rc, case):
         return am.choose_model(entry, "advisor", None, level)[0] if entry else None
 
     def quota(install, model):
+        family = config.family_of(install)
         try:
-            state = rc.model_state(lines, config.family_of(install), model, labels=rc.install_labels(install))
+            return rc.quota_probe.quota_decision(lines, family, pool=rc.quota_pool(family, model),
+                                                 labels=rc.install_labels(install))[1]
         except (ValueError, TypeError):
-            state = "unknown"
-        return {"out": "out of quota", "reserve": "below weekly floor"}.get(state)
+            return None
 
     def serves(family, model):
         patterns = served.get(family)

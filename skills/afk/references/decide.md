@@ -10,7 +10,7 @@ For the host exception in `delegate` "Keep or hand off", enter the ladder after 
 
 Write the question and two to six closed options, numbered from 1, each an action you may already take (advisory, agent judgment). A rung chooses among options; it grants no authority. Tier 3 work never enters the ladder: park it ([rules.md](rules.md)). A host permission prompt the afk permission hook denied enters the same way, with the same two options; a rung that settles on 1 records `--approve-request <digest>` with the digest the denial printed (script: option 1 of a rule, advisor or host rung and a 64-hex digest; the hook uses it once within 30 minutes and the lease). Write down the anchor every rung decides on: the current spec's goal, or the project's stated goal.
 
-When this ladder allows an install below its quota reserve or weekly floor, record `afk.py log --kind decision --reason <why> --quota-install <install>` in the covered repository. Use a short hyphenated reason for the plain Claude Code command form. The pick previews the grant and the first matching start consumes it. Use `--quota-exception <install>` in both commands.
+When this ladder allows an install below its quota threshold, record `afk.py log --kind decision --reason <why> --quota-install <install>` in the covered repository. Use a short hyphenated reason for the plain Claude Code command form. The pick previews the grant and the first matching start consumes it. Use `--quota-exception <install>` in both commands.
 
 ## Two checks against "Where it must stop"
 

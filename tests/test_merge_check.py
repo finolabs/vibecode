@@ -42,112 +42,25 @@ class VersionFlowTest(unittest.TestCase):
         project_store.write_setting(self.repo.root, "unit-review", "light")
         self.repo.commit({"AGENTS.md": "# Repository instructions\n"})
 
-    def test_light_unit_levels_count_only_code_and_raise_for_sensitive_paths(self):
+    def test_large_sensitive_change_merges_as_tiny_until_raised_in_the_body(self):
         self.light_settings()
-        for number, size, path, expected in (
-                (2, 50, "src/code.py", "Tiny"), (3, 51, "src/code.py", "Small"),
-                (4, 500, "src/code.py", "Small"), (5, 501, "src/code.py", "Large"),
-                (6, 1, "src/personal_data.py", "Large")):
-            with self.subTest(size=size, path=path):
-                unit = self.repo.unit(number, {path: "line\n" * size, **{
-                    name: "line\n" * 600 for name in (
-                        "docs/examples.md", "tests/test_code.py", "tests/data.txt", "package-lock.json",
-                        "pnpm-lock.yaml", ".terraform.lock.hcl", "src/protocol.pb.go",
-                        "src/generated.ts", "generated/schema.py", "README.md", "manual.txt")}})
-                self.assert_gate(0, f"{expected} light unit", unit["number"], ("--kinds",))
+        self.repo.commit({"AGENTS.md": "Sensitive unit path: auth/*\n"})
+        unit = self.repo.unit(2, {"auth/login.py": "line\n" * 2000})
+        unit["comments"] = []
+        unit["statusCheckRollup"] = [{"name": "build", "conclusion": "SUCCESS"}]
 
-    def test_light_units_count_dependency_lists_but_skip_other_text_files(self):
-        self.light_settings()
-        for number, (path, expected) in enumerate((
-                ("requirements.txt", "Small"), ("requirements-dev.txt", "Small"), ("requirements", "Small"),
-                ("config/constraints.txt", "Small"), ("config/constraints-prod.txt", "Small"),
-                ("config/requirements.in", "Small"), ("requirements/prod/base.txt", "Small"),
-                ("config/notes.txt", "Tiny")), start=2):
-            with self.subTest(path=path):
-                unit = self.repo.unit(number, {path: "line\n" * 51})
-                self.assert_gate(0, f"{expected} light unit", unit["number"], ("--kinds",))
+        self.assert_gate(0, "Tiny light unit", 2, ("--kinds",))
+        with patch.object(mc, "local_receipt", side_effect=AssertionError("no test receipt needed")):
+            self.assert_gate(0, "LIGHT UNIT MERGE OK", 2)
 
-    def test_light_sizing_counts_instruction_paths(self):
-        self.light_settings()
-        for number, path in enumerate(("skills/examples/SKILL.md", "docs/CLAUDE.md", "tests/AGENTS.md",
-                                       "rules/review.md", "agents/review.md"), start=2):
-            with self.subTest(path=path):
-                self.repo.unit(number, {path: "line\n" * 51})
-                self.assert_gate(0, "Small light unit", number, ("--kinds",))
-
-    def test_light_sizing_counts_code_in_doc_folders_and_ordinary_filenames(self):
-        self.light_settings()
-        for number, path in enumerate(("docs/examples.py", "specs/sample.ts", "src/gen.py", "src/value_gen.py",
-                                       "src/min.js", "src/test_utils.py"), start=2):
-            with self.subTest(path=path):
-                self.repo.unit(number, {path: "line\n" * 51})
-                self.assert_gate(0, "Small light unit", number, ("--kinds",))
-        self.repo.unit(8, {"src/widget.gen.py": "line\n" * 51, "src/widget.min.js": "line\n" * 51})
-        self.assert_gate(0, "Tiny light unit", 8, ("--kinds",))
-
-    def test_binary_and_submodule_changes_raise_level_but_mode_only_does_not(self):
-        self.light_settings()
-        self.repo.commit({"assets/tool.bin": "base\x00binary", "guide.png": "base\x00image"})
-        self.repo.unit(2, {"assets/tool.bin": "different\x00binary"})
+        unit["body"] = "Unit review level: Small"
+        self.assert_gate(0, "Small light unit", 2, ("--kinds",))
+        unit["body"] += "\nUnit review level: Large"
         self.assert_gate(0, "Large light unit", 2, ("--kinds",))
-        self.repo.unit(3, {"guide.png": "different\x00image"})
-        self.assert_gate(0, "Tiny light unit", 3, ("--kinds",))
-        for number, index_args, level in (
-                (4, ("--add", "--cacheinfo", f"160000,{self.repo.base},vendor/component"), "Large"),
-                (5, ("--chmod=+x", "assets/tool.bin"), "Tiny")):
-            with self.subTest(level=level):
-                unit = self.repo.unit(number, {"code.py": "unit\n"})
-                self.repo.git("switch", "-q", unit["headRefName"])
-                if index_args[0] == "--chmod=+x":
-                    (self.repo.root / "assets/tool.bin").chmod(0o755)
-                self.repo.git("update-index", *index_args)
-                self.repo.git("commit", "-qm", "Synthetic index change")
-                unit["headRefOid"] = self.repo.git("rev-parse", "HEAD")
-                self.repo.git("switch", "-q", self.repo.branch)
-                self.assert_gate(0, f"{level} light unit", number, ("--kinds",))
-
-    def test_light_sensitive_names_match_words_and_environment_suffixes(self):
-        self.light_settings()
-        paths = {
-            "src/.envrc": "Large", "src/.env.staging": "Large", "src/new_tokens.py": "Large",
-            "src/role-list.py": "Large", "src/JWTs/cache.py": "Large", "src/loadCrypto.ts": "Large",
-            "src/readAuths.py": "Large", "src/useAPIKeys.ts": "Large", "src/apikeys.py": "Large",
-            "src/token_gen.py": "Large", "src/author.py": "Tiny", "src/tokenizer.py": "Tiny", "src/scroll.py": "Tiny",
-        }
-        for number, (path, level) in enumerate(paths.items(), start=2):
-            with self.subTest(path=path):
-                self.repo.unit(number, {path: "line\n"})
-                self.assert_gate(0, f"{level} light unit", number, ("--kinds",))
-
-    def test_light_sizing_checks_both_names_of_renames(self):
-        self.light_settings()
-        original = "".join(f"existing line {index}\n" for index in range(150))
-        self.repo.commit({"auth/client.py": "client\n", "src/code.py": original})
-        for number, source, target, content, level in (
-                (2, "auth/client.py", "src/client.py", "client\n", "Large"),
-                (3, "src/code.py", "docs/example.md", original + "new line\n" * 51, "Small")):
-            with self.subTest(source=source, target=target):
-                unit = self.repo.unit(number, {target: content})
-                self.repo.git("switch", "-q", unit["headRefName"])
-                self.repo.git("rm", "--", source)
-                self.repo.git("commit", "-qm", "Remove original name")
-                unit["headRefOid"] = self.repo.git("rev-parse", "HEAD")
-                self.repo.git("switch", "-q", self.repo.branch)
-                self.assert_gate(0, f"{level} light unit", number, ("--kinds",))
-
-    def test_light_level_can_be_raised_in_the_pull_request(self):
-        self.light_settings()
-        unit = self.repo.unit(2, {"code.py": "unit\n"})
-        for level in ("Small", "Large"):
-            with self.subTest(level=level):
-                unit["body"] = f"Unit review level: {level}\n"
-                self.assert_gate(0, f"{level} light unit", 2, ("--kinds",))
-
-    def test_light_sizing_applies_custom_sensitive_pattern_at_base(self):
-        self.light_settings()
-        self.repo.commit({"AGENTS.md": "Sensitive unit path: adapters/*/submit.py\n"})
-        unit = self.repo.unit(2, {"adapters/sync/submit.py": "unit\n"})
-        self.assert_gate(0, "Large light unit", unit["number"], ("--kinds",))
+        self.assert_gate(1, "BLOCK code review", 2)
+        unit["comments"] = [comment(report("code", "APPROVE", unit["headRefOid"]))]
+        with patch.object(mc, "independent_families", return_value=fam("claude", posted=("codex",))):
+            self.assert_gate(0, "LIGHT UNIT MERGE OK", 2)
 
     def test_base_test_policy_on_request_keeps_full_unit_behavior(self):
         self.light_settings()
@@ -221,22 +134,10 @@ class VersionFlowTest(unittest.TestCase):
         self.assertIn("Tiny light unit", text)
         self.assertIn("kinds: code docs ui", text)
 
-    def test_each_light_level_requires_its_evidence_and_large_needs_review(self):
-        self.light_settings()
-        for number, size in ((2, 60), (3, 501)):
-            unit = self.repo.unit(number, {"code.py": "line\n" * size})
-            unit["comments"] = []
-            self.repo.receipt(unit["headRefOid"])
-            if size > 500:
-                self.assert_gate(1, "BLOCK code review", number)
-                unit["comments"] = [comment(report("code", "APPROVE", unit["headRefOid"]))]
-            with patch.object(mc, "independent_families", return_value=fam("claude", posted=("codex",))):
-                self.assert_gate(0, "LIGHT UNIT MERGE OK", number)
-
     def test_plain_light_verdict_needs_recorded_independent_approvals_of_each_kind(self):
         self.light_settings()
         unit = self.repo.unit(2, {"code.py": "line\n" * 501})
-        unit["body"] = "<!-- fnl-router depth=MIN trigger=none add=ui -->"
+        unit["body"] = "Unit review level: Large\n<!-- fnl-router depth=MIN trigger=none add=ui -->"
         unit["statusCheckRollup"] = [{"name": "build", "conclusion": "SUCCESS"}]
         unit["comments"].append(comment(report("ui", "APPROVE", unit["headRefOid"], reviewer="antigravity")))
 

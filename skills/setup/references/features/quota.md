@@ -20,9 +20,10 @@ Yes: Apply the stored plan to the canonical quota configuration, saving the sele
 No: Leave the saved settings unchanged; ask later with a new plan.
 Undo: Preview --off and approve it.
 Choices: "Save quota settings" / "No, leave settings unchanged".
-Then ask as optional free text, per install shown: "Stop handing work to an install once its weekly quota left falls below a percent? Give `<family>/<label>=<percent>` (10 to 95), or leave blank for the default 10%."
-For example `claude/work=15` stops routing to that install once 85% of its week is used. Pass each answer as `--weekly-floor <family>/<label>=<percent>` to the same preview; the script accepts only recorded installs (a Claude label or a Codex home label from the preview, `default` for agy and for codex without listed homes) and writes one `- Weekly floor:` line.
-A blank answer records no floor. Routing reads it from `quota_probe.py status`; honoring it when choosing an agent is advisory (agent judgment), and `review_route.py` and `route_pick.py` apply it.
+Ask for a routing threshold as optional free text (5 to 95, a whole percent). Pass an answer as `--threshold <percent>` to the quota preview. A blank answer keeps the current threshold or saves 5% by default in `quota_probe.reserve`.
+
+For each install, ask for an optional weekly floor as `<family>/<label>=<percent>` (5 to 95). For example, `claude/work=15` stops routing to that install once less than 15% of its weekly quota remains. Pass each answer as `--weekly-floor <family>/<label>=<percent>`. The script accepts recorded installs only (a Claude or Codex label from the preview, or `default` for agy and Codex without listed homes). A blank answer leaves that install's weekly quota on the machine threshold. Both implementation and review routing apply these settings.
+
 The preview saves its plan, creation time and digest privately in `<data root>/state/quota/preview.json` (mode 0600).
 Apply only that stored preview with `quota_setup.py apply --digest <full Digest> --yes`; a successful apply removes it. The script refuses previews older than 60 minutes and enforces the digest, current host content, canonical root, owner/mode/ancestor checks and folder validation. Setup runs no usage command. Each probe finds the selected command on PATH and checks it before launch. To withdraw, preview `--off` and confirm its apply the same way.
 

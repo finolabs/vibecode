@@ -276,11 +276,12 @@ def options(agent, entry, kind, level, work_type=None, retry=False):
 
 
 def option_state(lines, run, configured=None):
-    """The quota state of one run on its own install; an unreadable status excludes nothing."""
+    """The quota decision for one run on its own install; an unreadable status excludes nothing."""
     try:
-        return model_state(lines, run.family, run.model, labels=install_labels(run.agent), configured=configured)
+        return quota_probe.quota_decision(lines, run.family, pool=quota_pool(run.family, run.model),
+                                          labels=install_labels(run.agent), configured=configured)
     except (ValueError, TypeError):
-        return "unknown"
+        return "unknown", None
 
 
 def line_of(entry):
@@ -318,12 +319,12 @@ def runs(text, lines, kind, level, work_type=None, dispatcher=None, retry=False,
                 found.append(run)
                 continue
             for option in offered:
-                option.state = option_state(lines, option, (configured or {}).get(option.family))
-            left = [option for option in offered if option.state not in ("out", "reserve")]
-            held = [option for option in offered if option.state == "reserve"]
-            run = (left or held or offered)[0]
+                option.state, option.drop = option_state(lines, option, (configured or {}).get(option.family))
+            left = [option for option in offered if option.drop is None]
+            run = (left or offered)[0]
             if not left:
-                run.drop = "out of quota" if any(o.state == "out" for o in offered) else "below weekly floor"
+                run.drop = ("out of quota" if any(o.drop == "out of quota" for o in offered)
+                            else "below weekly floor")
         found.append(run)
     holder = matrix.roles.get(kind) if kind == "plan" or kind.endswith("-review") else None
     found.sort(key=lambda run: not (run.agent == holder and run.drop is None and (kind == "plan" or run.pinned)))

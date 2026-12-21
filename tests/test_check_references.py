@@ -3,6 +3,7 @@
 import hashlib
 import importlib.util
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -60,7 +61,7 @@ BREAKS = [
      '`delegate` has no section "Nope"'),
     ("skills/delegate/references/ledger.md", 'python3 -I "$L" open', "python3 -I $L open --outcom accepted",
      "ledger.py has no option --outcom"),
-    ("skills/delegate/references/models.md", "Review by 2026-12-31.", "Review by 31/12/2026.",
+    ("skills/delegate/references/models.md", None, None,
      "needs a line"),
 ]
 
@@ -386,6 +387,12 @@ class CheckReferencesTest(unittest.TestCase):
             with self.subTest(file=rel, message=message):
                 path = self.root / rel
                 original = path.read_text()
+                if old is None:
+                    match = re.search(r"Review by (\d{4})-(\d{2})-(\d{2})\.", original)
+                    self.assertIsNotNone(match, "the review-by date no longer matches")
+                    old = match.group(0)
+                    year, month, day = match.groups()
+                    new = f"Review by {day}/{month}/{year}."
                 self.assertIn(old, original, "the planted break no longer matches the file")
                 path.write_text(original.replace(old, new, 1))
                 try:

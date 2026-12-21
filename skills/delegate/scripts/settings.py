@@ -213,7 +213,6 @@ def _check_reach(area, today):
 
 def _check_delegate_environment(area, today):
     _obj(area, (*FAMILIES, "codex_home_row"))
-    reserved = {*run_env.BASE_NAMES, "CLAUDE_CONFIG_DIR", "CODEX_HOME"}
     for family in FAMILIES:
         if family not in area:
             continue
@@ -229,7 +228,7 @@ def _check_delegate_environment(area, today):
                 run_env.validate_name(name)
             except ValueError:
                 raise Refused("bound") from None
-            if name in reserved or (run_env.SENSITIVE.search(name) and not approved):
+            if name in run_env.RESERVED_DELEGATE_NAMES or (run_env.SENSITIVE.search(name) and not approved):
                 raise Refused("bound")
             names.append(name)
         _unique(names)
@@ -284,8 +283,13 @@ def _check_installs(entries):
     _unique([entry["folder"] for entry in entries])
 
 
+DEFAULT_QUOTA_THRESHOLD = 5
+
+
 def _check_quota_probe(area, today):
-    _obj(area, ("enabled", "date", "changed", "agents", "programs", "claude_configs", "codex_homes", "weekly_floors"))
+    _obj(area, ("enabled", "date", "changed", "agents", "programs", "claude_configs", "codex_homes", "weekly_floors", "reserve"))
+    if "reserve" in area:
+        _int(area["reserve"], DEFAULT_QUOTA_THRESHOLD, 95)
     if "enabled" in area:
         _bool(area["enabled"])
     if "date" in area:
@@ -322,7 +326,7 @@ def _check_quota_probe(area, today):
     for key, percent in _dict(area.get("weekly_floors", {})).items():
         if not FLOOR_KEY.fullmatch(key):
             raise Refused("bound")
-        _int(percent, 10, 95)
+        _int(percent, DEFAULT_QUOTA_THRESHOLD, 95)
         if key not in installs:
             raise Refused("bound")
 
@@ -1341,7 +1345,8 @@ def _legacy_delegate_environment(text):
         if name == 'FNL_STATE_DIR':
             continue  # legacy row saved before 0.3.5: never forwarded (the child gets FNL_METRICS=off), others still apply
         run_env.validate_name(name)
-        if agent in empty or any(row["name"] == name for row in names[agent]) or name in (*run_env.BASE_NAMES, 'CLAUDE_CONFIG_DIR', 'CODEX_HOME'):
+        if (agent in empty or any(row["name"] == name for row in names[agent])
+                or name in run_env.RESERVED_DELEGATE_NAMES):
             raise ValueError('duplicate environment name')
         if run_env.SENSITIVE.search(name) and not approval:
             raise ValueError('missing individual approval')
@@ -2125,7 +2130,7 @@ def _legacy_quota_floors(value, agents, homes):
             raise ValueError("weekly floor")
         family, label, percent = match[1], match[2], int(match[3])
         key = f"{family}/{label}"
-        if family not in agents or label not in homes.get(family, {"default": None}) or not 10 <= percent <= 95 or key in found:
+        if family not in agents or label not in homes.get(family, {"default": None}) or not DEFAULT_QUOTA_THRESHOLD <= percent <= 95 or key in found:
             raise ValueError("weekly floor")
         found[key] = percent
     return found
@@ -2159,7 +2164,7 @@ def _legacy_quota(text):
     agents = values["Agents"].split(", ")
     if not agents or len(set(agents)) != len(agents) or set(agents) - set(QUOTA_AGENTS):
         raise ValueError("agents")
-    allowed = {"Quota probe", "Date", "Agents", "Weekly floor"} | {
+    allowed = {"Quota probe", "Date", "Agents", "Weekly floor", "Threshold"} | {
         f"{kind} {agent}" for agent in agents for kind in LEGACY_QUOTA_PROGRAM_ROWS}
     folders, homes = installs["Claude config"], installs["Codex home"]
     if (set(values) - allowed or ("claude" in agents and not 1 <= len(folders) <= MAX_INSTALLS)
@@ -2173,6 +2178,11 @@ def _legacy_quota(text):
     for kind, field in QUOTA_INSTALL.items():
         if installs[kind]:
             area[field] = [{"label": label, "folder": folder} for label, folder in installs[kind].items()]
+    if "Threshold" in values:
+        value = values["Threshold"]
+        if not re.fullmatch(r"[0-9]{1,2}", value) or not DEFAULT_QUOTA_THRESHOLD <= int(value) <= 95:
+            raise ValueError("quota threshold")
+        area["reserve"] = int(value)
     if "Weekly floor" in values:
         area["weekly_floors"] = _legacy_quota_floors(values["Weekly floor"], agents, _quota_homes(area))
     return area
@@ -2236,6 +2246,18 @@ def quota_revision(snap):
     """The writer's quota change stamp, absent on a legacy or incomplete install."""
     current, area = _area(snap, "quota_probe")
     return area.get("changed") if current == "settings" else None
+
+
+def quota_threshold(snap=None):
+    """The machine's default threshold, also used for non-weekly windows."""
+    snap = snap if snap is not None else load(canonical_only=True)
+    current, area = _area(snap, "quota_probe")
+    if current != "settings" and snap.source is None:
+        try:
+            area = _legacy_quota(snap.host())
+        except (ValueError, KeyError):
+            area = {}
+    return (area or {}).get("reserve", DEFAULT_QUOTA_THRESHOLD)
 
 
 def weekly_floors(snap=None, *, environment=True):
@@ -2468,7 +2490,7 @@ def _convert_heavy(text, lines):
 
 
 def _convert_quota(text, lines, today):
-    _known_rows(lines, re.compile(r"- (?:Quota probe|Date|Agents|Weekly floor|Claude config|Codex home|"
+    _known_rows(lines, re.compile(r"- (?:Quota probe|Date|Agents|Weekly floor|Threshold|Claude config|Codex home|"
                                   r"(?:Executable|Resolved digest|Resolved|Interpreter) (?:agy|claude|codex)):"))
     area = _legacy_quota(text)
     if not area.get("enabled"):

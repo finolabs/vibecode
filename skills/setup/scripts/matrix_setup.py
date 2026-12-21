@@ -1071,7 +1071,10 @@ def plan_convert(folder):
         raise Refusal('nothing to convert: decision-matrix.json is already the routing source')
     if not dm.config.usable(am.parse(text)):
         raise Refusal('nothing to convert: no usable assignment matrix')
-    data, problems = dm.convert_legacy(text, today_date())
+    day = today_date()
+    # A legacy-newer file passed validation. Its install metadata still applies to installs in the new section.
+    filed = dm.check(current, text, day)[0]['installs'] if source.state == 'legacy-newer' else None
+    data, problems = dm.convert_legacy(text, day, filed_installs=filed)
     if problems:
         return host_raw, text, current, None, None, problems
     return host_raw, text, current, data, encode(data), []

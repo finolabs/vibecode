@@ -914,7 +914,7 @@ class StateBlockTest(SyntheticStateTest):
 
     def test_the_status_word_is_the_shared_quota_decision(self):
         # Either spent Claude pool can make the family out, another install keeps it ok,
-        # and a weekly floor prints `reserve`.
+        # and a reading below its weekly floor prints `out`.
         current = self.qp.now()
         stamp = lambda delta: self.qp.stamp(current + delta)
         def line(label, body):
@@ -929,7 +929,7 @@ class StateBlockTest(SyntheticStateTest):
         self.assertEqual(hook.family_quota(self.qp, "claude", {}, [week_spent], {}, current)[0], "out")
         floored = line("default", f"week-all weekly: 12% remaining, resets {stamp(self.qp.timedelta(days=1))}; "
                                   "weekly floor 20%")
-        self.assertEqual(hook.family_quota(self.qp, "claude", {}, [floored], {}, current)[0], "reserve")
+        self.assertEqual(hook.family_quota(self.qp, "claude", {}, [floored], {}, current)[0], "out")
 
     def test_one_depleted_codex_install_does_not_mark_the_family_out(self):
         current = self.qp.now()
@@ -942,6 +942,8 @@ class StateBlockTest(SyntheticStateTest):
         self.assertNotEqual(hook.family_quota(self.qp, "codex", {}, [line("finos", 2), line("gone", 60)],
                                               configured, current)[0], "out")
         self.assertEqual(hook.family_quota(self.qp, "codex", {}, [line("default", 2), line("finos", 5)],
+                                           configured, current)[0], "ok")
+        self.assertEqual(hook.family_quota(self.qp, "codex", {}, [line("default", 2), line("finos", 4)],
                                            configured, current)[0], "out")
 
     def test_no_limits_install_preserves_other_quota_readings(self):

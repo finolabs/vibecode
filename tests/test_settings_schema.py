@@ -44,7 +44,7 @@ def valid(home):
                         "claude_configs": [{"label": "default", "folder": "/opt/synthetic/a"},
                                            {"label": "claudealt", "folder": "/opt/synthetic/b"}],
                         "codex_homes": [{"label": "default", "folder": str(home / ".codex")}],
-                        "weekly_floors": {"claude/claudealt": 10, "claude/default": 95}},
+                        "weekly_floors": {"claude/claudealt": 5, "claude/default": 45}},
         "heavy_jobs": {"limits": {"load": 256, "memory_gb": 0, "memory_window_seconds": 1,
                                   "swapout_mb_per_second": 10000, "wait_minutes": 720, "max_minutes": 1.125,
                                   "unit_test_memory_gb": 0.125, "unit_test_ceiling_gb": 4, "light_slots": 6,
@@ -165,7 +165,11 @@ class Schema(unittest.TestCase):
         self.refused("type", lambda d: d["heavy_jobs"]["limits"].update(light_slots=2.5))
         self.refused("type", lambda d: d["reviews"].update(pr_size_limit=1500.5))
         self.refused("bound", lambda d: d["heavy_jobs"]["load_guard"].update(limit=0))
-        self.refused("bound", lambda d: d["quota_probe"]["weekly_floors"].update({"claude/default": 9}))
+        for value in (4, 96, True, 5.5):
+            with self.subTest(reserve=value):
+                self.refused("type" if type(value) is not int else "bound",
+                             lambda d: d["quota_probe"].update(reserve=value))
+        self.refused("bound", lambda d: d["quota_probe"]["weekly_floors"].update({"claude/default": 4}))
         self.refused("bound", lambda d: d["quota_probe"]["weekly_floors"].update({"claude/default": 96}))
         self.refused("bound", lambda d: d["heavy_jobs"]["gate"]["commands"].append([]))
         self.refused("bound", lambda d: d["afk"]["hosts"].append("Codex"))
@@ -179,12 +183,34 @@ class Schema(unittest.TestCase):
             {"name": name, "approved": approved}))
         self.refused("bound", env("SYNTHETIC_SECRET", False))       # sensitive without approval
         self.refused("bound", env("PATH", True))                    # reserved
+        self.refused("bound", env("HOME", True))
+        self.refused("bound", env("CLAUDE_CONFIG_DIR", True))
         self.refused("bound", env("CODEX_HOME", True))              # reserved
         self.refused("bound", env("FNL_STATE_DIR", True))           # refused by run_env.validate_name
         self.refused("bound", env("LD_PRELOAD", True))
         self.refused("bound", env("lower", True))
         self.refused("bound", env("PLAIN_NAME", False))             # repeated name
         self.refused("bound", lambda d: d["delegate_environment"].update(codex_home_row=True))  # beside `none`
+
+    def test_load_settings_with_listed_account_names(self):
+        import delegate_env
+
+        names = ("USER", "LOGNAME", "PLAIN_NAME")
+        self.data["delegate_environment"]["codex"] = [{"name": name, "approved": False} for name in names]
+        with mock.patch.object(settings.dr, "data_root", return_value=(self.home,)), \
+                mock.patch.object(settings.dr, "consent_root", return_value=self.home), \
+                mock.patch.object(settings.dr, "read_data", return_value=b"## Machine settings\n"), \
+                mock.patch.object(settings.dr, "read_settings_file", return_value=(json.dumps(self.data).encode(), None)):
+            snap = settings.load(TODAY, canonical_only=True)
+            self.assertEqual(snap.source, "settings")
+            self.assertEqual(snap.data, self.data)
+            self.assertEqual(settings.delegation_canonical(snap)["auto_gate"], "on")
+            self.assertEqual(settings.quota_probe(snap)["claude"]["configs"]["claudealt"], "/opt/synthetic/b")
+            with mock.patch.object(settings, "load", return_value=snap):
+                source = {name: "synthetic" for name in names}
+                self.assertCountEqual(delegate_env.environment("codex", source=source), names)
+        self.refused("bound", lambda d: d["delegate_environment"]["codex"].append(
+            {"name": "USER", "approved": False}))
 
     def test_weekly_floor_outside_the_selected_installs(self):
         self.refused("bound", lambda d: d["quota_probe"]["weekly_floors"].update({"codex/missing": 20}))

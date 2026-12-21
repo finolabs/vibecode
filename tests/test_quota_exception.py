@@ -8,16 +8,20 @@
 # select-tests: reads skills/delegate/scripts/afk.py
 
 from datetime import datetime, timedelta, timezone
+import contextlib
 import hashlib
+import io
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 from tests.data_root_fixture import account
-from tests.decision_matrix_fixture import ROOT, dm, host, reading, stamp
+from tests.decision_matrix_fixture import ROOT, dm, host, reading, rp, stamp
 
 DELEGATE = ROOT / "skills/delegate/scripts"
 HOOK = ROOT / "scripts/quota_turn_hook.py"
@@ -50,6 +54,124 @@ class QuotaExceptionTest(unittest.TestCase):
         self.mark = self.state / "quota-turn" / (hashlib.sha256(SESSION.encode()).hexdigest() + ".json")
         self.host()
         self.cache()
+
+    def fresh_quota_fixture(self):
+        self.enterContext(mock.patch.dict(os.environ, self.env, clear=True))
+        self.enterContext(mock.patch.object(dm.quota_probe, "now", return_value=self.current))
+        self.enterContext(mock.patch.object(rp, "repository", return_value=None))
+        return self.enterContext(mock.patch.object(dm.quota_probe, "read_family"))
+
+    def set_codex_reading_age(self, age, label="default"):
+        path = "state/quota/quota.json"
+        data = json.loads((self.root / path).read_text())
+        data["codex"][label]["measured"] = stamp(self.current - timedelta(minutes=age))
+        self.write(path, data)
+
+    def in_process_pick(self, *args):
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            self.assertEqual(rp.main(["pick", "--level", "2", *args]), 0)
+        return output.getvalue().splitlines()
+
+    def in_process_start(self, *flags, agent="codex", model=MODEL):
+        import ledger
+
+        args = ledger.build_parser().parse_args([
+            "start", "--project", "demo", "--task", "quota fixture", "--kind", "implement",
+            "--grade", "medium", "--agent", agent, "--model", model, "--level", "2",
+            "--budget", "20", "--checkout", str(self.repo), *CHOICE, *flags,
+        ])
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            ledger.cmd_start(args)
+
+    def test_pick_refreshes_stale_family_before_choosing_and_keeps_boundary_reading(self):
+        read = self.fresh_quota_fixture()
+        self.cache(first=0.05, alt=0.80)
+        self.set_codex_reading_age(31)
+        self.set_codex_reading_age(30, "alt")
+
+        def refresh(*_):
+            self.cache(first=0.80, alt=0.80)
+
+        read.side_effect = refresh
+        lines = self.in_process_pick()
+        read.assert_called_once_with("codex", 30)
+        self.assertTrue(any(line.startswith(f"codex {MODEL} ") for line in lines))
+        read.reset_mock()
+        self.set_codex_reading_age(30)
+        self.in_process_pick()
+        read.assert_not_called()
+
+        text = (self.root / "host.md").read_text()
+        cell = [{"install": "codex", "model": MODEL, "effort": "medium"}]
+        self.write("decision-matrix.json", {"schema": 1, "consent": "2026-12-01",
+                   "source": {"legacy_digest": dm.legacy_digest(text), "converted": "2026-12-01"},
+                   "installs": {install: {"levels": [1, 5]} for install in ("codex", "codexalt", "claude")},
+                   "rows": {"implement.fix": {"1-4": cell, "5": {"plan": True, "run": cell}}}})
+        self.set_codex_reading_age(31, "alt")
+        self.assertTrue(any(line.startswith(f"codex {MODEL} ") for line in
+                            self.in_process_pick("--kind", "implement.fix")))
+        read.assert_not_called()
+
+    def test_pick_drops_stale_install_and_keeps_other_install_and_no_limits(self):
+        read = self.fresh_quota_fixture()
+        self.cache(first=0.80, alt=0.80)
+        self.set_codex_reading_age(31)
+        self.write("state/quota/backoff.json", {"claude": {"default": {
+            "retry_after": stamp(self.current + timedelta(days=6)), "error": "no-limits"}}})
+        lines = self.in_process_pick()
+        read.assert_called_once_with("codex", 30)
+        self.assertIn("drop codex: quota unread", lines)
+        self.assertTrue(any(line.startswith(f"codexalt {MODEL} ") for line in lines))
+        self.assertTrue(any(line.startswith("claude ") for line in lines))
+
+    def test_start_refuses_stale_install_until_refresh_or_owner_exception(self):
+        read = self.fresh_quota_fixture()
+        self.cache(first=0.80)
+        self.set_codex_reading_age(31)
+        with self.assertRaises(SystemExit) as refused:
+            self.in_process_start()
+        self.assertEqual(str(refused.exception),
+                         "ledger: refused: quota unread; run quota_probe.py read --family codex")
+        read.assert_called_once_with("codex", 30)
+        self.assertFalse(self.ledger.exists())
+        self.prompt("/delegate allow this install")
+        self.in_process_start("--quota-exception", "codex")
+        self.assertEqual(self.starts()[-1]["quota_exception"], "owner")
+        read.reset_mock()
+        read.side_effect = lambda *_: self.cache(first=0.80)
+        self.in_process_start()
+        read.assert_called_once_with("codex", 30)
+        self.assertEqual(self.starts()[-1]["quota_start"]["measured"],
+                         stamp(self.current - timedelta(minutes=2)))
+        read.reset_mock()
+        self.in_process_start()
+        read.assert_not_called()
+
+    def test_missing_reading_and_probe_off_or_unresolved(self):
+        read = self.fresh_quota_fixture()
+        (self.root / "state/quota/quota.json").unlink()
+        self.assertIn("drop codex: quota unread", self.in_process_pick())
+        with self.assertRaisesRegex(SystemExit, "quota unread"):
+            self.in_process_start()
+        read.reset_mock()
+        self.host(probe=False)
+        self.assertTrue(any(line.startswith(f"codex {MODEL} ") for line in self.in_process_pick()))
+        self.in_process_start()
+        self.host()
+        self.write("settings.json", "{")
+        self.assertNotIn("drop codex: quota unread", self.in_process_pick())
+        self.in_process_start()
+        read.assert_not_called()
+
+    def test_start_accepts_no_plan_limits_without_reading(self):
+        read = self.fresh_quota_fixture()
+        (self.root / "state/quota/quota.json").unlink()
+        self.write("state/quota/backoff.json", {"claude": {"default": {
+            "retry_after": stamp(self.current + timedelta(days=6)), "error": "no-limits"}}})
+        self.in_process_start(agent="claude", model="claude-sonnet-5-5")
+        read.assert_not_called()
+        self.assertEqual(self.starts()[-1]["agent"], "claude")
 
     def checkout(self, name):
         folder = self.home / name

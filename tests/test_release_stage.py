@@ -69,16 +69,18 @@ class ReleaseStageTest(unittest.TestCase):
 
     def test_only_a_light_unit_without_reviews_due_skips_unit_review(self):
         self.repo.commit({"AGENTS.md": "# Repository instructions\n"})
-        unit = self.repo.unit(2, {"code.py": "unit\n"})
+        unit = self.repo.unit(2, {"auth/login.py": "line\n" * 2000})
         unit["comments"] = []
         self.assert_stage("unit-review")
         stage.project_store.write_setting(self.repo.root, "unit-review", "light")
-        self.assert_stage("unit-merge", "passing checks or a receipt at the unit head")
+        self.assert_stage("unit-merge", "passing build or syntax check at the unit head")
         unit["statusCheckRollup"] = [{"name": "build", "conclusion": "SUCCESS"}]
         self.assert_stage("unit-merge", "unit merges")
         unit["body"] = "<!-- fnl-router depth=MIN trigger=none add=code -->"
         self.assert_stage("unit-review")
-        unit.update(body="", headRefOid=self.repo.unit(3, {"payments.py": "line\n"})["headRefOid"])
+        unit["body"] = ""
+        self.assert_stage("unit-merge", "unit merges")
+        unit["body"] = "Unit review level: Large"
         self.assert_stage("unit-review")
 
     def test_open_rework_keeps_light_units_in_unit_review(self):

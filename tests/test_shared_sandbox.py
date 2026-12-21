@@ -4,7 +4,6 @@ A fake `srt` and fake agent commands record what they were given (of the environ
 sandbox or load.
 """
 import contextlib
-import hashlib
 import io
 import json
 import os
@@ -26,13 +25,14 @@ sys.path.insert(0, str(ROOT / 'scripts'))
 import agent_processes
 import delegate_env
 import log_scan
+import quota_probe
 import sandbox_policy as sp
 
 DISPATCH = 'd20261203-101500-abcd'
 VERSION = '0.0.83'
 BYPASS = '--dangerously-bypass-approvals-and-sandbox'
 AGY_SKIP_PERMISSIONS = '--dangerously-skip-permissions'
-REFUSED_LINE = re.compile(re.escape(sp.UNAVAILABLE) + r' \(cause: ([a-zA-Z ,]+)\); [a-z /.:,-]+\n')
+REFUSED_LINE = re.compile(re.escape(sp.UNAVAILABLE) + r" \(cause: ([a-zA-Z ,]+)\); [a-z /.:,'-]+\n")
 SHIPPED_PLATFORMS = sp.PLATFORMS
 
 FAKE_SRT = '''#!{python}
@@ -139,7 +139,7 @@ class SandboxFixture(unittest.TestCase):
         return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
 
     def codex(self, *extra):
-        return [str(self.bin / 'codex'), 'exec', '-s', 'workspace-write', *extra, 'a brief']
+        return [str(self.bin / 'codex'), 'exec', *extra, 'a brief']
 
     def policy(self, *command, family='codex', options=()):
         command = command or self.codex()
@@ -170,7 +170,7 @@ class SandboxFixture(unittest.TestCase):
             self.assertEqual(line, sp.refusal(cause) + '\n')
             self.assertEqual(found.group(1), cause)
         self.assertNotIn('FNL_SHARED_SANDBOX', line)
-        self.assertNotIn('/', line.replace('/setup', ''))
+        self.assertNotIn('/', line.replace('/setup', '').replace('logs/', '').replace('references/agents/codex.md', ''))
         self.assertNotIn(str(self.base), line)
 
     def assert_clean(self):
@@ -180,6 +180,41 @@ class SandboxFixture(unittest.TestCase):
 
 
 class SharedSandboxTest(SandboxFixture):
+    def test_codex_explicit_inner_sandbox_is_refused_when_wrapped(self):
+        self.config()
+        prefix = [str(self.bin / 'codex'), 'exec']
+        for option in (['-s', 'workspace-write'], ['--sandbox=read-only'],
+                       ['-s=read-only'], ['-sworkspace-write'], ['--sandbox', 'workspace-write']):
+            with self.subTest(option=option):
+                self.assert_refused(*prefix, *option, 'a brief', cause='nested sandbox')
+        for options in ([], [BYPASS], ['-s', 'workspace-write', BYPASS],
+                        ['-s', 'danger-full-access'], ['--', '--sandbox=read-only']):
+            with self.subTest(options=options):
+                command = [*prefix, *options, 'a brief']
+                self.assertEqual(self.run_wrapper(*command), (3, ''))
+                self.assertEqual(self.rows('agent')[-1]['argv'], command)
+        self.config(state='off')
+        command = [*prefix, '-s', 'workspace-write', 'a brief']
+        self.assertEqual(self.run_wrapper(*command), (3, ''))
+        self.assertEqual(self.rows('agent')[-1]['argv'], command)
+
+    def test_codex_last_message_requires_a_writable_folder_when_wrapped(self):
+        self.config()
+        prefix = [str(self.bin / 'codex'), 'exec']
+        outside = self.base / 'last-message.txt'
+        self.assert_refused(*prefix, '-o', str(outside), 'a brief', cause='output outside sandbox')
+        self.assert_refused(*prefix, f'--output-last-message={outside}', 'a brief', cause='output outside sandbox')
+        (self.worktree / 'redirect').symlink_to(self.base, target_is_directory=True)
+        self.assert_refused(*prefix, '-o', 'redirect/last-message.txt', 'a brief', cause='output outside sandbox')
+        for option in (['-o', 'last-message.txt'],
+                       ['--output-last-message', str(self.root / 'logs/last-message.txt')]):
+            with self.subTest(option=option):
+                command = [*prefix, *option, 'a brief']
+                self.assertEqual(self.run_wrapper(*command), (3, ''))
+                self.assertEqual(self.rows('agent')[-1]['argv'], command)
+        self.config(state='off')
+        self.assertEqual(self.run_wrapper(*prefix, '-o', str(outside), 'a brief'), (3, ''))
+
     # 1. Off
 
     def test_off_runs_the_argv_unchanged(self):
@@ -1255,15 +1290,41 @@ class SharedSandboxTest(SandboxFixture):
 
     # 7. Load guard
 
-    def test_recorded_programs_run_inside_srt_with_an_argument_id(self):
+    def test_routed_programs_run_inside_srt_with_an_argument_id(self):
+        # Permit the system temporary ancestors while checking the synthetic files.
+        ancestors = {(info.st_dev, info.st_ino) for info in (path.stat() for path in self.base.parents)
+                     if info.st_mode & 0o022}
+        original_fstat = os.fstat
+        original_excluded = quota_probe.excluded
+        original_checked_path = quota_probe.checked_path
+        interpreter = Path(sys.executable).resolve()
+
+        def fstat(fd):
+            info = original_fstat(fd)
+            if stat.S_ISDIR(info.st_mode) and (info.st_dev, info.st_ino) in ancestors:
+                fields = list(info)
+                fields[0] &= ~0o022
+                return os.stat_result(fields)
+            return info
+
+        def excluded(path):
+            if Path(path) != interpreter and self.bin not in Path(path).parents:
+                original_excluded(path)
+
+        def checked_path(path, **kwargs):
+            # The fake agents use this runner's Python, which may be installed group-writable.
+            if Path(path) == interpreter and not kwargs.get('directory') and not kwargs.get('owner'):
+                return b''
+            return original_checked_path(path, **kwargs)
+
+        for obj, attr, handler in ((quota_probe, 'excluded', excluded), (os, 'fstat', fstat),
+                                   (quota_probe, 'checked_path', checked_path)):
+            patch = mock.patch.object(obj, attr, side_effect=handler)
+            patch.start()
+            self.addCleanup(patch.stop)
+
         self.source.pop('FNL_DISPATCH_ID')
-        entries = ['## Quota probe', '- Quota probe: on', '- Date: 2026-12-08', '- Agents: codex, agy']
-        for name in ('codex', 'agy'):
-            path = str(self.bin / name)
-            digest = hashlib.sha256(path.encode()).hexdigest()
-            entries.extend([f'- Executable {name}: {path}', f'- Resolved {name}: {path}',
-                            f'- Resolved digest {name}: {digest}'])
-        self.config(before='\n'.join(entries) + '\n\n')
+        self.config(before='## Quota probe\n- Quota probe: on\n- Date: 2026-12-08\n- Agents: codex, agy\n\n')
         for family, name, args in [('codex', 'codex', ['exec', BYPASS]),
                                    ('antigravity', 'agy', ['-p', 'brief', AGY_SKIP_PERMISSIONS])]:
             with self.subTest(family=family):

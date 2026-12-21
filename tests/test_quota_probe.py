@@ -980,13 +980,26 @@ class QuotaTest(unittest.TestCase):
                 setup.apply(plan, token, True)
                 return captured
 
-            with mock.patch.object(qp, "read_cache", side_effect=publish_after_read):
+            with mock.patch.object(qp, "read_cache", side_effect=publish_after_read), \
+                    mock.patch.object(qp, "read_family") as read_family:
                 result = picker.answer(None, 3)
-            self.assertIn("claudealt", [install for install, _ in result.survivors])
+            read_family.assert_called_once_with("claude", 30)
+            self.assertIn(("claudealt", "quota unread"), result.drops)
             self.assertEqual(qp.config()["claude"]["configs"]["claudealt"], str(new))
-        with qp.state_folder(read_only=True) as state:
-            for name in ("quota.json", "backoff.json"):
-                self.assertNotIn("claudealt", qp.read_json(state, name).get("claude", {}))
+            with qp.state_folder(read_only=True) as state:
+                for name in ("quota.json", "backoff.json"):
+                    self.assertNotIn("claudealt", qp.read_json(state, name).get("claude", {}))
+
+            def publish_fresh_reading(*_):
+                cache["claude"]["claudealt"]["groups"][0]["remaining_fraction"] = .80
+                cache["claude"]["claudealt"]["measured"] = qp.stamp(qp.now())
+                with qp.state_folder(writer=True) as state:
+                    qp.write_json(state, "quota.json", cache)
+
+            with mock.patch.object(qp, "read_family", side_effect=publish_fresh_reading) as read_family:
+                result = picker.answer(None, 3)
+            read_family.assert_called_once_with("claude", 30)
+            self.assertIn("claudealt", [install for install, _ in result.survivors])
 
     def test_converted_quota_setup_ignores_stale_executable_lines(self):
         from settings_writer import transact
@@ -1193,6 +1206,29 @@ class QuotaTest(unittest.TestCase):
         with mock.patch.dict(os.environ, {"FNL_QUOTA_PROBE": "off"}):
             self.assertEqual(qp.weekly_floors(), {})
 
+    def test_setup_threshold_is_stored_and_used_for_cached_readings(self):
+        setup = self.setup_module()
+        settings = qp.machine_settings
+        self.configure({"agy": self.fake("agy")})
+        host = self.root / "host.md"
+        stored, text = settings.build_conversion(host.read_bytes(), settings.datetime.date(2026, 12, 8))
+        host.write_bytes(text)
+        path = self.root / "settings.json"
+        path.write_bytes(stored)
+        path.chmod(0o600)
+        current = qp.now()
+        groups = [{"name": "gemini", "window": "5h", "remaining_fraction": .07,
+                   "reset_time": qp.stamp(current + qp.timedelta(hours=1))}]
+        with qp.state_folder(create=True) as folder:
+            qp.write_json(folder, "quota.json", {"agy": {"default": {
+                "measured": qp.stamp(current), "source": qp.SOURCES["agy"], "groups": groups}}})
+        with mock.patch.object(settings, "_TEST_JSON_PATH", True):
+            for value, expected in ((None, "ok"), (10, "out")):
+                with self.subTest(threshold=value):
+                    setup.apply(*setup.preview(["agy"], threshold=value), True)
+                    self.assertEqual(json.loads(path.read_text())["quota_probe"]["reserve"], value or 5)
+                    self.assertEqual(qp.quota_state(qp.status_lines(), "antigravity", pool="gemini"), expected)
+
     def test_settings_state_keeps_the_inventory_executable_and_floor_views(self):
         settings = qp.machine_settings
         self.configure({"agy": self.fake("agy")})
@@ -1215,7 +1251,7 @@ class QuotaTest(unittest.TestCase):
         setup = self.setup_module()
         self.fake("agy")
         with mock.patch.dict(os.environ, {"PATH": str(self.bin)}), mock.patch.object(qp, "excluded"):
-            for floors in ({"agy/other": 20}, {"agy/default": 5}, {"agy/default": 96}, {"codex/default": 20},
+            for floors in ({"agy/other": 20}, {"agy/default": 4}, {"agy/default": 96}, {"codex/default": 20},
                            {"agy/default": "20"}):
                 with self.subTest(floors=floors), self.assertRaises((ValueError, TypeError)):
                     setup.preview(["agy"], floors=floors)
@@ -1223,7 +1259,7 @@ class QuotaTest(unittest.TestCase):
                 setup.preview([], off=True, floors={"agy/default": 20})
         entries = self.configure({"agy": self.fake("agy")})
         self.assertEqual(qp.config(), {name: {"configs": entry["configs"]} for name, entry in entries.items()})
-        for value in ("agy/default=9", "agy/default=20, agy/default=30", "agy/x=20", "agy/default=20,codex/default=20"):
+        for value in ("agy/default=4", "agy/default=20, agy/default=30", "agy/x=20", "agy/default=20,codex/default=20"):
             with self.subTest(value=value):
                 dr.write_data("host.md", dr.read_data("host.md").replace(b"- Weekly floor", b"- Old floor")
                               .split(b"- Old floor")[0] + f"- Weekly floor: {value}\n".encode())
@@ -1828,8 +1864,8 @@ class QuotaTest(unittest.TestCase):
             ("session depleted", -5, 60, 0, 80, "", "out"),
             ("session reset passed", -120, -1, 0, 80, "", "unknown"),
             ("stale measurement", -315, 1, 0, 80, "", "unknown"),
-            ("all-model week depleted", -5, 60, 50, 5, "", "out"),
-            ("weekly reserve", -5, 60, 50, 30, "; weekly floor 40%", "reserve"),
+            ("all-model week depleted", -5, 60, 50, 4, "", "out"),
+            ("weekly below floor", -5, 60, 50, 30, "; weekly floor 40%", "out"),
             ("floor does not apply to session", -5, 60, 30, 80, "; weekly floor 40%", "ok"),
         ):
             with self.subTest(name=name):
@@ -2048,12 +2084,14 @@ class CopiesTest(unittest.TestCase):
 
 
 class DocumentationTest(unittest.TestCase):
-    def test_routing_thresholds_and_advisory(self):
+    def test_routing_enforces_freshness_and_keeps_quota_limits(self):
         text = (ROOT / "skills/delegate/references/route.md").read_text()
         step = text.split("4. **Reachability and quota**", 1)[1].split("5. **Effort**", 1)[0]
-        for phrase in ("advisory, agent judgment", "Below 10%", "reset time still ahead", "every group reset still ahead",
-                       "excludes nothing", "week-all", "state/quota/quota.json", "typed `/delegate`",
-                       "--quota-exception <install>", "Zero, a live marker and a recorded quota finish still refuse"):
+        for phrase in ("`route_pick.py pick`", "`ledger.py start`", "older than 30 minutes or missing",
+                       "`drop <install>: quota unread`", "no plan limits", "probe off or its settings unresolved",
+                       "Below its threshold", "reset time still ahead", "every group reset still ahead", "week-all",
+                       "typed `/delegate`", "--quota-exception <install>",
+                       "Zero, a live marker and a recorded quota finish still refuse"):
             self.assertIn(phrase, step)
 
     def test_privacy_sentences(self):

@@ -10,7 +10,7 @@ Typed by the user only.
 
 ## Tips
 
-- In Default a missing helper, eligible reviewer or required program keeps the affected feature off. Light units still need check evidence at their head. Use Advanced to choose full reviews or “Test only when asked”.
+- In Default a missing helper, eligible reviewer or required program keeps the affected feature off. Light units default to a build or syntax check at the head. The writer tests the change once, and the full suite and code and security review run at the version. Use Advanced to choose full reviews or “Test only when asked”.
 
 - `/setup doctor` reads local settings and compares recorded plugin versions. Run `/update` in each install that differs.
 - The Git row in `/setup project` or `/setup git` previews local excludes and config, shared ignore lines to remove and stale pre-push hook repair. Git doctor also checks the main checkout and linked worktrees.
