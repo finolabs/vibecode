@@ -37,7 +37,7 @@ class UserLanguageTests(unittest.TestCase):
         paths = [ROOT / "skills" / name / "references" / "plain-language.md"
                  for name in ("help", "setup")]
         self.assertEqual(paths[0].read_bytes(), paths[1].read_bytes())
-        self.assertIn("beginner register in the user's language", paths[0].read_text())
+        self.assertIn("answer in plain words in the user’s language", paths[0].read_text())
         ci = (ROOT / ".github" / "workflows" / "validate.yml").read_text()
         pair = ", ".join('"' + path.relative_to(ROOT).as_posix() + '"' for path in paths)
         self.assertIn("[" + pair + "]", ci)

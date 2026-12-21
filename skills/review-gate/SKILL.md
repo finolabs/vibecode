@@ -11,7 +11,7 @@ description: Gate work on an independent code review. Use when a user story or i
 ## When the gate applies
 
 - **After each user story** or increment, and for major features and delegated work: review, dispose every finding, fix and verify. Close the gate before starting the next story. Inside a unit's draft PR, a story passes its own `verify` and tests only (`delegate`'s `references/coordinator-sessions.md`). Mark ready after all tasks land (advisory, agent judgment); `review_route.py` refuses a draft.
-- **Before merge**: every pull request, whatever its size, passes its review kinds, each posted on it ("Pull requests" below). Into a release branch, security waits for the whole version (`coding-router` `version-flow.md`).
+- **Before merge**: a pull request passes its required reviews ("Pull requests" below). For Grouped units, follow [merge-check.md](references/merge-check.md) for release reviews and owner-requested early reviews.
 - A change that touches user-facing UI (components, pages, templates, styles, design tokens, interface copy) also runs `ui-review-gate`, beside the other reviews it needs, never instead of them; its blocking findings take the "Findings" dispositions. `merge_check.py` requires its `kind=ui` marker when UI files change (rule 7); other UI is agent judgment, added with `add=ui`.
 - A feature pull request leaves diagrams to the release's diagram pull request (`versioning` "Cadence"), so it needs no UI review for a diagram (advisory, agent judgment).
 - Inside a pull request, a no-runtime-impact text edit needs its checks, not a reviewer of its own.
@@ -48,8 +48,6 @@ Defects outside both rings are follow-ups under `### Deferrable`. A diff over ab
 5. Send fixes back for **re-review** until no blocking finding remains.
 **Blocking (advisory, agent judgment).** Before reviewing or briefing review or rework, read [convergence.md](references/convergence.md) for blocking thresholds, the review stance, dispositions and rework limits. The stance governs security in every round. See [rework.md](references/rework.md) for cross-cutting findings.
 ## Pull requests
-
-For Grouped Light units and owner-requested early reviews, see [merge-check.md](references/merge-check.md).
 
 Merge needs one `APPROVE` comment per required kind (rule 7) on the head or carried under rule 2:
 - a **code review** by the directly routed code reviewer;

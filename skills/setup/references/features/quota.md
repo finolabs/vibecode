@@ -7,8 +7,6 @@ The agent passes preview tokens and digests between commands. Never ask the user
 Every question follows [interview.md](../interview.md): native question tool, neutral approvals, explicit yes; fallback only as stated there (advisory, agent judgment).
 
 Ask as a separate consent, with neutral Yes and No, none preselected or recommended: "Let this plugin check your AI usage limits before sharing work with helpers?"
-With probing on, an install missing from quota settings gets no reading. Routing drops it and `ledger.py start` refuses it. Add it in `/setup quota`.
-
 Yes: After approval of the configuration preview, save the local quota opt-in. When about to hand off work, read limits older than 15 minutes using agy, claude or codex; those programs contact their providers with your accounts. The plugin sends nothing about you.
 No: Leave usage checks off; ask later.
 Undo: Preview --off and approve it, or use FNL_QUOTA_PROBE=off.
@@ -19,7 +17,11 @@ For Claude add:
 After interest, run `python3 -I <this skill folder>/scripts/quota_setup.py preview --agents <present commands>` with names from `agy claude codex`. Add each extra Claude folder as `--claude-config 'label:/absolute/folder'` and each extra Codex home (the folder a command such as `codexalt` sets as `CODEX_HOME`) as `--codex-home 'label:/absolute/folder'`; per family the default install counts toward four, and the two families are counted apart.
 
 The default Codex home is `~/.codex` itself under the label `default`, never another label, and `default` names no other folder; the label of `codexalt`'s home is `alt`, so routing reads `Quota codex/alt`; `codexdefault` is reserved and never a helper. A default home that does not exist yet is recorded and left unchecked, so its own reading fails without touching the others.
-Ask no threshold question. Without one the preview keeps the current routing threshold or saves 5% in `quota_probe.reserve`; show it in the preview. If the user asks for a different threshold in plain words, pass `--threshold <percent>` (5 to 95). If they ask to keep some quota for one account, such as “keep 15% for my work account”, match the account to the preview and pass `--weekly-floor <family>/<label>=<percent>` yourself (5 to 95); the script accepts recorded installs only. Show the resulting threshold for each account before the save question. Implementation and review routing both apply these settings.
+
+With probing on, an install missing from quota settings gets no reading. Routing drops it and `ledger.py start` refuses it. Add it in `/setup quota`.
+
+Ask no threshold question. Without one the preview keeps the current routing threshold or saves 5% in `quota_probe.reserve`; show it in the preview. If the user asks for a different threshold in plain words, pass `--threshold <percent>` (5 to 95).
+If they ask to keep some quota for one account, such as “keep 15% for my work account”, match the account to the preview and pass `--weekly-floor <family>/<label>=<percent>` yourself (5 to 95); the script accepts recorded installs only. Show the resulting threshold for each account before the save question. Implementation and review routing both apply these settings.
 
 Applying a new section drops the cached readings and backoff of every install whose label it removes or points at another folder. Show the selected command names and config folders, then ask for approval to save the quota configuration.
 Yes: Apply the stored plan to the canonical quota configuration, saving the selected commands and installs. Saving runs no usage command; later checks contact their providers.

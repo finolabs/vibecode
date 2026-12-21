@@ -278,7 +278,7 @@ class QuotaExceptionTest(unittest.TestCase):
         self.assertFalse(self.ledger.exists())
         self.prompt("/delegate")
         result = self.start()
-        self.assertIn("codex: out of quota", result.stderr)
+        self.assertIn("codex: below weekly floor", result.stderr)
         other_session = dict(self.env, CLAUDE_CODE_SESSION_ID="other-session")
         self.assertIn("typed /delegate", self.start("--quota-exception", "codex", env=other_session).stderr)
         self.prompt("a later typed request " * 4000, "two")
@@ -351,7 +351,7 @@ class QuotaExceptionTest(unittest.TestCase):
         self.assertFalse(self.mark.exists())
 
     def test_router_and_ledger_pass_only_the_named_install_and_pass_the_weekly_floor(self):
-        self.cache(first=0.15)
+        self.cache(first=0.15, alt=0.04)
         self.assertIn("typed /delegate", self.pick("--quota-exception", "codex").stderr)
         standard = self.pick()
         self.assertIn("drop codex: below weekly floor", standard.stdout)
@@ -366,6 +366,7 @@ class QuotaExceptionTest(unittest.TestCase):
         self.assert_started(self.start("--quota-exception", "codex"), "owner")
 
     def test_confirmed_matrix_picks_the_same_routed_tuple_as_the_ledger(self):
+        self.cache(alt=0.04)
         text = (self.root / "host.md").read_text()
         cell = [{"install": install, "model": MODEL, "effort": "medium"} for install in ("codex", "codexalt")]
         self.write("decision-matrix.json", {"schema": 1, "consent": "2026-12-01",
@@ -444,11 +445,13 @@ class QuotaExceptionTest(unittest.TestCase):
         for result in (self.pick("--quota-exception", "codex", env=off),
                        self.start("--quota-exception", "codex", env=off)):
             self.assertIn("needs the quota probe on", result.stderr)
-        self.assertIn("codex: out of quota", self.start(env=off).stderr)
         self.env["FNL_QUOTA_PROBE"] = "off"
         self.prompt("/delegate", "two")
         self.assertFalse(self.mark.exists())
         self.assertFalse(self.ledger.exists())
+        started = self.start(env=off)
+        self.assertEqual(started.returncode, 0, started.stderr)
+        self.assertNotIn("quota_exception", self.starts()[-1])
 
     def test_disabled_probe_preserves_standard_routing_below_the_weekly_floor(self):
         self.cache(first=0.15)
@@ -522,12 +525,12 @@ class QuotaExceptionTest(unittest.TestCase):
         status = self.run_cli(ROOT / "scripts/quota_probe.py", "status")
         warning = "codex/alt, codex/default look like the same account or workspace"
         self.assertEqual(status.stdout.count(warning), 1)
-        self.assertIn(f"drop codex: out of quota; {warning}", self.pick().stdout)
-        self.assertIn(f"codex: out of quota; {warning}", self.start().stderr)
+        self.assertIn(f"drop codex: below weekly floor; {warning}", self.pick().stdout)
+        self.assertIn(f"codex: below weekly floor; {warning}", self.start().stderr)
         self.assertEqual({path.name: path.read_bytes() for path in quota.iterdir()}, before)
         self.cache(alt=0.06)
         self.assertNotIn(warning, self.pick().stdout)
-        self.assertIn("drop codex: out of quota", self.pick().stdout)
+        self.assertIn("drop codex: below weekly floor", self.pick().stdout)
 
 
 if __name__ == "__main__":

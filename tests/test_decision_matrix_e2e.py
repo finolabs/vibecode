@@ -144,11 +144,14 @@ class ShortWindowFirst(unittest.TestCase):
         self.assertEqual(lines[0].split()[0], winner, lines)
         self.assertEqual(",5h-window-first" in lines[0], promoted, lines)
 
-    def test_equal_installs_promote_at_ten_percent_and_keep_the_drop_reason(self):
+    def test_equal_installs_promote_at_or_above_the_threshold_and_keep_the_drop_reason(self):
         self.matrix()
-        lines = self.pick()
-        self.assert_winner(lines, "codexalt", promoted=True)
-        self.assertIn("drop codex: earlier eligible install of the same family", lines)
+        for short in (0.1, 0.099, 0.05):
+            with self.subTest(short=short):
+                self.quota(short=(None, short))
+                lines = self.pick()
+                self.assert_winner(lines, "codexalt", promoted=True)
+                self.assertIn("drop codex: earlier eligible install of the same family", lines)
 
     def test_matrix_order_when_capabilities_differ(self):
         for changes in ({"second": {"model": "gpt-6.2-astra"}}, {"second": {"effort": "low"}},
@@ -190,7 +193,7 @@ class ShortWindowFirst(unittest.TestCase):
     def test_matrix_order_without_two_usable_readings_and_only_one_short_window(self):
         self.matrix()
         for reading in ({"age": (16, 5)}, {"age": (5, 16)}, {"short": (0.8, 0.1)},
-                        {"short": (None, None)}, {"weekly": (0.8, 0.2)}, {"short": (None, 0.099)},
+                        {"short": (None, None)}, {"weekly": (0.8, 0.2)}, {"short": (None, 0.049)},
                         {"errors": ("timeout", "")}, {"errors": ("", "unfinished")},
                         {"errors": ("", "timeout"), "delay": -1}):
             with self.subTest(reading=reading):
