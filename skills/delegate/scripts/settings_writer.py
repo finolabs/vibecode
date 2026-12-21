@@ -166,7 +166,7 @@ def quota_views(snap):
     except ValueError:
         strict = "refused"
     return (settings.quota_probe(snap, inventory=True), settings.quota_probe(snap),
-            strict, settings.weekly_floors(snap, environment=False))
+            strict, settings.weekly_floors(snap, environment=False), settings.quota_threshold(snap))
 
 
 def bindings(snap):
@@ -182,7 +182,8 @@ def bindings(snap):
 def opt_ins(data):
     """Consent transitions use canonical values, independent of process switches."""
     found = set()
-    for name in ("agent_snapshot", "quota_probe", "sandbox", "compaction_stop", "instruction_check", "project_progress"):
+    for name in ("agent_snapshot", "quota_probe", "sandbox", "compaction_stop",
+                 "instruction_check", "project_progress", "output_cut"):
         if name in data and data[name].get("enabled", name == "project_progress"):
             found.add(name + ".enabled")
     if data.get("delegation", {}).get("auto_gate") == "on":
@@ -519,6 +520,7 @@ def rollback_answers(document):
         policy = {**policy, "srt": str(policy["srt"])}
     away = settings.afk(snap) if snap.state("afk") == "settings" else "afk setup is missing"
     release_flow = settings.release_flow(snap)
+    output_cut = document.get("output_cut", {})
     return {
         "delegation": settings.delegation_canonical(snap),
         "agents": {"coordinator": settings.coordinator(snap), "inventory": settings.agents(snap, inventory=True)},
@@ -540,6 +542,8 @@ def rollback_answers(document):
         "setup_features": settings.setup_features(snap),
         "instruction_check": settings.instruction_check(snap),
         **({"release_flow": release_flow} if release_flow else {}),
+        "output_cut": {"enabled": output_cut.get("enabled", False),
+                       "protected_servers": output_cut.get("protected_servers", [])},
     }
 
 

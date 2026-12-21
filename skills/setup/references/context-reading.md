@@ -1,6 +1,8 @@
 # Context reading (Claude Code and Antigravity)
 
-Offer Claude Code context reading, and Antigravity context reading when present, each with its own neutral Yes/No consent. Use the question in [features/compaction.md](features/compaction.md). A No leaves that host off. Asking, showing the preview and applying only after a separate explicit yes are advisory (agent judgment), including Quick setup. The user's host settings configure the command; no plugin manifest declares `statusLine`. Explain that the reading is advisory, not a compaction trigger, and live delivery remains unverified.
+The agent passes preview tokens and digests between commands. Never ask the user to type one. If the host denies the approved write, give the user one complete command to copy, with all paths and values filled in.
+
+Offer Claude Code context reading, and Antigravity context reading when present, each with its own neutral Yes/No consent. Use the question in [features/compaction.md](features/compaction.md). A No leaves that host off. Asking, showing the preview and applying only after a separate explicit yes are advisory (agent judgment). The user's host settings configure the command; no plugin manifest declares `statusLine`. Explain that the reading is advisory, not a compaction trigger, and live delivery remains unverified.
 
 After a yes run `python3 -I <this skill folder>/scripts/statusline_setup.py preview --host <claude|antigravity>`. Claude is the default; its target is the account home's `.claude/settings.json`. Claude alone accepts `--folder <absolute config folder>` for each chosen folder, at most four, replacing the default. Antigravity has one fixed target, the account home's `.gemini/antigravity-cli/settings.json`, and refuses `--folder`.
 

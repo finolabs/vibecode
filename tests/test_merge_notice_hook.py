@@ -3,6 +3,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -25,6 +26,30 @@ LINE = ("fnl: a pull request merged; merged worktrees of finished delegated runs
 
 
 class MergeNoticeHookTest(unittest.TestCase):
+    def test_successful_merge_suggests_refresh_if_the_release_stage_is_saved(self):
+        from tests.merge_check_fixture import VersionRepository
+        import data_root
+        import project_store
+
+        repo = VersionRepository(self)
+        repo.settings()
+        payload = dict(self.payload("gh pr merge 12 --merge"), cwd=str(repo.root))
+        stage = {"version": "v1.2.3", "head": repo.base, "time": int(time.time()),
+                 "counts": {"units": 1, "uncovered": 0}, "stage": "unit-merge"}
+        name = project_store.repository_code(repo.root) + ".json"
+        with data_root.data_folder("state/release-stage", private=True, create=True) as folder:
+            for record in (None, b"{}", b"x" * 4097, json.dumps(stage).encode()):
+                if record is not None:
+                    data_root.atomic_write(folder, name, record)
+                printed = json.loads(self.run_hook(payload))["hookSpecificOutput"]["additionalContext"]
+                if record == json.dumps(stage).encode():
+                    self.assertEqual(len(printed.splitlines()), 2)
+                    self.assertIn("run `release_stage.py` for what comes next", printed)
+                else:
+                    self.assertEqual(printed, OFF_LINE)
+            project_store.write_setting(repo.root, "release-branch", "off")
+            self.assertEqual(json.loads(self.run_hook(payload))["hookSpecificOutput"]["additionalContext"], OFF_LINE)
+
     def test_a_merge_starts_one_detached_cleanup_and_respects_the_switch(self):
         import importlib.util
         import io

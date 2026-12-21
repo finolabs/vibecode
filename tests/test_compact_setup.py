@@ -120,6 +120,28 @@ class CompactSetupTest(unittest.TestCase):
         self.assertIn("Limit bytes: 50000", host.read_text())
         self.assertEqual(json.loads(self.target.read_bytes())["autoCompactWindow"], 150000)
 
+    def test_bands_alone_keep_an_explicit_native_auto_value(self):
+        # PR 599 round 3, code B3: saving only the bands leaves every native setting, `auto` included, as it is.
+        host = self.home / ".finolabs/vibecode/host.md"
+        host.parent.mkdir(parents=True)
+        host.write_text("## Compaction stop\nEnabled: yes\n")
+        native = '{"autoCompactWindow": "auto", "modelSettings": {"m": {"autoCompactWindow": "auto"}}}\n'
+        self.target.write_text(native)
+        code, out, err = self.run_cli("preview", "--host", "claude", "--bands", "70", "88")
+        self.assertEqual(code, 0, err)
+        self.assertIn("Native compaction settings: unchanged", out)
+        self.assertNotIn("Target: " + str(self.target), out)
+        self.apply(out.split("Digest: ")[1].splitlines()[0])
+        self.assertIn("Nudge bands: 70 88", host.read_text())
+        self.assertEqual(self.target.read_text(), native)
+        self.assertEqual([p.name for p in self.claude.iterdir()], ["settings.json"])  # no backup either
+        # With neither bands nor a threshold choice, preview still refuses.
+        self.refuse("preview", "--host", "claude")
+        for extra in (("--clear-model-overrides",), ("--model", "m")):
+            self.refuse("preview", "--host", "claude", "--bands", "70", "88", *extra)
+        details = (SCRIPT.parents[1] / "references/compaction-details.md").read_text()
+        self.assertIn("run `preview --host <claude|codex> --bands <first> <second>` without `--tokens` or `--off`", details)
+
     def test_codex_save_rechecks_host_and_preserves_examples(self):
         host = self.home / ".finolabs/vibecode/host.md"
         host.parent.mkdir(parents=True)

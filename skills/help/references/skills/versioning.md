@@ -18,4 +18,4 @@ Typed by the user, or loaded by the agent when the task matches.
 - Published tags are never moved, deleted or reused; a bad release is superseded by a new version.
 - When a release is done, the agent runs `tidy`: handover, the release's decisions written back, then a fresh session.
 
-- With release branches on, check `dev/vX.Y.Z` and land its one release pull request before tagging. After the tag, return to stable with `dev_build.py return` or install the release. These steps are advisory (agent judgment). The review gate checks the pull request.
+- With release branches on, check `dev/vX.Y.Z` and land its one release pull request before tagging. After the tag, return to stable with `dev_build.py return` or install the release. The release gate checks unit coverage, full-suite evidence and security approval at the release head. The owner gives the go for merge and tag.

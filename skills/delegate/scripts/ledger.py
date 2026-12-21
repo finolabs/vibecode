@@ -6,12 +6,14 @@ in the resolved data root. Environment variables cannot redirect the ledger.
 """
 
 import argparse
-from contextlib import contextmanager
+import codecs
+from contextlib import ExitStack, contextmanager, nullcontext, redirect_stderr
 try:
     import fcntl
 except ImportError:
     raise ImportError("finolabs-vibecode needs POSIX file APIs (pwd, fcntl) and supports macOS and Linux; on Windows run it under WSL.") from None
 import hashlib
+import io
 import json
 import math
 import os
@@ -30,6 +32,7 @@ from pathlib import Path
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import data_root as dr
+from run_names import run_label, run_slug
 
 KINDS = ["implement", "review", "advise", "committee"]
 GRADES = ["easy", "medium", "hard", "very-hard", "ultra-hard"]
@@ -57,6 +60,8 @@ ENDED = {"id", "ts", "exit"}
 # A `bind-head` line: a session bound the head it committed to its family (docs/specs/routing-resolver.md decision 7).
 # It is no dispatch: load() skips it, and review_route.author_families reads it.
 BIND = {"ts", "head", "agent"}
+# A `keep` line: an allowed `record.py keep` (docs/specs/route-evidence.md part B). It is no dispatch: load() skips it.
+KEEP = {"ts", "project", "kind", "level", "tasks", "reason", "route_by", "head", "branch"}
 # The routing kinds `--pick-kind` names (route_pick.py `--kind`), and the defaults per ledger kind.
 PICK_KINDS = ["implement", "code-review", "security-review", "docs-review", "ui-review", "advisor", "plan",
               "mechanical", "base-merge", "advisor.choose"]
@@ -113,6 +118,12 @@ def append(record):
             if info.st_mode & 0o077:  # a legacy ledger others can read never receives private quota readings
                 record = {k: v for k, v in record.items() if k not in ("quota_start", "quota_finish")}
             stream.write(json.dumps(record, ensure_ascii=False) + "\n")
+    if record.get("event") == "finish":
+        try:
+            from auto_gate import close_run
+            close_run(record["id"])
+        except Exception:
+            pass  # the finish line is authoritative for the ledger
 
 
 FINISH_LOCK = "state/ledger-finish"
@@ -179,6 +190,8 @@ def load(ended=None):
             continue  # away lines are read by load_away(), never reported as malformed
         if isinstance(rec, dict) and rec.get("event") == "bind" and BIND <= rec.keys():
             continue  # a head binding, read by review routing; it opens and closes nothing
+        if isinstance(rec, dict) and rec.get("event") == "keep" and KEEP <= rec.keys():
+            continue  # a keep line, read by the merge check's route evidence note; it opens and closes nothing
         if isinstance(rec, dict) and rec.get("event") == "ended" and valid_ended(rec):
             if ended is not None:
                 ended[rec["id"]] = rec
@@ -192,12 +205,43 @@ def load(ended=None):
     return starts, finishes
 
 
-def run_label(agent, model, project, task):
-    """`<runner>: <project> <task>` for the host's name field; the runner is the family plus a short model name."""
-    family = {"claude-session": "claude", "subagent": "claude", "antigravity": "agy"}.get(agent, agent)
-    words = [w for w in (model or "").split("-") if w and not any(c.isdigit() for c in w) and w not in ("claude", "gpt", "gemini", "default", "low", "medium", "high", "xhigh", "max", "ultra")]
-    runner = f"{family} {words[-1]}" if words else family
-    return " ".join(f"{runner}: {project} {task}".split())
+def run_log_stem(checkout, dispatch_id, slug):
+    """`<main checkout>/.finolabs/logs/<id>-<slug>`, or None when no main checkout resolves."""
+    try:
+        from log_scan import main_checkout
+        main = main_checkout(Path(os.path.abspath(checkout)))
+    except Exception:
+        return None
+    return None if main is None else main / ".finolabs" / "logs" / f"{dispatch_id}-{slug}"
+
+
+def prepared_log_stem(stem):
+    """`stem` once its folder exists as a private folder that passes the wrapper's checks (created when absent, as
+    the common procedure in `agents.md` does), else None."""
+    if stem is None:
+        return None
+    try:
+        from log_scan import folder_descriptor
+        with folder_descriptor(stem.parent):
+            return stem
+    except Exception:
+        return None
+
+
+def run_log_names_migrated():
+    """True when the canonical host config records `- Run log names: migrated (YYYY-MM-DD)` under `## Dispatch marker`."""
+    try:
+        text = dr.read_data("host.md").decode("utf-8")
+    except Exception:
+        return False
+    section = None
+    for line in text.splitlines():
+        if line.startswith("## "):
+            section = line[3:].strip()
+        elif section == "Dispatch marker" and re.fullmatch(
+                r"- Run log names: migrated \([0-9]{4}-[0-9]{2}-[0-9]{2}\)", line.strip()):
+            return True
+    return False
 
 
 def install_name(value):
@@ -436,6 +480,19 @@ def pick_fields(args):
         sys.exit("ledger: refused: --review-kind requires --kind review")
     family = "claude" if args.agent in ("claude-session", "subagent") else args.agent
     runner = args.install or family
+    quota_exception = getattr(args, "quota_exception", None)
+    if quota_exception is not None:
+        import route_pick
+        if quota_exception != runner:
+            sys.exit("ledger: refused: --quota-exception must name this dispatch's install")
+        if args.route_by != "user" or args.reason != "user-choice":
+            sys.exit("ledger: refused: --quota-exception needs --route-by user --reason user-choice")
+        if args.kind == "review":
+            sys.exit("ledger: refused: --quota-exception does not apply to reviews")
+        try:
+            route_pick.validate_quota_exception(quota_exception, route_pick.legacy_kind(kind))
+        except route_pick.QuotaExceptionRefused as error:
+            sys.exit(f"ledger: refused: {error}")
     author = args.author[0] if args.author else None
     query = {"kind": kind, "work_type": args.work_type, "level": args.level, "author": author,
              **({"authors": args.author} if len(args.author) > 1 else {}),
@@ -452,6 +509,11 @@ def pick_fields(args):
         import route_pick
         # One resolver snapshot for the routing answer, the review route and the recorded rank (part G2).
         text = route_pick.host_text()
+        probe = dm.quota_probe
+        if runner.startswith(family) and probe._agent(family) in probe.SOURCES and probe.config():
+            _, unread = route_pick.refresh_quota(text, (runner,), route_pick.routing_evidence(text))
+            if runner in unread and quota_exception is None and probe.config():
+                sys.exit(f"ledger: refused: quota unread; run quota_probe.py read --family {unread[runner]}")
         source = dm.load_source(text)
         repo = route_pick.repository(args.checkout)
         if args.kind == "review":
@@ -472,12 +534,13 @@ def pick_fields(args):
                                      shape=args.shape if kind == "implement" else None, source=source,
                                      open_runs=dm.ledger_counts, repo=repo, retry_from=args.retry_from,
                                      lease_hosts=None if args.lease_hosts is None else
-                                     {h for h in args.lease_hosts.split(",") if h}, named=args.named, third=args.third)
+                                     {h for h in args.lease_hosts.split(",") if h}, named=args.named, third=args.third,
+                                     quota_exception=quota_exception)
         if result.state == "invalid":
             sys.exit("ledger: refused: invalid assignment matrix; repair it through setup")
         # Part E7: with neither file nor section, the start keeps today's behavior (decision B11): the defaults
         # answer the router, and nothing is enforced here. Base merges keep the legacy reader in every state.
-        unenforced = source.state == "none" and kind != "base-merge"
+        unenforced = source.state == "none" and kind != "base-merge" and quota_exception is None
         if result.state == "noroute" and not unenforced:
             sys.exit(f"ledger: refused: no route; {result.note}")
         if kind == "base-merge" and result.state == "absent":
@@ -549,6 +612,14 @@ def label_warnings(args):
 
 
 def cmd_start(args):
+    if getattr(args, "quota_exception", None) is not None:
+        with finish_lock():
+            start_dispatch(args, quota_exception=args.quota_exception)
+    else:
+        start_dispatch(args)
+
+
+def start_dispatch(args, *, quota_exception=None):
     session = os.environ.get("CLAUDE_CODE_SESSION_ID", "")
     if not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", session):
         session = ""  # unknown or unusable ids are recorded as null, never echoed
@@ -564,16 +635,24 @@ def cmd_start(args):
     picked, notice = pick_fields(args)
     warnings = label_warnings(args)
     snapshot = quota_snapshot(args.agent, args.install, args.model)  # never raises; None leaves the key out
-    with finish_lock():  # the uniqueness check and the append happen under the finish writers' lock
+    # Flagged starts already hold the lock, including during their quota check, to serialize with quota finishes.
+    with finish_lock() if quota_exception is None else nullcontext():
         # The identity is read under the lock: a cleanup claims and renames a worktree under this same lock, so
-        # this start either records the checkout before the claim (and the claim keeps it) or finds no checkout.
+        # this start only takes cleanup ownership of a checkout it observed before a claim.
+        future_checkout = False
         try:
             from record import checkout_identity
-            checkout_id = checkout_identity(args.checkout)
+            checkout = Path(args.checkout)
+            future_checkout = not os.path.lexists(checkout) and checkout.parent.is_dir()
+            if future_checkout:
+                # A handoff can precede git worktree add. Bind the future receipt without claiming this instance.
+                checkout_id = hashlib.sha256(os.fsencode(checkout.resolve())).hexdigest()
+            else:
+                checkout_id = checkout_identity(args.checkout)
         except (ImportError, OSError, ValueError, subprocess.SubprocessError):
             checkout_id = None  # non-code tasks can still end through the explicit escape hatch
         instance = None
-        if checkout_id is not None:
+        if checkout_id is not None and not future_checkout:
             from record import git as record_git
             try:
                 top = record_git(args.checkout, "rev-parse", "--show-toplevel")
@@ -585,7 +664,12 @@ def cmd_start(args):
             instance = checkout_instance(top) if top else None
         starts, _ = load()
         dispatch_id = new_id(starts)
-        append({
+        slug = run_slug(args.task)
+        stem = run_log_stem(args.checkout, dispatch_id, slug)
+        if args.details:
+            stem = prepared_log_stem(stem)  # the shell opens this folder before the wrapper checks it
+        head0 = checkout_head(args.checkout)
+        record = {
             "checkout_id": checkout_id,
             "checkout_instance": instance,
             "coord_session": coord_session,
@@ -593,23 +677,45 @@ def cmd_start(args):
             "project": args.project, "task": args.task, "kind": args.kind,
             "grade": args.grade, "coordinator": args.coordinator or "claude", "agent": args.agent,
             "model": args.model, "reason": args.reason, "route_by": args.route_by,
-            "budget_min": args.budget, **picked,
+            "budget_min": args.budget, "slug": slug, "head0": head0,
+            # True only for a --details stem that passed the folder check: the gate then names that folder.
+            "log": bool(args.details) and stem is not None and run_log_names_migrated(), **picked,
             **({"effort": args.effort} if args.effort is not None else {}),
             **({"quota_start": snapshot} if snapshot is not None else {}),
-        })
-    if args.kind == "implement":
-        try:
-            sys.dont_write_bytecode = True
-            sys.path.insert(0, str(Path(__file__).resolve().parent))  # support python -I
-            from mode import effective
-            from auto_gate import enabled, repository_key, write_decision
-            if enabled(effective):
-                key = repository_key(os.getcwd())
-                if key:
-                    write_decision(key, "handoff")
-        except Exception:
-            pass  # gate state must never change this command's output or exit code
+        }
+        if quota_exception is None:
+            append(record)
+        else:
+            from route_pick import QuotaExceptionRefused, quota_authority
+            try:
+                with quota_authority(quota_exception, args.checkout, starts) as authority:
+                    append({**record, **authority})
+            except QuotaExceptionRefused as error:
+                sys.exit(f"ledger: refused: {error}")
+        if args.kind == "implement":
+            try:
+                sys.dont_write_bytecode = True
+                sys.path.insert(0, str(Path(__file__).resolve().parent))  # support python -I
+                import settings
+                from auto_gate import enabled, bucket, open_run, write_decision
+                canonical = settings.load(canonical_only=True)
+                if enabled(lambda **options: settings.delegation(canonical, **options)):
+                    # Before the worktree exists, the start gate uses the coordinator's repository.
+                    key = bucket("." if future_checkout and args.branch else args.checkout, args.branch)
+                    if key:
+                        try:
+                            write_decision(key, "handoff")
+                        finally:
+                            if checkout_id:
+                                open_run(dispatch_id, key, checkout_id, args.agent == "subagent")
+            except Exception:
+                pass  # the gate must not change the ledger command's output or exit
     print(dispatch_id)
+    if args.details:
+        print("label: " + run_label(args.agent, args.model, args.project, args.task))
+        print("slug: " + slug)
+        if stem is not None:
+            print(f"log: {stem}")
     if notice:
         print(notice, file=sys.stderr)
     print("label: " + run_label(args.agent, args.model, args.project, args.task), file=sys.stderr)
@@ -622,6 +728,59 @@ def cmd_start(args):
         print(f"Coordinator quota is low. Save the handover now: python3 -I {script} "
               f"write --repo . --session '<session-id>' --host {coordinator} < '<handover-file>'", file=sys.stderr)
     spawn_cleanup(args.checkout)
+
+
+def checkout_head(checkout):
+    """The checkout's 40-hex head commit, read with the bounded readers `bind-head` uses, or None. Never raises."""
+    try:
+        import git_metadata
+        import review_route
+        _root, git_dir, common = git_metadata.checkout_dirs(checkout)
+        try:
+            head = review_route.resolve_ref(git_dir, common, "HEAD")
+        except ValueError:
+            head = branch_head(review_route, git_dir, common)
+        return head if isinstance(head, str) and re.fullmatch(r"[0-9a-f]{40}", head) else None
+    except Exception:
+        return None
+
+
+def branch_head(review_route, git_dir, common):
+    """The commit of the branch `HEAD` names when the branch is one the auto gate accepts but `resolve_ref` does not
+    (non-ASCII and other characters), read with the same bounded, owner-checked readers. Raises otherwise."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from auto_gate import BRANCH
+    text = review_route.bounded(git_dir / "HEAD", 4096).decode("utf-8").strip()
+    if not text.startswith("ref: refs/heads/") or not BRANCH.fullmatch(text[len("ref: refs/heads/"):]):
+        raise ValueError("not a branch the gate accepts")
+    ref = text[len("ref: "):]
+    for directory in (git_dir, common):
+        try:
+            value = review_route.bounded(directory / ref, 4096).decode("ascii").strip()
+        except FileNotFoundError:
+            continue
+        if re.fullmatch(r"[0-9a-f]{40}", value):
+            return value
+        raise ValueError("invalid ref")
+    try:
+        for line in review_route.bounded(common / "packed-refs").decode("utf-8").splitlines():
+            if line.endswith(" " + ref) and re.fullmatch(r"[0-9a-f]{40}", line[:40]):
+                return line[:40]
+    except FileNotFoundError:
+        pass
+    raise ValueError("unknown ref")
+
+
+def branch_name(value):
+    """A branch name git could store, checked as the auto gate checks it; only its digest is ever stored."""
+    try:
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        from auto_gate import BRANCH
+    except ImportError:
+        raise argparse.ArgumentTypeError("--branch needs auto_gate.py beside this script")
+    if not BRANCH.fullmatch(value):
+        raise argparse.ArgumentTypeError("--branch must be a branch name")
+    return value
 
 
 def cmd_bind_head(args):
@@ -874,18 +1033,37 @@ def minutes(start, finish):
     return delta.total_seconds() / 60
 
 
+def print_report(items, verdict, full, errors=""):
+    from report_output import LIMIT as REPORT_LIMIT, bounded_lines
+
+    reserved = len(errors.encode())
+    if (not full and (not items or items[0][0] != verdict)
+            and reserved + sum(len(line.encode()) + 1 for line, _ in items) > REPORT_LIMIT):
+        items.insert(0, (verdict, True))
+    if errors:
+        sys.stderr.write(errors)
+    for line in bounded_lines(items, full=full, reserved=reserved):
+        print(line)
+
+
 def cmd_open(args):
     ended = {}
-    starts, finishes = load(ended)
+    errors = io.StringIO()
+    with redirect_stderr(errors):
+        starts, finishes = load(ended)
     current = datetime.now(timezone.utc)
+    items = []
     for dispatch_id, s in starts.items():
         if args.project is not None and s["project"] != args.project:
             continue
         if dispatch_id not in finishes:
             age = (current - datetime.fromisoformat(s["ts"])).total_seconds() / 60
             mark = f"  ended exit={ended[dispatch_id]['exit']}" if dispatch_id in ended else ""
-            print(f"{dispatch_id}  {s['ts']}  age {age:.0f}/{s.get('budget_min', '?')} min  "
-                  f"{s['agent']}/{s['model']}  {s['project']}: {s['task']}{mark}")
+            budget = s.get("budget_min")
+            line = (f"{dispatch_id}  {s['ts']}  age {age:.0f}/{s.get('budget_min', '?')} min  "
+                    f"{s['agent']}/{s['model']}  {s['project']}: {s['task']}{mark}")
+            items.append((line, bool(mark) or (type(budget) is int and age > budget)))
+    print_report(items, f"ledger: {len(items)} open dispatches", args.full, errors.getvalue())
 
 
 STALE_STATE = "state/ledger-stale"
@@ -1343,14 +1521,14 @@ def pick_rows(since=None, project=None):
     return [counts[name] for name in sorted(counts)]
 
 
-def print_pick_rows(rows):
-    print()
-    print("preferred order (shares over dispatches with a pick rank)")
-    print(f"{'agent':<16}{'ranked':>8}{'rank 1':>8}{'lower':>8}{'outside':>9}{'left out':>10}")
+def print_pick_rows(rows, emit):
+    emit("")
+    emit("preferred order (shares over dispatches with a pick rank)")
+    emit(f"{'agent':<16}{'ranked':>8}{'rank 1':>8}{'lower':>8}{'outside':>9}{'left out':>10}")
     for r in rows:
         n = r["ranked"]
         shares = [f"{r[k] / n:.0%}" if n else "-" for k in ("first", "lower", "outside")]
-        print(f"{r['agent']:<16}{n:>8}{shares[0]:>8}{shares[1]:>8}{shares[2]:>9}{r['left_out']:>10}")
+        emit(f"{r['agent']:<16}{n:>8}{shares[0]:>8}{shares[1]:>8}{shares[2]:>9}{r['left_out']:>10}")
 
 
 def away_rows(since=None, project=None):
@@ -1400,9 +1578,9 @@ def away_rows(since=None, project=None):
     return rows
 
 
-def print_away_rows(rows):
-    print()
-    print("away decisions per lease (no question or option text is kept)")
+def print_away_rows(rows, emit):
+    emit("")
+    emit("away decisions per lease (no question or option text is kept)")
     for r in rows:
         started = datetime.fromtimestamp(r["lease_start"], timezone.utc).isoformat(timespec="minutes")
         rungs = ", ".join(f"{k} {v}" for k, v in r["by_rung"].items()) or "none settled"
@@ -1410,8 +1588,9 @@ def print_away_rows(rows):
         p = r["table_p"]
         spread = f"n {p['n']}, min {p['min']:.2f}, median {p['median']:.2f}, max {p['max']:.2f}" if p["n"] else "n 0"
         share = f"reversed {r['reversed']} of {r['reviewed']} reviewed" if r["reviewed"] else "none reviewed yet"
-        print(f"lease {started}: {r['decisions']} decisions ({r['no_precedent']} without precedent); by rung: {rungs}; "
-              f"advisors: {advisors}; table top p: {spread}; parked {r['parked']}; denied questions {r['denied']}; {share}")
+        emit(f"lease {started}: {r['decisions']} decisions ({r['no_precedent']} without precedent); by rung: {rungs}; "
+              f"advisors: {advisors}; table top p: {spread}; parked {r['parked']}; denied questions {r['denied']}; {share}",
+             required=bool(r["denied"]))
 
 
 # Metrics 1 and 2 of docs/specs/dashboard-metrics.md: the effort scorecard and the quota a dispatch spent. The two
@@ -1471,7 +1650,8 @@ def reader_load():
             event = rec.get("event") if isinstance(rec, dict) else None
             if not isinstance(event, str):
                 unreadable += 1
-            elif event == "ended" or event in AWAY_EVENTS or (event == "bind" and BIND <= rec.keys()):
+            elif (event == "ended" or event in AWAY_EVENTS or (event == "bind" and BIND <= rec.keys())
+                  or (event == "keep" and KEEP <= rec.keys())):
                 continue
             elif event not in ("start", "finish") or not isinstance(rec.get("id"), str):
                 unreadable += 1
@@ -1674,9 +1854,16 @@ def low_coordinator_quota(coordinator):
         current = qp.now()
         with qp.state_folder(read_only=True) as folder:
             cache = qp.read_cache(folder)
-            if any(qp.fresh(entry, current) and any(pool["remaining_fraction"] <= 0.10 for pool in entry["groups"])
-                   for entry in cache.get(agent, {}).values()):
-                return True
+            settings = qp.machine_settings.load(canonical_only=True)
+            threshold = qp.machine_settings.quota_threshold(settings)
+            floors = qp.weekly_floors(settings, environment=False)
+            for label, entry in cache.get(agent, {}).items():
+                floor = floors.get(f"{agent}/{label}")
+                if qp.fresh(entry, current) and any(
+                    qp.exact_percent(pool["remaining_fraction"]) < qp.routing_limit(pool["window"], threshold, floor)
+                    for pool in entry["groups"]
+                ):
+                    return True
             marked = qp.limit_markers(folder).get(agent)
             if marked:
                 try:
@@ -1871,82 +2058,99 @@ def quota_rows(since=None, project=None, model_key=None):
             "unreadable": unreadable}
 
 
-def print_scorecard_rows(rows):
+def print_scorecard_rows(rows, emit):
     if not rows:
-        print("ledger: no finished dispatches match")
+        emit("ledger: no finished dispatches match")
         return
-    print(f"{'kind':<10}{'level':>6}  {'row':<22}{'runner':<16}{'model':<28}{'family':<12}{'effort':<9}{'runs':>5}"
+    emit(f"{'kind':<10}{'level':>6}  {'row':<22}{'runner':<16}{'model':<28}{'family':<12}{'effort':<9}{'runs':>5}"
           f"{'1st-pass':>10}{'rework':>8}{'escalated':>11}")
     for r in rows:
         rate = "n<5" if r["small"] else f"{r['first_pass']:.0%}"
-        print(f"{r['kind']:<10}{r['level']:>6}  {r.get('row', '-'):<22}{r['runner']:<16}{r['model']:<28}"
+        emit(f"{r['kind']:<10}{r['level']:>6}  {r.get('row', '-'):<22}{r['runner']:<16}{r['model']:<28}"
               f"{r.get('family', '-'):<12}{r['effort']:<9}{r['runs']:>5}{rate:>10}{r['rework']:>8.1f}"
               f"{r['escalations']:>11}")
-    print("escalated: a later run of the same project, task and kind within 7 days at more effort or another model")
+    emit("escalated: a later run of the same project, task and kind within 7 days at more effort or another model")
 
 
-def print_quota_rows(result):
+def print_quota_rows(result, emit):
     total = result["measured"] + sum(result["unmeasured"].values())
-    print(f"measured {result['measured']} of {total} finished runs")
+    emit(f"measured {result['measured']} of {total} finished runs")
     if result["rows"]:
-        print(f"{'family':<8}{'pool':<18}{'model':<28}{'effort':<9}{'pairs':>6}{'median pp':>11}")
+        emit(f"{'family':<8}{'pool':<18}{'model':<28}{'effort':<9}{'pairs':>6}{'median pp':>11}")
         for r in result["rows"]:
             median = f"{r['median_pp']:.1f}" + (" n<5" if r["small"] else "")
-            print(f"{r['family']:<8}{r['pool']:<18}{r['model']:<28}{r['effort']:<9}{r['pairs']:>6}{median:>11}")
-    print("unmeasured: " + ", ".join(f"{k} {v}" for k, v in result["unmeasured"].items()))
+            emit(f"{r['family']:<8}{r['pool']:<18}{r['model']:<28}{r['effort']:<9}{r['pairs']:>6}{median:>11}")
+    emit("unmeasured: " + ", ".join(f"{k} {v}" for k, v in result["unmeasured"].items()))
     if result["unreadable"]:
-        print(f"{result['unreadable']} unreadable ledger lines: no run measured")
-    print("a drop includes any interactive use of that install during the run")
+        emit(f"{result['unreadable']} unreadable ledger lines: no run measured", required=True)
+    emit("a drop includes any interactive use of that install during the run")
 
 
 def cmd_summary(args):
+    items = []
+
+    def emit(line, *, required=False):
+        items.append((line, required))
+
     if args.scorecard or args.quota:
         reader, printer = (scorecard_rows, print_scorecard_rows) if args.scorecard else (quota_rows, print_quota_rows)
         result = reader(since=args.since, project=args.project, **({"by_row": True} if args.scorecard else {}))
         if args.json:
             print(json.dumps(result))
         else:
-            printer(result)
+            printer(result, emit)
+            if args.quota:
+                verdict = items[0][0]
+                items[0] = (verdict, True)
+            else:
+                count = sum(row["runs"] for row in result)
+                verdict = f"ledger: {count} finished dispatches" if count else items[0][0]
+            print_report(items, verdict, args.full)
         return
-    rows = summary_rows(since=args.since, project=args.project)
     if args.json:
-        print(json.dumps(rows))
+        print(json.dumps(summary_rows(since=args.since, project=args.project)))
         return
-    picks = pick_rows(since=args.since, project=args.project)
-    away = away_rows(since=args.since, project=args.project)
-    late = late_count(since=args.since, project=args.project)
+    errors = io.StringIO()
+    with redirect_stderr(errors):
+        rows = summary_rows(since=args.since, project=args.project)
+        picks = pick_rows(since=args.since, project=args.project)
+        away = away_rows(since=args.since, project=args.project)
+        late = late_count(since=args.since, project=args.project)
+    verdict = f"ledger: {sum(row['n'] for row in rows)} finished dispatches"
     if not rows:
-        print("ledger: no finished dispatches match")
+        emit("ledger: no finished dispatches match", required=True)
         if late:
-            print(f"closed late as cancelled, left out of the rates and medians: {late}")
+            emit(f"closed late as cancelled, left out of the rates and medians: {late}", required=True)
         if picks:
-            print_pick_rows(picks)
+            print_pick_rows(picks, emit)
         if away:
-            print_away_rows(away)
+            print_away_rows(away, emit)
+        print_report(items, items[0][0], args.full, errors.getvalue())
         return
     header = (f"{'agent':<16}{'model':<24}{'kind':<10}{'grade':<10}{'n':>4}{'1st-pass':>10}{'accepted':>10}"
               f"{'timeout':>9}{'fallback':>10}{'median min':>12}{'unverified':>12}{'quota':>7}{'error':>7}{'cancelled':>11}")
-    print(header)
+    emit(header, required=True)
     for r in rows:
         median = "-" if r["median_min"] is None else f"{r['median_min']:.0f}"
-        print(f"{r['agent']:<16}{r['model']:<24}{r['kind']:<10}{r['grade']:<10}{r['n']:>4}{r['first_pass']:>10.0%}{r['accepted']:>10.0%}"
+        emit(f"{r['agent']:<16}{r['model']:<24}{r['kind']:<10}{r['grade']:<10}{r['n']:>4}{r['first_pass']:>10.0%}{r['accepted']:>10.0%}"
               f"{r['timeout']:>9}{r['fallback']:>10}{median:>12}{r['accepted_unverified']:>12}"
-              f"{r['quota']:>7}{r['error']:>7}{r['cancelled']:>11}")
+              f"{r['quota']:>7}{r['error']:>7}{r['cancelled']:>11}", required=r["accepted"] < 1.0)
     if late:
-        print(f"closed late as cancelled, left out of the rates and medians: {late}")
+        emit(f"closed late as cancelled, left out of the rates and medians: {late}", required=True)
     retro = sum(r["retro"] for r in rows)
     if retro:
-        print(f"retroactive records, left out of the medians: {retro}")
+        emit(f"retroactive records, left out of the medians: {retro}")
     findings = sum(r["accepted_findings"] for r in rows)
     if findings:
-        print(f"flag: {findings} accepted runs had log scan findings; check them for leaked secrets or false positives")
+        emit(f"flag: {findings} accepted runs had log scan findings; check them for leaked secrets or false positives", required=True)
     unposted = sum(r["review_unposted"] for r in rows)
     if unposted:
-        print(f"flag: {unposted} review acceptances have no --review-url; the posted review is unrecorded")
+        emit(f"flag: {unposted} review acceptances have no --review-url; the posted review is unrecorded", required=True)
     if picks:
-        print_pick_rows(picks)
+        print_pick_rows(picks, emit)
     if away:
-        print_away_rows(away)
+        print_away_rows(away, emit)
+    print_report(items, verdict, args.full, errors.getvalue())
 
 
 CLEAN_DEADLINE = 300  # seconds for one cleanup run
@@ -2325,7 +2529,7 @@ def copy_result(source, dest, name, dry_run):
             raise ValueError("result changed during retirement")
 
 
-def preserve_results(sweep, path, main_checkout, archive_name, *, dry_run=False):
+def preserve_results(sweep, path, main_checkout, archive_name, instance, *, dry_run=False):
     """Save only Git-ignored regular files in the two result folders, without following links."""
     from git_metadata import opened
     excludes = sweep.excludes_file()
@@ -2337,19 +2541,33 @@ def preserve_results(sweep, path, main_checkout, archive_name, *, dry_run=False)
     files = result.stdout.split("\0")[:-1]
     if not files:
         return False
-    with opened(path, directory=True) as src, opened(main_checkout, directory=True) as main:
+    with ExitStack() as stack, opened(path, directory=True) as src, opened(main_checkout, directory=True) as main:
+        archive = None
         for file in files:
             *parts, name = file.split("/")
             with result_folder(src, parts) as source:
                 if not stat.S_ISREG(os.stat(name, dir_fd=source, follow_symlinks=False).st_mode):
                     continue
                 # A pre-upgrade claim cannot tell us where to archive these results.
-                if not archive_name:
-                    raise ValueError("original worktree name is unavailable")
+                if not archive_name or archive_name in {".", ".."} or "/" in archive_name or not instance:
+                    raise ValueError("original worktree name or instance is unavailable")
                 try:
-                    with result_folder(main, [".finolabs"], create=not dry_run, private=False) as storage, \
-                            result_folder(storage, ["retired", archive_name, *parts],
-                                          create=not dry_run, private=True) as dest:
+                    if archive is None:
+                        storage = stack.enter_context(result_folder(main, [".finolabs"], create=not dry_run,
+                                                                    private=False))
+                        retired = stack.enter_context(result_folder(storage, ["retired"], create=not dry_run,
+                                                                    private=True))
+                        try:
+                            os.stat(archive_name, dir_fd=retired, follow_symlinks=False)
+                        except FileNotFoundError:
+                            folder = archive_name
+                        else:
+                            # The cleanup lock serializes archive selection. A stable suffix also lets a retry
+                            # reuse its own private copies.
+                            folder = "worktree-" + instance
+                        archive = stack.enter_context(result_folder(retired, [folder], create=not dry_run,
+                                                                    private=True))
+                    with result_folder(archive, parts, create=not dry_run, private=True) as dest:
                         copy_result(source, dest, name, dry_run)
                 except FileNotFoundError:
                     if not dry_run:
@@ -2461,13 +2679,17 @@ def clean_worktrees(checkout=".", forge=True, deadline=CLEAN_DEADLINE, *, worktr
             if time.monotonic() > end:
                 lines.append(f"ledger: kept worktree {shown} (cleanup reached its time limit)")
                 continue
+            reason = process_cwd_reason(sweep, info["path"], end)
+            if reason:
+                lines.append(f"ledger: kept worktree {shown} ({reason})")
+                continue
             if dry_run:
                 path = info["path"]
                 reason = holds_checkout(path)
                 if reason is None:
                     name = read_claim(path)[1] if retiring_name(path) else os.path.basename(path)
                     try:
-                        preserve_results(sweep, path, main_checkout, name, dry_run=True)
+                        preserve_results(sweep, path, main_checkout, name, info["instance"], dry_run=True)
                     except (OSError, ValueError, subprocess.SubprocessError, UnicodeError):
                         reason = "could not preserve ignored results"
                 if reason is None:
@@ -2499,7 +2721,7 @@ def clean_worktrees(checkout=".", forge=True, deadline=CLEAN_DEADLINE, *, worktr
                 reason = replaced if checkout_instance(moved) != info.get("instance") else inner
                 if reason is None:
                     try:
-                        if preserve_results(sweep, moved, main_checkout, info["archive_name"]):
+                        if preserve_results(sweep, moved, main_checkout, info["archive_name"], info["instance"]):
                             reason = holds_checkout(moved)  # the copy may have taken time
                     except (OSError, ValueError, subprocess.SubprocessError, UnicodeError):
                         reason = "could not preserve ignored results"
@@ -2507,10 +2729,14 @@ def clean_worktrees(checkout=".", forge=True, deadline=CLEAN_DEADLINE, *, worktr
                     reason = unchanged(sweep, info, moved, main_checkout, cwd)
                 if reason is None and checkout_instance(moved) != info["instance"]:
                     reason = replaced
+                failed = failed or reason is not None
+                if reason is None:
+                    reason = process_cwd_reason(sweep, moved, end)
                 if reason is None:
                     done = sweep.git(main_checkout, "worktree", "remove", "--", moved)
-                    reason = None if done.returncode == 0 else "git refused the removal"
-                failed = failed or reason is not None
+                    if done.returncode != 0:
+                        reason = "git refused the removal"
+                        failed = True
             except Exception as error:
                 failed = True
                 reason = "the removal failed: " + type(error).__name__
@@ -2577,6 +2803,32 @@ def put_back(sweep, main_checkout, original, moved, shown, reason, instance):
             return f"ledger: kept worktree {shown} ({reason}); it is back at {escaped} but git could not record it", False
     escaped = moved.encode("unicode_escape").decode("ascii")
     return f"ledger: kept worktree {shown} ({reason}); it could not be moved back and stays at {escaped}", False
+
+
+def process_cwd_reason(sweep, path, end):
+    """Read only working directories. Keep the worktree if lsof cannot give a reliable reading."""
+    unknown = "process working folders could not be checked"
+    lsof = shutil.which("lsof", path="/usr/bin:/usr/sbin:/bin:/sbin")
+    remaining = min(2, end - time.monotonic())
+    roots = sweep.spellings(path)
+    if not lsof or remaining <= 0 or any(re.search(r"[\x00-\x1f\x7f]", str(root)) for root in roots):
+        return unknown
+    try:
+        done = subprocess.run([lsof, "-nP", "-d", "cwd", "-F0n"], env={"LC_ALL": "C"},
+                              capture_output=True, timeout=remaining)
+        if done.returncode != 0 or done.stderr:
+            return unknown
+        folders = [codecs.escape_decode(field[1:])[0] for field in done.stdout.split(b"\0")
+                   if field.startswith(b"n")]
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return unknown
+    if not folders or any(not folder.startswith(b"/") for folder in folders):
+        return unknown
+    for folder in folders:
+        cwd = os.fsdecode(folder)
+        if sweep.within({Path(cwd), Path(cwd.casefold())}, roots):
+            return "a live process has its working folder inside it"
+    return None
 
 
 def holds_checkout(root):
@@ -2677,7 +2929,7 @@ def cmd_clean_worktrees(args):
         sys.exit(1)
 
 
-def build_parser():
+def build_parser(*, full_start_help=False):
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = p.add_subparsers(dest="cmd", required=True)
 
@@ -2696,8 +2948,15 @@ def build_parser():
                    help="the implementation shape (decision-matrix row implement.<shape>); default feature")
     s.add_argument("--reason", default="routing", choices=REASONS)
     s.add_argument("--route-by", default="table", choices=ROUTE_BY)
-    s.add_argument("--budget", type=int, required=True, help="time budget in minutes")
+    s.add_argument("--quota-exception", type=install_name, metavar="INSTALL",
+                   help="use the typed or afk quota exception for this install")
+    s.add_argument("--budget", type=budget_minutes, required=True, help="time budget in minutes (1 to 240)")
     s.add_argument("--checkout", default=".", help="delegated checkout; only its hash is stored")
+    s.add_argument("--details", action="store_true",
+                   help="after the id, print the run's label:, slug: and log: (stem of its log files) lines")
+    s.add_argument("--branch", type=branch_name,
+                   help="with --kind implement: the branch the dispatch will create, so the auto gate records the "
+                        "decision for it before it exists; default: the branch of --checkout; never stored")
     s.add_argument("--install", type=install_name, help="install compared with the matrix in place of --agent")
     s.add_argument("--work-type", choices=WORK_TYPES)
     s.add_argument("--level", required=True, type=int, choices=range(1, 6), help="numeric level of the grade, 1 to 5")
@@ -2732,6 +2991,18 @@ def build_parser():
                         "only the number is stored")
     s.add_argument("--pr", type=comment_number, help="with --exception: the pull request number")
     s.add_argument("--repo", type=repository_name, help="with --exception: owner/name of the pull request's repository")
+    s.add_argument("--full", action="store_true", help="show the full start help with --help")
+    if not full_start_help:
+        omitted = 0
+        for action in s._actions:
+            if "--help" not in action.option_strings and "--full" not in action.option_strings:
+                if action.help:
+                    action.help = None
+                    omitted += 1
+                if action.choices:
+                    action.metavar = action.dest.upper()
+        s.description = "Record a dispatch. See the delegate skill's ledger reference."
+        s.epilog = f"{omitted} option descriptions omitted; use --full."
     s.set_defaults(func=cmd_start)
 
     b = sub.add_parser("bind-head", help="bind the checkout's current head to the agent that committed it")
@@ -2771,6 +3042,7 @@ def build_parser():
 
     o = sub.add_parser("open", help="list dispatches with no finish line")
     o.add_argument("--project", help="only dispatches of this exact project name")
+    o.add_argument("--full", action="store_true", help="print every dispatch")
     o.set_defaults(func=cmd_open)
 
     st = sub.add_parser("stale", help="preview this repository's open records past twice their budget and 24 "
@@ -2787,6 +3059,7 @@ def build_parser():
     m.add_argument("--since", help="YYYY-MM-DD")
     m.add_argument("--project")
     m.add_argument("--json", action="store_true", help="print the rows as JSON")
+    m.add_argument("--full", action="store_true", help="print every summary row")
     view = m.add_mutually_exclusive_group()
     view.add_argument("--scorecard", action="store_true",
                       help="first-pass rate, rework and escalations per kind, level, runner, model and effort")
@@ -2810,8 +3083,19 @@ def build_parser():
     return p
 
 
+def budget_minutes(value):
+    try:
+        minutes = int(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError("budget must be between 1 and 240 minutes")
+    if not 1 <= minutes <= 240:
+        raise argparse.ArgumentTypeError("budget must be between 1 and 240 minutes")
+    return minutes
+
+
 def main():
-    args = build_parser().parse_args()
+    argv = sys.argv[1:]
+    args = build_parser(full_start_help=argv[:1] == ["start"] and "--full" in argv[1:]).parse_args(argv)
     if args.func in (cmd_start, cmd_finish, cmd_bind_head):
         from run_env import refuse_in_worker_mode  # docs/specs/worker-mode.md B1
         refuse_in_worker_mode()

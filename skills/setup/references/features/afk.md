@@ -2,13 +2,11 @@
 
 Needs: nothing; saves standing choices in the account’s machine settings and, for one repository, its project settings; starts no lease, installs no hook, sends nothing.
 
-Every question follows [interview.md](../interview.md): native question tool; each permission gets its own question, including in Quick mode (advisory, agent judgment). Silence is not consent. Keep unanswered settings open; never infer an answer from the owner's examples or from starting a lease.
+The agent passes preview tokens and digests between commands. Never ask the user to type one. If the host denies the approved write, give the user one complete command to copy, with all paths and values filled in.
 
-Run `afk.py repos list` from `delegate`; report unreadable state. Show any proposed registry edit, then ask "Save this change to the away repository list?"
-Yes: Run `repos add --repo <checkout>` or `repos remove --repo <checkout>`. Use `--name <name>` for a missing checkout.
-No: Keep the saved list.
-Undo: Reverse the change through this step or `afk.py repos`.
-Choices: "Yes, save the change" / "No, keep the list".
+Every question follows [interview.md](../interview.md): native question tool; each permission gets its own question (advisory, agent judgment). Silence is not consent. Keep unanswered settings open; never infer an answer from the owner's examples or from starting a lease.
+
+Run `afk.py repos list` from `delegate`; report unreadable state. Show any proposed registry edit as the away repository row of a table, saved under the one approval (`core.md`): run `repos add --repo <checkout>` or `repos remove --repo <checkout>` (`--name <name>` for a missing checkout). Undo: reverse it through this step or `afk.py repos`.
 
 Inside a repository ask "Set away rules for your account (every repository) or only for this repository?" Choices are "Your account" and "Only this repository". The second only overrides guards and is optional for lease coverage. Account rules come first if missing.
 
@@ -39,7 +37,7 @@ No: Keep the current afk settings; discard or replace the preview later.
 Undo: Stop any live lease; preview and approve changed settings, or restore the shown backup after checking later edits.
 Choices: "Yes, save these settings" / "No, leave settings unchanged".
 
-These writes widen what agents may do while the user is away, so the user starts them by typing `/setup afk`. On Claude Code in auto mode the host may deny an agent's own `apply` or `--expect` save as oversight-sensitive; report the denial and leave the step to the user, never work around it (advisory, agent judgment; the host enforces the denial).
+These writes widen what agents may do while the user is away, so the user starts them by typing `/setup afk`. On Claude Code in auto mode the host may deny an agent's own `apply` or `--expect` save as oversight-sensitive; report the denial and give the user the one complete approved command to run (advisory, agent judgment; the host enforces the denial).
 
 Apply with `python3 -I <this skill folder>/scripts/afk_setup.py apply --yes --digest <prefix>`; use at least the first 12 hex digits of the shown Digest (the full digest also works). Preview state is private in `<data root>/state/autopilot-setup/preview.json`, lasts 60 minutes and is used once.
 Apply enforces the digest, unchanged host bytes and mode, canonical root, safe files and section bounds, refusing links and ambiguity. After conversion, the writer updates the `afk` area in machine settings and repairs the marker if needed. On a legacy install only the `## afk` section changes. An older `## Autopilot` section is not read and not changed; tell the user to delete it by hand.

@@ -14,7 +14,7 @@ Each rule line says who enforces it: a host setting, a hook, the review gate, or
 
 ## 2. Authority and approvals (required)
 
-- Actions that always need the user's explicit yes: push, merge, deploy, publish, send messages, delete or overwrite data, change shared settings or other people's work; except what an `afk` lease records as the user's standing yes (next bullet), which this list must say so it does not override the lease.
+- Actions that need the user's explicit yes: push, merge, deploy, publish, send messages, delete or overwrite data, change shared settings or other people's work. Keep the standing yes from an `afk` lease (next bullet). If the user approves an exception for light units, record that the coordinator may merge one into the release branch on `LIGHT UNIT MERGE OK` at its head. Group the full suite and the code and security review at the version. Record `Unit reviews: full` only if the owner chooses individual reviews for this repository.
 - Whether repository or organization ownership grants access by itself (recommended: no).
 - How to handle conflicting instructions (recommended: expose the conflict; a newer instruction does not win by being newer).
 - Other sessions and agents: may the agent message, rename or stop sessions it did not start? (recommended: only with authority).
@@ -30,7 +30,10 @@ Each rule line says who enforces it: a host setting, a hook, the review gate, or
 ## 4. How work is done (required)
 
 - Surgical changes in the existing style; no unsolicited refactors or features.
-- Coding entry (advisory): Load `coding-router` before coding work. Under Delegation mode `auto`, apply `delegate` "Keep or hand off" to each implementation task before any task write or creating its branch or worktree. Follow `commit-messages` "Branches" for one pull request per unit.
+- Read the release scale before planning (see `coding-router` "Proportion").
+- Entry (advisory): Load `coding-router` before coding work or producing or editing office documents, audio, video or HTML in a coordinating session. Follow `commit-messages` "Branches" for one pull request per unit.
+- In `auto`, the host builds context, writes specs and ordinary Markdown (including plans and tasks), routes and accepts. Delegate long documents, code, tests, reviews, fixes, audio, video, HTML and office files. For a minor office edit, the host gets at most two calls per turn for one existing file or to place one finished file by plain `cp` or `mv`. With no usable agent, owner or live afk approval covers one task in that turn. Follow `delegate` "Keep or hand off" before any write or branch or worktree creation.
+- On Claude Code with the probe on, a typed `/delegate` is the owner's quota exception for the install they allow that turn.
 - Status words for reports: drafted, verified, integrated, delivered, parked.
 - Test scope (recommended: targeted tests for changed code and its consumers; full suites only on request; independent tests run in parallel, and only tests that share state or an order share one runner, as `verify` says).
 - Commits and versions: point to `commit-messages` and `versioning`; add only the user's own deviations.
@@ -69,5 +72,6 @@ Each rule line says who enforces it: a host setting, a hook, the review gate, or
 
 Applies to a project-scope instruction file, not the user contract.
 
+- Unit review policy, when the owner requires every unit to follow full reviews: add a standalone `Unit reviews: full` to the project context. To use Advanced's tests on request, add `Test policy: on request` and say which repository and hosted checks still run. The base commit controls both lines for unit merges.
 - Starting check: one existing command to run before calling work done, written first among the commands (for example "Starting check: `make test`"). Advisory (agent judgment).
 - Fill it only when the repository's own files or the owner identify one clear command; omit the field when there is none or the choice is unclear, and never write a command the repository does not already have.

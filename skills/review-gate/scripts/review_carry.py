@@ -19,7 +19,7 @@ import git_metadata
 CHANGELOG = "CHANGELOG.md"
 CHANGELOG_CAP = 1024 * 1024  # bytes
 STEPS = 10  # base merges walked at most
-DEADLINE = 120  # seconds for the whole walk
+DEADLINE = 120  # seconds per object-read budget
 SHA = re.compile(r"[0-9a-f]{40}")
 UNRELEASED = "## [Unreleased]"
 
@@ -32,11 +32,17 @@ class Unreadable(Exception):
     """The walk itself failed, so nothing carries, not even over the merges already proved."""
 
 
+class DeadlineExceeded(Unreadable):
+    def __init__(self):
+        super().__init__("comparing the commits took too long")
+
+
 class Objects:
     """The clone's objects, read by git from an empty repository of our own."""
 
     def __init__(self, folder, objects):
-        self.folder, self.until = folder, time.monotonic() + DEADLINE
+        self.folder = folder
+        self.renew_deadline()
         for name in ("objects/info", "refs"):
             (folder / name).mkdir(parents=True)
         (folder / "HEAD").write_text("ref: refs/heads/none\n")
@@ -48,11 +54,14 @@ class Objects:
                     "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull, "GIT_ATTR_NOSYSTEM": "1",
                     "GIT_NO_LAZY_FETCH": "1", "GIT_NO_REPLACE_OBJECTS": "1", "GIT_TERMINAL_PROMPT": "0"}
 
+    def renew_deadline(self):
+        self.until = time.monotonic() + DEADLINE
+
     def left(self):
         """Seconds left for the walk; past the deadline the walk fails, whatever it has proved."""
         left = self.until - time.monotonic()
         if left <= 0:
-            raise Unreadable("comparing the commits took too long")
+            raise DeadlineExceeded()
         return left
 
     def run(self, *argv, codes=(0,)):
@@ -61,6 +70,8 @@ class Objects:
             done = subprocess.run(["git", f"--git-dir={self.folder}", "-c", "core.commitGraph=false", *argv],
                                   cwd=self.folder, env=self.env, stdin=subprocess.DEVNULL, capture_output=True,
                                   timeout=self.left(), check=False)
+        except subprocess.TimeoutExpired:
+            raise DeadlineExceeded() from None
         except (OSError, subprocess.SubprocessError):
             raise Unreadable("git could not be run") from None
         if done.returncode not in codes:
@@ -111,25 +122,29 @@ class Objects:
 
 
 def sections(text):
-    """(lines before the first Unreleased group, {`### ` heading: its entries}, lines from the next `## ` heading).
-    An entry is a `- ` line with its indented continuation lines; other nonblank lines in the groups stop the walk."""
+    """(preface, {heading or None: entries}, released sections). Entries may precede the first heading."""
     lines = text.split("\n")
     if lines.count(UNRELEASED) != 1:
         raise Stop("CHANGELOG.md has no single Unreleased section")
     start = lines.index(UNRELEASED) + 1
     end = next((n for n in range(start, len(lines)) if lines[n].startswith("## ")), len(lines))
-    start = next((n for n in range(start, end) if lines[n].startswith("### ")), end)
+    start = next((n for n in range(start, end) if lines[n].startswith(("### ", "- "))), end)
+    preface = lines[:start]
+    while preface and not preface[-1].strip():
+        preface.pop()
     groups, entries = {}, None
     for line in lines[start:end]:
         if line.startswith("### ") and line not in groups:
             entries = groups[line] = []
-        elif line.startswith("- ") and entries is not None:
+        elif line.startswith("- "):
+            if entries is None:
+                entries = groups[None] = []
             entries.append(line)
         elif line.startswith("  ") and line.strip() and entries:
             entries[-1] += "\n" + line
         elif line.strip():
             raise Stop("the Unreleased section holds more than groups of entries")
-    return lines[:start], groups, lines[end:]
+    return preface, groups, lines[end:]
 
 
 def keeps_both(old, ours, theirs, merged):
@@ -155,6 +170,24 @@ def keeps_both(old, ours, theirs, merged):
     return True
 
 
+def check_merge_tree(git, commit, ours, theirs, bases, *, landing=False):
+    """Accept the computed tree or a resolution that only keeps both sides' changelog entries."""
+    code, output = git.run("merge-tree", "--write-tree", "-z", "--name-only", "--no-messages", ours, theirs, codes=(0, 1))
+    tree, *conflicts = output.rstrip(b"\0").split(b"\0")
+    tree = tree.decode("ascii", "replace")
+    if not SHA.fullmatch(tree):
+        raise Unreadable("git gave no merged tree")
+    if code == 0 and not conflicts and git.words("rev-parse", "--verify", f"{commit}^{{tree}}") == [tree]:
+        return
+    if code != 0 and set(conflicts) != {CHANGELOG.encode()}:
+        raise Stop("the merge had conflicts outside CHANGELOG.md")
+    if (code == 0 and (not landing or conflicts)) or len(bases) != 1 or git.others(commit) != git.others(tree):
+        raise Stop("it is not the merge git computes: the merge itself changed files")
+    unit, base = (theirs, ours) if landing else (ours, theirs)
+    if not keeps_both(*(git.changelog(side) for side in (bases[0], unit, base, commit))):
+        raise Stop("CHANGELOG.md does not keep exactly both sides' entries")
+
+
 def previous_head(git, commit, base, is_docs):
     """The pull request's head before `commit`, a base merge that changes nothing of it; None when `commit` is no
     merge at all. Raises Stop with the reason when it is another kind of merge."""
@@ -174,21 +207,7 @@ def previous_head(git, commit, base, is_docs):
     bases = git.words("merge-base", "--all", ours, theirs)
     if len(bases) != 1:
         raise Stop("its parents have no single merge base")
-    code, output = git.run("merge-tree", "--write-tree", "-z", "--name-only", "--no-messages", ours, theirs, codes=(0, 1))
-    tree, *conflicts = output.rstrip(b"\0").split(b"\0")
-    tree = tree.decode("ascii", "replace")
-    if not SHA.fullmatch(tree):
-        raise Unreadable("git gave no merged tree")
-    if code == 0:
-        if conflicts or git.words("rev-parse", "--verify", f"{commit}^{{tree}}") != [tree]:
-            raise Stop("it is not the merge git computes: the merge itself changed files")
-    else:
-        if set(conflicts) != {CHANGELOG.encode()}:
-            raise Stop("the merge had conflicts outside CHANGELOG.md")
-        if git.others(commit) != git.others(tree):
-            raise Stop("it is not the merge git computes: the merge itself changed files")
-        if not keeps_both(*(git.changelog(side) for side in (bases[0], ours, theirs, commit))):
-            raise Stop("CHANGELOG.md does not keep exactly both sides' entries")
+    check_merge_tree(git, commit, ours, theirs, bases)
     shared = (git.changed(bases[0], ours) & git.changed(bases[0], theirs)) - {CHANGELOG}
     if not all(is_docs(name) and all(git.is_plain(tree, name) for tree in (bases[0], ours, theirs, commit)) for name in shared):
         raise Stop("both sides changed the same code or instruction file")

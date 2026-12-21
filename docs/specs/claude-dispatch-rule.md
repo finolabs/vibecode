@@ -6,7 +6,7 @@ Owner decision, 08/12/2026, for 0.4.0. Claude Code's auto-mode classifier can de
 
 ## Rule forms
 
-Setup substitutes this installation's absolute resolved delegate skill wrapper for W, and the confirmed absolute Codex and Antigravity executable paths from the canonical host config for C and A. Paths must consist entirely of literal rule characters. Each chosen family gets its direct and capped forms.
+Setup substitutes this installation's absolute resolved delegate skill wrapper for W, and the command names `codex` and `agy` for C and A. Paths must consist entirely of literal rule characters. Each chosen family gets its direct and capped forms.
 
 ```text
 Bash(python3 -I W --family codex --dispatch-id * -- C exec *)
@@ -15,7 +15,7 @@ Bash(python3 -I W --family antigravity --dispatch-id * -- A -p *)
 Bash(python3 -I W --family antigravity --dispatch-id * --hard-cap-minutes * -- A -p *)
 ```
 
-Each rule fixes the interpreter, wrapper and family before the first wildcard. The child delimiter, recorded executable and subcommand are adjacent literals. A wildcard can span several words. The argument-id form requires the family first, one value per wrapper option and a single delimiter. The wrapper refuses reserved wrapper options in child arguments and checks the first child executable against the literal family's recorded path and its confirmed target before launch. The remaining child arguments are variable.
+Each rule fixes the interpreter, wrapper and family before the first wildcard. The child delimiter, command name and subcommand are adjacent literals. A wildcard can span several words. The argument-id form requires the family first, one value per wrapper option and a single delimiter. The wrapper refuses reserved wrapper options in child arguments and finds the literal family's command on PATH and checks it before launch. The remaining child arguments are variable.
 
 The wrapper checks the id against its unused ledger start and supplies it to the child's existing `FNL_DISPATCH_ID` readers. A different inherited id is refused. Existing commands with an inherited id remain supported, including the separately recorded desktop interpreter and script and shell-function launchers. A ZCode executable recorded under `## ZCode` can use the argument form through its normal permission flow. For a cap of 1–1440 minutes, the wrapper starts a process group, sends TERM at its monotonic deadline and KILL after a ten-second grace, and records `ended` with exit `hard_cap`. The wrapper returns 124 for a timeout. On macOS it requests idle-sleep prevention for the capped child with a fixed `/usr/bin/caffeinate -i -w <pid>` invocation. Failure to start the helper leaves the cap in force.
 

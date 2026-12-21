@@ -12,6 +12,7 @@ The receiving agent starts with **zero context**: the brief is everything it kno
 **User's arguments:** $ARGUMENTS
 
 ## Modes
+For reads, large output and shell commands, follow the tool choice guidance in `coding-router`.
 
 - **Dispatch**: a task goes to another agent now, with or without a named agent (`delegate` picks the agent when none is named). Everything below applies.
 - **Resume**: the user is stopping or switching and asks to save the state, wrap up, continue later or hand over for later, to a new session or another agent. You write the handover and launch nothing; see "Resume".
@@ -41,7 +42,7 @@ Read [references/brief-template.md](references/brief-template.md) in full before
 
 **Findings sent back.** Send a rework brief, one defect per item, as a follow-up while the run is still light. At about 60% context, open a new run with the brief and what was tried (`tidy` "Context pressure"). At the recorded rework limit follow `review-gate`'s stop procedure (advisory, agent judgment).
 
-**Prose output.** Write the brief in English and name the output language and tone in the Task. When the result is social content or a document for readers, and the user's instructions give an editing pass for that language, the coordinator runs the pass at acceptance; the agent does not. A plain reply to a user needs no pass.
+**Prose output.** Write the brief in English and name the output language and tone in the Task. When the result is social content or a document for readers, include any language editing pass the user's instructions require in the brief and check its result at acceptance. A plain reply to a user needs no pass.
 
 For Antigravity outside the shared sandbox, read [references/antigravity.md](references/antigravity.md).
 

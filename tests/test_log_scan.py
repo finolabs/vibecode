@@ -400,6 +400,34 @@ class LogScanTest(unittest.TestCase):
         finally:
             os.close(fd)
 
+    def test_show_and_scan_limit_large_successful_reports(self):
+        body = "".join(f"Synthetic café log line {i:03d} ordinary details\n" for i in range(120))
+        self.write(body)
+        code, short = self.cli("show", str(self.log))
+        self.assertEqual(code, 0)
+        self.assertLessEqual(len(short.encode()), 4096)
+        self.assertEqual(self.cli("show", str(self.log), "--full"), (code, body))
+        self.assertTrue(short.startswith("no_findings"))
+        self.assertTrue(short.rstrip().endswith("use --full."))
+
+        paths = [str(self.log)] * 240
+        code, short = self.cli("scan", *paths)
+        self.assertEqual(code, 0)
+        self.assertLessEqual(len(short.encode()), 4096)
+        self.assertTrue(short.startswith("no_findings"))
+        self.assertTrue(short.rstrip().endswith("use --full."))
+        self.assertEqual(self.cli("scan", "--full", *paths)[1].count("no_findings file="), 240)
+
+    def test_large_scan_keeps_every_not_scanned_result(self):
+        paths = [str(self.root / f"absent-{i}.log") for i in range(240)]
+        code, short = self.cli("scan", *paths)
+        full_code, full = self.cli("scan", "--full", *paths)
+        self.assertEqual(code, full_code)
+        self.assertEqual(code, 1)
+        self.assertGreater(len(short.encode()), 4096)
+        self.assertEqual([line for line in short.splitlines() if "file=" in line], full.splitlines())
+        self.assertEqual(full.count("not_scanned file="), 240)
+
     def test_show_redacts_and_refuses_unlocatable_finding(self):
         self.write('ACCOUNT_TOKEN=' + 'fixture' * 4)
         self.assertTrue(self.cli('show', str(self.log)) == (0, 'ACCOUNT_' + 'TOKEN=[REDACTED]'), 'show mismatch')

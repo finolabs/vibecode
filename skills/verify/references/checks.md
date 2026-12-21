@@ -4,11 +4,14 @@
 Apply records the SHA-256 of the exact file in the private state folder; a file that differs from it (edited, or committed or checked out on a branch) or has none runs nothing, turns the local receipt off, and says to run `/setup verify` again, so a repository cannot change which commands run.
 The project file is the only store: a missing file runs nothing, and a list saved with 0.2.4 in `## Checks` of the canonical host config is never read, so run `/setup verify` again and delete that section by hand. Undo is `checks_setup.py remove` for this repository. `scripts/checks.py` in this skill runs the list.
 
+
+Large reports may omit passing output and routine detail. Use `--full` on `run`, `show`, `merge-tree` or `usage` to see every line. A full run streams check output as it arrives.
+
 ## Commands
 
 Run from inside the repository:
 
-- `python3 -I <this skill folder>/scripts/checks.py run` runs every check in the stored order and stops at the first failure, printing the failed check's name and exit code. The checks' own output streams through.
+- `python3 -I <this skill folder>/scripts/checks.py run` covers every check in the stored order and stops at the first failure, printing the failed check's name and exit code. The checks' own output streams through.
 - `checks.py run --changed [--base <ref>]` (default base `origin/main`) keeps only the checks the change since the base touches. Only `python -m unittest discover -s tests` (optionally with `-p test_*.py`, which the stored-list guard cannot hold today) is narrowed, and only while the `tests` folder is flat: no sub-folder holds a Python file, and no top-level file matches discovery's default `test*.py` without matching `test_*.py`. A bare `python -m unittest` or `discover` starts at the repository root and recurses into packages, so it runs whole.
   Such a check keeps its discovery and only changes the pattern: one `discover -s tests --pattern <file>` command per test module `select_tests.py` names, so imports behave as in the whole run. It is skipped when no module names a changed file. Every other unittest form (another directory or pattern, an explicit module list, any other option) and every other check (pytest, npm, make and the rest) runs whole. With no changed file every check is skipped. Each skipped check is printed with its reason. An unknown base refuses.
 - `checks.py run --dispatch <ledger dispatch id>` runs the whole list as `run` does and writes the receipt that `delegate`'s `ledger.py finish --outcome accepted` requires; see "The dispatch receipt". It refuses with `--changed` or an id that is not of the form `ledger.py start` prints.
@@ -20,6 +23,7 @@ Exits: 0 passed, 1 a check failed, 2 refused (no list, unknown base, outside a r
 ## How a check runs
 
 Every check, heavy or light, is launched through this skill's copy of `heavy_run.py` in its canonical form, `python3 -I <path>/heavy_run.py run --label "check <name>" -- <argument array>`. That form waits for the machine-wide heavy-job lock, the load and free memory, so a command the heavy patterns mark heavy never runs beside another job, and any other command runs in one of the shared light slots.
+`checks.py run` reuses a verified exact-argv pass when the wrapper returns exit 76 at the same clean checkout and head. `FNL_NO_RERUN=off` allows every check to run again.
 While it waits, `heavy_run.py` prints `heavy_run: waiting on <cause>; holder <label or dispatch id, else unknown>; waited N s; N s of the wait budget left` at once and then at most once a minute; the cause is `lock`, `load`, `memory`, `orphan` or `cap`. When the wait cap ends, `no test ran:` names the gate that held the start, and no command starts: report it as no test ran, never as a pass or a failed assertion. Choose a wait budget that leaves time for the report (advisory, agent judgment).
 A light check, one the approved `checks.json` marks `"heavy": false`, takes the same path: it waits for a held lock like any other check, and a wait that ends at the cap names the holder. `show` still marks it `(light)`. `/setup verify` saves checks that name test modules (`python3 -m unittest tests.test_x`) light and every other check heavy; the mark is part of the approved bytes, so a hand-added one runs nothing. No shell is involved, and the environment is the allowlist from `run_env.py`. `checks.py` edits no repository file and makes no network call. The checks themselves run the repository's own code, as cloud CI does (advisory: run them only on code you are willing to run).
 

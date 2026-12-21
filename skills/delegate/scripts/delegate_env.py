@@ -34,6 +34,7 @@ import load_guard_config
 import run_env
 import sandbox_policy
 import settings as machine_settings
+from quota_probe import ProgramRefused
 
 REFUSED = 125
 
@@ -87,9 +88,26 @@ def environment(family, source=None, host_text=None, config_dir=None, codex_home
     return run_env.environment(source, names, explicit)
 
 
+def stdout_log_folder(log_scan):
+    """The run-log folder (this checkout's, or the main checkout's) that holds the file stdout writes to, or None."""
+    try:
+        if not stat.S_ISREG(os.fstat(1).st_mode):
+            return None
+        if sys.platform == 'darwin':
+            import fcntl
+            path = fcntl.fcntl(1, fcntl.F_GETPATH, bytes(1024)).split(b'\0', 1)[0].decode()
+        else:
+            path = os.readlink('/proc/self/fd/1')
+        parent = os.path.dirname(path)
+        return next((root for root in log_scan.run_log_folders() if os.path.realpath(root) == parent), None)
+    except Exception:
+        return None
+
+
 def prepare_logs():
+    """Check the private log folder the shell opened for stdout, else this checkout's (created when absent)."""
     import log_scan
-    with log_scan.folder_descriptor():
+    with log_scan.folder_descriptor(stdout_log_folder(log_scan)):
         pass
 
 
@@ -103,8 +121,14 @@ def stop_group(child, *, hard_cap):
         return False
     time.sleep(10)
     if hard_cap:
-        with suppress(ProcessLookupError):
+        try:
             os.killpg(child.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        except PermissionError:
+            # macOS can refuse a group with only its exited leader left. No signals follow this poll.
+            if child.poll() is None:
+                raise
     else:
         with suppress(Exception):  # A failed load sample never authorizes escalation.
             from agent_processes import group_load
@@ -159,23 +183,24 @@ def watch_load(child, guard, deadline):
 
 def check_dispatch_program(family, argv):
     """Check the actual launch word, never a program nested in another launcher's arguments."""
-    program = Path(argv[0])
-    if not program.is_absolute() or not program.is_file() or not os.access(program, os.X_OK):
-        raise ValueError('unrecorded program')
     if family == 'zcode':
+        program = Path(argv[0])
+        if not program.is_absolute() or not program.is_file() or not os.access(program, os.X_OK):
+            raise ValueError('unrecorded program')
         text = dr.read_data('host.md').decode()
         _, rows = load_guard_config.heavy_jobs(text, '## ZCode')
         paths = [row[len('- Executable: '):] for row in rows.values() if row.startswith('- Executable: ')]
-        if len(paths) != 1 or not Path(paths[0]).is_absolute():
+        if len(paths) != 1 or not Path(paths[0]).is_absolute() or argv[0] != paths[0]:
             raise ValueError('unrecorded program')
-        if argv[0] != paths[0]:
-            raise ValueError('unrecorded program')
-        return
-    from quota_probe import canonical_config
-    entry = canonical_config(strict=True).get('agy' if family == 'antigravity' else family, {})
-    recorded = entry.get('executable')
-    if argv[0] != recorded or str(program.resolve(strict=True)) != entry.get('resolved'):
-        raise ValueError('unrecorded program')
+        return None
+    from quota_probe import checked_program
+    name = 'agy' if family == 'antigravity' else family
+    if Path(argv[0]).name != name:
+        raise ValueError('wrong command')
+    found, launch = checked_program(name)
+    if argv[0] not in (name, found):
+        raise ValueError('wrong command')
+    return found, launch
 
 
 class RouteRefused(ValueError):
@@ -311,6 +336,111 @@ def validate_dispatch(family, argv, folder, launch, ident):
     return release
 
 
+# Claude options whose next word is their value, and flags without one (docs/specs/run-names.md part B). Any other
+# option means the arguments cannot be read with certainty, and the run name is left alone.
+CLAUDE_VALUED = {'--model', '--effort', '--output-format', '--input-format', '--max-turns', '--max-budget-usd',
+                 '--allowedTools', '--allowed-tools', '--disallowedTools', '--disallowed-tools', '--permission-mode',
+                 '--settings', '--setting-sources', '--append-system-prompt', '--system-prompt', '--fallback-model',
+                 '--add-dir', '--mcp-config', '--json-schema', '--session-id', '--agent', '--agents', '--plugin-dir',
+                 '--debug-file', '-n', '--name'}
+CLAUDE_FLAGS = {'-p', '--print', '--verbose', '--dangerously-skip-permissions', '--no-session-persistence',
+                '--strict-mcp-config', '--include-partial-messages', '--bare', '--disable-slash-commands',
+                '--exclude-dynamic-system-prompt-sections'}
+NAME_REFUSED = 64
+
+
+class NameRefused(ValueError):
+    """The child already carries a run name that differs from its ledger label."""
+
+
+def claude_arguments_start(argv):
+    """The index in argv where the Claude arguments begin, or None for a launch form part B does not cover."""
+    import assignments
+    from review_limits import routing_host_text
+
+    def declared():
+        return {name for name in assignments.parse(routing_host_text()).agents if re.fullmatch(r'claude[a-z0-9]+', name)}
+
+    index = 0
+    while index < len(argv):  # the legacy timers `agent_command` also passes
+        name = Path(argv[index]).name
+        if name == 'perl' and argv[index + 1:index + 2] == ['-e']:
+            index += 3
+        elif name in ('timeout', 'gtimeout'):
+            index += 1
+            while index < len(argv) and argv[index].startswith('-'):
+                index += 2 if argv[index] in ('-k', '-s', '--kill-after', '--signal') else 1
+            index += 1
+        else:
+            break
+    if index >= len(argv):
+        return None
+    name = Path(argv[index]).name
+    if name == 'claude':
+        return index + 1
+    if name == 'zsh' and Path(argv[index]).is_absolute() and argv[index + 1:index + 2] == ['-ic'] and index + 3 < len(argv):
+        function = argv[index + 3]
+        if argv[index + 2] == f'{function} "$@"' and function in declared():
+            return index + 4
+        return None
+    if re.fullmatch(r'claude[a-z0-9]+', name) and name in declared():
+        return index + 1
+    return None
+
+
+def run_name_argv(family, argv, ident):
+    """argv with `-n <label>` added when part B applies; the same argv when it does not; NameRefused for a name that
+    differs from the label. Every error leaves the argv as it was."""
+    try:
+        if family != 'claude' or not DISPATCH_ID.fullmatch(ident or ''):
+            return argv
+        from review_route import ledger_records
+        from run_names import run_label
+        matching = [record for record in ledger_records() if record.get('id') == ident]
+        starts = [record for record in matching if record.get('event') == 'start']
+        if len(starts) != 1 or any(record.get('event') in ('ended', 'finish') for record in matching):
+            return argv
+        start = starts[0]
+        if not all(isinstance(start.get(key), str) for key in ('agent', 'model', 'project', 'task')):
+            return argv
+        label = run_label(start['agent'], start['model'], start['project'], start['task'])
+        begin = claude_arguments_start(argv)
+        if begin is None:
+            return argv
+        words = argv[begin:argv.index('--', begin)] if '--' in argv[begin:] else argv[begin:]
+        names, printing, positional, index = [], False, 0, 0
+        while index < len(words):
+            word = words[index]
+            option, equals, value = word.partition('=')
+            if equals and option.startswith('--') and option in CLAUDE_VALUED:
+                if option == '--name':  # read first: its value may hold white space
+                    names.append(value)
+            elif not word.startswith('-'):
+                positional += 1  # the prompt; one that starts with `-` is an unknown option below
+            elif word in CLAUDE_VALUED:
+                if index + 1 >= len(words):
+                    return argv
+                if word in ('-n', '--name'):
+                    names.append(words[index + 1])
+                index += 1
+            elif word in CLAUDE_FLAGS:
+                printing = printing or word in ('-p', '--print')
+            else:
+                return argv
+            index += 1
+        if not printing or positional > 1:
+            return argv
+        if not names:
+            return [*argv[:begin], '-n', label, *argv[begin:]]
+        if all(name == label for name in names):
+            return argv
+        raise NameRefused()
+    except NameRefused:
+        raise
+    except Exception:
+        return argv
+
+
 def record_ended(code, ident):
     """Append `{"event": "ended", "id", "ts", "exit"}` for the validated dispatch; silent on any failure.
 
@@ -327,9 +457,14 @@ def record_ended(code, ident):
         import away_lease  # the plugin's safe ledger append: no-follow, owner-checked, one appended line
         away_lease.append_ledger({'event': 'ended', 'id': ident,
                                   'ts': datetime.now(timezone.utc).isoformat(timespec='seconds'), 'exit': code})
-        return True
     except Exception:
         return False
+    try:
+        from auto_gate import close_run
+        close_run(ident)
+    except Exception:
+        pass  # the child's exit and the existing ended line still stand
+    return True
 
 
 def stage_event_drain(sandbox=None):
@@ -391,6 +526,21 @@ def stdin_is_file():
         return False
 
 
+def check_wrapped_codex(argv, policy):
+    """Reject explicit nesting and last-message paths outside the generated directory grants."""
+    command = sandbox_policy.agent_command(argv)
+    if '--dangerously-bypass-approvals-and-sandbox' not in command and any(
+            mode in ('read-only', 'workspace-write')
+            for mode in sandbox_policy.values(command, '-s', '--sandbox', joined_short=True)):
+        raise sandbox_policy.Unavailable('nested sandbox')
+    writable = policy['filesystem']['allowWrite']
+    for output in sandbox_policy.values(command, '-o', '--output-last-message', joined_short=True):
+        parent = Path(os.path.realpath(output)).parent
+        if output and not any(sandbox_policy.inside(parent, folder) and not Path(folder).is_file()
+                              for folder in writable):
+            raise sandbox_policy.Unavailable('output outside sandbox')
+
+
 def main():
     from run_env import refuse_in_worker_mode  # docs/specs/worker-mode.md B1
     refuse_in_worker_mode()
@@ -418,17 +568,24 @@ def main():
                 options[:3] = [cap, family]
             expected = [word for option, value in options if value is not None for word in (option, value)]
             if sys.argv[1:] != [*expected, '--', *argv]:
-                raise ValueError('invalid wrapper arguments')
+                print('delegate_env: refused: invalid wrapper argument order or format', file=sys.stderr)
+                return REFUSED
             if args.dispatch_id is not None:
+                if '--' in argv:
+                    print('delegate_env: refused: extra -- inside the child command', file=sys.stderr)
+                    return REFUSED
                 reserved = {option for option, _ in options}
-                if '--' in argv or any(word.partition('=')[0] in reserved for word in argv):
+                if any(word.partition('=')[0] in reserved for word in argv):
                     raise ValueError('repeated wrapper argument')
+        program = None
         ident = os.environ.get('FNL_DISPATCH_ID')
         if args.dispatch_id is not None:
             if not DISPATCH_ID.fullmatch(args.dispatch_id) or (ident is not None and ident != args.dispatch_id):
                 raise ValueError('invalid dispatch id')
             ident = args.dispatch_id
-            check_dispatch_program(args.family, argv)
+            program = check_dispatch_program(args.family, argv)
+            if program is not None:
+                argv[0] = program[0]
         cap = None
         if args.hard_cap_minutes is not None:
             if not re.fullmatch(r'[0-9]+', args.hard_cap_minutes):
@@ -439,6 +596,7 @@ def main():
         names, explicit = environment_options(args.family, config_dir=args.claude_config_dir, codex_home=args.codex_home)
         folder = explicit.get('CODEX_HOME', explicit.get('CLAUDE_CONFIG_DIR'))
         release = validate_dispatch(args.family, argv, folder, launch, ident or '')
+        argv = run_name_argv(args.family, argv, ident)
         env = run_env.environment(names=names, explicit=explicit)
         # Worker mode (docs/specs/worker-mode.md): every child carries its validated id and the fixed role marker.
         if ident:
@@ -447,12 +605,17 @@ def main():
         prepare_logs()
         sandbox = sandbox_policy.prepare(args.family, argv, env)
         if sandbox is not None:
-            argv = [*sandbox.prefix, *argv]
+            if args.family == 'codex':
+                check_wrapped_codex(argv, sandbox.policy)
             env.update(sandbox.env)
         else:
             argv, copies = sandbox_policy.pin_settings(args.family, argv)
             if sandbox_policy.bypasses(args.family, argv):
                 raise ValueError('bypass outside the shared sandbox')
+        if program is not None:
+            argv = [*program[1], *argv[1:]]
+        if sandbox is not None:
+            argv = [*sandbox.prefix, *argv]
         # A piped stdin that never closes makes `codex exec` wait for EOF forever; a file always ends.
         stdin = None if args.family == 'antigravity' and stdin_is_file() else subprocess.DEVNULL
         if ident:
@@ -488,6 +651,9 @@ def main():
         if stopped:
             return 124 if stopped == 'hard_cap' else 1
         return code if 0 <= code <= 255 and code != REFUSED else 1
+    except NameRefused:
+        print('delegate_env: refused: the run name differs from the ledger label', file=sys.stderr)
+        return NAME_REFUSED
     except EffortRefused:
         print('delegate_env: refused: the command must honor the selected review effort', file=sys.stderr)
         return REFUSED
@@ -496,6 +662,9 @@ def main():
         return REFUSED
     except sandbox_policy.Unavailable as error:
         print(sandbox_policy.refusal(error.cause), file=sys.stderr)
+        return REFUSED
+    except ProgramRefused as refusal:
+        print(f'delegate_env: refused: {refusal}', file=sys.stderr)
         return REFUSED
     except (OSError, ValueError, UnicodeError):
         print('delegate_env: refused', file=sys.stderr)

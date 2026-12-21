@@ -11,7 +11,20 @@ permissions:
 jobs:
   checks:
     runs-on: ubuntu-latest
+    outputs:
+      unit_pr: ${{ steps.release-base.outputs.unit_pr }}
     steps:
+      - name: Check pull request base
+        id: release-base
+        env:
+          BASE_REF: ${{ github.base_ref }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          unit_pr=false
+          if [[ "$EVENT_NAME" == pull_request && "$BASE_REF" == dev/v* ]]; then
+            unit_pr=true
+          fi
+          echo "unit_pr=$unit_pr" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0 # the secret scan reads the whole history
@@ -78,7 +91,8 @@ jobs:
           python3 - <<'PY'
           import filecmp, sys
           from pathlib import Path
-          groups = [['scripts/run_env.py', 'skills/delegate/scripts/run_env.py', 'skills/verify/scripts/run_env.py', 'skills/setup/scripts/run_env.py', 'skills/update/scripts/run_env.py', 'skills/handoff/scripts/run_env.py', 'skills/review-gate/scripts/run_env.py', 'skills/status/scripts/run_env.py', 'skills/tidy/scripts/run_env.py', 'skills/coding-router/scripts/run_env.py'],
+          groups = [['scripts/report_output.py', 'skills/delegate/scripts/report_output.py', 'skills/review-gate/scripts/report_output.py', 'skills/verify/scripts/report_output.py', 'skills/commit-messages/scripts/report_output.py'],
+                    ['scripts/run_env.py', 'skills/delegate/scripts/run_env.py', 'skills/verify/scripts/run_env.py', 'skills/setup/scripts/run_env.py', 'skills/update/scripts/run_env.py', 'skills/handoff/scripts/run_env.py', 'skills/review-gate/scripts/run_env.py', 'skills/status/scripts/run_env.py', 'skills/tidy/scripts/run_env.py', 'skills/coding-router/scripts/run_env.py'],
                     ['scripts/checks_list.py', 'skills/setup/scripts/checks_list.py', 'skills/verify/scripts/checks_list.py', 'skills/review-gate/scripts/checks_list.py'],
                     ['skills/delegate/scripts/heavy_run.py', 'skills/verify/scripts/heavy_run.py'],
                     ['skills/delegate/scripts/test_summary.py', 'skills/review-gate/scripts/test_summary.py', 'skills/verify/scripts/test_summary.py'],
@@ -87,6 +101,7 @@ jobs:
                     ['skills/delegate/scripts/host_limits.py', 'skills/verify/scripts/host_limits.py', 'skills/setup/scripts/host_limits.py'],
                     ['skills/delegate/scripts/pause.py', 'skills/verify/scripts/pause.py'],
                     ['scripts/delegate_env.py', 'skills/delegate/scripts/delegate_env.py'],
+                    ['scripts/run_names.py', 'skills/delegate/scripts/run_names.py'],
                     ['scripts/sandbox_policy.py', 'skills/delegate/scripts/sandbox_policy.py', 'skills/setup/scripts/sandbox_policy.py'],
                     ['scripts/away_lease.py', 'skills/delegate/scripts/away_lease.py', 'skills/review-gate/scripts/away_lease.py', 'skills/setup/scripts/away_lease.py'],
                     ['skills/delegate/scripts/repo_registry.py', 'skills/setup/scripts/repo_registry.py'],
@@ -103,6 +118,7 @@ jobs:
                     ["skills/help/references/plain-language.md", "skills/setup/references/plain-language.md"],
                     ["skills/help/references/plain-terms.md", "skills/setup/references/plain-terms.md"],
                     ["scripts/quota_probe.py", "skills/setup/scripts/quota_probe.py", "skills/delegate/scripts/quota_probe.py", "skills/update/scripts/quota_probe.py", "skills/review-gate/scripts/quota_probe.py", "skills/tidy/scripts/quota_probe.py"],
+                    ["scripts/quota_turn.py", "skills/delegate/scripts/quota_turn.py"],
                     ["scripts/review_route.py", "skills/delegate/scripts/review_route.py", "skills/review-gate/scripts/review_route.py"],
                     ["scripts/review_carry.py", "skills/delegate/scripts/review_carry.py", "skills/review-gate/scripts/review_carry.py"],
                     ["scripts/run_choice.py", "skills/delegate/scripts/run_choice.py", "skills/review-gate/scripts/run_choice.py"],
@@ -152,6 +168,8 @@ jobs:
   # The full script suite, split into shards that run in parallel (scripts/ci_shard.py);
   # together they run every test module once.
   tests:
+    needs: checks
+    if: ${{ !cancelled() && needs.checks.outputs.unit_pr != 'true' }}
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -159,19 +177,23 @@ jobs:
         shard: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
       - name: Script tests (shard ${{ matrix.shard }} of 4)
         run: python3 scripts/ci_shard.py "${{ matrix.shard }}" 4
 
-  # The required status check: passes only when the checks and every test shard passed.
+  # The required status check also accepts skipped shards for unit pull requests.
   validate:
     if: always()
     runs-on: ubuntu-latest
     needs: [checks, tests]
     steps:
-      - name: All checks and test shards passed
+      - name: Required checks passed
         env:
           CHECKS: ${{ needs.checks.result }}
           TESTS: ${{ needs.tests.result }}
+          UNIT_PR: ${{ needs.checks.outputs.unit_pr }}
         run: |
           echo "checks=$CHECKS tests=$TESTS"
-          [ "$CHECKS" = success ] && [ "$TESTS" = success ]
+          [[ "$CHECKS" == success && ( "$TESTS" == success || ( "$UNIT_PR" == true && "$TESTS" == skipped ) ) ]]

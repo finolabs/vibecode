@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Answer the routing query from the assignment matrix and local state only.
+"""Answer the routing query from the assignment matrix and quota evidence.
 
 A caller of the one resolver, `decision_matrix.py` (docs/specs/decision-matrix.md part G1): every candidate, model,
 effort and drop below comes from its reader; this script keeps only the arguments and the output format.
@@ -28,16 +28,19 @@ decisions, 30/11/2026 and 01/12/2026): both come from `MATRIX`, the owner's tabl
 below its level (on a Claude install, Fable from 4, Mythos from 5; `why=` then says `below-level-pin`), and its effort still comes from the cell; a model id that carries its own effort suffix (`-low` ... `-xhigh`) runs at that suffix,
 and Antigravity's app model at `app`. `why=` names where both came from; `reason-required` marks an effort above
 `medium` or a frontier-tier model, whose dispatch line and ledger label must say why.
-Only the first eligible install of each family survives (owner decision, 08/12/2026). Both routers use matrix order
-from `run_choice.runs`, after role precedence. Known quota can exclude an install, but balances and open runs do not
-rank installs. `ledger.py start` enforces the returned install and model set.
+Only the first eligible install of each family survives after role precedence and any cached 5-hour preference among
+equals (`why=...,5h-window-first`, owner decision, 16/12/2026). Known quota can exclude an install. Other balances and
+open runs do not rank installs. `ledger.py start` enforces the returned install and model set.
 `--kind` also takes the resolver's row keys (`implement.<shape>`, `review.code`, `review.security`, `review.docs`,
 `review.ui`, `advisor.goal`, besides `plan`, `advisor`, `mechanical` and `base-merge`); the older words stay as
 aliases (proposal P7). `--shape` names the `implement` row's shape. `--ui` selects the `ui` modifier where the source
 is a confirmed matrix; the legacy reader keeps today's answers, where `--type` alone selects the visual rule.
 """
 import argparse
+from datetime import timedelta
+from contextlib import ExitStack, contextmanager
 from functools import cache
+import os
 import sys
 from pathlib import Path
 
@@ -87,6 +90,7 @@ class Pick:
         self.rows = []  # a confirmed matrix's printed lines in order: (agent, model, effort, why, reason, fallback)
         self.entries = []  # a confirmed matrix's one routing answer (`decision_matrix.answer`): every Entry, in order
         self.note = None  # the resolver source's note (part E7): a set-aside or rejected file
+        self.quota_lines = ()
 
 
 def family(agent):
@@ -105,19 +109,21 @@ def row_of(kind, shape=None):
 
 def matrix_pick(source, text, work_type, level, authors, quota_lines, dispatcher, kind, retry, shape, ui, open_runs,
                 repo=None, retry_from=None, lease_hosts=None, named=None, third=False,
-                configured=None):
+                configured=None, quota_exception=None):
     """A confirmed matrix (source state `matrix`): the resolver's one answer for the row (`decision_matrix.answer`,
     what `resolve` prints), every rule of part D6 applied, in the `Pick` shape; a level-5 `implement.*` row lists its
     plan lines first, and `retry_from` gives the next step of `resolve --retry-from`. `result.entries` keeps every
     entry with its phase, step and seat. In state `matrix` the approved project override of `repo` applies, as
     `decision_matrix.py resolve --repo` applies it (part E7, B24)."""
     result = Pick("valid", work_type, level, legacy_kind(kind, shape))
+    result.quota_lines = quota_lines
     result.coordinator = dispatcher or coordinator(text)
     if retry and not retry_from:
         result.state, result.note = "noroute", RETRY_FROM
         return result
     ctx = dm.Context(text, source.data, source.state, dispatcher, quota_lines, open_runs, lease_hosts,
-                     authors=authors or None, named=named, third=third, configured=configured)
+                     authors=authors or None, named=named, third=third, configured=configured,
+                     quota_exception=quota_exception)
     note = source.note
     if repo is not None and source.state == "matrix":
         result.override, found = dm.read_override(repo, source.data, text)
@@ -136,7 +142,7 @@ def matrix_pick(source, text, work_type, level, authors, quota_lines, dispatcher
 
 def pick(text, work_type, level, author=None, quota_lines=(), dispatcher=None, kind="implement", retry=False,
          author_model=None, configured=None, shape=None, ui=False, source=None, open_runs=dict, repo=None,
-         retry_from=None, lease_hosts=None, named=None, third=False, *, independent=False):
+         retry_from=None, lease_hosts=None, named=None, third=False, *, independent=False, quota_exception=None):
     """The resolver's answer in today's `Pick` shape, in every source state of part E7. `source` is the resolver's
     source (`decision_matrix.load_source`); without it the host text alone decides (no file is read). `repo` is the
     repository the work is in, whose approved project override a confirmed matrix applies. A confirmed
@@ -146,6 +152,7 @@ def pick(text, work_type, level, author=None, quota_lines=(), dispatcher=None, k
     takes none of them (`--retry-from` there is no route)."""
     row_kind = kind
     kind = legacy_kind(kind, shape)
+    validate_quota_exception(quota_exception, kind)
     if kind == "base-merge" and author not in config.FAMILIES:
         raise ValueError("base-merge requires --author")
     # `author` is one family or every author family of the change (`ledger.py start` with a repeated --author); the
@@ -159,7 +166,7 @@ def pick(text, work_type, level, author=None, quota_lines=(), dispatcher=None, k
     if source.state in ("matrix", "none") and kind != "base-merge":
         return matrix_pick(source, text, work_type, level, authors, quota_lines, dispatcher, row_kind, retry, shape,
                            ui, open_runs, repo, retry_from, lease_hosts, named, third,
-                           configured=configured)
+                           configured=configured, quota_exception=quota_exception)
     if source.state in ("invalid", "unsupported") and not source.legacy or retry_from:
         result = Pick("noroute", work_type, level, kind)
         result.coordinator = dispatcher or coordinator(text)
@@ -167,8 +174,9 @@ def pick(text, work_type, level, author=None, quota_lines=(), dispatcher=None, k
         return result
     state, entries, drops = dm.legacy_pick(text, kind, level, work_type, authors, quota_lines, dispatcher, retry,
                                            author=author if kind == "base-merge" else None, configured=configured,
-                                           independent=independent)
+                                           independent=independent, quota_exception=quota_exception)
     result = Pick(state, work_type, level, kind)
+    result.quota_lines = quota_lines
     result.coordinator = dispatcher or coordinator(text)
     result.retry = retry
     for entry in entries:
@@ -182,13 +190,14 @@ def pick(text, work_type, level, author=None, quota_lines=(), dispatcher=None, k
 
 
 def routed_pick(text, work_type, level, author=None, quota_lines=(), dispatcher=None, kind="implement", retry=False,
-                author_model=None, configured=None, shape=None, ui=False, source=None, open_runs=dict, repo=None):
+                author_model=None, configured=None, shape=None, ui=False, source=None, open_runs=dict, repo=None,
+                quota_exception=None):
     """Apply the review assignment to the requested-level pick, using the same source in both readers."""
     source = source or dm.source_state(text, None)
     open_runs = cache(open_runs)
     result = pick(text, work_type, level, author=author, quota_lines=quota_lines, dispatcher=dispatcher, kind=kind,
                   retry=retry, author_model=author_model, configured=configured, shape=shape, ui=ui, source=source,
-                  open_runs=open_runs, repo=repo)
+                  open_runs=open_runs, repo=repo, quota_exception=quota_exception)
     if (work_type is not None or not author or not result.kind.endswith("-review") or result.state != "valid"
             or source.state != "matrix" and not (source.legacy and config.usable(am.parse(text)))):
         return result
@@ -218,6 +227,9 @@ def routed_pick(text, work_type, level, author=None, quota_lines=(), dispatcher=
                         dispatcher=dispatcher, kind=effective, retry=retry, author_model=author_model,
                         configured=configured, source=source, open_runs=open_runs, independent=assignment.borrowed)
         selected.note = result.note
+        selected.drops = dm.dedupe_drops([(install, reason) for install, reason in result.drops
+                                          if reason == dm.QUOTA_UNREAD or reason.endswith(dm.RECORDED_SUFFIX)]
+                                         + selected.drops)
         result = selected
     return review_result(assignment, result)
 
@@ -245,8 +257,16 @@ def review_result(assignment, result):
     else:
         result.survivors = [pair] + [other for other in result.survivors if other != pair]
         result.emitted[run.agent] = emitted
-    result.drops = [(install, reason) for install, reason in result.drops if install != run.agent]
+    result.drops = [(install, reason) for install, reason in result.drops
+                    if install != run.agent or reason.endswith(dm.RECORDED_SUFFIX)]
     return result
+
+
+def with_workspace_warning(result, install, reason):
+    if reason == dm.QUOTA_UNREAD:
+        return reason
+    warning = dm.quota_probe.workspace_warning(result.quota_lines, family(install), install_labels(install))
+    return f"{reason}; {warning}" if warning else reason
 
 
 def lines(result, coordinator_install=None):
@@ -271,8 +291,14 @@ def lines(result, coordinator_install=None):
     answer = answer or [NO_SURVIVORS]
     if result.note:
         answer.append(result.note)
-    answer += [f"drop {agent}: {reason}" for agent, reason in result.drops]
-    return answer if result.kind == "base-merge" else answer[:MAX_LINES]
+    answer += [f"drop {agent}: {with_workspace_warning(result, agent, reason)}" for agent, reason in result.drops]
+    if result.kind != "base-merge":
+        # Keep the ordinary output bound and report every install blocked by the freshness gate.
+        answer = answer[:MAX_LINES] + [line for line in answer[MAX_LINES:]
+                                      if line.endswith(f": {dm.QUOTA_UNREAD}")]
+    if not rows and (wait := dm.recorded_wait(result.drops)):
+        answer.append(wait)
+    return answer
 
 
 def rank(result, name, model):
@@ -287,16 +313,82 @@ def rank(result, name, model):
             # entries is listed (`ledger.py start` then binds the exact entry, its phase and step).
             if model == emitted[0] or any(e.install == name and e.model == model for e in result.entries):
                 return position, None
-            return 0, f"model not listed for {name}"
+            return 0, with_workspace_warning(result, name, f"model not listed for {name}")
     for agent, reason in result.drops:
         if agent == name:
-            return 0, f"{name}: {reason}"
-    return 0, f"{name} not listed for {result.work_type or result.kind}"
+            return 0, with_workspace_warning(result, name, f"{name}: {reason}")
+    return 0, with_workspace_warning(result, name, f"{name} not listed for {result.work_type or result.kind}")
 
 
-def routing_evidence(text):
+def routing_evidence(text, *, environment=True):
     import quota_probe
-    return quota_probe.routing_evidence(snap=config.settings.snapshot_for(text))
+    lines, labels = quota_probe.routing_evidence(snap=config.settings.snapshot_for(text), include_expired=True,
+                                                 environment=environment)
+    return dm.with_recorded_quota(lines), labels
+
+
+QUOTA_AGE_MINUTES = 30
+
+
+def refresh_quota(text, installs, evidence):
+    """Read each overdue probe family once, then judge the stored evidence, not the command's status."""
+    qp = dm.quota_probe
+
+    def unread(lines):
+        current = qp.now()
+        cutoff = current - timedelta(minutes=QUOTA_AGE_MINUTES)
+        fresh = {(match[1], match[2]) for line in lines
+                 if (match := qp.READING.fullmatch(line)) and "unverified" not in match[4]
+                 and cutoff <= qp.timestamp(match[3]) <= current}
+        fresh.update(("claude", match[1]) for line in lines if (match := qp.UNLIMITED.fullmatch(line)))
+        return {install: agent for install in installs
+                if (agent := qp._agent(family(install))) in qp.SOURCES
+                and all((agent, label) not in fresh for label in install_labels(install) or ("default",))}
+
+    attempted = set()
+    while True:
+        due = unread(evidence[0])
+        pending = dict.fromkeys(agent for agent in due.values() if agent not in attempted)
+        if not pending:
+            return evidence, due
+        for agent in pending:
+            qp.read_family(agent, QUOTA_AGE_MINUTES)
+        attempted.update(pending)
+        evidence = routing_evidence(text)
+
+
+def quota_candidates(text, work_type, level, options):
+    """The resolver's candidates before quota and same-family filtering."""
+    kind = legacy_kind(options["kind"], options["shape"])
+    source = options["source"]
+    levels = (level,)
+    kinds = (options["kind"],)
+    if kind.endswith("-review") and options["author"] and work_type is None:
+        # Independent reviews can borrow a nearby level. Docs and UI can use the code row.
+        if source.state == "matrix" or source.state in ("legacy", "legacy-newer"):
+            levels = range(1, 6)
+        if kind in ("docs-review", "ui-review"):
+            kinds += ("code-review",)
+
+    if source.state in ("matrix", "none") and kind != "base-merge":
+        if options["retry"]:
+            return ()  # The confirmed route needs a retry cursor, which pick cannot supply.
+        data = source.data if source.state == "matrix" else dm.default_data(text)
+        ctx = dm.Context(text, data, source.state, options["dispatcher"])
+        if options["repo"] is not None and source.state == "matrix":
+            ctx.override, _ = dm.read_override(options["repo"], data, text)
+        return dict.fromkeys(member for row_kind in kinds for at in levels
+                            for _, cands, _ in dm.configured_phases(
+                                ctx, row_of(row_kind, options["shape"]), at, work_type, options["ui"])
+                            for cand in cands if not cand.drop
+                            for member in cand.members if family(member) not in ctx.unreached)
+    if source.state in ("invalid", "unsupported") and not source.legacy:
+        return ()
+    return dict.fromkeys(run.agent for review_kind in kinds for at in levels
+                        for run in dm.legacy_runs(text, (), legacy_kind(review_kind, options["shape"]), at,
+                                                  work_type, options["dispatcher"], options["retry"],
+                                                  author=options["author"] if kind == "base-merge" else None)
+                        if not run.drop)
 
 
 def repository(checkout):
@@ -308,13 +400,62 @@ def repository(checkout):
         return None
 
 
+class QuotaExceptionRefused(ValueError):
+    """An exception request exceeds the authority available for this dispatch."""
+
+
+def validate_quota_exception(install, kind):
+    if install is None:
+        return
+    if not am.NAME.fullmatch(install):
+        raise QuotaExceptionRefused("--quota-exception needs a valid install name")
+    if kind.endswith("-review"):
+        raise QuotaExceptionRefused("--quota-exception applies to delegation outside reviews")
+
+
+@contextmanager
+def quota_authority(install, checkout, starts=None):
+    """Check opt-in and yield the source. An afk start holds its lease lock through the ledger append."""
+    import quota_turn
+    from quota_probe import config as probe_config
+
+    if not probe_config():
+        raise QuotaExceptionRefused("--quota-exception needs the quota probe on")
+    with quota_turn.held_mark(os.environ.get("CLAUDE_CODE_SESSION_ID")) as marked:
+        if marked:
+            yield {"quota_exception": "owner"}
+            return
+    from afk import held_quota_grant
+    with ExitStack() as lease_lock:
+        try:
+            grant = lease_lock.enter_context(held_quota_grant(install, checkout, starts))
+        except (OSError, ValueError, TypeError, RecursionError):
+            raise QuotaExceptionRefused("the afk quota grant could not be read") from None
+        if grant is None:
+            raise QuotaExceptionRefused("--quota-exception needs a typed /delegate this turn or a live afk grant")
+        yield {"quota_exception": "afk", "quota_grant": grant}
+
+
 def answer(work_type, level, author=None, dispatcher=None, kind="implement", retry=False, author_model=None,
-           shape=None, ui=False):
+           shape=None, ui=False, quota_exception=None):
+    kind_word = legacy_kind(kind, shape)
+    if quota_exception is not None:
+        validate_quota_exception(quota_exception, kind_word)
+        with quota_authority(quota_exception, os.getcwd()):
+            pass  # A query checks an afk grant without spending it.
     text = host_text()
-    lines, configured = routing_evidence(text)
-    return routed_pick(text, work_type, level, author=author, quota_lines=lines, dispatcher=dispatcher,
-                       configured=configured, kind=kind, retry=retry, author_model=author_model, shape=shape, ui=ui,
-                       source=dm.load_source(text), open_runs=dm.ledger_counts, repo=repository("."))
+    options = dict(author=author, dispatcher=dispatcher, kind=kind, retry=retry, author_model=author_model,
+                   shape=shape, ui=ui, source=dm.load_source(text), open_runs=cache(dm.ledger_counts),
+                   repo=repository("."), quota_exception=quota_exception)
+    evidence = routing_evidence(text)
+    unread = {}
+    if dm.quota_probe.config():
+        evidence, unread = refresh_quota(text, quota_candidates(text, work_type, level, options), evidence)
+    lines, configured = evidence
+    if unread and dm.quota_probe.config():
+        missing = [dm.QUOTA_UNREAD_PREFIX + install for install in unread if install != quota_exception]
+        lines = missing + list(lines)
+    return routed_pick(text, work_type, level, quota_lines=lines, configured=configured, **options)
 
 
 def build_parser():
@@ -338,6 +479,7 @@ def build_parser():
                    help="exact install to mark self; default: the coordinator family's default install")
     p.add_argument("--retry", action="store_true",
                    help="the run at the printed effort fell short: one effort step up, xhigh only after high")
+    p.add_argument("--quota-exception", metavar="INSTALL", help="use the typed or afk quota exception for this install")
     return parser
 
 
@@ -354,7 +496,11 @@ def main(argv=None):
         parser.error("--shape applies to implement only")
     try:
         result = answer(args.type, args.level, args.author, args.coordinator, args.kind, args.retry, args.author_model,
-                        args.shape, args.ui)
+                        args.shape, args.ui, **({"quota_exception": args.quota_exception}
+                                               if args.quota_exception is not None else {}))
+    except QuotaExceptionRefused as error:
+        print(f"route_pick: refused: {error}", file=sys.stderr)
+        return 1
     except (OSError, ValueError):
         print("route_pick: routing query failed", file=sys.stderr)
         return 1

@@ -560,10 +560,10 @@ class ModelsTest(unittest.TestCase):
         self.assertEqual(c("codex", "gpt-6-luna", "code-review", 2)[:3],
                          ("gpt-6.1-terra", "medium", "excluded-pin,matrix-code-review-2,level-2"))
         self.assertEqual(c("codex", None, "mechanical", 1)[:2], ("gpt-6-luna", "low"))
-        self.assertEqual(c("antigravity", None, "implement", 3), ("gemini-4-hydrogen-medium", "medium", "matrix-implement-3,level-3", False))
+        self.assertEqual(c("antigravity", None, "implement", 3), ("gemini-helium-medium", "medium", "matrix-implement-3,level-3", False))
         self.assertEqual(c("antigravity", None, "implement", 4)[:2], ("gemini-pro-orchestrator-neon", "planner"))
         self.assertEqual(c("antigravity", None, "security-review", 4)[:2], ("gemini-4-carbon-medium", "medium"))
-        self.assertEqual(c("antigravity", "gemini-4-argon-high", "docs-review", 1)[:2], ("gemini-4-hydrogen-low", "low"))
+        self.assertEqual(c("antigravity", "gemini-4-argon-high", "docs-review", 1)[:2], ("gemini-helium-low", "low"))
         self.assertEqual(c("antigravity", "gemini-4-hydrogen-medium", "implement", 5),
                          ("gemini-4-hydrogen-medium", "medium", "matrix-model,model-suffix", False))
         self.assertEqual(c("antigravity", "app", "implement", 3), ("app", "app", "matrix-model,app-effort", False))
@@ -609,7 +609,7 @@ class ModelsTest(unittest.TestCase):
         self.assertEqual(c("claude", None, "plan", 3)[:2], ("claude-opus-5-5", "medium"))
         self.assertEqual(c("codex", None, "plan", 2)[:2], ("gpt-6.2-sol", "low"))
         self.assertEqual(c("codex", None, "plan", 3)[:2], ("gpt-6.2-sol", "medium"))
-        self.assertEqual(c("antigravity", None, "plan", 2)[:2], ("gemini-4-hydrogen-medium", "medium"))
+        self.assertEqual(c("antigravity", None, "plan", 2)[:2], ("gemini-helium-medium", "medium"))
         self.assertEqual(c("antigravity", None, "plan", 3)[:2], ("gemini-4-neon-medium", "medium"))
         self.assertEqual(c("antigravity", None, "plan", 5)[:2], ("gemini-4-carbon-high", "high"))
         lines = self.rp.lines(self.rp.pick(host(PLAN), None, 2, kind="plan"))
@@ -699,7 +699,7 @@ class ModelsTest(unittest.TestCase):
                 code = self.rp.main(["pick", "--kind", "mechanical", "--level", "1"])
         self.assertEqual(code, 0)
         self.assertEqual(output.getvalue(), "codex gpt-codex-9 effort=low why=matrix-model,level-1\n"
-                         "antigravity gemini-4-hydrogen-low effort=low why=matrix-mechanical-1,level-1\n")
+                         "antigravity gemini-helium-low effort=low why=matrix-mechanical-1,level-1\n")
 
     def test_invalid_rule_means_no_route(self):
         broken = OWNER.replace("for code-review", "for reviewing")
@@ -732,24 +732,25 @@ class IndependentReviewLevelTest(unittest.TestCase):
         self.assertEqual(row, ("codex", "headless", "independence-level-band", "codexalt", "gpt-6.2-sol",
                                "effort=medium", "requested-level=2", "selected-level=3", "pick-kind=code-review"))
 
-    def test_in_level_reserve_wins_before_search(self):
+    def test_below_floor_candidate_yields_to_independence_search(self):
         from tests.decision_matrix_fixture import reading
         lines = ["claude: levels 1-5; roles code-review", "codexalt: levels 2-2", "antigravity: levels 3-5"]
-        for quota in ([], [reading("codex", "alt", week=12, floor=20)]):
+        for quota, expected in (([], ("codexalt", 2, False)),
+                                ([reading("codex", "alt", week=12, floor=20)], ("antigravity", 3, True))):
             with self.subTest(quota=bool(quota)):
                 picked = self.query(lines, quota).assignment
-                self.assertEqual((picked.run.agent, picked.selected, picked.borrowed), ("codexalt", 2, False))
+                self.assertEqual((picked.run.agent, picked.selected, picked.borrowed), expected)
 
-    def test_distance_then_reserve_then_lower_level(self):
+    def test_distance_then_lower_eligible_level(self):
         from tests.decision_matrix_fixture import reading
         lines = ["claude: levels 1-5; roles code-review", "codexalt: levels 1-1", "antigravity: levels 3-3"]
-        reserve = reading("codex", "alt", week=12, floor=20)
-        agy_reserve = reading("antigravity", "default", week=12, floor=20, pool="gemini")
-        for high, quota, expected in ((3, [reserve], "antigravity"), (3, [], "codexalt"),
-                                      (3, [reserve, agy_reserve], "codexalt"), (4, [reserve], "codexalt")):
+        floored = reading("codex", "alt", week=12, floor=20)
+        agy_floored = reading("antigravity", "default", week=12, floor=20, pool="gemini")
+        for high, quota, expected in ((3, [floored], "antigravity"), (3, [], "codexalt"),
+                                      (3, [floored, agy_floored], None), (4, [floored], "antigravity")):
             with self.subTest(high=high, readings=len(quota)):
                 picked = self.query([*lines[:2], f"antigravity: levels {high}-{high}"], quota)
-                self.assertEqual(picked.assignment.run.agent, expected)
+                self.assertEqual(picked.assignment.run.agent if picked.assignment else None, expected)
 
     def test_role_then_matrix_order_and_first_eligible_install(self):
         from tests.decision_matrix_fixture import reading

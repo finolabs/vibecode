@@ -11,9 +11,15 @@ ROOT = Path(__file__).resolve().parents[1]
 # A mention of git, __file__, REFRESH or --version grants no exemption.
 MECHANICAL = {
     ('record.py', 'git'): ("['git', '-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=" + '/' + "dev/null', '-c', 'core.untrackedCache=false', '-C', str(checkout), *args]", 'child_environment()'),
+    # Host-role observation permits only local status, HEAD and ignore queries without locks or lazy fetches.
+    ('auto_gate_bash.py', 'git'): (
+        "[program, '--no-optional-locks', '-c', 'core.fsmonitor=false', '-c', 'core.untrackedCache=false', "
+        "'-c', 'core.hooksPath=/dev/null', '-C', os.fspath(checkout.root), *args]", 'env'),
     ('instructions_write.py', 'git_top'): ("['git', 'rev-parse', '--show-toplevel']", 'env'),
     ('nav_state.py', 'collect_git_evidence'): ("[git, '-c', 'log.showSignature=false', '-c', 'core.fsmonitor=false', '-C', os.path.abspath(repo_root), 'log', '--no-show-signature', '--no-color', '--no-ext-diff', '--no-textconv', '--format=%H%x09%s', f'--since={since}']", 'env'),
     ('post_review.py', 'gh_call'): ('[executable, *args]', 'gh_environment()'),
+    # Read process working folders with a fixed system tool and locale.
+    ('ledger.py', 'process_cwd_reason'): ("[lsof, '-nP', '-d', 'cwd', '-F0n']", "{'LC_ALL': 'C'}"),
     ('ledger.py', 'spawn_cleanup'): ("[sys.executable, '-I', str(Path(__file__).resolve()), 'clean-worktrees', '--background', '--checkout', target]", None),
     ('merge_notice_hook.py', 'start_cleanup'): ("[sys.executable, '-I', str(LEDGER), 'clean-worktrees', '--background', '--checkout', cwd]", None),
     # The shadow event drain after a dispatch ends: a fixed worker with an empty environment (docs/specs/advisor-goal-and-verify.md).
@@ -31,6 +37,8 @@ MECHANICAL = {
     ('sandbox_policy.py', 'probe'): ('[srt, *args]', 'env'),
     # A fixed system program with an empty environment: no Python call removes a macOS access list.
     ('sandbox_policy.py', 'unlock'): ("['/bin/chmod', '-h', '-N', str(path)]", '{}'),
+    # Exclude a newly created output store from Time Machine on macOS.
+    ('output_store.py', 'open_store'): ('["/usr/bin/tmutil", "addexclusion", str(path / STORE)]', '{}'),
     ('agent_scan.py', 'inventory'): ("[executable, '--version']", None),
     ('test_summary.py', '_git'): ("['git', '-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=" + '/' + "dev/null', '-c', 'core.untrackedCache=false', '-C', str(checkout), *args]", 'record.child_environment()'),
     # Worktree inspection skips optional index writes and lazy fetches, including in dry runs.
@@ -40,10 +48,14 @@ MECHANICAL = {
     ('worktree_sweep.py', 'run_gh'): ("['gh', *args]", 'env'),
     # A fixed argv in an empty repository of its own, with an environment built from PATH alone (docs/specs/review-carry.md E).
     ('review_carry.py', 'run'): ("['git', f'--git-dir={self.folder}', '-c', 'core.commitGraph=false', *argv]", 'self.env'),
+    # The route note's bounded reads: the same empty repository and environment as review carry (docs/specs/route-evidence.md C).
+    ('merge_check.py', 'route_git'): ("['git', f'--git-dir={objects.folder}', '-c', 'core.commitGraph=false', *argv]", 'objects.env'),
     # Lightweight CI's fixed local Git query, with PATH and HOME only (2fd4d5d2).
     ('checks_list.py', 'git_query'): ("['git', '-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=" + '/' + "dev/null', '-C', str(root), *args]", 'env'),
     # The up-to-date doctor's read-only `gh api` GET (b78dcea7).
     ('uptodate_doctor.py', 'run_gh'): ('["gh", "api", *args]', None),
+    # The A/B helper: Git on the owner's checkout for its export (docs/specs/ab-eval.md).
+    ('ab_eval.py', 'git'): ("['git', '-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=" + '/' + "dev/null', '-C', str(folder), *args]", 'env'),
 }
 OWN_ENV = {'quota_probe.py', 'agent_processes.py'}
 
@@ -110,10 +122,10 @@ def unsafe_launches(source, filename=''):
                 isinstance(n, ast.Return) and isinstance(n.value, ast.Call)
                 and target(n.value.func) == 'run_env.environment' for n in ast.walk(builder)))
         own = ((filename, function) == ('quota_probe.py', 'command')
-               and env is not None and ast.dump(env) == expression('environment(entry, folder)'))
+               and env is not None and ast.dump(env) == expression('environment(agent, launch, folder)'))
         # The context probe reuses the quota probe's allowlisted environment builder unchanged.
         own |= ((filename, function) == ('context_snapshot.py', 'run_program')
-                and env is not None and ast.dump(env) == expression('qp.environment(entry, folder)'))
+                and env is not None and ast.dump(env) == expression('qp.environment(host, launch, folder)'))
         own |= ((filename, function) == ('agent_processes.py', '_run')
                 and isinstance(env, ast.Dict) and {k.value for k in env.keys if isinstance(k, ast.Constant)} == {'PATH', 'LC_ALL'}
                 and len(env.keys) == 2)
@@ -125,7 +137,10 @@ def unsafe_launches(source, filename=''):
 
 
 # The review gate keeps its pre-release byte limit. All documents use the general line limits.
-SIZE_LIMITS = {'review-gate/SKILL.md': 11750}
+SIZE_LIMITS = {
+    'coding-router/SKILL.md': 10306,  # Measured with the expanded host Markdown role and release advisories.
+    'review-gate/SKILL.md': 11750,
+}
 
 
 class RunHygieneTest(unittest.TestCase):
@@ -188,10 +203,10 @@ class RunHygieneTest(unittest.TestCase):
                                  'os': SimpleNamespace(getuid=lambda: 123),
                                  'pwd': SimpleNamespace(getpwuid=lambda uid: SimpleNamespace(pw_name='fixture'))}
                     exec(compile(ast.Module(body=[builder], type_ignores=[]), '<synthetic-builder>', 'exec'), namespace)
-                    entry = {'executable': '/' + 'synthetic/bin/agent'}
+                    launch = ['/synthetic/bin/claude']
                     expected = {'HOME', 'PATH', 'USER', 'LANG', 'FNL_METRICS', 'FNL_UPDATE_CHECK', 'FNL_AFK_STOP', 'FNL_AFK_PERMIT', 'FNL_PROOF_NUDGE'}
-                    self.assertEqual(set(namespace['environment'](entry)), expected)
-                    self.assertEqual(set(namespace['environment'](entry, '/' + 'synthetic/config')),
+                    self.assertEqual(set(namespace['environment']('claude', launch)), expected)
+                    self.assertEqual(set(namespace['environment']('claude', launch, '/synthetic/config')),
                                      expected | {'CLAUDE_CONFIG_DIR'})
                 else:
                     builder = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == '_run')
@@ -203,10 +218,10 @@ class RunHygieneTest(unittest.TestCase):
 
     def test_setup_individual_neutral_consent_names_only(self):
         text = (ROOT / 'skills/setup/references/features/delegation.md').read_text()
-        for expected in ('For each present agent family', 'Default none', 'names only, never values',
+        for expected in ('it saves nothing under the one approval', 'names only, never values',
                          'KEY, TOKEN, SECRET, PASSWORD, CREDENTIAL, SESSIONID or SESSID anywhere',
                          'PASS, PASSWD, PASSPHRASE, AUTH, COOKIE, COOKIES, SESSION or PRIVATE as a complete',
-                         'underscore-delimited part', 'ask separately',
+                         'underscore-delimited part', 'ask G4 separately',
                          'Let <agent family> receive the value of <VARIABLE_NAME> when it starts?', 'neutral Yes and No with none preselected',
                          'only an explicit Yes', '; approved: yes'):
             self.assertIn(expected, text)

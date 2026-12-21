@@ -80,7 +80,7 @@ class RunEnvironmentTest(unittest.TestCase):
         bad = ['lower', 'A-B', 'A*', 'A=value', 'A' * 65, 'LD_PRELOAD', 'DYLD_INSERT_LIBRARIES',
                'BASH_ENV', 'ENV', 'NODE_OPTIONS', 'PYTHONPATH', 'PERL5OPT', 'RUBYOPT',
                'GIT_CONFIG_COUNT', 'HTTPS_PROXY', 'SSL_CERT_FILE', 'A\n- codex: A',
-               'none\n- codex: BUILD_MODE', 'PATH', 'CLAUDE_CONFIG_DIR', 'ACCOUNT_PASSWORD']
+               'none\n- codex: BUILD_MODE', 'PATH', 'HOME', 'CLAUDE_CONFIG_DIR', 'ACCOUNT_PASSWORD']
         for name in bad:
             with self.subTest(case=bad.index(name)), self.assertRaises(ValueError):
                 delegate_env.names_from_host('## Delegate environment\n- codex: ' + name + '\n', 'codex')
@@ -88,6 +88,8 @@ class RunEnvironmentTest(unittest.TestCase):
                      '## Delegate environment\n## Delegate environment\n',
                      '## Delegate environment\n## Delegate environment',
                      '## Delegate environment\n- unknown: BUILD_MODE\n',
+                     '## Delegate environment\n- claude: CODEX_HOME\n',
+                     '## Delegate environment\n- codex: USER\n- codex: USER\n',
                      '## Delegate environment\n- codex: BUILD_MODE; approved: no\n'):
             with self.assertRaises(ValueError):
                 delegate_env.names_from_host(text, 'codex')
@@ -97,15 +99,20 @@ class RunEnvironmentTest(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         account(self, Path(tmp.name))  # never this machine's own converted settings
         source = {'PATH': os.defpath, 'HOME': '/' + 'synthetic', 'LANG': 'C',
-                  'TMPDIR': tempfile.gettempdir(), 'FNL_DISPATCH_ID': 'synthetic', 'FNL_RUN_ROLE': 'synthetic',
+                  'TMPDIR': tempfile.gettempdir(), 'USER': 'synthetic', 'LOGNAME': 'synthetic',
+                  'FNL_DISPATCH_ID': 'synthetic', 'FNL_RUN_ROLE': 'synthetic',
                   'EXTRA': 'synthetic', 'BUILD_MODE': 'synthetic', 'ACCOUNT_TOKEN': 'synthetic'}
-        host = '## Delegate environment\n- codex: BUILD_MODE\n'
+        host = '## Delegate environment\n- codex: BUILD_MODE\n- codex: USER\n- codex: LOGNAME\n'
+        self.assertEqual(delegate_env.names_from_host(host, 'codex'), ['BUILD_MODE', 'USER', 'LOGNAME'])
         env = delegate_env.environment('codex', source, host)
         self.assertEqual(set(env), {*run_env.BASE_NAMES, 'BUILD_MODE'})
+        self.assertIn('USER', env)
+        self.assertIn('LOGNAME', env)
         # Python may add locale/runtime names; no values are emitted or compared.
-        code = ('import os,sys; allowed={"PATH","HOME","LANG","TMPDIR","FNL_DISPATCH_ID",'
+        code = ('import os,sys; allowed={"PATH","HOME","LANG","TMPDIR","USER","LOGNAME","FNL_DISPATCH_ID",'
                 '"FNL_RUN_ROLE","BUILD_MODE","LC_CTYPE","__CF_USER_TEXT_ENCODING"}; '
-                'sys.exit(0 if set(os.environ) <= allowed and "BUILD_MODE" in os.environ else 1)')
+                'sys.exit(0 if set(os.environ) <= allowed and "BUILD_MODE" in os.environ '
+                'and "USER" in os.environ and "LOGNAME" in os.environ else 1)')
         child = subprocess.run([sys.executable, '-I', '-c', code], env=env, capture_output=True)
         self.assertEqual(child.returncode, 0)
         self.assertEqual(child.stdout, b'')
@@ -231,6 +238,8 @@ class RunEnvironmentTest(unittest.TestCase):
         text = (ROOT / 'skills/delegate/references/host-template.md').read_text()
         for family in delegate_env.FAMILIES:
             self.assertEqual(delegate_env.names_from_host(text, family), [])
+        self.assertIn("--disallowedTools 'mcp__demo-notes__*'", text)
+        self.assertIn("-c 'mcp_servers.demo-notes.enabled=false'", text)
 
 
 if __name__ == '__main__':

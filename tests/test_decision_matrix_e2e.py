@@ -19,9 +19,10 @@ import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from unittest import mock
 
 from tests.data_root_fixture import account
-from tests.decision_matrix_fixture import ROOT, machine, reach, rr, section, stamp
+from tests.decision_matrix_fixture import ROOT, machine, reach, rc, rp, rr, section, stamp
 
 dm = rr.dm  # the resolver the consumers import
 qp = rr.quota_probe
@@ -54,6 +55,239 @@ def matrix(text, review_3=REVIEW_3, fix_4=FIX_4, advisor_3=ADVISOR_3):
                                        "4": fix_4,
                                        "5": {"plan": True, "run": FIX_4}},
                      "advisor": {"1-2": ADVISOR_3, "3": advisor_3, "4-5": ADVISOR_3}}}
+
+
+class ShortWindowFirst(unittest.TestCase):
+    NOW = datetime(2026, 12, 15, 12, tzinfo=timezone.utc)
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.home = account(self, Path(folder.name) / "home")
+        self.root = self.home / ".finolabs/vibecode"
+        (self.root / "state/quota").mkdir(parents=True, mode=0o700)
+        for path in (self.home / ".finolabs", self.root, self.root / "state"):
+            path.chmod(0o700)
+        self.enterContext(mock.patch.object(qp, "now", return_value=self.NOW))
+        self.enterContext(mock.patch.object(qp, "read_family", side_effect=AssertionError("started a quota reading")))
+        self.enterContext(mock.patch.dict(os.environ, {"HOME": str(self.home)}, clear=True))
+        self.host()
+        self.quota()
+
+    def write(self, name, value):
+        path = self.root / name
+        path.write_text(value if isinstance(value, str) else json.dumps(value))
+        path.chmod(0o600)
+        return path
+
+    def host(self, lines=("codex: levels 1-5", "codexalt: levels 1-5"), changed=-60, family="codex"):
+        executable = f"/opt/synthetic/{family}"
+        primary = self.home / (".codex" if family == "codex" else ".claude")
+        entry = "Codex home" if family == "codex" else "Claude config"
+        self.text = machine() + reach() + section(lines) + (
+            f"## Quota probe\n\n- Quota probe: on\n- Date: 2026-12-14\n- Agents: {family}\n"
+            f"- Executable {family}: {executable}\n- Resolved {family}: {executable}\n"
+            f"- Resolved digest {family}: {hashlib.sha256(executable.encode()).hexdigest()}\n"
+            f"- {entry}: default: {primary}\n- {entry}: alt: /opt/synthetic/alternate\n"
+            f"- Weekly floor: {family}/alt=30\n")
+        path = self.write("host.md", self.text)
+        changed_at = (self.NOW + timedelta(minutes=changed)).timestamp()
+        os.utime(path, (changed_at, changed_at))
+
+    def quota(self, *, short=(None, 0.1), weekly=(0.8, 0.8), age=(5, 5), errors=("", ""), delay=30,
+              family="codex"):
+        cache, backoffs = {}, {}
+        week_name, short_name = ("codex", "codex") if family == "codex" else ("week-all", "session")
+        for label, five, week, minutes, error in zip(("default", "alt"), short, weekly, age, errors):
+            if minutes is None:
+                continue
+            groups = [qp.group(week_name, "weekly", week, stamp(self.NOW + timedelta(days=2)))]
+            if five is not None:
+                groups.append(qp.group(short_name, "5h", five, stamp(self.NOW + timedelta(hours=2))))
+            cache[label] = {"measured": stamp(self.NOW - timedelta(minutes=minutes)), "source": qp.SOURCES[family],
+                            "groups": groups}
+            backoffs[label] = {"retry_after": stamp(self.NOW + timedelta(minutes=delay)), "error": error}
+        self.write("state/quota/quota.json", {family: cache})
+        self.write("state/quota/backoff.json", {family: backoffs})
+
+    def matrix(self, **changes):
+        first = C("codex", "gpt-6.2-sol", "medium")
+        second = C("codexalt", "gpt-6.2-sol", "medium")
+        data = matrix(self.text, review_3=[dict(first, pin="default"), dict(second, pin="default")],
+                      fix_4=[first, second])
+        for install in ("antigravity", "claude"):
+            del data["installs"][install]
+        del data["rows"]["advisor"]
+        for band in ("1-2", "4-5"):
+            data["rows"]["review.code"][band] = [dict(first, pin="default")]
+        data["rows"]["implement.fix"]["1-3"] = [first]
+        data["rows"]["implement.fix"]["5"] = {"plan": True, "run": [first]}
+        if "second" in changes:
+            second.update(changes["second"])
+        if "levels" in changes:
+            data["installs"]["codexalt"]["levels"] = changes["levels"]
+        if changes.get("pool"):
+            data["pools"] = {"alternate": ["codexalt", "codexthird"]}
+            data["installs"]["codexthird"] = {"levels": [1, 5]}
+        if changes.get("review_pin"):
+            del data["rows"]["review.code"]["3"][0]["pin"]
+        self.write("decision-matrix.json", data)
+        self.assertEqual(dm.load_source(dm.host_text()).state, "matrix")
+
+    def pick(self, kind="implement.fix", level=4, *args):
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            self.assertEqual(rp.main(["pick", "--kind", kind, "--level", str(level), *args]), 0)
+        return output.getvalue().splitlines()
+
+    def assert_winner(self, lines, winner, *, promoted=False):
+        self.assertEqual(lines[0].split()[0], winner, lines)
+        self.assertEqual(",5h-window-first" in lines[0], promoted, lines)
+
+    def test_equal_installs_promote_at_or_above_the_threshold_and_keep_the_drop_reason(self):
+        self.matrix()
+        for short in (0.1, 0.099, 0.05):
+            with self.subTest(short=short):
+                self.quota(short=(None, short))
+                lines = self.pick()
+                self.assert_winner(lines, "codexalt", promoted=True)
+                self.assertIn("drop codex: earlier eligible install of the same family", lines)
+
+    def test_matrix_order_when_capabilities_differ(self):
+        for changes in ({"second": {"model": "gpt-6.2-astra"}}, {"second": {"effort": "low"}},
+                        {"levels": [2, 5]}, {"pool": True}):
+            with self.subTest(changes=changes):
+                self.matrix(**changes)
+                self.assert_winner(self.pick(), "codex")
+
+    def test_gateway_does_not_displace_the_familys_own_program(self):
+        self.host(("claude: levels 1-5", "claudealt: levels 1-5"), family="claude")
+        self.quota(family="claude")
+        first = C("claude", "claude-opus-5-5", "medium")
+        second = C("claudealt", "claude-opus-5-5", "medium")
+        data = matrix(self.text)
+        data["installs"] = {"claude": {"levels": [1, 5]},
+                            "claudealt": {"levels": [1, 5], "gateway": ["claude-opus-5-5"]}}
+        data["rows"] = {"implement.fix": {"1-4": [first, second], "5": {"plan": True, "run": [first]}}}
+        self.write("decision-matrix.json", data)
+        self.assertEqual(dm.load_source(dm.host_text()).state, "matrix")
+        lines = self.pick()
+        self.assertEqual([line.split()[0] for line in lines], ["claude", "claudealt"])
+        self.assertFalse(any(",5h-window-first" in line for line in lines))
+
+    def test_no_plan_limits_keeps_matrix_order(self):
+        self.host(("claude: levels 1-5", "claudealt: levels 1-5"), family="claude")
+        self.quota(family="claude", errors=("no-limits", ""))
+        lines, _ = rp.routing_evidence(dm.host_text())
+        self.assertIn("Quota claude/default: no plan limits (no reading)", lines)
+        self.assert_winner(self.pick("implement", 4), "claude")
+
+    def test_claude_weekly_only_is_unknown_for_short_window_preference(self):
+        self.host(("claude: levels 1-5", "claudealt: levels 1-5"), family="claude")
+        self.quota(family="claude")
+        evidence, _ = rp.routing_evidence(dm.host_text())
+        self.assertIsNone(qp.short_window_state(evidence, "claude", ("default",)))
+        self.assertIs(qp.short_window_state(evidence, "claude", ("alt",)), True)
+        self.assert_winner(self.pick("implement", 4), "claude")
+
+    def test_matrix_order_without_two_usable_readings_and_only_one_short_window(self):
+        self.matrix()
+        for reading in ({"age": (16, 5)}, {"age": (5, 16)}, {"short": (0.8, 0.1)},
+                        {"short": (None, None)}, {"weekly": (0.8, 0.2)}, {"short": (None, 0.049)},
+                        {"errors": ("timeout", "")}, {"errors": ("", "unfinished")},
+                        {"errors": ("", "timeout"), "delay": -1}):
+            with self.subTest(reading=reading):
+                self.quota(**reading)
+                self.assert_winner(self.pick(), "codex")
+        for age in ((-1, 5), (5, -1), (None, 5), (5, None)):
+            with self.subTest(age=age):
+                self.quota(age=age)
+                with mock.patch.dict(os.environ, {"FNL_QUOTA_PROBE": "off"}):
+                    self.assert_winner(self.pick(), "codex")
+                with mock.patch.object(qp, "read_family") as read_family:
+                    lines = self.pick()
+                read_family.assert_called_once_with("codex", 30)
+                unread, winner = ("codexalt", "codex") if age[0] == 5 else ("codex", "codexalt")
+                self.assert_winner(lines, winner)
+                self.assertIn(f"drop {unread}: quota unread", lines)
+        self.quota()
+        self.host(changed=-5)
+        self.assert_winner(self.pick(), "codex")
+
+    def test_the_next_install_takes_over_when_the_short_window_runs_out(self):
+        self.matrix()
+        self.assert_winner(self.pick(), "codexalt", promoted=True)
+        self.quota(short=(None, 0.0))
+        lines = self.pick()
+        self.assert_winner(lines, "codex")
+        self.assertIn("drop codexalt: out of quota", lines)
+
+    def test_a_recorded_quota_outcome_still_makes_the_short_window_install_ineligible(self):
+        self.matrix()
+        self.assert_winner(self.pick(), "codexalt", promoted=True)
+        start = {"id": "short", "event": "start", "agent": "codex", "install": "codexalt", "model": "gpt-6.2-sol",
+                 "ts": stamp(self.NOW - timedelta(minutes=3))}
+        finish = {"id": "short", "event": "finish", "outcome": "quota", "ts": stamp(self.NOW - timedelta(minutes=1))}
+        self.write("ledger.jsonl", "\n".join(json.dumps(item) for item in (start, finish)) + "\n")
+        lines = self.pick()
+        self.assert_winner(lines, "codex")
+        self.assertTrue(any(line.startswith("drop codexalt: ") and "recorded" in line for line in lines))
+
+    def test_base_merge_uses_the_short_window_only_for_equal_installs(self):
+        args = ("base-merge", 1, "--author", "codex")
+        self.assert_winner(self.pick(*args), "codexalt", promoted=True)
+        self.host(("codex: levels 1-5", "codexalt: levels 2-5"))
+        self.assert_winner(self.pick(*args), "codex")
+
+    def test_review_uses_the_short_window_and_honors_the_explicit_pin(self):
+        self.matrix()
+        self.assert_winner(self.pick("review.code", 3, "--author", "claude"), "codexalt", promoted=True)
+        self.matrix(review_pin=True)
+        self.assert_winner(self.pick("review.code", 3, "--author", "claude"), "codex")
+        (self.root / "decision-matrix.json").unlink()
+        self.host(("codex: levels 1-5; roles code-review", "codexalt: levels 1-5"))
+        self.assert_winner(self.pick("review.code", 3, "--author", "claude"), "codexalt", promoted=True)
+        text = dm.host_text()
+        lines, labels = rp.routing_evidence(text)
+        runs = rc.runs(text, lines, "code-review", 3, configured=labels)
+        self.assertEqual(runs[0].agent, "codexalt")
+        self.host(("codex: levels 1-5; models gpt-6.2-sol for code-review; roles code-review",
+                   "codexalt: levels 1-5; models gpt-6.2-sol for code-review"))
+        self.assert_winner(self.pick("review.code", 3), "codex")
+
+    def test_plan_role_yields_to_an_equal_short_window_only_without_a_pin(self):
+        # Put the role holder last in the legacy matrix to exercise role order before the preference.
+        self.host(("codexalt: levels 1-5", "codex: levels 1-5; roles plan"))
+        self.quota(short=(None, None))
+        self.assert_winner(self.pick("plan", 4), "codex")
+        self.quota()
+        self.assert_winner(self.pick("plan", 4), "codexalt", promoted=True)
+        self.host(("codexalt: levels 1-5; models gpt-6.2-sol for plan",
+                   "codex: levels 1-5; models gpt-6.2-sol for plan; roles plan"))
+        self.assert_winner(self.pick("plan", 4), "codex")
+
+    def test_confirmed_plan_pin_stays_in_place_in_the_plan_and_split_rows(self):
+        self.matrix()
+        data = json.loads((self.root / "decision-matrix.json").read_text())
+        first, second = data["rows"]["implement.fix"]["4"]
+        first, second = dict(first, pin="default"), dict(second, pin="default")
+        data["rows"]["plan"] = {"1-3": {"default": True}, "4-5": [first, second]}
+        self.write("decision-matrix.json", data)
+        for kind, level in (("plan", 4), ("implement.fix", 5)):
+            self.assert_winner(self.pick(kind, level), "codexalt", promoted=True)
+        del first["pin"]
+        self.write("decision-matrix.json", data)
+        for kind, level in (("plan", 4), ("implement.fix", 5)):
+            self.assert_winner(self.pick(kind, level), "codex")
+
+    def test_self_follows_the_exact_coordinator_install(self):
+        args = ("implement", 4, "--coordinator", "codex")
+        lines = self.pick(*args)
+        self.assert_winner(lines, "codexalt", promoted=True)
+        self.assertNotIn(" self", lines[0])
+        self.assertTrue(self.pick(*args, "--coordinator-install", "codexalt")[0].endswith(" self"))
+        self.quota(short=(None, None))
+        self.assertTrue(self.pick(*args)[0].endswith(" self"))
 
 
 class OneCellEveryConsumer(unittest.TestCase):
@@ -278,7 +512,7 @@ class OneCellEveryConsumer(unittest.TestCase):
         out = self.script(PROGRESS, "settings", "--set", "decision-matrix=" + override, cwd=repo)
         self.assertIn("decision-matrix changed", out)
         self.assertEqual(store.settings_state(repo)[0], "approved")
-        self.assertIn("project override in force", self.script(CHECKUP, cwd=repo))
+        self.assertIn("project override in force", self.script(CHECKUP, "--full", cwd=repo))
         picked = self.script(PICK, "pick", "--kind", "implement.fix", "--level", "4", "--author", "antigravity",
                              cwd=repo).splitlines()
         self.assertTrue(picked[0].startswith("codex gpt-6.2-astra effort=medium "), picked)

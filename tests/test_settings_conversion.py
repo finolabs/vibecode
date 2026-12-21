@@ -1,5 +1,5 @@
 """Dark-reader conversion proofs (settings-file.md parts 8.1 and 8.3)."""
-from contextlib import ExitStack, nullcontext
+from contextlib import nullcontext
 import datetime
 import json
 import os
@@ -22,8 +22,6 @@ REFUSALS = [
     ("legacy", "nudge_bands_reversed", "compaction_stop rejected"),
     ("legacy", "nudge_bands_duplicate", "compaction_stop rejected"),
     ("conversion", "posting_views", "review_posting views"),
-    ("conversion", "quota_views", "quota_probe views"),
-    ("conversion", "quota_relative", "quota_probe views"),
     ("conversion", "quota_invalid", "quota_probe rejected"),
     ("conversion", "delegate_reserved", "delegate_environment rejected"),
     ("conversion", "delegate_sensitive", "delegate_environment rejected"),
@@ -36,6 +34,7 @@ REFUSALS = [
     ("legacy", "snapshot_info_string_close", "agent_snapshot views"),
     ("legacy", "duplicate_reviews", "reviews rejected"),
 ]
+REFUSAL_CLASS = {(folder, name): word for folder, name, word in REFUSALS}
 
 
 class Conversion(legacy.TemporaryRoot):
@@ -175,7 +174,12 @@ class Conversion(legacy.TemporaryRoot):
     def reader_answers(self, *, converted=False):
         with mock.patch.object(settings, "LEGACY_ONLY", not converted):
             views = legacy.LegacyParity.views(self, TODAY)
-        return {name: legacy.outcome(new if converted else old) for name, old, new in views}
+            snap = settings.load(TODAY, canonical_only=True)
+        result = {name: legacy.outcome(new if converted else old) for name, old, new in views}
+        result["canonical delegation"] = legacy.outcome(
+            (lambda: settings.delegation_canonical(snap)) if converted
+            else (lambda: legacy.BASE["e5_mode"].effective(gate_opt_in=True)))
+        return result
 
     @staticmethod
     def expected_converted_answer(name, outcome):
@@ -192,6 +196,15 @@ class Conversion(legacy.TemporaryRoot):
         if name == "matrix models":
             return kind, [model for model in value if model != "Allowed models (confirmed by user)"]
         return outcome
+
+    def routing_views(self):
+        snap = settings.load(TODAY, canonical_only=True)
+        return {
+            "agent scan inventory": settings.agents(snap, inventory=True),
+            "resolver model cells": settings.model_cells(snap),
+            "coordinator reach rows": {family: settings.reach(snap, family) for family in settings.FAMILIES},
+            "doctor quota inventory": settings.quota_doctor(snap),
+        }
 
     def test_every_convertible_fixture_keeps_its_answers(self):
         from settings_writer import transact
@@ -222,6 +235,9 @@ class Conversion(legacy.TemporaryRoot):
                         # The marker alone makes the install converted (part 4.3), so the writer refuses first.
                         self.assertEqual(str(error), "already converted")
                     else:
+                        expected_class = REFUSAL_CLASS.get((folder, name))
+                        if expected_class:
+                            self.assertIn("not converted: " + expected_class, str(error).splitlines())
                         for line in str(error).splitlines():
                             self.assertRegex(line, r"^not converted: [a-z_]+ (rejected|ambiguous|views|size)$")
                     self.assertEqual((self.root / "host.md").read_bytes(), raw)
@@ -229,6 +245,7 @@ class Conversion(legacy.TemporaryRoot):
                     self.assertEqual(self.reader_answers(), before)
                     continue
                 converted.add(name)
+                routing = self.routing_views()
                 transact("convert", day=TODAY, token=preview.token)
                 path = self.root / "settings.json"
                 host = (self.root / "host.md").read_bytes()
@@ -241,6 +258,9 @@ class Conversion(legacy.TemporaryRoot):
                     for view in before:
                         with self.subTest(view=view):
                             self.assertEqual(answers[view], self.expected_converted_answer(view, before[view]))
+                    for view, got in self.routing_views().items():
+                        with self.subTest(view=view):
+                            self.assertEqual(got, routing[view])
                     with mock.patch.object(settings, "_TEST_JSON_PATH", True):
                         snap = settings.load(TODAY)
                     self.assert_matrix_views(raw.decode(), host.decode(), snap)
@@ -323,30 +343,16 @@ class Conversion(legacy.TemporaryRoot):
             self.assertEqual(settings.delegation(snap)["delegation_mode"], "auto")
             self.assertEqual(settings.delegation(snap)["auto_gate"], "on")
 
-    def test_quota_live_evidence_keeps_unconfirmed_installs_visible(self):
-        frozen = legacy.BASE["quota_probe"]
+    def test_quota_conversion_keeps_selected_installs_and_drops_old_paths(self):
         raw = self.fixture("quota_inventory", "conversion")
         self.host(raw.decode())
-        now = datetime.datetime(2026, 12, 8, tzinfo=datetime.timezone.utc)
-        with ExitStack() as stack:
-            # Isolate evidence's config consumer from the cache and executable checks. No program runs.
-            for name, func in {"state_folder": lambda **_: nullcontext(None), "read_cache": lambda *_, **__: {},
-                               "read_json": lambda *_: {}, "limit_markers": lambda *_: {},
-                               "program_change": lambda *_: None}.items():
-                stack.enter_context(mock.patch.object(frozen, name, func, create=True))
-            before = frozen.live_evidence(now)
-            self.install(*self.convert(raw))
-            with mock.patch.object(settings, "_TEST_JSON_PATH", True):
-                snap = settings.load(TODAY)
-            stack.enter_context(mock.patch.object(frozen, "canonical_config",
-                                                  lambda **kwargs: settings.quota_probe(snap, **kwargs)))
-            stack.enter_context(mock.patch.object(frozen, "config", lambda: settings.quota_config(snap)))
-            after = frozen.live_evidence(now)
-        self.assertEqual(before["configs"], after["configs"])
-        self.assertEqual(list(before["configs"]), list(after["configs"]))
-        self.assertEqual(after["configs"]["claude"], {"configs": {"claudealt": "/synthetic/claude"}})
-        self.assertEqual(before["refused"], {"claude", "agy"})
-        self.assertEqual(before["refused"], after["refused"])
+        before = settings.quota_probe()
+        stored, host = self.convert(raw)
+        self.assertNotIn("programs", json.loads(stored)["quota_probe"])
+        self.install(stored, host)
+        with mock.patch.object(settings, "_TEST_JSON_PATH", True):
+            self.assertEqual(settings.quota_probe(), before)
+        self.assertEqual(before["claude"], {"configs": {"claudealt": "/synthetic/claude"}})
 
     def test_doctor_project_tracking_has_no_progress_warning_for_either_on_form(self):
         frozen = legacy.BASE["checkup"]

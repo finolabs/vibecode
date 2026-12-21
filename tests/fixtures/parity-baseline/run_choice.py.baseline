@@ -21,7 +21,7 @@ import review_config as config
 # Antigravity's take the effort as a suffix at print time, except the orchestrators, which set it themselves.
 CLAUDE = {"haiku": "claude-haiku-5-5", "sonnet": "claude-sonnet-5-5", "opus": "claude-opus-5-5"}
 TERRA, SOL, ASTRA, LUNA = "gpt-6.1-terra", "gpt-6.2-sol", "gpt-6.3-astra", "gpt-6-luna"
-HYDROGEN, NEON, CARBON = "gemini-4-hydrogen", "gemini-4-neon", "gemini-4-carbon"
+HELIUM, HYDROGEN, NEON, CARBON = "gemini-helium", "gemini-4-hydrogen", "gemini-4-neon", "gemini-4-carbon"
 ORCHESTRATOR_NEON, ORCHESTRATOR_CARBON = "gemini-pro-orchestrator-neon", "gemini-pro-orchestrator"
 
 
@@ -34,13 +34,13 @@ MATRIX = {
     "implement": {
         "claude": _row((H, "low"), (S, "medium"), (S, "medium"), (O, "medium"), (O, "high")),
         "codex": _row((TERRA, "low"), (SOL, "low"), (SOL, "medium"), (SOL, "high"), (ASTRA, "medium")),
-        "antigravity": _row((HYDROGEN, "low"), (HYDROGEN, "medium"), (HYDROGEN, "medium"),
+        "antigravity": _row((HELIUM, "low"), (HELIUM, "medium"), (HELIUM, "medium"),
                             (ORCHESTRATOR_NEON, None), (ORCHESTRATOR_CARBON, None)),
     },
     "code-review": {
         "claude": _row((S, "low"), (S, "low"), (S, "medium"), (F, "medium"), (F, "medium")),
         "codex": _row((TERRA, "medium"), (TERRA, "medium"), (SOL, "medium"), (SOL, "high"), (ASTRA, "medium")),
-        "antigravity": _row((HYDROGEN, "medium"), (HYDROGEN, "medium"), (NEON, "medium"), (NEON, "high"),
+        "antigravity": _row((HELIUM, "medium"), (HELIUM, "medium"), (NEON, "medium"), (NEON, "high"),
                             (CARBON, "high")),
     },
     "security-review": {
@@ -51,7 +51,7 @@ MATRIX = {
     "docs-review": {
         "claude": _row((H, "low"), (H, "low"), (S, "medium"), (S, "medium"), (S, "high")),
         "codex": _row((TERRA, "low"), (TERRA, "low"), (SOL, "medium"), (SOL, "medium"), (SOL, "high")),
-        "antigravity": _row((HYDROGEN, "low"), (HYDROGEN, "low"), (HYDROGEN, "medium"), (HYDROGEN, "high"),
+        "antigravity": _row((HELIUM, "low"), (HELIUM, "low"), (HELIUM, "medium"), (HELIUM, "high"),
                             (NEON, "high")),
     },
     "ui-review": {
@@ -63,7 +63,7 @@ MATRIX = {
     "advisor": {
         "claude": _row((S, "low"), (S, "low"), (S, "medium"), (S, "medium"), (O, "high")),
         "codex": _row((TERRA, "medium"), (TERRA, "medium"), (SOL, "medium"), (SOL, "medium"), (ASTRA, "medium")),
-        "antigravity": _row((HYDROGEN, "medium"), (HYDROGEN, "medium"), (NEON, "medium"), (NEON, "high"),
+        "antigravity": _row((HELIUM, "medium"), (HELIUM, "medium"), (NEON, "medium"), (NEON, "high"),
                             (CARBON, "high")),
     },
     # Planning (owner decision, 01/12/2026): Opus from level 3, because a spec error compounds into every later step
@@ -71,15 +71,15 @@ MATRIX = {
     "plan": {
         "claude": _row((S, "medium"), (S, "medium"), (O, "medium"), (O, "medium"), (O, "high")),
         "codex": _row((SOL, "low"), (SOL, "low"), (SOL, "medium"), (SOL, "high"), (ASTRA, "medium")),
-        "antigravity": _row((HYDROGEN, "medium"), (HYDROGEN, "medium"), (NEON, "medium"), (NEON, "high"),
+        "antigravity": _row((HELIUM, "medium"), (HELIUM, "medium"), (NEON, "medium"), (NEON, "high"),
                             (CARBON, "high")),
     },
     # Re-posts and mechanical chores; never escalated past these rows (level 5 reads as 4).
     "mechanical": {
         "claude": _row((H, "low"), (H, "low"), (S, "low"), (S, "low"), (S, "low")),
         "codex": _row((LUNA, "low"), (LUNA, "low"), (TERRA, "low"), (TERRA, "low"), (TERRA, "low")),
-        "antigravity": _row((HYDROGEN, "low"), (HYDROGEN, "low"), (HYDROGEN, "medium"), (HYDROGEN, "medium"),
-                            (HYDROGEN, "medium")),
+        "antigravity": _row((HELIUM, "low"), (HELIUM, "low"), (HELIUM, "medium"), (HELIUM, "medium"),
+                            (HELIUM, "medium")),
     },
 }
 MATRIX["navigator"] = MATRIX["advisor"]
@@ -276,11 +276,12 @@ def options(agent, entry, kind, level, work_type=None, retry=False):
 
 
 def option_state(lines, run, configured=None):
-    """The quota state of one run on its own install; an unreadable status excludes nothing."""
+    """The quota decision for one run on its own install; an unreadable status excludes nothing."""
     try:
-        return model_state(lines, run.family, run.model, labels=install_labels(run.agent), configured=configured)
+        return quota_probe.quota_decision(lines, run.family, pool=quota_pool(run.family, run.model),
+                                          labels=install_labels(run.agent), configured=configured)
     except (ValueError, TypeError):
-        return "unknown"
+        return "unknown", None
 
 
 def line_of(entry):
@@ -318,12 +319,12 @@ def runs(text, lines, kind, level, work_type=None, dispatcher=None, retry=False,
                 found.append(run)
                 continue
             for option in offered:
-                option.state = option_state(lines, option, (configured or {}).get(option.family))
-            left = [option for option in offered if option.state not in ("out", "reserve")]
-            held = [option for option in offered if option.state == "reserve"]
-            run = (left or held or offered)[0]
+                option.state, option.drop = option_state(lines, option, (configured or {}).get(option.family))
+            left = [option for option in offered if option.drop is None]
+            run = (left or offered)[0]
             if not left:
-                run.drop = "out of quota" if any(o.state == "out" for o in offered) else "below weekly floor"
+                run.drop = ("out of quota" if any(o.drop == "out of quota" for o in offered)
+                            else "below weekly floor")
         found.append(run)
     holder = matrix.roles.get(kind) if kind == "plan" or kind.endswith("-review") else None
     found.sort(key=lambda run: not (run.agent == holder and run.drop is None and (kind == "plan" or run.pinned)))

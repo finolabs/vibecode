@@ -40,7 +40,7 @@ When the user asks for an effect, ask what it should express before settling how
 
 Advisory (agent judgment):
 
-- Write each settled decision with its date where the work keeps its decisions: the work record's goal and acceptance section when `coding-router` created a work record, otherwise the plan, the issue or the pull request body.
+- Write each settled decision with its date where the work keeps its decisions: the work record's goal and acceptance section when `coding-router` created a work record, otherwise the plan, the issue or the pull request body. In `auto`, record settled choices in the spec or a decision note and brief the plan delegate to carry them into the plan.
 - A decision the user cannot make yet stays open in that record, with who owns it and what would unblock it.
 - In a delegated or headless run nobody can answer: list the open decisions with your recommended answers in the report, mark them unanswered, and never present a recommendation as the user's decision.
 

@@ -44,7 +44,7 @@ def valid(home):
                         "claude_configs": [{"label": "default", "folder": "/opt/synthetic/a"},
                                            {"label": "claudealt", "folder": "/opt/synthetic/b"}],
                         "codex_homes": [{"label": "default", "folder": str(home / ".codex")}],
-                        "weekly_floors": {"claude/claudealt": 10, "claude/default": 95}},
+                        "weekly_floors": {"claude/claudealt": 5, "claude/default": 45}},
         "heavy_jobs": {"limits": {"load": 256, "memory_gb": 0, "memory_window_seconds": 1,
                                   "swapout_mb_per_second": 10000, "wait_minutes": 720, "max_minutes": 1.125,
                                   "unit_test_memory_gb": 0.125, "unit_test_ceiling_gb": 4, "light_slots": 6,
@@ -89,6 +89,15 @@ class Schema(unittest.TestCase):
     def test_valid_file_at_every_bound(self):
         self.assertEqual(self.check(self.data)["reviews"]["fix_now_cap"], 1001)
         self.check({"schema": 1, "converted": "2026-12-01"})
+
+    def test_output_cut_protected_servers_are_distinct_names(self):
+        names = ["demo-notes", "plugin_example_reference_tools"]
+        self.data["output_cut"] = {"enabled": True, "protected_servers": names}
+        self.assertEqual(self.check(self.data)["output_cut"]["protected_servers"], names)
+        for word, values in (("type", "demo-notes"), ("type", [True]), ("bound", [""]),
+                             ("bound", ["demo notes"]), ("bound", ["x" * 65]), ("bound", [names[0]] * 2)):
+            with self.subTest(word=word, values=values):
+                self.refused(word, lambda data: data["output_cut"].update(protected_servers=values))
 
     def test_nudge_bands_type_and_bounds(self):
         self.data["compaction_stop"]["nudge_bands"] = [50, 99]
@@ -156,7 +165,11 @@ class Schema(unittest.TestCase):
         self.refused("type", lambda d: d["heavy_jobs"]["limits"].update(light_slots=2.5))
         self.refused("type", lambda d: d["reviews"].update(pr_size_limit=1500.5))
         self.refused("bound", lambda d: d["heavy_jobs"]["load_guard"].update(limit=0))
-        self.refused("bound", lambda d: d["quota_probe"]["weekly_floors"].update({"claude/default": 9}))
+        for value in (4, 96, True, 5.5):
+            with self.subTest(reserve=value):
+                self.refused("type" if type(value) is not int else "bound",
+                             lambda d: d["quota_probe"].update(reserve=value))
+        self.refused("bound", lambda d: d["quota_probe"]["weekly_floors"].update({"claude/default": 4}))
         self.refused("bound", lambda d: d["quota_probe"]["weekly_floors"].update({"claude/default": 96}))
         self.refused("bound", lambda d: d["heavy_jobs"]["gate"]["commands"].append([]))
         self.refused("bound", lambda d: d["afk"]["hosts"].append("Codex"))
@@ -170,6 +183,8 @@ class Schema(unittest.TestCase):
             {"name": name, "approved": approved}))
         self.refused("bound", env("SYNTHETIC_SECRET", False))       # sensitive without approval
         self.refused("bound", env("PATH", True))                    # reserved
+        self.refused("bound", env("HOME", True))
+        self.refused("bound", env("CLAUDE_CONFIG_DIR", True))
         self.refused("bound", env("CODEX_HOME", True))              # reserved
         self.refused("bound", env("FNL_STATE_DIR", True))           # refused by run_env.validate_name
         self.refused("bound", env("LD_PRELOAD", True))
@@ -177,8 +192,28 @@ class Schema(unittest.TestCase):
         self.refused("bound", env("PLAIN_NAME", False))             # repeated name
         self.refused("bound", lambda d: d["delegate_environment"].update(codex_home_row=True))  # beside `none`
 
-    def test_weekly_floor_outside_the_executable_view(self):
-        self.refused("bound", lambda d: d["quota_probe"]["weekly_floors"].update({"codex/default": 20}))
+    def test_load_settings_with_listed_account_names(self):
+        import delegate_env
+
+        names = ("USER", "LOGNAME", "PLAIN_NAME")
+        self.data["delegate_environment"]["codex"] = [{"name": name, "approved": False} for name in names]
+        with mock.patch.object(settings.dr, "data_root", return_value=(self.home,)), \
+                mock.patch.object(settings.dr, "consent_root", return_value=self.home), \
+                mock.patch.object(settings.dr, "read_data", return_value=b"## Machine settings\n"), \
+                mock.patch.object(settings.dr, "read_settings_file", return_value=(json.dumps(self.data).encode(), None)):
+            snap = settings.load(TODAY, canonical_only=True)
+            self.assertEqual(snap.source, "settings")
+            self.assertEqual(snap.data, self.data)
+            self.assertEqual(settings.delegation_canonical(snap)["auto_gate"], "on")
+            self.assertEqual(settings.quota_probe(snap)["claude"]["configs"]["claudealt"], "/opt/synthetic/b")
+            with mock.patch.object(settings, "load", return_value=snap):
+                source = {name: "synthetic" for name in names}
+                self.assertCountEqual(delegate_env.environment("codex", source=source), names)
+        self.refused("bound", lambda d: d["delegate_environment"]["codex"].append(
+            {"name": "USER", "approved": False}))
+
+    def test_weekly_floor_outside_the_selected_installs(self):
+        self.refused("bound", lambda d: d["quota_probe"]["weekly_floors"].update({"codex/missing": 20}))
 
     def test_date(self):
         self.refused("date", lambda d: d.update(converted="2026-13-01"))
@@ -200,8 +235,6 @@ class Schema(unittest.TestCase):
         self.refused("path", lambda d: d["sandbox"]["extra_writable"].append("relative"))
         self.refused("path", lambda d: d["quota_probe"]["claude_configs"][0].update(folder="relative"))
         self.refused("path", lambda d: d["quota_probe"]["codex_homes"][0].update(folder="/opt/synthetic/codexalt"))
-        self.refused("path", lambda d: d["quota_probe"]["programs"]["claude"].update(executable="claudealt"))
-        self.refused("path", lambda d: d["quota_probe"]["programs"]["claude"].update(interpreter="python3"))
 
     def test_sandbox_paths_use_legacy_literal_rules(self):
         for key, value in (("extra_writable", ["/synthetic/*"]), ("extra_read_denied", ["/synthetic/../other"]),
@@ -209,9 +242,9 @@ class Schema(unittest.TestCase):
             with self.subTest(key=key):
                 self.refused("path", lambda d: d["sandbox"].update({key: value}))
 
-    def test_unconfirmed_agent_needs_no_absolute_executable(self):
+    def test_old_program_fields_do_not_affect_quota_configuration(self):
         data = copy.deepcopy(self.data)
-        data["quota_probe"]["programs"]["codex"]["resolved_digest"] = DIGEST  # still not the executable view
+        data["quota_probe"]["programs"]["codex"].update(executable="codex", resolved="/old/version")
         self.check(data)
 
     def test_required(self):

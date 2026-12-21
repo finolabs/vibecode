@@ -7,6 +7,7 @@ Surfaces the spec marks unverified or not measurable (user-only flags on other h
 state, the session id line, the async project-progress notice, Codex's silent tool events) are not asserted.
 """
 import ast
+import hashlib
 import json
 import os
 import re
@@ -16,6 +17,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+# select-tests: reads skills/**/*.md
 ROOT = Path(__file__).resolve().parent.parent
 SCRIPTS = ROOT / "scripts"
 SKILLS = ROOT / "skills"
@@ -70,7 +72,7 @@ HOOK_CEILINGS = {
     "open_dispatch_nudge.py fixed text": 41.8,               # 38
     "metrics_hook.py router reminder": 46.2,                 # 42
     "merge_notice_hook.py": 114.95,                          # 104.5
-    "auto_gate_hook.py": 14.85,                              # 13.5
+    "auto_gate_hook.py": 92.25,                              # Subagent Skill denial includes the planning route.
     "away_gate_hook.py": 41.8,                               # 38
     "heavy_gate_hook.py": 59.4,                              # 54
     "compact_stop_hook.py": 28.325,                          # 25.75
@@ -78,14 +80,17 @@ HOOK_CEILINGS = {
 
 # Task scenarios (spec "Task scenarios"): files under skills/ counted once per path; SKILL.md counts its body.
 SCENARIOS = {
-    "small fix through coding-router": (6415.75, [
+    # Measured with the Markdown role, release scale and test scope guidance.
+    "small fix through coding-router": (6735.75, [
         "coding-router/SKILL.md",
         "coding-router/references/proportion.md",
         "coding-router/references/workflows/none.md",
         "verify/SKILL.md",
         "verify/references/proportion.md",
     ]),
-    "delegated code review through delegate, then review-gate": (44190.025, [
+    # Combined 5-hour routing, handover, and host-role guidance.
+    # Measured with the release scale, light-unit merge authority and host Markdown guidance.
+    "delegated code review through delegate, then review-gate": (44375.25, [
         "delegate/SKILL.md",
         "delegate/references/entry.md",
         "delegate/references/delegation-mode.md",
@@ -112,7 +117,7 @@ SCENARIOS = {
         "review-gate/references/rework.md",
         "verify/SKILL.md",
     ]),
-    "release pass through versioning": (16776.65, [  # 15,251.5
+    "release pass through versioning": (16852.5, [  # Measured with the quota exception and Git setup upgrade notes.
         "versioning/SKILL.md",
         "plugin-packaging/references/readme.md",
         "update/references/upgrades.json",
@@ -122,19 +127,19 @@ SCENARIOS = {
 # The scenarios' explicit conditional paths: measured on their own, never added to a scenario total.
 CONDITIONAL_CEILINGS = {
     "coding-router/references/workflows/speckit.md": 1891.725,    # 1,719.75
-    "coding-router/references/workflows/mattpocock.md": 722.975,  # 657.25
-    "coding-router/references/workflows/superpowers.md": 657.25,  # 597.5
+    "coding-router/references/workflows/mattpocock.md": 724.25,  # Measured with the Markdown role.
+    "coding-router/references/workflows/superpowers.md": 661.0,  # Measured with the Markdown role.
     "coding-router/references/decisions.md": 187,                 # 170
     "coding-router/references/checkpoint.md": 269.775,            # 245.25
     "coding-router/references/pr-marker.md": 411.125,             # 373.75
     "verify/references/checks.md": 2578.675,
     "verify/references/ci.md": 1609.575,                          # 1,463.25
-    "verify/references/proportion.md": 778.8,                     # 708
+    "verify/references/proportion.md": 831.25,                    # Release scale guidance for unit test plans.
     "verify/references/accepting.md": 1147.575,
     "verify/references/judgments.md": 924.55,                     # 840.5
     "tidy/SKILL.md": 1717.65,                                     # 1,561.5
     "tidy/references/titles.md": 1642.85,                         # 1,493.5
-    "tidy/references/handover.md": 854.425,                       # 776.75
+    "tidy/references/handover.md": 959.25,                        # Includes the handover code and check guidance.
     "tidy/references/knowledge.md": 1163.8,                       # 1,058
     "tidy/references/context-pressure.md": 1745.7,                # 1,587
     "commit-messages/SKILL.md": 1290.575,
@@ -143,7 +148,7 @@ CONDITIONAL_CEILINGS = {
     "review-gate/references/routing-and-posting.md": 5318.775,
     "review-gate/references/reviewers.md": 3230,
     "review-gate/references/convergence.md": 1036.75,             # 942.5
-    "review-gate/references/merge-check.md": 5630,
+    "review-gate/references/merge-check.md": 5796.75,  # The auto-merge procedure points to the separate light-unit gate.
     "security-review-gate/SKILL.md": 1571.35,                     # 1,428.5
     "ui-review-gate/SKILL.md": 2979.9,
     "delegate/references/agents/claude-code.md": 1366.75,         # 1,242.5
@@ -163,10 +168,12 @@ CONDITIONAL_CEILINGS = {
 # a literal environment, `{}` on stdin, and an installed version fixture with no detached fetch.
 CHILD = (
     "import importlib, os, pwd, runpy, sys\n"
-    "home, scripts, script = sys.argv[1:4]\n"
+    "home, scripts, script, output_store_path = sys.argv[1:5]\n"
     "pwd.getpwuid = lambda uid: pwd.struct_passwd(('demo', '', uid, os.getgid(), '', home, '/bin/sh'))\n"
     "sys.path.insert(0, scripts)\n"
-    "sys.argv = [script, *sys.argv[4:]]\n"
+    "sys.argv = [script, *sys.argv[5:]]\n"
+    "if output_store_path:\n"
+    "    importlib.import_module('output_store').__file__ = output_store_path\n"
     "if script.endswith('/update_check.py'):\n"
     "    module = importlib.import_module('update_check')\n"
     "    module.start_fetch = lambda: None\n"
@@ -210,16 +217,33 @@ def checkout_free_base(candidates=None):
     raise AssertionError("no temporary folder outside a checkout")
 
 
-def hook_stdout(script, *args, expect_output=False):
+def hook_text(script, *args, event=None, saved_outputs=0, output_store_path=""):
     with tempfile.TemporaryDirectory(dir=checkout_free_base()) as home:
+        if saved_outputs:
+            store = Path(home) / ".finolabs/vibecode/state/output"
+            digest = hashlib.sha256(event["session_id"].encode()).hexdigest()[:16]
+            folder = store / ("0" * 16 + "-" + digest)
+            store.mkdir(mode=0o700, parents=True)
+            folder.mkdir(mode=0o700)
+            for number in range(1, saved_outputs + 1):
+                record = folder / f"{number}-git-log.txt"
+                record.write_bytes(b"synthetic output\n" * 400)
+                record.chmod(0o600)
         env = {"HOME": home, "PATH": "/usr/bin:/bin", "CLAUDE_PLUGIN_ROOT": str(ROOT)}
-        done = subprocess.run([sys.executable, "-I", "-S", "-c", CHILD, home, str(SCRIPTS), str(SCRIPTS / script), *args],
-                              input="{}", capture_output=True, text=True, env=env, cwd=home, timeout=30)
+        done = subprocess.run([sys.executable, "-I", "-S", "-c", CHILD, home, str(SCRIPTS), str(SCRIPTS / script),
+                               output_store_path, *args],
+                              input=json.dumps(event or {}), capture_output=True, text=True,
+                              env=env, cwd=home, timeout=30)
     if done.returncode != 0:
         raise AssertionError(f"{script} exited {done.returncode}")
-    if expect_output and not done.stdout.strip():
+    return done.stdout
+
+
+def hook_stdout(script, *args, expect_output=False):
+    text = hook_text(script, *args)
+    if expect_output and not text.strip():
         raise AssertionError(f"{script} printed nothing")
-    return size(done.stdout)
+    return size(text)
 
 
 def constants(script):
@@ -276,10 +300,16 @@ def subtotals(rows):
     shared = rows["model-invocable skill descriptions"] + rows["session_start.py stdout"] + rows["update_check.py stdout"]
     return {
         "Claude Code session start": shared + rows["native agent descriptions (Claude Code)"]
-        + rows["metrics_hook.py startup stdout (Claude Code)"] + rows["proof_nudge.py start stdout (Claude Code)"],
+        + rows["metrics_hook.py startup stdout (Claude Code)"] + rows["proof_nudge.py start stdout (Claude Code)"]
+        + output_health_size(),
         "Codex session start": shared + rows["metrics_hook.py --host codex startup stdout"],
         "Antigravity session start": rows["model-invocable skill descriptions"] + rows["rules/AGENTS.md (Antigravity)"],
     }
+
+
+def output_health_size():
+    warning = constants("output_cut_hook.py")[0]["WARNING"]
+    return size(warning.format(error="PermissionError"))
 
 
 def measure_hooks():
@@ -290,17 +320,24 @@ def measure_hooks():
     merge, _ = constants("merge_notice_hook.py")
     away, _ = constants("away_gate_hook.py")
     heavy, _ = constants("heavy_gate_hook.py")
-    _, auto = constants("auto_gate_hook.py")
-    auto_reasons = [deny_reason(raw) for raw in auto if b"permissionDecisionReason" in raw]
-    if len(auto_reasons) != 1:
-        raise AssertionError(f"auto_gate_hook.py: expected one denial literal, found {len(auto_reasons)}")
+    auto, _ = constants("auto_gate_hook.py")
+    host = auto["HOST_STEP"] + auto["OWNER_STEP"] + auto["START_HELP"]
+    subagent = auto["SUBAGENT_STEP"] + auto["START_HELP"]
     return {
         "compact_nudge.py (Claude Code prompt)": size(nudge["MESSAGE"].format("90", "400K", nudge["ASSUMED"])),
         "compact_nudge.py --host codex (Codex prompt)": size(nudge["MESSAGE"].format("90", "1.25M", nudge["THRESHOLD"])),
         "open_dispatch_nudge.py fixed text": size(dispatch["LINE"].replace("{count}", "").replace("{ids}", "")),
         "metrics_hook.py router reminder": size(constants("metrics_hook.py")[0]["REMINDER"]),
         "merge_notice_hook.py": max(size(merge[k]) for k in ("LINE", "MANUAL_LINE", "OFF_LINE")),
-        "auto_gate_hook.py": size(auto_reasons[0]),
+        "auto_gate_hook.py": max(
+            size(auto["START"]),
+            size(auto["SKILL"] + auto["HOST_STEP"] + auto["START_HELP"] + auto["SKILL_ROUTE"]),
+            size(auto["SUBAGENT_SKILL"] + subagent + auto["SKILL_ROUTE"]),
+            size(auto["SPLIT_BRANCH_WRITE"]),
+            size(auto["SPLIT_MOVING_WRITE"]),
+            *(size(auto[key] + host) for key in ("WRITE", "PAUSE", "OBSERVED", "MARKDOWN_NOTICE")),
+            *(size(auto[key] + subagent) for key in ("SUBAGENT_WRITE", "PAUSE", "OBSERVED", "MARKDOWN_NOTICE")),
+        ),
         "away_gate_hook.py": size(deny_reason(away["MESSAGE"])),
         "heavy_gate_hook.py": size(deny_reason(heavy["MESSAGE"])),
         "compact_stop_hook.py": size(constants("compact_stop_hook.py")[0]["MESSAGE"]),
@@ -318,10 +355,31 @@ class TokenBudgetTest(unittest.TestCase):
         rows = measure_startup()
         self.check(rows, STARTUP_CEILINGS)
         self.check(subtotals(rows), SUBTOTAL_CEILINGS)
+        self.assertLessEqual(rows["session_start.py stdout"] + output_health_size(),
+                             STARTUP_CEILINGS["session_start.py stdout"])
+
+    def test_compaction_with_five_saved_outputs_fits_the_stored_output_ceiling(self):
+        event = {"source": "compact", "session_id": "00000000-0000-4000-8000-000000000001"}
+        # At 5627b4cd, a 59-character command path fit five rows and a 99-character path fit three.
+        for directory_width, row_count, ceiling in ((40, 5, 1095.5), (80, 3, 1096.0)):
+            output_store = Path("/fixture") / ("x" * directory_width) / "output_store.py"
+            command_path = output_store.with_name("output.py")
+            with self.subTest(command_path_length=len(str(command_path))):
+                text = hook_text("session_start.py", "--output-cut-health", event=event, saved_outputs=5,
+                                 output_store_path=str(output_store))
+                self.assertLessEqual(size(text), ceiling)
+                self.assertIn(f"{command_path} find --session {event['session_id']}", text)
+                rows = next(line for line in text.splitlines() if line.startswith("Stored outputs:"))
+                self.assertEqual(rows.count("git-log 6800 B"), row_count)
 
     def test_startup_handlers_match_the_host_manifests(self):
         for folder, rows in HOST_STARTUP.items():
-            expected = [(*STARTUP_HOOKS[row][:2], matcher) for row, matcher in rows]
+            expected = []
+            for row, matcher in rows:
+                script, args, _ = STARTUP_HOOKS[row]
+                if folder == ".claude-plugin" and script == "session_start.py":
+                    args = ("--output-cut-health",)
+                expected.append((script, args, matcher))
             self.assertCountEqual(manifest_startup_calls(folder), expected, folder)
 
     def test_per_prompt_and_per_tool_hook_messages_stay_within_their_ceilings(self):
@@ -337,6 +395,13 @@ class TokenBudgetTest(unittest.TestCase):
     def test_conditional_scenario_files_stay_within_their_ceilings(self):
         required("conditional ceilings", CONDITIONAL_CEILINGS)
         self.check({p: skill_file(p) for p in CONDITIONAL_CEILINGS}, CONDITIONAL_CEILINGS)
+
+    def test_setup_upgrade_note_keeps_the_approval_model(self):
+        upgrades = json.loads((SKILLS / "update/references/upgrades.json").read_text(encoding="utf-8"))
+        note = next(entry["text"] for release in upgrades["versions"] for entry in release["items"]
+                    if entry["id"] == "0.4.1/setup-three-commands")
+        self.assertIn("One table, one yes.", note)
+        self.assertIn("A prompt per grant. Preview Git", note)
 
 
 class GuardTest(unittest.TestCase):

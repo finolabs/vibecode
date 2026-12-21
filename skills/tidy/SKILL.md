@@ -7,7 +7,7 @@ description: Name and rename sessions, clean up delegated work, save handovers a
 
 **Advisory (agent judgment):** Talk to the user in the language they are using, including questions and option labels; keep command names, flags, file paths, skill names and other technical names unchanged.
 
-The coordinator runs this skill (enforcer: `context_snapshot.py probe`, `quota_probe.py read` and `delegate`'s `handover_state.py write`, `take` and `survey` refuse in worker mode).
+The coordinator runs this skill (enforcer: `context_snapshot.py probe`, `quota_probe.py read` and `delegate`'s `handover_state.py write`, `take`, `survey` and `check` refuse in worker mode).
 
 ## Context pressure
 
@@ -45,7 +45,7 @@ Sessions you start: a session you open for other work (on the Claude Code deskto
 Whose: rename only this session and sessions you started; a session someone else started keeps its name unless the user asks. A delegated run takes its title, or its log file name where the host has no titles, from its ledger project and task label (`delegate`).
 
 **Background runs and agents.** Every background task or agent you start (a headless Codex, Antigravity or Claude run, a reviewer or other subagent) gets a name at the moment it starts that says who runs it and what it does: `<runner>: <project> <scope> <activity>`. The runner is the agent family and a short model name (`codex sol`, `agy flash`, `claude sonnet`) or, for a reviewer or other subagent, its role (`code review`, `sec review`). Examples: `codex sol: billing-api T044 rebuild CLI`, `code review: billing-api PR 12`. Put the same label in the host's name or
-description field for the run (`ledger.py start` prints it), the log file names (as the slug form of `references/titles.md`) and the one line you tell the user at dispatch. The label is plain words you write yourself, never copied from an issue or pull request title, and it is passed to a command only as a quoted argument, never through a shell expansion. The enforcer is agent judgment, so this is advisory: no hook renames a tool call.
+description field for the run (`ledger.py start` prints it), the log file names (as the slug form of `references/titles.md`) and the one line you tell the user at dispatch. The label is plain words you write yourself, never copied from an issue or pull request title, and it is passed to a command only as a quoted argument, never through a shell expansion. On Claude Code the run-name gate checks a dispatch's description and log name, `delegate_env.py` refuses a different `-n` for a covered `claude -p` run, and everything else stays agent judgment, advisory.
 
 Titles carry no secrets, customer data or private history. Use the host's supported mechanism ([references/titles.md](references/titles.md)); where a host offers none, say so in one line and carry the name in the handover and log file names instead. Pin the active session and unpin retired ones only where the host supports it and the user allows it. Session stores and app databases are never edited by hand.
 

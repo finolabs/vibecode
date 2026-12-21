@@ -18,6 +18,61 @@ spec.loader.exec_module(select_tests)
 
 
 class SelectTestsTest(unittest.TestCase):
+    def test_repository_inventory_tests_follow_new_and_changed_files(self):
+        doc, script = "fixture-new.md", "fixture_new.py"
+        cases = {
+            f"skills/setup/references/{doc}": "tests.test_token_budget",
+            f"scripts/{script}": "tests.test_help_map",
+            f"skills/setup/scripts/{script}": "tests.test_help_map",
+            f"docs/specs/{doc}": "tests.test_spec_status",
+        }
+        modules = select_tests.test_modules(ROOT)
+        inventory_tests = set(cases.values())
+        for path, expected in cases.items():
+            with self.subTest(path=path):
+                chosen, _ = select_tests.selected(ROOT, [path], modules=modules, index={})
+                self.assertEqual(set(chosen) & inventory_tests, {expected})
+
+    def test_all_prints_every_module_even_above_the_report_limit(self):
+        modules = [f"tests.test_example_{i:03d}" for i in range(151)]
+        out = io.StringIO()
+        with mock.patch.object(select_tests, "test_modules", return_value=dict.fromkeys(modules)), \
+                mock.patch.object(select_tests, "changed_files", side_effect=AssertionError("read diff")), \
+                contextlib.redirect_stdout(out):
+            self.assertEqual(select_tests.main(["--all"]), 0)
+        names, commands = out.getvalue().strip().split("\n\n")
+        self.assertEqual(names.splitlines(), modules)
+        self.assertEqual(commands.splitlines(), ["python3 -m unittest " + " ".join(modules[i:i + 2])
+                                                for i in range(0, len(modules), 2)])
+
+    def test_large_selection_keeps_full_commands_available(self):
+        reasons = {f"tests.test_synthetic_module_{i:03d}": {"demo.py"} for i in range(80)}
+        short = self.synthetic_selection(reasons, [])
+        self.assertLessEqual(len(short[1].encode()), 4096)
+        full = self.synthetic_selection(reasons, [], "--full")
+        self.assertEqual(short[0], full[0])
+        self.assertGreater(len(full[1].encode()), 4096)
+        self.assertEqual(set(full[1].split("\n\n")[0].splitlines()), set(reasons))
+        self.assertTrue(short[1].startswith("selected: 80 test modules"))
+        self.assertTrue(short[1].rstrip().endswith("use --full."))
+
+    def test_large_selection_preserves_every_missing_test_name(self):
+        unnamed = [f"demo/changed_path_{i:03d}_needs_coverage.py" for i in range(100)]
+        default = self.synthetic_selection({}, unnamed)
+        full = self.synthetic_selection({}, unnamed, "--full")
+        self.assertGreater(len(default[1].encode()), 4096)
+        self.assertEqual(default[0], full[0])
+        self.assertEqual(default[1].splitlines()[1:], full[1].splitlines())
+        self.assertEqual(full[1].count("no test names:"), len(unnamed))
+
+    def synthetic_selection(self, reasons, unnamed, *args):
+        out = io.StringIO()
+        with mock.patch.multiple(select_tests, changed_files=lambda *_: ["demo.py"],
+                                 selected=lambda *_: (reasons, unnamed), class_hints=lambda *_: []), \
+                contextlib.redirect_stdout(out):
+            code = select_tests.main(args)
+        return code, out.getvalue()
+
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)

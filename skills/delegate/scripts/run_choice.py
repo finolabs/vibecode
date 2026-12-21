@@ -60,8 +60,8 @@ def option_state(lines, run, configured=None):
 
 
 def runs(text, lines, kind, level, work_type=None, dispatcher=None, retry=False, configured=None, *, author=None):
-    """`decision_matrix.legacy_runs`: assignment lines in matrix order, the runnable plan holder or pinned review holder
-    first, an out holder handing off to its first eligible twin; no spread (owner decision, 08/12/2026)."""
+    """`decision_matrix.legacy_runs`: assignment order with plan and pinned review precedence, quota handoff and a
+    cached 5-hour window first among equally eligible installs."""
     return _pooled(dm.legacy_runs(text, lines, kind, level, work_type, dispatcher, retry, configured, author=author))
 
 

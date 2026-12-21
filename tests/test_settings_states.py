@@ -296,9 +296,9 @@ class E2bStates(unittest.TestCase):
         self.host.write_text(HOST_ON)
         self.assert_states("legacy")
         legacy = self.parsed()
-        self.assertEqual(legacy[0], {"claude": {"executable": PROGRAM, "resolved": PROGRAM, "interpreter": None,
-                                                "configs": {"claudealt": "/opt/synthetic/old"}}})
-        self.assertEqual(legacy[1]["agy"], {"configs": {"default": None}})
+        self.assertEqual(legacy[0], {"claude": {"configs": {"claudealt": "/opt/synthetic/old"}},
+                                     "agy": {"configs": {"default": None}}})
+        self.assertEqual(legacy[1], legacy[0])
         self.assertEqual(legacy[3], {"claude/claudealt": 20})
         self.assertEqual(legacy[4]["writable"], ["/opt/synthetic/work"])
         self.assertEqual(legacy[5], ["EXAMPLE_API_TOKEN"])
@@ -387,12 +387,11 @@ class E2bStates(unittest.TestCase):
             self.assertEqual(afk.settings()["Excerpts leave the machine"], "yes")
             read.assert_not_called()
 
-    def test_e2b_quota_doctor_keeps_its_unconfirmed_inventory_view(self):
+    def test_e2b_quota_doctor_checks_all_selected_commands(self):
         self.host.write_text(HOST_ON)
-        with mock.patch.object(qp, "program_change", return_value=None), \
-                mock.patch.object(qp, "checked_executable", return_value=[PROGRAM]):
+        with mock.patch.object(qp, "checked_executable", return_value=[PROGRAM]):
             legacy = checkup.quota_config()
-            self.assertEqual(legacy, ("config: claude ok, agy confirmation missing; run /setup quota again", True))
+            self.assertEqual(legacy, ("config: claude ok, agy ok", False))
             self.host.write_text(MARKER)
             self.write({**HEADER, "quota_probe": QUOTA})
             with mock.patch.object(settings, "_TEST_JSON_PATH", True):
@@ -778,11 +777,20 @@ class ConvertedConsentStates(E2aRoot):
 
                 self.path.unlink()
                 self.assertEqual(self.consent_answers(), off)
-                for word, raw in BAD_DOCUMENTS.items():
+                for word, raw in {**BAD_DOCUMENTS, "unsupported": {**document(), "schema": 2}}.items():
                     with self.subTest(refused=word):
                         self.install(raw, mode=0o644 if word == "file" else 0o600)
-                        self.assertEqual(settings.load(canonical_only=True).word, word)
+                        refused = settings.load(canonical_only=True)
+                        if word == "unsupported":
+                            self.assertEqual(refused.source, word)
+                        else:
+                            self.assertEqual(refused.word, word)
                         self.assertEqual(self.consent_answers(), off)
+                        self.host(stale)
+                        self.assertEqual(self.consent_answers(), off)
+                        self.host_path.unlink()
+                        self.assertEqual(self.consent_answers(), off)
+                        self.host(marker + stale)
                 for area in areas:
                     with self.subTest(absent=area):
                         remaining = json.loads(revoked)
@@ -790,9 +798,11 @@ class ConvertedConsentStates(E2aRoot):
                         self.install(remaining)
                         self.assertEqual(settings.state(area), "missing")
                         self.assertEqual(self.consent_answers(), off)
-                self.install({**document(), "schema": 2})
-                self.assertEqual(settings.load(canonical_only=True).source, "unsupported")
-                self.assertEqual(self.consent_answers(), off)
+                        self.host(stale)
+                        self.assertEqual(self.consent_answers(), off)
+                        self.host_path.unlink()
+                        self.assertEqual(self.consent_answers(), off)
+                        self.host(marker + stale)
 
         self.host(marker)
         self.install(revoked)

@@ -1,5 +1,6 @@
 """Tests for skills/review-gate/scripts/merge_check.py: the same-family fallback."""
 
+import json
 import sys
 import tempfile
 import unittest
@@ -333,18 +334,18 @@ class SameFamilyFallbackTest(unittest.TestCase):
         @contextmanager
         def no_folder(**kw):
             yield None
-        def snapshot(change):
+        def snapshot(refusal):
             with patch.object(qp, "config", return_value={"codex": {"executable": "/x", "resolved": "/y"}}), \
-                    patch.object(qp, "program_change", return_value=change), \
+                    patch.object(qp, "checked_executable", side_effect=refusal), \
                     patch.object(qp, "canonical_config", return_value={"codex": {"configs": {"default": None}}}), \
                     patch.object(qp, "state_folder", no_folder), \
                     patch.object(qp, "read_cache", return_value=evidence["cache"]), \
                     patch.object(qp, "read_json", return_value=evidence["backoffs"]), \
                     patch.object(qp, "limit_markers", return_value={}):
                 return self.real_live_evidence(current)
-        self.assertEqual(snapshot(("1.0", "1.1"))["refused"], {"codex"})
+        self.assertEqual(snapshot(qp.ProgramRefused("mode"))["refused"], {"codex"})
         self.assertEqual(snapshot(None)["refused"], set())
-        refused = {**snapshot(("1.0", "1.1")), "config_changed": current - timedelta(hours=1)}
+        refused = {**snapshot(qp.ProgramRefused("mode")), "config_changed": current - timedelta(hours=1)}
         self.assertFalse(qp.live_out(refused, "codex"))
         self.assertTrue(qp.live_out({**refused, "refused": set()}, "codex"))
         self.assertFalse(qp.live_out(ev([line], current, {"codex": {"default", "work"}}), "codex"))  # one of two
@@ -495,14 +496,15 @@ class SameFamilyFallbackTest(unittest.TestCase):
                 patch.object(quota_probe, "canonical_config", self.real_config):
             self.assertEqual(quota_probe.configured_labels(strict=True), {})
         # Round-2 review of PR 418: one snapshot lists every recorded agent, so an enabled agent still awaiting its
-        # confirmation is expected (no reading for it is no evidence), never read as an absent family.
+        # first reading is expected (no reading for it is no evidence), never read as an absent family. Programs are
+        # found on PATH at launch, so the legacy executable rows are ignored and both views list every agent.
         import hashlib
         digest = hashlib.sha256(b"/opt/x/codex").hexdigest()
         text = ("## Quota probe\n\n- Quota probe: on\n- Date: 2026-11-14\n- Agents: codex, agy\n"
                 f"- Executable codex: /opt/x/codex\n- Resolved codex: /opt/x/codex\n- Resolved digest codex: {digest}\n")
         with patch.object(quota_probe.dr, "read_data", return_value=text.encode()), \
                 patch.object(quota_probe, "canonical_config", self.real_config):
-            self.assertEqual(set(quota_probe.canonical_config()), {"codex"})
+            self.assertEqual(set(quota_probe.canonical_config()), {"codex", "agy"})
             self.assertEqual(quota_probe.configured_labels(strict=True),
                              {"codex": {"default"}, "antigravity": {"default"}})
         # A strict read takes a cache of the wrong shape as a failure; a status read still takes it as no reading.
@@ -542,7 +544,17 @@ class SameFamilyFallbackTest(unittest.TestCase):
         self.assertFalse(self.evaluate()[0])
 
     def test_the_fallback_runs_whatever_routing_picks(self):
-        # Routing picks codex because codex has no reading: the fallback still runs and refuses.
+        from datetime import timedelta
+        import data_root
+        from decision_matrix import recorded_quota_drop, with_recorded_quota
+
+        # Codex has a recorded quota failure but no live quota evidence.
+        stamp = self.iso(timedelta(minutes=-1))
+        data_root.write_data("ledger.jsonl", "\n".join(map(json.dumps, (
+            {"event": "start", "id": "synthetic", "agent": "codex", "model": "gpt-6.2-sol", "ts": stamp},
+            {"event": "finish", "id": "synthetic", "outcome": "quota", "ts": stamp},
+        ))).encode())
+        self.assertIsNotNone(recorded_quota_drop(with_recorded_quota([]), "codex", "gpt-6.2-sol"))
         self.out = [self.out[1]]
         ok, lines = self.evaluate(families=fam("claude", posted={"codex"}))
         self.assertFalse(ok)

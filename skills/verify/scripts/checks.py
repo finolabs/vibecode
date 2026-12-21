@@ -33,7 +33,7 @@ objects, extracts that tree with `git archive` into a private temporary folder o
 working tree and index are never touched; a path an archive's `export-ignore` drops is not in the candidate), runs each
 marked check there through `heavy_run.py`, and writes one merge-tree receipt for that head (base, head, tree, marked-check
 digest, result, the failing check). It first removes the head's earlier merge-tree receipt; a conflict, an unavailable
-object, a check that did not run (heavy_run's exit 75 or 77) or a policy change during the run writes none.
+object, a check that did not run (heavy_run's exit 75, 76 or 77) or a policy change during the run writes none.
 It edits no file of the
 repository and makes no network call. Exits: 0 passed, 1 a check failed, 2 refused or unknown, 3 invalid list or malformed
 usage input.
@@ -56,9 +56,11 @@ import project_progress as pp
 from project_store import git_query as git
 import run_env
 import select_tests
+from report_output import LIMIT as REPORT_LIMIT, bounded_lines
 
 HEAVY = Path(__file__).resolve().parent / 'heavy_run.py'
-RESERVED = (75, 77)  # heavy_run.py's own no-command exits (its RESERVED): the wait cap ended, a pause
+ALREADY_PASSED = 76
+RESERVED = (75, ALREADY_PASSED, 77)  # heavy_run.py's own no-command exits
 MODULE = re.compile(r'tests\.test_[A-Za-z0-9_]{1,100}')
 DEFAULT_BASE = 'origin/main'
 DISPATCH = re.compile(r'd[0-9]{8}-[0-9]{6}-[0-9a-f]{4}')  # the ids `ledger.py start` prints
@@ -75,8 +77,27 @@ def launch_argv(name, argv, *, max_minutes=None):
     return [sys.executable, '-I', str(HEAVY), 'run', '--label', 'check ' + name, *limit, '--', *argv]
 
 
-def run_one(name, argv, root):
-    done = subprocess.run(launch_argv(name, argv), cwd=root, env=run_env.environment(), check=False)
+def write_line(report, line, *, required=True, flush=False):
+    if report is None:
+        print(line, flush=flush)
+    else:
+        report.append((line, required))
+
+
+def run_one(name, argv, root, *, report=None):
+    env = run_env.environment()
+    if 'FNL_SHARED_SANDBOX_RUN' in os.environ:
+        env['FNL_SHARED_SANDBOX_RUN'] = ''
+    if os.environ.get('FNL_NO_RERUN') == 'off':
+        env['FNL_NO_RERUN'] = 'off'
+    if report is None:
+        done = subprocess.run(launch_argv(name, argv), cwd=root, env=env, check=False)
+    else:
+        done = subprocess.run(launch_argv(name, argv), cwd=root, env=env, check=False,
+                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        if done.stdout:
+            report.extend((line, done.returncode != 0)
+                          for line in done.stdout.decode("utf-8", "replace").removesuffix("\n").split("\n"))
     return done.returncode
 
 
@@ -227,7 +248,7 @@ def write_verification(dispatch, start_head, root):
     record.write_verification(dispatch, start_head, 'passed', 'passed', [], root)
 
 
-def run(changed, base, dispatch=None):
+def run(changed, base, dispatch=None, *, report=None):
     root, code = repository()
     if dispatch and not changed:
         # Drop the dispatch's earlier receipt before any early return, so a changed or missing list leaves none.
@@ -248,20 +269,20 @@ def run(changed, base, dispatch=None):
     if dispatch and not changed:
         # A dispatch run writes only its own verification receipt and never the local merge receipt, whatever the
         # mode, so it needs no full-run lock (inside the shared sandbox neither receipts folder is writable).
-        return run_list(root, code, checks, changed, base, dispatch, mode=False)
+        return run_list(root, code, checks, changed, base, dispatch, mode=False, report=report)
     if changed or not mode:
         # No local receipt is written or removed, so nothing needs the lock.
-        return run_list(root, code, checks, changed, base, None, mode=mode)
+        return run_list(root, code, checks, changed, base, None, mode=mode, report=report)
     # One full run per repository at a time, separate from (and never inside) the heavy-job lock: taken before the
     # old receipt is removed and the first heavy_run launch, released after the new receipt is written or declined.
     lock = full_run_lock(code)
     try:
-        return run_list(root, code, checks, changed, base, dispatch, mode=mode)
+        return run_list(root, code, checks, changed, base, dispatch, mode=mode, report=report)
     finally:
         os.close(lock)
 
 
-def run_list(root, code, checks, changed, base, dispatch=None, *, mode):
+def run_list(root, code, checks, changed, base, dispatch=None, *, mode, report=None):
     """Run the plan; `mode` is the local-receipt mode `run` read when it decided whether to take the lock."""
     digest = cl.list_digest(checks)
     start_head = head(root) if not changed else None
@@ -282,22 +303,29 @@ def run_list(root, code, checks, changed, base, dispatch=None, *, mode):
             except (OSError, ValueError):
                 raise Refused('the earlier verification receipt could not be removed; nothing was run') from None
     for name, why in skipped:
-        print(f'skipped {name}: {why}')
+        write_line(report, f'skipped {name}: {why}')
     for name, argv in plan:
-        print(f'check {name}: {cl.check_argv(list(argv))}', flush=True)
-        result = run_one(name, argv, root)
+        write_line(report, f'check {name}: {cl.check_argv(list(argv))}', required=False, flush=True)
+        result = run_one(name, argv, root, report=report)
+        if result == ALREADY_PASSED:
+            import record
+            state = record.pass_checkout(root)
+            if (state and (start_head is None or state[2] == start_head)
+                    and record.pass_key(state, argv) in record.recorded_passes()):
+                write_line(report, f'check {name}: passed per the heavy_run.py pass record.')
+                continue
         if result != 0:
-            print(f'check {name} failed with exit code {result}; later checks were not run.', flush=True)
+            write_line(report, f'check {name} failed with exit code {result}; later checks were not run.', flush=True)
             if mode:
-                print('no local receipt: a check failed')
+                write_line(report, 'no local receipt: a check failed')
             if dispatch:
-                print('no verification receipt: a check failed')
+                write_line(report, 'no verification receipt: a check failed')
             return 1
-    print(f'{len(plan)} checks passed' + (f', {len(skipped)} skipped' if skipped else '') + '.')
+    write_line(report, f'{len(plan)} checks passed' + (f', {len(skipped)} skipped' if skipped else '') + '.')
     if not mode and not dispatch:
         return 0
     if changed:
-        print('no local receipt: a --changed run covers only part of the list')
+        write_line(report, 'no local receipt: a --changed run covers only part of the list')
         return 0
     end_head = head(root)
     current, reason = cl.checks_for(code, root=root)
@@ -311,14 +339,14 @@ def run_list(root, code, checks, changed, base, dispatch=None, *, mode):
         why = None
     if dispatch:
         if why:
-            print('no verification receipt: ' + why)
+            write_line(report, 'no verification receipt: ' + why)
         else:
             try:
                 write_verification(dispatch, start_head, root)
-                print(f'verification receipt written for {dispatch} at {start_head[:12]}: the whole approved list '
+                write_line(report, f'verification receipt written for {dispatch} at {start_head[:12]}: the whole approved list '
                       'passed in this checkout.')
             except (ImportError, OSError, ValueError, TypeError, subprocess.SubprocessError):
-                print('no verification receipt: the receipt could not be written for this checkout and head')
+                write_line(report, 'no verification receipt: the receipt could not be written for this checkout and head')
     if not mode:
         return 0
     if why is None and not cl.receipt_mode(code, root=root):
@@ -327,12 +355,12 @@ def run_list(root, code, checks, changed, base, dispatch=None, *, mode):
         try:
             cl.write_receipt(code, start_head, digest)
         except (OSError, ValueError):
-            print('no local receipt: the private state folder could not be written')
+            write_line(report, 'no local receipt: the private state folder could not be written')
             return 0
-        print(f'local receipt written for {start_head[:12]}: self-reported, it proves only that this machine '
+        write_line(report, f'local receipt written for {start_head[:12]}: self-reported, it proves only that this machine '
               'ran the whole list at that head.')
         return 0
-    print('no local receipt: ' + why)
+    write_line(report, 'no local receipt: ' + why)
     return 0
 
 
@@ -353,7 +381,7 @@ def materialize(root, tree, target):
         raise ValueError('git archive failed')
 
 
-def merge_tree_run(base, head):
+def merge_tree_run(base, head, *, report=None):
     root, code = repository()
     checks, reason = cl.merge_tree_for(code, root)
     if reason or not checks:
@@ -366,7 +394,7 @@ def merge_tree_run(base, head):
         raise Refused('the earlier merge-tree receipt could not be removed; nothing was run') from None
     tree, why = cl.merged_tree(root, base, head)
     if why:
-        print(f'no merge-tree receipt: {why}; nothing was run')
+        write_line(report, f'no merge-tree receipt: {why}; nothing was run')
         return 1
     digest = cl.list_digest(checks)
     failed = None
@@ -377,43 +405,45 @@ def merge_tree_run(base, head):
         try:
             materialize(root, tree, candidate)
         except (OSError, ValueError, TypeError, tarfile.TarError, subprocess.SubprocessError):
-            print('no merge-tree receipt: the merged tree could not be extracted to scratch; nothing was run')
+            write_line(report, 'no merge-tree receipt: the merged tree could not be extracted to scratch; nothing was run')
             return 2
         for name, argv in checks:
-            print(f'check {name} on the merged tree {tree[:12]}: {cl.check_argv(list(argv))}', flush=True)
-            result = run_one(name, argv, candidate)
+            write_line(report, f'check {name} on the merged tree {tree[:12]}: {cl.check_argv(list(argv))}', required=False, flush=True)
+            result = run_one(name, argv, candidate, report=report)
             if result in RESERVED:
-                print(f'no merge-tree receipt: check {name} did not run (exit {result}); no test ran')
+                write_line(report, f'no merge-tree receipt: check {name} did not run (exit {result}); no test ran')
                 return 1
             if result != 0:
                 failed = name
-                print(f'check {name} failed on the merged tree with exit code {result}; later checks were not run.')
+                write_line(report, f'check {name} failed on the merged tree with exit code {result}; later checks were not run.')
                 break
     current, reason = cl.merge_tree_for(code, root)
     if reason or cl.list_digest(current) != digest:
-        print('no merge-tree receipt: the check policy changed during the run')
+        write_line(report, 'no merge-tree receipt: the check policy changed during the run')
         return 1
     try:
         cl.write_merge_receipt(code, base, head, tree, digest, failed)
     except (OSError, ValueError):
-        print('no merge-tree receipt: the private state folder could not be written')
+        write_line(report, 'no merge-tree receipt: the private state folder could not be written')
         return 2
-    print(f'merge-tree receipt written for base {base[:12]} and head {head[:12]} (tree {tree[:12]}): '
+    write_line(report, f'merge-tree receipt written for base {base[:12]} and head {head[:12]} (tree {tree[:12]}): '
           + (f'check {failed} failed.' if failed else 'every marked check passed.'))
     return 1 if failed else 0
 
 
-def show():
+def show(*, full=False):
     root, code = repository()
     checks, light, reason = cl.light_for(code, root=root)
     if reason:
         print(f'Repository {code}: no checks ({reason}).' + (f' Nothing runs; {cl.AGAIN}.'
                                                               if reason == cl.CHANGED else ''))
         return 3 if reason in ('invalid', 'unreadable', cl.CHANGED) else 0
-    print(f'Repository {code}:')
-    for name, argv in checks:
-        print(f'{name} = {cl.check_argv(list(argv))}' + (' (light)' if name in light else ''))
-    print('local receipt: ' + ('on' if cl.receipt_mode(code, root=root) else 'off'))
+    items = [(f'Repository {code}:', True)]
+    items.extend((f'{name} = {cl.check_argv(list(argv))}' + (' (light)' if name in light else ''), False)
+                 for name, argv in checks)
+    items.append(('local receipt: ' + ('on' if cl.receipt_mode(code, root=root) else 'off'), True))
+    for line in bounded_lines(items, full=full):
+        print(line)
     return 0
 
 
@@ -514,42 +544,55 @@ def by_minutes(totals):
     return sorted(totals.items(), key=lambda pair: (-pair[1], pair[0]))
 
 
-def usage(source, files_source, limit):
+def usage(source, files_source, limit, *, full=False):
     """Print runs, minutes per workflow and event, the document-only share and days left; 0, 2 or 3."""
     runs = read_runs(source)
     files = read_files(files_source) if files_source else None
     total = sum(run['minutes'] for run in runs)
-    print(f'runs: {len(runs)}')
-    print(f'minutes: {total} (each run from startedAt to updatedAt, rounded up to whole minutes; GitHub bills each '
+    items = []
+    write_line(items, f'runs: {len(runs)}')
+    write_line(items, f'minutes: {total} (each run from startedAt to updatedAt, rounded up to whole minutes; GitHub bills each '
           'job this way, so a run with parallel jobs costs more)')
     for title, key in (('by workflow:', 'workflow'), ('by event:', 'event')):
         totals = {}
         for run in runs:
             totals[run[key]] = totals.get(run[key], 0) + run['minutes']
         if totals:
-            print(title)
+            write_line(items, title)
             for name, minutes in by_minutes(totals):
-                print(f'  {name}: {minutes}')
+                write_line(items, f'  {name}: {minutes}', required=False)
     if files is not None:
         documents = [run for run in runs if cl.document_only(files.get(run['id']))]
         unknown = sum(1 for run in runs if run['id'] not in files)
         spent = sum(run['minutes'] for run in documents)
         share = round(100 * spent / total) if total else 0
-        print(f'document-only: {len(documents)} run{"" if len(documents) == 1 else "s"}, {spent} minutes '
+        write_line(items, f'document-only: {len(documents)} run{"" if len(documents) == 1 else "s"}, {spent} minutes '
               f'({share}% of minutes), {unknown} run{"" if unknown == 1 else "s"} without changed paths; '
               'documents are paths matching ' + ', '.join(cl.DOCUMENT_PATTERNS))
     if limit is not None:
         left = limit - total
         if not runs:
-            print(f'limit: {limit} minutes, {left} left; no runs to measure a rate')
+            write_line(items, f'limit: {limit} minutes, {left} left; no runs to measure a rate')
         elif left <= 0:
-            print(f'limit: {limit} minutes; limit reached by the runs in this file')
+            write_line(items, f'limit: {limit} minutes; limit reached by the runs in this file')
         else:
             days = max((max(run['end'] for run in runs) - min(run['start'] for run in runs)) / 86400, 1.0)
             rate = total / days
-            print(f'limit: {limit} minutes, {left} left; the runs span {days:.1f} days at {rate:.1f} minutes a day, '
+            write_line(items, f'limit: {limit} minutes, {left} left; the runs span {days:.1f} days at {rate:.1f} minutes a day, '
                   f'about {left / rate:.0f} days left' if rate else f'limit: {limit} minutes, {left} left')
+    for line in bounded_lines(items, full=full):
+        print(line)
     return 0
+
+
+def print_run(report, code, reserved):
+    if report is None:
+        return
+    if reserved + sum(len(line.encode()) + 1 for line, _ in report) > REPORT_LIMIT:
+        verdict = 'checks passed' if code == 0 else f'checks did not pass (exit {code})'
+        report.insert(0, (verdict, True))
+    for line in bounded_lines(report, reserved=reserved):
+        print(line)
 
 
 def main(argv=None):
@@ -559,7 +602,7 @@ def main(argv=None):
     runner.add_argument('--changed', action='store_true')
     runner.add_argument('--base', default=DEFAULT_BASE)
     runner.add_argument('--dispatch', help='ledger dispatch id: a passing whole run writes its verification receipt')
-    commands.add_parser('show')
+    listing = commands.add_parser('show')
     merger = commands.add_parser('merge-tree')
     merger.add_argument('--base', required=True, help='the current base commit')
     merger.add_argument('--head', required=True, help='the reviewed head commit')
@@ -567,22 +610,27 @@ def main(argv=None):
     counter.add_argument('--from', dest='source', required=True)
     counter.add_argument('--files-from')
     counter.add_argument('--limit-minutes', type=int)
+    for command in (runner, listing, merger, counter):
+        command.add_argument('--full', action='store_true', help='print every report line')
     args = parser.parse_args(argv)
+    report = None if args.full else []
+    code, reserved = 2, 0
     try:
         if args.action == 'usage':
             if args.limit_minutes is not None and not 0 < args.limit_minutes <= 10_000_000:
                 raise Refused('--limit-minutes must be a positive whole number')
             try:
-                return usage(args.source, args.files_from, args.limit_minutes)
+                return usage(args.source, args.files_from, args.limit_minutes, full=args.full)
             except Malformed as error:
                 print(f'checks: malformed input: {error}', file=sys.stderr)
                 return 3
         if args.action == 'show':
-            return show()
+            return show(full=args.full)
         if args.action == 'merge-tree':
             if not (cl.HEAD.fullmatch(args.base) and cl.HEAD.fullmatch(args.head)):
                 raise Refused('--base and --head take full commit ids')
-            return merge_tree_run(args.base, args.head)
+            code = merge_tree_run(args.base, args.head, report=report)
+            return code
         if args.base != DEFAULT_BASE and not args.changed:
             raise Refused('--base needs --changed')
         if args.dispatch is not None:
@@ -590,13 +638,20 @@ def main(argv=None):
                 raise Refused('--dispatch needs a run of the whole list, not --changed')
             if not DISPATCH.fullmatch(args.dispatch):
                 raise Refused('invalid dispatch id')
-        return run(args.changed, args.base, args.dispatch)
+        code = run(args.changed, args.base, args.dispatch, report=report)
+        return code
     except Refused as error:
-        print(f'checks: refused: {error}', file=sys.stderr)
+        reason = f'checks: refused: {error}'
+        reserved = len(reason.encode()) + 1
+        print(reason, file=sys.stderr)
         return 2
     except (OSError, ValueError, TypeError, UnicodeError) as error:
-        print(f'checks: refused: {type(error).__name__}', file=sys.stderr)
+        reason = f'checks: refused: {type(error).__name__}'
+        reserved = len(reason.encode()) + 1
+        print(reason, file=sys.stderr)
         return 2
+    finally:
+        print_run(report, code, reserved)
 
 
 if __name__ == '__main__':

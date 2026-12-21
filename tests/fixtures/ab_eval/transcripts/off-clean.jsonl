@@ -1,0 +1,2 @@
+{"type": "system", "content": "Session started."}
+{"type": "assistant", "message": {"content": [{"type": "text", "text": "Fixed the helper."}]}}

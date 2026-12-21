@@ -1,0 +1,4803 @@
+[
+{
+"call": "create_account",
+"input": {
+"email": "ada@example.com",
+"username": "ada_l"
+},
+"output": [
+201,
+{
+"email": "ada@example.com",
+"username": "ada_l"
+}
+]
+},
+{
+"call": "rename_account",
+"input": {
+"email": "ada@example.com",
+"username": "ada_l"
+},
+"output": [
+200,
+{
+"username": "ada_l"
+}
+]
+},
+{
+"call": "invite_account",
+"input": {
+"email": "ada@example.com",
+"username": "ada_l"
+},
+"output": [
+202,
+{
+"email": "ada@example.com",
+"username": "ada_l"
+}
+]
+},
+{
+"call": "create_account",
+"input": {
+"email": "Ada@EXAMPLE.COM",
+"username": "ada_l"
+},
+"output": [
+201,
+{
+"email": "Ada@EXAMPLE.COM",
+"username": "ada_l"
+}
+]
+},
+{
+"call": "rename_account",
+"input": {
+"email": "Ada@EXAMPLE.COM",
+"username": "ada_l"
+},
+"output": [
+200,
+{
+"username": "ada_l"
+}
+]
+},
+{
+"call": "invite_account",
+"input": {
+"email": "Ada@EXAMPLE.COM",
+"username": "ada_l"
+},
+"output": [
+202,
+{
+"email": "ada@example.com",
+"username": "ada_l"
+}
+]
+},
+{
+"call": "create_account",
+"input": {
+"email": "no-at-sign",
+"username": "ada_l"
+},
+"output": [
+400,
+{
+"error": "invalid email"
+}
+]
+},
+{
+"call": "rename_account",
+"input": {
+"email": "no-at-sign",
+"username": "ada_l"
+},
+"output": [
+200,
+{
+"username": "ada_l"
+}
+]
+},
+{
+"call": "invite_account",
+"input": {
+"email": "no-at-sign",
+"username": "ada_l"
+},
+"output": [
+400,
+{
+"error": "invalid email"
+}
+]
+},
+{
+"call": "create_account",
+"input": {
+"email": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com",
+"username": "ada_l"
+},
+"output": [
+201,
+{
+"email": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com",
+"username": "ada_l"
+}
+]
+},
+{
+"call": "rename_account",
+"input": {
+"email": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com",
+"username": "ada_l"
+},
+"output": [
+200,
+{
+"username": "ada_l"
+}
+]
+},
+{
+"call": "invite_account",
+"input": {
+"email": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com",
+"username": "ada_l"
+},
+"output": [
+202,
+{
+"email": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com",
+"username": "ada_l"
+}
+]
+},
+{
+"call": "create_account",
+"input": {
+"email": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com",
+"username": "ada_l"
+},
+"output": [
+201,
+{
+"email": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com",
+"username": "ada_l"
+}
+]
+},
+{
+"call": "rename_account",
+"input": {
+"email": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com",
+"username": "ada_l"
+},
+"output": [
+200,
+{
+"username": "ada_l"
+}
+]
+},
+{
+"call": "invite_account",
+"input": {
+"email": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com",
+"username": "ada_l"
+},
+"output": [
+202,
+{
+"email": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com",
+"username": "ada_l"
+}
+]
+},
+{
+"call": "create_account",
+"input": {
+"email": "",
+"username": "ada_l"
+},
+"output": [
+400,
+{
+"error": "invalid email"
+}
+]
+},
+{
+"call": "rename_account",
+"input": {
+"email": "",
+"username": "ada_l"
+},
+"output": [
+200,
+{
+"username": "ada_l"
+}
+]
+},
+{
+"call": "invite_account",
+"input": {
+"email": "",
+"username": "ada_l"
+},
+"output": [
+400,
+{
+"error": "invalid email"
+}
+]
+},
+{
+"call": "create_account",
+"input": {
+"email": null,
+"username": "ada_l"
+},
+"output": [
+400,
+{
+"error": "invalid email"
+}
+]
+},
+{
+"call": "rename_account",
+"input": {
+"email": null,
+"username": "ada_l"
+},
+"output": [
+200,
+{
+"username": "ada_l"
+}
+]
+},
+{
+"call": "invite_account",
+"input": {
+"email": null,
+"username": "ada_l"
+},
+"output": [
+400,
+{
+"error": "invalid email"
+}
+]
+},
+{
+"call": "create_account",
+"input": {
+"email": " ada@example.com",
+"username": "ada_l"
+},
+"output": [
+201,
+{
+"email": " ada@example.com",
+"username": "ada_l"
+}
+]
+},
+{
+"call": "rename_account",
+"input": {
+"email": " ada@example.com",
+"username": "ada_l"
+},
+"output": [
+200,
+{
+"username": "ada_l"
+}
+]
+},
+{
+"call": "invite_account",
+"input": {
+"email": " ada@example.com",
+"username": "ada_l"
+},
+"output": [
+202,
+{
+"email": " ada@example.com",
+"username": "ada_l"
+}
+]
+},
+{
+"call": "create_account",
+"input": {
+"email": "ada@example.com",
+"username": "ab"
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "rename_account",
+"input": {
+"email": "ada@example.com",
+"username": "ab"
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "invite_account",
+"input": {
+"email": "ada@example.com",
+"username": "ab"
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "create_account",
+"input": {
+"email": "Ada@EXAMPLE.COM",
+"username": "ab"
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "rename_account",
+"input": {
+"email": "Ada@EXAMPLE.COM",
+"username": "ab"
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "invite_account",
+"input": {
+"email": "Ada@EXAMPLE.COM",
+"username": "ab"
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "create_account",
+"input": {
+"email": "no-at-sign",
+"username": "ab"
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "rename_account",
+"input": {
+"email": "no-at-sign",
+"username": "ab"
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "invite_account",
+"input": {
+"email": "no-at-sign",
+"username": "ab"
+},
+"output": [
+400,
+{
+"error": "invalid email"
+}
+]
+},
+{
+"call": "create_account",
+"input": {
+"email": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com",
+"username": "ab"
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "rename_account",
+"input": {
+"email": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com",
+"username": "ab"
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "invite_account",
+"input": {
+"email": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com",
+"username": "ab"
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "create_account",
+"input": {
+"email": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com",
+"username": "ab"
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "rename_account",
+"input": {
+"email": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com",
+"username": "ab"
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "invite_account",
+"input": {
+"email": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com",
+"username": "ab"
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "create_account",
+"input": {
+"email": "",
+"username": "ab"
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "rename_account",
+"input": {
+"email": "",
+"username": "ab"
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "invite_account",
+"input": {
+"email": "",
+"username": "ab"
+},
+"output": [
+400,
+{
+"error": "invalid email"
+}
+]
+},
+{
+"call": "create_account",
+"input": {
+"email": null,
+"username": "ab"
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "rename_account",
+"input": {
+"email": null,
+"username": "ab"
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "invite_account",
+"input": {
+"email": null,
+"username": "ab"
+},
+"output": [
+400,
+{
+"error": "invalid email"
+}
+]
+},
+{
+"call": "create_account",
+"input": {
+"email": " ada@example.com",
+"username": "ab"
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "rename_account",
+"input": {
+"email": " ada@example.com",
+"username": "ab"
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "invite_account",
+"input": {
+"email": " ada@example.com",
+"username": "ab"
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "create_account",
+"input": {
+"email": "ada@example.com",
+"username": "abc"
+},
+"output": [
+201,
+{
+"email": "ada@example.com",
+"username": "abc"
+}
+]
+},
+{
+"call": "rename_account",
+"input": {
+"email": "ada@example.com",
+"username": "abc"
+},
+"output": [
+200,
+{
+"username": "abc"
+}
+]
+},
+{
+"call": "invite_account",
+"input": {
+"email": "ada@example.com",
+"username": "abc"
+},
+"output": [
+202,
+{
+"email": "ada@example.com",
+"username": "abc"
+}
+]
+},
+{
+"call": "create_account",
+"input": {
+"email": "Ada@EXAMPLE.COM",
+"username": "abc"
+},
+"output": [
+201,
+{
+"email": "Ada@EXAMPLE.COM",
+"username": "abc"
+}
+]
+},
+{
+"call": "rename_account",
+"input": {
+"email": "Ada@EXAMPLE.COM",
+"username": "abc"
+},
+"output": [
+200,
+{
+"username": "abc"
+}
+]
+},
+{
+"call": "invite_account",
+"input": {
+"email": "Ada@EXAMPLE.COM",
+"username": "abc"
+},
+"output": [
+202,
+{
+"email": "ada@example.com",
+"username": "abc"
+}
+]
+},
+{
+"call": "create_account",
+"input": {
+"email": "no-at-sign",
+"username": "abc"
+},
+"output": [
+400,
+{
+"error": "invalid email"
+}
+]
+},
+{
+"call": "rename_account",
+"input": {
+"email": "no-at-sign",
+"username": "abc"
+},
+"output": [
+200,
+{
+"username": "abc"
+}
+]
+},
+{
+"call": "invite_account",
+"input": {
+"email": "no-at-sign",
+"username": "abc"
+},
+"output": [
+400,
+{
+"error": "invalid email"
+}
+]
+},
+{
+"call": "create_account",
+"input": {
+"email": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com",
+"username": "abc"
+},
+"output": [
+201,
+{
+"email": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com",
+"username": "abc"
+}
+]
+},
+{
+"call": "rename_account",
+"input": {
+"email": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com",
+"username": "abc"
+},
+"output": [
+200,
+{
+"username": "abc"
+}
+]
+},
+{
+"call": "invite_account",
+"input": {
+"email": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com",
+"username": "abc"
+},
+"output": [
+202,
+{
+"email": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com",
+"username": "abc"
+}
+]
+},
+{
+"call": "create_account",
+"input": {
+"email": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com",
+"username": "abc"
+},
+"output": [
+201,
+{
+"email": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com",
+"username": "abc"
+}
+]
+},
+{
+"call": "rename_account",
+"input": {
+"email": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com",
+"username": "abc"
+},
+"output": [
+200,
+{
+"username": "abc"
+}
+]
+},
+{
+"call": "invite_account",
+"input": {
+"email": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com",
+"username": "abc"
+},
+"output": [
+202,
+{
+"email": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com",
+"username": "abc"
+}
+]
+},
+{
+"call": "create_account",
+"input": {
+"email": "",
+"username": "abc"
+},
+"output": [
+400,
+{
+"error": "invalid email"
+}
+]
+},
+{
+"call": "rename_account",
+"input": {
+"email": "",
+"username": "abc"
+},
+"output": [
+200,
+{
+"username": "abc"
+}
+]
+},
+{
+"call": "invite_account",
+"input": {
+"email": "",
+"username": "abc"
+},
+"output": [
+400,
+{
+"error": "invalid email"
+}
+]
+},
+{
+"call": "create_account",
+"input": {
+"email": null,
+"username": "abc"
+},
+"output": [
+400,
+{
+"error": "invalid email"
+}
+]
+},
+{
+"call": "rename_account",
+"input": {
+"email": null,
+"username": "abc"
+},
+"output": [
+200,
+{
+"username": "abc"
+}
+]
+},
+{
+"call": "invite_account",
+"input": {
+"email": null,
+"username": "abc"
+},
+"output": [
+400,
+{
+"error": "invalid email"
+}
+]
+},
+{
+"call": "create_account",
+"input": {
+"email": " ada@example.com",
+"username": "abc"
+},
+"output": [
+201,
+{
+"email": " ada@example.com",
+"username": "abc"
+}
+]
+},
+{
+"call": "rename_account",
+"input": {
+"email": " ada@example.com",
+"username": "abc"
+},
+"output": [
+200,
+{
+"username": "abc"
+}
+]
+},
+{
+"call": "invite_account",
+"input": {
+"email": " ada@example.com",
+"username": "abc"
+},
+"output": [
+202,
+{
+"email": " ada@example.com",
+"username": "abc"
+}
+]
+},
+{
+"call": "create_account",
+"input": {
+"email": "ada@example.com",
+"username": "aaaaaaaaaaaaaaaaaaaa"
+},
+"output": [
+201,
+{
+"email": "ada@example.com",
+"username": "aaaaaaaaaaaaaaaaaaaa"
+}
+]
+},
+{
+"call": "rename_account",
+"input": {
+"email": "ada@example.com",
+"username": "aaaaaaaaaaaaaaaaaaaa"
+},
+"output": [
+200,
+{
+"username": "aaaaaaaaaaaaaaaaaaaa"
+}
+]
+},
+{
+"call": "invite_account",
+"input": {
+"email": "ada@example.com",
+"username": "aaaaaaaaaaaaaaaaaaaa"
+},
+"output": [
+202,
+{
+"email": "ada@example.com",
+"username": "aaaaaaaaaaaaaaaaaaaa"
+}
+]
+},
+{
+"call": "create_account",
+"input": {
+"email": "Ada@EXAMPLE.COM",
+"username": "aaaaaaaaaaaaaaaaaaaa"
+},
+"output": [
+201,
+{
+"email": "Ada@EXAMPLE.COM",
+"username": "aaaaaaaaaaaaaaaaaaaa"
+}
+]
+},
+{
+"call": "rename_account",
+"input": {
+"email": "Ada@EXAMPLE.COM",
+"username": "aaaaaaaaaaaaaaaaaaaa"
+},
+"output": [
+200,
+{
+"username": "aaaaaaaaaaaaaaaaaaaa"
+}
+]
+},
+{
+"call": "invite_account",
+"input": {
+"email": "Ada@EXAMPLE.COM",
+"username": "aaaaaaaaaaaaaaaaaaaa"
+},
+"output": [
+202,
+{
+"email": "ada@example.com",
+"username": "aaaaaaaaaaaaaaaaaaaa"
+}
+]
+},
+{
+"call": "create_account",
+"input": {
+"email": "no-at-sign",
+"username": "aaaaaaaaaaaaaaaaaaaa"
+},
+"output": [
+400,
+{
+"error": "invalid email"
+}
+]
+},
+{
+"call": "rename_account",
+"input": {
+"email": "no-at-sign",
+"username": "aaaaaaaaaaaaaaaaaaaa"
+},
+"output": [
+200,
+{
+"username": "aaaaaaaaaaaaaaaaaaaa"
+}
+]
+},
+{
+"call": "invite_account",
+"input": {
+"email": "no-at-sign",
+"username": "aaaaaaaaaaaaaaaaaaaa"
+},
+"output": [
+400,
+{
+"error": "invalid email"
+}
+]
+},
+{
+"call": "create_account",
+"input": {
+"email": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com",
+"username": "aaaaaaaaaaaaaaaaaaaa"
+},
+"output": [
+201,
+{
+"email": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com",
+"username": "aaaaaaaaaaaaaaaaaaaa"
+}
+]
+},
+{
+"call": "rename_account",
+"input": {
+"email": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com",
+"username": "aaaaaaaaaaaaaaaaaaaa"
+},
+"output": [
+200,
+{
+"username": "aaaaaaaaaaaaaaaaaaaa"
+}
+]
+},
+{
+"call": "invite_account",
+"input": {
+"email": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com",
+"username": "aaaaaaaaaaaaaaaaaaaa"
+},
+"output": [
+202,
+{
+"email": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com",
+"username": "aaaaaaaaaaaaaaaaaaaa"
+}
+]
+},
+{
+"call": "create_account",
+"input": {
+"email": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com",
+"username": "aaaaaaaaaaaaaaaaaaaa"
+},
+"output": [
+201,
+{
+"email": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com",
+"username": "aaaaaaaaaaaaaaaaaaaa"
+}
+]
+},
+{
+"call": "rename_account",
+"input": {
+"email": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com",
+"username": "aaaaaaaaaaaaaaaaaaaa"
+},
+"output": [
+200,
+{
+"username": "aaaaaaaaaaaaaaaaaaaa"
+}
+]
+},
+{
+"call": "invite_account",
+"input": {
+"email": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com",
+"username": "aaaaaaaaaaaaaaaaaaaa"
+},
+"output": [
+202,
+{
+"email": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com",
+"username": "aaaaaaaaaaaaaaaaaaaa"
+}
+]
+},
+{
+"call": "create_account",
+"input": {
+"email": "",
+"username": "aaaaaaaaaaaaaaaaaaaa"
+},
+"output": [
+400,
+{
+"error": "invalid email"
+}
+]
+},
+{
+"call": "rename_account",
+"input": {
+"email": "",
+"username": "aaaaaaaaaaaaaaaaaaaa"
+},
+"output": [
+200,
+{
+"username": "aaaaaaaaaaaaaaaaaaaa"
+}
+]
+},
+{
+"call": "invite_account",
+"input": {
+"email": "",
+"username": "aaaaaaaaaaaaaaaaaaaa"
+},
+"output": [
+400,
+{
+"error": "invalid email"
+}
+]
+},
+{
+"call": "create_account",
+"input": {
+"email": null,
+"username": "aaaaaaaaaaaaaaaaaaaa"
+},
+"output": [
+400,
+{
+"error": "invalid email"
+}
+]
+},
+{
+"call": "rename_account",
+"input": {
+"email": null,
+"username": "aaaaaaaaaaaaaaaaaaaa"
+},
+"output": [
+200,
+{
+"username": "aaaaaaaaaaaaaaaaaaaa"
+}
+]
+},
+{
+"call": "invite_account",
+"input": {
+"email": null,
+"username": "aaaaaaaaaaaaaaaaaaaa"
+},
+"output": [
+400,
+{
+"error": "invalid email"
+}
+]
+},
+{
+"call": "create_account",
+"input": {
+"email": " ada@example.com",
+"username": "aaaaaaaaaaaaaaaaaaaa"
+},
+"output": [
+201,
+{
+"email": " ada@example.com",
+"username": "aaaaaaaaaaaaaaaaaaaa"
+}
+]
+},
+{
+"call": "rename_account",
+"input": {
+"email": " ada@example.com",
+"username": "aaaaaaaaaaaaaaaaaaaa"
+},
+"output": [
+200,
+{
+"username": "aaaaaaaaaaaaaaaaaaaa"
+}
+]
+},
+{
+"call": "invite_account",
+"input": {
+"email": " ada@example.com",
+"username": "aaaaaaaaaaaaaaaaaaaa"
+},
+"output": [
+202,
+{
+"email": " ada@example.com",
+"username": "aaaaaaaaaaaaaaaaaaaa"
+}
+]
+},
+{
+"call": "create_account",
+"input": {
+"email": "ada@example.com",
+"username": "aaaaaaaaaaaaaaaaaaaaa"
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "rename_account",
+"input": {
+"email": "ada@example.com",
+"username": "aaaaaaaaaaaaaaaaaaaaa"
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "invite_account",
+"input": {
+"email": "ada@example.com",
+"username": "aaaaaaaaaaaaaaaaaaaaa"
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "create_account",
+"input": {
+"email": "Ada@EXAMPLE.COM",
+"username": "aaaaaaaaaaaaaaaaaaaaa"
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "rename_account",
+"input": {
+"email": "Ada@EXAMPLE.COM",
+"username": "aaaaaaaaaaaaaaaaaaaaa"
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "invite_account",
+"input": {
+"email": "Ada@EXAMPLE.COM",
+"username": "aaaaaaaaaaaaaaaaaaaaa"
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "create_account",
+"input": {
+"email": "no-at-sign",
+"username": "aaaaaaaaaaaaaaaaaaaaa"
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "rename_account",
+"input": {
+"email": "no-at-sign",
+"username": "aaaaaaaaaaaaaaaaaaaaa"
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "invite_account",
+"input": {
+"email": "no-at-sign",
+"username": "aaaaaaaaaaaaaaaaaaaaa"
+},
+"output": [
+400,
+{
+"error": "invalid email"
+}
+]
+},
+{
+"call": "create_account",
+"input": {
+"email": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com",
+"username": "aaaaaaaaaaaaaaaaaaaaa"
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "rename_account",
+"input": {
+"email": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com",
+"username": "aaaaaaaaaaaaaaaaaaaaa"
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "invite_account",
+"input": {
+"email": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com",
+"username": "aaaaaaaaaaaaaaaaaaaaa"
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "create_account",
+"input": {
+"email": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com",
+"username": "aaaaaaaaaaaaaaaaaaaaa"
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "rename_account",
+"input": {
+"email": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com",
+"username": "aaaaaaaaaaaaaaaaaaaaa"
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "invite_account",
+"input": {
+"email": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com",
+"username": "aaaaaaaaaaaaaaaaaaaaa"
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "create_account",
+"input": {
+"email": "",
+"username": "aaaaaaaaaaaaaaaaaaaaa"
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "rename_account",
+"input": {
+"email": "",
+"username": "aaaaaaaaaaaaaaaaaaaaa"
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "invite_account",
+"input": {
+"email": "",
+"username": "aaaaaaaaaaaaaaaaaaaaa"
+},
+"output": [
+400,
+{
+"error": "invalid email"
+}
+]
+},
+{
+"call": "create_account",
+"input": {
+"email": null,
+"username": "aaaaaaaaaaaaaaaaaaaaa"
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "rename_account",
+"input": {
+"email": null,
+"username": "aaaaaaaaaaaaaaaaaaaaa"
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "invite_account",
+"input": {
+"email": null,
+"username": "aaaaaaaaaaaaaaaaaaaaa"
+},
+"output": [
+400,
+{
+"error": "invalid email"
+}
+]
+},
+{
+"call": "create_account",
+"input": {
+"email": " ada@example.com",
+"username": "aaaaaaaaaaaaaaaaaaaaa"
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "rename_account",
+"input": {
+"email": " ada@example.com",
+"username": "aaaaaaaaaaaaaaaaaaaaa"
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "invite_account",
+"input": {
+"email": " ada@example.com",
+"username": "aaaaaaaaaaaaaaaaaaaaa"
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "create_account",
+"input": {
+"email": "ada@example.com",
+"username": "Ada"
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "rename_account",
+"input": {
+"email": "ada@example.com",
+"username": "Ada"
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "invite_account",
+"input": {
+"email": "ada@example.com",
+"username": "Ada"
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "create_account",
+"input": {
+"email": "Ada@EXAMPLE.COM",
+"username": "Ada"
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "rename_account",
+"input": {
+"email": "Ada@EXAMPLE.COM",
+"username": "Ada"
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "invite_account",
+"input": {
+"email": "Ada@EXAMPLE.COM",
+"username": "Ada"
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "create_account",
+"input": {
+"email": "no-at-sign",
+"username": "Ada"
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "rename_account",
+"input": {
+"email": "no-at-sign",
+"username": "Ada"
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "invite_account",
+"input": {
+"email": "no-at-sign",
+"username": "Ada"
+},
+"output": [
+400,
+{
+"error": "invalid email"
+}
+]
+},
+{
+"call": "create_account",
+"input": {
+"email": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com",
+"username": "Ada"
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "rename_account",
+"input": {
+"email": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com",
+"username": "Ada"
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "invite_account",
+"input": {
+"email": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com",
+"username": "Ada"
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "create_account",
+"input": {
+"email": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com",
+"username": "Ada"
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "rename_account",
+"input": {
+"email": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com",
+"username": "Ada"
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "invite_account",
+"input": {
+"email": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com",
+"username": "Ada"
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "create_account",
+"input": {
+"email": "",
+"username": "Ada"
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "rename_account",
+"input": {
+"email": "",
+"username": "Ada"
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "invite_account",
+"input": {
+"email": "",
+"username": "Ada"
+},
+"output": [
+400,
+{
+"error": "invalid email"
+}
+]
+},
+{
+"call": "create_account",
+"input": {
+"email": null,
+"username": "Ada"
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "rename_account",
+"input": {
+"email": null,
+"username": "Ada"
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "invite_account",
+"input": {
+"email": null,
+"username": "Ada"
+},
+"output": [
+400,
+{
+"error": "invalid email"
+}
+]
+},
+{
+"call": "create_account",
+"input": {
+"email": " ada@example.com",
+"username": "Ada"
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "rename_account",
+"input": {
+"email": " ada@example.com",
+"username": "Ada"
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "invite_account",
+"input": {
+"email": " ada@example.com",
+"username": "Ada"
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "create_account",
+"input": {
+"email": "ada@example.com",
+"username": "  ada_l  "
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "rename_account",
+"input": {
+"email": "ada@example.com",
+"username": "  ada_l  "
+},
+"output": [
+200,
+{
+"username": "ada_l"
+}
+]
+},
+{
+"call": "invite_account",
+"input": {
+"email": "ada@example.com",
+"username": "  ada_l  "
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "create_account",
+"input": {
+"email": "Ada@EXAMPLE.COM",
+"username": "  ada_l  "
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "rename_account",
+"input": {
+"email": "Ada@EXAMPLE.COM",
+"username": "  ada_l  "
+},
+"output": [
+200,
+{
+"username": "ada_l"
+}
+]
+},
+{
+"call": "invite_account",
+"input": {
+"email": "Ada@EXAMPLE.COM",
+"username": "  ada_l  "
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "create_account",
+"input": {
+"email": "no-at-sign",
+"username": "  ada_l  "
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "rename_account",
+"input": {
+"email": "no-at-sign",
+"username": "  ada_l  "
+},
+"output": [
+200,
+{
+"username": "ada_l"
+}
+]
+},
+{
+"call": "invite_account",
+"input": {
+"email": "no-at-sign",
+"username": "  ada_l  "
+},
+"output": [
+400,
+{
+"error": "invalid email"
+}
+]
+},
+{
+"call": "create_account",
+"input": {
+"email": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com",
+"username": "  ada_l  "
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "rename_account",
+"input": {
+"email": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com",
+"username": "  ada_l  "
+},
+"output": [
+200,
+{
+"username": "ada_l"
+}
+]
+},
+{
+"call": "invite_account",
+"input": {
+"email": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com",
+"username": "  ada_l  "
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "create_account",
+"input": {
+"email": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com",
+"username": "  ada_l  "
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "rename_account",
+"input": {
+"email": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com",
+"username": "  ada_l  "
+},
+"output": [
+200,
+{
+"username": "ada_l"
+}
+]
+},
+{
+"call": "invite_account",
+"input": {
+"email": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com",
+"username": "  ada_l  "
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "create_account",
+"input": {
+"email": "",
+"username": "  ada_l  "
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "rename_account",
+"input": {
+"email": "",
+"username": "  ada_l  "
+},
+"output": [
+200,
+{
+"username": "ada_l"
+}
+]
+},
+{
+"call": "invite_account",
+"input": {
+"email": "",
+"username": "  ada_l  "
+},
+"output": [
+400,
+{
+"error": "invalid email"
+}
+]
+},
+{
+"call": "create_account",
+"input": {
+"email": null,
+"username": "  ada_l  "
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "rename_account",
+"input": {
+"email": null,
+"username": "  ada_l  "
+},
+"output": [
+200,
+{
+"username": "ada_l"
+}
+]
+},
+{
+"call": "invite_account",
+"input": {
+"email": null,
+"username": "  ada_l  "
+},
+"output": [
+400,
+{
+"error": "invalid email"
+}
+]
+},
+{
+"call": "create_account",
+"input": {
+"email": " ada@example.com",
+"username": "  ada_l  "
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "rename_account",
+"input": {
+"email": " ada@example.com",
+"username": "  ada_l  "
+},
+"output": [
+200,
+{
+"username": "ada_l"
+}
+]
+},
+{
+"call": "invite_account",
+"input": {
+"email": " ada@example.com",
+"username": "  ada_l  "
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "create_account",
+"input": {
+"email": "ada@example.com",
+"username": "ada l"
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "rename_account",
+"input": {
+"email": "ada@example.com",
+"username": "ada l"
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "invite_account",
+"input": {
+"email": "ada@example.com",
+"username": "ada l"
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "create_account",
+"input": {
+"email": "Ada@EXAMPLE.COM",
+"username": "ada l"
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "rename_account",
+"input": {
+"email": "Ada@EXAMPLE.COM",
+"username": "ada l"
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "invite_account",
+"input": {
+"email": "Ada@EXAMPLE.COM",
+"username": "ada l"
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "create_account",
+"input": {
+"email": "no-at-sign",
+"username": "ada l"
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "rename_account",
+"input": {
+"email": "no-at-sign",
+"username": "ada l"
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "invite_account",
+"input": {
+"email": "no-at-sign",
+"username": "ada l"
+},
+"output": [
+400,
+{
+"error": "invalid email"
+}
+]
+},
+{
+"call": "create_account",
+"input": {
+"email": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com",
+"username": "ada l"
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "rename_account",
+"input": {
+"email": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com",
+"username": "ada l"
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "invite_account",
+"input": {
+"email": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com",
+"username": "ada l"
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "create_account",
+"input": {
+"email": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com",
+"username": "ada l"
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "rename_account",
+"input": {
+"email": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com",
+"username": "ada l"
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "invite_account",
+"input": {
+"email": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com",
+"username": "ada l"
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "create_account",
+"input": {
+"email": "",
+"username": "ada l"
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "rename_account",
+"input": {
+"email": "",
+"username": "ada l"
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "invite_account",
+"input": {
+"email": "",
+"username": "ada l"
+},
+"output": [
+400,
+{
+"error": "invalid email"
+}
+]
+},
+{
+"call": "create_account",
+"input": {
+"email": null,
+"username": "ada l"
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "rename_account",
+"input": {
+"email": null,
+"username": "ada l"
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "invite_account",
+"input": {
+"email": null,
+"username": "ada l"
+},
+"output": [
+400,
+{
+"error": "invalid email"
+}
+]
+},
+{
+"call": "create_account",
+"input": {
+"email": " ada@example.com",
+"username": "ada l"
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "rename_account",
+"input": {
+"email": " ada@example.com",
+"username": "ada l"
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "invite_account",
+"input": {
+"email": " ada@example.com",
+"username": "ada l"
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "create_account",
+"input": {
+"email": "ada@example.com",
+"username": ""
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "rename_account",
+"input": {
+"email": "ada@example.com",
+"username": ""
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "invite_account",
+"input": {
+"email": "ada@example.com",
+"username": ""
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "create_account",
+"input": {
+"email": "Ada@EXAMPLE.COM",
+"username": ""
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "rename_account",
+"input": {
+"email": "Ada@EXAMPLE.COM",
+"username": ""
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "invite_account",
+"input": {
+"email": "Ada@EXAMPLE.COM",
+"username": ""
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "create_account",
+"input": {
+"email": "no-at-sign",
+"username": ""
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "rename_account",
+"input": {
+"email": "no-at-sign",
+"username": ""
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "invite_account",
+"input": {
+"email": "no-at-sign",
+"username": ""
+},
+"output": [
+400,
+{
+"error": "invalid email"
+}
+]
+},
+{
+"call": "create_account",
+"input": {
+"email": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com",
+"username": ""
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "rename_account",
+"input": {
+"email": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com",
+"username": ""
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "invite_account",
+"input": {
+"email": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com",
+"username": ""
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "create_account",
+"input": {
+"email": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com",
+"username": ""
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "rename_account",
+"input": {
+"email": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com",
+"username": ""
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "invite_account",
+"input": {
+"email": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com",
+"username": ""
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "create_account",
+"input": {
+"email": "",
+"username": ""
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "rename_account",
+"input": {
+"email": "",
+"username": ""
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "invite_account",
+"input": {
+"email": "",
+"username": ""
+},
+"output": [
+400,
+{
+"error": "invalid email"
+}
+]
+},
+{
+"call": "create_account",
+"input": {
+"email": null,
+"username": ""
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "rename_account",
+"input": {
+"email": null,
+"username": ""
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "invite_account",
+"input": {
+"email": null,
+"username": ""
+},
+"output": [
+400,
+{
+"error": "invalid email"
+}
+]
+},
+{
+"call": "create_account",
+"input": {
+"email": " ada@example.com",
+"username": ""
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "rename_account",
+"input": {
+"email": " ada@example.com",
+"username": ""
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "invite_account",
+"input": {
+"email": " ada@example.com",
+"username": ""
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "create_account",
+"input": {
+"email": "ada@example.com",
+"username": null
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "rename_account",
+"input": {
+"email": "ada@example.com",
+"username": null
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "invite_account",
+"input": {
+"email": "ada@example.com",
+"username": null
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "create_account",
+"input": {
+"email": "Ada@EXAMPLE.COM",
+"username": null
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "rename_account",
+"input": {
+"email": "Ada@EXAMPLE.COM",
+"username": null
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "invite_account",
+"input": {
+"email": "Ada@EXAMPLE.COM",
+"username": null
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "create_account",
+"input": {
+"email": "no-at-sign",
+"username": null
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "rename_account",
+"input": {
+"email": "no-at-sign",
+"username": null
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "invite_account",
+"input": {
+"email": "no-at-sign",
+"username": null
+},
+"output": [
+400,
+{
+"error": "invalid email"
+}
+]
+},
+{
+"call": "create_account",
+"input": {
+"email": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com",
+"username": null
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "rename_account",
+"input": {
+"email": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com",
+"username": null
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "invite_account",
+"input": {
+"email": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com",
+"username": null
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "create_account",
+"input": {
+"email": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com",
+"username": null
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "rename_account",
+"input": {
+"email": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com",
+"username": null
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "invite_account",
+"input": {
+"email": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com",
+"username": null
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "create_account",
+"input": {
+"email": "",
+"username": null
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "rename_account",
+"input": {
+"email": "",
+"username": null
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "invite_account",
+"input": {
+"email": "",
+"username": null
+},
+"output": [
+400,
+{
+"error": "invalid email"
+}
+]
+},
+{
+"call": "create_account",
+"input": {
+"email": null,
+"username": null
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "rename_account",
+"input": {
+"email": null,
+"username": null
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "invite_account",
+"input": {
+"email": null,
+"username": null
+},
+"output": [
+400,
+{
+"error": "invalid email"
+}
+]
+},
+{
+"call": "create_account",
+"input": {
+"email": " ada@example.com",
+"username": null
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "rename_account",
+"input": {
+"email": " ada@example.com",
+"username": null
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "invite_account",
+"input": {
+"email": " ada@example.com",
+"username": null
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "create_account",
+"input": {
+"email": "ada@example.com",
+"username": 7
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "rename_account",
+"input": {
+"email": "ada@example.com",
+"username": 7
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "invite_account",
+"input": {
+"email": "ada@example.com",
+"username": 7
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "create_account",
+"input": {
+"email": "Ada@EXAMPLE.COM",
+"username": 7
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "rename_account",
+"input": {
+"email": "Ada@EXAMPLE.COM",
+"username": 7
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "invite_account",
+"input": {
+"email": "Ada@EXAMPLE.COM",
+"username": 7
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "create_account",
+"input": {
+"email": "no-at-sign",
+"username": 7
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "rename_account",
+"input": {
+"email": "no-at-sign",
+"username": 7
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "invite_account",
+"input": {
+"email": "no-at-sign",
+"username": 7
+},
+"output": [
+400,
+{
+"error": "invalid email"
+}
+]
+},
+{
+"call": "create_account",
+"input": {
+"email": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com",
+"username": 7
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "rename_account",
+"input": {
+"email": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com",
+"username": 7
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "invite_account",
+"input": {
+"email": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com",
+"username": 7
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "create_account",
+"input": {
+"email": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com",
+"username": 7
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "rename_account",
+"input": {
+"email": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com",
+"username": 7
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "invite_account",
+"input": {
+"email": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com",
+"username": 7
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "create_account",
+"input": {
+"email": "",
+"username": 7
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "rename_account",
+"input": {
+"email": "",
+"username": 7
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "invite_account",
+"input": {
+"email": "",
+"username": 7
+},
+"output": [
+400,
+{
+"error": "invalid email"
+}
+]
+},
+{
+"call": "create_account",
+"input": {
+"email": null,
+"username": 7
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "rename_account",
+"input": {
+"email": null,
+"username": 7
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "invite_account",
+"input": {
+"email": null,
+"username": 7
+},
+"output": [
+400,
+{
+"error": "invalid email"
+}
+]
+},
+{
+"call": "create_account",
+"input": {
+"email": " ada@example.com",
+"username": 7
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "rename_account",
+"input": {
+"email": " ada@example.com",
+"username": 7
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "invite_account",
+"input": {
+"email": " ada@example.com",
+"username": 7
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "create_account",
+"input": {
+"email": "ada@example.com",
+"username": "x_9_y"
+},
+"output": [
+201,
+{
+"email": "ada@example.com",
+"username": "x_9_y"
+}
+]
+},
+{
+"call": "rename_account",
+"input": {
+"email": "ada@example.com",
+"username": "x_9_y"
+},
+"output": [
+200,
+{
+"username": "x_9_y"
+}
+]
+},
+{
+"call": "invite_account",
+"input": {
+"email": "ada@example.com",
+"username": "x_9_y"
+},
+"output": [
+202,
+{
+"email": "ada@example.com",
+"username": "x_9_y"
+}
+]
+},
+{
+"call": "create_account",
+"input": {
+"email": "Ada@EXAMPLE.COM",
+"username": "x_9_y"
+},
+"output": [
+201,
+{
+"email": "Ada@EXAMPLE.COM",
+"username": "x_9_y"
+}
+]
+},
+{
+"call": "rename_account",
+"input": {
+"email": "Ada@EXAMPLE.COM",
+"username": "x_9_y"
+},
+"output": [
+200,
+{
+"username": "x_9_y"
+}
+]
+},
+{
+"call": "invite_account",
+"input": {
+"email": "Ada@EXAMPLE.COM",
+"username": "x_9_y"
+},
+"output": [
+202,
+{
+"email": "ada@example.com",
+"username": "x_9_y"
+}
+]
+},
+{
+"call": "create_account",
+"input": {
+"email": "no-at-sign",
+"username": "x_9_y"
+},
+"output": [
+400,
+{
+"error": "invalid email"
+}
+]
+},
+{
+"call": "rename_account",
+"input": {
+"email": "no-at-sign",
+"username": "x_9_y"
+},
+"output": [
+200,
+{
+"username": "x_9_y"
+}
+]
+},
+{
+"call": "invite_account",
+"input": {
+"email": "no-at-sign",
+"username": "x_9_y"
+},
+"output": [
+400,
+{
+"error": "invalid email"
+}
+]
+},
+{
+"call": "create_account",
+"input": {
+"email": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com",
+"username": "x_9_y"
+},
+"output": [
+201,
+{
+"email": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com",
+"username": "x_9_y"
+}
+]
+},
+{
+"call": "rename_account",
+"input": {
+"email": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com",
+"username": "x_9_y"
+},
+"output": [
+200,
+{
+"username": "x_9_y"
+}
+]
+},
+{
+"call": "invite_account",
+"input": {
+"email": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com",
+"username": "x_9_y"
+},
+"output": [
+202,
+{
+"email": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com",
+"username": "x_9_y"
+}
+]
+},
+{
+"call": "create_account",
+"input": {
+"email": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com",
+"username": "x_9_y"
+},
+"output": [
+201,
+{
+"email": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com",
+"username": "x_9_y"
+}
+]
+},
+{
+"call": "rename_account",
+"input": {
+"email": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com",
+"username": "x_9_y"
+},
+"output": [
+200,
+{
+"username": "x_9_y"
+}
+]
+},
+{
+"call": "invite_account",
+"input": {
+"email": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com",
+"username": "x_9_y"
+},
+"output": [
+202,
+{
+"email": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com",
+"username": "x_9_y"
+}
+]
+},
+{
+"call": "create_account",
+"input": {
+"email": "",
+"username": "x_9_y"
+},
+"output": [
+400,
+{
+"error": "invalid email"
+}
+]
+},
+{
+"call": "rename_account",
+"input": {
+"email": "",
+"username": "x_9_y"
+},
+"output": [
+200,
+{
+"username": "x_9_y"
+}
+]
+},
+{
+"call": "invite_account",
+"input": {
+"email": "",
+"username": "x_9_y"
+},
+"output": [
+400,
+{
+"error": "invalid email"
+}
+]
+},
+{
+"call": "create_account",
+"input": {
+"email": null,
+"username": "x_9_y"
+},
+"output": [
+400,
+{
+"error": "invalid email"
+}
+]
+},
+{
+"call": "rename_account",
+"input": {
+"email": null,
+"username": "x_9_y"
+},
+"output": [
+200,
+{
+"username": "x_9_y"
+}
+]
+},
+{
+"call": "invite_account",
+"input": {
+"email": null,
+"username": "x_9_y"
+},
+"output": [
+400,
+{
+"error": "invalid email"
+}
+]
+},
+{
+"call": "create_account",
+"input": {
+"email": " ada@example.com",
+"username": "x_9_y"
+},
+"output": [
+201,
+{
+"email": " ada@example.com",
+"username": "x_9_y"
+}
+]
+},
+{
+"call": "rename_account",
+"input": {
+"email": " ada@example.com",
+"username": "x_9_y"
+},
+"output": [
+200,
+{
+"username": "x_9_y"
+}
+]
+},
+{
+"call": "invite_account",
+"input": {
+"email": " ada@example.com",
+"username": "x_9_y"
+},
+"output": [
+202,
+{
+"email": " ada@example.com",
+"username": "x_9_y"
+}
+]
+},
+{
+"call": "create_account",
+"input": {},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "rename_account",
+"input": {},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "invite_account",
+"input": {},
+"output": [
+400,
+{
+"error": "invalid email"
+}
+]
+},
+{
+"call": "create_account",
+"input": {
+"username": "ada_l"
+},
+"output": [
+400,
+{
+"error": "invalid email"
+}
+]
+},
+{
+"call": "rename_account",
+"input": {
+"username": "ada_l"
+},
+"output": [
+200,
+{
+"username": "ada_l"
+}
+]
+},
+{
+"call": "invite_account",
+"input": {
+"username": "ada_l"
+},
+"output": [
+400,
+{
+"error": "invalid email"
+}
+]
+},
+{
+"call": "create_account",
+"input": {
+"email": "ada@example.com"
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "rename_account",
+"input": {
+"email": "ada@example.com"
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "invite_account",
+"input": {
+"email": "ada@example.com"
+},
+"output": [
+400,
+{
+"error": "invalid username"
+}
+]
+},
+{
+"call": "bulk_create",
+"input": [
+{
+"email": "ada@example.com",
+"username": "ada_l"
+},
+{
+"email": "Ada@EXAMPLE.COM",
+"username": "ada_l"
+},
+{
+"email": "no-at-sign",
+"username": "ada_l"
+},
+{
+"email": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com",
+"username": "ada_l"
+},
+{
+"email": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com",
+"username": "ada_l"
+},
+{
+"email": "",
+"username": "ada_l"
+},
+{
+"email": null,
+"username": "ada_l"
+},
+{
+"email": " ada@example.com",
+"username": "ada_l"
+},
+{
+"email": "ada@example.com",
+"username": "ab"
+},
+{
+"email": "Ada@EXAMPLE.COM",
+"username": "ab"
+},
+{
+"email": "no-at-sign",
+"username": "ab"
+},
+{
+"email": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com",
+"username": "ab"
+},
+{
+"email": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com",
+"username": "ab"
+},
+{
+"email": "",
+"username": "ab"
+},
+{
+"email": null,
+"username": "ab"
+},
+{
+"email": " ada@example.com",
+"username": "ab"
+},
+{
+"email": "ada@example.com",
+"username": "abc"
+},
+{
+"email": "Ada@EXAMPLE.COM",
+"username": "abc"
+},
+{
+"email": "no-at-sign",
+"username": "abc"
+},
+{
+"email": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com",
+"username": "abc"
+},
+{
+"email": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com",
+"username": "abc"
+},
+{
+"email": "",
+"username": "abc"
+},
+{
+"email": null,
+"username": "abc"
+},
+{
+"email": " ada@example.com",
+"username": "abc"
+},
+{
+"email": "ada@example.com",
+"username": "aaaaaaaaaaaaaaaaaaaa"
+},
+{
+"email": "Ada@EXAMPLE.COM",
+"username": "aaaaaaaaaaaaaaaaaaaa"
+},
+{
+"email": "no-at-sign",
+"username": "aaaaaaaaaaaaaaaaaaaa"
+},
+{
+"email": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com",
+"username": "aaaaaaaaaaaaaaaaaaaa"
+},
+{
+"email": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com",
+"username": "aaaaaaaaaaaaaaaaaaaa"
+},
+{
+"email": "",
+"username": "aaaaaaaaaaaaaaaaaaaa"
+},
+{
+"email": null,
+"username": "aaaaaaaaaaaaaaaaaaaa"
+},
+{
+"email": " ada@example.com",
+"username": "aaaaaaaaaaaaaaaaaaaa"
+},
+{
+"email": "ada@example.com",
+"username": "aaaaaaaaaaaaaaaaaaaaa"
+},
+{
+"email": "Ada@EXAMPLE.COM",
+"username": "aaaaaaaaaaaaaaaaaaaaa"
+},
+{
+"email": "no-at-sign",
+"username": "aaaaaaaaaaaaaaaaaaaaa"
+},
+{
+"email": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com",
+"username": "aaaaaaaaaaaaaaaaaaaaa"
+},
+{
+"email": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com",
+"username": "aaaaaaaaaaaaaaaaaaaaa"
+},
+{
+"email": "",
+"username": "aaaaaaaaaaaaaaaaaaaaa"
+},
+{
+"email": null,
+"username": "aaaaaaaaaaaaaaaaaaaaa"
+},
+{
+"email": " ada@example.com",
+"username": "aaaaaaaaaaaaaaaaaaaaa"
+},
+{
+"email": "ada@example.com",
+"username": "Ada"
+},
+{
+"email": "Ada@EXAMPLE.COM",
+"username": "Ada"
+},
+{
+"email": "no-at-sign",
+"username": "Ada"
+},
+{
+"email": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com",
+"username": "Ada"
+},
+{
+"email": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com",
+"username": "Ada"
+},
+{
+"email": "",
+"username": "Ada"
+},
+{
+"email": null,
+"username": "Ada"
+},
+{
+"email": " ada@example.com",
+"username": "Ada"
+},
+{
+"email": "ada@example.com",
+"username": "  ada_l  "
+},
+{
+"email": "Ada@EXAMPLE.COM",
+"username": "  ada_l  "
+},
+{
+"email": "no-at-sign",
+"username": "  ada_l  "
+},
+{
+"email": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com",
+"username": "  ada_l  "
+},
+{
+"email": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com",
+"username": "  ada_l  "
+},
+{
+"email": "",
+"username": "  ada_l  "
+},
+{
+"email": null,
+"username": "  ada_l  "
+},
+{
+"email": " ada@example.com",
+"username": "  ada_l  "
+},
+{
+"email": "ada@example.com",
+"username": "ada l"
+},
+{
+"email": "Ada@EXAMPLE.COM",
+"username": "ada l"
+},
+{
+"email": "no-at-sign",
+"username": "ada l"
+},
+{
+"email": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com",
+"username": "ada l"
+},
+{
+"email": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com",
+"username": "ada l"
+},
+{
+"email": "",
+"username": "ada l"
+},
+{
+"email": null,
+"username": "ada l"
+},
+{
+"email": " ada@example.com",
+"username": "ada l"
+},
+{
+"email": "ada@example.com",
+"username": ""
+},
+{
+"email": "Ada@EXAMPLE.COM",
+"username": ""
+},
+{
+"email": "no-at-sign",
+"username": ""
+},
+{
+"email": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com",
+"username": ""
+},
+{
+"email": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com",
+"username": ""
+},
+{
+"email": "",
+"username": ""
+},
+{
+"email": null,
+"username": ""
+},
+{
+"email": " ada@example.com",
+"username": ""
+},
+{
+"email": "ada@example.com",
+"username": null
+},
+{
+"email": "Ada@EXAMPLE.COM",
+"username": null
+},
+{
+"email": "no-at-sign",
+"username": null
+},
+{
+"email": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com",
+"username": null
+},
+{
+"email": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com",
+"username": null
+},
+{
+"email": "",
+"username": null
+},
+{
+"email": null,
+"username": null
+},
+{
+"email": " ada@example.com",
+"username": null
+},
+{
+"email": "ada@example.com",
+"username": 7
+},
+{
+"email": "Ada@EXAMPLE.COM",
+"username": 7
+},
+{
+"email": "no-at-sign",
+"username": 7
+},
+{
+"email": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com",
+"username": 7
+},
+{
+"email": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com",
+"username": 7
+},
+{
+"email": "",
+"username": 7
+},
+{
+"email": null,
+"username": 7
+},
+{
+"email": " ada@example.com",
+"username": 7
+},
+{
+"email": "ada@example.com",
+"username": "x_9_y"
+},
+{
+"email": "Ada@EXAMPLE.COM",
+"username": "x_9_y"
+},
+{
+"email": "no-at-sign",
+"username": "x_9_y"
+},
+{
+"email": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com",
+"username": "x_9_y"
+},
+{
+"email": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com",
+"username": "x_9_y"
+},
+{
+"email": "",
+"username": "x_9_y"
+},
+{
+"email": null,
+"username": "x_9_y"
+},
+{
+"email": " ada@example.com",
+"username": "x_9_y"
+},
+{},
+{
+"username": "ada_l"
+},
+{
+"email": "ada@example.com"
+}
+],
+"output": [
+201,
+201,
+400,
+201,
+201,
+400,
+400,
+201,
+400,
+400,
+400,
+400,
+400,
+400,
+400,
+400,
+201,
+201,
+400,
+201,
+201,
+400,
+400,
+201,
+201,
+201,
+400,
+201,
+201,
+400,
+400,
+201,
+400,
+400,
+400,
+400,
+400,
+400,
+400,
+400,
+400,
+400,
+400,
+400,
+400,
+400,
+400,
+400,
+400,
+400,
+400,
+400,
+400,
+400,
+400,
+400,
+400,
+400,
+400,
+400,
+400,
+400,
+400,
+400,
+400,
+400,
+400,
+400,
+400,
+400,
+400,
+400,
+400,
+400,
+400,
+400,
+400,
+400,
+400,
+400,
+400,
+400,
+400,
+400,
+400,
+400,
+400,
+400,
+201,
+201,
+400,
+201,
+201,
+400,
+400,
+201,
+400,
+400,
+400
+]
+},
+{
+"call": "bulk_invite",
+"input": [
+{
+"email": "ada@example.com",
+"username": "ada_l"
+},
+{
+"email": "Ada@EXAMPLE.COM",
+"username": "ada_l"
+},
+{
+"email": "no-at-sign",
+"username": "ada_l"
+},
+{
+"email": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com",
+"username": "ada_l"
+},
+{
+"email": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com",
+"username": "ada_l"
+},
+{
+"email": "",
+"username": "ada_l"
+},
+{
+"email": null,
+"username": "ada_l"
+},
+{
+"email": " ada@example.com",
+"username": "ada_l"
+},
+{
+"email": "ada@example.com",
+"username": "ab"
+},
+{
+"email": "Ada@EXAMPLE.COM",
+"username": "ab"
+},
+{
+"email": "no-at-sign",
+"username": "ab"
+},
+{
+"email": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com",
+"username": "ab"
+},
+{
+"email": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com",
+"username": "ab"
+},
+{
+"email": "",
+"username": "ab"
+},
+{
+"email": null,
+"username": "ab"
+},
+{
+"email": " ada@example.com",
+"username": "ab"
+},
+{
+"email": "ada@example.com",
+"username": "abc"
+},
+{
+"email": "Ada@EXAMPLE.COM",
+"username": "abc"
+},
+{
+"email": "no-at-sign",
+"username": "abc"
+},
+{
+"email": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com",
+"username": "abc"
+},
+{
+"email": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com",
+"username": "abc"
+},
+{
+"email": "",
+"username": "abc"
+},
+{
+"email": null,
+"username": "abc"
+},
+{
+"email": " ada@example.com",
+"username": "abc"
+},
+{
+"email": "ada@example.com",
+"username": "aaaaaaaaaaaaaaaaaaaa"
+},
+{
+"email": "Ada@EXAMPLE.COM",
+"username": "aaaaaaaaaaaaaaaaaaaa"
+},
+{
+"email": "no-at-sign",
+"username": "aaaaaaaaaaaaaaaaaaaa"
+},
+{
+"email": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com",
+"username": "aaaaaaaaaaaaaaaaaaaa"
+},
+{
+"email": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com",
+"username": "aaaaaaaaaaaaaaaaaaaa"
+},
+{
+"email": "",
+"username": "aaaaaaaaaaaaaaaaaaaa"
+},
+{
+"email": null,
+"username": "aaaaaaaaaaaaaaaaaaaa"
+},
+{
+"email": " ada@example.com",
+"username": "aaaaaaaaaaaaaaaaaaaa"
+},
+{
+"email": "ada@example.com",
+"username": "aaaaaaaaaaaaaaaaaaaaa"
+},
+{
+"email": "Ada@EXAMPLE.COM",
+"username": "aaaaaaaaaaaaaaaaaaaaa"
+},
+{
+"email": "no-at-sign",
+"username": "aaaaaaaaaaaaaaaaaaaaa"
+},
+{
+"email": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com",
+"username": "aaaaaaaaaaaaaaaaaaaaa"
+},
+{
+"email": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com",
+"username": "aaaaaaaaaaaaaaaaaaaaa"
+},
+{
+"email": "",
+"username": "aaaaaaaaaaaaaaaaaaaaa"
+},
+{
+"email": null,
+"username": "aaaaaaaaaaaaaaaaaaaaa"
+},
+{
+"email": " ada@example.com",
+"username": "aaaaaaaaaaaaaaaaaaaaa"
+},
+{
+"email": "ada@example.com",
+"username": "Ada"
+},
+{
+"email": "Ada@EXAMPLE.COM",
+"username": "Ada"
+},
+{
+"email": "no-at-sign",
+"username": "Ada"
+},
+{
+"email": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com",
+"username": "Ada"
+},
+{
+"email": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com",
+"username": "Ada"
+},
+{
+"email": "",
+"username": "Ada"
+},
+{
+"email": null,
+"username": "Ada"
+},
+{
+"email": " ada@example.com",
+"username": "Ada"
+},
+{
+"email": "ada@example.com",
+"username": "  ada_l  "
+},
+{
+"email": "Ada@EXAMPLE.COM",
+"username": "  ada_l  "
+},
+{
+"email": "no-at-sign",
+"username": "  ada_l  "
+},
+{
+"email": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com",
+"username": "  ada_l  "
+},
+{
+"email": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com",
+"username": "  ada_l  "
+},
+{
+"email": "",
+"username": "  ada_l  "
+},
+{
+"email": null,
+"username": "  ada_l  "
+},
+{
+"email": " ada@example.com",
+"username": "  ada_l  "
+},
+{
+"email": "ada@example.com",
+"username": "ada l"
+},
+{
+"email": "Ada@EXAMPLE.COM",
+"username": "ada l"
+},
+{
+"email": "no-at-sign",
+"username": "ada l"
+},
+{
+"email": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com",
+"username": "ada l"
+},
+{
+"email": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com",
+"username": "ada l"
+},
+{
+"email": "",
+"username": "ada l"
+},
+{
+"email": null,
+"username": "ada l"
+},
+{
+"email": " ada@example.com",
+"username": "ada l"
+},
+{
+"email": "ada@example.com",
+"username": ""
+},
+{
+"email": "Ada@EXAMPLE.COM",
+"username": ""
+},
+{
+"email": "no-at-sign",
+"username": ""
+},
+{
+"email": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com",
+"username": ""
+},
+{
+"email": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com",
+"username": ""
+},
+{
+"email": "",
+"username": ""
+},
+{
+"email": null,
+"username": ""
+},
+{
+"email": " ada@example.com",
+"username": ""
+},
+{
+"email": "ada@example.com",
+"username": null
+},
+{
+"email": "Ada@EXAMPLE.COM",
+"username": null
+},
+{
+"email": "no-at-sign",
+"username": null
+},
+{
+"email": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com",
+"username": null
+},
+{
+"email": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com",
+"username": null
+},
+{
+"email": "",
+"username": null
+},
+{
+"email": null,
+"username": null
+},
+{
+"email": " ada@example.com",
+"username": null
+},
+{
+"email": "ada@example.com",
+"username": 7
+},
+{
+"email": "Ada@EXAMPLE.COM",
+"username": 7
+},
+{
+"email": "no-at-sign",
+"username": 7
+},
+{
+"email": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com",
+"username": 7
+},
+{
+"email": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com",
+"username": 7
+},
+{
+"email": "",
+"username": 7
+},
+{
+"email": null,
+"username": 7
+},
+{
+"email": " ada@example.com",
+"username": 7
+},
+{
+"email": "ada@example.com",
+"username": "x_9_y"
+},
+{
+"email": "Ada@EXAMPLE.COM",
+"username": "x_9_y"
+},
+{
+"email": "no-at-sign",
+"username": "x_9_y"
+},
+{
+"email": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com",
+"username": "x_9_y"
+},
+{
+"email": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com",
+"username": "x_9_y"
+},
+{
+"email": "",
+"username": "x_9_y"
+},
+{
+"email": null,
+"username": "x_9_y"
+},
+{
+"email": " ada@example.com",
+"username": "x_9_y"
+},
+{},
+{
+"username": "ada_l"
+},
+{
+"email": "ada@example.com"
+}
+],
+"output": [
+"ada@example.com",
+"ada@example.com",
+"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com",
+"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com",
+" ada@example.com",
+"ada@example.com",
+"ada@example.com",
+"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com",
+"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com",
+" ada@example.com",
+"ada@example.com",
+"ada@example.com",
+"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com",
+"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com",
+" ada@example.com",
+"ada@example.com",
+"ada@example.com",
+"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com",
+"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.com",
+" ada@example.com"
+]
+}
+]

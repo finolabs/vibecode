@@ -1,5 +1,7 @@
 # Shared sandbox for delegated runs (macOS)
 
+The agent passes preview tokens and digests between commands. Never ask the user to type one. If the host denies the approved write, give the user one complete command to copy, with all paths and values filled in.
+
 Offer from `setup delegation` as its own consent, after the load guard. Skip it on Linux, where every covered run would be refused, unless existing sandbox settings need removal. Each question offers neutral Yes and No with none preselected; a default, a skipped or an unclear answer is not consent.
 
 1. Find the Antigravity desktop script when the user runs Antigravity through the desktop app: the real path of `scripts/desktop.mjs` in the installed `agybird` skill or plugin. Without it, desktop runs are refused while the sandbox is on; say so.
@@ -28,10 +30,10 @@ Enforcers: `sandbox_setup.py` for the path rules, the dry run, the stored privat
 
 Offer the add step after enabling the shared sandbox, or when revisiting setup with it on. Offering the step is advisory (agent judgment). Offer removal even with the sandbox off. For the default Claude Code install omit `--install`. For a listed install pass `--install <claude install name>` to each preview.
 
-Run `python3 -I <this skill folder>/scripts/claude_rules_setup.py preview [--install <name>] --family <family>` for the selected families with recorded executables (Codex and headless Antigravity). Repeat `--family` for both. Show the rules to add, with and without a hard cap. If the preview reports no change, there is nothing to approve.
+Run `python3 -I <this skill folder>/scripts/claude_rules_setup.py preview [--install <name>] --family <family>` for the selected families (Codex and headless Antigravity). Repeat `--family` for both. Show the rules to add, with and without a hard cap. If the preview reports no change, there is nothing to approve.
 
 "Allow dispatches for <families> through the wrapper shown, without a Claude Code permission prompt?"
-Yes: Add the shown rules to this install. Each rule names this wrapper and one family, followed by a dispatch id, an optional cap, and the recorded executable with `exec` (Codex) or `-p` (headless Antigravity). A coordinator may choose the remaining child arguments, including a sandbox bypass flag. The wrapper checks the dispatch id and executable and refuses a bypass outside `srt`. Claude Code controls permission for shell operations around the wrapper.
+Yes: Add the shown rules to this install. Each rule names this wrapper and one family, followed by a dispatch id, an optional cap, and the command name with `exec` (Codex) or `-p` (headless Antigravity). A coordinator may choose the remaining child arguments, including a sandbox bypass flag. The wrapper checks the dispatch id and executable and refuses a bypass outside `srt`. Claude Code controls permission for shell operations around the wrapper.
 No: Keep the current permissions.
 Undo: Preview removal of all this plugin's dispatch rules in this install, including stale rules, then confirm.
 Choices: "Yes, add the rules" / "No, keep current permissions"

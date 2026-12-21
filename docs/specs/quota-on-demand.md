@@ -43,10 +43,7 @@ Claude Code [official hooks docs](https://code.claude.com/docs/en/hooks.md), res
 - The session-start and `PostToolUse` hooks stop starting workers: they keep reading the cache only. The worker
   code, its nonce guard (`FNL_QUOTA_WORKER`, imported today by `session_start.py`, `metrics_hook.py`, `update_check.py`, `auto_gate_hook.py` and `precompact.py`) and its tests are removed, each importer updated; the guard test that no hook starts a
   worker is kept and strengthened (no hook starts any process).
-- `delegate` Route step 4 now says: before routing, for each candidate family run
-  `quota_probe.py read --family <f>` (advisory, agent judgment; the script enforces the age, backoff and limits),
-  then `quota_probe.py status`; honor markers (part B); a reading with a future measurement or any group reset that has passed is `unverified`; the user's own
-  statement wins. A delegated headless run reads and does not start readings (advisory, agent judgment; the script enforces the age and busy rules for everyone). Autopilot (`autopilot.md`) stops on a missing reading, so it runs `read` first.
+- Owner decision, 19/12/2026. With the probe on, `route_pick.py pick` and `ledger.py start` read quota in process for each candidate family and the dispatched family, respectively, when its cached reading is older than 30 minutes or missing. An install still without a successful reading of at most 30 minutes is dropped from the pick and refused at start. An install with no plan limits and a run covered by the owner's quota exception pass the freshness check. Off or unresolved settings disable this check and these reads.
 
 ## B. The rate-limit marker
 
@@ -58,7 +55,7 @@ Claude Code [official hooks docs](https://code.claude.com/docs/en/hooks.md), res
 
 ## C. The Homebrew exception to the executable check
 
-`quota_setup.py` (`excluded()`) and `quota_probe.py` (`checked_path`) refuse an executable inside a git work tree. The narrow exception, now in `CLAUDE.md`: the walk from the file up to the root may meet a `.git` only at exactly `/opt/homebrew`; a `.git` at any other level (a tap under `Library/Taps`, a clone) still refuses. The resolved target and any interpreter (for example `node`) must lie inside `/opt/homebrew`, with no symlink leaving it. Every component from the prefix to the file is owned by the user and not world-writable; a component may be group-writable only when its group is `admin` (the stock Homebrew layout is `drwxrwxr-x user admin`, and members of `admin` already hold `sudo`). The preview shows the path for the user to confirm. All other checks stay (owner, no temporary or downloads folder, interpreter rules). The Intel prefix needs no exception (its repository is `/usr/local/Homebrew`, not an ancestor of `bin` or `Cellar`; its modes are unverified).
+The quota probe finds each agent by its command name on PATH at each run. It checks the executable and refuses programs inside a git work tree. The narrow exception, now in `CLAUDE.md`: the walk from the file up to the root may meet a `.git` only at exactly `/opt/homebrew`; a `.git` at any other level (a tap under `Library/Taps`, a clone) still refuses. The resolved target and any interpreter (for example `node`) must lie inside `/opt/homebrew`, with no symlink leaving it. Every component from the prefix to the file is owned by the user and not world-writable; a component may be group-writable only when its group is `admin` (the stock Homebrew layout is `drwxrwxr-x user admin`, and members of `admin` already hold `sudo`). All other checks stay (owner, no temporary or downloads folder, interpreter rules). The Intel prefix needs no exception (its repository is `/usr/local/Homebrew`, not an ancestor of `bin` or `Cellar`; its modes are unverified).
 
 ## D. Not in scope
 
@@ -90,6 +87,14 @@ start; any new network call by the plugin; changing which commands are run.
 
 None blocking. Later: a status-line feed for Claude (documented `rate_limits` fields, account-or-session scope
 unverified); whether Codex hooks expose a rate-limit event.
+
+## Routing thresholds, 18/12/2026
+
+Implementation and review routing drop an install when a pool the run spends has less quota left than its threshold. The threshold is the install's weekly floor for a weekly window when set, or `quota_probe.reserve` in the canonical machine settings. Both settings accept whole percents from 5 to 95. Setup records 5% by default. The owner's exception covers one named install and refuses 0%. Same-family security fallback still uses the raw fraction below 10% as live evidence, independent of weekly floors.
+
+## Recorded quota outcomes, 15/12/2026
+
+Routing also uses [recorded quota outcomes](quota-outcome.md). The existing cache can supply a reset even when the probe is in backoff or another group has already reset. A recorded outcome supplies no proof to the merge check.
 
 ## Owner decisions, 19/11/2026
 

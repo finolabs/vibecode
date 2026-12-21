@@ -6,14 +6,17 @@ allow a start, then runs the command and returns its exit status. A command the 
 holds the lock alone; any other command holds it shared plus one of `Light slots` slot files, starts only at or below
 `Light load` (never above `Load limit`), and never while a heavy job holds the lock or waits for it (a waiting heavy job holds an intent lock).
 On macOS the whole window before the start needs acceptable pressure (normal, or warning without low free memory) and swap-outs averaging at most the limit.
-An unreadable pressure or swap-out reading waits. Only a plain targeted unittest may substitute a readable,
-sufficient free-memory estimate for unreadable pressure, with the same swap-out window. After admission its process group
+An unreadable swap-out reading waits. When pressure is unreadable, light commands can use a free-memory estimate of
+at least 4 GB and the configured minimum, even with the exclusive lock. Plain targeted unittests use their own
+minimum. Admission by estimate keeps the full swap-out window. Three consecutive polls without readable pressure
+end admission with exit 75 for heavy commands and for other light commands when the estimate is also unreadable.
+Only a plain targeted unittest can start on the first normal poll. After admission its process group
 must stay within the sampled RSS ceiling (exit 125 on an over-limit or unreadable sample). `status` reports whether the lock is
-held, the light slots in use and whether a heavy job is waiting. Exit 64: detached work refused; 75: the wait cap
-ended; 77: a pause is active (`pause.py`, checked at entry and
+held, the light slots in use and whether a heavy job is waiting. Exit 64: detached work refused; 75: admission ended
+without a start; 76: command already passed at this head; 77: a pause is active (`pause.py`, checked at entry and
 again with the lock held; a missing, invalid or expired marker or any error means not paused); 78: the lock location
-is unsafe; 124: stopped after the maximum run time; 2: bad usage. Exit 75 means the wait cap ended and no command ran;
-exit 77 means a pause refused the start; a command that itself exits 75 or 77 is reported as 1.
+is unsafe; 124: stopped after the maximum run time; 2: bad usage. Exit 75 means no command ran;
+exit 77 means a pause refused the start; a command that itself exits 75, 76 or 77 is reported as 1.
 
 `run --batch [--max-minutes-each N] -- python3 -m unittest <module>...` is admitted as its modules would be one by one
 and runs each module as its own child. A heavy batch runs one module at a time under one exclusive lock. A
@@ -72,6 +75,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # support python -I
 from artificial_load import artificial_load
 import data_root
+import record as pass_records
 from host_limits import HEAVY_DEFAULTS as DEFAULTS, heavy_limits
 import parallel_slots as slots
 import run_env
@@ -91,7 +95,8 @@ PGREP_PIDS = 200
 EXE = re.compile(r'[A-Za-z0-9._+-]{1,40}')
 PRESSURE_LEVELS = {1: 'normal', 2: 'warning', 4: 'critical'}
 MODULE = re.compile(r'[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*', re.ASCII)
-RESERVED = (75, 77)  # heavy_run's own no-command codes: the wait cap and a pause
+ALREADY_PASSED = 76
+RESERVED = (75, ALREADY_PASSED, 77)  # heavy_run's own no-command codes
 TOOLS = {'vm_stat': '/usr/bin/vm_stat', 'ps': '/bin/ps', 'memory_pressure': '/usr/bin/memory_pressure',
          'sysctl': '/usr/sbin/sysctl', 'pgrep': '/usr/bin/pgrep'}
 
@@ -225,6 +230,10 @@ def read_swapout_bytes():
         return None
 
 
+def estimate_minimum(config, unit_test):
+    return config['memory_gb'] if unit_test else max(config['memory_gb'], 4)
+
+
 class MemoryWatch:
     """Pressure and swap-out readings across the polls of one wait.
 
@@ -235,20 +244,26 @@ class MemoryWatch:
     A plain targeted unit test starts at the first poll that reads normal pressure and enough free memory: it is small
     and its group is stopped at its own memory ceiling (docs/specs/heavy-jobs.md part F)."""
 
-    def __init__(self, *, unit_test=False):
+    def __init__(self, *, light=False, unit_test=False):
+        self.use_estimate = light or unit_test
         self.unit_test = unit_test
+        self.missing_reading_polls = 0
         self.healthy_since = None
         self.samples = []
 
     def reason(self, config, now=None, *, free=None):
         if not memory_gates_available():
             return None
+        return self.check(config, read_pressure(), free, now)
+
+    def check(self, config, level, free, now=None):
         window, limit = config['memory_window_seconds'], config['swapout_mb_per_second']
-        level, swapped = read_pressure(), read_swapout_bytes()
+        swapped = read_swapout_bytes()
+        missing = level is None and not self.unit_test and (not self.use_estimate or free is None)
+        self.missing_reading_polls = self.missing_reading_polls + 1 if missing else 0
         blocked = level == 'critical' or (level == 'warning' and free is not None and free < config['memory_gb'])
-        # A delegated unit test can use the available-memory estimate without inferring a pressure state.
-        fallback = self.unit_test and free is not None and free >= config['memory_gb']
-        pressure_unknown = level is None and not fallback
+        minimum = estimate_minimum(config, self.unit_test)
+        pressure_unknown = level is None and (not self.use_estimate or free is None or free < minimum)
         now = time.monotonic() if now is None else now
         if swapped is not None and self.samples and swapped < self.samples[-1][1]:
             self.samples, self.healthy_since = [], None
@@ -259,12 +274,14 @@ class MemoryWatch:
         if swapped is not None:
             self.samples.append((now, swapped))
         if pressure_unknown:
+            if self.use_estimate and not self.unit_test and free is not None:
+                return 'memory minimum %.1f GB exceeds free memory %.1f GB' % (minimum, free)
             return 'memory pressure is unreadable'
         if blocked:
             return 'memory pressure is %s' % level
         if swapped is None:
             return 'the swap-out count is unreadable'
-        if level == 'normal' and fallback:
+        if level == 'normal' and self.unit_test and free is not None and free >= config['memory_gb']:
             return None
         if now - self.healthy_since < window:
             return 'memory pressure has been acceptable for %d of %d s' % (now - self.healthy_since, window)
@@ -1031,6 +1048,17 @@ def worktree_state():
     return record.current_head('.'), not record.git('.', 'status', '--porcelain', '--untracked-files=all')
 
 
+def refuse_repeat(args, state, extra):
+    if state and args.again is None and os.environ.get('FNL_NO_RERUN') != 'off':
+        timestamp = pass_records.recorded_passes().get(pass_records.pass_key(state, args.command, extra))
+        if timestamp is not None:
+            when = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(timestamp))
+            print(f"the command already passed at this head at {when}; rerun only tests that failed, "
+                  "or tests of files changed since; pass --again '<reason>' to run it anyway.", file=sys.stderr)
+            return True
+    return False
+
+
 def test_counts(tail):
     """(passed, failed, skipped) from the one coherent unittest summary in `tail`, else None.
 
@@ -1197,13 +1225,13 @@ def batch_launch(module):
     return [sys.executable, '-m', 'unittest', module]
 
 
-def batch_recheck(config, deadline=None, *, unit_test=False):
+def batch_recheck(config, deadline=None, *, unit_test=False, watch=None):
     """(reason, kind) to wait before the next module of a batch, else (None, None).
 
     A cheap reading only: the one-minute load and, where the memory gates exist, the kernel's pressure level (a
-    warning blocks only below the memory minimum, as at admission). A plain unit test can use the free-memory
-    estimate if pressure is unreadable. No swap-out window. With a `deadline` (monotonic), no probe starts at or
-    after it and each probe's timeout ends at it."""
+    warning blocks only below the memory minimum, as at admission). If pressure is unreadable, plain unit tests
+    keep the cheap estimate check and other light commands need the full window. With a `deadline` (monotonic),
+    no probe starts at or after it and each probe's timeout ends at it."""
     global PROBE_DEADLINE
     load = read_load()
     if load is None:
@@ -1217,7 +1245,9 @@ def batch_recheck(config, deadline=None, *, unit_test=False):
         if probe_late():
             return 'the wait cap ended before the memory pressure reading', 'memory'
         level = read_pressure()
-        if level is None and not unit_test:
+        if watch is not None and level is not None:
+            watch.healthy_since = None
+        if level is None and not unit_test and watch is None:
             return 'memory pressure is unreadable', 'memory'
         if level == 'critical':
             return 'memory pressure is critical', 'memory'
@@ -1225,6 +1255,11 @@ def batch_recheck(config, deadline=None, *, unit_test=False):
             if probe_late():
                 return 'the wait cap ended before the free memory reading', 'memory'
             free = read_free_gb()
+            if level is None and watch is not None:
+                if probe_late():
+                    return 'the wait cap ended before the swap-out reading', 'memory'
+                reason = watch.check(config, level, free)
+                return (reason, 'memory') if reason is not None else (None, None)
             if free is None or free < config['memory_gb']:
                 if level is None:
                     return 'memory pressure is unreadable', 'memory'
@@ -1234,7 +1269,7 @@ def batch_recheck(config, deadline=None, *, unit_test=False):
         PROBE_DEADLINE = None
 
 
-def batch_wait(config, wait, poll, stopped, end, out, *, unit_test=False):
+def batch_wait(config, wait, poll, stopped, end, out, *, light=False, unit_test=False):
     """None once the recheck passes; else the reason to stop: the last reading when the wait cap ends, or the stop
     that `stopped()` names (a signal or the batch's own end). The wait never runs past `end` (a monotonic time or
     None); the lock stays held throughout, and progress goes through `out` once a minute."""
@@ -1243,13 +1278,14 @@ def batch_wait(config, wait, poll, stopped, end, out, *, unit_test=False):
     if end is not None:
         deadline = min(deadline, end)
     reason = 'no reading was taken'
+    watch = MemoryWatch(light=True) if light and not unit_test else None
     while True:
         why = stopped()
         if why:
             return why
         if time.monotonic() >= deadline:  # never start a reading past the cap
             return stopped() or 'the wait cap ended before the next module: %s' % reason
-        reason, kind = batch_recheck(config, deadline, unit_test=unit_test)
+        reason, kind = batch_recheck(config, deadline, unit_test=unit_test, watch=watch)
         now = time.monotonic()
         if reason is None:
             # A healthy reading counts only when it came back within the cap.
@@ -1419,6 +1455,41 @@ def batch_root():
         return os.getcwd()
 
 
+def version_batch_note(modules):
+    """Remind once for the full suite when local refs show one open release branch."""
+    try:
+        import project_store
+        import settings
+
+        found, ident = project_store.identity(os.getcwd())
+        if found != 'found':
+            return
+        root = ident.checkout
+        suite = {f'tests.{path.stem}' for path in (root / 'tests').glob('test_*.py') if path.is_file()}
+        if not suite or set(modules) != suite:
+            return
+        source, values = project_store.release_project_settings(root)
+        if source not in ('repository', 'default'):
+            return
+        enabled = values['release-branch'] == 'on' if 'release-branch' in values else settings.release_flow().get('release_branch')
+        if not enabled:
+            return
+        git = project_store.git_query
+        status, default = git(root, 'symbolic-ref', '--quiet', 'refs/remotes/origin/HEAD')
+        default = default.strip() if status == 0 else 'refs/heads/main'
+        status, refs = git(root, '--no-lazy-fetch', 'for-each-ref', f'--no-merged={default}', '--format=%(refname)',
+                           'refs/heads/dev/v*', 'refs/remotes/origin/dev/v*')
+        branches = {ref.split('/dev/', 1)[1] for ref in refs.splitlines()
+                    if re.fullmatch(r'refs/(?:heads|remotes/origin)/dev/v[0-9]+\.[0-9]+\.[0-9]+', ref)}
+        if status != 0 or len(branches) != 1:
+            return
+        _, current = git(root, 'symbolic-ref', '--quiet', 'HEAD')
+        if current.strip() != f'refs/heads/dev/{branches.pop()}':
+            print('heavy_run: the full suite belongs to the version test stage on the release branch.', file=sys.stderr)
+    except (ImportError, OSError, ValueError, TypeError, KeyError):
+        pass  # An advisory never changes what the batch can run.
+
+
 def keep_batch(code, before, reports, outputs, baseline, launch=None):
     """Keep the batch's receipt and output privately (docs/specs/review-scope.md I4) and return its id. `launch` is
     (at_top, extra_env): whether the head modules ran at the checkout's top level, and with names `--pass-env` added
@@ -1509,11 +1580,18 @@ class Share:
 
     def __init__(self, args, modules, positions, commit, end):
         self.positions = positions
+        self.pass_write_failed = False
         reader, writer = os.pipe()
         self.file = os.fdopen(reader, 'rb')
         options = ['--poll', str(min(args.poll, SHARE_WAIT_SECONDS / 5)), 'run', '--batch', '--jobs', '1',
                    '--label', args.label, '--share-fd', str(writer),
                    '--wait-seconds', str(SHARE_WAIT_SECONDS)]
+        if args.again is not None:
+            options += ['--again', 'batch override']  # retain the flag without copying the user's reason
+        assigned = {modules[position] for position in positions}
+        for group in args.together:
+            if set(group.split(',')) <= assigned:
+                options += ['--together', group]
         for name in args.pass_env:
             options += ['--pass-env', name]
         if commit:
@@ -1527,8 +1605,11 @@ class Share:
         command = ['python3', '-m', 'unittest', *(modules[position] for position in positions)]
         try:
             # Its waiting lines would repeat this batch's own, so only its module lines are shown.
+            env = run_env.environment(names=args.pass_env)
+            if 'FNL_SHARED_SANDBOX_RUN' in os.environ:
+                env['FNL_SHARED_SANDBOX_RUN'] = ''  # only presence matters to the batch worker
             self.child = subprocess.Popen(share_launch([*options, '--', *command]), stdin=subprocess.DEVNULL,
-                                          env=run_env.environment(names=args.pass_env),
+                                          env=env,
                                           stderr=subprocess.DEVNULL, pass_fds=(writer,))
         except OSError:
             self.file.close()
@@ -1545,13 +1626,14 @@ class Share:
         if not raw:
             return {}, None if code == 75 else 'a parallel worker ended without its results'
         data = json.loads(raw)
+        self.pass_write_failed = data['pass_write_failed']
         rows = {}
         for position, (result, report, kept) in zip(self.positions, data['rows']):
             rows[position] = (tuple(result), report, None if kept is None else tuple(map(base64.b64decode, kept)))
         return rows, data['stopped']
 
 
-def send_share(number, results, reports, outputs, stop_reason):
+def send_share(number, results, reports, outputs, stop_reason, pass_write_failed):
     """Hand a worker's results to the batch that started it."""
     rows = [(result, report, None if index not in outputs else
              [base64.b64encode(part).decode('ascii') for part in outputs[index]])
@@ -1559,14 +1641,14 @@ def send_share(number, results, reports, outputs, stop_reason):
     # A wait that ended only leaves modules for the batch to run itself; any other stop ends the whole batch.
     stopped = stop_reason if stop_reason and not stop_reason.startswith('the wait cap ended') else None
     with os.fdopen(number, 'w', encoding='utf-8') as stream:
-        json.dump({'rows': rows, 'stopped': stopped}, stream)
+        json.dump({'rows': rows, 'stopped': stopped, 'pass_write_failed': pass_write_failed}, stream)
 
 
 def batch_readmit(args, config, lock, intent, began, deadline, stopped, out, *, unit_test):
     """Queue for normal light admission after a yield. Return the slot, stop reason and last wait kind."""
     _, ticket = enqueue()
     reason, last_wait, next_report = YIELD_TO_HEAVY, 'lock', began
-    watch = MemoryWatch(unit_test=unit_test)
+    watch = MemoryWatch(light=True, unit_test=unit_test)
     try:
         while True:
             why = stopped()
@@ -1584,6 +1666,8 @@ def batch_readmit(args, config, lock, intent, began, deadline, stopped, out, *, 
             if why:
                 return None, why, kind
             last_wait = kind
+            if watch.missing_reading_polls >= 3:
+                return None, reason, kind
             if now >= next_report:
                 out.put(waiting_line(kind, now - began, deadline - now, holder()), err=True)
                 next_report = now + REPORT_SECONDS
@@ -1595,9 +1679,10 @@ def batch_readmit(args, config, lock, intent, began, deadline, stopped, out, *, 
 
 
 YIELD_TO_HEAVY = 'a heavy job is waiting for the lock'
+PASS_WRITE_WARNING = 'heavy_run: could not keep the test pass record'
 
 
-def run_batch(args, config, modules, unit_test, extra, wait, held, entry, last_wait, queue, intent, wait_left):
+def run_batch(args, config, modules, unit_test, extra, wait, held, entry, last_wait, queue, intent, wait_left, *, light):
     """Run each module as its own child with the caller's admission, yielding between light modules for heavy work.
 
     Each module runs as `sys.executable -m unittest <module>`. With `--baseline`, the modules the cached baseline of
@@ -1660,18 +1745,35 @@ def run_batch(args, config, modules, unit_test, extra, wait, held, entry, last_w
     known = test_summary.load_baseline(code, commit) if commit else {}
     missing = [module for module in dict.fromkeys(modules) if commit and module not in known]
     units = batch_units(modules, args.together)
+    root = batch_root() if code is not None else os.getcwd()
+    batch_state = pass_records.pass_checkout(root)
+    grouping = {modules[position]: [modules[item] for item in unit]
+                for unit in units if len(unit) > 1 for position in unit}
+
+    def module_key(module, state):
+        group = grouping.get(module)
+        context = ['together', group, extra] if group else extra
+        return pass_records.pass_key(state, batch_launch(module), context)
+
+    skipped = set()
+    if batch_state and not sharing and args.again is None and os.environ.get('FNL_NO_RERUN') != 'off':
+        passes = pass_records.recorded_passes()
+        for unit in units:
+            if all(module_key(modules[position], batch_state) in passes for position in unit):
+                skipped.update(unit)
+        units = [unit for unit in units if unit[0] not in skipped]
     # The baseline's modules run first and alone; the next batch finds them cached and shares its modules out.
-    workers = 1 if missing or slot is None else min(batch_jobs(args, config, True), len(units))
+    workers = 1 if missing or slot is None else max(1, min(batch_jobs(args, config, True), len(units)))
     split = [[position for unit in units[worker::workers] for position in unit] for worker in range(workers)]
     shares, shared = [], {}
     order = list(split[0])  # the positions of the modules this process runs, in its order
     plan = [('baseline', module) for module in missing] + [('head', modules[position]) for position in order]
-    root = batch_root() if code is not None else os.getcwd()  # outside a repository no Git command runs
     # Head modules run at the checkout's top level, whatever the caller's folder, so a module name resolves to the
     # checkout's own test module; the receipt records whether that held (security review B3 of PR 557).
     at_top = code is not None and os.path.lexists(os.path.join(root, '.git'))
     previous = {}
     results, stop_reason, out, receipts = [], None, None, []
+    passes_to_keep, override = {}, None
     built, worktree, before, outputs, reports, baseline_note = {}, None, None, {}, [], None
     try:
         for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
@@ -1715,7 +1817,8 @@ def run_batch(args, config, modules, unit_test, extra, wait, held, entry, last_w
                 break
             if index:
                 # A pause stops the wait too, so a batch never keeps admission through an unhealthy wait (final round B2).
-                stop_reason = batch_wait(config, wait, args.poll, before_next, end, out, unit_test=unit_test)
+                stop_reason = batch_wait(config, wait, args.poll, before_next, end, out,
+                                         light=light, unit_test=unit_test)
                 if stop_reason == YIELD_TO_HEAVY:
                     # The previous group is gone; only this wrapper holds the slot and shared lock now.
                     release(lock, slot)
@@ -1744,6 +1847,7 @@ def run_batch(args, config, modules, unit_test, extra, wait, held, entry, last_w
                 test_summary.remove_baseline_worktree('.', worktree)
                 worktree = None
             command = batch_command(module)
+            module_state = pass_records.pass_checkout(root) if phase == 'head' else None
             dispatch, module_before = (receipt_dispatch(command) if phase == 'head' else None), None
             if dispatch is not None:
                 try:
@@ -1774,6 +1878,8 @@ def run_batch(args, config, modules, unit_test, extra, wait, held, entry, last_w
                 continue
             # From here on the child holds the inherited lock: it is supervised, or stopped and reaped.
             display, errors, stderr, finished, readers = bytearray(), bytearray(), bytearray(), [], []
+            if args.again is not None and not sharing and override is None:
+                override = int(begin_wall)
             try:
                 state['child'] = child
                 record(own, source(args.label, command, limit - begin, child.pid, now=begin_wall))
@@ -1822,11 +1928,14 @@ def run_batch(args, config, modules, unit_test, extra, wait, held, entry, last_w
             else:
                 counts = test_counts(bytes(errors))
                 full_pass = status == 0 and counts is not None and counts[0] > 0 and counts[1] == counts[2] == 0
+                if status == 0 and not stop_message and module_state and pass_records.pass_checkout(root) == module_state:
+                    finished_at = int(time.time())
+                    passes_to_keep[module_key(module, module_state)] = finished_at
+                    if complete and full_pass and not extra:
+                        key = pass_records.pass_key(module_state, batch_launch(module), pass_records.BATCH_MODULE_PASS)
+                        passes_to_keep[key] = finished_at
                 if dispatch is not None and not stop_message and complete and not full_pass:
-                    # Only a module that did not fully pass is recorded (a zero exit with a skip, no test or no readable
-                    # summary included): negative evidence that hides an earlier pass. A full pass in a batch is never
-                    # reused, since its interpreter and its order against other runs of the dispatch cannot be bound to
-                    # the verifier's own launch (code round 3 B1, B2; final round B1).
+                    # Keep negative evidence in the dispatch receipt, including a zero exit with skips or no tests.
                     # The clean-state evidence is read at this module's boundary; the receipt is published after the
                     # lock is released, so a stalled receipt writer never holds admission (security round 2 B3).
                     try:
@@ -1889,8 +1998,9 @@ def run_batch(args, config, modules, unit_test, extra, wait, held, entry, last_w
     for receipt in receipts:
         write_receipt(*receipt[:6], after=receipt[6])
     if sharing:
+        kept = pass_records.keep_passes(passes_to_keep)
         out.close(BATCH_OUTPUT_GRACE)
-        send_share(args.share_fd, results, reports, outputs, stop_reason)
+        send_share(args.share_fd, results, reports, outputs, stop_reason, not kept)
         return 128 + state['signal'] if state['signal'] else 0
     for index, (result, report) in enumerate(zip(results, reports)):
         shared[order[index]] = (result, report, outputs.get(index))
@@ -1904,9 +2014,12 @@ def run_batch(args, config, modules, unit_test, extra, wait, held, entry, last_w
                 outputs[position] = kept
         else:
             report = test_summary.module_report(module, None, 'not-run', b'', root, set())
-            not_run.append(module)
             counts.append((0, 0, 0))
-            out.put('=== %s NOT RUN' % module)
+            if position in skipped:
+                out.put('=== %s SKIPPED (already passed at this head)' % module)
+            else:
+                not_run.append(module)
+                out.put('=== %s NOT RUN' % module)
         reports.append(report)
     passed = sum(1 for result in results if result[3] == 'OK')
     timeouts = sum(1 for result in results if result[3] == 'TIMEOUT')
@@ -1914,7 +2027,8 @@ def run_batch(args, config, modules, unit_test, extra, wait, held, entry, last_w
     out.put('=== batch: %d modules, %d OK, %d FAILED, %d TIMEOUT, %d NOT RUN; tests ran %d, failures %d, errors %d; %.1fs%s'
             % (len(modules), passed, failed, timeouts, len(not_run), sum(result[6] for result in results),
                sum(result[4] for result in results), sum(result[5] for result in results), time.monotonic() - started,
-               '; stopped: %s' % stop_reason if stop_reason else ''))
+               ('; %d SKIPPED' % len(skipped) if skipped else '')
+               + ('; stopped: %s' % stop_reason if stop_reason else '')))
     if commit:
         known_count = len({test for report in reports for test in report['known_ids']})
         out.put('=== baseline %s %s: %d known failure%s' % (commit[:12], 'built' if missing else 'cached', known_count,
@@ -1928,21 +2042,32 @@ def run_batch(args, config, modules, unit_test, extra, wait, held, entry, last_w
     except Exception:
         out.put('heavy_run: output not kept, so test_summary.py cannot print it again; the summary below is all there '
                 'is', err=True)
-    if any(report['result'] != 'passed' for report in reports) or commit:
-        for line in test_summary.summary_lines(reports):
+    executed = [report for position, report in enumerate(reports) if position not in skipped]
+    if any(report['result'] != 'passed' for report in executed) or commit:
+        for line in test_summary.summary_lines(executed):
             out.put(line)
+    successful = not state['signal'] and test_summary.only_known(executed)
+    if successful and batch_state and pass_records.pass_checkout(root) == batch_state:
+        context = ['batch', args.together, args.baseline, extra]
+        passes_to_keep[pass_records.pass_key(batch_state, args.command, context)] = int(time.time())
+    kept = pass_records.keep_passes(passes_to_keep, override)
+    if (not kept and passes_to_keep) or any(share.pass_write_failed for share in shares):
+        out.put(PASS_WRITE_WARNING, err=True)
     out.close(BATCH_OUTPUT_GRACE)  # the lock is already released: only this wrapper waits on a slow sink
-    clean = passed == len(modules)
+    clean = passed + len(skipped) == len(modules)
     record_job('ran', 'ok' if clean else ('stopped' if stop_reason or timeouts else 'failed'), last_wait,
                started - entry + readmit_wait, max(0, time.monotonic() - started - readmit_wait), queue)
     if state['signal']:
         return 128 + state['signal']
-    return 0 if test_summary.only_known(reports) else 1
+    return 0 if successful else 1
 
 
 def run(args):
     if not LABEL.fullmatch(args.label):
         print('heavy_run: label must be 1 to 40 plain characters', file=sys.stderr)
+        return 2
+    if args.again is not None and (not args.again.strip() or len(args.again) > 200):
+        print('heavy_run: --again needs a reason of 1 to 200 characters', file=sys.stderr)
         return 2
     try:
         extra = [run_env.validate_name(name) for name in args.pass_env]
@@ -1980,6 +2105,8 @@ def run(args):
     if modules is not None and batch_units(modules, args.together) is None:
         print('heavy_run: --together needs two or more modules of this batch, each in one group only', file=sys.stderr)
         return 2
+    if modules is not None and args.share_fd is None:
+        version_batch_note(modules)
     if args.baseline is not None:
         if not args.batch:
             print('heavy_run: --baseline needs --batch', file=sys.stderr)
@@ -2006,6 +2133,8 @@ def run(args):
     if pause_active():
         record_job('denied', 'paused', 'none', 0, None, None)
         return refuse_paused()
+    if modules is None and refuse_repeat(args, pass_records.pass_checkout('.'), extra):
+        return ALREADY_PASSED
     config = limits()
     light = not any(heavy_command(command) for command in commands + launches)
     if light:
@@ -2032,10 +2161,10 @@ def run(args):
         record_job('denied', 'unsafe-lock', 'none', 0, None, None)
         return 78
     intent = optional_lock(INTENT_NAME)
-    if light and (intent is None or not slots_usable(config['light_slots'])):
+    use_slots = light and intent is not None and slots_usable(config['light_slots'])
+    if light and not use_slots:
         # A sandbox that allows only the lock file still runs every job, one at a time as before light slots.
         print('heavy_run: light slots unavailable (lock location refused); waiting for the lock alone', file=sys.stderr)
-        light = False
     queue, ticket = enqueue()
     slot = None
     keep_intent = False
@@ -2044,28 +2173,31 @@ def run(args):
         reason = None
         last_wait = 'none'
         next_report = None
-        watch = MemoryWatch(unit_test=unit_test)
+        watch = MemoryWatch(light=light, unit_test=unit_test)
         while True:
-            if not light:
+            if not use_slots:
                 announce_waiting(intent, until=deadline)
-            reason, wait_kind, slot = try_admission(config, watch, lock, intent, light)
+            reason, wait_kind, slot = try_admission(config, watch, lock, intent, use_slots)
             if reason is None:
                 if time.monotonic() > deadline:
                     release(lock, slot)
                     slot = None
                     reason, wait_kind = 'the wait cap ended before the start', 'cap'
                 else:
-                    if not light:
+                    if not use_slots:
                         os.ftruncate(fd, 0)
                     break
             last_wait = wait_kind
+            pressure_unreadable = watch.missing_reading_polls >= 3
             remaining = deadline - time.monotonic()
             if next_report is None or time.monotonic() >= next_report:
                 print(waiting_line(wait_kind, time.monotonic() - entry, remaining, holder()), file=sys.stderr)
                 next_report = time.monotonic() + REPORT_SECONDS
-            if remaining > 0:
+            if remaining > 0 and not pressure_unreadable:
                 time.sleep(min(args.poll, remaining))
-            if remaining <= 0 or time.monotonic() >= deadline:
+            if pressure_unreadable or remaining <= 0 or time.monotonic() >= deadline:
+                if pressure_unreadable:
+                    reason = 'memory pressure cannot be read here. Run the command outside the sandbox.'
                 who = holder()
                 tail = ' (holder: %s, repo %s, %d s running)' % (who['label'], who.get('repo_name') or who.get('repo') or 'unknown',
                                                                max(0, int(time.time()) - who['started'])) if who else ''
@@ -2093,10 +2225,16 @@ def run(args):
     if modules is not None:
         try:
             return run_batch(args, config, modules, unit_test, extra, wait, (fd, lock, slot), entry, last_wait, queue,
-                             intent if keep_intent else None, deadline - time.monotonic())
+                             intent if keep_intent else None, deadline - time.monotonic(), light=light)
         finally:
             if keep_intent:
                 os.close(intent)
+    pass_state = pass_records.pass_checkout('.')
+    if refuse_repeat(args, pass_state, extra):
+        release(lock, slot)
+        os.close(lock)
+        os.close(fd)
+        return ALREADY_PASSED
     dispatch, before, tail, copier, finished = receipt_dispatch(args.command), None, bytearray(), None, []
     if dispatch is not None:
         try:
@@ -2135,6 +2273,8 @@ def run(args):
     ceiling = config['unit_test_ceiling_gb'] * 2 ** 30 if unit_test else None
     try:
         status, stop_message, stop_code = supervise(child, started, limit, ceiling, args.poll)
+        passed = status == 0 and not stop_message and pass_state and pass_records.pass_checkout('.') == pass_state
+        passed_at = int(time.time()) if passed else None
         # Keep the record while any member of the group is still alive, so the next start keeps waiting.
         if not group_alive(child.pid):
             try:
@@ -2153,6 +2293,11 @@ def run(args):
             # the exit status stays as it is and no receipt is written (the capture did not finish).
             copier.join(COPY_GRACE)
             child.stderr.close()
+    passes = {pass_records.pass_key(pass_state, args.command, extra): passed_at} if passed else {}
+    kept = pass_records.keep_passes(passes, int(started_wall) if args.again is not None else None)
+    if not kept and passes:
+        with suppress(OSError):
+            emit(sys.stderr, PASS_WRITE_WARNING + '\n')
     ran = time.monotonic() - started
     if stop_message:
         print(stop_message, file=sys.stderr)
@@ -2527,6 +2672,7 @@ def main(argv=None):
     sub = parser.add_subparsers(dest='action', required=True)
     runner = sub.add_parser('run')
     runner.add_argument('--label', default='heavy job')
+    runner.add_argument('--again', metavar='REASON', help='run despite a previous pass at this head')
     runner.add_argument('--pass-env', action='append', default=[], metavar='NAME')
     runner.add_argument('--max-minutes', type=float, default=None, help='stop the command after this long (default 90)')
     runner.add_argument('--wait-seconds', type=float, default=None, help=argparse.SUPPRESS)

@@ -10,14 +10,14 @@ description: Gate work on an independent code review. Use when a user story or i
 
 ## When the gate applies
 
-- **After each user story** or increment, and for major features and delegated work: review, dispose every finding, fix and verify. Close the gate before starting the next story. Inside a unit's draft PR, a story passes its own `verify` and tests only (`delegate`'s `references/coordinator-sessions.md`). Mark ready after all tasks land (advisory, agent judgment); `review_route.py` routes reviews only after draft.
-- **Before merge**: every pull request, whatever its size, passes the review kinds its content needs, each posted on the pull request, as "Pull requests" below says.
+- **After each user story** or increment, and for major features and delegated work: review, dispose every finding, fix and verify. Close the gate before starting the next story. Inside a unit's draft PR, a story passes its own `verify` and tests only (`delegate`'s `references/coordinator-sessions.md`). Mark ready after all tasks land (advisory, agent judgment); `review_route.py` refuses a draft.
+- **Before merge**: a pull request passes its required reviews ("Pull requests" below). For Grouped units, follow [merge-check.md](references/merge-check.md) for release reviews and owner-requested early reviews.
 - A change that touches user-facing UI (components, pages, templates, styles, design tokens, interface copy) also runs `ui-review-gate`, beside the other reviews it needs, never instead of them; its blocking findings take the "Findings" dispositions. `merge_check.py` requires its `kind=ui` marker when UI files change (rule 7); other UI is agent judgment, added with `add=ui`.
 - A feature pull request leaves diagrams to the release's diagram pull request (`versioning` "Cadence"), so it needs no UI review for a diagram (advisory, agent judgment).
-- Inside a pull request's work, a no-runtime-impact text edit needs its checks, not a reviewer per edit; the pull request still gets the reviews its kinds need.
+- Inside a pull request, a no-runtime-impact text edit needs its checks, not a reviewer of its own.
 ## Instruments
 
-Route before starting a reviewer. Use `review_route.py` with the arguments in [routing-and-posting.md](references/routing-and-posting.md). Call the selected family directly (advisory, agent judgment). In a delegated run, do not run this skill; the coordinator does, except that a review run posts with `post_review.py` (enforcer: `review_route.py`, `merge_check.py` and `auto_merge.py` refuse in worker mode). Engines, companions, delegated runs and missing engines are covered in [reviewers.md](references/reviewers.md).
+Route before starting a reviewer with `review_route.py` ([arguments](references/routing-and-posting.md)). Call the selected family directly (advisory, agent judgment). In a delegated run, do not run this skill; the coordinator does, except that a review run posts with `post_review.py` (enforcer: `review_route.py`, `merge_check.py` and `auto_merge.py` refuse in worker mode). Engines, companions, delegated runs and missing engines: [reviewers.md](references/reviewers.md).
 ## Who reviews
 
 - **Independent**: a fresh context that did not write the code, with another model family strongly preferred (a higher model may review a lower model of its own family). Selection order, what a role grants, both kinds on one family, tier and effort: [reviewers.md](references/reviewers.md) "Who reviews".
@@ -28,26 +28,25 @@ Route before starting a reviewer. Use `review_route.py` with the arguments in [r
 
 ## The reviewer packet
 
-Build a self-contained packet with `review_route.build_packet(...)` (script; contents: [reviewers.md](references/reviewers.md) "The reviewer packet"). Give the reviewer a time budget and a check deadline (`delegate`), and start it under a name that says its role and the pull request (`code review: <project> PR <n>`, `sec review: <project> PR <n>`; `tidy` "Titles").
+Build a self-contained packet with `review_route.build_packet(...)` (script; contents: [reviewers.md](references/reviewers.md) "The reviewer packet"). Give the reviewer a time budget and a check deadline (`delegate`), and name it by role and pull request (`code review: <project> PR <n>`, `sec review: <project> PR <n>`; `tidy` "Titles").
 
 For a pull request, start the brief from `review_brief.py` ([review-brief.md](references/review-brief.md)) (advisory, agent judgment).
 
 ## Review scope
 
-Follow [Criteria trace](references/reviewers.md#criteria-trace). Review two rings in order. Leave the rest out of scope.
+Follow [Criteria trace](references/reviewers.md#criteria-trace). Review two rings in order. The rest is out of scope.
 1. **The change**: every hunk of the diff read in its full context, meaning the whole function, class or block it sits in, and new files whole. Tests, configuration, migrations and build files in the diff count as change. Done when every changed file has been read; a file judged by its name has not been read.
-2. **The impact set**: consumers, new dependencies, contracts and covering tests of each changed symbol ([reviewers.md](references/reviewers.md) "Impact set"). Follow one hop from each changed symbol. Go further only where the hop passes the change on (a changed return shape handed to the next caller, a widened permission reused elsewhere).
+2. **The impact set**: consumers, new dependencies, contracts and covering tests of each changed symbol ([reviewers.md](references/reviewers.md) "Impact set"). Follow one hop from each. Go further only where the hop passes the change on (a changed return shape handed to the next caller, a widened permission reused elsewhere).
 
 Defects outside both rings are follow-ups under `### Deferrable`. A diff over about 1,000 changed lines or 30 files is split by seam, one reviewer per seam, each with its own rings. Report coverage as "symbol → consumers checked", with reasons for untraced paths. This bounds approval.
 ## Findings
 
-1. **Verify** each finding against the code before fixing it; reject false positives with evidence.
+1. **Verify** each finding against the code before fixing it; reject false positives with evidence. In `auto`, the host accepts the review evidence, records dispositions and delegates fixes, regression tests and re-review.
 2. Give every finding a **disposition** in the rework brief.
 3. Every fix that changes runtime behavior gets a **regression test** that fails without the fix.
 4. Verify the fix (`verify`) and recheck the interactions it touches.
 5. Send fixes back for **re-review** until no blocking finding remains.
-**Blocking (advisory, agent judgment).** A finding blocks only if it breaks an acceptance criterion, a constitution principle or a scoped rule (`CLAUDE.md`, `AGENTS.md` or other scoped instructions), or is a regression. Security CRITICAL, HIGH and NEEDS-VALIDATION findings always block.
-Before reviewing or briefing review or rework, read [convergence.md](references/convergence.md) for Deferrable findings, the later-round threshold, dispositions and rework limits. For a finding labelled `cross-cutting`, read "Cross-cutting findings" in [rework.md](references/rework.md) (advisory, agent judgment).
+**Blocking (advisory, agent judgment).** Before reviewing or briefing review or rework, read [convergence.md](references/convergence.md) for blocking thresholds, the review stance, dispositions and rework limits. The stance governs security in every round. See [rework.md](references/rework.md) for cross-cutting findings.
 ## Pull requests
 
 Merge needs one `APPROVE` comment per required kind (rule 7) on the head or carried under rule 2:
@@ -65,6 +64,6 @@ Merge needs one `APPROVE` comment per required kind (rule 7) on the head or carr
 
 ## Cannot post and relay
 A reviewer that cannot post, and a relay of its comment (at most once per review run), follow [relay-and-posting-setup.md](references/relay-and-posting-setup.md) "Cannot post" and "Relay".
-Posting review comments on a repository's pull requests is part of this gate wherever the repository adopts it in its agent context file (`setup` writes that line); that adoption is the standing authority to post them. It grants no merge authority; the owner's go or auto-merge ([merge-check.md](references/merge-check.md) "Auto-merge") does.
+The agent context file's Agent skills clause “reviewers may post code, security, docs and UI reviews” grants standing authority to post. “Pull requests follow `review-gate`” only adopts the gate. Merge authority comes separately from the owner's go, auto-merge, or `LIGHT UNIT MERGE OK` at a light unit's head for the coordinator to merge it into the release branch ([merge-check.md](references/merge-check.md)).
 ## Approval
-Approval binds to the reviewed bytes: a later change to affected code reopens the gate for that change. Missing required proof stays open; an equivalent check is allowed only with its reason and evidence. Finishing a review or a development branch grants no push, merge, deploy or publish authority.
+Approval binds to the reviewed bytes: a later change to affected code reopens the gate for it. Missing required proof stays open; an equivalent check needs its reason and evidence. A finished review or branch grants no push, merge, deploy or publish authority.

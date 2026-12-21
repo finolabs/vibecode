@@ -77,7 +77,7 @@ class NotesSchemaTest(unittest.TestCase):
 
     def test_shipped_notes_backfill_020_to_023_with_setup_steps_and_checks(self):
         parsed = u.parse_notes(json.loads(NOTES.read_text()))
-        self.assertEqual([entry['version'] for entry in parsed], ['0.2.0', '0.2.1', '0.2.2', '0.2.3', '0.2.4', '0.2.5', '0.2.6', '0.3.0', '0.3.1', '0.3.2', '0.3.3', '0.3.4', '0.3.5', '0.3.6', '0.3.7', '0.4.0'])
+        self.assertEqual([entry['version'] for entry in parsed], ['0.2.0', '0.2.1', '0.2.2', '0.2.3', '0.2.4', '0.2.5', '0.2.6', '0.3.0', '0.3.1', '0.3.2', '0.3.3', '0.3.4', '0.3.5', '0.3.6', '0.3.7', '0.4.0', '0.4.1'])
         items = {item['id']: item for entry in parsed for item in entry['items']}
         state = 'skills/setup/scripts/upgrade_state.py'
         expected = {
@@ -118,6 +118,8 @@ class NotesSchemaTest(unittest.TestCase):
             '0.3.3/per-model-threshold': ('setup', '/setup compaction', None),
             '0.4.0/settings-file': ('setup', '/setup convert', [state, 'settings-file']),
             '0.4.0/deferred-tests': ('setup', '/setup release', None),
+            '0.4.1/handover-coordinator': ('info', None, None),
+            '0.4.1/delegate-knowledge': ('info', None, None),
         }
         for ident, (kind, setup, check) in expected.items():
             with self.subTest(item=ident):
@@ -308,7 +310,8 @@ class NotesSchemaTest(unittest.TestCase):
         self.assertFalse(u.missing_release_entry('0.3.7', released))
         self.assertTrue(u.missing_release_entry('0.3.8', released))
         self.assertFalse(u.missing_release_entry('0.4.0', released))
-        self.assertTrue(u.missing_release_entry('0.4.1', released))
+        self.assertFalse(u.missing_release_entry('0.4.1', released))
+        self.assertTrue(u.missing_release_entry('0.4.2', released))
         self.assertFalse(u.missing_release_entry('0.2.5-dev', released))
         manifest = json.loads((ROOT / '.claude-plugin/plugin.json').read_text())['version']
         self.assertFalse(u.missing_release_entry(manifest, released),

@@ -128,10 +128,10 @@ On 09/12/2026 two coordinators hit this. One edited `host.md` for two UI reviews
 
    A kind with a counted `REWORK` and a permitted retry is `needed`. The command exits non-zero only when every requested kind is `not needed` or `covered by code`.
 2. **Scope.** The changed paths the kind covers at this head. For a later round it gives `Reviewed head:`, `Shared base:` and the delta D only when the round qualifies under the "Review rounds" rule: a baseline marker tied in the ledger to an accepted review dispatch by a family that is not an author family there, and review rounds 5.2's same merge base and isolated comparison. Otherwise it gives `Scope: whole (<reason>)`.
-3. **Depth.** `Round:` and the blocking threshold under `## Proportion`, as review rounds 4.1 states it:
+3. **Depth.** `Round:` and the blocking threshold under `## Depth`, as review rounds 4.1 states it:
    - round 1 and a whole later round: the gate's own blocking rule;
    - a qualifying later round: a finding blocks only when it would block in round 1 and is Critical or High;
-   - security: `NEEDS-VALIDATION` always blocks, in every round.
+   - security: the [stance threshold](../../skills/review-gate/references/convergence.md) in every round. Every needed brief prints the saved scale and stance if present, with one fallback line when the saved stance is absent.
 4. **Criteria.** A checklist per kind, naming the reference of the gate that owns it rather than copying it.
    - `code`: `review-gate` `references/reviewers.md`.
    - `security`: `security-review-gate`, plus its triggers that the changed paths hit.
@@ -165,7 +165,7 @@ The coordinator adds one paragraph of its own: what the pull request changes and
 - **Kind not required.** A brief for `ui` on a pull request whose required set has no `ui`: `not needed: not in the required set`.
 - **Same-head retry.** A `REWORK` of kind `code` at this head, with a retry permitted: `needed`, with its open ids under earlier findings.
 - **Stop.** A kind under review rounds' stop rule: `stopped:` with the checkpoint.
-- **Qualifying security round.** The brief keeps the `NEEDS-VALIDATION` line.
+- **Qualifying security round.** The brief applies the same stance threshold as a whole security review.
 - **No eligible baseline.** The same merge base, but the baseline review was by an author family: `Scope: whole`.
 - **Mixed pull request.** Code and docs changed: docs is `covered by code`.
 - **Budget.** Every printed brief carries the test budget.
@@ -209,6 +209,8 @@ In "Reviews", after "Independence":
 ## I. Release integration branch and deferred tests
 
 Status: settled by owner decision, 10/12/2026 ("Duyệt cả gói": the whole package below, with R1 to R4 as recommended). The code lands in later pull requests: `heavy_run.py run --batch` in one dispatched separately, the rest after it. Line numbers are those of `dev/v0.4.0` at `2f28f1c9`.
+
+Replaced in part (owner decision, 15/12/2026): in a repository that uses a release branch, `version-flow.md` replaces the ready point of I1, the review kinds of unit and release pull requests and, in I5, items 2 and 4: the full run starts when every unit has merged, a unit that lands later sends the version back to its own review and merge, each cause gets its own fix pull request, a fix loop reruns only the failed and affected modules, and the full suite runs once more at the last head. It builds R2.
 
 ### I1. What changes
 
@@ -275,9 +277,9 @@ Evidence: in 0.4.0 the per-module rerun on `dev/v0.4.0` ran 61 modules in 7,698 
 ### I5. The release point
 
 1. **Owner.** The release coordinator, the session that cut the release branch.
-2. **Start.** When every unit PR of the release has merged, or earlier when the owner says so; a unit that merges later gets its own ready point and a second release-point batch over its modules.
+2. **Start** (replaced by `version-flow.md` where a release branch is used). When every unit PR of the release has merged, or earlier when the owner says so; a unit that merges later gets its own ready point and a second release-point batch over its modules.
 3. **Run.** One `heavy_run.py run --batch --baseline main` over the full module list at the release branch head. New failures are told from pre-existing ones by the baseline. A new failure is traced to its unit by bisecting over the release branch's first-parent merges (one per unit PR), about log2(N) runs of one module. A regression test that passes at the base while claiming a fix is reported as not red.
-4. **Fixes.** The test-fix work is one part C unit, `test-fix/vX.Y.Z`, cut from the release branch: one task per cluster, each a normal worker brief with its cluster's failing tests as acceptance criteria. Fixers keep worker mode in full (the final `verify_claim.py`, its receipt and the accept gate). Its pull request into the release branch gets the review kinds its files need. A second release-point batch at the new head must report no new failure.
+4. **Fixes** (replaced by `version-flow.md` where a release branch is used). The test-fix work is one part C unit, `test-fix/vX.Y.Z`, cut from the release branch: one task per cluster, each a normal worker brief with its cluster's failing tests as acceptance criteria. Fixers keep worker mode in full (the final `verify_claim.py`, its receipt and the accept gate). Its pull request into the release branch gets the review kinds its files need. A second release-point batch at the new head must report no new failure.
 5. **Pre-existing failures.** Each is recorded in the release record with the owner's disposition; a failure in a module the release touched blocks the release PR (R4).
 6. **Diagrams after fixes.** Part B's diagram pull request opens after the test-fix unit merges.
 

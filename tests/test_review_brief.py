@@ -62,11 +62,106 @@ class BriefTest(unittest.TestCase):
             code = rb.main(["7", "--repo", "acme/demo", "--kind", kinds, "--head", head])
         return code, out.getvalue()
 
+    def test_brief_tells_the_reviewer_to_read_whole_rules(self):
+        code, text = self.run_brief([CODE_FILE], "code")
+        self.assertEqual(code, 0)
+        self.assertIn(
+            "Read skills, references, briefs, handovers, host config and scoped instructions to the last line "
+            "with the file-read tool in line ranges, never through a shell command or search excerpt.", text
+        )
+
     def test_kind_not_required(self):
         code, text = self.run_brief([CODE_FILE], "ui")
         self.assertIn("- ui: not needed: not in the required set", text)
         self.assertEqual(code, 1)
         self.assertNotIn("## Budget", text)
+
+    def test_fix_unit_brief_covers_its_changes_without_a_security_review(self):
+        data = dict(pr(comments=[]), baseRefOid=OLD, baseRefName="dev/v1.2.3", headRefName="test-fix/v1.2.3/parser",
+                    isCrossRepository=False, isDraft=False)
+        with patch.multiple(mc, release_context=lambda *_: (Path.cwd(), False), default_branch=lambda *_: "main"):
+            code, text = self.run_brief(["scripts/fix.py"], "code,security", data=data)
+        self.assertEqual(code, 0, text)
+        self.assertIn("Stage: test-fix", text)
+        self.assertIn('### code\n- `"scripts/fix.py"`', text)
+        self.assertNotIn("### security", text)
+
+    def test_an_approved_unit_brief_names_the_merge_stage(self):
+        data = dict(pr(comments=approved("code")), baseRefOid=OLD, baseRefName="dev/v1.2.3", headRefName="unit",
+                    isCrossRepository=False, isDraft=False)
+        with patch.multiple(mc, release_context=lambda *_: (Path.cwd(), False), default_branch=lambda *_: "main"):
+            code, text = self.run_brief([CODE_FILE], "code", data=data)
+        self.assertEqual(code, 1, text)
+        self.assertIn("Stage: unit-merge", text)
+        self.assertNotIn("## Scope", text)
+
+    def test_generated_review_brief_carries_the_approved_release_scale(self):
+        import project_store
+        from tests.merge_check_fixture import VersionRepository
+
+        repo = VersionRepository(self)
+        data = dict(pr(comments=[]), baseRefOid=OLD, baseRefName=repo.branch, headRefName="unit",
+                    isCrossRepository=False, isDraft=False)
+        fallback = ("No approved stance in project settings. Use the stance in the user's or repository's "
+                    "instructions. Without one there, security NEEDS-VALIDATION still blocks.")
+        scale = {
+            "users-and-load": "Now light load. Expected under 100 users.",
+            "stage": "trial", "failure-cost": "cheap to undo",
+            "simple-answer": "One queue.", "revisit-when": "The second queue is needed.",
+        }
+        with patch.multiple(mc, release_context=lambda *_: (repo.root, False), default_branch=lambda *_: "main"):
+            _, text = self.run_brief([CODE_FILE], "code", data=data)
+            self.assertNotIn("## Release scale", text)
+            self.assertEqual(text.splitlines().count(fallback), 1)
+            project_store.write_setting(repo.root, "release-scale", scale)
+            _, text = self.run_brief([CODE_FILE], "code", data=data)
+            self.assertEqual(text.splitlines().count(fallback), 1)
+            self.assertIn(f'Stage: {rb.literal("trial")}', text)
+            self.assertNotIn("Supported environments", text)
+            project_store.write_setting(repo.root, "release-scale", {
+                **scale,
+                "supported-environments": "Linux with Python 3.12.",
+                "threat-actors": "Untrusted network clients.",
+                "accepted-risks": "A short outage during upgrades.",
+            })
+            _, text = self.run_brief([CODE_FILE], "code", data=data)
+        self.assertIn("## Release scale", text)
+        self.assertIn(f'Users and load (now and expected): {rb.literal("Now light load. Expected under 100 users.")}', text)
+        self.assertIn(f'Stage: {rb.literal("trial")}', text)
+        self.assertIn(f'Cost of a failure: {rb.literal("cheap to undo")}', text)
+        self.assertIn(f'Simple answer that is enough: {rb.literal("One queue.")}', text)
+        self.assertIn(f'Revisit when: {rb.literal("The second queue is needed.")}', text)
+        self.assertIn(f'Supported environments: {rb.literal("Linux with Python 3.12.")}', text)
+        self.assertIn(f'Actors the product defends against: {rb.literal("Untrusted network clients.")}', text)
+        self.assertIn(f'Risks the owner accepts: {rb.literal("A short outage during upgrades.")}', text)
+        self.assertNotIn(fallback, text)
+
+    def test_release_security_brief_uses_the_version_round_scope(self):
+        import release_stage
+        from tests.merge_check_fixture import VersionRepository
+
+        repo = VersionRepository(self)
+        earlier = repo.commit({CODE_FILE: "demo = 1\n"})
+        head = repo.commit({"scripts/fixed.py": "fixed = 1\n"})
+        data = repo.release([comment(report("security", "REWORK", earlier))])
+        view = {"scope": "narrowed", "baseline": earlier, "base": repo.base, "diff": b"fix delta\n", "next": 2}
+        round_view = unittest.mock.Mock(return_value=view)
+
+        def inspect(_root, _repo, _settings, stage):
+            stage.update(head=head, version="v1.2.3")
+            return "version-security", "a counted security approval", None
+
+        with (patch.multiple(mc, release_context=lambda *_: (repo.root, False), default_branch=lambda *_: "main"),
+              patch.object(release_stage, "inspect", inspect)):
+            code, text = self.run_brief([CODE_FILE], "security", data=data, head=head,
+                                        rounds={"local_ledger": lambda: "synthetic ledger", "kind_round": round_view})
+        self.assertEqual(code, 0, text)
+        self.assertIn("Stage: version-security", text)
+        self.assertIn(f"Reviewed head: {earlier}", text)
+        self.assertIn("fix delta", text)
+        self.assertIn('### security\n- `"scripts/fixed.py"`', text)
+        self.assertNotIn(CODE_FILE, text)
+        self.assertEqual(round_view.call_args.kwargs, {"fetch": False, "version": True})
 
     def test_mixed_pull_request(self):
         code, text = self.run_brief([CODE_FILE, "docs/guide.md"], "code,docs")
@@ -122,7 +217,7 @@ class BriefTest(unittest.TestCase):
 
     def test_security_and_diagram_criteria(self):
         _, text = self.run_brief(["skills/demo/scripts/auth_token.py"], "security")
-        self.assertIn("NEEDS-VALIDATION always blocks, in every round.", text)
+        self.assertIn("against covered actors block, including NEEDS-VALIDATION.", text)
         self.assertIn('authentication, sessions, tokens or credentials: `"skills/demo/scripts/auth_token.py"`', text)
         _, text = self.run_brief(["docs/diagrams/flow.html"], "ui")
         self.assertIn("- ui: needed:", text)
@@ -176,14 +271,14 @@ class BriefTest(unittest.TestCase):
                   "author_evidence": lambda *args, **kwargs: (authors, {})}
         return self.run_brief([CODE_FILE], kind, [earlier], rounds=rounds, host=host)
 
-    def test_a_qualifying_security_round_narrows_and_keeps_needs_validation(self):
+    def test_a_qualifying_security_round_narrows_and_keeps_the_stance_threshold(self):
         code, text = self.later_round(("claude",))
         self.assertEqual(code, 0)
         self.assertIn(f"Reviewed head: {OLD}\nShared base: {'c' * 40}", text)
         self.assertIn("## Delta\n### security\n```diff\ndiff --git a/x.py b/x.py\n+one\n```", text)
         self.assertIn("Round: 2", text)
-        self.assertIn("a finding blocks only when it would block in round 1 and is Critical or High", text)
-        self.assertIn("NEEDS-VALIDATION always blocks, in every round.", text)
+        self.assertIn("Security blocking in every round: with an approved stance, only Critical or High", text)
+        self.assertIn("against covered actors block, including NEEDS-VALIDATION.", text)
         self.assertNotIn("Scope: whole", text)
 
     def test_a_narrowed_round_keeps_the_configured_test_budget(self):

@@ -54,18 +54,24 @@ Two gaps caused it:
   measured safe limits):** the load gate passed while the machine paged hard (about 52 MB/s of swap-out at a load below
   12). On macOS a start also needs the kernel's pressure state (`kern.memorystatus_vm_pressure_level`) normal at every
   poll for a 60-second window and swap-outs (`vm_stat`) averaging at most 5 MB/s over that window; the memory minimum
-  rises to 4 GB; total swap used has no cutoff. An unreadable pressure or swap-out reading waits and restarts the window
-  (the wait cap still ends the wait with exit 75); it never counts as a pass. Other platforms skip these two gates.
+  rises to 4 GB; total swap used has no cutoff. An unreadable required pressure or swap-out reading restarts the
+  window. An unreadable swap-out count or free-memory reading can wait until the cap. Under the owner's decision
+  of 2026-12-15, a run that requires pressure gives up admission with exit 75 after three consecutive unreadable readings.
+  A readable pressure reading resets the count. Other platforms skip the pressure and swap-out gates.
   These host-wide gates apply before admission. Each value is a `## Heavy jobs` key.
 - **Pressure update (0.3.5):** `warning` blocks a poll only when the free-memory reading is below `Memory minimum GB`.
   A `critical` reading always blocks. Acceptable pressure and the swap-out rate still have to meet the window.
   A wait that reaches its cap exits 75 with `no test ran:` and the gate that held the start.
 - **Targeted unittest update (2026-12-08):** the exact direct form `python3 -m unittest <module> [<module>]`
   (dotted names, no flags or discovery), unless the heavy patterns name it, uses `Unit test memory minimum GB` (default 1.5 GiB, bounds 0.125 to 4,
-  at most three decimal places). When macOS pressure is unreadable, only this form can instead use a readable
-  free-memory estimate at or above its minimum at each such poll and the same swap-out window. This does not
-  infer a pressure level. Critical pressure or unreadable free memory on macOS always blocks. Heavy jobs
-  still need readable pressure on macOS and use `Memory minimum GB`, default 4 GiB. Discovery in any letter case uses heavy admission.
+  at most three decimal places). Critical pressure or unreadable free memory on macOS always blocks.
+  Heavy jobs need readable pressure and use `Memory minimum GB`, default 4 GiB. Discovery in any letter case uses heavy admission.
+- **Light memory estimate (owner decision, 2026-12-20):** when macOS pressure is unreadable, any light command may
+  use a readable free-memory estimate at or above the larger of `Memory minimum GB` and 4 GiB. Plain targeted
+  unittests keep their own minimum. This applies even when light slots are unavailable and the command takes the
+  exclusive lock. Admission and readmission by estimate keep the full swap-out window. Below its floor, a light
+  command waits. Three consecutive polls with unreadable pressure end admission with exit 75 for heavy commands and
+  for other light commands when the estimate is also unreadable. Plain targeted unittests keep waiting up to the cap.
 - **Unit-tier memory ceiling (2026-12-08):** runtime enforcement replaces the acknowledged limitation that a named
   module can become a heavy suite. For each unit-tier launch, sample the resident bytes of the entire child process
   group immediately and every 15 seconds, including workers left after the leader exits. Equality with
@@ -164,10 +170,17 @@ must hold. How the lock is kept is an implementation choice, settled in the code
 - Signals: SIGINT and SIGTERM sent to the wrapper reach the child and the lock is kept until the child has exited;
   a wrapper killed outright with a child alive leaves the kernel lock held by the child's inherited read-only
   descriptor, and its holder record keeps every later start waiting while that child's process group is alive.
-- Exit codes: 64 detached work refused, 75 wait cap, 77 pause, 78 unsafe lock location, 124 maximum run time, 125
+- Exit codes: 64 detached work refused, 75 wait cap, 76 already passed at this head, 77 pause, 78 unsafe lock location, 124 maximum run time, 125
   unit test memory ceiling, 2 bad usage; otherwise the command's own status. Exit 75 means the wait cap ended and no
-  command ran; exit 77 means a pause refused the start; a command that itself exits 75 or 77 is reported as 1. In that
+  command ran; exit 77 means a pause refused the start; a command that itself exits 75, 76 or 77 is reported as 1. In that
   case `run` prints one fixed stderr line: `heavy_run: the command exited <n>, a code heavy_run reserves; reported as 1`.
+- Repeat refusal (owner decision, 2026-12-18): `run` records exit 0 when the Git tree is clean before and after at the
+  same head. `heavy_run.py` exits 76 before launching a matching command at the same clean working directory and head and prints the
+  time of the pass. `--again '<reason>'` allows a repeat and records the override time. `FNL_NO_RERUN=off` disables
+  refusal and batch skips while still recording. The private atomic record keeps at most 512 entries and drops
+  entries older than 14 days on write. A delegated worker in the shared sandbox reads and writes the same record in
+  its private run folder, which is removed when the run ends. A pass write failure prints one fixed stderr line and
+  preserves the command's exit status. Verification can reuse exact-argv passes without a dispatch.
 - Batch (owner decision, 2026-12-10): `heavy_run.py run --batch [--max-minutes-each N] -- <python> -m unittest
   <module>...` accepts only module names after `-m unittest` (no option, no `discover`) and, as the program, a bare
   `python3` or `python` or a path to the wrapper's own interpreter; anything else exits 2, and `--max-minutes-each`
@@ -179,8 +192,9 @@ must hold. How the lock is kept is an implementation choice, settled in the code
   (wait, lock or light slot, second pause check), then runs the modules in order, one child each. Heavy batches keep
   the exclusive lock. Light workers keep their slot and shared lock between modules unless a heavy job is waiting
   (part F). Before every module after the first under a continuous admission it rechecks the one-minute load (against the
-  limit of its tier) and, where the memory gates exist, the pressure level (critical or unreadable waits; warning waits
-  below the memory minimum), with no swap-out window; a failed recheck polls with the lock held up to the wait cap or
+  limit of its tier) and, where the memory gates exist, the pressure level (critical waits; warning waits
+  below the memory minimum). With unreadable pressure, a light batch can use the estimate under the rules in part F.
+  A failed recheck polls with the lock held up to the wait cap or
   the batch's end, whichever comes first (no reading or probe starts past that cap, each probe's timeout ends at it,
   and a healthy reading counts only when it came back within it), and a cap that ends, the batch's end, a pause that began (checked before every reading of
   that wait, so a pause releases the lock or slot without waiting for a healthy reading) or a forwarded
@@ -212,7 +226,7 @@ must hold. How the lock is kept is an implementation choice, settled in the code
   A batch is kept for 14 days or among the 20 newest of its repository, whichever is fewer, pruned when the next is
   kept; `status purge` removes the folder. When it cannot be kept (no repository, an unsafe data root, the shared
   sandbox), one stderr line says so and the summary on stdout is all there is.
-  Exit 0 when every module passed or failed only tests in the baseline (a module whose every counted failure was read
+  Exit 0 when every module passed, was skipped using an exact launch pass, or failed only tests in the baseline (a module whose every counted failure was read
   and is in the baseline), 128 + the signal number after a forwarded signal, else 1; the entry and admission
   exits (2, 64, 75, 77, 78) are unchanged. The counts and the test receipt come from the last 8 KiB of the module's
   stderr alone, through the same strict summary parser as a single run; a missing, ambiguous or malformed summary
@@ -223,8 +237,9 @@ must hold. How the lock is kept is an implementation choice, settled in the code
   the list ends, on an error and after a signal, and the batch's signal handlers are put back. In a delegated run each
   module that did not fully pass (a zero exit with a skip, no test or no readable summary included) is one
   test-receipt entry, which stores the module name like any receipt: negative evidence
-  that hides an earlier pass. A pass in a batch records nothing, because neither its interpreter nor its order against
-  the dispatch's other runs can be bound to the verifier's own launch; run a module on its own for a reusable pass.
+  that hides an earlier dispatch pass. The separate pass record uses the module's actual launch argv and the ordered
+  `--together` group when present. A group skips only if every member matches. Skipped modules print `SKIPPED`
+  and provide no fresh execution evidence in the batch receipt. Use `--again` for a batch that needs fresh evidence.
   The entries are written after the lock is released, from the clean-state reading taken at each module's end. Without `--batch` the
   single-command behavior is unchanged.
 - Baseline (unit S3, review-scope I4): `run --batch --baseline <ref>` (refused without `--batch`; `<ref>` a plain
@@ -284,6 +299,8 @@ rule in part C. `setup delegation` asks for the values, each write after a yes.
 
 ## C. Rules for agents (advisory, agent judgment)
 
+- While fixing, rerun failing classes, then run selected modules once after the fix.
+
 - `delegate` replaces the recipe with this script and keeps one Codex or Antigravity run at a
   time per coordinator.
 - `checks` gains the test-scope rule above and names `heavy_run.py` for tests and any command the host config marks heavy.
@@ -327,7 +344,7 @@ A `PreToolUse` hook with a `Bash|Monitor` matcher (it makes no decision for `Mon
 
 The owner asked to split tests so they run in parallel and to keep only tests that depend on each other in one runner. On one machine, 3,323 recorded runs (1 November to 12 December 2026) waited 178 hours to run 49, and the 2,686 that ran for at most a minute waited 118 hours to run 7: each start first read memory for a full window of 60 seconds.
 
-1. A plain targeted unit test starts at the first poll that reads `normal` pressure, a readable swap-out count, free memory at or above its floor and load at or below its limit. Any other pressure, and every heavy job, keeps the window. When pressure is unreadable, a plain targeted unit test can use the available-memory estimate at admission and between modules of a batch. The unit test's own memory ceiling still stops a group that grows.
+1. A plain targeted unit test starts at the first poll that reads `normal` pressure, a readable swap-out count, free memory at or above its floor and load at or below its limit. Any other pressure, and every heavy job, keeps the window. When pressure is unreadable, the 2026-12-20 decision allows light commands to use the free-memory estimate at admission, readmission and between modules. The ordinary recheck with readable pressure and the plain unit test recheck remain cheap. Other light commands using the estimate need the full swap-out window. The unit test's own memory ceiling still stops a group that grows.
 2. `run --batch --jobs N|auto` (default `auto`) shares a light batch's modules out to as many workers as the machine has light slots, at most N. The first worker is the batch itself. Each other one is a `run --batch` of its own over its share, so admission, the lock, its slot record, limits, signals and reaping are the serial ones. It gives up on a slot after 5 seconds, and the first worker then runs its modules. A heavy batch runs one module at a time.
 3. `--together a,b` keeps modules that share state or an order in one worker, in that order. Which modules depend on each other is the caller's judgment (advisory); a group that names a module outside the batch, or one twice, is refused.
 4. One receipt lists every module in the order given, with the worktree state read before the first worker starts and after the last one ends, so `merge_check.py` reads it as before. A worker that ends without its results fails the batch.
@@ -365,7 +382,7 @@ Limits: shares are dealt out in turn, not by duration, so one long module can ou
     light run or another heavy run.
 14. `Light slots` and `Light load` come from the canonical host config; invalid values use 3 and 15.
 15. `status` shows the light slots in use and a waiting heavy job; its heavy lines are unchanged.
-16. A command that exits 75 or 77 makes `run` exit 1 with the fixed reserved-code line; the wait cap still exits 75
+16. A command that exits 75, 76 or 77 makes `run` exit 1 with the fixed reserved-code line; the wait cap still exits 75
     with `no test ran:` and a pause 77.
 17. `run --batch` reuses its admission (one memory watch, one light slot per light worker) until a heavy waiter
     makes a light worker yield, and runs each module as its own

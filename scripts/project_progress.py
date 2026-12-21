@@ -162,7 +162,10 @@ def set_setting(cwd, key, value, expect=None):
         changed = store.write_setting(ident.checkout, key, value, ident=ident)
         store.ensure_excluded(ident.checkout)
         return changed
-    if (key not in ('ledger', 'tasks', 'parallel', 'parallel-caps', store.RELEASE_BASE, *store.RELEASE_DEFAULTS, *store.RELEASE_FLOW_KEYS)
+    if key == store.RELEASE_SCALE and value is not None:
+        value = store.release_scale_value(value)
+    if (key not in ('ledger', 'tasks', 'parallel', 'parallel-caps', store.RELEASE_BASE, store.RELEASE_SCALE,
+                    store.UNIT_REVIEW, *store.RELEASE_DEFAULTS, *store.RELEASE_FLOW_KEYS)
             or value is not None and not valid_setting(key, value)):
         raise ValueError('invalid project setting')
     # Keep the consent schema shared with metrics, without a cross-skill import. The parallel, auto-merge and release
@@ -205,6 +208,82 @@ def release_flow(root, *, stored=None, user=None):
     return result
 
 
+def unit_review(root, *, stored=None, user=None):
+    """Resolve grouped Light or per-unit Full from project policy, then the user default."""
+    import settings
+
+    source, values = store.release_project_settings(root) if stored is None else stored
+    if source in ('unapproved', 'unreadable'):
+        return 'full', source
+    if store.UNIT_REVIEW in values:
+        return values[store.UNIT_REVIEW], 'repository'
+    user = settings.release_flow() if user is None else user
+    return (user['unit_review'], 'user') if 'unit_review' in user else ('full', 'default')
+
+
+RELEASE_STAGE_FOLDER = 'state/release-stage'
+RELEASE_STAGE_NEXT = {
+    'build': 'Finish the draft units and mark them ready.',
+    'unit-review': 'Get the required reviews on the ready units.',
+    'unit-merge': 'Merge the reviewed units under the merge rule.',
+    'version-test': 'Open the draft release pull request and run the full suite at this head.',
+    'test-fix': 'Fix the failures in unit pull requests and retest the affected modules.',
+    'version-security': 'Mark the release pull request ready and request security at this head.',
+    'security-fix': 'Fix the open security findings and review the fixes and finding IDs.',
+    'release': 'Merge under the release rule and tag the version.',
+    'unknown': 'Establish the missing release evidence.',
+}
+
+
+def ref_commit(common, ref):
+    """Read a validated local branch ref from the common Git folder, including a packed ref."""
+    from git_metadata import bounded
+
+    sha = re.compile(r'[0-9a-f]{40}|[0-9a-f]{64}')
+    try:
+        value = bounded(common / ref, 4096).decode('ascii').strip()
+        return value if sha.fullmatch(value) else None
+    except FileNotFoundError:
+        pass
+    try:
+        packed = bounded(common / 'packed-refs', 1024 * 1024).decode('ascii', 'replace')
+    except FileNotFoundError:
+        return None
+    for line in packed.splitlines():
+        oid, _, name = line.partition(' ')
+        if name == ref and sha.fullmatch(oid):
+            return oid
+    return None
+
+
+def saved_release_stage(cwd, flow=None):
+    """The saved stage and a staleness suffix. Read local settings, state and Git refs without running Git."""
+    try:
+        found, ident = store.identity(cwd)
+        if found != 'found' or (flow if flow is not None else release_flow(ident.checkout))['release-branch'][0] != 'on':
+            return None, ''
+        with dr.data_folder(RELEASE_STAGE_FOLDER, private=True) as folder:
+            raw = dr.read_file(folder, store.code_of(ident.main) + '.json', 4096)
+        report = json.loads(raw, object_pairs_hook=store._object)
+        if not isinstance(report, dict) or set(report) != {'stage', 'version', 'head', 'time', 'counts'}:
+            return None, ''
+        stage, version, head, recorded, counts = (report[k] for k in ('stage', 'version', 'head', 'time', 'counts'))
+        now = int(time.time())
+        if (stage not in RELEASE_STAGE_NEXT or type(recorded) is not int or not 0 <= recorded <= now
+                or not isinstance(counts, dict) or set(counts) != {'units', 'uncovered'}
+                or any(type(n) is not int or n < 0 for n in counts.values())):
+            return None, ''
+        if (version is not None and (len(version) > 190 or not re.fullmatch(r'v[0-9]+\.[0-9]+\.[0-9]+', version))
+                or head is not None and (version is None or not re.fullmatch(r'[0-9a-f]{40}|[0-9a-f]{64}', head))
+                or stage != 'unknown' and (version is None or head is None)):
+            return None, ''
+        age = now - recorded
+        moved = head is not None and head != ref_commit(ident.common, f'refs/heads/dev/{version}')
+        return report, f' ({age // 60}m old)' if age > 3600 or moved else ''
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError):
+        return None, ''
+
+
 def release_lines(cwd):
     """The `settings --show release` lines: each release key's effective value and its source, nothing else."""
     import settings
@@ -215,7 +294,13 @@ def release_lines(cwd):
     user = settings.release_flow()
     if user or any(key in stored[1] for key in store.RELEASE_FLOW_KEYS):
         values.update(release_flow(root, stored=stored if root is not None else None, user=user))
-    return ['%s: %s (%s)' % (key, *value) for key, value in values.items()]
+    if 'unit_review' in user or store.UNIT_REVIEW in stored[1]:
+        values[store.UNIT_REVIEW] = unit_review(root, stored=stored, user=user)
+    lines = ['%s: %s (%s)' % (key, *value) for key, value in values.items()]
+    scale = store.read_release_scale(root, stored=stored)
+    if scale is not None:
+        lines.append(f'{store.RELEASE_SCALE}: {json.dumps(scale, ensure_ascii=True)} (repository)')
+    return lines
 
 
 def reset_settings(cwd):
@@ -1067,7 +1152,8 @@ def main(argv=None):
     parser.add_argument('choice', choices=('on', 'off', 'settings'))
     parser.add_argument('--set')
     parser.add_argument('--clear', choices=('ledger', 'tasks', 'parallel', 'parallel-caps', 'autopilot', 'auto-merge',
-                                           'decision-matrix', store.RELEASE_BASE, *store.RELEASE_DEFAULTS, *store.RELEASE_FLOW_KEYS))
+                                           'decision-matrix', store.RELEASE_BASE, store.RELEASE_SCALE,
+                                           store.UNIT_REVIEW, *store.RELEASE_DEFAULTS, *store.RELEASE_FLOW_KEYS))
     parser.add_argument('--show', choices=('release',))
     parser.add_argument('--reset', action='store_true')
     parser.add_argument('--yes', action='store_true')

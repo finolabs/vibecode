@@ -28,7 +28,10 @@ NAMES = ("route_pick", "run_choice", "assignments", "review_config", "quota_prob
          "git_metadata", "review_limits", "review_pr")
 # `delegate` references/models.md at the baseline: "Tiers" (strong and frontier per family) and the order the
 # families are listed in, which the contrast rule follows.
-STRONG = {"claude": ("claude-sonnet-5-5",), "codex": ("gpt-6.2-sol", "gpt-6.1-sol"), "antigravity": ("gemini-4-hydrogen",)}
+# Re-pinned 19/12/2026 (decision-matrix spec decision 44): Helium is the family's strong default, Hydrogen stays
+# strong and served, so a pinned Hydrogen cell keeps its tier.
+STRONG = {"claude": ("claude-sonnet-5-5",), "codex": ("gpt-6.2-sol", "gpt-6.1-sol"),
+          "antigravity": ("gemini-helium", "gemini-4-hydrogen")}
 FRONTIER = {"claude": ("claude-opus-5-5", "claude-fable-5-2", "claude-mythos-5-2"), "codex": ("gpt-6.3-astra", "gpt-6.2-astra"),
             "antigravity": ("gemini-4-neon", "gemini-4-carbon")}
 FAST = {"claude": ("claude-haiku-5-5",), "codex": ("gpt-6.1-terra", "gpt-6-luna"), "antigravity": ()}
@@ -61,17 +64,11 @@ def pick(rp, rc, case):
     result.retry = case["retry"]
     author = next(iter(authors), None) if kind == "base-merge" else None
     if state == "valid":
-        review = kind.endswith("-review")
         families = set()
         runs = rc.runs(text, case["quota"], kind, level, work_type, case["coordinator"], case["retry"], author=author)
-        if review:
-            runs.sort(key=lambda run: run.state == "reserve")
         for run in runs:
-            reserve = review and run.state == "reserve"
-            if reserve:
-                run.drop = None
-            if kind != "base-merge" and run.drop is None and run.family in authors and (
-                    reserve or not rp.reviews_own_family(run.agent, kind, run.model, authors[run.family])):
+            if kind != "base-merge" and run.drop is None and run.family in authors and not rp.reviews_own_family(
+                    run.agent, kind, run.model, authors[run.family]):
                 run.drop = "author family"
             if run.drop is None and run.family in families:
                 run.drop = "earlier eligible install of the same family"
@@ -141,11 +138,12 @@ def advice(rp, rc, case):
         return am.choose_model(entry, "advisor", None, level)[0] if entry else None
 
     def quota(install, model):
+        family = config.family_of(install)
         try:
-            state = rc.model_state(lines, config.family_of(install), model, labels=rc.install_labels(install))
+            return rc.quota_probe.quota_decision(lines, family, pool=rc.quota_pool(family, model),
+                                                 labels=rc.install_labels(install))[1]
         except (ValueError, TypeError):
-            state = "unknown"
-        return {"out": "out of quota", "reserve": "below weekly floor"}.get(state)
+            return None
 
     def serves(family, model):
         patterns = served.get(family)

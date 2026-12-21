@@ -6,7 +6,11 @@ While a live lease covers this repository, a decision you would otherwise ask th
 
 ## Frame the question
 
+For the host exception in `delegate` "Keep or hand off", enter the ladder after `record.py exception --branch <b> --kind <k> --level <n>` prints a current code and the `drop <agent>: <reason>` lines. Use them with the two choices `Host does it` (1) and `Hand off` (2). Record approval under the live lease with `afk.py log --kind decision` using the usual decision fields plus `--host-task <code>`, with `--settled yes --option 1` on a `rule`, `advisor` or `host` rung. A successful Bash completion binds the exception to one task, branch and turn. Continue routing on `Hand off` and route unfinished work again next turn.
+
 Write the question and two to six closed options, numbered from 1, each an action you may already take (advisory, agent judgment). A rung chooses among options; it grants no authority. Tier 3 work never enters the ladder: park it ([rules.md](rules.md)). A host permission prompt the afk permission hook denied enters the same way, with the same two options; a rung that settles on 1 records `--approve-request <digest>` with the digest the denial printed (script: option 1 of a rule, advisor or host rung and a 64-hex digest; the hook uses it once within 30 minutes and the lease). Write down the anchor every rung decides on: the current spec's goal, or the project's stated goal.
+
+When this ladder allows an install below its quota threshold, record `afk.py log --kind decision --reason <why> --quota-install <install>` in the covered repository. Use a short hyphenated reason for the plain Claude Code command form. The pick previews the grant and the first matching start consumes it. Use `--quota-exception <install>` in both commands.
 
 ## Two checks against "Where it must stop"
 
@@ -43,7 +47,7 @@ The answer of a rung is the decision, not advice: apply it, and do not re-ask, o
 | The small model's table fails `check-table`, or its run fails | go to the advisor without a table | `table`, `unavailable`, `--by host-small` |
 | The lease's Hosts hold no other family, or no other family has a strong model | the host chooses | `advisor`, `unavailable` (no `--by`), then `host` |
 | The advisor is out of quota, unreachable or its run fails | the host chooses | `advisor`, `unavailable`, then `host` |
-| The advisor's run refuses because its program changed since setup recorded it (a Claude Code or Codex update) | the host chooses; tell the user to run `/setup quota` again | `advisor`, `unavailable`, `--by <agent>`, then `host` |
+| The advisor's program is missing from PATH or fails the launch checks | the host chooses and reports the reason | `advisor`, `unavailable`, `--by <agent>`, then `host` |
 | The advisor answers `none`, or names something outside the options | the host chooses | `advisor`, `no`, then `host` |
 | You find a fact the deciding rung lacked, and it changes which option fits | one new attempt at that rung with the fact, same decision id; if it does not hold, the host chooses | a further attempt, then `host` |
 | "Where it must stop" applies at either check | park | `park` |

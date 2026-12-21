@@ -1,13 +1,16 @@
 #!/usr/bin/env python3
 """List the test modules that read a file changed since a base, grouped two per command.
 
-Usage, from the repository root: select_tests.py [--base <ref>]   (default origin/main)
+Usage, from the repository root: select_tests.py [--base <ref>] [--full] or select_tests.py --all
+The default base is origin/main. --all lists the full suite without reading a diff.
 
 A module reads a changed file when its text names the file's path, its file name (Python
 files) or its module name in an import or a quoted string. A changed file counts as changing
 every copy of it: a file of the same name in another `scripts/` or `references/` folder. A
 changed test module selects itself. A module that builds paths at run time declares the folders it
 reads with a line `# select-tests: reads <folder>/`; a changed file under that folder selects it.
+In a declaration, `*/` matches one folder, `**/` matches zero or more folders, and a final
+`*` or `*.ext` matches files directly in the resulting folder.
 A changed file no module names prints as
 `no test names: <path>`. The only commands run are `git diff --name-only`, `git merge-base` and
 `git cat-file blob`, with a fixed argv and no shell; no test runs. Untracked files are not seen.
@@ -36,6 +39,7 @@ from pathlib import Path, PurePosixPath
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import run_env
+from report_output import LIMIT as REPORT_LIMIT, bounded_lines
 
 COPY_FOLDERS = ('scripts', 'references')
 SKIP_FOLDERS = {'node_modules', '__pycache__'}
@@ -47,7 +51,8 @@ WHOLE_MODULE = {'setUpModule', 'tearDownModule', 'load_tests'}
 # Neither variable lets a partial clone contact its remote for an object it lacks (older git knows only the second).
 OFFLINE = {'GIT_NO_LAZY_FETCH': '1', 'GIT_ALLOW_PROTOCOL': ''}
 SEGMENT = r'(?!\.{1,2}/)[A-Za-z0-9._-]+'
-READS = re.compile(r'^# select-tests: reads (' + SEGMENT + r'/(?:' + SEGMENT + r'/)*)[ \t]*$', re.M)
+READ_FOLDER = rf'(?:{SEGMENT}|\*\*?)/'
+READS = re.compile(rf'^# select-tests: reads ({SEGMENT}/(?:{READ_FOLDER})*(?:\*(?:\.[A-Za-z0-9]+)?)?)[ \t]*$', re.M)
 REF = re.compile(r'[A-Za-z0-9][A-Za-z0-9._/@{}^~-]{0,199}')
 
 
@@ -107,11 +112,18 @@ def select(root, changed):
     return sorted(reasons), unnamed
 
 
+def read_patterns(text):
+    for selector in READS.findall(text):
+        glob = re.escape(selector).replace(r'\*\*/', r'(?:[^/]+/)*').replace(r'\*', r'[^/]*')
+        yield re.compile(r'\A' + glob + ('' if selector.endswith('/') else r'\Z'))
+
+
 def selected(root, changed, modules=None, index=None):
     """Return ({module name: changed paths that selected it}, changed paths no module names). `modules` and `index`
     default to the working folder's test modules and copy index; `selected_at` passes a commit's."""
     modules = test_modules(root) if modules is None else modules
     index = copy_index(root) if index is None else index
+    reads = {name: tuple(read_patterns(text)) for name, text in modules.items()}
     chosen, unnamed = {}, []
     for path in changed:
         pure = PurePosixPath(path)
@@ -122,8 +134,8 @@ def selected(root, changed, modules=None, index=None):
         every = copies(path, index)
         checks = [p for copy in every for p in patterns(copy)]
         hits.update(name for name, text in modules.items() if any(c.search(text) for c in checks))
-        hits.update(name for name, text in modules.items()
-                    if any(copy.startswith(folder) for folder in READS.findall(text) for copy in every))
+        hits.update(name for name, folders in reads.items()
+                    if any(folder.match(copy) for folder in folders for copy in every))
         for name in hits:
             chosen.setdefault(name, []).append(path)
         if not hits:
@@ -380,11 +392,21 @@ def groups(modules):
 def main(argv=None):
     parser = argparse.ArgumentParser(description='List test modules that read files changed since a base.')
     parser.add_argument('--base', default='origin/main')
+    parser.add_argument('--full', action='store_true', help='print every module and suggested command')
+    parser.add_argument('--all', action='store_true', help='list the full suite without reading a diff')
     args = parser.parse_args(argv)
+    root = os.getcwd()
+    if args.all:
+        modules = sorted(test_modules(root))
+        if modules:
+            print(*modules, sep='\n')
+            print()
+            for group in groups(modules):
+                print('python3 -m unittest ' + ' '.join(group))
+        return 0
     if not REF.fullmatch(args.base) or '..' in args.base:
         print('select_tests: refused base', file=sys.stderr)
         return 2
-    root = os.getcwd()
     try:
         changed = changed_files(args.base, root)
     except (OSError, RuntimeError, subprocess.SubprocessError):
@@ -395,23 +417,24 @@ def main(argv=None):
         return 0
     reasons, unnamed = selected(root, changed)
     modules = sorted(reasons)
-    for name in modules:
-        print(name)
-    for path in unnamed:
-        print(f'no test names: {path}')
+    items = [(name, False) for name in modules]
+    items.extend((f'no test names: {path}', True) for path in unnamed)
     if modules:
-        print()
-        for group in groups(modules):
-            print('python3 -m unittest ' + ' '.join(group))
+        items.append(('', False))
+        items.extend(('python3 -m unittest ' + ' '.join(group), False) for group in groups(modules))
     try:
         hints = class_hints(args.base, root, reasons)
     except Exception:  # noqa: BLE001 - the suggestion is optional: whatever stops it leaves the module list as the answer
         hints = []
     if hints:
-        print()
-        print('While fixing, rerun only the classes that name the changed functions; run the modules once at the end:')
-        for names in hints:
-            print('python3 -m unittest ' + ' '.join(names))
+        items.append(('', False))
+        items.append(('While fixing, rerun only the classes that name the changed functions; '
+                      'run the modules once at the end:', False))
+        items.extend(('python3 -m unittest ' + ' '.join(names), False) for names in hints)
+    if not args.full and sum(len(line.encode()) + 1 for line, _ in items) > REPORT_LIMIT:
+        items.insert(0, (f'selected: {len(modules)} test modules; {len(unnamed)} paths without named tests', True))
+    for line in bounded_lines(items, full=args.full):
+        print(line)
     return 0
 
 

@@ -387,6 +387,40 @@ class CommandTest(StoreBase):
         return subprocess.run([sys.executable, '-I', str(SCRIPTS / 'test_summary.py'), *args], capture_output=True,
                               text=True, cwd=cwd, env={'PATH': os.environ['PATH'], 'HOME': str(self.home)})
 
+    def large_summary(self, count, *args):
+        import contextlib
+        import io
+
+        failures = [dict(id=f"tests.test_example.Demo.test_{i:03d}", module="tests.test_example",
+                         frame=f"fixture.py:{i}", exception="AssertionError",
+                         message="synthetic fixture check failed " + "café " * 12)
+                    for i in range(count)]
+        report = dict(name="tests.test_example", result="failed", complete=True, failures=failures,
+                      failed_ids=[failure["id"] for failure in failures], known_ids=[])
+        out = io.StringIO()
+        with mock.patch.multiple(ts, checkout_code=lambda *_: "demo", _git=lambda *_: "/synthetic",
+                                 summarize=lambda *_: [report]), contextlib.redirect_stdout(out):
+            code = ts.main(["20261101T000000Z-abcdef", *args])
+        return code, out.getvalue()
+
+    def test_large_summary_omits_duplicate_cluster_detail(self):
+        code, short = self.large_summary(24)
+        self.assertLessEqual(len(short.encode()), 4096)
+        full_code, full = self.large_summary(24, "--full")
+        self.assertEqual(code, full_code)
+        self.assertGreater(len(full.encode()), 4096)
+        self.assertTrue(short.startswith("new failures: 24 "))
+        self.assertTrue(short.rstrip().endswith("use --full."))
+
+    def test_large_summary_keeps_all_failure_lines_even_over_budget(self):
+        code, short = self.large_summary(80)
+        full_code, full = self.large_summary(80, "--full")
+        self.assertEqual(code, full_code)
+        self.assertGreater(len(short.encode()), 4096)
+        failures = [line for line in full.splitlines() if line.startswith("tests.test_example.Demo.")]
+        self.assertEqual(len(failures), 80)
+        self.assertTrue(all(line in short.splitlines() for line in failures))
+
     def test_prints_the_summary_of_a_kept_batch_in_this_checkout(self):
         repo = self.home / 'repo'
         (repo / '.git').mkdir(parents=True)

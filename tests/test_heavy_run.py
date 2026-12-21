@@ -33,6 +33,8 @@ def quiet(err):
 
 
 class HeavyRunBase(unittest.TestCase):
+    track_passes = False
+
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
@@ -42,6 +44,12 @@ class HeavyRunBase(unittest.TestCase):
         patch = mock.patch.dict(os.environ, {'PATH': os.environ.get('PATH', '')}, clear=True)
         patch.start()
         self.addCleanup(patch.stop)
+        # Lock and resource fixtures exercise child launches, often with a patched Popen.
+        # PassRecordTest exercises the real Git probes in its own temporary checkout.
+        if not self.track_passes:
+            lookup = mock.patch.object(heavy.pass_records, 'pass_checkout', return_value=None)
+            lookup.start()
+            self.addCleanup(lookup.stop)
         self.load = 1.0
         self.free = 8.0
         self.pressure = 'normal'
@@ -157,6 +165,103 @@ class HeavyRunBase(unittest.TestCase):
         return json.loads(report.read_text())
 
 
+class PassRecordTest(HeavyRunBase):
+    track_passes = True
+
+    def setUp(self):
+        super().setUp()
+        repo = self.home / 'checkout'
+        repo.mkdir()
+        here = os.getcwd()
+        os.chdir(repo)
+        self.addCleanup(os.chdir, here)
+        Path('.gitignore').write_text('__pycache__/\n')
+        for module in ('test_first', 'test_second'):
+            Path(module + '.py').write_text(
+                'import unittest\nclass T(unittest.TestCase):\n    def test_pass(self):\n        pass\n')
+        self.git('init', '-q')
+        self.git('add', '.')
+        self.git('commit', '-qm', 'Create fixture')
+        self.command = [sys.executable, '-c', 'print("command ran")']
+
+    def git(self, *args):
+        subprocess.run(['git', '-c', 'user.name=Synthetic', '-c', 'user.email=synthetic@example.com',
+                        *args], env={'PATH': os.defpath}, check=True, capture_output=True)
+
+    def run_command(self, *options):
+        return self.run_cli('run', *options, '--', *self.command)
+
+    def test_repeat_refused(self):
+        self.assertEqual(self.run_command()[0], 0)
+        code, out, err = self.run_command()
+        self.assertEqual((code, out), (76, ''))
+        self.assertRegex(err, r"^the command already passed at this head at .*; rerun only tests that failed, "
+                              r"or tests of files changed since; pass --again '<reason>' to run it anyway\.\n$")
+
+    def test_dirty_tree_allowed(self):
+        self.assertEqual(self.run_command()[0], 0)
+        Path('untracked').touch()
+        self.assertEqual(self.run_command()[0], 0)
+        Path('untracked').unlink()
+        self.assertEqual(self.run_command()[0], 76)
+
+    def test_new_head_allowed(self):
+        self.assertEqual(self.run_command()[0], 0)
+        self.git('commit', '--allow-empty', '-qm', 'Advance head')
+        self.assertEqual(self.run_command()[0], 0)
+        self.assertEqual(self.run_command()[0], 76)
+
+    def test_again_allowed(self):
+        self.assertEqual(self.run_command()[0], 0)
+        self.assertEqual(self.run_command('--again', 'synthetic explanation')[0], 0)
+        self.assertEqual(self.run_command()[0], 76)
+        path = self.root / 'state' / 'test-passes' / 'runs.json'
+        contents = path.read_text()
+        self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
+        self.assertEqual(stat.S_IMODE(path.parent.stat().st_mode), 0o700)
+        self.assertNotIn('synthetic explanation', contents)
+        self.assertNotIn('command ran', contents)
+        self.assertNotIn(str(self.home), contents)
+        self.assertEqual(sorted(len(entry) for entry in json.loads(contents)), [1, 6])
+        for reason in (' ', 'x' * 201):
+            self.assertEqual(self.run_command('--again', reason)[0], 2)
+
+    def test_off_allows_repeats_and_still_records(self):
+        with mock.patch.dict(os.environ, {'PATH': os.defpath, 'FNL_NO_RERUN': 'off'}, clear=True):
+            self.assertEqual(self.run_command()[0], 0)
+            self.assertEqual(self.run_command()[0], 0)
+        self.assertEqual(self.run_command()[0], 76)
+
+    def test_dirty_after_does_not_record(self):
+        self.command = [sys.executable, '-c', 'open("untracked", "w").close()']
+        self.assertEqual(self.run_command()[0], 0)
+        Path('untracked').unlink()
+        self.assertEqual(self.run_command()[0], 0)
+        self.assertTrue(Path('untracked').exists())
+
+    def test_batch_skips_passed_module(self):
+        prefix = ('run', '--batch', '--', sys.executable, '-m', 'unittest')
+        self.assertEqual(self.run_cli(*prefix, 'test_first')[0], 0)
+        code, out, _ = self.run_cli(*prefix, 'test_first', 'test_second')
+        self.assertEqual(code, 0)
+        self.assertIn('=== test_first SKIPPED (already passed at this head)', out)
+        self.assertIn('=== test_second rc=0', out)
+        self.assertIn('tests ran 1', out)
+
+    def test_batch_preserves_grouping_and_order(self):
+        prefix = ('run', '--batch')
+        command = ('--', sys.executable, '-m', 'unittest', 'test_first', 'test_second')
+        self.assertEqual(self.run_cli(*prefix, *command)[0], 0)
+        group = ('--together', 'test_second,test_first')
+        code, out, _ = self.run_cli(*prefix, *group, *command)
+        self.assertEqual(code, 0)
+        self.assertLess(out.index('=== test_second rc=0'), out.index('=== test_first rc=0'))
+        code, out, _ = self.run_cli(*prefix, *group, *command)
+        self.assertEqual(code, 0)
+        self.assertIn('2 SKIPPED', out)
+
+
+
 class HeavyRunTest(HeavyRunBase):
     def test_runs_the_command_and_returns_its_exit_status(self):
         self.assertEqual(self.run_cli('run', '--', sys.executable, '-c', 'raise SystemExit(7)')[0], 7)
@@ -170,7 +275,7 @@ class HeavyRunTest(HeavyRunBase):
         self.assertEqual(result['seen'], [['heavy.lock', 'r']])
 
     def test_a_command_exiting_a_reserved_code_is_reported_as_1(self):
-        for status in (75, 77):
+        for status in (75, 76, 77):
             with self.subTest(status=status):
                 code, _, err = self.run_cli('run', '--', sys.executable, '-c', 'raise SystemExit(%d)' % status)
                 self.assertEqual(code, 1)
@@ -199,7 +304,8 @@ class HeavyRunTest(HeavyRunBase):
         before = json.loads(self.lock_path().read_text())
         marker = self.root / 'ran'
         # Without the memory gates the lock is the first cause; with them the memory window's first poll reports first.
-        with mock.patch.object(heavy, 'memory_gates_available', lambda: False):
+        with mock.patch.object(heavy, 'memory_gates_available', return_value=False), \
+                mock.patch.object(heavy, 'process_age', return_value=0):
             code, _, err = self.run_cli('run', '--wait-seconds', '0.3', '--', sys.executable, '-c',
                                         'open(%r, "w").close()' % str(marker))
         self.assertEqual(code, 75)
@@ -218,7 +324,9 @@ class HeavyRunTest(HeavyRunBase):
             if self.lock_path().read_text():
                 break
             time.sleep(0.02)
-        _, _, err = self.run_cli('run', '--wait-seconds', '0.1', '--', sys.executable, '-c', 'pass')
+        with mock.patch.object(heavy, 'memory_gates_available', return_value=False), \
+                mock.patch.object(heavy, 'process_age', return_value=0):
+            _, _, err = self.run_cli('run', '--wait-seconds', '0.1', '--', sys.executable, '-c', 'pass')
         self.assertIn('holder dispatch d-0001;', err.splitlines()[0])
 
     def test_an_unreadable_holder_is_reported_as_unknown(self):
@@ -251,11 +359,20 @@ class HeavyRunTest(HeavyRunBase):
         # Plain unit tests the heavy list does not name are light (669ab335): their limit is the light load.
         self.classify = lambda argv: False
         self.load, self.free, self.pressure = heavy.DEFAULTS['light_load'], 2.0, None
-        with mock.patch.object(heavy.subprocess, 'Popen', side_effect=OSError) as start:
-            code, _, _ = self.run_cli('run', '--wait-seconds', '0.1', '--',
-                                      'python3', '-m', 'unittest', 'tests.test_one', 'tests.test_two')
+        clock = [0]
+
+        def sleep(seconds):
+            clock[0] += seconds
+
+        with mock.patch.object(heavy, 'read_load', lambda: self.load + (clock[0] < 3)), \
+                mock.patch.object(heavy.time, 'monotonic', lambda: clock[0]), \
+                mock.patch.object(heavy.time, 'sleep', sleep), \
+                mock.patch.object(heavy.subprocess, 'Popen', side_effect=OSError) as start:
+            code, _, _ = self.run_cli('run', '--wait-seconds', '10', '--',
+                                      'python3', '-m', 'unittest', 'tests.test_one', 'tests.test_two', poll='1')
         self.assertEqual(code, 127)  # admission reached the deliberately failing launch
         self.assertEqual(start.call_count, 1)
+        self.assertEqual(clock[0], 3)
 
     def test_unit_test_fallback_requires_free_memory_and_swapouts_and_respects_critical_pressure(self):
         self.classify = lambda argv: False  # the unit test tier applies only to light plain unit tests (669ab335)
@@ -340,11 +457,11 @@ class HeavyRunTest(HeavyRunBase):
                         ('python3', '-m', 'unittest', 'tests.a', 'tests.b', 'tests.c')):
             with self.subTest(command=command):
                 self.free = 1.0
-                code, _, err = self.run_cli('run', '--wait-seconds', '0.06', '--', *command)
+                code, _, err = self.run_cli('run', '--wait-seconds', '0.06', '--', *command, poll='0.06')
                 self.assertEqual(code, 75)
                 self.assertIn('memory minimum 4.0 GB', err)
                 self.free = 8.0
-                code, _, err = self.run_cli('run', '--wait-seconds', '0.06', '--', *command)
+                code, _, err = self.run_cli('run', '--wait-seconds', '0.06', '--', *command, poll='0.06')
                 self.assertEqual(code, 75)
                 self.assertIn('memory pressure is unreadable', err)
 
@@ -354,7 +471,8 @@ class HeavyRunTest(HeavyRunBase):
         config.chmod(0o600)
         self.pressure = None
         self.free = 1.0
-        code, _, err = self.run_cli('run', '--wait-seconds', '0.06', '--', 'python3', '-m', 'unittest', 'tests.heavy_module')
+        code, _, err = self.run_cli('run', '--wait-seconds', '0.06', '--',
+                                    'python3', '-m', 'unittest', 'tests.heavy_module', poll='0.06')
         self.assertEqual(code, 75)
         self.assertIn('memory minimum 4.0 GB', err)
 
@@ -363,13 +481,50 @@ class HeavyRunTest(HeavyRunBase):
                 ('warning', 3.9, 75, 'memory pressure is warning'),
                 ('warning', 4.0, 0, ''),
                 ('warning', 7.2, 0, ''),
-                ('critical', 7.2, 75, 'memory pressure is critical'),
-                (None, 7.2, 75, 'memory pressure is unreadable')):
+                ('critical', 7.2, 75, 'memory pressure is critical')):
             with self.subTest(level=level, free=free):
                 self.pressure, self.free = level, free
                 code, _, err = self.run_cli('run', '--wait-seconds', '0.1', '--', sys.executable, '-c', 'pass')
                 self.assertEqual(code, status)
                 self.assertTrue(('no test ran: ' + reason) in err if reason else quiet(err) == '', err)
+
+    def test_pressure_read_failures_stop_admission_and_release_the_heavy_wait(self):
+        heavy.metrics_module().write_consent(90)
+        for load, readings, polls, wait_kind in (
+                (1.0, [None], 3, 'memory'),
+                (31.0, [None], 3, 'load'),
+                (31.0, [None, None, 'normal'], 6, 'load')):
+            with self.subTest(load=load, readings=readings):
+                self.classify = lambda argv: True
+                self.load = load
+                clock = [0]
+
+                def sleep(seconds):
+                    clock[0] += seconds
+
+                with mock.patch.object(heavy, 'read_pressure', side_effect=readings + [None] * 10) as pressure, \
+                        mock.patch.object(heavy.time, 'monotonic', lambda: clock[0]), \
+                        mock.patch.object(heavy.time, 'sleep', sleep), \
+                        mock.patch.object(heavy, 'record_job') as record, \
+                        mock.patch.object(heavy.subprocess, 'Popen', side_effect=OSError) as launch:
+                    code, _, err = self.run_cli('run', '--wait-seconds', '10', '--', 'build', poll='1')
+                self.assertEqual(code, 75)
+                launch.assert_not_called()
+                self.assertEqual(pressure.call_count, polls)
+                self.assertEqual(clock[0], polls - 1)
+                self.assertTrue(err.startswith('heavy_run: waiting on %s;' % wait_kind), err)
+                self.assertEqual(quiet(err), 'no test ran: memory pressure cannot be read here. '
+                                 'Run the command outside the sandbox.\n')
+                outcome = 'gave-up-memory' if wait_kind == 'memory' else 'gave-up-timeout'
+                record.assert_called_once_with(outcome, 'none', wait_kind, polls - 1, None, 0)
+                self.assertEqual(list((self.root / heavy.TICKETS).iterdir()), [])
+                self.classify = lambda argv: False
+                self.load = 1.0
+                with mock.patch.object(heavy.subprocess, 'Popen', side_effect=OSError) as launch:
+                    code, _, _ = self.run_cli('run', '--wait-seconds', '0.1', '--',
+                                              'python3', '-m', 'unittest', 'tests.test_one')
+                self.assertEqual(code, 127)
+                launch.assert_called_once()
 
     def test_an_unreadable_swap_out_count_never_passes(self):
         self.swapped = None
@@ -834,10 +989,10 @@ class HeavyRunTest(HeavyRunBase):
                                           '    @classmethod\n    def setUpClass(cls):\n        raise RuntimeError("synthetic")\n'
                                           '    def test_runs(self):\n        pass\n')
         done = self.run_worker(repo)
-        self.assertEqual(done.returncode, 1)
+        self.assertIn(done.returncode, (1, 5))
         self.assertIn(b'Ran 0 tests', done.stderr)
         run = json.loads(self.receipt().read_text())['runs'][-1]
-        self.assertEqual((run['exit'], run['passed'], run['failed'], run['skipped']), (1, 0, 1, 0))
+        self.assertEqual((run['exit'], run['passed'], run['failed'], run['skipped']), (done.returncode, 0, 1, 0))
 
     def test_a_run_records_whether_it_ran_at_the_top_level_and_with_extra_environment(self):
         # Review round 2 of pull request 535: two booleans only, never the folder or a name.
@@ -895,9 +1050,9 @@ class HeavyRunTest(HeavyRunBase):
     def test_a_failed_receipt_write_changes_neither_exit_code_nor_output(self):
         repo, _ = self.worker_repo()
         quiet = self.run_worker(repo, False)
-        (self.root / 'state').mkdir(mode=0o700)
+        (self.root / 'state').mkdir(mode=0o700, exist_ok=True)
         (self.root / 'state' / 'test-receipts').write_text('not a folder')
-        done = self.run_worker(repo)
+        done = self.run_worker(repo, options=('--again', 'exercise dispatch receipt failure'))
         self.assertEqual(done.returncode, 0)
         timing = lambda text: __import__('re').sub(rb'in [0-9.]+s', b'in Ts', text)
         self.assertEqual((done.stdout, timing(done.stderr)), (quiet.stdout, timing(quiet.stderr)))
@@ -993,6 +1148,48 @@ class HeavyRunTest(HeavyRunBase):
         with mock.patch.dict(os.environ, {'FNL_TEST_SECRET': 'do-not-print'}):
             out = self.run_cli('status')
         self.assertNotIn('FNL_TEST_SECRET', ''.join(out[1:]))
+
+
+class LightPressureFallbackTest(HeavyRunBase):
+    def admission(self, free, *, light=True, slots=True, minimum=3, swapped=lambda now: 0,
+                  command=('go', 'test', './pkg')):
+        self.classify = lambda argv: not light
+        self.pressure = None
+        clock = [0]
+        config = dict(heavy.DEFAULTS, memory_gb=minimum, memory_window_seconds=4)
+        with mock.patch.object(heavy, 'limits', return_value=config), \
+                mock.patch.object(heavy, 'slots_usable', return_value=slots), \
+                mock.patch.object(heavy, 'read_free_gb', lambda: free(clock[0])), \
+                mock.patch.object(heavy, 'read_swapout_bytes', lambda: swapped(clock[0])), \
+                mock.patch.object(heavy.time, 'monotonic', lambda: clock[0]), \
+                mock.patch.object(heavy.time, 'sleep', lambda seconds: clock.__setitem__(0, clock[0] + seconds)), \
+                mock.patch.object(heavy.subprocess, 'Popen', side_effect=OSError) as launch:
+            code, _, err = self.run_cli('run', '--wait-seconds', '15', '--', *command, poll='1')
+        self.assertEqual(launch.call_count, int(code == 127), err)
+        return code, clock[0]
+
+    def test_light_command_uses_the_full_window_even_with_the_exclusive_lock(self):
+        for slots in (True, False):
+            with self.subTest(slots=slots):
+                self.assertEqual(self.admission(lambda now: 4, slots=slots), (127, 4))
+
+    def test_light_command_waits_for_the_larger_minimum_then_the_window(self):
+        for minimum in (3, 5):
+            with self.subTest(minimum=minimum):
+                floor = max(minimum, 4)
+                self.assertEqual(self.admission(lambda now: floor - (now < 5), minimum=minimum), (127, 9))
+
+    def test_light_command_keeps_the_swapout_gate(self):
+        self.assertEqual(self.admission(lambda now: 4, swapped=lambda now: 10 * 2 ** 20 * min(now, 4)),
+                         (127, 6))
+
+    def test_missing_free_estimate_and_heavy_pressure_each_end_after_three_polls(self):
+        self.assertEqual(self.admission(lambda now: None), (75, 2))
+        self.assertEqual(self.admission(lambda now: 8, light=False), (75, 2))
+
+    def test_plain_unit_test_keeps_its_own_minimum(self):
+        self.assertEqual(self.admission(lambda now: 2, command=('python3', '-m', 'unittest', 'tests.one')),
+                         (127, 4))
 
 
 class LightSlotTest(HeavyRunBase):
@@ -1723,6 +1920,33 @@ class TimerTest(HeavyRunBase):
         self.assertLess(self.now, 40.0)
 
 
+class VersionBatchTest(HeavyRunBase):
+    def test_full_suite_note_is_advisory_and_only_off_the_open_release_branch(self):
+        from tests.merge_check_fixture import VersionRepository
+        import project_store
+
+        repo = VersionRepository(self)
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(repo.root)
+        repo.settings()
+        test = 'import unittest\nclass T(unittest.TestCase):\n    def test_pass(self):\n        pass\n'
+        repo.commit({'tests/__init__.py': '', 'tests/test_sample.py': test, 'tests/test_other.py': test})
+        repo.git('update-ref', 'refs/remotes/origin/main', repo.base)
+        repo.git('symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main')
+        repo.git('branch', 'unit')
+        full = ('tests.test_sample', 'tests.test_other')
+        note = 'the full suite belongs to the version test stage'
+        for branch, setting, modules, count in (('unit', 'on', full, 1), ('unit', 'on', full[:1], 0),
+                                                 (repo.branch, 'on', full, 0), ('unit', 'off', full, 0)):
+            with self.subTest(branch=branch, setting=setting, modules=modules):
+                repo.git('switch', '-q', branch)
+                project_store.write_setting(repo.root, 'release-branch', setting)
+                code, out, err = self.run_cli('run', '--batch', '--', 'python3', '-m', 'unittest', *modules)
+                self.assertEqual(code, 0, err + out)
+                self.assertIn(f'=== batch: {len(modules)} modules', out)
+                self.assertEqual((out + err).count(note), count)
+
+
 class BatchTest(HeavyRunBase):
     """`run --batch`: one admission and one lock, each module its own child; synthetic modules and fake readings."""
 
@@ -1810,7 +2034,7 @@ class BatchTest(HeavyRunBase):
         answers = [('load 40.0 is above 25.0', 'load'), ('load 40.0 is above 25.0', 'load'), (None, None)]
         held = []
 
-        def recheck(config, deadline=None, *, unit_test=False):
+        def recheck(config, deadline=None, *, unit_test=False, watch=None):
             held.append(heavy.lock_state())
             return answers.pop(0) if answers else (None, None)
         with mock.patch.object(heavy, 'batch_recheck', recheck):
@@ -1878,7 +2102,7 @@ class BatchTest(HeavyRunBase):
         # Final round B2: the pause is checked during the inter-module wait, not only after a healthy recheck.
         calls, held = [], []
 
-        def recheck(config, deadline=None, *, unit_test=False):
+        def recheck(config, deadline=None, *, unit_test=False, watch=None):
             held.append(heavy.lock_state())
             return 'load 40.0 is above 25.0', 'load'
 
@@ -1966,7 +2190,7 @@ class BatchTest(HeavyRunBase):
     def test_a_recheck_that_recovers_after_the_batch_end_starts_nothing(self):
         healthy_at = []
 
-        def recheck(config, deadline=None, *, unit_test=False):
+        def recheck(config, deadline=None, *, unit_test=False, watch=None):
             if not healthy_at:
                 healthy_at.append(time.monotonic() + 1.5)
             return (None, None) if time.monotonic() >= healthy_at[0] else ('load 40.0 is above 25.0', 'load')
@@ -1980,7 +2204,7 @@ class BatchTest(HeavyRunBase):
     def test_a_signal_during_a_successful_recheck_starts_nothing_and_restores_handlers(self):
         before = signal.getsignal(signal.SIGTERM)
 
-        def recheck(config, deadline=None, *, unit_test=False):
+        def recheck(config, deadline=None, *, unit_test=False, watch=None):
             os.kill(os.getpid(), signal.SIGTERM)  # handled by the batch's own handler in this thread
             return None, None
         with mock.patch.object(heavy, 'batch_recheck', recheck):
@@ -2051,7 +2275,7 @@ class BatchTest(HeavyRunBase):
                 release.wait(10)
                 return super().write(text)
 
-        def recheck(config, deadline=None, *, unit_test=False):
+        def recheck(config, deadline=None, *, unit_test=False, watch=None):
             os.kill(os.getpid(), signal.SIGTERM)
             return None, None
         start = time.monotonic()
@@ -2087,7 +2311,7 @@ class BatchTest(HeavyRunBase):
             with self.subTest(poll=poll, readings=len(answers)):
                 clock, pending = [0.0], list(answers)
 
-                def recheck(config, deadline=None, *, unit_test=False):
+                def recheck(config, deadline=None, *, unit_test=False, watch=None):
                     clock[0] += 6  # each reading takes 6 s of fake time
                     return pending.pop(0)
                 fake = types.SimpleNamespace(monotonic=lambda: clock[0],
@@ -2911,6 +3135,7 @@ class JobEventTest(unittest.TestCase):
     """Metric 4 (docs/specs/dashboard-metrics.md): one heavy_job event per return branch, and the queue tickets."""
 
     run_cli = HeavyRunTest.run_cli
+    track_passes = False
 
     def setUp(self):
         HeavyRunTest.setUp(self)

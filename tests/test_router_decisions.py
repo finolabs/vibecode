@@ -1,4 +1,10 @@
 # select-tests: reads skills/coding-router/
+# select-tests: reads rules/AGENTS.md
+# select-tests: reads skills/delegate/references/route.md
+# select-tests: reads skills/setup/references/core.md
+# select-tests: reads skills/setup/references/instructions/contract-template.md
+# select-tests: reads skills/setup/references/check.md
+# select-tests: reads skills/help/references/
 import pathlib
 import re
 import unittest
@@ -39,9 +45,60 @@ class SkillFiringTest(unittest.TestCase):
         self.assertNotIn("coding-router", line)  # survives the routing-off variant
         [claim] = [l for l in self.rules.splitlines() if l.startswith("A report is a claim")]
         for phrase in ("before saying work is done, fixed or passing", "run the targeted tests yourself",
-                       "read the output", "is BLOCKED, not PASS"):
+                       "read the output", "BLOCKED, not PASS", "use the delegate's run and matching receipt",
+                       "your own work in `suggest`, in `manual` or under an exception in `auto`"):
             self.assertIn(phrase, claim)
         self.assertNotIn("coding-router", claim)
+
+    def test_auto_role_survives_every_instruction_entry_point(self):
+        places = ("rules/AGENTS.md", "skills/coding-router/SKILL.md", "skills/delegate/references/route.md",
+                  "skills/setup/references/instructions/contract-template.md", "skills/setup/references/core.md")
+        requirements = (
+            r"builds context",
+            r"writes specs(?: and ordinary Markdown \(including plans and tasks\)|, plans, tasks and ordinary Markdown)",
+            r"routes",
+            r"accepts",
+            r"Delegate long documents, (?:code|implementation), tests",
+            r"reviews",
+            r"fixes",
+            r"audio",
+            r"video",
+            r"HTML",
+            r"two calls per turn",
+            r"one existing file",
+            r"plain `cp`(?:/| or )`mv`",
+            r"no usable agent",
+            r"one task",
+        )
+        for name in places:
+            content = " ".join((ROOT / name).read_text().split())
+            for phrase in requirements:
+                with self.subTest(file=name, phrase=phrase):
+                    self.assertRegex(content, phrase)
+
+    def test_typed_quota_exception_survives_every_instruction_entry_point(self):
+        places = (
+            "rules/AGENTS.md", "skills/coding-router/SKILL.md", "skills/delegate/references/route.md",
+            "skills/setup/references/instructions/contract-template.md", "skills/setup/references/core.md",
+            "skills/setup/references/check.md", "skills/help/references/skills/delegate.md",
+            "skills/help/references/skills/coding-router.md",
+        )
+        for name in places:
+            with self.subTest(file=name):
+                content = " ".join((ROOT / name).read_text().split())
+                self.assertIn("a typed `/delegate` is the owner's quota exception", content)
+                self.assertIn("the install they allow that turn", content)
+
+    def test_router_names_the_media_trigger_and_limits_the_exception(self):
+        trigger = description("coding-router")
+        self.assertLessEqual(len(trigger), 320)
+        for phrase in ("coordinating sessions", "producing or editing", "office documents", "audio", "video", "HTML"):
+            self.assertIn(phrase, trigger)
+        core = self.router.split("## 1.", 1)[1].split("## 2.", 1)[0]
+        for phrase in ("one task in that turn only", "`needs-context`, `brief-costs-more` and `hard-grade`",
+                       "`/delegate host <task>`", '`delegate` "Keep or hand off"', 'In `suggest` or `manual`'):
+            self.assertIn(phrase, core)
+        self.assertNotIn("../delegate/", core)
 
     def test_rules_carry_the_title_format_so_a_rename_needs_no_skill_load(self):
         [line] = [l for l in self.rules.splitlines() if l.startswith("Name this session")]

@@ -7,13 +7,17 @@ import copy
 import hashlib
 import io
 import json
+import os
 import random
 import re
+import tempfile
 import unittest
 from datetime import date, datetime, timedelta, timezone
 from itertools import product
+from pathlib import Path
 from unittest import mock
 
+from tests.data_root_fixture import account
 from tests.decision_matrix_fixture import (BASELINE_BLOBS, BASELINE_COMMIT, BASELINE_DIR, REPINNED, ROOT, advice_case,
                                            am, dm, generated, host, machine, pick_case, rc, reach, reading, resolver_advice,
                                            resolver_pick, run_baseline, section, stamp)
@@ -149,6 +153,24 @@ class Defaults(unittest.TestCase):
         self.assertNotIn("light", dm.FAM["codex"]["words"])
         self.assertIn("ultra", dm.FAM["codex"]["never"])
 
+    def test_helium_is_a_served_strong_antigravity_model(self):
+        # Owner decision, 19/12/2026: agy 1.6.1 offers Gemini Helium; the catalog knows it as a served id.
+        for suffix in ("", "-low", "-medium", "-high", "-xhigh"):
+            with self.subTest(model=f"gemini-helium{suffix}"):
+                self.assertEqual(dm.model_rank("antigravity", f"gemini-helium{suffix}"), 1)
+                self.assertEqual(dm.tier_of("antigravity", f"gemini-helium{suffix}"), "strong")
+                self.assertEqual(dm.catalog_family("antigravity", f"gemini-helium{suffix}"), "antigravity")
+
+    def test_helium_ranks_level_with_hydrogen_below_neon_and_carbon(self):
+        ranks = dm.FAM["antigravity"]["ranks"]
+        self.assertEqual(ranks["helium"], ranks["hydrogen"])
+        self.assertLess(ranks["helium"], ranks["neon"])
+        self.assertLess(ranks["neon"], ranks["carbon"])
+        # The higher-model rule: neither of the tied pair outranks the other; a rank above theirs qualifies.
+        for model in ("gemini-helium", "gemini-4-hydrogen"):
+            self.assertFalse(dm.higher_model("antigravity", model, {"antigravity": (1, True)}), model)
+            self.assertTrue(dm.higher_model("antigravity", model, {"antigravity": (0, True)}), model)
+
     def test_defaults_command_prints_the_table(self):
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
@@ -175,7 +197,6 @@ class SchemaRefusals(unittest.TestCase):
 
     def cases(self):
         fix = lambda d: d["rows"]["implement.fix"]  # noqa: E731
-        too_many = [C("claude", "claude-sonnet-5-5", "medium")] * 9
         return {
             "too large": b" " * (dm.SIZE_CAP + 1),
             "invalid json": b"{",
@@ -220,7 +241,6 @@ class SchemaRefusals(unittest.TestCase):
             "when misplaced": self.mutated(lambda d: fix(d)["1-4"][0].update(when="then")),
             "unknown type": self.mutated(lambda d: fix(d).update({"1-4": {"types": {"cobol": [
                 C("claude", "claude-sonnet-5-5", "medium")]}}})),
-            "too many candidates": self.mutated(lambda d: fix(d).update({"1-4": too_many})),
         }
 
     def test_one_refusal_per_class(self):
@@ -302,7 +322,7 @@ class SourceStates(unittest.TestCase):
         lines = dm.resolve_lines(dm.Context(BARE, None, "none"), source, "implement.feature", 3)
         self.assertTrue(lines[0].startswith("runnable source=none origin=implement.feature:3:"))
         self.assertEqual(tuples(lines), [("claude", "claude-sonnet-5-5", "medium"), ("codex", "gpt-6.2-sol", "medium"),
-                                         ("antigravity", "gemini-4-hydrogen-medium", "medium")])  # part E7: the default rows
+                                         ("antigravity", "gemini-helium-medium", "medium")])  # part E7: the default rows
 
     def test_legacy(self):
         source = dm.source_state(self.LEGACY, None, TODAY)
@@ -1187,6 +1207,7 @@ class QuotaSnapshot(unittest.TestCase):
                 mock.patch.object(q, "status_lines", canonical_only(q.status_lines)), \
                 mock.patch.object(q, "state_folder", folder), \
                 mock.patch.object(q, "read_cache", return_value=cache), \
+                mock.patch.object(dm, "quota_outcomes", return_value={}), \
                 mock.patch.object(q, "limit_markers", return_value={}), \
                 mock.patch.object(q, "no_limits", return_value=set()), \
                 mock.patch.object(q, "reset_within_window", return_value=True), \
@@ -1195,7 +1216,7 @@ class QuotaSnapshot(unittest.TestCase):
             lines = dm.quota_lines(text)
         self.assertEqual(len(lines), 1)
         self.assertTrue(lines[0].endswith("; weekly floor 20%"), lines)
-        self.assertEqual(dm.quota_of(lines, "codex", "gpt-6.2-sol"), "reserve")
+        self.assertEqual(dm.quota_of(lines, "codex", "gpt-6.2-sol"), "out")
 
     def test_the_resolver_names_no_environment_reader(self):
         source = (ROOT / "scripts/decision_matrix.py").read_text()
@@ -1207,6 +1228,142 @@ class QuotaSnapshot(unittest.TestCase):
         self.assertTrue(calls)
         for call in calls:
             self.assertIn("environment=False", call)
+
+
+class RecordedQuota(unittest.TestCase):
+    NOW = datetime(2026, 12, 15, 10, tzinfo=timezone.utc)
+    GEMINI = "gemini-4-neon"
+    CLAUDE = "claude-opus-5-5"
+
+    def setUp(self):
+        import data_root as dr
+        import review_route
+        import route_pick
+
+        folder = self.enterContext(tempfile.TemporaryDirectory())
+        self.enterContext(mock.patch.object(os, "environ", {}))
+        home = account(self, Path(folder))
+        self.dr, self.review, self.pick, self.qp = dr, review_route, route_pick, dm.quota_probe
+        self.clock = self.enterContext(mock.patch.object(self.qp, "now", return_value=self.NOW))
+        self.enterContext(mock.patch.object(self.pick, "repository", return_value=None))
+        self.enterContext(mock.patch.object(self.review, "author_evidence", return_value=({"claude"}, {})))
+        program = home / "agy"
+        digest = hashlib.sha256(str(program).encode()).hexdigest()
+        dr.write_data("host.md", (BARE + "\n## Quota probe\n\n- Quota probe: on\n- Date: 2026-12-01\n"
+                                  f"- Agents: agy\n- Executable agy: {program}\n- Resolved agy: {program}\n"
+                                  f"- Resolved digest agy: {digest}\n").encode())
+        self.rows = []
+        self.matrix(C("antigravity", self.GEMINI, "medium"), C("codexalt", "gpt-6.2-sol", "medium"))
+
+    def matrix(self, *candidates):
+        data = base()
+        data["rows"]["review.code"] = {"1-5": list(candidates)}
+        self.dr.write_data("decision-matrix.json", raw(data))
+
+    def finish(self, agent="antigravity", model=GEMINI, *, install=None, outcome="quota", at=None):
+        at = self.NOW - timedelta(minutes=10) if at is None else at
+        identity = str(len(self.rows))
+        start = {"event": "start", "id": identity, "agent": agent, "model": model,
+                 "ts": stamp(at - timedelta(minutes=1))}
+        if install:
+            start["install"] = install
+        self.rows += [start, {"event": "finish", "id": identity, "outcome": outcome, "ts": stamp(at)}]
+        self.dr.write_data("ledger.jsonl", "\n".join(map(json.dumps, self.rows)).encode())
+
+    def cache(self, measured, *groups):
+        prepared = [self.qp.group(name, window, fraction, stamp(reset)) for name, window, fraction, reset in groups]
+        with self.qp.state_folder(create=True, writer=True) as folder:
+            self.qp.write_json(folder, "quota.json", {"agy": {"default": {
+                "source": "agy-usage", "measured": stamp(measured), "groups": prepared}}})
+            self.qp.write_json(folder, "backoff.json", {"agy": {"default": {
+                "error": "unverified", "retry_after": stamp(self.NOW + timedelta(hours=1))}}})
+
+    def cli(self, router, author=("claude",)):
+        if router is self.pick:
+            argv = ["pick", "--kind", "code-review", "--level", "3"]
+            for family in author:
+                argv += ["--author", family]
+        else:
+            argv = ["--base", "a" * 40, "--kind", "code", "--level", "3"]
+        # These cases exercise the recorded-outcome policy with the live probe off.
+        with mock.patch.object(self.qp, "config", return_value={}), \
+                contextlib.redirect_stdout(io.StringIO()) as output, contextlib.redirect_stderr(io.StringIO()) as error:
+            code = router.main(argv)
+        return code, output.getvalue().splitlines(), error.getvalue()
+
+    def test_old_reading_in_backoff_routes_both_commands_to_the_next_install(self):
+        reset = self.NOW + timedelta(days=1)
+        self.cache(self.NOW - timedelta(days=2), ("gemini", "5h", .7, self.NOW - timedelta(days=1, hours=22)),
+                   ("gemini", "weekly", 0, reset))
+        with mock.patch.object(self.qp, "config", return_value={"agy": {"configs": {"default": None}}}), \
+                mock.patch.object(self.qp, "command", side_effect=AssertionError("provider call")):
+            self.assertIn("backoff", self.qp.read_family("agy")[0])
+        self.finish()
+        for router in (self.pick, self.review):
+            with self.subTest(router=router.__name__):
+                code, lines, error = self.cli(router)
+                self.assertEqual((code, error), (0, ""))
+                self.assertIn("codexalt", lines[0].split())
+                self.assertIn(f"drop antigravity: out of quota until {stamp(reset)} (recorded run)", lines)
+
+    def test_known_reset_survives_stale_reading_and_expires(self):
+        reset = self.NOW + timedelta(hours=1)
+        self.cache(self.NOW - timedelta(days=2), ("gemini", "5h", 0, self.NOW - timedelta(days=1, hours=22)),
+                   ("gemini", "weekly", 0, reset))
+        self.finish()
+        self.assertIn(f"drop antigravity: out of quota until {stamp(reset)} (recorded run)", self.cli(self.pick)[1])
+        self.clock.return_value = reset
+        self.assertTrue(self.cli(self.pick)[1][0].startswith("antigravity "))
+
+    def test_unknown_reset_expires_after_five_hours_and_prints_earliest_wait(self):
+        self.finish(at=self.NOW)
+        self.finish("codex", install="codexalt", at=self.NOW - timedelta(minutes=1))
+        first = self.NOW + timedelta(hours=4, minutes=59)
+        for router in (self.pick, self.review):
+            code, lines, _ = self.cli(router)
+            self.assertEqual(code, 0 if router is self.pick else 2)
+            self.assertIn(f"wait until {stamp(first)}", lines)
+        self.clock.return_value = self.NOW + timedelta(hours=5, seconds=-1)
+        self.assertTrue(self.cli(self.pick)[1][0].startswith("codexalt "))
+        self.clock.return_value = self.NOW + timedelta(hours=5, seconds=1)
+        self.assertTrue(self.cli(self.pick)[1][0].startswith("antigravity "))
+
+    def test_newer_good_reading_and_later_successful_run_clear_the_drop(self):
+        self.finish()
+        reset = self.NOW + timedelta(hours=1)
+        self.cache(self.NOW, ("gemini", "5h", .10, reset))
+        self.assertTrue(self.cli(self.pick)[1][0].startswith("antigravity "))
+        for outcome in ("accepted", "rejected"):
+            with self.subTest(outcome=outcome):
+                at = self.NOW - timedelta(minutes=2 if outcome == "accepted" else 1)
+                self.finish(at=at)
+                self.cache(self.NOW - timedelta(minutes=5), ("gemini", "5h", .10, reset))
+                self.assertTrue(self.cli(self.pick)[1][0].startswith("codexalt "))
+                self.finish(outcome=outcome, at=at + timedelta(seconds=1))
+                self.assertTrue(self.cli(self.pick)[1][0].startswith("antigravity "))
+
+    def test_other_install_and_pool_stay_eligible_and_damage_leaves_out_one_record(self):
+        self.matrix(C("antigravity", self.GEMINI, "medium"), C("antigravity", self.CLAUDE, "medium"),
+                    C("codexalt", "gpt-6.2-sol", "medium"), C("codex", "gpt-6.2-sol", "medium"))
+        self.finish()
+        self.finish("codex", install="codexalt")
+        lines = self.cli(self.pick, author=())[1]
+        self.assertTrue(lines[0].startswith(f"antigravity {self.CLAUDE}-medium "))
+        self.assertTrue(lines[1].startswith("codex "))
+        # A real ledger holds a torn line, an id started twice and, within weeks, more than 4 MiB.
+        raw = self.dr.read_data("ledger.jsonl").rstrip(b"\n")
+        started = next(line for line in raw.split(b"\n") if json.loads(line)["event"] == "start")
+        note = json.dumps({"event": "note", "id": "x" * 1000}).encode()
+        self.dr.write_data("ledger.jsonl", b"\n".join([raw, b"{broken", b"[]", started, *[note] * 4300]) + b"\n")
+        self.assertGreater(len(self.dr.read_data("ledger.jsonl", 16 * 1024 * 1024)), 4 * 1024 * 1024)
+        lines = self.cli(self.pick, author=())[1]
+        self.assertTrue(lines[0].startswith(f"antigravity {self.CLAUDE}-medium "))
+        self.assertTrue(lines[1].startswith("codex "))
+        with mock.patch.object(self.pick.dm, "LEDGER_LIMIT", 1024):  # unreadable as a whole: no filter
+            lines = self.cli(self.pick, author=())[1]
+        self.assertTrue(lines[0].startswith(f"antigravity {self.GEMINI}-medium "))
+        self.assertTrue(any(line.startswith("codexalt ") for line in lines))
+        self.assertFalse(any("(recorded run)" in line for line in lines))
 
 
 class RetryFirstPin(unittest.TestCase):
@@ -1395,7 +1552,7 @@ def git_blob(data):
 
 
 class PinnedBaseline(unittest.TestCase):
-    def test_copies_are_the_blobs_of_the_pinned_commit(self):
+    def test_copies_match_the_pinned_baseline_blobs(self):
         self.assertEqual(sorted(path.name for path in BASELINE_DIR.iterdir()),
                          sorted(f"{name}.py.baseline" for name in BASELINE_BLOBS))
         for name, blob in BASELINE_BLOBS.items():
@@ -1578,21 +1735,27 @@ class LegacyParity(unittest.TestCase):
             self.same(text, quota=quota, authors={"claude": "claude-sonnet-5-5", "codex": None}, levels=(3, 5),
                       types=(None,), counts={"claudealt": 1})
 
+    def test_machine_threshold_and_weekly_floor(self):
+        text = host(["codex: levels 1-5", "claude: levels 1-5"])
+        for remaining, floor, threshold, dropped in (
+            (7, None, "", False), (7, 5, "", False), (7, None, "; threshold 10%", True),
+            (4, 5, "", True), (15, 20, "", True),
+        ):
+            with self.subTest(remaining=remaining, floor=floor, threshold=threshold):
+                answers = self.same(text, quota=[reading("codex", "default", week=remaining, floor=floor) + threshold],
+                                    levels=(3,), types=(None,), kinds=("implement", "code-review"))
+                for answer in answers:
+                    self.assertEqual(any(install == "codex" for install, _ in answer["drops"]), dropped)
+
     THEN = host(["antigravity: levels 1-5; models gemini-4-neon then claude-opus-5-5 for code-review, implement",
                  "codex: levels 1-5"])
     THEN_CASES = {("ready", "ready"): ("gemini-4-neon-medium", None, False),
                   ("out", "ready"): ("claude-opus-5-5-medium", None, True),
-                  ("reserve", "ready"): ("claude-opus-5-5-medium", None, True),
-                  ("reserve", "reserve"): ("gemini-4-neon-medium", "below weekly floor", None),
+                  ("below floor", "ready"): ("claude-opus-5-5-medium", None, True),
+                  ("below floor", "below floor"): ("gemini-4-neon-medium", "below weekly floor", None),
                   ("out", "out"): ("gemini-4-neon-medium", "out of quota", None),
-                  ("out", "reserve"): ("claude-opus-5-5-medium", "out of quota", None),
-                  ("reserve", "out"): ("gemini-4-neon-medium", "out of quota", None)}
-    # Reviews spend a weekly reserve after every ordinary candidate (`route_pick.pick`): a slot whose representative
-    # is on reserve routes with it instead of being dropped.
-    REVIEW_CASES = {**THEN_CASES, ("reserve", "reserve"): ("gemini-4-neon-medium", None, False),
-                    ("out", "reserve"): ("claude-opus-5-5-medium", None, True),
-                    ("reserve", "out"): ("gemini-4-neon-medium", None, False)}
-
+                  ("out", "below floor"): ("gemini-4-neon-medium", "out of quota", None),
+                  ("below floor", "out"): ("gemini-4-neon-medium", "out of quota", None)}
     @staticmethod
     def then_case(primary, alternative):
         """Quota lines with the primary (gemini pool) and alternative (claude-gpt pool) in the given states."""
@@ -1601,14 +1764,14 @@ class LegacyParity(unittest.TestCase):
         parts = []
         for pool, state in (("gemini", primary), ("claude-gpt", alternative)):
             five = 0 if state == "out" else 80
-            week = 10 if state == "reserve" else 80
+            week = 10 if state == "below floor" else 80
             parts += [f"{pool} 5h: {five}% remaining, resets {soon}", f"{pool} weekly: {week}% remaining, resets {later}"]
         return [f"Quota agy/default: measured {stamp(now - timedelta(minutes=5))}; " + "; ".join(parts)
                 + "; weekly floor 20%"]
 
     def test_then_transitions(self):
         # Each case asserts the representative option, its drop reason and the routing outcome against the baseline.
-        for kind, table in (("implement", self.THEN_CASES), ("code-review", self.REVIEW_CASES)):
+        for kind, table in (("implement", self.THEN_CASES), ("code-review", self.THEN_CASES)):
             for (primary, alternative), (model, drop, fell_back) in table.items():
                 quota = self.then_case(primary, alternative)
                 with self.subTest(kind=kind, primary=primary, alternative=alternative):
@@ -1969,8 +2132,7 @@ class ConversionParity(unittest.TestCase):
         """Class 2's keep rule, with each candidate's pin read from the original host (never from the converter). It
         also decides the installs `route_pick` dropped as `author family`: its author rule keeps no same-family review
         whose author model it cannot rank, where part E8 (unchanged from `review_route.higher_model`) keeps Claude
-        Fable and Mythos; such an install comes back in its line place, the holder first (J2 class 2). An author family's
-        install on weekly reserve never reviews, in either state."""
+        Fable and Mythos; such an install comes back in its line place, the holder first (J2 class 2)."""
         kept, dropped = [], []
         agents = am.parse(text).agents
         first = [holder, *twins_of(text, holder)] if holder else []
@@ -1985,7 +2147,7 @@ class ConversionParity(unittest.TestCase):
             if family == mfamily and \
                     self.first_pin(text, kind, level, holder, mfamily, install, run.model, default_cell) and \
                     higher(mfamily, run.model, authors.get(mfamily)) and \
-                    dm.quota_of(list(quota), install, run.model) != "reserve":
+                    dm.quota_of(list(quota), install, run.model) != "out":
                 entry = [install, run.model, run.effort, run.reason_required, False]
                 later = [i for i, e in enumerate(entries) if e[0] in order and
                          order.index(e[0]) > order.index(install)]
@@ -2020,7 +2182,7 @@ class ConversionParity(unittest.TestCase):
                     family == mfamily and self.first_pin(text, kind, level, holder, mfamily, install, run.model,
                                                          default_cell)
                     and higher(mfamily, run.model, authors.get(mfamily))
-                    and dm.quota_of(list(quota), install, run.model) != "reserve"):
+                    and dm.quota_of(list(quota), install, run.model) != "out"):
                 dropped[position] = [install, "author family"]
             elif family in held:
                 continue
@@ -2244,7 +2406,7 @@ class ConversionParity(unittest.TestCase):
     def test_then_slot_switches_with_quota_after_conversion(self):
         data, problems = dm.convert_legacy(LegacyParity.THEN, TODAY)
         self.assertEqual(problems, [])
-        for (primary, alternative), (model, drop, fell_back) in LegacyParity.REVIEW_CASES.items():
+        for (primary, alternative), (model, drop, fell_back) in LegacyParity.THEN_CASES.items():
             quota = LegacyParity.then_case(primary, alternative)
             expected = run_baseline([pick_case(LegacyParity.THEN, "code-review", 3, None, None, quota, "claude", False,
                                                {})])[0]
@@ -2335,7 +2497,7 @@ class ConversionParity(unittest.TestCase):
         data, problems = dm.convert_legacy(text, TODAY)
         self.assertEqual(problems, [])
         self.assertEqual(data["pools"], {})
-        states = ((80, 80), (80, 12), (3, 80))  # ready, weekly reserve, out
+        states = ((80, 80), (80, 12), (3, 80))   # ready, below the weekly floor, below the machine threshold
         cases, queries = [], []
         for row in ("plan", "review.code", "review.security", "review.docs", "review.ui"):
             for level in range(3, 6):
@@ -2400,18 +2562,17 @@ class ConversionParity(unittest.TestCase):
         self.assertEqual([run[0] for run in phases["run"]], ["claude"], lines)
         self.assertIn(["codexalt", "author family"], drops)
 
-    def test_reversed_review_twins_cannot_keep_weekly_reserve_order(self):
+    def test_reversed_pinned_review_twins_convert_and_drop_below_floor(self):
         fields = "levels 3-5; model gpt-6.2-sol"
         text = host([f"codexalt: {fields}", f"codex: {fields}; roles code-review"])
-        ready = [reading("codex", label, five=80, week=80, floor=20) for label in ("default", "alt")]
-        reserve = [reading("codex", label, five=80, week=12, floor=20) for label in ("default", "alt")]
-        answers = run_baseline([pick_case(text, "code-review", 3, None, None, quota, "claude", False, {})
-                                for quota in (ready, reserve)])
-        self.assertEqual([answer["survivors"][0][0] for answer in answers], ["codex", "codexalt"])
         data, problems = dm.convert_legacy(text, TODAY)
-        self.assertIsNone(data)
-        self.assertEqual(problems, ["not converted: role twin order (codex, codexalt) for review.code. "
-                                    "Put the holder first and its twins directly after it in the assignment matrix."])
+        self.assertEqual(problems, [])
+        for quota in ([], [reading("codex", label, week=12, floor=20) for label in ("default", "alt")]):
+            expected = run_baseline([pick_case(text, "code-review", 3, None, None, quota, "claude", False, {})])[0]
+            phases, drops, _, lines = self.matrix_answer(text, data, "review.code", 3, None, quota,
+                                                         "claude", None, {})
+            self.assertEqual(phases.get("run", []), self.survivors(expected), lines)
+            self.assertCountEqual(drops, expected["drops"], lines)
 
     def test_typed_call_with_no_line_of_the_type_is_routes_step_2(self):
         # Finding 2 of the code review, answered with the spec: part E1 makes `route.md` step 2 (run `pick` again

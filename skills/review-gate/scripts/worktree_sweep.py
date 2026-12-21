@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """List the linked worktrees of the current repository and the git commands that remove the safe ones.
 
-  worktree_sweep.py [list]    read-only; always exits 0
+  worktree_sweep.py [list] [--full]    read-only; always exits 0
+
+Large reports omit some eligible worktrees and their commands. Use --full for all.
 
 It deletes nothing: git does the removal, with its own checks, when the agent runs the printed commands.
 
@@ -43,6 +45,8 @@ import sys
 from pathlib import Path
 
 sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from report_output import bounded_lines
 
 MAX_ENTRIES = 200000  # the size walk stops here and reports a lower bound
 GH_TIMEOUT = 20
@@ -211,19 +215,25 @@ def default_ref(main):
     return ref if ref and ref.startswith("refs/remotes/origin/") else None
 
 
+def local_ancestor(path, head, default):
+    if default and head:
+        try:
+            result = git(path, "merge-base", "--is-ancestor", head, default)
+            if result.returncode in (0, 1):
+                return result.returncode == 0
+        except (OSError, subprocess.SubprocessError):
+            pass
+    return None
+
+
 def merged(path, head, branch, default, forge=True):
     """("yes", "no" or "unknown", "ancestor", "forge" or None for what proved a yes).
 
     The forge counts only for a merged pull request whose head commit is the branch's current head: a
     branch name reused, or pushed to after its pull request merged, proves nothing.
     """
-    if default and head:
-        try:
-            done = git(path, "merge-base", "--is-ancestor", head, default)
-            if done.returncode == 0:
-                return "yes", "ancestor"
-        except (OSError, subprocess.SubprocessError):
-            pass
+    if local_ancestor(path, head, default):
+        return "yes", "ancestor"
     if not branch or not head or not forge:
         return "unknown", None
     try:
@@ -304,26 +314,54 @@ def report(info, reason):
             "  git branch -d -- " + shlex.quote(info["branch"])]
 
 
+def local_list(entries, default):
+    """Local evidence for setup doctor, without a size walk or any forge call."""
+    if default and git_out(entries[0]["path"], "rev-parse", "--verify", default + "^{commit}") is None:
+        raise OwnError("default branch could not be read")
+    linked = []
+    for entry in entries[1:]:
+        if "branch" not in entry:
+            continue
+        linked.append({"path": entry["path"], "branch": entry["branch"],
+                       "merged": local_ancestor(entries[0]["path"], entry.get("HEAD"), default)})
+    return {"main": entries[0]["path"], "default": default, "linked": linked}
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description="List linked worktrees and the git commands that remove the safe ones.")
     parser.add_argument("command", nargs="?", choices=["list"], default="list")
-    parser.parse_args(argv)
+    parser.add_argument("--full", action="store_true", help="print every worktree and its commands")
+    parser.add_argument("--local", action="store_true", help="print JSON with local ancestry evidence only")
+    args = parser.parse_args(argv)
+    items, error_text = [], ""
     try:
         entries = worktrees(".")
         main_checkout = entries[0]["path"]
         default = default_ref(main_checkout)
+        if args.local:
+            print(json.dumps(local_list(entries, default)))
+            return 0
         linked = [entry["path"] for entry in entries[1:]]
         cwd = spellings(os.getcwd())
-        print(f"worktree_sweep: {len(linked)} linked worktree(s)")
+        items.append((f"worktree_sweep: {len(linked)} linked worktree(s)", True))
         for entry in entries[1:]:
             info = describe(entry, default)
             reason = reason_not_candidate(info, nesting(info["path"], main_checkout, linked), cwd)
-            for text in report(info, reason):
-                print(text)
+            items.append(("\n".join(report(info, reason)), reason is not None))
     except OwnError as error:
-        print("worktree_sweep: " + str(error), file=sys.stderr)
+        error_text = "worktree_sweep: " + str(error)
     except Exception as error:
-        print("worktree_sweep: failed: " + type(error).__name__, file=sys.stderr)
+        error_text = "worktree_sweep: failed: " + type(error).__name__
+    if args.local:
+        print(error_text, file=sys.stderr)
+        return 2
+    if error_text and not args.full:
+        print(error_text, file=sys.stderr)
+    reserved = len(error_text.encode()) + 1 if error_text else 0
+    for line in bounded_lines(items, full=args.full, reserved=reserved):
+        print(line)
+    if error_text and args.full:
+        print(error_text, file=sys.stderr)
     return 0
 
 

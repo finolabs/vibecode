@@ -217,7 +217,7 @@ class MergeTreeTest(unittest.TestCase):
 
     def test_a_check_that_did_not_run_writes_no_receipt_and_drops_the_old_one(self):
         self.assertEqual(self.preflight(self.base, self.head_b)[0], 0)
-        self.checks.run_one = lambda name, argv, root: 75  # heavy_run's wait cap: no test ran
+        self.checks.run_one = lambda name, argv, root, *, report=None: 75  # heavy_run's wait cap: no test ran
         code, out = self.preflight(self.base, self.head_b)
         self.assertEqual(code, 1)
         self.assertIn('no test ran', out)

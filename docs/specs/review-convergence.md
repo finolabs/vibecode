@@ -8,10 +8,10 @@ Review loops in the owner's projects did not converge. Rework rounds per pull re
 
 | Pull request | Rework rounds |
 | --- | --- |
-| vibecode 418 | 21 |
-| Orrery 023 map | 12 |
-| vibebiz 005 | 10 |
-| vibefront Spike A | 4–5 per pull request |
+| This repository, pull request 418 | 21 |
+| Repository A, map work 023 | 12 |
+| Repository B, item 005 | 10 |
+| Repository C, Spike A | 4–5 per pull request |
 
 Each round added a mechanism (a decoder, a retry, a probe), and that mechanism produced the next round's findings. Every one of these loops stopped only when the owner settled the scope by hand ("review only the delta", "raise the bar").
 
@@ -28,10 +28,12 @@ Verification also ran out of proportion:
 - Smaller cases: three-browser passes, an hour of full suites after a 20-minute UI change, and receipts deleted by a run at another head.
 
 Sources:
-- the owner's vibefront rules (Orrery `01M8THM4KX3FZHAJQ4TRJC7E3Z`);
-- the Orrery lessons pack (02/12/2026);
+- the owner's rules for Repository C (a note in the owner's knowledge base);
+- the owner's lessons pack (02/12/2026);
 - the two 0.3.6 items the owner approved on 01/12/2026: the convergence rule and the property test for a class of inputs;
-- the owner's decisions of 02/12/2026 (Orrery `01M8TJ0H2BPX3ZF92G3HQEC1R2`).
+- the owner's decisions of 02/12/2026 (recorded in the owner's knowledge base).
+
+The 17/12/2026 owner decision supersedes the security threshold below. See the [current blocking rule](../../skills/review-gate/references/convergence.md).
 
 ## Decisions settled (owner, 02/12/2026)
 

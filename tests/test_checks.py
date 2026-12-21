@@ -169,6 +169,26 @@ class ChecksRunTest(unittest.TestCase):
         self.assertEqual(self.marked(), ['a', 'b'])
         self.assertIn('check b failed with exit code 3', out + err)
 
+    def test_large_check_output_is_bounded_only_when_the_check_passes(self):
+        script = self.repo / "verbose_check.py"
+        script.write_text("import sys\nprint('synthetic check detail café\\n' * 200, end='')\n"
+                          "raise SystemExit(int(sys.argv[1]))\n")
+        for status in (0, 3):
+            with self.subTest(status=status):
+                self.store(("details", [sys.executable, script.name, str(status)]), receipt=True)
+                code, out, err = self.run_cli(self.module(), "run")
+                size = len((out + err).encode())
+                if status == 0:
+                    self.assertEqual(code, 0)
+                    self.assertLessEqual(size, 4096)
+                    self.assertTrue(out.startswith("checks passed"))
+                    self.assertTrue(out.rstrip().endswith("use --full."))
+                else:
+                    self.assertEqual(code, 1)
+                    self.assertGreater(size, 4096)
+                    self.assertEqual(out.count("synthetic check detail"), 200)
+                    self.assertIn("check details failed with exit code 3", out)
+
     def test_run_without_a_stored_list_refuses_and_runs_nothing(self):
         code, out, err = self.run_cli(self.module(), 'run')
         self.assertEqual(code, 2)
@@ -499,8 +519,8 @@ class ChecksRunTest(unittest.TestCase):
         module = self.module()
         original = module.run_one
 
-        def moving(name, argv, root):
-            result = original(name, argv, root)
+        def moving(name, argv, root, *, report=None):
+            result = original(name, argv, root, report=report)
             self.git('-c', 'user.name=Synthetic', '-c', 'user.email=synthetic@example.com',
                      'commit', '-q', '--allow-empty', '-m', 'Move')
             return result
@@ -566,9 +586,9 @@ class ChecksRunTest(unittest.TestCase):
         module = self.module()
         original, seen = module.run_one, []
 
-        def watching(name, argv, root):
+        def watching(name, argv, root, *, report=None):
             seen.append(self.receipt().exists())
-            return original(name, argv, root)
+            return original(name, argv, root, report=report)
 
         module.run_one = watching
         self.assertEqual(self.run_cli(module, 'run')[0], 0)
@@ -611,12 +631,12 @@ class ChecksRunTest(unittest.TestCase):
         first = self.module()
         original, inner = first.run_one, []
 
-        def during(name, check, root):
+        def during(name, check, root, *, report=None):
             # A has removed the old receipt and is running its check; B starts now and must refuse.
             second = self.module()
             inner.append(self.run_cli(second, 'run'))
             inner.append(len(self.launched()))
-            return original(name, check, root)
+            return original(name, check, root, report=report)
 
         first.run_one = during
         code, _, _ = self.run_cli(first, 'run')
@@ -825,8 +845,8 @@ class ChecksRunTest(unittest.TestCase):
         module = self.module()
         original = module.run_one
 
-        def moving(name, argv, root):
-            result = original(name, argv, root)
+        def moving(name, argv, root, *, report=None):
+            result = original(name, argv, root, report=report)
             self.git('-c', 'user.name=Synthetic', '-c', 'user.email=synthetic@example.com',
                      'commit', '-q', '--allow-empty', '-m', 'Move')
             return result
@@ -995,17 +1015,18 @@ class ChecksRunTest(unittest.TestCase):
         for ident in (first, second):
             code, out, err = self.run_cli(module, 'run', '--dispatch', ident)
             self.assertEqual(code, 0, out + err)
-        # One launch per check, in order. The heavy check holds the exclusive lock; the light one holds a light slot, or
-        # the exclusive lock when light slots are unavailable (heavy-jobs.md, "Light slots").
-        self.assertEqual([line.rsplit(' ', 1)[0] for line in launches()], ['check a', 'check b'] * 2)
-        kinds = [line.rsplit(' ', 1)[1] for line in launches()]
-        self.assertEqual(kinds[1::2], ['exclusive', 'exclusive'])
-        self.assertTrue(set(kinds[0::2]) <= {'light', 'exclusive'}, kinds)
+        self.assertIn('check a: passed per the heavy_run.py pass record.', out)
+        self.assertIn('check b: passed per the heavy_run.py pass record.', out)
+        # The first dispatch launches both checks under the lock. The second reuses both passes.
+        names, kinds = zip(*(line.rsplit(' ', 1) for line in launches()))
+        self.assertEqual(names, ('check a', 'check b'))
+        self.assertEqual(kinds[1], 'exclusive')
+        self.assertIn(kinds[0], {'light', 'exclusive'})
         done = self.accept(first, self.repo)
         self.assertEqual(done.returncode, 0, done.stderr)
         self.commit_empty('Move after the run')
         self.assertNotEqual(self.accept(second, self.repo).returncode, 0)  # the receipt names an older head
-        self.assertEqual(len(launches()), 4)  # acceptance launched no check
+        self.assertEqual(len(launches()), 2)  # acceptance launched no check
 
     def commit_empty(self, message):
         self.git('-c', 'user.name=Synthetic', '-c', 'user.email=synthetic@example.com', 'commit', '-q',
@@ -1146,6 +1167,18 @@ class UsageTest(unittest.TestCase):
                 mock.patch('socket.socket', side_effect=AssertionError('network call')):
             code = module.main(['usage', *args])
         return code, out.getvalue(), err.getvalue()
+
+    def test_large_usage_keeps_totals_and_full_workflow_counts(self):
+        runs = [run_record(i + 1, f"Synthetic workflow {i:03d} for fixture", "push",
+                           "2026-01-01T00:00:00Z", "2026-01-01T00:01:00Z") for i in range(120)]
+        source = self.write("runs.json", runs)
+        code, out, err = self.usage("--from", source)
+        self.assertLessEqual(len((out + err).encode()), 4096)
+        self.assertTrue(out.startswith("runs: 120\nminutes: 120"))
+        self.assertTrue(out.rstrip().endswith("use --full."))
+        full_code, full, full_err = self.usage("--from", source, "--full")
+        self.assertEqual((full_code, full_err), (code, err))
+        self.assertEqual(full.count("Synthetic workflow"), 120)
 
     def test_a_run_with_no_workflow_name_is_counted_under_a_label(self):
         runs = [*RUNS, run_record(5, '', 'push', '2026-11-04T10:00:00Z', '2026-11-04T10:03:00Z')]

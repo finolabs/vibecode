@@ -116,12 +116,6 @@ def bounded_resets(groups, measured):
     return groups
 
 
-def unused_session(window, fraction, has_reset):
-    """A 5-hour window nothing was spent in yet has no reset to report (agy 1.5.29, Claude Code 2.1.346): its
-    pool is skipped. Any other window without a reset stays an unexpected shape."""
-    return window == "5h" and not has_reset and type(fraction) in (int, float) and fraction == 1
-
-
 def parse_agy(data, measured=None):
     groups = data["command"]["data"]["groups"]
     if data.get("status") != "SUCCESS" or not isinstance(groups, list) or not groups:
@@ -140,10 +134,12 @@ def parse_agy(data, measured=None):
                 if bucket["disabled"] is not True:
                     raise ShapeError("disabled")
                 continue
-            if unused_session(bucket["window"], bucket["remaining_fraction"], "reset_time" in bucket):
+            fraction = bucket["remaining_fraction"]
+            # Antigravity omits the reset for unused windows of either length.
+            if "reset_time" not in bucket and type(fraction) in (int, float) and fraction == 1:
                 continue
             result.append(group(names.get(pool["name"], "other"), bucket["window"],
-                                bucket["remaining_fraction"], bucket["reset_time"]))
+                                fraction, bucket["reset_time"]))
     if not result:
         raise ShapeError("groups")
     return bounded_resets(result, measured)
@@ -250,7 +246,7 @@ def config(snap=None):
 
 
 def canonical_config(*, inventory=False, strict=False, snap=None):
-    """Confirmed executables by default, or all recorded installs for routing and display."""
+    """Selected installs for probes, routing and display."""
     return machine_settings.quota_probe(snap, inventory=inventory, strict=strict)
 
 
@@ -261,7 +257,7 @@ def parse_floors(value, agents, folders, homes=None):
     """{"<family>/<label>": percent} from a `Weekly floor` value such as `claude/work=15, codex/default=20`.
 
     Each install names a recorded agent (a Claude label from `Claude config`, `default` for the others) once, with a
-    whole percent of weekly quota remaining from 10 to 95: below it the install counts as out of quota for routing."""
+    whole percent of weekly quota remaining from 5 to 95: below it the install counts as out of quota for routing."""
     floors = {}
     for item in value.split(", "):
         match = FLOOR.fullmatch(item)
@@ -269,7 +265,7 @@ def parse_floors(value, agents, folders, homes=None):
             raise ValueError("weekly floor")
         family, label, percent = match[1], match[2], int(match[3])
         known = folders if family == "claude" else homes if family == "codex" and homes else {"default": None}
-        if family not in agents or label not in known or not 10 <= percent <= 95 or f"{family}/{label}" in floors:
+        if family not in agents or label not in known or not DEFAULT_THRESHOLD <= percent <= 95 or f"{family}/{label}" in floors:
             raise ValueError("weekly floor")
         floors[f"{family}/{label}"] = percent
     return floors
@@ -284,24 +280,49 @@ def in_homebrew(path):
     return path == HOMEBREW_PREFIX or HOMEBREW_PREFIX in path.parents
 
 
+class ProgramRefused(ValueError):
+    """A fixed reason safe to report without disclosing the executable path."""
+
+
 def brew_links(path):
-    """Validate the lexical Homebrew path as well as its resolved target."""
+    """Check each component and link hop inside the Homebrew prefix."""
     path = Path(path)
     if not in_homebrew(path):
-        raise ValueError("outside Homebrew")
-    for component in [*reversed(path.parents), path]:
-        if not in_homebrew(component):
-            continue
-        info = component.lstat()
+        raise ProgramRefused("outside homebrew")
+    current = HOMEBREW_PREFIX
+    pending = list(path.relative_to(current).parts)
+    links = 0
+    while True:
+        info = current.lstat()
         if info.st_uid != os.getuid():
-            raise ValueError("Homebrew owner")
+            raise ProgramRefused("homebrew owner")
         if stat.S_ISLNK(info.st_mode):
-            if not in_homebrew(component.resolve(strict=True)):
-                raise ValueError("Homebrew symlink leaves prefix")
-        elif info.st_mode & 0o002 or (info.st_mode & 0o020 and info.st_gid != ADMIN_GID):
-            raise ValueError("Homebrew mode")
-        if component != path and os.path.lexists(component / ".git") and component != HOMEBREW_PREFIX:
-            raise ValueError("nested repository")
+            links += 1
+            target = Path(os.readlink(current))
+            if current == HOMEBREW_PREFIX or links > 40:
+                raise ProgramRefused("homebrew symlink")
+            if target.is_absolute():
+                if not in_homebrew(target):
+                    raise ProgramRefused("outside homebrew")
+                current = HOMEBREW_PREFIX
+                target = target.relative_to(current)
+            else:
+                current = current.parent
+            pending[:0] = target.parts
+            continue
+        if info.st_mode & 0o002 or (info.st_mode & 0o020 and info.st_gid != ADMIN_GID):
+            raise ProgramRefused("homebrew mode")
+        if not pending:
+            return
+        if current != HOMEBREW_PREFIX and os.path.lexists(current / ".git"):
+            raise ProgramRefused("repository")
+        part = pending.pop(0)
+        if part == "..":
+            if current == HOMEBREW_PREFIX:
+                raise ProgramRefused("outside homebrew")
+            current = current.parent
+        else:
+            current /= part
 
 
 def path_permissions(info, path, *, directory=False):
@@ -311,7 +332,7 @@ def path_permissions(info, path, *, directory=False):
     return info.st_uid in ({os.getuid()} if directory else {0, os.getuid()}) and not info.st_mode & 0o022
 
 
-def checked_path(value, *, directory=False):
+def checked_path(value, *, directory=False, owner=False):
     """No-follow component walk, with the single numeric-gid Homebrew exception."""
     path = Path(value)
     if not path.is_absolute() or ".." in path.parts:
@@ -337,7 +358,11 @@ def checked_path(value, *, directory=False):
             fd = child
             walked /= part
         info = os.fstat(fd)
+        if owner and info.st_uid != os.getuid():
+            raise ProgramRefused("owner")
         if not path_permissions(info, path, directory=directory):
+            if owner:
+                raise ProgramRefused("mode")
             raise ValueError("unsafe owner or mode")
         if directory:
             if not stat.S_ISDIR(info.st_mode):
@@ -371,69 +396,69 @@ def has_line_break(value):
     return any(char in "\n\r\x0b\x0c\x1c\x1d\x1e\x85\u2028\u2029" for char in value)
 
 
-VERSION_FOLDER = re.compile(r"[0-9]{1,6}(?:\.[0-9A-Za-z]{1,12}){0,4}(?:-[0-9A-Za-z]{1,12})?")
-
-
-def program_change(entry):
-    """(old, new) version names, ("", "") when they cannot be shown, or None when the
-    confirmed path still resolves; checks the path only and runs nothing."""
+def program_file(path, *, homebrew=False, owner=False):
+    """Check a PATH entry and return the resolved file and its first line."""
+    lexical = Path(path)
+    if homebrew:
+        brew_links(lexical)
+    resolved = lexical.resolve(strict=True)
+    if homebrew or in_homebrew(resolved):
+        brew_links(resolved)
+    for candidate in (lexical, resolved):
+        if any(os.path.lexists(parent / ".git") and parent != HOMEBREW_PREFIX
+               for parent in candidate.parents):
+            raise ProgramRefused("repository")
+    if owner and any(candidate.lstat().st_uid != os.getuid() for candidate in (lexical, resolved)):
+        raise ProgramRefused("owner")
+    for candidate in (lexical, resolved):
+        try:
+            excluded(candidate)
+        except ValueError as error:
+            raise ProgramRefused("excluded folder") from error
     try:
-        recorded = entry["resolved"]
-        current = str(Path(entry["executable"]).resolve(strict=True))
-    except (OSError, RuntimeError, KeyError, TypeError, ValueError):
-        return None
-    if not recorded or current == recorded:
-        return None
-    old, new = Path(recorded).parts, Path(current).parts
-    differ = [i for i, (a, b) in enumerate(zip(old, new)) if a != b]
-    if (len(old) == len(new) and len(differ) == 1 and len(old[differ[0]]) <= 32 and len(new[differ[0]]) <= 32
-            and VERSION_FOLDER.fullmatch(old[differ[0]]) and VERSION_FOLDER.fullmatch(new[differ[0]])):
-        return old[differ[0]], new[differ[0]]
-    return "", ""
+        first = checked_path(str(resolved), owner=owner)
+    except ProgramRefused:
+        raise
+    except ValueError as error:
+        raise ProgramRefused("unsafe executable") from error
+    return str(resolved), first
 
 
-def changed_line(agent, change):
-    """One fixed line: the agent and at most two sanitized version names, never a path."""
-    versions = f" ({change[0]} to {change[1]})" if change[0] else ""
-    return f"{agent}: program changed since setup{versions}; run /setup quota to re-confirm the new path"
-
-
-def checked_executable(agent, entry):
-    if agent not in SOURCES or Path(entry["executable"]).name != agent:
-        raise ValueError("executable missing or wrong name")
-    executable = entry.get("resolved")
-    if not executable:
-        raise ValueError("missing resolved target; preview again")
-    excluded(Path(entry["executable"]))
-    if str(Path(entry["executable"]).resolve(strict=True)) != executable:
-        raise ValueError("executable target changed; preview again")
-    if in_homebrew(Path(entry["executable"])):
-        brew_links(entry["executable"])
-        if not in_homebrew(Path(executable)):
-            raise ValueError("Homebrew target leaves prefix")
-    excluded(Path(executable))
-    first = checked_path(executable)
-    interpreter = entry.get("interpreter")
-    if first.startswith(b"#!"):
+def checked_program(agent):
+    """Find a named agent on the current PATH and return its entry and checked launch argv."""
+    if agent not in SOURCES:
+        raise ProgramRefused("unknown command")
+    # Relative entries would depend on the caller's checkout.
+    search = os.pathsep.join(p for p in os.get_exec_path() if Path(p).is_absolute() and ".." not in Path(p).parts)
+    found = shutil.which(agent, path=search) if search else None
+    if not found:
+        raise ProgramRefused("command missing")
+    try:
+        executable, first = program_file(found, homebrew=in_homebrew(found), owner=True)
+        homebrew = in_homebrew(executable)
+        if not first.startswith(b"#!"):
+            return found, [executable]
         words = first[2:].decode().strip().split()
-        if not words or not Path(words[0]).is_absolute() or not interpreter:
-            raise ValueError("recorded interpreter required")
-        if in_homebrew(Path(executable)):
-            brew_links(interpreter)
-            if words[0] != "/usr/bin/env":
-                brew_links(words[0])
-        excluded(Path(interpreter))
-        checked_path(interpreter)
+        if not words or not Path(words[0]).is_absolute():
+            raise ProgramRefused("interpreter")
         if words[0] == "/usr/bin/env":
-            # No env options, assignments, or extra interpreter arguments.
-            if len(words) != 2 or not re.fullmatch(r"[A-Za-z0-9._+-]+", words[1]) or Path(interpreter).name != words[1]:
-                raise ValueError("env interpreter")
-        elif len(words) != 1 or str(Path(words[0]).resolve(strict=True)) != interpreter:
-            raise ValueError("interpreter changed")
-        return [interpreter, executable]
-    if interpreter:
-        raise ValueError("unexpected interpreter")
-    return [executable]
+            if len(words) != 2 or not re.fullmatch(r"[A-Za-z0-9._+-]+", words[1]):
+                raise ProgramRefused("interpreter")
+            candidate = shutil.which(words[1], path=search)
+            if not candidate:
+                raise ProgramRefused("interpreter missing")
+        elif len(words) == 1:
+            candidate = words[0]
+        else:
+            raise ProgramRefused("interpreter")
+        interpreter, _ = program_file(candidate, homebrew=homebrew)
+        return found, [interpreter, executable]
+    except (OSError, RuntimeError, UnicodeError) as error:
+        raise ProgramRefused("unreadable executable") from error
+
+
+def checked_executable(agent):
+    return checked_program(agent)[1]
 
 
 def validate_configs(folders):
@@ -644,18 +669,15 @@ def due(configs, cache, delays, current, max_age=MIN_AGE):
     return result
 
 
-def environment(entry, config_path=None):
-    folders = [str(Path(entry["interpreter"]).parent)] if entry.get("interpreter") else []
-    folders.append(str(Path(entry.get("resolved", entry["executable"])).parent))
+def environment(agent, launch, config_path=None):
+    folders = [str(Path(word).parent) for word in launch]
     env = {"HOME": str(dr.account_home()), "PATH": ":".join(dict.fromkeys([*folders, *SYSTEM_PATH.split(":")])),
            "USER": pwd.getpwuid(os.getuid()).pw_name,
            "LANG": "C.UTF-8", "FNL_METRICS": "off", "FNL_UPDATE_CHECK": "off",
            # A probe runs no model turn: the afk stop and permission hooks must never answer in it.
            "FNL_AFK_STOP": "off", "FNL_AFK_PERMIT": "off", "FNL_PROOF_NUDGE": "off"}
     if config_path is not None:
-        # The confirmed executable's name is its agent (setup checks it): Codex takes its home as `CODEX_HOME`.
-        codex = Path(entry["executable"]).name == "codex"
-        env["CODEX_HOME" if codex else "CLAUDE_CONFIG_DIR"] = config_path
+        env["CODEX_HOME" if agent == "codex" else "CLAUDE_CONFIG_DIR"] = config_path
     return env
 
 
@@ -719,14 +741,14 @@ def command(agent, entry, label, admit=None):
     """Run one install's usage reading. `admit`, when given, is a context entered around the launch itself: the
     reader holds the state lock there and rechecks the recorded installs, so setup cannot change them between the
     check and the start of the process."""
-    argv = checked_executable(agent, entry)
+    launch = checked_executable(agent)
     folder = install_folder(agent, entry, label)
-    argv += ["app-server"] if agent == "codex" else ["-p", "/usage", "--output-format", "json"]
+    argv = launch + (["app-server"] if agent == "codex" else ["-p", "/usage", "--output-format", "json"])
     with working_folder() as cwd:
         with admit() if admit else nullcontext():  # held only while the process starts
             process = subprocess.Popen(argv, stdin=subprocess.PIPE if agent == "codex" else subprocess.DEVNULL,
                                        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, cwd=cwd,
-                                       env=environment(entry, folder), start_new_session=True, close_fds=True)
+                                       env=environment(agent, launch, folder), start_new_session=True, close_fds=True)
         try:
             selector = selectors.DefaultSelector()
             selector.register(process.stdout, selectors.EVENT_READ)
@@ -803,9 +825,6 @@ def read_family(family, max_age_minutes=15):
         current = machine_settings.load(canonical_only=True)
         return config(current).get(family) == entry and machine_settings.quota_revision(current) == machine_settings.quota_revision(initial)
 
-    change = program_change(entry)
-    if change:
-        return ["Quota " + changed_line(family, change)]  # never run the changed program
     configs = {family: entry}
     cache, states, reasons, token = {}, {}, {}, None
     labels = entry["configs"]
@@ -857,6 +876,9 @@ def read_family(family, max_age_minutes=15):
                 except Refused as refused:
                     states[label] = refused.state
                     continue
+                except ProgramRefused as refusal:
+                    reasons[label] = str(refusal)
+                    error, seconds = "unverified", 1800
                 except PromptError:
                     error, seconds = "prompt", 7 * 86400
                 except NoLimitsError:
@@ -938,7 +960,33 @@ def read_lines(family, labels, states, cache, reasons=None):
         lines.append(f"Quota {family}/{label}: {state}; age " +
                      (f"{age}s" if age is not None else "unknown") +
                      (f"; reason {reason}" if state == "unverified" and REASON.fullmatch(reason) else ""))
-    return lines
+    return lines + workspace_warnings(family, {label: cache[family][label] for label in labels
+                                               if label in cache.get(family, {})})
+
+
+WORKSPACE_PREFIX = "Quota workspace warning: "
+WORKSPACE_SUFFIX = " look like the same account or workspace"
+
+
+def workspace_warnings(family, readings):
+    """Compare the groups in this snapshot without inferring a shared quota or storing an identity."""
+    matching = {}
+    for label, entry in readings.items():
+        signature = tuple(sorted((g["window"], g["remaining_fraction"], g["reset_time"]) for g in entry["groups"]))
+        if signature:
+            matching.setdefault(signature, []).append(f"{family}/{label}")
+    return [WORKSPACE_PREFIX + ", ".join(sorted(labels)) + WORKSPACE_SUFFIX
+            for labels in matching.values() if len(labels) > 1]
+
+
+def workspace_warning(lines, family, labels):
+    expected = {f"{_agent(family)}/{label}" for label in labels or ()}
+    for line in lines:
+        if line.startswith(WORKSPACE_PREFIX) and line.endswith(WORKSPACE_SUFFIX):
+            installs = line[len(WORKSPACE_PREFIX):-len(WORKSPACE_SUFFIX)].split(", ")
+            if expected.intersection(installs):
+                return line[len(WORKSPACE_PREFIX):]
+    return ""
 
 
 def limit_markers(folder):
@@ -1021,13 +1069,14 @@ def no_limits(folder, snap=None):
         return set()
 
 
-# The one quota decision every consumer asks (docs/specs/routing-resolver.md): review and implementation routing,
-# the startup summary and the merge check's same-family fallback evidence. It reads `status_lines` output only.
-OUT_PERCENT = 10  # a pool below this whole percent remaining is spent: the install is out, for routing and evidence
+# The quota decision for cached readings and rate-limit markers (docs/specs/routing-resolver.md).
+# It reads `status_lines` output only. Recorded run outcomes are handled by the routing resolver.
+DEFAULT_THRESHOLD = machine_settings.DEFAULT_QUOTA_THRESHOLD
+OUT_PERCENT = 10  # Raw quota evidence for same-family security fallback.
 CLAUDE_POOLS = {"session", "week-all"}  # `week-model` has no mapping to the routed model
-STATES = ("ok", "unknown", "reserve", "out")
+STATES = ("ok", "unknown", "out")
 READING = re.compile(r"Quota (claude|codex|agy)/([^:]+): measured ([^;]+); (.+)")
-POOL = re.compile(r"([a-zA-Z0-9_-]+) ([^:;]+): (\d+(?:\.\d)?)% remaining, resets ([^ ;]+)")
+POOL = re.compile(r"([a-zA-Z0-9_-]+) ([^:;]+): (\d+(?:\.\d+)?)% remaining, resets ([^ ;]+)")
 MARKED = re.compile(r"Quota (claude|codex|agy): rate-limit marker ([^;]+); out of quota until ([^ ]+) \(advisory\)")
 UNLIMITED = re.compile(r"Quota claude/([^:]+): no plan limits \(no reading\)")
 
@@ -1036,25 +1085,38 @@ def _agent(family):
     return "agy" if family == "antigravity" else family
 
 
-def install_state(body, measured, family, pool=None, current=None):
-    """One install's state from the text after `measured <time>; ` of its status line.
+def routing_limit(window, threshold, floor):
+    return floor if window == "weekly" and floor is not None else threshold
 
-    `unknown`: the reading is stale, from the future or unparsable. `out`: a pool the run spends is below
-    `OUT_PERCENT`; for Antigravity with no known model pool (`pool` None: the `app`, unset or default model) only when
-    every bucket of every pool is (several buckets can share a pool name), and `unknown` when some are. `reserve`: not out, and a weekly pool it spends is below the user's
-    weekly floor (a routing preference, never evidence). `ok` otherwise."""
+
+def reading_thresholds(body):
+    """Split a status reading into its pool text, machine threshold and optional weekly floor."""
+    groups, marker, value = body.partition("; threshold ")
+    threshold = int(value.removesuffix("%")) if marker else DEFAULT_THRESHOLD
+    groups, marker, value = groups.partition("; weekly floor ")
+    floor = int(value.removesuffix("%")) if marker else None
+    if not DEFAULT_THRESHOLD <= threshold <= 95 or floor is not None and not DEFAULT_THRESHOLD <= floor <= 95:
+        raise ValueError("quota threshold")
+    return groups, threshold, floor
+
+
+def install_state(body, measured, family, pool=None, current=None, *, quota_exception=False):
+    return install_decision(body, measured, family, pool, current, quota_exception=quota_exception)[0]
+
+
+def install_decision(body, measured, family, pool=None, current=None, *, quota_exception=False):
+    """The state and drop reason for one install's cached quota reading."""
     current = current or now()
     if "unverified" in body or "reset passed at" in body:
-        return "unknown"
-    floor = re.search(r"; weekly floor (\d+)%(?= \(|$)", body)
-    body = re.sub(r"; weekly floor \d+%(?= \(|$)", "", body)
-    pools = [POOL.fullmatch(part) for part in body.split("; ")]
+        return "unknown", None
     try:
+        groups, threshold, floor = reading_thresholds(body)
+        pools = [POOL.fullmatch(part) for part in groups.split("; ")]
         if not pools or not all(pools) or not fresh({"measured": measured, "groups": [
                 {"window": p[2], "reset_time": p[4]} for p in pools]}, current):
-            return "unknown"
+            return "unknown", None
     except (ValueError, TypeError):
-        return "unknown"
+        return "unknown", None
     if family == "claude":
         spent = [p for p in pools if p[1] in CLAUDE_POOLS]
     elif family == "antigravity" and pool is not None:
@@ -1062,53 +1124,55 @@ def install_state(body, measured, family, pool=None, current=None):
     else:
         spent = pools
     if not spent:
-        return "unknown" if family == "antigravity" and pool is not None else "ok"
-    low = [p for p in spent if float(p[3]) < OUT_PERCENT]
-    if family == "antigravity" and pool is None:
-        if low and len(low) == len(spent):
-            return "out"
-        if low:
-            return "unknown"
-    elif low:
-        return "out"
-    weekly = max(OUT_PERCENT, int(floor[1])) if floor else OUT_PERCENT
-    if any(p[2] == "weekly" and float(p[3]) < weekly for p in spent):
-        return "reserve"
-    return "ok"
+        return ("unknown" if family == "antigravity" and pool is not None else "ok"), None
+    if quota_exception:
+        return ("out", "out of quota") if any(float(p[3]) == 0 for p in spent) else ("ok", None)
+    low = [p for p in spent if float(p[3]) < routing_limit(p[2], threshold, floor)]
+    if not low:
+        return "ok", None
+    if family == "antigravity" and pool is None and len(low) != len(spent):
+        return "unknown", None
+    reason = "below weekly floor" if floor is not None and all(p[2] == "weekly" for p in low) else "out of quota"
+    return "out", reason
 
 
-def quota_state(lines, family, *, pool=None, labels=None, configured=None, current=None):
-    """`ok`, `unknown`, `reserve` or `out` for one family (or the one install `labels` names) from status lines.
+def quota_state(lines, family, **options):
+    return quota_decision(lines, family, **options)[0]
 
-    Out: a live rate-limit marker, or every expected install out. Expected installs: `configured` when it names any
-    (the canonical quota config's labels of the family, which `configured_labels` reads), else the installs that have
-    a status line. A missing reading is `unknown`. The family's state is the best of its installs: `ok`, then
-    `unknown`, then `reserve`, then `out`."""
+
+def quota_decision(lines, family, *, pool=None, labels=None, configured=None, current=None, quota_exception=False):
+    """The best expected install's state, or out for a live rate-limit marker."""
     current = current or now()
     agent = _agent(family)
     if agent not in SOURCES:
-        return "unknown"
+        return "unknown", None
+    quota_exception = quota_exception and labels is not None
     readings, unlimited_labels = {}, set()
     for line in lines:
         marker = MARKED.fullmatch(line)
         if marker:
             try:
                 if marker[1] == agent and timestamp(marker[2]) <= current < timestamp(marker[3]):
-                    return "out"
+                    return "out", "out of quota"
             except ValueError:
                 pass
             continue
         unlimited = UNLIMITED.fullmatch(line)
         if unlimited and agent == "claude":
             # A live "no plan limits" record wins over a cached reading of the same install, which it supersedes.
-            readings[unlimited[1]] = "ok"
+            readings[unlimited[1]] = ("ok", None)
             unlimited_labels.add(unlimited[1])
             continue
         match = READING.fullmatch(line)
-        if match and match[1] == agent and match[2] not in unlimited_labels:
-            state = install_state(match[4], match[3], family, pool, current)
-            readings[match[2]] = state if match[2] not in readings else max(
-                readings[match[2]], state, key=STATES.index)
+        if match and match[1] == agent:
+            excepted = quota_exception and match[2] in labels
+            if not excepted and match[2] in unlimited_labels:
+                continue
+            decision = install_decision(match[4], match[3], family, pool, current, quota_exception=excepted)
+            if excepted and decision[0] == "out":
+                return decision  # A matching zero cannot be hidden by another label for this install.
+            if match[2] not in unlimited_labels:
+                readings[match[2]] = max(readings.get(match[2], decision), decision, key=decision_rank)
     if labels is not None:
         # One install known under several labels (`route_pick`: `default` or `claude`): the labels that have a line.
         expected = {label for label in labels if label in readings} or set(labels)
@@ -1117,9 +1181,13 @@ def quota_state(lines, family, *, pool=None, labels=None, configured=None, curre
     else:
         expected = set(readings)
     if not expected:
-        return "unknown"
-    states = [readings.get(label, "unknown") for label in expected]
-    return min(states, key=STATES.index)
+        return "unknown", None
+    return min((readings.get(label, ("unknown", None)) for label in expected), key=decision_rank)
+
+
+def decision_rank(decision):
+    state, reason = decision
+    return STATES.index(state), reason == "out of quota"
 
 
 # The merge check's same-family fallback evidence (docs/specs/routing-resolver.md decision 12, owner decision
@@ -1127,6 +1195,26 @@ def quota_state(lines, family, *, pool=None, labels=None, configured=None, curre
 # state. Every state this cannot read as plainly successful leaves the family not out.
 FRESH_EVIDENCE = timedelta(minutes=15)
 BACKOFF_ERRORS = {"", "unfinished", "unverified", "no-limits", "prompt", "timeout", "output-limit", "execution"}
+FRESH_CACHED = re.compile(r"Fresh cached quota (claude|codex|agy)/([^:]+): (.+)")
+
+
+def quota_changed_at(snap):
+    if snap.source is not None:
+        revision = machine_settings.quota_revision(snap)
+        return timestamp(revision) if revision else None
+    try:
+        with dr.data_folder(".") as root:
+            return datetime.fromtimestamp(os.stat("host.md", dir_fd=root, follow_symlinks=False).st_mtime,
+                                          timezone.utc)
+    except FileNotFoundError:
+        return None
+
+
+def fresh_evidence(entry, record, current, changed):
+    if entry is None or record is None or record["error"] != "" or changed is None:
+        return False
+    measured = timestamp(entry["measured"])
+    return current - FRESH_EVIDENCE <= measured <= current and measured > changed and fresh(entry, current)
 
 
 def live_evidence(current=None):
@@ -1137,13 +1225,15 @@ def live_evidence(current=None):
     with state_folder(shared=True) as folder:
         snap = machine_settings.load(canonical_only=True)
         configs = canonical_config(inventory=True, strict=True, snap=snap)
-        # Agents whose live read this request would refuse: the probe is off, the install's executable is not
-        # confirmed, or the program changed since setup. Their cached readings are never evidence.
-        confirmed = config(snap)
         refused = set()
+        enabled = config(snap)
         for agent in configs:
-            entry = confirmed.get(agent)
-            if entry is None or program_change(entry) is not None:
+            if agent not in enabled:
+                refused.add(agent)
+                continue
+            try:
+                checked_executable(agent)
+            except ProgramRefused:
                 refused.add(agent)
         cache = read_cache(folder, strict=True)
         try:
@@ -1158,16 +1248,7 @@ def live_evidence(current=None):
             for label, entry in labels.items():
                 backoff_record(label, entry)
         markers = limit_markers(folder)
-        if snap.source is not None:
-            revision = machine_settings.quota_revision(snap)
-            changed = timestamp(revision) if revision else None
-        else:
-            try:
-                with dr.data_folder(".") as root:
-                    changed = datetime.fromtimestamp(os.stat("host.md", dir_fd=root, follow_symlinks=False).st_mtime,
-                                                     timezone.utc)
-            except FileNotFoundError:
-                changed = None
+        changed = quota_changed_at(snap)
     return {"current": current, "configs": configs, "cache": cache, "backoffs": backoffs, "markers": markers,
             "config_changed": changed, "refused": refused}
 
@@ -1194,11 +1275,7 @@ def live_out(evidence, family, pool=None, installs=()):
     for label in labels:
         entry = evidence["cache"].get(agent, {}).get(label)
         record = evidence["backoffs"].get(agent, {}).get(label)
-        if entry is None or record is None or record["error"] != "":
-            return False
-        measured = timestamp(entry["measured"])
-        if (not current - FRESH_EVIDENCE <= measured <= current or not fresh(entry, current)
-                or measured <= changed):  # strictly after the config's last change
+        if not fresh_evidence(entry, record, current, changed):
             return False
         groups = entry["groups"]
         if agent == "claude":
@@ -1216,7 +1293,7 @@ def live_out(evidence, family, pool=None, installs=()):
 def configured_labels(strict=False, *, snap=None):
     """{family: labels} of the installs the canonical quota config records, for `quota_state`'s `configured`.
 
-    One snapshot lists every agent the config records, confirmed or not, for routing and the merge check alike; a
+    One snapshot lists every selected agent for routing and the merge check alike; a
     family the config does not record reads its installs from the status lines. With `strict` (the merge check's
     fallback evidence) a config that cannot be read raises ValueError, so a broken config is never taken for a
     missing one."""
@@ -1234,70 +1311,126 @@ def exact_percent(fraction):
 
 
 def percent_text(fraction):
-    """A remaining fraction as the percent a status line prints: the validated reading's own decimal value
-    (`repr`, exact, no float multiplication), rounded down to one decimal. Every threshold (`OUT_PERCENT`, a weekly
-    floor) is a whole percent, so the printed value is below a threshold exactly when the reading is."""
-    tenths = int((exact_percent(fraction) * 10).to_integral_value(rounding=ROUND_FLOOR))
+    """The validated remaining percent, rounded down to one decimal while retaining nonzero fractions.
+
+    Every threshold is a whole percent. Keeping tiny positive values distinct from zero lets the exception
+    recognize an exhausted pool without rounding a usable fraction to 0%.
+    """
+    exact = exact_percent(fraction)
+    tenths = int((exact * 10).to_integral_value(rounding=ROUND_FLOOR))
+    if not tenths and exact > 0:
+        return f"{exact:f}%"
     return f"{tenths // 10}%" if tenths % 10 == 0 else f"{tenths // 10}.{tenths % 10}%"
 
 
-def status_lines(strict=False, *, snap=None, environment=True):
-    """The status lines every quota consumer reads. `strict` (the merge check's fallback evidence) raises ValueError
-    on unreadable or malformed state, so it never reads as no reading; a missing state folder is still no reading."""
+def short_window_state(lines, family, labels, pool=None):
+    """True for a fresh usable 5h window, False for a fresh reading without one, or None without either."""
+    if not labels:
+        return None
+    agent, current = _agent(family), now()
+    verified = {match.groups() for line in lines if (match := FRESH_CACHED.fullmatch(line))}
+    states = set()
+    for line in lines:
+        unlimited = UNLIMITED.fullmatch(line)
+        if agent == "claude" and unlimited and unlimited[1] in labels:
+            return None
+        match = READING.fullmatch(line)
+        if not match or match[1] != agent or match[2] not in labels:
+            continue
+        if (match.groups()[:3] not in verified or timestamp(match[3]) < current - FRESH_EVIDENCE
+                or install_state(match[4], match[3], family, pool, current) != "ok"):
+            return None
+        body, threshold, _ = reading_thresholds(match[4])
+        groups = [group for part in body.split("; ") if (group := POOL.fullmatch(part))]
+        short = [float(group[3]) for group in groups if group[2] == "5h"]
+        if agent == "claude" and not short:
+            return None  # Claude can omit the session group even when a 5-hour limit applies.
+        if short and max(short) < threshold:
+            return None
+        states.add(bool(short))
+    return states.pop() if len(states) == 1 else None
+
+
+def routing_fresh(entry, agent, label, backoffs, current, changed):
     try:
-        with state_folder(read_only=True) as folder:
+        record = backoff_record(label, backoffs.get(agent, {}).get(label))
+        return fresh_evidence(entry, record, current, changed)
+    except (AttributeError, ValueError, TypeError):
+        return False
+
+
+def status_lines(strict=False, *, snap=None, environment=True, include_expired=False, routing=False):
+    """The status lines every quota consumer reads. `strict` (the merge check's fallback evidence) raises ValueError
+    on unreadable or malformed state, so it never reads as no reading; a missing state folder is still no reading.
+    Routing can corroborate timestamps with backoff records from the same locked cache snapshot."""
+    try:
+        with state_folder(read_only=not routing, shared=routing) as folder:
             cache = read_cache(folder, strict=strict)
             limits = limit_markers(folder)
             unlimited = no_limits(folder, snap)
             try:
-                backoffs = read_json(folder, "backoff.json") if limits else {}
+                backoffs = read_json(folder, "backoff.json") if limits or routing else {}
             except FileNotFoundError:
                 backoffs = {}
             except (OSError, ValueError, OverflowError):
                 if strict:
                     raise
                 backoffs = {}
+        try:
+            changed = quota_changed_at(snap) if routing else None
+        except (OSError, ValueError, OverflowError):
+            changed = None
         lines = [f"Quota claude/{label}: no plan limits (no reading)" for label in sorted(unlimited)]
         for agent, marked in limits.items():
             end = limited_until(agent, marked, cache, now(), backoffs)
             if end:
                 lines.append(f"Quota {agent}: rate-limit marker {marked}; out of quota until {stamp(end)} (advisory)")
+        threshold = machine_settings.quota_threshold(snap)
         floors = weekly_floors() if snap is None and environment else weekly_floors(snap, environment=environment)
         for agent, labels in cache.items():
             for label, entry in labels.items():
                 current = now()
                 pools = "; ".join(f"{g['name']} {g['window']}: " +
-                                  (f"reset passed at {g['reset_time']}" if timestamp(g['reset_time']) <= current else
+                                  (f"reset passed at {g['reset_time']}" if not include_expired
+                                   and timestamp(g['reset_time']) <= current else
                                    f"{percent_text(g['remaining_fraction'])} remaining, resets {g['reset_time']}")
                                   for g in entry["groups"])
                 floor = floors.get(f"{agent}/{label}")
                 lines.append(f"Quota {agent}/{label}: measured {entry['measured']}; {pools}" +
                              (f"; weekly floor {floor}%" if floor else "") +
+                             (f"; threshold {threshold}%" if threshold != DEFAULT_THRESHOLD else "") +
                              (" (unverified: reset passed or future measurement)" if not fresh(entry, current) else ""))
+                if changed is not None and routing_fresh(entry, agent, label, backoffs, current, changed):
+                    lines.append(f"Fresh cached quota {agent}/{label}: {entry['measured']}")
+            lines.extend(workspace_warnings(agent, labels))
         return lines or ["Quota: unverified (no reading)."]
     except FileNotFoundError:
         return ["Quota: unverified (no reading)."]
     except (OSError, ValueError, TypeError, KeyError) as error:
+        if routing and isinstance(error, BlockingIOError):
+            return status_lines(strict, snap=snap, environment=environment, include_expired=include_expired)
         if strict:
             raise ValueError("quota state unreadable") from error
         return ["Quota: unverified (no reading)."]
 
 
-def routing_evidence(*, environment=True, snap=None):
+def routing_evidence(*, environment=True, snap=None, include_expired=False):
     """Return (status lines, configured labels) from one quota binding, or discard the lines.
 
     E4 can pass the pair to routing instead of loading status and labels independently. Bracket the
     state read with settings loads: a rebind can publish while a consumer already holds old cache bytes.
     Matrix routing uses environment=False, keeping its canonical floor view.
+    Recorded outcomes use expired groups to recognize that their wait has ended.
     """
     before = snap if snap is not None else machine_settings.load(canonical_only=True)
-    lines = status_lines(snap=before, environment=environment)
+    lines = status_lines(snap=before, environment=environment, include_expired=include_expired, routing=True)
     after = machine_settings.load(canonical_only=True)
 
     def binding(snap):
         executable = config(snap) if environment else canonical_config(snap=snap)
         return (snap.state("quota_probe"), machine_settings.quota_revision(snap),
-                canonical_config(inventory=True, snap=snap), executable, weekly_floors(snap, environment=environment))
+                canonical_config(inventory=True, snap=snap), executable, weekly_floors(snap, environment=environment),
+                machine_settings.quota_threshold(snap))
 
     labels = configured_labels(snap=after)
     if binding(before) != binding(after) or after.state("quota_probe") in {"missing", "invalid", "unsupported"}:

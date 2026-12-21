@@ -42,12 +42,26 @@ class InstructionStandardTests(unittest.TestCase):
         self.assertEqual([r[0] for r in rows], ["I%d" % n for n in range(1, 22)])
         self.assertEqual({r[1] for r in rows}, {"S", "J"})
 
+    def test_repository_handovers_share_the_advisory_stop_procedure(self):
+        stop = "save-handover.md#make-the-repository-safe-to-take-over"
+        for name in ("handover.md", "handoff-all.md", "takeover.md"):
+            self.assertIn(stop, text("tidy", "references", name))
+        save = text("tidy", "references", "save-handover.md")
+        for phrase in ("advisory (agent judgment)", "Stop the coordinating loop",
+                       "Never stop a run or session you did not start", "Record what was still running"):
+            self.assertIn(phrase, save)
+        take = text("tidy", "references", "takeover.md")
+        self.assertIn("Treat the recorded safe-to-take-over line", take)
+        self.assertIn("Use it only when the ledger, git and run artifacts agree.", take)
+        check = text("setup", "references", "check.md")
+        self.assertIn("by its session ID on the recorded host and install. Titles can change.", check)
+
     def test_judge_order_and_separate_consent(self):
         check = text("setup", "references", "check.md")
         self.assertIn("1. **Judge.**", check)
         self.assertIn("2. **Agent.**", check)
         self.assertIn("Instruction check: on", check)
-        judge = text("setup", "references", "features", "roles.md")
+        judge = text("setup", "references", "features", "instruction-check.md")
         self.assertIn("separate question", judge)
         self.assertIn("does not follow from any other answer", judge)
         template = text("delegate", "references", "host-template.md")

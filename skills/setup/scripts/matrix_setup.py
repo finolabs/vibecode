@@ -572,6 +572,22 @@ def choices(snap=None):
                 age = None
             if age is None or not 0 <= age <= STALE_DAYS:
                 state = 'stale'
+    return helpers_of(state, coordinator, rows)
+
+
+def detected_choices(spec):
+    """`choices()` from the scan preview, before it is saved: `<host>:<family>,<family>` names the coordinator's
+    family and the present families. Reads no file beyond the folder names `choices()` lists; refuses unknown names.
+    The coordinator need not be present: a scan records the running host apart from the programs on PATH."""
+    host, separator, names = spec.partition(':')
+    present = [name.strip() for name in names.split(',')] if names else []  # `<host>:` is no family on PATH
+    known = set(FAMILIES.values())
+    if not separator or host not in known or len(set(present)) != len(present) or not set(present) <= known:
+        raise ValueError('detected families')
+    return helpers_of('detected', host, {family: (family in present, None) for family in known})
+
+
+def helpers_of(state, coordinator, rows):
     helpers = []
     for family in FAMILIES.values():
         present = rows.get(family, ('unverified', None))[0]
@@ -585,11 +601,12 @@ def choices(snap=None):
         helpers.append({'name': 'codex' + folder, 'family': 'codex', 'present': codex,
                         'coordinator': coordinator == 'codex'})
     result = {'inventory': state, 'coordinator': coordinator, 'roles': list(am.ROLES), 'helpers': helpers}
-    if state != 'current':
+    if state not in ('current', 'detected'):
         result['advice'] = SCAN_ADVICE
     return result
 
 
+DEFAULT_KEEP = 'Current routing is kept. To change it, use `/setup delegation`.'
 REVIEW_ROLES = ('code-review', 'security-review', 'advisor', 'ui-review', 'docs-review')
 
 
@@ -606,11 +623,12 @@ def parse_works(entries, helpers):
     return works
 
 
-def recommend(table=None, works_entries=()):
+def recommend(table=None, works_entries=(), detected=None, *, default=False):
     """Read-only: matrix lines for the present families (never an extra install unless the user gave it work types),
     the review roles to the strongest family other than the coordinator's and plan to the strongest planner, by the
-    plugin's tier table, and the work types the user named (none by default)."""
-    picked = choices()
+    plugin's tier table, and the work types the user named (none by default). `detected` takes the families from the
+    scan preview instead of the saved inventory. Default only proposes an initial assignment."""
+    picked = choices() if detected is None else detected_choices(detected)
     works = parse_works(works_entries, picked['helpers'])
     table = mt.load() if table is None else table
     present = [h['family'] for h in picked['helpers'] if h['name'] == h['family'] and h['present'] is True]
@@ -622,19 +640,26 @@ def recommend(table=None, works_entries=()):
     reviewers = [f for _, f in ranked if f != coordinator]
     try:
         text = dr.read_data('host.md', CAP).decode('utf-8')
+    except FileNotFoundError:
+        text = ''
     except (OSError, ValueError, UnicodeError):
+        if default:
+            result['screen'] = DEFAULT_KEEP
+            return result
         text = ''
     source = file_source(text)
     if source.state in ('invalid', 'unsupported', 'legacy-newer'):
         result['source'] = source.state
         result['note'] = source.note
-    if source.state == 'matrix':
+    if default and source.state != 'none':
+        result['reason'] = 'Saved routing takes precedence in Default setup.'
+    elif source.state == 'matrix':
         result['reason'] = ('decision-matrix.json is in force, so assignment matrix lines and roles would not be read; '
                             '/setup delegation proposes its cells (matrix_setup.py propose).')
     elif source.state in ('invalid', 'unsupported') and not source.legacy:
         # Part E7's refusal line comes first: no route until the file is fixed, rolled back or the plugin updated.
         result['reason'] = source.note
-    elif picked['inventory'] != 'current':
+    elif picked['inventory'] not in ('current', 'detected'):
         result['reason'] = 'The list of AI helpers is missing, stale or unreadable; run /setup scan before a recommendation.'
     elif not table:
         result['reason'] = 'The plugin tier table is not available; ask one question per role.'
@@ -655,6 +680,10 @@ def recommend(table=None, works_entries=()):
         result.update(recommend=True, judge='host', lines=lines,
                       reasons={'review': f'{reviewers[0]} is the strongest family other than the coordinator\'s',
                                'plan': f'{planner} has the strongest planning model'})
+        if default:
+            result['screen'] = '\n'.join(['Routing to save:'] + [f'- {line}' for line in lines] + ['- Judge: host'])
+    if default and not result['recommend']:
+        result['screen'] = DEFAULT_KEEP
     return result
 
 
@@ -671,7 +700,7 @@ import decision_matrix as dm  # noqa: E402
 
 BACKUP = re.compile(r'decision-matrix\.json\.bak-\d{8}T\d{6}(?:-[1-9])?')
 KEEP = 5
-APPLY_CAP = 4  # Proposed P9: `apply` writes at most four candidates per list; `convert` up to eight
+APPLY_CAP = 4  # Proposed P9: `propose` offers at most four candidates per list; a confirmed list has no maximum (owner decision, 18/12/2026)
 CELL_KEYS = {'rows', 'installs', 'pools', 'modifiers'}
 GROUPS = {'implementation': lambda row: row.startswith('implement.') or row in ('plan', 'mechanical'),
           'reviews': lambda row: row.startswith('review.'),
@@ -856,8 +885,6 @@ def product_rules(data, row, cells, previous=None):
     over = []
     for key, levels, cell in spans(row, cells):
         for path, items in candidate_lists(cell):
-            if len(items) > APPLY_CAP:
-                return 'at most four candidates per list', []
             old = previous_lists.get(levels, {}).get(path, [])
             for index, item in enumerate(items):
                 if not isinstance(item, dict):
@@ -1056,7 +1083,10 @@ def plan_convert(folder):
         raise Refusal('nothing to convert: decision-matrix.json is already the routing source')
     if not dm.config.usable(am.parse(text)):
         raise Refusal('nothing to convert: no usable assignment matrix')
-    data, problems = dm.convert_legacy(text, today_date())
+    day = today_date()
+    # A legacy-newer file passed validation. Its install metadata still applies to installs in the new section.
+    filed = dm.check(current, text, day)[0]['installs'] if source.state == 'legacy-newer' else None
+    data, problems = dm.convert_legacy(text, day, filed_installs=filed)
     if problems:
         return host_raw, text, current, None, None, problems
     return host_raw, text, current, data, encode(data), []
@@ -1757,6 +1787,8 @@ def run(argv=None):
         commands.add_parser('choices')
         recommend_parser = commands.add_parser('recommend')
         recommend_parser.add_argument('--works', action='append', default=[], metavar='HELPER=TYPES')
+        recommend_parser.add_argument('--detected', metavar='HOST:FAMILIES')
+        recommend_parser.add_argument('--default', action='store_true')
         args = parser.parse_args(argv)
         if args.action == 'discover':
             return discover()
@@ -1787,7 +1819,8 @@ def run(argv=None):
             print(json.dumps(choices(), separators=(',', ':')))
             return 0
         if args.action == 'recommend':
-            print(json.dumps(recommend(works_entries=args.works), separators=(',', ':')))
+            print(json.dumps(recommend(works_entries=args.works, detected=args.detected, default=args.default),
+                             separators=(',', ':')))
             return 0
         if args.action == 'validate':
             print(am.render(build_values(args.line, args.judge, args.consent)), end='')
