@@ -76,7 +76,7 @@ The original review covered the 29 merges through `4a6cd3c6`. The rows below rec
 | README skill table and workflow | #629, #632, #635, #636, #639. The coordinator role permits ordinary Markdown. Bash starts and file writes have distinct rules. The workflow calls for head evidence on Light units. | Updated here | Reviewed. Skill roles and workflow sequence still apply. |
 | README setup table | #634–#638. Default and Advanced, Light units, the release scale, the quota exception and the previewed Git row. | Updated in the merged guidance | Reviewed. The project setup entry points still apply. |
 | README release section and hook inventory | #629, #631–#639. Host-role enforcement, compact handover and read command, quota, release scale, Light units, and project Git setup. | Aligned here with final handover and Light evidence | Release text names the five scale lines and three stance lines. Hook inventory still applies. |
-| README diagram alt text and links | #629, #631–#638. Read with both themes. See the diagram rows below. | Open for the diagram pull request | Reviewed. Descriptions omit the stance. Follow up in the diagram pull request. |
+| README diagram alt text and links | #629, #631–#638. Read with both themes. See the diagram rows below. | Closed in the diagram update | The README descriptions cover the saved stance and its fallback where shown. |
 | Help skill `afk` | #629, #632, #637. The host role applies under a lease. A covered decision can grant a one-task host exception or one named quota exception. | Aligned here with both grants | Reviewed. Lease and grant rules still apply. |
 | Help skill `coding-router` | #629, #632, #634–#637. Per-task routing, ordinary Markdown, plan handoffs, release scale, Light evidence and typed quota exception. | Updated in the merged guidance | Reviewed. Scale guidance points to the proportion reference, which now covers stance. |
 | Help skill `commit-messages` | #629, #635, #638. Unit branch rules, host routing and separate Git cleanup and setup. | Existing scope fits | Reviewed. Commit and branch guidance still applies. |
@@ -141,8 +141,19 @@ Reviewed all ten diagram sources, both themes, the renders and the README descri
 | `settings-scopes` | Default and Advanced setup, Light settings, release scale and local Git scope (#634, #635, #638). | Fixed here | One project approval covers the release scale and review stance. |
 | `skills-architecture` | Setup choices, project Git and doctor, compact handover, and release scale and Light units (#631, #634, #635, #638). | Fixed here | Project setup saves the stance and security review applies it. |
 | `task-lifecycle` | Host write limits, recognized Bash starts, owner exception and Light evidence before version checks (#629, #632, #635, #636). | Fixed here | The review loop still applies. |
-| `settings-scopes` | Token saver rename. The render still labels the grant "separate grant: output cutting"; the setup word is gone and the feature is Token saver. README alt text uses the new name. | Render unchanged here | Render and label update deferred to the release diagram pull request. |
-| `skills-architecture` | Token saver rename. The render still says "User output cutting keeps failure lines and a link to eligible full output saved locally."; the feature is Token saver. README alt text uses the new name. | Render unchanged here | Render and label update deferred to the release diagram pull request. |
+
+The final diagram update follows the December 18 and 20 owner decisions in `CLAUDE.md`.
+
+| Diagram | Final change | Result |
+| --- | --- | --- |
+| `afk-mechanism` | One quota threshold for named grants and cross-family review first. | Updated both themes, renders and README alt text. |
+| `assignment-matrix` | Weekly floor, then `quota_probe.reserve`, then 5%. Review-role pins within the author's family apply only when no other family is usable. | Updated both themes, renders and README alt text. |
+| `delegation-sequence` | Worker tests once, grouped unit merges on build or syntax and a clean merge, and the version suite precedes the combined review. After the last fix, run the suite at the final head. | Updated both themes, renders and README alt text. |
+| `host-vs-vibecode` | Grouped unit checks and merge without owner approval, combined version review, and the final-head suite. | Updated both themes, renders and README alt text. |
+| `request-to-merge` | Grouped-unit merge conditions, early review by request, the version suite and combined review, and the final-head suite before the owner-approved release merge. | Updated both themes, renders and README alt text. |
+| `settings-scopes` | Grouped and full unit policies, the Git row outside the approved settings card, and the Token saver grant. | Updated both themes, renders and README alt text. |
+| `skills-architecture` | Grouped units, version and final-head checks, and the Token saver label. | Updated both themes, renders and README alt text. |
+| `task-lifecycle` | Grouped-unit proof and review routing, combined version review, and the full suite after the last fix. | Updated both themes, renders and README alt text. |
 
 ## Deferred to 0.4.2
 
