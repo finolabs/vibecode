@@ -1,6 +1,6 @@
 ---
 name: setup
-description: Configure finolabs-vibecode and instruction files on Claude Code, Codex or Antigravity. User-run Default, Advanced, project and doctor.
+description: User-run finolabs-vibecode host configuration and instruction files for Claude Code, Codex or Antigravity. Default, Advanced, project and doctor.
 disable-model-invocation: true
 argument-hint: "[project | doctor | <what to change>]"
 ---
@@ -24,7 +24,7 @@ Ask “Default or Advanced?” for `/setup` and `/setup project`. Offer “Defau
 
 ## Old words
 
-The words in this table work as the sentences they name, with no notice.
+These words work as the sentences they name, with no notice.
 
 | Word | Opens | Procedure |
 | --- | --- | --- |
