@@ -568,15 +568,15 @@ else:
     def test_a_single_kind_report_posts_byte_for_byte(self):
         self.assertEqual(post.split_report(BODY + "\n\n"), [BODY + "\n\n"])
 
-    def test_security_part_is_checked_before_posting(self):
-        for kind, field in (("code", "1/2"), ("security", "0/2"), ("security", "3/2"),
+    def test_code_part_is_checked_before_posting(self):
+        for kind, field in (("docs", "1/2"), ("code", "0/2"), ("security", "3/2"),
                             ("security", "1/2 part=2/2")):
             with self.subTest(kind=kind, field=field):
                 self.body.write_text(self.several(kind, between=f"Reviewer: codex part={field}\n"))
                 with self.assertRaisesRegex(ValueError, "part="):
                     post.post(31, self.body, self.checkout)
         self.assertEqual(self.calls(), [])
-        body = self.several("security", between="Reviewer: codex part=1/2\n")
+        body = self.several("code", between="Reviewer: codex part=1/2\n")
         self.body.write_text(body)
         post.post(31, self.body, self.checkout)
         self.assertEqual(json.loads((self.base / "comments.json").read_text())[0]["body"], body)

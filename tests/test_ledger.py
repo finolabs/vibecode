@@ -998,13 +998,21 @@ else:
                 self.assertNotEqual(refused.returncode, 0)
                 self.assertIn("assigned this review to antigravity", refused.stderr)
                 self.assertFalse(self.path.exists())
-        import route_pick
-        with mock.patch.dict(os.environ, self.env):
-            result = route_pick.pick((self.path.parent / "host.md").read_text(), None, 3,
-                                     author=["claude", "codex"], kind="code-review")
-        self.assertEqual([agent for agent, _ in result.survivors], ["antigravity"])
-        model = route_pick.lines(result)[0].split()[1]
-        self.run_ledger(*argv, "--agent", "antigravity", "--model", model)
+        import review_route
+        output = io.StringIO()
+        with mock.patch.object(os, "environ", self.env), \
+                mock.patch.object(review_route, "author_evidence", return_value=(("claude", "codex"), {})), \
+                contextlib.redirect_stdout(output):
+            self.assertEqual(review_route.main(["--base", "a" * 40, "--kind", "code", "--level", "3"]), 0)
+        family, _, _, install, model, *options = output.getvalue().splitlines()[0].split()
+        self.assertEqual((family, install), ("antigravity", "antigravity"))
+        flags = dict(option.split("=", 1) for option in options)
+        start = [*argv, "--agent", family, "--install", install, "--selected-level", flags["selected-level"],
+                 "--pick-kind", flags["pick-kind"], "--effort", flags["effort"]]
+        self.run_ledger(*start, "--model", model)
+        refused = self.run_ledger(*start, "--model", "synthetic-wrong-model", check=False)
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertIn(f"--install {install} --model {model}", refused.stderr)
         query = self.records()[-1]["pick_query"]
         self.assertEqual((query["author"], query["authors"]), ("claude", ["claude", "codex"]))
         self.assertEqual(self.records()[-1]["pick_result"], ["antigravity"])

@@ -154,6 +154,8 @@ On 09/12/2026 two coordinators hit this. One edited `host.md` for two UI reviews
 
 The coordinator adds one paragraph of its own: what the pull request changes and where a reviewer should look first.
 
+For one part of a code or security review, add `--part <i>/<n> --paths <path>...` and request one kind. The brief names the part and its paths, includes `part=<i>/<n>` on the reviewer line, and supplies the handoff fields checked by `brief_check.py`.
+
 ### E2. Enforcer
 
 - The script reports what the gate scripts decide. Using it is advisory (agent judgment).
