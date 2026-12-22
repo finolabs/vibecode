@@ -1689,6 +1689,7 @@ class LocalEvidenceTest(unittest.TestCase):
 
 class RoundCapTest(unittest.TestCase):
     def setUp(self):
+        self.enterContext(mock.patch.object(route, "at_pull_request_head", return_value=True))
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         account(self, Path(folder.name) / "account")
@@ -2138,6 +2139,7 @@ class RoutingStopTest(unittest.TestCase):
     """The per-kind stop and its checkpoint-scoped continuation (docs/specs/review-rounds.md 6.1-6.3)."""
 
     def setUp(self):
+        self.enterContext(mock.patch.object(route, "at_pull_request_head", return_value=True))
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         account(self, Path(folder.name) / "account")
@@ -2261,10 +2263,25 @@ class VersionRouteTest(unittest.TestCase):
 
     def route(self, number, kind):
         out, error = io.StringIO(), io.StringIO()
-        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(error):
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(error), \
+                mock.patch.object(route, "at_pull_request_head", return_value=True):
             code = route.main(["--kind", kind, "--pr", str(number), "--repo", self.repo.slug,
                                "--base", self.repo.base])
         return code, out.getvalue().splitlines(), error.getvalue()
+
+    def test_route_refuses_a_short_base_or_a_checkout_at_another_head(self):
+        self.repo.unit(2, {"code.py": "unit\n"})
+        for base, checkout, cause, fix in (
+            (self.repo.base[:12], self.repo.root, "full commit SHA", "git rev-parse"),
+            (self.repo.base, self.repo.root.parent, "pull request's worktree", "git worktree list"),
+            (self.repo.base, self.repo.root, "pull request's worktree", "git worktree list"),
+        ):
+            with self.subTest(cause=cause), mock.patch.object(Path, "cwd", return_value=checkout), \
+                    contextlib.redirect_stderr(io.StringIO()) as err:
+                code = route.main(["--kind", "code", "--pr", "2", "--repo", self.repo.slug, "--base", base])
+                self.assertEqual(code, 2)
+                self.assertIn(cause, err.getvalue())
+                self.assertIn(fix, err.getvalue())
 
     def test_grouped_unit_routes_code_only_once_raised_or_base_requires_full(self):
         import project_store
@@ -2407,7 +2424,8 @@ class OnePullRequestPerSpecTest(unittest.TestCase):
 
     def test_a_draft_routes_nothing_and_says_why(self):
         dr.write_data("host.md", host().encode())
-        with mock.patch.object(route, "author_evidence", return_value=(("codex",), {})):
+        with mock.patch.object(route, "author_evidence", return_value=(("codex",), {})), \
+                mock.patch.object(route, "at_pull_request_head", return_value=True):
             for draft, code, lines in ((True, 1, [route.DRAFT_LINE]), (False, 0, ["claude agent capability"])):
                 pr = {"comments": [], "headRefOid": HEAD, "isDraft": draft}
                 with self.subTest(draft=draft), \
@@ -2465,6 +2483,7 @@ class OwnerExceptionRouteTest(unittest.TestCase):
     """docs/specs/review-scope.md D3 for `review_route.py --pr`."""
 
     def setUp(self):
+        self.enterContext(mock.patch.object(route, "at_pull_request_head", return_value=True))
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         account(self, Path(folder.name) / "account")
