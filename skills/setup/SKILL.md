@@ -33,7 +33,7 @@ The words in this table work as the sentences they name, with no notice.
 | `quota` | grant G13 | `features/quota.md` |
 | `afk` | grants G18 to G21 | `features/afk.md` |
 | `metrics` | grants G14, G15 | `features/metrics.md` |
-| `compaction` | threshold and band rows, then G16, G17 | `features/compaction.md` |
+| `compaction` | Claude Code window or Codex threshold and handover band, then G16, G17 | `features/compaction.md` |
 | `companions` | the companions row | `features/companions.md` |
 | `instructions` | a draft, then G22 per file | `instructions/procedure.md` |
 | `mode [args]` | the mode row, then G2, G3 | `mode.md` |

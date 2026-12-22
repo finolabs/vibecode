@@ -1857,7 +1857,7 @@ def collect(payload=False):
             quota["reason"] += " | no recorded config folder: " + ", ".join(missing) + "; run /setup quota"
     from load_guard_config import configuration as load_guard_configuration
     from compaction_bands import configured as nudge_bands
-    first, second = nudge_bands()
+    band = nudge_bands()[0]
     load_guard = "on" if load_guard_configuration() is not None else "off"
     sandbox, sandbox_rows = sandbox_evidence()
     return {"principle": PRINCIPLE, "hosts": hosts, "instructions": instruction_block,
@@ -1876,7 +1876,7 @@ def collect(payload=False):
             item("effective settings", "ok", "delegation mode=" + settings["delegation_mode"] +
                  "; routing=" + settings["routing"] + "; auto gate=" + settings["auto_gate"] +
                  "; load guard=" + load_guard + "; shared sandbox=" + sandbox +
-                 f"; compaction nudge bands={first}% and {second}%; selected values only, not runtime proof"), *repository]}
+                 f"; Codex handover band={band}%; selected values only, not runtime proof"), *repository]}
 
 
 REASON_LIMIT = 160  # characters of a reason in the short report

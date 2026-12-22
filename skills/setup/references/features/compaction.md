@@ -8,13 +8,12 @@ Every question follows [interview.md](../interview.md): native question tool, ne
 
 ## Native threshold (Claude Code, Codex)
 
-The threshold and the reminder bands are rows of the setup table, saved under the one approval (`core.md`). Say first: with no limit or `auto`, Claude Code's `tidy` nudge assumes 400K (400,000 tokens), unless the window is smaller or a percent override set (Codex: 90% of the window). The threshold row recommends the host's own value when none is set, else the recorded one; the bands row 85% and 95%.
-When the user asks for a limit in a sentence, recheck the host control in `tidy` "Context pressure". Claude Code: every repository (user scope, that whole install) or this repository only (untracked `.claude/settings.local.json` on this machine, overriding the user value; managed settings win); Codex supports user scope only.
-Explain when shortening occurs. Show the "Recommended threshold" row and reason for this session kind and the Claude coordinator line in [compaction-details.md](../compaction-details.md), never preselected or prefilled; the user gives the token value (the task limit) and, on Claude Code, an optional coordinator threshold for the launch line.
-Claude Code allows 100000 to 1000000; Codex 1000 to 10000000. Explain that `auto` is 400K on current 1M models from 2.1.334 (rolling out); lower compacts earlier; the user picks the number (advisory, agent judgment). Antigravity docs through 1.5.3 (07/11/2026) show no threshold or off switch, and `/compact` may not exist: skip this, offer the stop below and `/new` or `/fork` (advisory, agent judgment).
-Bands: two whole numbers from 50 through 99, lower first; both hosts share them across repositories.
+Show the appropriate "Recommended threshold" row and reason from [compaction-details.md](../compaction-details.md), never preselected or prefilled. Ask what threshold the user wants and explain that a smaller number compacts earlier.
 
-After the one approval, preview the limit and bands and apply as [compaction-details.md](../compaction-details.md) describes.
+- Claude Code compacts in the background. Propose `autoCompactWindow` in the user's settings (100000 to 1000000 tokens). After the value is chosen, preview the change and ask for its own explicit yes before writing. Approval of the main setup table does not approve this preview. Offer repository or model scope when requested.
+- Codex can save the top-level `model_auto_compact_token_limit` (1000 to 10000000 tokens, host default 90% of the context window). Alongside it or on its own, offer a handover band (50% to 98%, default 85% of the lesser of the configured threshold and 90% of the context window). The reminder prompts a handover while work continues.
+
+Use the preview and apply procedure in [compaction-details.md](../compaction-details.md). Ask "Save the compaction settings shown?" after presenting the preview, including the backup. Choices: "Save settings" / "Keep settings". With No, leave the settings as they are. To undo, preview the prior value or removal and ask again.
 
 ## Context reading
 

@@ -14,7 +14,7 @@ A coordinator handles only worktrees created for its delegated work in its own r
 
 ## Changes
 
-`tidy` owns the cleanup procedure after an accepted run's merge, at spec or release completion, at the compaction nudge and on request. The coordinator checks the worktrees, archives eligible idle sessions and reports what stayed and why. Session selection and archiving are advisory.
+`tidy` owns the cleanup procedure after an accepted run's merge, at spec or release completion and on request. The coordinator checks the worktrees, archives eligible idle sessions and reports what stayed and why. Session selection and archiving are advisory.
 
 1. `ledger.py clean-worktrees` accepts exact-head ancestry to the remote default branch or the approved project `release-base` ref, or a merged pull request of this repository at that exact head when it is an ancestor of the pull request's remote base.
 2. A closed dispatch can name a detached review worktree by its recorded instance. An explicit `--worktree <path>` can add a linked checkout under the same checks.

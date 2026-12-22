@@ -4,6 +4,8 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 ## [Unreleased]
 
+- Claude Code uses background compaction with PreCompact summary guidance. The compaction nudge is gone. Use `/setup compaction` to preview and separately approve an `autoCompactWindow`.
+- Codex uses one handover band (85% by default). The reminder tells the agent to save the `tidy` handover, write back decisions and lessons and continue while Codex compacts automatically. [Design](docs/specs/compaction-nudge.md)
 - Offer installs with fresh usable quota before no-limits gateways in the same routing row.
 - Keep reading machine settings when a newer version adds an area or a key inside a known area.
 - Open Token saver with `/setup shorten`; `/setup output` still works.

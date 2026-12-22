@@ -24,7 +24,7 @@ reference and 0.166 binary, and Antigravity changelog and installed binary:
   writer's own bound, not a host range.
 - Antigravity: the writer refuses with the current message “no documented setting; /compact only”. Vendor docs and release notes through 1.5.3 (installed at research time, 07/11/2026) document automatic compaction but no threshold or off switch. `/compact` was not found and may not exist; use `/new` or `/fork`, with `/context` for usage. The writer's message is a code gap, unchanged by this docs-only package. Sources: [context commands](https://antigravity.google/docs/cli/commands/context/), [hooks](https://antigravity.google/docs/hooks).
 These sources were named in the supplied evidence, not fetched for this change.
-Codex default and effect on a running session remain unverified.
+Codex 0.179.0 source confirms a default of 90% of the context window. The effect on a running session remains unverified.
 ## Consent and preview
 
 Agent judgment (advisory): only a user request reaching `setup` invokes the
@@ -72,7 +72,6 @@ byte/order preservation, environment warnings and refusal boundaries.
 Input from a coordinator session at the owner's request, settled with the owner on 17/11/2026.
 
 - Settings cannot tell a coordinator from a task session: both run in the same checkout and read the same files. The saved value serves task sessions (the owner runs 700000 at user scope); a coordinator gets its own value at launch (the owner uses 500000).
-- The launch line is `CLAUDE_CODE_AUTO_COMPACT_WINDOW=<tokens> claude`, not `--autocompact <tokens>`. Checked on Claude Code 2.1.325 (17/11/2026) with a `SessionStart` probe hook and `/context`: both forms set the host's window to 500000, but only the variable reaches the hook's environment; with the flag the hook saw nothing, so `compact_nudge.py` would keep the settings value (700000), print at 560000 and miss the compaction at 500000. Setup shows the line and never writes the variable or a shell profile. The desktop app's new sessions take neither form.
-- A hook that recognizes a coordinator and warns when its threshold is above the coordinator value is dropped: no hook can read the flag, and no reliable role signal exists. With the launch line, the nudge already uses the coordinator's value. The release notes name the limit.
+- Use `CLAUDE_CODE_AUTO_COMPACT_WINDOW=<tokens> claude` for a coordinator CLI session. The desktop app's new sessions use the saved settings. Setup shows the line and never writes the variable or a shell profile. As of 0.4.2, no compaction nudge reads the Claude Code settings or environment.
 - A per-model `modelSettings.<model>.autoCompactWindow` overrides the top-level value, so a save could do nothing for that model. The preview prints how many entries carry one (never a model name or value: a non-integer value may hold any text) and `--clear-model-overrides` removes the key from each entry in the same digest-bound write; the flag is part of the stored plan and digest. Codex refuses the flag.
 - Setup and help say the threshold is the point where the host compacts, not the model's context window.

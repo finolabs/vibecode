@@ -9,7 +9,7 @@ import sys
 
 from tests.settings_e2a_fixture import E2aRoot, LEGACY_ON, MARKER as E2A_MARKER, OFF as E2A_OFF, ON as E2A_ON, REPO, document
 
-from compact_nudge import MESSAGE, THRESHOLD
+from compact_nudge import MESSAGE
 from compact_stop_hook import STOP
 from heavy_gate_hook import MESSAGE as HEAVY_DENIAL
 
@@ -148,8 +148,8 @@ class SettingsHooksE2a(E2aRoot):
         start = self.run_hook("session_start", fault, {"source": "startup"})
         self.assertEqual(heavy, HEAVY_DENIAL.decode() if on else "")
         self.assertEqual(stopped, json.dumps(STOP, separators=(",", ":")) + "\n" if on else "{}\n")
-        self.assertEqual(nudge, MESSAGE.format(90, "900K", THRESHOLD))
-        self.assertEqual(self.nudge_mark.read_text(), "88" if on else "85")
+        self.assertEqual(nudge, MESSAGE)
+        self.assertEqual(self.nudge_mark.read_text(), "90000070" if on else "90000085")
         self.assertIn("Delegation mode: " + ("auto" if on else "suggest") + "\n", start)
         self.assertEqual("coding-router" in start, not on)
         self.assertNotIn("settings invalid:", start)
