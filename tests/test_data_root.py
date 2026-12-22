@@ -332,7 +332,10 @@ class DataRootTest(unittest.TestCase):
                     os.mkfifo(path)
                 else:
                     data = json.loads(raw)
-                    data["foreign" if fault == "unknown-key" else "schema"] = 2
+                    if fault == "unknown-key":
+                        data["reviews"]["auto_merge"]["foreign"] = 2
+                    else:
+                        data["schema"] = 2
                     path.write_text(json.dumps(data))
                 for action in (lambda: move.preview(self.target), lambda: move.apply(self.target, token, True)):
                     snap = move.settings.load(canonical_only=True)
