@@ -1,6 +1,6 @@
 ---
 name: setup
-description: User-run finolabs-vibecode host configuration and instruction files for Claude Code, Codex and Antigravity, with one Default approval, separate Advanced grants, project scope and doctor.
+description: Configure finolabs-vibecode and instruction files on Claude Code, Codex or Antigravity. User-run Default, Advanced, project and doctor.
 disable-model-invocation: true
 argument-hint: "[project | doctor | <what to change>]"
 ---
@@ -12,7 +12,7 @@ argument-hint: "[project | doctor | <what to change>]"
 | none | Default or Advanced for user settings |
 | `project` | Default or Advanced for the repository holding the working folder |
 | `doctor` | `references/check.md`: the checks, then one fix per finding, each with its own approval; stop |
-| `shorten` | Token saver asks whether to shorten long tool output in `references/features/output.md` |
+| `shorten` | Token saver shortens long output. See `features/output.md`. |
 | `<what to change>` | A sentence runs the flow for selected rows or grants |
 | `add <x>` / `check` | no alias; say: "The syntax is now `/setup <x>`." (`check`: `/setup doctor`); stop |
 
@@ -20,7 +20,7 @@ A plain sentence selects rows or grants; it never answers a consent question. "T
 
 **Advisory (agent judgment):** Talk to the user in the language they are using, including questions and option labels; keep command names, flags, file paths, skill names and other technical names unchanged. All questions: native question tool/shape in `references/interview.md`. Plain words on request: `plain-language.md`.
 
-Ask “Default or Advanced?” for `/setup` and `/setup project`; “Default (recommended)” first: one screen of suggested changes; “Advanced” second: individual settings. Default saves only after its own neutral approval in `references/default.md`. Advanced settings in `references/core.md` grant nothing. Ask each grant separately, with no default. A targeted sentence opens its Advanced rows or grants. Show the data root before any approval.
+Ask “Default or Advanced?” for `/setup` and `/setup project`. Offer “Default (recommended)” first with one screen of changes, then “Advanced” for individual settings. Default saves after its own neutral approval in `references/default.md`. Advanced settings in `references/core.md` grant nothing. Ask each grant separately with no default. Show the data root before any approval.
 
 ## Old words
 
