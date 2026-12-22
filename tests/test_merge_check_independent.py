@@ -16,6 +16,27 @@ class IndependentMergeTest(unittest.TestCase):
         return mc.evaluate(data or pr(), lambda who: who in WRITERS, adopted=False,
                            independent=True, families=families)
 
+    def test_subagent_marker_requires_an_independent_host_and_matching_posted_evidence(self):
+        from tests.test_review_route import records
+        import review_route
+        model = "gpt-6.3-astra"
+        data = pr(comments=[comment(marker("code", "APPROVE") + f"\nReviewer: codex model={model}", cid=5)])
+        start = dict(event="start", id="sub", kind="review", agent="subagent", coordinator="codex",
+                     install="codex", quota="codex", model=model, review_kinds=["code"])
+        finish = dict(event="finish", id="sub", outcome="accepted", reviewed_head=HEAD, review_posted=True,
+                      review_comments=[5], actual_model=model)
+        for author, change, want in (("claude", {}, True), ("codex", {}, False),
+                                     ("claude", {"actual_model": "gpt-6.2-sol"}, False),
+                                     ("claude", {"reviewed_head": OLD}, False),
+                                     ("claude", {"review_posted": False}, False)):
+            with self.subTest(author=author, change=change), \
+                    patch.object(review_route, "read_ledger", return_value=records(start, {**finish, **change})), \
+                    patch.object(review_route, "author_evidence", return_value=((author,), {author: (1, True)})):
+                families = mc.independent_families(data)
+                ok, lines = mc.evaluate(data, lambda who: who in WRITERS, adopted=False, independent=True,
+                                        families=families, required={"code"})
+                self.assertEqual(ok, want, lines)
+
     def test_both_other_family_markers_pass_even_with_shared_login(self):
         for author, reviewer in (("claude", "codex"), ("codex", "antigravity"), ("antigravity", "claude")):
             with self.subTest(author=author, reviewer=reviewer):
@@ -309,6 +330,7 @@ class IndependentMergeTest(unittest.TestCase):
             answer = mc.independent_families(data)
             reviews_at = answer.pop("reviews_at")
             self.assertTrue(callable(answer.pop("kinds_of")))  # routed kinds, read from the same snapshot
+            self.assertTrue(callable(answer.pop("subagent_of")))
             exception_of = answer.pop("exception_of")  # owner exceptions (review-scope.md D) read the same snapshot
             self.assertEqual(answer, {"authors": ("codex",), "ranks": {"codex": (3, True)}, "posted": {"claude"},
                                       "reviews": {(5, "claude"): (None, "r1")}})

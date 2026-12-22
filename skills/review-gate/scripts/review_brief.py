@@ -401,7 +401,8 @@ def brief(pr, kinds, entries, files, commits, can_write, text, version_root=None
                    "` exception=<comment id>` only when the review was routed under an owner exception (reason "
                    "`owner-exception-<comment id>`); for a REWORK, third line "
                    "`<!-- fnl-review-blocking <n> -->` and blockers numbered B1..Bn.")
-    out += [f"- Before posting, check that the pull request head is still {head}; if it moved, post nothing and report.",
+    out += ["- On a host subagent route, use the model the subagent actually ran in `model=`.",
+            f"- Before posting, check that the pull request head is still {head}; if it moved, post nothing and report.",
             "- One comment per kind.",
             "", "## Coordinator notes", "(what the pull request changes and where to look first)"]
     return out

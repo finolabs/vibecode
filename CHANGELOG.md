@@ -8,6 +8,8 @@ All notable changes to this plugin are documented here. The format follows [Keep
 - Keep reading machine settings when a newer version adds an area or a key inside a known area.
 - Open Token saver with `/setup shorten`; `/setup output` still works.
 - Look up each Advanced setup choice, its current value and how to change it in `/help`.
+- Skip Antigravity model IDs absent from the installed CLI’s fresh offered-model list.
+- Reviews can route to a quota-eligible subagent of the coordinator's independent family before an owner exception. Accepted, posted runs count through the review ledger and merge check.
 
 ## [0.4.1] - 2026-12-21
 

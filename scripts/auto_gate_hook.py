@@ -26,11 +26,10 @@ SUBAGENT_SKILL = "Host role: this skill needs an open subagent handoff. "
 PAUSE = "Host role: resolve the observed change before continuing with Bash. "
 OBSERVED = "Host role: Bash changed a file outside the actor's write allowance. "
 HOST_STEP = ("Record the handoff with ledger.py start --kind implement for the target checkout, "
-             "then give it the work; for a subagent add --agent subagent.")
+             "then give it the work.")
 OWNER_STEP = " The owner can let you do it by typing /delegate host and the task."
-SUBAGENT_STEP = ("The host runs ledger.py start --kind implement --agent subagent --branch <name> "
-                 "from that branch's checkout, then this call works. "
-                 "If routing refuses the subagent, the host uses the routed runner.")
+SUBAGENT_STEP = ("Return the work to the host to route to an implementation runner. "
+                 "The host records it with ledger.py start --kind implement.")
 START_HELP = " See ledger.py start --help for required fields. Pass the routed options."
 SKILL_ROUTE = " For a planning handoff, add --pick-kind plan."
 MARKDOWN_NOTICE = "Host role: 12,000 Markdown characters this turn. Hand off with the written text. "
