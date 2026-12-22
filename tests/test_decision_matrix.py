@@ -864,6 +864,18 @@ class OutAtDispatch(unittest.TestCase):
 class Families(unittest.TestCase):
     """Part E8 fields on resolved candidates."""
 
+    def test_review_prefers_metered_quota_to_no_limits_role_holder(self):
+        data = base()
+        data["rows"]["review.docs"] = {"1-5": [C("claude", "claude-sonnet-5-5", "medium"),
+                                              C("codex", "gpt-6.2-sol", "medium")]}
+        no_limits = "Quota claude/default: no plan limits (no reading)"
+        for left, expected in ((80, "codex"), (0, "claude")):
+            with self.subTest(left=left):
+                ctx, source = ctx_of(data, authors={"antigravity": None},
+                                     lines=[no_limits, reading("codex", "default", five=left)])
+                cell = dm.independent_review(ctx, source, "review.docs", 2)
+                self.assertEqual(cell.entry.install, expected)
+
     def test_review_uses_configured_quota_labels_before_dropping_a_matrix_cell(self):
         data = base()
         own = [C("claude", "claude-opus-5-5", "medium")]

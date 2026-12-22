@@ -570,7 +570,7 @@ def legacy_runs(text, lines, kind, level, work_type=None, dispatcher=None, retry
     found, promoted = prefer_short_window(found, lines, describe)
     for index in promoted:
         found[index].why += ",5h-window-first"
-    return prefer_metered(found, lines, lambda run: (run.agent, run.model) if run.drop is None else None)
+    return prefer_metered(found, lines, lambda run: (run.agent, run.model) if run.drop is None else None, configured)
 
 
 def legacy_review_installs(text, kind, level=None):
@@ -1758,7 +1758,7 @@ def quota_slot_drop(reasons):
 QUOTA_AGE_MINUTES = 30
 
 
-def prefer_metered(runnable, lines, describe):
+def prefer_metered(runnable, lines, describe, configured=None):
     """In a row, put usable fresh readings ahead of no-limits readings in their existing slots."""
     unlimited = {match[1] for line in lines if (match := quota_probe.UNLIMITED.fullmatch(line))}
     if not unlimited:
@@ -1782,7 +1782,7 @@ def prefer_metered(runnable, lines, describe):
         member, model = run
         if family_of(member) == "claude" and unlimited.intersection(install_labels(member)):
             no_limits.append(item)
-        elif quota_of(fresh, member, model) == "ok":
+        elif quota_of(fresh, member, model, (configured or {}).get(family_of(member))) == "ok":
             metered.append(item)
         else:
             continue
@@ -2075,7 +2075,7 @@ def retry_result(ctx, row, level, work_type, ui, origin_now, retry_from):
     if phase is None or phase not in phases:
         return ["retry origin changed; restart"], None, None
     steps = sequence(ctx, row, level, phase, phases[phase])
-    steps = prefer_metered(steps, ctx.lines, lambda item: (item[1].members[0], item[1].model))
+    steps = prefer_metered(steps, ctx.lines, lambda item: (item[1].members[0], item[1].model), ctx.configured)
     lines = []
     position = None
     if origin == origin_now:
@@ -2454,7 +2454,7 @@ def matrix_answer(ctx, row, level, work_type=None, ui=False):
                 more += family_drops
             phase_drops = install_order(ctx, dedupe_drops(level_drops + more))
         drops += phase_drops
-        runnable = prefer_metered(runnable, ctx.lines, lambda item: (item[1], item[0].model))
+        runnable = prefer_metered(runnable, ctx.lines, lambda item: (item[1], item[0].model), ctx.configured)
         steps = step_ids(ctx, row, level, phase, cands)
         entries, seen = [], {}
         for cand, member, fell_back in runnable:
@@ -2687,10 +2687,10 @@ def independent_review(ctx, source, row, level, *, retry=False, recorded_drops=N
     # A rejected file may leave a usable legacy section. Preserve its in-level route only.
     radius = 0 if same_level or source.state in ("invalid", "unsupported") else max(level - 1, 5 - level)
     for distance in range(radius + 1):
-        choices = []
         for at in all_levels(row):
             if abs(at - level) != distance:
                 continue
+            choices = []
             if source.legacy:
                 _, entries, drops = legacy_pick(ctx.text, kind, at, authors=ctx.authors, lines=ctx.lines,
                                                 dispatcher=ctx.coordinator, retry=retry, configured=ctx.configured,
@@ -2717,7 +2717,7 @@ def independent_review(ctx, source, row, level, *, retry=False, recorded_drops=N
                 if state == "out":
                     continue
                 reason = "assigned" if entry.quota == holder else "capability"
-                order = (at,)
+                order = ()
                 # Confirmed rows already encode role and fallback order. A docs/UI owner keeps its
                 # effective row. Legacy roles and their in-level posting tie-break remain explicit.
                 if source.legacy or kind in ("docs-review", "ui-review"):
@@ -2725,8 +2725,10 @@ def independent_review(ctx, source, row, level, *, retry=False, recorded_drops=N
                 if source.legacy and not distance:
                     order += (posting.get(entry.quota) != "yes", config.FAMILIES.index(entry.quota))
                 choices.append((order, ReviewCell(row, level, at, entry, reason, drops)))
-        if choices:
-            return min(choices, key=lambda choice: choice[0])[1]  # stable within role and matrix order
+            if choices:
+                ordered = [cell for _, cell in sorted(choices, key=lambda choice: choice[0])]
+                return prefer_metered(ordered, ctx.lines, lambda cell: (cell.entry.install, cell.entry.model),
+                                      ctx.configured)[0]
     return None
 
 
