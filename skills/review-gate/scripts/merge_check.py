@@ -1918,7 +1918,6 @@ def unit_merge_base(git, pr):
     return bases[0], head
 
 
-UNIT_LEVELS = ("Tiny", "Small", "Large")
 UNIT_POLICY = re.compile(r"^(?:Unit reviews|Unit review level|Sensitive unit path|Test policy):")
 
 
@@ -1958,8 +1957,8 @@ def unit_level(git, pr):
                 return None
     except (Unreadable, Unknown, OSError, ValueError, IndexError, StopIteration):
         return None
-    raised = re.findall(r"^Unit review level: (Small|Large)$", pr["body"], re.MULTILINE)
-    return max(raised, key=UNIT_LEVELS.index, default="Tiny")
+    raised = re.search(r"^Unit review level: Large\r?$", pr["body"], re.MULTILINE)
+    return "Large" if raised else "Tiny"
 
 
 def local_floor(git, files):
