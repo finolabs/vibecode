@@ -372,8 +372,8 @@ auto_gate.fcntl.flock = contend
                 ('"g"it switch -c x', "x"), ("git switch -c 'a&&b' origin/main;", "a&&b"),
                 ("cd r; git checkout -q -b x", "x"), ("git switch --create=x", "x"),
                 ("git status\ngit checkout -b x", "x"), ("git checkout -b x 2>&1 | tail -1", "x"),
-                ("git switch -c x 2>/dev/null", "x"), ('git -C r -C "$DIR" worktree add -b x p', "x"),
-                ("git -C r worktree add -B x p", "x"), ("git checkout -b x || true", "x"),
+                ("git switch -c x 2>/dev/null", "x"),
+                ("git -C . worktree add -B x p", "x"), ("git checkout -b x || true", "x"),
                 ("git checkout -b x # comment", "x"), (">.finolabs/out git worktree <in add -b x p", "x"),
                 ("git switch \\\n-c x", "x"), ("true &\\\n& git worktree add -b x p", "x"),
                 ('git checkout -b x "$(printf main)"', "x"),
@@ -394,6 +394,51 @@ auto_gate.fcntl.flock = contend
                 self.assert_no_command_text(command)
                 state.unlink()
                 self.folder.rmdir()
+
+    def test_bash_start_uses_handoff_for_the_named_checkout(self):
+        other = self.home / "other repo"
+        self.init_git(other)
+        (other / ".git/HEAD").write_text("ref: refs/heads/other\n")
+        other_common = hashlib.sha256(os.fsencode(other / ".git")).hexdigest()[:12]
+        other_key = other_common + "-" + self.key.split("-", 1)[1]
+        event = self.bash(shlex.join(["git", "-C", str(other), "worktree", "add", "-b", "x", "p"]))
+        handoff = json.dumps({"decision": "handoff", "decided": datetime.now(timezone.utc).isoformat()})
+        self.folder.mkdir(parents=True, mode=0o700)
+        (self.folder / (other_key + ".json")).write_text(handoff)
+        self.assertEqual(self.run_hook(event), "")
+        self.clear()
+        self.seed(handoff)
+        self.assert_deny(self.run_hook(event))
+
+    def test_bash_start_resolves_repeated_checkout_paths_in_order(self):
+        other = self.home / "other"
+        self.init_git(other)
+        (other / "sub").mkdir()
+        commands = ("git -C .. -C other/sub switch -c x",
+                    "git -C / -C " + shlex.quote(str(other)) + " checkout -b x")
+        for command in commands:
+            with self.subTest(command=command):
+                self.assert_deny(self.run_hook(self.bash(command)))
+        self.assertFalse(self.folder.exists())
+        other_common = hashlib.sha256(os.fsencode(other / ".git")).hexdigest()[:12]
+        other_key = other_common + "-" + self.key.split("-", 1)[1]
+        self.folder.mkdir(parents=True, mode=0o700)
+        (self.folder / (other_key + ".json")).write_text(
+            json.dumps({"decision": "keep", "decided": datetime.now(timezone.utc).isoformat()})
+        )
+        for command in commands:
+            with self.subTest(command=command):
+                self.assertEqual(self.run_hook(self.bash(command)), "")
+
+    def test_bash_start_with_unresolved_checkout_has_no_decision(self):
+        (self.repo / "~").mkdir()
+        (self.repo / "*").mkdir()
+        (self.repo / "file").touch()
+        for path in ('$DIR', '"$DIR"', '"$(pwd)"', '`pwd`', '~', '*', '..', 'file',
+                     'missing', 'missing -C .', 'missing -C ' + shlex.quote(str(self.repo))):
+            with self.subTest(path=path):
+                self.assertEqual(self.run_hook(self.bash(f"git -C {path} worktree add -b x p")), "")
+        self.assertFalse(self.folder.exists())
 
     def test_bash_start_without_a_literal_branch_makes_no_decision(self):
         for command in ("git worktree add --reason='a b' -f p main", "git worktree add --detach p",
@@ -2632,7 +2677,7 @@ auto_gate_bash.git = fail'''):
         setup = b" `.gitignore`, only when `setup`'s own script removes lines the user approved in its preview;"
         self.assertEqual(bullet.count(setup), 1)
         bullet = bullet.replace(setup, b"", 1)
-        self.assertEqual(hashlib.sha256(bullet).hexdigest(), "f76307430117390f6e183a3acbda3aa9804e700a64cb04e1de9a22ba220a3852")
+        self.assertEqual(hashlib.sha256(bullet).hexdigest(), "5275c603d063eeb39745ae2d80081d9ae355adf16ff1c192c58035e6fdfc87f8")
         for file, skills in (("auto_gate.py", ("delegate",)), ("delegate_env.py", ("delegate",)),
                              ("record.py", ("coding-router", "delegate", "review-gate", "verify"))):
             expected = (ROOT / "scripts" / file).read_bytes()
