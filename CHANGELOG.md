@@ -4,6 +4,8 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 ## [Unreleased]
 
+- Reviews can route to a quota-eligible subagent of the coordinator's independent family before an owner exception. Accepted, posted runs count through the review ledger and merge check.
+
 ## [0.4.1] - 2026-12-21
 
 ### Setup and updates
