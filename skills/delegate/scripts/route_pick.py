@@ -328,7 +328,7 @@ def routing_evidence(text, *, environment=True):
     return dm.with_recorded_quota(lines), labels
 
 
-QUOTA_AGE_MINUTES = 30
+QUOTA_AGE_MINUTES = dm.QUOTA_AGE_MINUTES
 
 
 def refresh_quota(text, installs, evidence):

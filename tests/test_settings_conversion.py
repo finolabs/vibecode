@@ -409,7 +409,7 @@ class Conversion(legacy.TemporaryRoot):
                         path.unlink()
 
                 # With an invalid whole file even the rejected key must stay out of diagnostics.
-                invalid = b'{"schema":1,"converted":"2026-12-08","synthetic_path_or_label":"/synthetic/private"}'
+                invalid = b'{"schema":1,"converted":"2026-12-08","heavy_jobs":{"limits":{"synthetic_path_or_label":"/synthetic/private"}}}'
                 path = self.install(invalid, MARKER)
                 try:
                     with mock.patch.object(settings, "_TEST_JSON_PATH", True):

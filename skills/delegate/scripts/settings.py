@@ -11,6 +11,7 @@ import re
 import shlex
 import stat
 import sys
+from functools import partial
 from pathlib import Path
 
 sys.dont_write_bytecode = True
@@ -100,11 +101,14 @@ def _constant(_):
     raise Refused("json")
 
 
-def _obj(value, keys):
+def _obj(value, keys, *, ignore_unknown=False):
     if not isinstance(value, dict):
         raise Refused("type")
-    if set(value) - set(keys):
+    unknown = set(value) - set(keys)
+    if unknown and not ignore_unknown:
         raise Refused("unknown-key")
+    for key in unknown:
+        del value[key]
     return value
 
 
@@ -183,8 +187,8 @@ def _absolute(value):
     return value
 
 
-def _check_delegation(area, today):
-    _obj(area, ("mode", "routing", "auto_gate"))
+def _check_delegation(area, today, obj=_obj):
+    obj(area, ("mode", "routing", "auto_gate"))
     if "mode" in area:
         _enum(area["mode"], ("manual", "suggest", "auto"))
     for key in ("routing", "auto_gate"):
@@ -192,8 +196,8 @@ def _check_delegation(area, today):
             _enum(area[key], ("on", "off"))
 
 
-def _check_agents(area, today):
-    _obj(area, ("coordinator", "inventory"))
+def _check_agents(area, today, obj=_obj):
+    obj(area, ("coordinator", "inventory"))
     if "coordinator" in area and area["coordinator"] is not None:
         _enum(area["coordinator"], FAMILIES)
     for family, row in _obj(area.get("inventory", {}), FAMILIES).items():
@@ -205,14 +209,14 @@ def _check_agents(area, today):
                 _string(row[key])
 
 
-def _check_reach(area, today):
-    for coordinator, row in _obj(area, FAMILIES).items():
+def _check_reach(area, today, obj=_obj):
+    for coordinator, row in obj(area, FAMILIES).items():
         for delegate, cell in _obj(row, FAMILIES).items():
             _string(cell)
 
 
-def _check_delegate_environment(area, today):
-    _obj(area, (*FAMILIES, "codex_home_row"))
+def _check_delegate_environment(area, today, obj=_obj):
+    obj(area, (*FAMILIES, "codex_home_row"))
     for family in FAMILIES:
         if family not in area:
             continue
@@ -237,8 +241,8 @@ def _check_delegate_environment(area, today):
             raise Refused("bound")
 
 
-def _check_review_posting(area, today):
-    for family, row in _obj(area, FAMILIES).items():
+def _check_review_posting(area, today, obj=_obj):
+    for family, row in obj(area, FAMILIES).items():
         _obj(row, ("state", "checked"))
         if "state" not in row or "checked" not in row:
             raise Refused("required")
@@ -246,8 +250,8 @@ def _check_review_posting(area, today):
         _date(row["checked"], today, not_future=True)
 
 
-def _check_reviews(area, today):
-    _obj(area, (*REVIEW_KEYS.values(), "same_family_security_fallback", "auto_merge"))
+def _check_reviews(area, today, obj=_obj):
+    obj(area, (*REVIEW_KEYS.values(), "same_family_security_fallback", "auto_merge"))
     for label, key in REVIEW_KEYS.items():
         if key in area:
             _, low, high = REVIEW_LIMITS[label]
@@ -286,8 +290,8 @@ def _check_installs(entries):
 DEFAULT_QUOTA_THRESHOLD = 5
 
 
-def _check_quota_probe(area, today):
-    _obj(area, ("enabled", "date", "changed", "agents", "programs", "claude_configs", "codex_homes", "weekly_floors", "reserve"))
+def _check_quota_probe(area, today, obj=_obj):
+    obj(area, ("enabled", "date", "changed", "agents", "programs", "claude_configs", "codex_homes", "weekly_floors", "reserve"))
     if "reserve" in area:
         _int(area["reserve"], DEFAULT_QUOTA_THRESHOLD, 95)
     if "enabled" in area:
@@ -341,8 +345,8 @@ def _three_decimals(value):
     return isinstance(value, int) or round(value, 3) == value
 
 
-def _check_heavy_jobs(area, today):
-    _obj(area, ("limits", "gate", "load_guard"))
+def _check_heavy_jobs(area, today, obj=_obj):
+    obj(area, ("limits", "gate", "load_guard"))
     if "limits" in area:
         for key, value in _obj(area["limits"], HEAVY_BOUNDS).items():
             if key == "light_load":
@@ -382,8 +386,8 @@ def _check_sandbox_path(value):
     raise Refused("path")
 
 
-def _check_sandbox(area, today):
-    _obj(area, ("enabled", "date", "srt", "network", "extra_writable", "extra_read_denied", "antigravity_desktop"))
+def _check_sandbox(area, today, obj=_obj):
+    obj(area, ("enabled", "date", "srt", "network", "extra_writable", "extra_read_denied", "antigravity_desktop"))
     if "enabled" in area:
         _bool(area["enabled"])
     if "date" in area:
@@ -413,8 +417,8 @@ def _check_sandbox(area, today):
             raise Refused("path")
 
 
-def _check_afk(area, today):
-    _obj(area, ("hosts", "lease_hours", "quota_floor_percent", "third_party_instructions", "default_branch",
+def _check_afk(area, today, obj=_obj):
+    obj(area, ("hosts", "lease_hours", "quota_floor_percent", "third_party_instructions", "default_branch",
                 "excerpts_leave_the_machine", "notices"))
     if "hosts" in area:
         _unique([_enum(host, AFK_HOSTS) for host in _list(area["hosts"])])
@@ -431,14 +435,14 @@ def _check_afk(area, today):
         _unique([_enum(word, AFK_NOTICES) for word in _list(area["notices"])])
 
 
-def _check_enabled(area, today):
-    _obj(area, ("enabled",))
+def _check_enabled(area, today, obj=_obj):
+    obj(area, ("enabled",))
     if "enabled" in area:
         _bool(area["enabled"])
 
 
-def _check_output_cut(area, today):
-    _obj(area, ("enabled", "protected_servers"))
+def _check_output_cut(area, today, obj=_obj):
+    obj(area, ("enabled", "protected_servers"))
     if "enabled" in area:
         _bool(area["enabled"])
     names = [_string(name) for name in _list(area.get("protected_servers", []))]
@@ -447,9 +451,9 @@ def _check_output_cut(area, today):
     _unique(names)
 
 
-def _check_release_flow(area, today):
+def _check_release_flow(area, today, obj=_obj):
     keys = ("release_branch", "dev_build")
-    _obj(area, (*keys, "unit_review"))
+    obj(area, (*keys, "unit_review"))
     if not all(key in area for key in keys):
         raise Refused("required")
     for key in keys:
@@ -458,8 +462,8 @@ def _check_release_flow(area, today):
         raise Refused("bound")
 
 
-def _check_compaction_stop(area, today):
-    _obj(area, ("enabled", "limit_bytes", "nudge_bands"))
+def _check_compaction_stop(area, today, obj=_obj):
+    obj(area, ("enabled", "limit_bytes", "nudge_bands"))
     if "enabled" in area:
         _bool(area["enabled"])
     if "limit_bytes" in area:
@@ -479,14 +483,14 @@ def _checked_nudge_bands(value):
     return first, second
 
 
-def _check_setup_features(area, today):
-    _obj(area, ("declined",))
+def _check_setup_features(area, today, obj=_obj):
+    obj(area, ("declined",))
     if "declined" in area:
         _unique([_enum(word, SETUP_FEATURES) for word in _list(area["declined"])])
 
 
-def _check_instruction_check(area, today):
-    _obj(area, ("enabled", "date"))
+def _check_instruction_check(area, today, obj=_obj):
+    obj(area, ("enabled", "date"))
     if "enabled" in area:
         _bool(area["enabled"])
     if "date" in area:
@@ -504,9 +508,10 @@ CHECKS = {
 }
 
 
-def check(raw, info=None, today=None):
+def check(raw, info=None, today=None, *, ignore_unknown=False):
     """The parsed file, or `Refused(<class>)`, or `Unsupported` for a larger schema. `info` is the fstat of the
-    descriptor the bytes were read from; None skips the file rule (a writer checking bytes it built)."""
+    descriptor the bytes were read from; None skips the file rule (a writer checking bytes it built).
+    Readers may ignore keys at the file and area boundaries. Nested objects still use their full schema."""
     today = today or datetime.date.today()
     if info is not None:
         if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
@@ -527,13 +532,14 @@ def check(raw, info=None, today=None):
     _int(data["schema"], 1)
     if data["schema"] > SCHEMA:
         raise Unsupported("schema")
-    _obj(data, ("schema", "converted", *AREAS))
+    obj = partial(_obj, ignore_unknown=True) if ignore_unknown else _obj
+    obj(data, ("schema", "converted", *AREAS))
     if "converted" not in data:
         raise Refused("required")
     _date(data["converted"], today)
     for area, checker in CHECKS.items():
         if area in data:
-            checker(data[area], today)
+            checker(data[area], today, obj)
     return data
 
 
@@ -704,7 +710,7 @@ def load(today=None, *, canonical_only=False):
         snap.source, snap.word = "invalid", "file"
         return snap
     try:
-        snap.data = check(raw, info, today)
+        snap.data = check(raw, info, today, ignore_unknown=True)
         snap.source = "settings"
     except Unsupported:
         snap.source = "unsupported"

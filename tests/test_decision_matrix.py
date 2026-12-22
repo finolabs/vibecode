@@ -510,6 +510,31 @@ class Expansion(unittest.TestCase):
         self.assertEqual(found[0][1], "claude-sonnet-5-5")
         self.assertIn("ui-not-served", found[0][2]["why"])
 
+    def test_fresh_metered_quota_precedes_no_limits(self):
+        data = base()
+        data["installs"]["claudegw"] = {"levels": [1, 5], "gateway": ["vendor-large-1"]}
+        data["rows"]["implement.fix"]["1-4"] = [C("claudegw", "vendor-large-1", "medium"),
+                                                C("codex", "gpt-6.2-sol", "medium")]
+        unlimited = "Quota claude/gw: no plan limits (no reading)"
+        for left, age, expected in ((80, 29, ["codex", "claudegw"]), (80, 31, ["claudegw", "codex"]),
+                                    (3, 5, ["claudegw"])):
+            with self.subTest(left=left, age=age):
+                current = datetime.now(timezone.utc).replace(microsecond=0)
+                cached = reading("codex", "default", five=left)
+                body = cached.split("; ", 1)[1]
+                cached = f"Quota codex/default: measured {stamp(current - timedelta(minutes=age))}; {body}"
+                with mock.patch.object(dm.quota_probe, "now", return_value=current):
+                    lines = answer(data, "implement.fix", 2, lines=[unlimited, cached])
+                    result = runnable(lines)
+                    if age == 29:
+                        ctx, _ = ctx_of(data, lines=[unlimited, cached])
+                        phase, candidates, _ = dm.configured_phases(ctx, "implement.fix", 2, None, False)[0]
+                        step, _, model, effort, _, _ = dm.sequence(ctx, "implement.fix", 2, phase, candidates)[-1]
+                        cursor = (origin(lines), step, "codex", model, effort)
+                        retry = answer(data, "implement.fix", 2, lines=[unlimited, cached], retry_from=cursor)
+                        self.assertEqual([install for install, _, _ in runnable(retry)], ["claudegw"])
+                self.assertEqual([install for install, _, _ in result], expected)
+
     def test_pool_member_must_serve_the_model(self):
         data = base()
         data["installs"]["claudegw"] = {"levels": [1, 5], "gateway": ["vendor-large-1"]}
@@ -838,6 +863,18 @@ class OutAtDispatch(unittest.TestCase):
 
 class Families(unittest.TestCase):
     """Part E8 fields on resolved candidates."""
+
+    def test_review_prefers_metered_quota_to_no_limits_role_holder(self):
+        data = base()
+        data["rows"]["review.docs"] = {"1-5": [C("claude", "claude-sonnet-5-5", "medium"),
+                                              C("codex", "gpt-6.2-sol", "medium")]}
+        no_limits = "Quota claude/default: no plan limits (no reading)"
+        for left, expected in ((80, "codex"), (0, "claude")):
+            with self.subTest(left=left):
+                ctx, source = ctx_of(data, authors={"antigravity": None},
+                                     lines=[no_limits, reading("codex", "default", five=left)])
+                cell = dm.independent_review(ctx, source, "review.docs", 2)
+                self.assertEqual(cell.entry.install, expected)
 
     def test_review_uses_configured_quota_labels_before_dropping_a_matrix_cell(self):
         data = base()
