@@ -943,7 +943,7 @@
         {
           "id": "0.4.2/claude-background-compaction",
           "kind": "setup",
-          "text": "The Claude Code compaction nudge is gone. Run /setup compaction to preview and approve an auto-compact window.",
+          "text": "Claude Code nudge gone. /setup compaction proposes autoCompactWindow. /setup output is now /setup shorten.",
           "setup": "/setup compaction"
         },
         {
