@@ -15,9 +15,9 @@ svg{width:100%;min-width:900px;display:block}
 <p class="eyebrow">Loop · finolabs-vibecode</p>
 <h1>Session health and host takeover</h1>
 <p class="sub">Tidy saves a handover before compaction, at milestones and on low quota. Compact startup prioritizes the handover over recent outputs. Handoff uses a shared stop procedure before a replacement takes over.</p>
-<svg viewBox="0 0 1280 716" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="session-health-dark-title session-health-dark-desc">
+<svg viewBox="0 0 1280 732" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="session-health-dark-title session-health-dark-desc">
 <title id="session-health-dark-title">Session health and host takeover</title>
-<desc id="session-health-dark-desc">Tidy keeps titles current and reads context size from the status line or probe. The steward recommends preparing a handover from the first band. After compaction Claude Code and Codex declare a session-start hook that shows the whole saved handover when it fits, or an excerpt and a command to read it in full when cut. If an excerpt cannot fit, the hook can show just the notice and read command. Recent stored outputs appear only if room remains, and the saved release stage can appear when applicable. On Claude Code, a transcript check can verify the handover code in the first reply. Antigravity uses the manual handover. Coordinators save at milestones and low quota. For handoff all or a replacement, the outgoing coordinator stops its loop, safely settles runs it started, then verifies a handover with run states and blockers. The replacement surveys repositories, takes the ones selected by the user, checks the handover against Git, pull requests and the ledger, confirms holder status and updates the coordinator registry only with a verified session ID.</desc>
+<desc id="session-health-dark-desc">Tidy keeps titles current and reads context size from the status line or probe. Codex gives one handover reminder at its configured band. Claude Code has no compaction nudge. PreCompact guides its summarizer and /setup compaction proposes autoCompactWindow. After compaction Claude Code and Codex declare a session-start hook that shows the whole saved handover when it fits, or an excerpt and a command to read it in full when cut. If an excerpt cannot fit, the hook can show just the notice and read command. Recent stored outputs appear only if room remains, and the saved release stage can appear when applicable. On Claude Code, a transcript check can verify the handover code in the first reply. Antigravity retains its opt-in compaction stop and manual handover. Coordinators save at milestones and low quota. For handoff all or a replacement, the outgoing coordinator stops its loop, safely settles runs it started, then verifies a handover with run states and blockers. The replacement surveys repositories, takes the ones selected by the user, checks the handover against Git, pull requests and the ledger, confirms holder status and updates the coordinator registry only with a verified session ID.</desc>
 <defs><marker id="session-health-dark-default" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#BCBCD0"/></marker><marker id="session-health-dark-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#E5D2F4"/></marker><marker id="session-health-dark-link" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#87D3E1"/></marker></defs>
 <rect width="100%" height="100%" fill="#050510"/>
 <path d="M360,96 H480" fill="none" stroke="#BCBCD0" stroke-width="1.2" marker-end="url(#session-health-dark-default)"/>
@@ -49,7 +49,7 @@ svg{width:100%;min-width:900px;display:block}
 <rect x="920" y="40" width="320" height="112" rx="8" fill="#16162A" stroke="rgba(255,255,255,0.55)" stroke-width="1"/>
 <text x="1080" y="72" fill="#FFFFFF" font-size="16" font-weight="600" font-family="'Space Grotesk', system-ui, sans-serif" text-anchor="middle">Steward check</text>
 <text x="1080" y="96" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">context_steward.py check</text>
-<text x="1080" y="116" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">ok · prepare from first band</text>
+<text x="1080" y="116" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">check pressure · prepare a handover</text>
 <text x="1080" y="136" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">wait or compact at threshold</text>
 </g>
 <g class="node">
@@ -72,10 +72,10 @@ svg{width:100%;min-width:900px;display:block}
 <rect x="40" y="272" width="320" height="124" rx="8" fill="#050510"/>
 <rect x="40" y="272" width="320" height="124" rx="8" fill="#16162A" stroke="rgba(255,255,255,0.55)" stroke-width="1"/>
 <text x="200" y="298" fill="#FFFFFF" font-size="16" font-weight="600" font-family="'Space Grotesk', system-ui, sans-serif" text-anchor="middle">After compaction</text>
-<text x="200" y="320" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">whole handover when it fits</text>
-<text x="200" y="338" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">excerpt + full read command if cut</text>
-<text x="200" y="356" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">recent outputs if room remains</text>
-<text x="200" y="374" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">show saved stage · check title</text>
+<text x="200" y="317" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">session start restores the handover</text>
+<text x="200" y="335" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">whole or excerpt + read command</text>
+<text x="200" y="353" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">recent outputs if room remains</text>
+<text x="200" y="371" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">show saved stage · check title</text>
 </g>
 <g class="node">
 <rect x="40" y="420" width="320" height="112" rx="8" fill="#050510"/>
@@ -106,16 +106,17 @@ svg{width:100%;min-width:900px;display:block}
 <text x="1080" y="542" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">a verified coordinator ID</text>
 </g>
 <text x="40" y="584" fill="#BCBCD0" font-size="16" font-weight="400" font-family="'Space Grotesk', system-ui, sans-serif" text-anchor="start">On Claude Code, handover_state.py check looks for the handover code in the first reply. Live delivery is unverified.</text>
-<text x="40" y="608" fill="#BCBCD0" font-size="16" font-weight="400" font-family="'Space Grotesk', system-ui, sans-serif" text-anchor="start">Antigravity uses manual handover. On Claude Code and Codex the nudge asks for tidy at both chosen bands.</text>
-<line x1="40" y1="644" x2="1240" y2="644" stroke="rgba(255,255,255,0.12)" stroke-width="0.8"/>
-<text x="40" y="676" fill="#BCBCD0" font-size="12" font-weight="500" font-family="'JetBrains Mono', ui-monospace, monospace" letter-spacing="0.14em" text-anchor="start">LEGEND</text>
-<rect x="160" y="664" width="32" height="16" rx="4" fill="#16162A" stroke="rgba(255,255,255,0.55)" stroke-width="1"/>
-<text x="204" y="676" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="start">the agent, on its own</text>
-<rect x="412" y="664" width="32" height="16" rx="4" fill="rgba(151,80,196,0.18)" stroke="#E5D2F4" stroke-width="1"/>
-<text x="456" y="676" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="start">before compaction</text>
-<rect x="632" y="664" width="32" height="16" rx="4" fill="rgba(188,188,208,0.10)" stroke="#8B8BA6" stroke-width="1" stroke-dasharray="4,3"/>
-<text x="676" y="676" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="start">the host or you</text>
-<path d="M836,672 H868" stroke="#BCBCD0" stroke-width="1.2" fill="none" marker-end="url(#session-health-dark-default)"/>
-<text x="880" y="676" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="start">next step</text>
+<text x="40" y="608" fill="#BCBCD0" font-size="16" font-weight="400" font-family="'Space Grotesk', system-ui, sans-serif" text-anchor="start">Claude Code: PreCompact guides the summarizer, with no compaction nudge. /setup compaction proposes autoCompactWindow.</text>
+<text x="40" y="630" fill="#BCBCD0" font-size="16" font-weight="400" font-family="'Space Grotesk', system-ui, sans-serif" text-anchor="start">Codex: one handover reminder at one band. Antigravity: opt-in compaction stop and manual handover.</text>
+<line x1="40" y1="660" x2="1240" y2="660" stroke="rgba(255,255,255,0.12)" stroke-width="0.8"/>
+<text x="40" y="692" fill="#BCBCD0" font-size="12" font-weight="500" font-family="'JetBrains Mono', ui-monospace, monospace" letter-spacing="0.14em" text-anchor="start">LEGEND</text>
+<rect x="160" y="680" width="32" height="16" rx="4" fill="#16162A" stroke="rgba(255,255,255,0.55)" stroke-width="1"/>
+<text x="204" y="692" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="start">the agent, on its own</text>
+<rect x="412" y="680" width="32" height="16" rx="4" fill="rgba(151,80,196,0.18)" stroke="#E5D2F4" stroke-width="1"/>
+<text x="456" y="692" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="start">before compaction</text>
+<rect x="632" y="680" width="32" height="16" rx="4" fill="rgba(188,188,208,0.10)" stroke="#8B8BA6" stroke-width="1" stroke-dasharray="4,3"/>
+<text x="676" y="692" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="start">the host or you</text>
+<path d="M836,688 H868" stroke="#BCBCD0" stroke-width="1.2" fill="none" marker-end="url(#session-health-dark-default)"/>
+<text x="880" y="692" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="start">next step</text>
 </svg>
 </div></body></html>
