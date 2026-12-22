@@ -1,6 +1,8 @@
 # Compaction nudge
 
-Accepted for 0.4.2. The owner chose automatic compaction on Claude Code on 21/12/2026 and approved the rule on 22/12/2026.
+Status: implemented; Claude Code nudge removed and Codex reduced to one handover band for 0.4.2. Live Codex delivery unverified.
+
+The owner chose automatic compaction on Claude Code on 21/12/2026 and approved the rule on 22/12/2026.
 
 ## Approved rule
 
