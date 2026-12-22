@@ -289,6 +289,10 @@ def tied(families, cid, family, second, model_required=False, kind=None):
     record = reviews.get((cid, family)) if reviews is not None and cid is not None else None
     if record is None:
         return None, f"no accepted {family} review dispatch at this head"
+    if families.get("subagent_of", lambda dispatch: False)(record[1]):
+        if family in families["authors"]:
+            return None, "same family as the pull request author"
+        model_required = True
     named, refusal = marker_model(second)
     if refusal:
         return None, refusal
@@ -658,7 +662,8 @@ def independent_families(pr, kinds=("code", "security"), carry=None):
         return {"authors": tuple(authors), "ranks": ranks, "posted": posted, "reviews": reviews,
                 "reviews_at": lambda head: review_route.posted_reviews(head, ledger_text),
                 "exception_of": lambda dispatch: review_route.dispatch_exception(dispatch, ledger_text),
-                "kinds_of": lambda dispatch: review_route.dispatch_kinds(dispatch, ledger_text)}
+                "kinds_of": lambda dispatch: review_route.dispatch_kinds(dispatch, ledger_text),
+                "subagent_of": lambda dispatch: review_route.dispatch_is_host_subagent(dispatch, ledger_text)}
     except (ImportError, OSError, ValueError, KeyError, TypeError, IndexError, struct.error, zlib.error):
         return None
 
@@ -1925,7 +1930,6 @@ def unit_merge_base(git, pr):
     return bases[0], head
 
 
-UNIT_LEVELS = ("Tiny", "Small", "Large")
 UNIT_POLICY = re.compile(r"^(?:Unit reviews|Unit review level|Sensitive unit path|Test policy):")
 
 
@@ -1965,8 +1969,8 @@ def unit_level(git, pr):
                 return None
     except (Unreadable, Unknown, OSError, ValueError, IndexError, StopIteration):
         return None
-    raised = re.findall(r"^Unit review level: (Small|Large)$", pr["body"], re.MULTILINE)
-    return max(raised, key=UNIT_LEVELS.index, default="Tiny")
+    raised = re.search(r"^Unit review level: Large\r?$", pr["body"], re.MULTILINE)
+    return "Large" if raised else "Tiny"
 
 
 def local_floor(git, files):

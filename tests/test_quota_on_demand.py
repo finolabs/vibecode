@@ -377,7 +377,8 @@ class OnDemandTest(unittest.TestCase):
             self.assertEqual(qp.main(), 0)
             self.assertEqual(len(out.getvalue().splitlines()), 1)
             self.assertRegex(out.getvalue(), r"^Quota agy/default: read; age [0-9]+s\n$")
-            self.assertEqual(command.call_count, 1)
+            calls = [(call.args[0], call.kwargs.get("models", False)) for call in command.call_args_list]
+            self.assertEqual(calls, [("agy", True), ("agy", False)])
         with mock.patch.object(sys, "argv", ["quota_probe.py", "read", "--family", "agy"]), \
              mock.patch.object(sys, "stdout", new_callable=io.StringIO) as out, \
              mock.patch.object(qp, "command") as command:

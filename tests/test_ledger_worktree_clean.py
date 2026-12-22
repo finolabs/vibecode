@@ -155,8 +155,8 @@ class WorktreeCleanTest(unittest.TestCase):
         real_run = subprocess.run
         for label, executable, result in (
                 ("missing", None, None),
-                ("nonzero exit", lsof, subprocess.CompletedProcess([lsof], 1, reading, b"")),
-                ("stderr", lsof, subprocess.CompletedProcess([lsof], 0, reading, b"warning")),
+                ("nonzero exit", lsof, subprocess.CompletedProcess([lsof], 2, reading, b"")),
+                ("malformed", lsof, subprocess.CompletedProcess([lsof], 1, b"nrelative\0", b"warning")),
                 ("timeout", lsof, subprocess.TimeoutExpired(lsof, 2)),
                 ("empty", lsof, subprocess.CompletedProcess([lsof], 0, b"", b""))):
             with self.subTest(label=label):
@@ -173,6 +173,22 @@ class WorktreeCleanTest(unittest.TestCase):
                 self.assertTrue(path.exists(), lines)
                 self.assertTrue(any("kept worktree" in line and "process working folders could not be checked" in line
                                     for line in lines), lines)
+
+    def test_process_cwd_uses_parsed_folders_when_lsof_warns(self):
+        ledger, _ = self.load_ledger()
+        path = self.main / "candidate"
+        sweep = mock.Mock()
+        sweep.spellings.return_value = {path}
+        sweep.within.side_effect = lambda folders, roots: bool(folders & roots)
+        warning = b"lsof: WARNING: can't stat() file system\n"
+        for code in (0, 1):
+            with self.subTest(code=code), mock.patch.object(ledger.shutil, "which", return_value="lsof"), \
+                    mock.patch.object(ledger.subprocess, "run") as run:
+                run.return_value = subprocess.CompletedProcess(["lsof"], code, b"p42\0\nfcwd\0n/\0\n", warning)
+                self.assertIsNone(ledger.process_cwd_reason(sweep, path, float("inf")))
+                run.return_value.stdout = b"n" + os.fsencode(path) + b"\0"
+                self.assertEqual(ledger.process_cwd_reason(sweep, path, float("inf")),
+                                 "a live process has its working folder inside it")
 
     def test_clean_worktrees_keeps_a_worktree_when_the_final_process_check_finds_a_process(self):
         path = self.worktree("feat-late-cwd")

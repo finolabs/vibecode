@@ -26,9 +26,11 @@ class HelpMapTest(unittest.TestCase):
     def test_every_setup_feature_is_listed(self):
         features = sorted(p.stem for p in (ROOT / "skills/setup/references/features").glob("*.md"))
         grant_entries = {"instruction-check": "`/setup allow instruction checks`", "review-posting": "Set up review posting",
-                         "output": "Token saver"}
+                         "output": "`/setup shorten`"}
         missing = [f for f in features if grant_entries.get(f, f"`/setup {f}`") not in self.text]
         self.assertEqual(missing, [], "setup features missing from the map")
+        self.assertIn("[Advanced choices](skills/setup.md#advanced-choices)", self.text)
+        self.assertIn("## Advanced choices", (MAP.parent / "skills/setup.md").read_text(encoding="utf-8"))
 
     def test_a_route_answers_which_agent_takes_which_work(self):
         rows = [line for line in self.text.splitlines() if line.startswith("| Which agent takes which work")]

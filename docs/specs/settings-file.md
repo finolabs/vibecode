@@ -79,7 +79,7 @@ The legacy reader of part 6 absorbs the section splitters; `data_root.py` stays 
 
 ## 4. Schema
 
-Location `<data root>/settings.json` (E6), mode exactly 0600, at most 256 KiB (the cap under which today's readers read `host.md`; see Q1), UTF-8 JSON with no repeated key (the reader refuses one, as `quota_probe` does). Every object is closed: an unknown key is a refusal (part 5). Dates are `YYYY-MM-DD`, real and not in the future where today's reader checks that. The mode, owner and file-type checks are made on the descriptor the bytes are read from (part 6.1), not on the path: any group or other permission bit, 0644 and 0640 included, is class `file`.
+Location `<data root>/settings.json` (E6), mode exactly 0600, at most 256 KiB (the cap under which today's readers read `host.md`; see Q1), UTF-8 JSON with no repeated key (the reader refuses one, as `quota_probe` does). Readers ignore unknown top-level areas and unknown keys directly inside known areas, and still reject wrong types for known keys (part 5). Dates are `YYYY-MM-DD`, real and not in the future where today's reader checks that. The mode, owner and file-type checks are made on the descriptor the bytes are read from (part 6.1), not on the path: any group or other permission bit, 0644 and 0640 included, is class `file`.
 
 ### 4.1 Top level
 

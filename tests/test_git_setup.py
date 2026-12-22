@@ -103,7 +103,7 @@ class GitSetupTest(unittest.TestCase):
 
     def test_shared_patterns_use_git_evidence_and_one_isolated_commit(self):
         paths = (
-            'CLAUDE.md', 'AGENTS.md', 'GEMINI.md', '.claude/settings.json', '.claude/commands/test.md',
+            'CLAUDE.md', 'AGENTS.md', 'GEMINI.md', '.claude/commands/test.md',
             '.claude/agents/test.md', '.claude/skills/test.md', '.agents/skills/test.md',
             '.claude-plugin/plugin.json', '.codex-plugin/plugin.json', '.antigravity-plugin/plugin.json',
             '.specify/init-options.json', '.specify/integration.json',
@@ -113,7 +113,6 @@ class GitSetupTest(unittest.TestCase):
         for path in paths:
             self.write(path)
         self.write('.finolabs/vibecode/settings.json')
-        self.write('.claude/settings.local.json')
         rules = [
             'CLAUDE.md', 'AGENTS.md', 'GEMINI.md', '.claude/', '.agents/', '.claude-plugin/', '.codex-plugin/',
             '.antigravity-plugin/', '.specify/init-options.json', '.specify/integration.json',
@@ -244,15 +243,17 @@ class GitSetupTest(unittest.TestCase):
         self.assertIn('.claude/private-notes.txt', self.git('ls-files', '--others', '--exclude-standard'))
 
     def test_token_bearing_paths_require_explicit_selection(self):
-        self.configure_ignores('.mcp.json\n.codex/\n')
-        self.write('.mcp.json')
-        self.write('.codex/config.toml')
+        rules = '.mcp.json\n.codex/\n.claude/settings.json\n'
+        self.configure_ignores(rules)
+        for path in ('.mcp.json', '.codex/config.toml', '.claude/settings.json'):
+            self.write(path)
         output, digest = self.preview()
-        self.assertIn('Keep [ignore:1]', output)
-        self.assertIn('Keep [ignore:2]', output)
-        self.assertEqual(output.count('can hold tokens'), 2)
+        for index in range(1, 4):
+            self.assertIn(f'Keep [ignore:{index}]', output)
+        self.assertEqual(output.count('can hold tokens'), 3)
+        self.assertTrue(git_setup.token_path('.claude/settings.local.json'))
         self.apply(digest)
-        self.assertEqual((self.repo / '.gitignore').read_text(), '.mcp.json\n.codex/\n')
+        self.assertEqual((self.repo / '.gitignore').read_text(), rules)
 
     def test_commit_timeout_uses_a_separate_undo_budget(self):
         self.configure_ignores('CLAUDE.md\n')

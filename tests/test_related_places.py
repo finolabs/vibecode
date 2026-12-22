@@ -63,7 +63,7 @@ class RelatedPlacesTest(unittest.TestCase):
         self.git('commit', '-qm', subject)
 
     def run_report(self, words, base=None):
-        return subprocess.run([sys.executable, str(SCRIPT), '--base', base or self.base, '--words', words],
+        return subprocess.run([sys.executable, "-I", str(SCRIPT), '--base', base or self.base, '--words', words],
                               cwd=self.root, env=self.env, capture_output=True, text=True)
 
     def test_words_list_sorted_untouched_files_and_fold_identical_copies(self):

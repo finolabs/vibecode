@@ -169,25 +169,43 @@ class ChecksRunTest(unittest.TestCase):
         self.assertEqual(self.marked(), ['a', 'b'])
         self.assertIn('check b failed with exit code 3', out + err)
 
-    def test_large_check_output_is_bounded_only_when_the_check_passes(self):
+    def test_waiting_output_is_live_and_large_check_output_is_bounded(self):
+        module = self.module()
+        ack = self.repo / "waiting-seen"
         script = self.repo / "verbose_check.py"
-        script.write_text("import sys\nprint('synthetic check detail café\\n' * 200, end='')\n"
-                          "raise SystemExit(int(sys.argv[1]))\n")
+        script.write_text(
+            "from pathlib import Path\nimport sys, time\n"
+            "print('heavy_run: waiting on load', flush=True)\n"
+            "deadline = time.monotonic() + 3\n"
+            "while not Path('waiting-seen').exists():\n"
+            "    if time.monotonic() > deadline: raise SystemExit(4)\n"
+            "    time.sleep(0.02)\n"
+            "print('synthetic check detail café\\n' * 200, end='')\n"
+            "print('long-line ' * 4000)\n"
+            "print('last diagnostic')\n"
+            "raise SystemExit(int(sys.argv[1]))\n")
+
+        class AcknowledgeWaiting(io.StringIO):
+            def flush(self):
+                if "heavy_run: waiting on load" in self.getvalue():
+                    ack.touch()
+
         for status in (0, 3):
             with self.subTest(status=status):
+                ack.unlink(missing_ok=True)
                 self.store(("details", [sys.executable, script.name, str(status)]), receipt=True)
-                code, out, err = self.run_cli(self.module(), "run")
-                size = len((out + err).encode())
-                if status == 0:
-                    self.assertEqual(code, 0)
-                    self.assertLessEqual(size, 4096)
-                    self.assertTrue(out.startswith("checks passed"))
-                    self.assertTrue(out.rstrip().endswith("use --full."))
-                else:
-                    self.assertEqual(code, 1)
-                    self.assertGreater(size, 4096)
-                    self.assertEqual(out.count("synthetic check detail"), 200)
-                    self.assertIn("check details failed with exit code 3", out)
+                out = AcknowledgeWaiting()
+                with contextlib.redirect_stdout(out):
+                    code = module.main(["run"])
+                report = out.getvalue()
+                self.assertTrue(ack.exists(), report)
+                self.assertEqual(code, int(status != 0), report)
+                self.assertTrue(report.startswith("heavy_run: waiting on load\n"), report)
+                self.assertLess(len(report.encode()), 8192)
+                self.assertIn("last diagnostic", report)
+                self.assertIn("use --full", report)
+                if status:
+                    self.assertIn("check details failed with exit code 3", report)
 
     def test_run_without_a_stored_list_refuses_and_runs_nothing(self):
         code, out, err = self.run_cli(self.module(), 'run')
@@ -971,7 +989,7 @@ class ChecksRunTest(unittest.TestCase):
                     mock.patch.object(hr, 'pause_active', return_value=False), \
                     mock.patch.object(hr.signal, 'signal'), \
                     mock.patch.object(module.subprocess, 'run', side_effect=launch):
-                return self.run_cli(module, 'run')
+                return self.run_cli(module, 'run', '--full')
 
         code, out, err = attempt()
         self.assertEqual(code, 1, err)
@@ -1036,21 +1054,21 @@ class ChecksRunTest(unittest.TestCase):
         self.store(('a', self.mark('a')), ('b', self.mark('b')), light=['b'])
         module = self.module()
         seen = []
-        real = subprocess.run
+        real = subprocess.Popen
 
         def spy(argv, **kwargs):
-            seen.append((argv[:1], sorted(kwargs.get('env', {'<inherited>': ''}))))
-            self.assertNotIn('shell', kwargs)
+            if argv[:3] == [sys.executable, '-I', str(module.HEAVY)]:
+                seen.append(sorted(kwargs.get('env', {'<inherited>': ''})))
+                self.assertNotIn('shell', kwargs)
             return real(argv, **kwargs)
 
-        with mock.patch.dict(os.environ, {'SYNTHETIC_SECRET_TOKEN': 'not-real'}), \
-                mock.patch.object(module.subprocess, 'run', side_effect=spy):
+        with mock.patch.dict(os.environ, {**self.env, 'SYNTHETIC_SECRET_TOKEN': 'not-real'}, clear=True), \
+                mock.patch.object(module.subprocess, 'Popen', side_effect=spy):
             self.assertEqual(self.run_cli(module, 'run')[0], 0)
-        self.assertTrue(seen)
-        for _, names in seen:
+        self.assertEqual(len(seen), 2)
+        for names in seen:
             self.assertNotIn('SYNTHETIC_SECRET_TOKEN', names)
             self.assertNotIn('<inherited>', names)
-
 
 # The child records only the one permitted metrics literal and booleans, never an environment value (PR 425).
 ENV_NAMES = ("import json, os, sys\nopen(sys.argv[1], 'w').write(json.dumps({"
