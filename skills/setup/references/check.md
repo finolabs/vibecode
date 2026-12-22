@@ -46,7 +46,7 @@ For afk, match a coordinator by its session ID on the recorded host and install.
 
 ### Project scope
 
-Git reports hidden shared files, tracked or unhidden machine-local files, the main checkout's branch and fast-forward blockers, linked worktrees with locally merged branches, stale pre-push script paths and config drift. Follow each printed fix. [Git setup](features/git.md) previews changes in `/setup project`. Paths, ignore lines and current Git config values enter the host model's context.
+Git reports hidden shared files, tracked or unhidden local files, branch and fast-forward blockers, merged linked worktrees, stale pre-push paths and config drift. The [Git preview](features/git.md) in `/setup project` flags Claude settings that can hold tokens. Paths, ignore lines and Git config values enter the host model’s context.
 
 When `AGENTS.md` exists, the I8 row reports a missing root `CLAUDE.md` or a readable companion without a standalone `@AGENTS.md` import. If the companion is missing and `CLAUDE.local.md` exists, it reports that Claude Code skips `AGENTS.md` by default. Use `--json` if the short report abbreviates the instruction findings. Offer project-scope `/setup instructions` to preview the companion and ask for approval.
 

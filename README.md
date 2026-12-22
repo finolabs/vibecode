@@ -79,7 +79,7 @@ codex plugin add finolabs-vibecode@finolabs
 **Antigravity** (in a terminal):
 
 ```bash
-agy plugin install https://github.com/finolabs/vibecode/tree/v0.4.1
+agy plugin install https://github.com/finolabs/vibecode/tree/v0.4.2
 ```
 
 ## How a change flows
@@ -138,8 +138,8 @@ You were given this repository's link to install it for the user. Follow these s
    | --- | --- |
    | Claude Code | `claude plugin marketplace add finolabs/plugins`, then `claude plugin install finolabs-vibecode@finolabs` |
    | Codex | `codex plugin marketplace add finolabs/plugins`, then `codex plugin add finolabs-vibecode@finolabs` |
-   | Antigravity | `agy plugin install https://github.com/finolabs/vibecode/tree/v0.4.1` |
-   | Other agents | `npx skills add https://github.com/finolabs/vibecode/tree/v0.4.1 -a <agent>` |
+   | Antigravity | `agy plugin install https://github.com/finolabs/vibecode/tree/v0.4.2` |
+   | Other agents | `npx skills add https://github.com/finolabs/vibecode/tree/v0.4.2 -a <agent>` |
 
 5. **Verify** that `claude plugin list`, `codex plugin list` or `agy plugin list` shows `finolabs-vibecode`. Report the command output to the user, and report any failure as it is.
 6. **Hand over to the user.** Plugins load when a session starts. Tell the user, in one message and in this order: open a new session; type `/finolabs-vibecode:help` (`$help` on Codex); then `/setup` (`$setup` on Codex), and `/setup project` in a repository. Only the user can start these, because setup interviews them before it writes host config and instructions. Tell them `/setup instructions` (choose user scope for their working contract) comes after their first result, or right after setup on Codex.
@@ -264,7 +264,7 @@ Codex runs a plugin's hooks only after you trust them: open `/hooks` once in a n
 ### Antigravity
 
 ```bash
-agy plugin install https://github.com/finolabs/vibecode/tree/v0.4.1
+agy plugin install https://github.com/finolabs/vibecode/tree/v0.4.2
 ```
 
 The following distinguishes shipped support from live delivery; local tests do not prove a host ran a hook.
@@ -288,7 +288,7 @@ See [context snapshot](docs/specs/context-snapshot.md), [compaction delivery](do
 ### Single skills, any agent
 
 ```bash
-npx skills add https://github.com/finolabs/vibecode/tree/v0.4.1
+npx skills add https://github.com/finolabs/vibecode/tree/v0.4.2
 ```
 
 The installer lists the skills to choose from; `--skill <name>` takes one directly and `-a <agent>` picks the agent. It copies editable files into your project (or, with `-g`, for every project); to move to a newer release, run the command again with its tag. The plugin path also carries the agents, the session hook and the Antigravity rule, which single-skill installs leave out.
@@ -481,6 +481,12 @@ One engineering practice for AI coding agents, packaged as a single plugin with 
 
 The [0.2.0 changes](CHANGELOG.md#020---2026-11-08) include [review roles, the navigator and verification receipts](docs/specs/agent-roles.md), [setup modes and companions](docs/specs/setup-restructure.md), [run hygiene](docs/specs/run-hygiene.md), [work records](docs/specs/work-tracking.md), [quota on demand](docs/specs/quota-on-demand.md) and [parallel slots](docs/specs/parallel-instances.md). [`route_task.py`](scripts/route_task.py) prints the budget and run form for the tier and effort of the first candidate the resolver (`decision_matrix.py resolve` or `route_pick.py pick`) printed; the resolver alone decides models, efforts and order.
 
+Release 0.4.2 ([release record](docs/specs/release-0.4.2.md)):
+
+- **Compaction.** Claude Code compacts in the background with PreCompact summary guidance. Use `/setup compaction` to preview `autoCompactWindow`. Codex gives one handover reminder before automatic compaction.
+- **Routing and review.** Prefer installs with fresh usable quota over no-limits gateways in the same row. Skip Antigravity models absent from a fresh CLI offer. Version code review can run in parts. An independent host subagent can review when regular independent routes are unavailable.
+- **Setup and delegation.** Open Token saver with `/setup shorten`. Settings readers ignore unknown keys. The Claude Code start gate accounts for literal Git `-C` paths. Shared-sandbox runs leave project settings edits and worktree creation to the coordinator or an authorized run outside that sandbox.
+
 Release 0.4.1 ([release record](docs/specs/release-0.4.1.md)):
 
 - **Simpler setup.** `/setup` and `/setup project` offer Default with one screen of exact changes and one approval, or Advanced with a settings table and a separate question for each permission. The project Git row previews excludes, config, shared ignore removals and stale hook repair. `/setup doctor` checks Git and offers fixes individually. `/setup roles` now opens delegation. Doctor offers assignment-matrix conversion. Project instructions can add a separately approved Claude companion.
@@ -630,7 +636,7 @@ For release integration, record the exact remote-tracking ref with `project_prog
 
 ### Compaction steward
 
-After `setup` records your chosen native threshold, `tidy` checks supplied token usage with `scripts/context_steward.py`. The script returns `ok` below the first nudge band (default 85% of that threshold) and `prepare` from that band to below the threshold. At the threshold it returns `wait` while a unit of work is unfinished, otherwise `compact`: ask you to compact, or propose a fresh session with a handover after the story closes. The host enforces its threshold; the model judges the safe boundary, with one bounded question to the small host model when needed. No threshold is invented, no session is started and no compaction command is sent automatically. A `compact` result with an unknown boundary still needs the agent to settle that boundary; it is not permission to compact.
+After `setup` records your chosen native threshold, `tidy` checks supplied token usage with `scripts/context_steward.py`. The script returns `ok` below the preparation band (default 85% of that threshold) and `prepare` from that band to below the threshold. At the threshold it returns `wait` while a unit of work is unfinished, otherwise `compact`: ask you to compact, or propose a fresh session with a handover after the story closes. The host enforces its threshold; the model judges the safe boundary, with one bounded question to the small host model when needed. No threshold is invented, no session is started and no compaction command is sent automatically. A `compact` result with an unknown boundary still needs the agent to settle that boundary; it is not permission to compact.
 
 On `prepare`, the working agent writes its handover through `python3 -I <plugin root>/scripts/handover_state.py write --session <id>` (optional `--repo <path>`), with UTF-8 text on stdin. `read --session <id>` returns only safe text younger than 24 hours. The local file is private (0600 in a 0700 folder), limited to 8 KiB, and never sent by these scripts or included in metrics; at most 20 files are kept. After compaction on Claude Code and Codex, the session-start hook budgets 9,500 UTF-8 bytes for its entire output. It shows the whole handover or an excerpt with the exact read command. Recent stored outputs appear only if there is room. On Claude Code, `handover_state.py check --session <id>` checks delivery and the first reply for the handover code. Writing the handover and running the threshold script are advisory agent actions; the scripts enforce the limits and action table. Vendor docs (07/11/2026; Codex 0.167.0) document SessionStart `source: compact` delivery on both Claude Code and Codex; live delivery/order in this plugin remains unverified. Claude Code PreCompact stdout feeds summary instructions; on Codex a plain-text reminder does not reach the model. Write the handover on `prepare`, before compaction (advisory, agent judgment). The standalone `tidy` skill carries the threshold script and keeps the manual handover procedure; automatic handover re-injection requires the plugin. See the [design and acceptance criteria](docs/specs/compaction-steward.md) and [privacy details](PRIVACY.md#compaction-handover).
 
@@ -722,7 +728,7 @@ The main preferences are yours. They live in the machine settings (`delegation` 
 - **Routing.** `on` (default) or `off`. Off removes the Claude Code/Codex session-start router reminder; the skill still works when called by name. Antigravity's static always-on rule cannot honor this switch.
 - **Parallel runs.** The user sets a total from 1 to 32 and optional per-family caps in `/setup project`. The limit is per repository; a missing setting defaults to 3 and a malformed one reads as unknown. [`parallel_slots.py`](docs/specs/parallel-instances.md) checks advisory capacity snapshots, not reservations; the ledger does not enforce these limits.
 
-For Delegation mode `auto`, `/setup mode auto-gate on` offers a separate opt-in on Claude Code. The hook checks covered file writes, Bash writes and implementation Skill calls. The host and its subagents share 12,000 Markdown characters per turn. The crossing call passes. Hand off the rest with the written text as its start. A keep or handoff opens recognized Bash branch or worktree starts for 14 days. For a new worktree, record the handoff with `ledger.py start --kind implement --branch <name> --checkout <path>`, create the worktree separately, then dispatch. The hook reads paths and commands in memory, allows silently on errors and skips Monitor. The host role is advisory outside the hook's coverage, including on Antigravity and Codex. See [auto gate coverage](skills/delegate/references/modes.md#auto-enforcement) and [troubleshooting](skills/help/references/troubleshooting.md#troubleshooting).
+For Delegation mode `auto`, `/setup mode auto-gate on` offers a separate opt-in on Claude Code. The hook checks covered file writes, Bash writes and implementation Skill calls. The host and its subagents share 12,000 Markdown characters per turn. The crossing call passes. Hand off the rest with the written text as its start. A keep or handoff opens recognized Bash branch or worktree starts for 14 days. For a new worktree, record the handoff with `ledger.py start --kind implement --branch <name> --checkout <path>`, create the worktree separately, then dispatch. Literal Git `-C` paths select the checkout for Bash starts. The hook reads paths and commands in memory, allows silently on errors and skips Monitor. The host role is advisory outside the hook's coverage, including on Antigravity and Codex. See [auto gate coverage](skills/delegate/references/modes.md#auto-enforcement) and [troubleshooting](skills/help/references/troubleshooting.md#troubleshooting).
 
 Hand off a denied host write or follow the [Host exception](skills/delegate/references/route.md#host-exception) when no agent is usable. On Claude Code you can also type `/delegate host <task>` to let the host do one task on the branch of its first held write or recognized branch start that turn. A model Skill call grants nothing. Turn the gate off with `/setup mode auto-gate off` or `FNL_AUTO_GATE=off`. `merge_check.py` adds an advisory note about agent commits with no dispatch or keep. [Route evidence](docs/specs/route-evidence.md).
 
@@ -745,7 +751,7 @@ Start any of them with `/setup` (on Codex, also `$setup instructions` right afte
 
 Published by [FINOLABS](https://github.com/finolabs) and listed in its plugin catalog, [finolabs/plugins](https://github.com/finolabs/plugins). Maintained by [Fioenix](https://github.com/fioenix).
 
-It targets Claude Code, Codex and Antigravity from one `skills/` folder, and can hand tasks to ZCode. Release documented here: **0.4.1** (phase 0, under the `versioning` rules). See the [release record](docs/specs/release-0.4.1.md) for release evidence and [GitHub](https://github.com/finolabs/vibecode/releases) for published releases.
+It targets Claude Code, Codex and Antigravity from one `skills/` folder, and can hand tasks to ZCode. Release documented here: **0.4.2** (phase 0, under the `versioning` rules). See the [release record](docs/specs/release-0.4.2.md) for release evidence and [GitHub](https://github.com/finolabs/vibecode/releases) for published releases.
 
 ## Contributing
 
