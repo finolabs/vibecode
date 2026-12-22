@@ -60,16 +60,16 @@ Both modes hold only when the checkout's `origin` is the repository named and it
 - **Version mode** (head is a release branch, base is the default branch):
   1. **Coverage.** Every non-merge commit in `base..head` lies in the reviewed range of a merged pull request into that release branch with a counted review of each kind its files need, security excepted. A merge commit counts when its tree is the one `git merge-tree` computes, or differs only in `CHANGELOG.md` with both sides' entries kept. What is left is listed by commit and needs a code review on the release pull request.
   2. **Tests.** A full run at the head with no new failure: the batch receipt over every test module, or passing hosted checks where `hosted-ci` is on. A matching local receipt of `checks.py run` at the head also counts when no batch receipt exists there. With local receipts enabled, every check of the approved list must run and pass, including in repositories that use other test runners. The local check list receipt does not count for `--auto-merge`.
-  3. **Security.** A counted security review at the head: a whole review, every part of one split, or a fix round over such a review ("Security review in parts").
+  3. **Security.** A counted security review at the head: a whole review, every part of one split, or a fix round over such a review ("Version reviews in parts").
 
   Changed files come from local Git, not from the host's comparison, which stops at 300 files. `--independent` and `--auto-merge` apply to each unit review that coverage counts, so one same-family review in the version turns auto-merge off for it.
 
   The local Git deadline starts with 120 seconds and renews at the start of each merged unit and after the last unit. If a local Git read runs out of time, the merge check reports `UNKNOWN` with the timeout reason.
 - **Changelog.** `review_carry.py` reads an `Unreleased` section whose entries stand outside a `###` group, so a base merge that only joins changelog entries keeps its reviews.
 
-### Security review in parts
+### Version reviews in parts
 
-A version is larger than one reviewer can read. The coordinator splits it by pillar on one head. Each part's marker has `part=<i>/<n>` on its second line. The kind counts when every part of one `n` has an `APPROVE` at that head; one `REWORK` blocks. Findings keep the comment id and number they have today. The last part also reads what crosses the parts.
+A version is larger than one reviewer can read. The coordinator splits it by pillar on one head. A code or security part's marker has `part=<i>/<n>` on its second line. The kind counts when every part of one `n` has an `APPROVE` at that head; one `REWORK` blocks. A whole approval, including `part=1/1`, cannot replace an unfinished split of the same kind at that head. Findings keep the comment id and number they have today. The last part also reads what crosses the parts.
 
 After a security fix the head moves, and the parts that approved do not run again. One **fix round** covers the version at the new head instead:
 
@@ -77,7 +77,7 @@ After a security fix the head moves, and the parts that approved do not run agai
 - **Scope.** The difference between that head and the new one, whole and with its consumers, and every open finding id of every part. Code that did not change keeps the verdict it got at the base head.
 - **Marker.** One security review with no `part=` field. It counts for the whole version when it approves at the new head and rules on exactly the open ids of all the parts.
 - **Next rounds.** A fix round that ends in `REWORK` is itself the base of the next one.
-- **When it does not apply.** The conditions are those of a later round in `review-rounds.md`: the same merge base at both heads, readable history, and a reviewer family that wrote none of it. If one fails, review the whole version again. Use `part=1/1` for a fresh whole review by one reviewer after an earlier split or `REWORK`, so the gate can tell it from a fix round. The fresh review still rules on earlier open findings.
+- **When it does not apply.** The conditions are those of a later round in `review-rounds.md`: the same merge base at both heads, readable history, and a reviewer family that wrote none of it. If one fails, review the whole version again. Use `part=1/1` for a fresh whole review by one reviewer at a new head after an earlier split or `REWORK`, so the gate can tell it from a fix round. The fresh review still rules on earlier open findings.
 
 `merge_check.py` and `review_route.py` check this; which code the reviewer read is reviewer judgment, advisory.
 
@@ -149,7 +149,7 @@ Codex has only the session-start line. Antigravity has no plugin hooks, so `rule
 | Unit | Content |
 | --- | --- |
 | A | this spec, the `CLAUDE.md` rule, the router reference and the trimmed skill texts, help, setup text, upgrade note |
-| B | `release_stage.py`, unit and version mode in `merge_check.py`, the changelog fix, `review_route.py`, security parts |
+| B | `release_stage.py`, unit and version mode in `merge_check.py`, the changelog fix, `review_route.py`, code and security parts |
 | C | `select_tests.py --all`, the `heavy_run.py` note, briefs, hooks, CI |
 
 B lands before C. Version 0.4.1 itself is released through this flow.

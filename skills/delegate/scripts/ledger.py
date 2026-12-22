@@ -385,7 +385,8 @@ def review_pick(args, family, runner, text, source, repo=None):
     if assignment.run:
         if (runner, args.model) != (assignment.run.agent, assignment.run.model):
             which = "higher-model " if assignment.reason == "assigned-higher-model" else ""
-            sys.exit(f"ledger: refused: install or model differs from the assigned {which}review")
+            sys.exit(f"ledger: refused: install or model differs from the assigned {which}review; "
+                     f"rerun ledger.py start with --install {assignment.run.agent} --model {assignment.run.model}")
         if args.effort is not None and args.effort != assignment.run.effort:
             sys.exit(f"ledger: refused: effort not listed for {runner}")
         args.effort = assignment.run.effort
@@ -2841,7 +2842,7 @@ def process_cwd_reason(sweep, path, end):
     try:
         done = subprocess.run([lsof, "-nP", "-d", "cwd", "-F0n"], env={"LC_ALL": "C"},
                               capture_output=True, timeout=remaining)
-        if done.returncode != 0 or done.stderr:
+        if done.returncode not in (0, 1):
             return unknown
         folders = [codecs.escape_decode(field[1:])[0] for field in done.stdout.split(b"\0")
                    if field.startswith(b"n")]

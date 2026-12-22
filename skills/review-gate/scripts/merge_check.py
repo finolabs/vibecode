@@ -1382,9 +1382,9 @@ def version_fix_problem(pr, can_write, root, cid):
     return None
 
 
-def security_parts(pr, can_write, total, eligible=None, walk=None):
+def review_parts(pr, can_write, kind, total, eligible=None, walk=None):
     """The latest verdict in each slot of the split at the pull request head."""
-    kept, refused = candidates(pr["comments"], can_write, "security", [pr["headRefOid"]], eligible, walk)
+    kept, refused = candidates(pr["comments"], can_write, kind, [pr["headRefOid"]], eligible, walk)
     for index in range(1, total + 1):
         slot = index, total
         chosen = latest([report for report in kept if report.get("part") == slot])
@@ -1403,7 +1403,7 @@ def security_progress(pr, can_write, root, history=None):
         return None, False
     if part := report.get("part"):
         rework = False
-        for (index, total), verdict, ruled in security_parts(pr, can_write, part[1], walk=history):
+        for (index, total), verdict, ruled in review_parts(pr, can_write, "security", part[1], walk=history):
             if not ruled or (not verdict[7] and not standalone_approval(pr, verdict, history, "security", heads)):
                 return f"missing part {index}/{total}", False
             rework |= verdict[0] == "REWORK"
@@ -1442,13 +1442,18 @@ def evaluate_reviews(pr, can_write, kinds, *, independent=False, families=None, 
             and any(found.get(kind) is None or not found[kind][7] for kind in kinds)):
         heads, stopped = carry()
         found = counted_verdicts(pr, can_write, heads, eligible, walk)
-    selections = [(kind, None, found.get(kind)) for kind in KIND_ORDER if kind in kinds]
-    security = found.get("security")
-    if "security" in kinds and security and (part := review_part(security[3], "security")):
-        selections = [(kind, slot, verdict) for kind, slot, verdict in selections if kind != "security"]
-        selections += [("security", slot, verdict)
-                       for slot, verdict, _ in security_parts(pr, can_write, part[1], eligible, walk)]
-        selections.sort(key=lambda item: KIND_ORDER.index(item[0]))
+    selections, split_kinds = [], {}
+    for kind in KIND_ORDER:
+        if kind not in kinds:
+            continue
+        verdict = found.get(kind)
+        if verdict and (part := review_part(verdict[3], verdict[6])):
+            literal = verdict[6]
+            split_kinds[kind] = literal
+            selections.extend((kind, slot, review)
+                              for slot, review, _ in review_parts(pr, can_write, literal, part[1], eligible, walk))
+        else:
+            selections.append((kind, None, verdict))
     carried, excepted, granted_cache = False, {}, []
 
     def granted():
@@ -1503,12 +1508,13 @@ def evaluate_reviews(pr, can_write, kinds, *, independent=False, families=None, 
             carried = carried or steps > 0
             lines.append(f"ok    {label} review: APPROVE ({verdict[1]})" + (
                 f" at {heads[steps][:12]}, carried over {steps} base merge{'s' if steps > 1 else ''}" if steps else ""))
-    if ok and security and review_part(security[3], "security"):
-        from review_pr import kind_state
-        state = kind_state(pr["comments"], can_write, "security", walk)
-        if state["open"] or state["unresolved"]:
-            ok = False
-            lines.append("BLOCK security review: the split leaves earlier findings open")
+    if ok:
+        for kind, literal in split_kinds.items():
+            from review_pr import kind_state
+            state = kind_state(pr["comments"], can_write, literal, walk)
+            if state["open"] or state["unresolved"]:
+                ok = False
+                lines.append(f"BLOCK {kind} review: the split leaves earlier findings open")
     if stopped:
         lines.append(f"note  no review carries past {stopped}")
     # A due stop is a notice only: it never changes the verdict or exit status (docs/specs/review-rounds.md 6.2). It is
@@ -1556,7 +1562,8 @@ def evaluate_reviews(pr, can_write, kinds, *, independent=False, families=None, 
             groups = [(whole, found, markers)] if whole or not any(part for _, part, _ in reviewed) else []
             for kind, part, verdict in reviewed:
                 if part:
-                    matching = [row for row in markers[kind] if review_part(row[2], kind) == part]
+                    literal = split_kinds[kind]
+                    matching = [row for row in markers[literal] if review_part(row[2], literal) == part]
                     groups.append(([kind], {kind: verdict}, {kind: matching}))
             for grouped, verdicts, matching in groups:
                 granted, detail = fallback(pr, fallback_family, families, changed_files or (lambda: []),
@@ -1923,7 +1930,6 @@ def unit_merge_base(git, pr):
     return bases[0], head
 
 
-UNIT_LEVELS = ("Tiny", "Small", "Large")
 UNIT_POLICY = re.compile(r"^(?:Unit reviews|Unit review level|Sensitive unit path|Test policy):")
 
 
@@ -1963,8 +1969,8 @@ def unit_level(git, pr):
                 return None
     except (Unreadable, Unknown, OSError, ValueError, IndexError, StopIteration):
         return None
-    raised = re.findall(r"^Unit review level: (Small|Large)$", pr["body"], re.MULTILINE)
-    return max(raised, key=UNIT_LEVELS.index, default="Tiny")
+    raised = re.search(r"^Unit review level: Large\r?$", pr["body"], re.MULTILINE)
+    return "Large" if raised else "Tiny"
 
 
 def local_floor(git, files):

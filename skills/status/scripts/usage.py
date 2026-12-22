@@ -78,12 +78,25 @@ def purge_output_scope(output_store, temporary):
     return removed, complete
 
 
-def purge_output_cut():
-    sys.path.insert(0, str(HERE.parents[2] / "scripts"))
+def plugin_output_store():
+    root = HERE.parents[2]
+    scripts = root / "scripts"
+    source = scripts / "output_store.py"
+    if (HERE != root / "skills/status/scripts" or not is_plugin_root(root)
+            or source.resolve() != source or not source.is_file()):
+        return None
+    sys.path.insert(0, str(scripts))
     try:
         import output_store
+        return output_store
     finally:
         sys.path.pop(0)
+
+
+def purge_output_cut():
+    output_store = plugin_output_store()
+    if output_store is None:
+        return 0, True
     results = [purge_output_scope(output_store, temporary) for temporary in output_store.output_scopes()]
     return sum(removed for removed, _ in results), all(complete for _, complete in results)
 

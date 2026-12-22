@@ -1617,7 +1617,7 @@ def kind_round(comments, can_write, kind, h1, tip, checkout, ledger, fetch=True,
             return (version or not report.get("part")) and tied_report(report, literal, named)
 
         kept, _ = review_pr.candidates(comments, can_write, kind, [h0], eligible, walk or (lambda *_: True))
-        marker = review_pr.latest(kept)
+        marker = review_pr.latest_review(kept)
         if (marker is None or eligible(marker, marker["kind"], h0) is not True
                 or (version and not marker["ruled"])):
             raise Whole("no-baseline")
@@ -1684,6 +1684,14 @@ def pull_request(args, fields):
         if not isinstance(pr.get(field), str) or not OID.fullmatch(pr[field]):
             raise review_pr.Unknown("the pull request's head or base is unknown")
     return pr, comments
+
+
+def at_pull_request_head(checkout, head):
+    """The authorship walk for a pull request must start at its current head."""
+    try:
+        return resolve_ref(*git_dirs(checkout)) == head
+    except (OSError, ValueError):
+        return False
 
 
 def show_rounds(args, kinds):
@@ -1828,25 +1836,24 @@ def version_route(gate, repo, context, pr, kinds):
             with gate.release_objects(root) as git:
                 uncovered, _ = gate.version_coverage(git, root, repo, pr, gate.writer_check(repo, gate.permission),
                                                      history=gate.ledger_walk(repo))
-        if "security" in kinds or uncovered == []:
-            units = gate.open_pulls(repo, pr["headRefName"])
-            if any(not gate.security_fix_unit(unit, pr["headRefName"]) for unit in units):
-                return "build: finish and merge the open units before running the full suite.", []
-            missing, rework = gate.security_progress(pr, gate.writer_check(repo, gate.permission), root,
-                                                    gate.ledger_walk(repo))
-            if units and not missing:
-                if rework:
-                    return "security-fix: finish and merge the security fixes before requesting another review.", []
-                return "build: finish and merge the open units before running the full suite.", []
-            with gate.release_objects(root) as git:
-                files, base = gate.local_compare(git, pr)
-            state, _ = gate.version_tests(root, hosted, pr, files, base)
-            if state != "clean":
-                return {"failed": "test-fix: fix the test failures and run the full suite at the new head.",
-                        "missing": "version-test: get a clean full run at this head before requesting security.",
-                        "unknown": "unknown: establish the full test result before requesting security."}[state], []
-            if pr.get("isDraft") is True and "security" in kinds:
-                return "version-security: mark the release pull request ready before requesting security.", []
+        units = gate.open_pulls(repo, pr["headRefName"])
+        if any(not gate.security_fix_unit(unit, pr["headRefName"]) for unit in units):
+            return "build: finish and merge the open units before running the full suite.", []
+        missing, rework = gate.security_progress(pr, gate.writer_check(repo, gate.permission), root,
+                                                gate.ledger_walk(repo))
+        if units and not missing:
+            if rework:
+                return "security-fix: finish and merge the security fixes before requesting another review.", []
+            return "build: finish and merge the open units before running the full suite.", []
+        with gate.release_objects(root) as git:
+            files, base = gate.local_compare(git, pr)
+        state, _ = gate.version_tests(root, hosted, pr, files, base)
+        if state != "clean":
+            return {"failed": "test-fix: fix the test failures and run the full suite at the new head.",
+                    "missing": "version-test: get a clean full run at this head before requesting review.",
+                    "unknown": "unknown: establish the full test result before requesting review."}[state], []
+        if pr.get("isDraft") is True and "security" in kinds:
+            return "version-security: mark the release pull request ready before requesting security.", []
         if uncovered == []:
             if missing:
                 return f"version-security: {missing}. Request the remaining security review at this head.", []
@@ -1856,6 +1863,12 @@ def version_route(gate, repo, context, pr, kinds):
     return None, uncovered or []
 
 
+def base_refusal(with_pr):
+    accepted = "a full commit SHA" if with_pr else "a full commit SHA or a full ref name"
+    print(f"cannot route: --base needs {accepted}. Run `git rev-parse <reviewed-base-ref>` and "
+          "rerun with the resulting SHA as --base.", file=sys.stderr)
+
+
 def main(argv=None):
     from run_env import refuse_in_worker_mode  # docs/specs/worker-mode.md B1
     refuse_in_worker_mode()
@@ -1863,7 +1876,7 @@ def main(argv=None):
     parser.add_argument("--kind", type=kind_list, default="both",
                         help="every review kind the pull request needs, as a comma list (code,security,ui); both is code and "
                              "security; ui and docs route to the ui-review and docs-review roles, else as a code review")
-    parser.add_argument("--base", help="reviewed base ref; missing base cannot route")
+    parser.add_argument("--base", help="reviewed base commit SHA (a full ref name also works without --pr)")
     parser.add_argument("--lane", action="store_true", help="alias of --kind docs (the former low-risk lane)")
     parser.add_argument("--security-trigger", action="store_true")
     parser.add_argument("--level", type=int, choices=range(1, 6),
@@ -1897,6 +1910,11 @@ def main(argv=None):
     kinds = ("docs",) if args.lane else args.kind
     if args.rounds:
         return show_rounds(args, kinds)
+    if args.base is not None and not (OID.fullmatch(args.base) or
+                                      (args.pr is None and re.fullmatch(r"refs/[A-Za-z0-9_/.-]+", args.base))):
+        base_refusal(args.pr is not None)
+        return 2
+    checkout = Path.cwd()
     recorded_drops = []
     try:
         text = routing_host_text()
@@ -1914,6 +1932,11 @@ def main(argv=None):
             if context is not None:
                 fields += gate.PR_SCOPE + ",body,statusCheckRollup,isCrossRepository"
             pr, comments = pull_request(args, fields)
+            if not at_pull_request_head(checkout, pr["headRefOid"]):
+                print(f"cannot route: this checkout is outside the pull request's worktree at head {pr['headRefOid']}. "
+                      "Run `git worktree list` in the repository, then `cd <pull-request-worktree>` and rerun.",
+                      file=sys.stderr)
+                return 2
             if context is not None:
                 refusal, uncovered = version_route(gate, args.repo, context, pr, kinds)
                 if refusal:
@@ -1929,10 +1952,10 @@ def main(argv=None):
                 print(PROPORTION_LINE)
                 return 1
             exceptions = head_exceptions(comments, pr["headRefOid"], kinds)
-        if args.base is None or not (OID.fullmatch(args.base) or re.fullmatch(r"refs/[A-Za-z0-9_/.-]+", args.base)):
-            print("--base needs a full commit SHA or a full ref name", file=sys.stderr)
+        if args.base is None:
+            base_refusal(args.pr is not None)
             return 2
-        authors, ranks = author_evidence(Path.cwd(), base=args.base)
+        authors, ranks = author_evidence(checkout, base=args.base)
         lines, labels = quota_probe.routing_evidence(snap=config.settings.snapshot_for(text), include_expired=True)
         lines = dm.with_recorded_quota(lines)
         dispatches = []
