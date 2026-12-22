@@ -103,7 +103,7 @@ class GitSetupTest(unittest.TestCase):
 
     def test_shared_patterns_use_git_evidence_and_one_isolated_commit(self):
         paths = (
-            'CLAUDE.md', 'AGENTS.md', 'GEMINI.md', '.claude/settings.json', '.claude/commands/test.md',
+            'CLAUDE.md', 'AGENTS.md', 'GEMINI.md', '.claude/commands/test.md',
             '.claude/agents/test.md', '.claude/skills/test.md', '.agents/skills/test.md',
             '.claude-plugin/plugin.json', '.codex-plugin/plugin.json', '.antigravity-plugin/plugin.json',
             '.specify/init-options.json', '.specify/integration.json',
@@ -113,7 +113,6 @@ class GitSetupTest(unittest.TestCase):
         for path in paths:
             self.write(path)
         self.write('.finolabs/vibecode/settings.json')
-        self.write('.claude/settings.local.json')
         rules = [
             'CLAUDE.md', 'AGENTS.md', 'GEMINI.md', '.claude/', '.agents/', '.claude-plugin/', '.codex-plugin/',
             '.antigravity-plugin/', '.specify/init-options.json', '.specify/integration.json',
@@ -124,17 +123,15 @@ class GitSetupTest(unittest.TestCase):
         parent = self.configure_ignores(keep + '\n'.join(rules) + '\n')
         self.write('original.txt', 'unstaged and unrelated\n')
         before = self.snapshot()
-        preview, _ = self.preview()
+        preview, digest = self.preview()
         self.assertEqual(before, self.snapshot())
-        self.assertIn('Keep [ignore:8]', preview)
+        self.assertIn('Change [ignore:8]', preview)
         self.assertNotIn('.finolabs/vibecode/settings.json', preview)
         for path in paths:
             self.assertIn(json.dumps(path), preview)
         for start, rule in enumerate(rules, 5):
             self.assertIn(f'Remove .gitignore line {start} {json.dumps(rule)}', preview)
-        choices = [arg for index in range(5, 5 + len(rules)) for arg in ('--only', f'ignore:{index}')]
-        _, digest = self.preview(*choices)
-        applied = self.apply(digest, *choices)
+        applied = self.apply(digest)
         self.assertEqual(self.git('log', '-1', '--format=%s'), git_setup.COMMIT)
         self.assertEqual(self.git('diff-tree', '--no-commit-id', '--name-only', '-r', 'HEAD'), '.gitignore')
         self.assertEqual(self.git('rev-parse', 'HEAD^'), parent)
