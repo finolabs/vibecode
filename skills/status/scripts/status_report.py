@@ -189,14 +189,15 @@ def feature_rows(cwd, progress):
 
 
 def output_saving(session):
-    sys.path.insert(0, str(HERE.parents[2] / "scripts"))
+    from usage import plugin_output_store
+
     try:
-        from output_store import savings_totals
+        output_store = plugin_output_store()
     except ImportError:
         return None
-    finally:
-        sys.path.pop(0)
-    totals = savings_totals(session)
+    if output_store is None:
+        return None
+    totals = output_store.savings_totals(session)
     if totals is None:
         return None
     lines = ["Token saver (bytes)"]
