@@ -570,7 +570,7 @@ def legacy_runs(text, lines, kind, level, work_type=None, dispatcher=None, retry
     found, promoted = prefer_short_window(found, lines, describe)
     for index in promoted:
         found[index].why += ",5h-window-first"
-    return prefer_metered(found, lines, lambda run: (run.agent, run.model) if run.drop is None else None, configured)
+    return found
 
 
 def legacy_review_installs(text, kind, level=None):
@@ -665,6 +665,7 @@ def legacy_pick(text, kind, level, work_type=None, authors=None, lines=(), dispa
         entries[-1].listed = run.listed
     order = list(matrix.agents)
     drops.sort(key=lambda drop: order.index(drop[0]))
+    entries = prefer_metered(entries, lines, lambda entry: (entry.install, entry.model), configured)
     return state, entries, drops
 
 

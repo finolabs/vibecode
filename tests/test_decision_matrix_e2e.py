@@ -182,6 +182,14 @@ class ShortWindowFirst(unittest.TestCase):
         self.assertIn("Quota claude/default: no plan limits (no reading)", lines)
         self.assert_winner(self.pick("implement", 4), "claude")
 
+    def test_no_plan_limits_follows_a_metered_family_in_a_legacy_row(self):
+        self.host(("claude: levels 1-5", "codex: levels 1-5"), family="claude")
+        lines = ["Quota claude/default: no plan limits (no reading)",
+                 f"Quota codex/default: measured {stamp(self.NOW)}; "
+                 f"codex 5h: 80% remaining, resets {stamp(self.NOW + timedelta(hours=1))}"]
+        _, entries, _ = dm.legacy_pick(self.text, "implement", 4, lines=lines)
+        self.assertEqual([entry.install for entry in entries], ["codex", "claude"])
+
     def test_claude_weekly_only_is_unknown_for_short_window_preference(self):
         self.host(("claude: levels 1-5", "claudealt: levels 1-5"), family="claude")
         self.quota(family="claude")
