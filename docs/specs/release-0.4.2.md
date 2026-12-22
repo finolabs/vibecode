@@ -1,6 +1,6 @@
 # Release 0.4.2
 
-Status: in progress; the units are merged and the release documents and manifests are prepared. Diagram updates and the release gates are open.
+Status: in progress; the units are merged and the release documents and manifests are prepared. Diagram updates are complete. The release gates are open.
 
 ## Why 0.4.2
 
@@ -59,7 +59,7 @@ The table walks each product surface against the nine merges. A dash means the m
 | README skill table | Review gate still owns routing and review. |
 | README setup table | — |
 | README release, install and hook text | Added code review parts. |
-| README diagram alt text and links | Open diagram rows below. |
+| README diagram alt text and links | Fixed here. Version code review parts. |
 | Help per-skill pages | `review-gate` covers version review and points to split rules. |
 | Help map | Merged: review routing and parts. |
 | Help tips | — |
@@ -77,7 +77,7 @@ The table walks each product surface against the nine merges. A dash means the m
 | README skill table | Verify and status keep their scope. |
 | README setup table | Git preview covers sensitive paths. |
 | README release, install and hook text | Gate recovery aligned in the host-role spec. |
-| README diagram alt text and links | Open unit and setup rows below. |
+| README diagram alt text and links | Fixed here. Setup paths and approvals. |
 | Help per-skill pages | `review-gate` and `verify` retain grouped proof. `setup` explains consent. `status` covers savings in the plugin. |
 | Help map | Grouped and full checks still apply. |
 | Help tips | Grouped checks and Default approval still apply. |
@@ -95,7 +95,7 @@ The table walks each product surface against the nine merges. A dash means the m
 | README skill table | Review gate still owns independent reviews. |
 | README setup table | — |
 | README release, install and hook text | Added host subagent review. |
-| README diagram alt text and links | Open review rows below. |
+| README diagram alt text and links | Fixed here. Independent host subagent fallback. |
 | Help per-skill pages | Merged: `delegate` and `review-gate` explain review dispatch. |
 | Help map | Merged: subagent fallback. |
 | Help tips | — |
@@ -113,7 +113,7 @@ The table walks each product surface against the nine merges. A dash means the m
 | README skill table | Delegate still selects the model. |
 | README setup table | Quota setup still covers the CLI probe. |
 | README release, install and hook text | Added offered models. |
-| README diagram alt text and links | Open routing rows below. |
+| README diagram alt text and links | Fixed here. Fresh Antigravity offered-model filtering. |
 | Help per-skill pages | Added the filter to `delegate`. |
 | Help map | No change to quota setup entry. |
 | Help tips | — |
@@ -131,7 +131,7 @@ The table walks each product surface against the nine merges. A dash means the m
 | README skill table | — |
 | README setup table | Merged: `shorten`. |
 | README release, install and hook text | Added routing, settings and the setup rename. |
-| README diagram alt text and links | Open routing and setup rows below. |
+| README diagram alt text and links | Fixed here. Fresh usable quota before no-limits gateways, listed Default instruction-check consent and /setup shorten. |
 | Help per-skill pages | Merged: `setup` choices. Added quota order to `delegate`. |
 | Help map | Merged: Advanced rows and Token saver. |
 | Help tips | Commands already use current names. |
@@ -149,7 +149,7 @@ The table walks each product surface against the nine merges. A dash means the m
 | README skill table | Tidy still owns handovers. |
 | README setup table | Merged: native thresholds. |
 | README release, install and hook text | Added host behavior. The hook table already lists Codex only. |
-| README diagram alt text and links | Open session and settings rows below. |
+| README diagram alt text and links | Fixed here. Host compaction behavior and separate Claude Code window approval. |
 | Help per-skill pages | Merged: `setup` and `tidy` explain saves and host settings. `update` reads the release notes. |
 | Help map | Merged: Codex-only nudge and new preview. |
 | Help tips | Merged: save and continue on Codex. |
@@ -167,7 +167,7 @@ The table walks each product surface against the nine merges. A dash means the m
 | README skill table | Delegate still owns sandboxed dispatch. |
 | README setup table | — |
 | README release, install and hook text | Added Git `-C` and shared-sandbox notes. |
-| README diagram alt text and links | Open start-of-work row below. |
+| README diagram alt text and links | Fixed here. Literal git -C checkout selection. |
 | Help per-skill pages | Added sandbox recovery to troubleshooting. `delegate` still points to start rules. |
 | Help map | Map points to the gate and wrapper. |
 | Help tips | Sandbox tip still describes scope. |
@@ -203,15 +203,15 @@ Both themes and the published renders were checked. Keep the linked README descr
 | Diagram | Merge | Result |
 | --- | --- | --- |
 | `afk-mechanism` | #665–#673 | Checked. Lease coverage, the exception ladder and the grant sequence still apply. |
-| `assignment-matrix` | #667–#669 | Open. The review path lacks the independent host subagent fallback. Routing should show the fresh Antigravity offer filter and fresh usable quota before no-limits gateways. |
+| `assignment-matrix` | #667–#669 | Fixed here. Independent host subagent fallback, fresh Antigravity offers and quota before no-limits gateways. |
 | `away-decision-sequence` | #667, #671 | Checked. The lease, owner grants and permission checks still apply. |
-| `delegation-sequence` | #665, #667–#669 | Open. Show split version code review and the host subagent path. The pick step omits offered-model filtering and the quota-first gateway order. |
-| `host-vs-vibecode` | #665, #667 | Open. The review lane omits code parts and independent host subagent review. |
-| `request-to-merge` | #665, #667 | Open. The review stage omits code parts and the independent host subagent fallback. |
-| `session-health` | #670 | Open. The source still says both hosts prompt at two bands. Claude Code uses PreCompact summary guidance and Codex gives one handover reminder. |
-| `settings-scopes` | #666, #669–#670 | Open. Show Default instruction-check consent when listed, `/setup shorten` and the separately approved Claude Code compaction window. |
-| `skills-architecture` | #665, #667, #669–#670 | Open. Show review parts and host subagent routing, and place `/setup shorten` and the one Codex reminder on their host paths. |
-| `task-lifecycle` | #665, #667, #671 | Open. The branch-start step omits literal Git `-C` checkout selection. The review state omits parts and the independent host subagent route. |
+| `delegation-sequence` | #665, #667–#669 | Fixed here. Version code review parts, host subagent fallback, fresh offers and quota-first picks. |
+| `host-vs-vibecode` | #665, #667 | Fixed here. Version code review parts and independent host subagent fallback in the review lane. |
+| `request-to-merge` | #665, #667 | Fixed here. Version code review parts and independent host subagent fallback in the review stage. |
+| `session-health` | #670 | Fixed here. Claude Code summary guidance and handover restore, one Codex reminder and Antigravity’s compaction stop. |
+| `settings-scopes` | #666, #669–#670 | Fixed here. Listed Default instruction-check consent, /setup shorten and separate Claude Code window approval. |
+| `skills-architecture` | #665, #667, #669–#670 | Fixed here. Review parts and host subagent routing, /setup shorten and one Codex handover reminder. |
+| `task-lifecycle` | #665, #667, #671 | Fixed here. Literal Git -C selects the checkout. Review shows code parts and the independent host subagent route. |
 
 ## Deferred to 0.4.3
 
