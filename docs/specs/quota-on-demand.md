@@ -24,6 +24,8 @@ Claude Code [official hooks docs](https://code.claude.com/docs/en/hooks.md), res
 
 ## A. On-demand reading
 
+On due Antigravity quota probes, `agy models` uses the same runner when its list needs refreshing and caches only offered model IDs and their measurement time beside the quota reading for reuse for up to 30 minutes.
+
 - New command `quota_probe.py read --family <agy|claude|codex> [--max-age-minutes N]`, in every copy of the script. `N` is raised to 15 when lower; no caller can read more often than once per 15 minutes per family. A success writes `retry_after` 15 minutes ahead (the 4-hour `FRESH` constant goes); the 30-minute failure and 7-day prompt backoffs stay; unexpected shapes use the reset-based retry below.
   It reads the canonical host config (`Quota probe: on`, `FNL_QUOTA_PROBE=off`, the same checks as today), the cache,
   and the backoff times; if the family's reading is newer than the maximum age, a failed run is still inside its 30
