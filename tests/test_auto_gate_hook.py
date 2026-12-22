@@ -2677,7 +2677,7 @@ auto_gate_bash.git = fail'''):
         setup = b" `.gitignore`, only when `setup`'s own script removes lines the user approved in its preview;"
         self.assertEqual(bullet.count(setup), 1)
         bullet = bullet.replace(setup, b"", 1)
-        self.assertEqual(hashlib.sha256(bullet).hexdigest(), "f76307430117390f6e183a3acbda3aa9804e700a64cb04e1de9a22ba220a3852")
+        self.assertEqual(hashlib.sha256(bullet).hexdigest(), "5275c603d063eeb39745ae2d80081d9ae355adf16ff1c192c58035e6fdfc87f8")
         for file, skills in (("auto_gate.py", ("delegate",)), ("delegate_env.py", ("delegate",)),
                              ("record.py", ("coding-router", "delegate", "review-gate", "verify"))):
             expected = (ROOT / "scripts" / file).read_bytes()
