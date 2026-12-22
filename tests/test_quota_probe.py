@@ -383,7 +383,7 @@ class QuotaTest(unittest.TestCase):
         with mock.patch.object(qp, "command", wraps=qp.command) as command, mock.patch.object(qp, "now", return_value=MEASURED):
             self.assertIn(": read;", qp.read_family("agy", 0)[0])
             self.assertIn(": fresh;", qp.read_family("agy", 0)[0])
-            self.assertEqual(command.call_count, 1)
+            self.assertEqual(command.call_count, 2)
         with mock.patch.object(qp, "now", return_value=MEASURED + qp.timedelta(minutes=14, seconds=59)), mock.patch.object(qp, "command") as command:
             qp.read_family("agy", 0)
             command.assert_not_called()
@@ -391,6 +391,48 @@ class QuotaTest(unittest.TestCase):
             self.assertIn(": read;", qp.read_family("agy", 0)[0])
             self.assertEqual(command.call_count, 1)
 
+
+    def test_routes_only_models_from_the_installed_agy(self):
+        from tests.decision_matrix_fixture import host, rp, rr
+
+        neon = "gemini-4-neon-high"
+        hydrogen = "gemini-4-hydrogen-high"
+        offered = f"{hydrogen}\tHydrogen\ngemini-4-neon-medium\tNeon\ninvalid-id\tIgnored"
+        usage = (FIXTURES / "agy-usage.json").read_text()
+        self.configure({"agy": self.fake("agy", f"import sys\n"
+            f"print({offered!r} if sys.argv[1:] == ['models'] else {usage!r})\n")})
+        qp.read_family("agy")
+
+        def text(model):
+            return host(["claude: levels 1-5; roles code-review",
+                         f"antigravity: levels 1-5; models {model} for code-review",
+                         "codex: levels 1-5"])
+
+        drops = []
+        pick = rp.pick(text(neon), None, 4, kind="code-review")
+        self.assertIn("drop antigravity: model not offered", rp.lines(pick))
+        review, = rr.route("claude", text(neon), [], kinds=("code",), level=4, recorded_drops=drops)
+        self.assertEqual(review[0], "codex")
+        self.assertIn(("antigravity", "model not offered"), drops)
+        pick = rp.pick(text(hydrogen), None, 4, kind="code-review")
+        self.assertTrue(any(line.startswith(f"antigravity {hydrogen} ") for line in rp.lines(pick)))
+        with mock.patch.object(qp, "read_json", side_effect=OSError):
+            pick = rp.pick(text(neon), None, 4, kind="code-review")
+            self.assertTrue(any(line.startswith(f"antigravity {neon} ") for line in rp.lines(pick)))
+
+    def test_agy_models_are_reused_until_thirty_minutes(self):
+        model = "gemini-helium-medium"
+        usage = (FIXTURES / "agy-usage.json").read_text()
+        offered = f"{model}\tDisplay name\ninvalid-id\tIgnored"
+        self.configure({"agy": self.fake("agy", f"import sys\n"
+            f"print({offered!r} if sys.argv[1:] == ['models'] else {usage!r})\n")})
+        for minutes, expected in ((0, 1), (15, 0), (30, 1)):
+            with self.subTest(minutes=minutes), mock.patch.object(qp, "command", wraps=qp.command) as command, \
+                    mock.patch.object(qp, "now", return_value=MEASURED + qp.timedelta(minutes=minutes)):
+                self.assertEqual(qp.offered_models(), [model] if minutes == 15 else None)
+                self.assertIn(": read;", qp.read_family("agy")[0])
+                self.assertEqual(sum(call.kwargs.get("models", False) for call in command.call_args_list), expected)
+                self.assertEqual(qp.offered_models(), [model])
 
     def test_marker_bound_and_stale_replacement(self):
         self.assertEqual(qp.MARKER_AGE, qp.MAX_INSTALLS * qp.TIMEOUT + 30)
@@ -757,7 +799,7 @@ class QuotaTest(unittest.TestCase):
         with mock.patch.object(qp, "command", wraps=qp.command) as command, mock.patch.object(qp, "now", return_value=MEASURED):
             self.assertIn(": read;", qp.read_family("agy")[0])
             self.assertIn(": fresh;", qp.read_family("agy")[0])
-            self.assertEqual(command.call_count, 1)
+            self.assertEqual(sum(not call.kwargs.get("models") for call in command.call_args_list), 1)
 
 
     def test_corrupt_cache_is_replaced_by_the_next_reading(self):
@@ -820,7 +862,8 @@ class QuotaTest(unittest.TestCase):
         self.configure({"agy": self.fake("agy")})
         self.ready()
         (self.root / "state/quota/quota.json").mkdir()
-        with mock.patch.object(qp, "now", return_value=MEASURED), mock.patch.object(qp, "command", return_value=(FIXTURES / "agy-usage.json").read_text()):
+        with mock.patch.object(qp, "now", return_value=MEASURED), mock.patch.object(
+                qp, "command", return_value=(FIXTURES / "agy-usage.json").read_bytes()):
             qp.read_family("agy")
         with qp.state_folder() as folder:
             self.assertEqual(qp.read_json(folder, "backoff.json")["agy"]["default"],

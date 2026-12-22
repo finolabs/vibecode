@@ -978,7 +978,7 @@ def host_subagent_run(ctx, kind, level):
     model, effort, _, _ = dm.legacy_choice(family, None, kind + "-review", level or 3)
     if (dm.catalog_family(family, model) != family
             or not dm.serves(ctx.data, family, dm.base_model(family, model), effort, ctx.allowed)
-            or dm.blocked_quota_drop(ctx.lines, family, model)):
+            or dm.offered_model_drop(family, model) or dm.blocked_quota_drop(ctx.lines, family, model)):
         return None
     if dm.quota_of(ctx.lines, family, model, ctx.configured.get(family)) != "ok":
         return None
@@ -1088,7 +1088,7 @@ def resolve_reviews(author, text, quota_lines, *, lane=False, kinds=("code", "se
             listed[kind, at] = matrix_runs(text, source, quota_lines, kind, at, dispatcher, open_runs,
                                            configured=configured) if confirmed \
                 else dm.legacy_runs(text, quota_lines, kind + "-review", at, dispatcher=dispatcher, configured=configured,
-                                    retry=retry)
+                                    retry=retry, model_drops=recorded_drops)
         return listed[kind, at]
 
     def chosen(kind, at):
