@@ -12,7 +12,7 @@ argument-hint: "[project | doctor | <what to change>]"
 | none | Default or Advanced for user settings |
 | `project` | Default or Advanced for the repository holding the working folder |
 | `doctor` | `references/check.md`: the checks, then one fix per finding, each with its own approval; stop |
-| `shorten` | Token saver asks whether to shorten long tool output |
+| `shorten` | Token saver asks whether to shorten long tool output in `references/features/output.md` |
 | `<what to change>` | A sentence runs the flow for selected rows or grants |
 | `add <x>` / `check` | no alias; say: "The syntax is now `/setup <x>`." (`check`: `/setup doctor`); stop |
 

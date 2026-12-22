@@ -15,6 +15,7 @@ Run `/setup` for your account or `/setup project` in the repository and choose A
 | Choice | What it does | Where setup reads the current value | How to change it in setup |
 | --- | --- | --- | --- |
 | Data folder | Locates settings and records shared by your installs. | The active data root. | Ask to move the data folder. Choose a destination, then confirm the copy preview. |
+| Copy data to the new folder | Copies the saved records and switches the active data folder. | The source, destination and files in the move preview. | After choosing a folder, answer the separate copy question. |
 | Settings storage | Chooses the format for saved machine settings. | `settings_setup.py check` and the machine settings marker in `host.md`. | Ask to convert or roll back and confirm the preview. |
 | Helpers and models | Records which installs and model IDs can take work. | The saved helper scan and model list. | Ask to scan again or refresh models and approve the detected list. |
 | Assignment, review, planning, advice and cost | Chooses which helper and model gets each kind and level of work. | The effective grid from `matrix_setup.py show`. | Ask to change assignment. Pick helpers and roles, then approve the grid. |
@@ -25,7 +26,7 @@ Run `/setup` for your account or `/setup project` in the repository and choose A
 | Compaction threshold | Chooses when the host shortens a conversation. | The host's current compaction setting and scope. | Choose a threshold and scope, then approve the preview. |
 | Compaction reminders | Prompts you to save work at two percentages of the threshold. | Saved reminder bands, or the defaults of 85% and 95%. | Give both percentages and approve the settings table. |
 | Release branch | Groups unit pull requests on one branch per version. | User release defaults and the project release settings. | Choose whether to group releases at either scope. |
-| Unit reviews | Runs full reviews per unit or groups reviews at the version. | The project release settings and user defaults. | Choose Full or Light at either scope. |
+| Unit reviews | Runs full reviews per unit or groups reviews at the version. | The project release settings and user defaults. | Choose Full or Light at either scope. Ask for Large to bring reviews due forward. |
 | Test policy | Chooses when to run unit tests or defers them to release test points. | Project release settings and applicable test instructions. | Choose deferred tests or ask for tests only on request. Setup previews the affected settings or instruction. |
 | Rework limit | Sets how many rework verdicts trigger an escalation. | Saved review settings. | Ask to change the limit and confirm the settings table. |
 | Blocking findings | Determines which findings require a fix before approval. | Current review rules and the effective review stance. | Ask to change the blocking findings rule and approve the shown change. |
