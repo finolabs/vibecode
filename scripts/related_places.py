@@ -6,11 +6,12 @@ text with a line-by-line regex. This maintainer report is advisory.
 """
 import argparse
 from itertools import islice
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 import re
 import sys
 
 sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 from select_tests import blob_texts, git_text, tree_files
 
 HOST_FILES = {'CLAUDE.md', 'rules/AGENTS.md'}
