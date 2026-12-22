@@ -33,26 +33,28 @@ def open_store(*, lock=False, temporary=False):
         yield store, output_store.counter_folder(parent, store)
 
 
-def sessions(store, args):
+def sessions(stores, args):
     if args.session is not None:
         name = output_store.session_name(Path.cwd(), args.session)
-        return f'Session: {output_store.session_digest(args.session)}', [name] if store is not None else []
+        return f'Session: {output_store.session_digest(args.session)}', {scope: [name] for scope in stores}
     project = output_store.project_digest(Path.cwd())
 
     choices = []
-    for name in os.listdir(store) if store is not None else ():
-        if SESSION.fullmatch(name) and name.startswith(project + '-'):
-            try:
-                with data_root.descend(store, name, private=True) as folder:
-                    choices.append((os.fstat(folder).st_mtime_ns, name))
-            except FileNotFoundError:
-                continue
+    for scope, (store, _) in stores.items():
+        for name in os.listdir(store):
+            if SESSION.fullmatch(name) and name.startswith(project + '-'):
+                try:
+                    with data_root.descend(store, name, private=True) as folder:
+                        choices.append((os.fstat(folder).st_mtime_ns, name, scope))
+                except FileNotFoundError:
+                    continue
     if args.project:
-        return f'Project: {project}', sorted(name for _, name in choices)
+        return f'Project: {project}', {scope: sorted(name for _, name, source in choices if source == scope)
+                                        for scope in stores}
     if choices:
-        name = max(choices)[1]
-        return f'Session: {name.split("-")[1]}', [name]
-    return 'No stored session for this project.', []
+        _, name, _ = max(choices)
+        return f'Session: {name.split("-")[1]}', {scope: [name] for scope in stores}
+    return 'No stored session for this project.', {}
 
 
 @contextmanager
@@ -86,12 +88,18 @@ def records(store, names):
                         yield folder, session, name, match, stream, info
 
 
-def list_rows(store, names):
+def scoped_records(stores, names):
+    for scope, selected in names.items():
+        for record in records(stores[scope][0], selected):
+            yield scope, record
+
+
+def list_rows(stores, names):
     now = time.time()
-    for _, session, _, match, _, info in records(store, names):
+    for scope, (_, session, _, match, _, info) in scoped_records(stores, names):
         number, kind = match.groups()
         age = max(0, int(now - info.st_mtime))
-        yield f'{session}  {number}  {kind}  {info.st_size} bytes  {age}s old'
+        yield f'{scope}{session}  {number}  {kind}  {info.st_size} bytes  {age}s old'
 
 
 def create_index(db, words):
@@ -136,7 +144,7 @@ def read_saved(folder, name, stream, info):
     return None
 
 
-def find(store, names, words, heading, full, counters):
+def find(stores, names, words, heading, full):
     words = words.split()
     if not words:
         raise ValueError('search words required')
@@ -150,12 +158,12 @@ def find(store, names, words, heading, full, counters):
         words = [word.casefold() for word in words]
         insert = 'INSERT INTO output VALUES (?, ?, ?)' if expression else 'INSERT INTO output VALUES (?, ?, ?, ?)'
         try:
-            for folder, session, name, _, stream, info in records(store, names):
+            for scope, (folder, session, name, _, stream, info) in scoped_records(stores, names):
                 content = read_saved(folder, name, stream, info)
                 if content is None:
                     removed += 1
                     continue
-                db.executemany(insert, index_rows(content, f'{session}/{name}', words, expression))
+                db.executemany(insert, index_rows(content, f'{scope}{session}/{name}', words, expression))
         finally:
             if removed:
                 notice = f'Removed {removed} stored file(s) after finding secrets.\n'.encode()
@@ -171,12 +179,15 @@ def find(store, names, words, heading, full, counters):
 
         def emit(data):
             write(data)
-            # Every row starts with the checked repository and session digests.
-            sid = data[17:33].decode()
-            reopened[sid] = (0, reopened.get(sid, output_store.ZERO_SAVINGS)[1] + len(data), 0)
+            scope = 'temporary/' if data.startswith(b'temporary/') else ''
+            start = len(scope) + 17
+            sid = data[start:start + 16].decode()
+            totals = reopened.setdefault(scope, {})
+            totals[sid] = (0, totals.get(sid, output_store.ZERO_SAVINGS)[1] + len(data), 0)
 
         print_rows((f'{file}:{line}: {text}' for file, line, text in rows), full, used=used, emit=emit)
-        output_store.add_savings(counters, reopened)
+        for scope, totals in reopened.items():
+            output_store.add_savings(stores[scope][1], totals)
 
 
 def write(data):
@@ -372,14 +383,27 @@ def main(argv=None):
             if failure is not None:
                 raise failure
         else:
-            with open_store(lock=args.command != 'list') as (store, counters):
-                heading, names = sessions(store, args)
+            with ExitStack() as stack:
+                stores = {}
+                failure = None
+                lock = args.command == 'find'
+                for temporary in output_store.output_scopes():
+                    try:
+                        store, counters = stack.enter_context(open_store(lock=lock, temporary=temporary))
+                    except PermissionError as error:
+                        failure = error
+                        continue
+                    if store is not None:
+                        stores['temporary/' if temporary else ''] = (store, counters)
+                if not stores and failure is not None:
+                    raise failure
+                heading, names = sessions(stores, args)
                 if args.command == 'list':
                     prefix = (heading + '\n').encode()
                     write(prefix)
-                    print_rows(list_rows(store, names), args.full, used=len(prefix))
+                    print_rows(list_rows(stores, names), args.full, used=len(prefix))
                 else:
-                    find(store, names, ' '.join(args.words), heading, args.full, counters)
+                    find(stores, names, ' '.join(args.words), heading, args.full)
     except (OSError, ValueError, RecursionError, sqlite3.Error):
         print('output.py: unsafe or unreadable store, or invalid search.', file=sys.stderr)
         return 2

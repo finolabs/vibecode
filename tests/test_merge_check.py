@@ -54,8 +54,8 @@ class VersionFlowTest(unittest.TestCase):
             self.assert_gate(0, "LIGHT UNIT MERGE OK", 2)
 
         unit["body"] = "Unit review level: Small"
-        self.assert_gate(0, "Small light unit", 2, ("--kinds",))
-        unit["body"] += "\nUnit review level: Large"
+        self.assert_gate(0, "Tiny light unit", 2, ("--kinds",))
+        unit["body"] = "Description\r\nUnit review level: Large\r\n"
         self.assert_gate(0, "Large light unit", 2, ("--kinds",))
         self.assert_gate(1, "BLOCK code review", 2)
         unit["comments"] = [comment(report("code", "APPROVE", unit["headRefOid"]))]

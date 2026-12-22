@@ -1136,7 +1136,8 @@ class HostRoleGateTest(unittest.TestCase):
                    "notes/adr/0001.md", "decisions/design.md", "docs/context/terms.md", "docs/CONTEXT.md",
                    "ignored/draft.py", "README.md", "CHANGELOG.md", "docs/file.md", "specs/plan.md", "specs/tasks.md",
                    "specs/research.md", "specs/data-model.md", "specs/quickstart.md", "specs/contracts/tracked.md",
-                   "specs/CLAUDE.md", ".finolabs/AGENTS.md", "ignored/AGENTS.override.md")
+                   "specs/CLAUDE.md", ".finolabs/AGENTS.md", "ignored/AGENTS.override.md",
+                   ".finolabs/agents/example.md", "ignored/rules/example.md")
         denied = ("src/module.py", "docs/entry.mdx", "specs/ui.html", "samples/voice.wav", "samples/video.mp4",
                   "data/new.csv", "specs/rules/extra.md", "specs/SKILL.md", "skills/example/scripts/run.py")
         for root in (self.repo, self.worktree):
@@ -1220,7 +1221,7 @@ class HostRoleGateTest(unittest.TestCase):
         self.assertIn("12,000 Markdown characters", self.deny(self.file(path)))
 
     def test_new_skill_rule_and_agent_markdown_are_held_but_existing_files_count(self):
-        held = ("skills/example/SKILL.md", "specs/rules/x.md", ".finolabs/agents/x.md", ".clinerules/x.md",
+        held = ("skills/example/SKILL.md", "specs/rules/x.md", ".clinerules/x.md",
                 "nested/.github/instructions/x.instructions.md", ".github/agents/x.md", ".cursor/rules/x.md")
         ordinary = (".claude/commands/x.md", ".github/prompts/x.prompt.md")
         for name in (*held, *ordinary):
@@ -2328,14 +2329,13 @@ auto_gate.open_run("fixture-handoff", checkout.branch(), checkout.identity, True
         self.deny(self.file(target))
         self.assertEqual(self.file(target, turn="next"), {})
 
-        # An ignored new rule never appears in status. The host's native list can still name it.
+        # The host's native list can name an ignored new rule, and the allowance still applies.
         path = self.repo / "ignored/rules/new.md"
         path.parent.mkdir(parents=True)
         self.assertEqual(self.bash(command, turn="next"), {})
         path.write_text("Fixture instructions\n")
         response = {"bashEditDiff": {"changedFiles": [str(path)]}}
-        self.assertIn("Bash changed a file",
-                      self.bash(command, turn="next", kind="PostToolUse", tool_response=response)["additionalContext"])
+        self.assertEqual(self.bash(command, turn="next", kind="PostToolUse", tool_response=response), {})
 
     def test_absolute_argument_observes_another_checkout_and_snapshot_skips_error(self):
         command = "fixture-saved " + shlex.quote(str(self.worktree / "tracked.txt"))

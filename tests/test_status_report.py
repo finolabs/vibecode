@@ -53,6 +53,16 @@ class StatusReportTest(unittest.TestCase):
         path.write_text("".join(json.dumps(row) + "\n" for row in records))
         path.chmod(0o600)
 
+    def test_standalone_status_does_not_load_project_output_store(self):
+        skill = self.repo / ".claude/skills/status"
+        shutil.copytree(SCRIPT.parent, skill / "scripts")
+        self.write(".claude/scripts/output_store.py", "raise AssertionError('loaded project module')\n")
+        for command in ((skill / "scripts/status_report.py",), (skill / "scripts/usage.py", "purge", "--yes")):
+            with self.subTest(script=command[0].name):
+                result = self.run_report(*command[1:], script=command[0])
+                self.assertNotIn("output_saving", result)
+                self.assertNotIn("cut outputs or counters not fully purged", result)
+
     def test_output_saving_uses_session_and_seven_utc_days(self):
         today = int(time.time()) // 86400
         sid = hashlib.sha256(b"synthetic-session").hexdigest()[:16]

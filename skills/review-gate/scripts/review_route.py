@@ -1749,25 +1749,24 @@ def version_route(gate, repo, context, pr, kinds):
             with gate.release_objects(root) as git:
                 uncovered, _ = gate.version_coverage(git, root, repo, pr, gate.writer_check(repo, gate.permission),
                                                      history=gate.ledger_walk(repo))
-        if "security" in kinds or uncovered == []:
-            units = gate.open_pulls(repo, pr["headRefName"])
-            if any(not gate.security_fix_unit(unit, pr["headRefName"]) for unit in units):
-                return "build: finish and merge the open units before running the full suite.", []
-            missing, rework = gate.security_progress(pr, gate.writer_check(repo, gate.permission), root,
-                                                    gate.ledger_walk(repo))
-            if units and not missing:
-                if rework:
-                    return "security-fix: finish and merge the security fixes before requesting another review.", []
-                return "build: finish and merge the open units before running the full suite.", []
-            with gate.release_objects(root) as git:
-                files, base = gate.local_compare(git, pr)
-            state, _ = gate.version_tests(root, hosted, pr, files, base)
-            if state != "clean":
-                return {"failed": "test-fix: fix the test failures and run the full suite at the new head.",
-                        "missing": "version-test: get a clean full run at this head before requesting security.",
-                        "unknown": "unknown: establish the full test result before requesting security."}[state], []
-            if pr.get("isDraft") is True and "security" in kinds:
-                return "version-security: mark the release pull request ready before requesting security.", []
+        units = gate.open_pulls(repo, pr["headRefName"])
+        if any(not gate.security_fix_unit(unit, pr["headRefName"]) for unit in units):
+            return "build: finish and merge the open units before running the full suite.", []
+        missing, rework = gate.security_progress(pr, gate.writer_check(repo, gate.permission), root,
+                                                gate.ledger_walk(repo))
+        if units and not missing:
+            if rework:
+                return "security-fix: finish and merge the security fixes before requesting another review.", []
+            return "build: finish and merge the open units before running the full suite.", []
+        with gate.release_objects(root) as git:
+            files, base = gate.local_compare(git, pr)
+        state, _ = gate.version_tests(root, hosted, pr, files, base)
+        if state != "clean":
+            return {"failed": "test-fix: fix the test failures and run the full suite at the new head.",
+                    "missing": "version-test: get a clean full run at this head before requesting review.",
+                    "unknown": "unknown: establish the full test result before requesting review."}[state], []
+        if pr.get("isDraft") is True and "security" in kinds:
+            return "version-security: mark the release pull request ready before requesting security.", []
         if uncovered == []:
             if missing:
                 return f"version-security: {missing}. Request the remaining security review at this head.", []
