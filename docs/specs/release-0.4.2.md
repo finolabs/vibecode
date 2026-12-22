@@ -19,14 +19,14 @@ The nine first-parent pull request merges in `v0.4.1..455d7424` on `dev/v0.4.2`,
 | #668 | `48fc2f2b` | Fresh Antigravity CLI offer lists filter model picks. |
 | #669 | `eb4b733f` | Fresh usable quota precedes no-limits gateways in a row. Unknown settings keys are ignored. Token saver opens with `/setup shorten`. |
 | #670 | `066b7910` | Claude Code removes its nudge and setup proposes `autoCompactWindow`. Codex uses one handover band. |
-| #671 | `557fab87` | The start gate resolves literal Git `-C` paths. Shared-sandbox refusal notes say who can proceed. |
+| #671 | `557fab87` | The start gate resolves literal Git `-C` paths. The launcher prints a shared-sandbox notice on stderr before starting the delegate. |
 | #673 | `455d7424` | Setup describes user-run configuration in plain terms. Merge-check guidance clarifies when carry applies. |
 
 ## Release gate
 
 - [x] Grouped units merged. The full suite passed on CI at `455d7424`. Version code and security reviews approved with deferrable findings only.
 - [x] Prepare the dated changelog and all three manifests.
-- [ ] Close each diagram row with a diagrams pull request or owner deferral.
+- [x] Close each diagram row with a diagrams pull request or owner deferral. Rows closed by #675.
 - [ ] Check the README and final release head, including full-suite evidence and required review coverage.
 - [ ] Record owner approval to merge and tag `v0.4.2`.
 
