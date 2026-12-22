@@ -90,15 +90,30 @@ def run_one(name, argv, root, *, report=None):
         env['FNL_SHARED_SANDBOX_RUN'] = ''
     if os.environ.get('FNL_NO_RERUN') == 'off':
         env['FNL_NO_RERUN'] = 'off'
+    command = launch_argv(name, argv)
     if report is None:
-        done = subprocess.run(launch_argv(name, argv), cwd=root, env=env, check=False)
-    else:
-        done = subprocess.run(launch_argv(name, argv), cwd=root, env=env, check=False,
-                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-        if done.stdout:
-            report.extend((line, done.returncode != 0)
-                          for line in done.stdout.decode("utf-8", "replace").removesuffix("\n").split("\n"))
-    return done.returncode
+        return subprocess.run(command, cwd=root, env=env, check=False).returncode
+
+    tail = bytearray()
+    dropped = False
+    at_line_start = True
+    with subprocess.Popen(command, cwd=root, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as child:
+        while chunk := child.stdout.readline(REPORT_LIMIT):
+            if at_line_start and chunk.startswith(b'heavy_run: waiting on '):
+                print(chunk.decode('utf-8', 'replace').rstrip('\n'), flush=True)
+            else:
+                tail.extend(chunk)
+                if len(tail) > REPORT_LIMIT:
+                    del tail[:-REPORT_LIMIT]
+                    dropped = True
+            at_line_start = chunk.endswith(b'\n')
+        code = child.wait()
+    if dropped:
+        write_line(report, 'Earlier check output omitted; use --full.')
+        _, _, tail = tail.partition(b'\n')
+    if tail:
+        report.extend((line, code != 0) for line in tail.decode('utf-8', 'replace').removesuffix('\n').split('\n'))
+    return code
 
 
 def head(root):
