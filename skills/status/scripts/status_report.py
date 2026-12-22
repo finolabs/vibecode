@@ -189,9 +189,9 @@ def feature_rows(cwd, progress):
 
 
 def output_saving(session):
-    from usage import plugin_output_store
-
     try:
+        from usage import plugin_output_store
+
         output_store = plugin_output_store()
     except ImportError:
         return None
