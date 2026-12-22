@@ -1,8 +1,8 @@
 # Routing diagnostics
 
-With `--pr` and effective `release-branch` on in the matching checkout, a unit PR routes security only with `add=security`. A release PR routes security after the full suite passes at its head. It routes code only for uncovered commits, listed by short ID. Each early refusal names the stage and next action. To post security in parts, put `part=i/n` on the second line of each marker at the same head.
+With `--pr` and effective `release-branch` on in the matching checkout, a unit PR routes security only with `add=security`. A release PR routes security after the full suite passes at its head. It routes code only for uncovered commits, listed by short ID. Each early refusal names the stage and next action. To post code or security in parts, put `part=i/n` on the second line of each marker at the same head. A split counts once all its parts approve. A whole approval cannot replace an unfinished split of its kind at that head.
 
-For a release PR, `--rounds` treats a complete split as one baseline and lists the open ids from every part. With no baseline, review the whole version. Use `part=1/1` if one reviewer covers it after an earlier split or `REWORK`.
+For a release PR, `--rounds` treats a complete security split as one baseline and lists the open ids from every part. With no baseline, review the whole version. Use `part=1/1` if one reviewer covers it at a new head after an earlier split or `REWORK`.
 
 ## Host sections
 

@@ -560,6 +560,20 @@ class MergeCheckTest(unittest.TestCase):
         refused["createdAt"] = "2026-11-02T03:00:00Z"
         self.assertBlocked(dict(data, comments=[*data["comments"], refused]), "security part 1/2 review: latest verdict is REWORK")
 
+    def test_whole_approval_cannot_replace_an_unfinished_split_at_the_same_head(self):
+        for kind, other in (("code", "security"), ("security", "code")):
+            with self.subTest(kind=kind):
+                def part(value, time):
+                    body = report(kind, "APPROVE", HEAD).replace("model=synthetic", f"model=synthetic part={value}")
+                    return comment(body, at=f"2026-11-02T{time}:00:00Z")
+
+                comments = [comment(marker(other, "APPROVE")), part("1/4", "01")]
+                self.assertBlocked(pr(comments=comments), "missing part 2/4")
+                comments.append(part("1/1", "02"))
+                self.assertBlocked(pr(comments=comments), "missing part 2/4")
+                comments.extend(part(f"{index}/4", "03") for index in range(2, 5))
+                self.assertTrue(run(pr(comments=comments))[0])
+
     def test_large_auto_merge_report_keeps_verdict_and_has_full_advisories(self):
         from contextlib import redirect_stdout
 

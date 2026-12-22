@@ -1530,7 +1530,7 @@ def kind_round(comments, can_write, kind, h1, tip, checkout, ledger, fetch=True,
             return (version or not report.get("part")) and tied_report(report, literal, named)
 
         kept, _ = review_pr.candidates(comments, can_write, kind, [h0], eligible, walk or (lambda *_: True))
-        marker = review_pr.latest(kept)
+        marker = review_pr.latest_review(kept)
         if (marker is None or eligible(marker, marker["kind"], h0) is not True
                 or (version and not marker["ruled"])):
             raise Whole("no-baseline")
