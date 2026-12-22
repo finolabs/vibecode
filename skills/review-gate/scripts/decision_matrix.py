@@ -570,7 +570,7 @@ def legacy_runs(text, lines, kind, level, work_type=None, dispatcher=None, retry
     found, promoted = prefer_short_window(found, lines, describe)
     for index in promoted:
         found[index].why += ",5h-window-first"
-    return found
+    return prefer_metered(found, lines, lambda run: (run.agent, run.model) if run.drop is None else None)
 
 
 def legacy_review_installs(text, kind, level=None):
@@ -1755,6 +1755,43 @@ def quota_slot_drop(reasons):
     return min(reasons, key=lambda reason: reason != "out of quota")
 
 
+QUOTA_AGE_MINUTES = 30
+
+
+def prefer_metered(runnable, lines, describe):
+    """In a row, put usable fresh readings ahead of no-limits readings in their existing slots."""
+    unlimited = {match[1] for line in lines if (match := quota_probe.UNLIMITED.fullmatch(line))}
+    if not unlimited:
+        return runnable
+    current = quota_probe.now()
+    cutoff = current - timedelta(minutes=QUOTA_AGE_MINUTES)
+    fresh = []
+    for line in lines:
+        if match := quota_probe.READING.fullmatch(line):
+            try:
+                measured = quota_probe.timestamp(match[3])
+            except ValueError:
+                continue
+            if cutoff <= measured <= current:
+                fresh.append(line)
+    ordered, positions, metered, no_limits = list(runnable), [], [], []
+    for index, item in enumerate(runnable):
+        run = describe(item)
+        if run is None:
+            continue
+        member, model = run
+        if family_of(member) == "claude" and unlimited.intersection(install_labels(member)):
+            no_limits.append(item)
+        elif quota_of(fresh, member, model) == "ok":
+            metered.append(item)
+        else:
+            continue
+        positions.append(index)
+    for index, item in zip(positions, metered + no_limits):
+        ordered[index] = item
+    return ordered
+
+
 def prefer_short_window(runnable, lines, describe):
     """Keep the family's slot and use a later, equal install if cached readings favor its 5-hour window."""
     if not any(quota_probe.FRESH_CACHED.fullmatch(line) for line in lines):
@@ -2038,6 +2075,7 @@ def retry_result(ctx, row, level, work_type, ui, origin_now, retry_from):
     if phase is None or phase not in phases:
         return ["retry origin changed; restart"], None, None
     steps = sequence(ctx, row, level, phase, phases[phase])
+    steps = prefer_metered(steps, ctx.lines, lambda item: (item[1].members[0], item[1].model))
     lines = []
     position = None
     if origin == origin_now:
@@ -2416,6 +2454,7 @@ def matrix_answer(ctx, row, level, work_type=None, ui=False):
                 more += family_drops
             phase_drops = install_order(ctx, dedupe_drops(level_drops + more))
         drops += phase_drops
+        runnable = prefer_metered(runnable, ctx.lines, lambda item: (item[1], item[0].model))
         steps = step_ids(ctx, row, level, phase, cands)
         entries, seen = [], {}
         for cand, member, fell_back in runnable:
