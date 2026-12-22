@@ -1,6 +1,6 @@
 # Feature: Token saver (user scope)
 
-Needs: a converted install (`/setup convert`), since the setting lives only in `settings.json`. Token saver: shortens long tool output so the model reads fewer tokens. Optional and off until a yes here. Each question follows [interview.md](../interview.md). A default, timeout or auto-selected option never counts as the yes.
+Needs: a converted install (`/setup convert`), since the setting lives only in `settings.json`. Run `/setup shorten` to open these questions. Token saver shortens long tool output so the model reads fewer tokens. It is off until you approve it. Each question follows [interview.md](../interview.md). A default, timeout or auto-selected option never counts as the yes.
 
 The agent passes preview tokens and digests between commands. Never ask the user to type one. If the host denies the approved write, give the user one complete command to copy, with all paths and values filled in.
 

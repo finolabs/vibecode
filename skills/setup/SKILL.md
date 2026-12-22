@@ -12,6 +12,7 @@ argument-hint: "[project | doctor | <what to change>]"
 | none | Default or Advanced for user settings |
 | `project` | Default or Advanced for the repository holding the working folder |
 | `doctor` | `references/check.md`: the checks, then one fix per finding, each with its own approval; stop |
+| `shorten` | Token saver asks whether to shorten long tool output |
 | `<what to change>` | A sentence runs the flow for selected rows or grants |
 | `add <x>` / `check` | no alias; say: "The syntax is now `/setup <x>`." (`check`: `/setup doctor`); stop |
 
@@ -28,6 +29,7 @@ The words in this table work as the sentences they name, with no notice.
 | Word | Opens | Procedure |
 | --- | --- | --- |
 | `delegation` | helper, assignment, host config and runtime rows; parallel runs in `/setup project` | `features/delegation.md` |
+| `output` | `/setup shorten` | `features/output.md` |
 | `quota` | grant G13 | `features/quota.md` |
 | `afk` | grants G18 to G21 | `features/afk.md` |
 | `metrics` | grants G14, G15 | `features/metrics.md` |
