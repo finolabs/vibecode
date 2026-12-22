@@ -101,7 +101,7 @@ class OutputCutTest(unittest.TestCase):
             self.assertEqual(out.getvalue(), "")
             self.assertFalse(self.state.exists())
 
-        for area in (None, {}, {"enabled": False}, {"enabled": "true"}, {"enabled": True, "unknown": False}):
+        for area in (None, {}, {"enabled": False}, {"enabled": "true"}):
             with self.subTest(area=area):
                 self.settings(area)
                 silent()
@@ -118,6 +118,10 @@ class OutputCutTest(unittest.TestCase):
         with mock.patch.dict(os.environ, {"FNL_RUN_ROLE": "worker", "FNL_DISPATCH_ID": "d20261215-100956-0000"}):
             silent()
             self.assertEqual(self.startup("--output-cut-health"), self.start.WORKER_LINE)
+
+    def test_unknown_settings_key_keeps_token_saver_on(self):
+        self.settings({"enabled": True, "future_choice": False})
+        self.assertTrue(self.replacement(self.bash()))
 
     def test_protected_names_real_paths_and_dynamic_bash_paths(self):
         names = (
