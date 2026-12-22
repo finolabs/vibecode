@@ -4,6 +4,8 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 ## [Unreleased]
 
+- The Claude Code auto gate checks Bash branch and worktree starts against the checkout selected by literal Git `-C` paths. A path needing shell expansion, a missing directory or a final directory outside Git gives no decision.
+
 - Claude Code uses background compaction with PreCompact summary guidance. The compaction nudge is gone. Use `/setup compaction` to preview and separately approve an `autoCompactWindow`.
 - Codex uses one handover band (85% by default). The reminder tells the agent to save the `tidy` handover, write back decisions and lessons and continue while Codex compacts automatically. [Design](docs/specs/compaction-nudge.md)
 - Offer installs with fresh usable quota before no-limits gateways in the same routing row.
