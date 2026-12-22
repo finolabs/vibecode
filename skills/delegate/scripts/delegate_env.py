@@ -622,6 +622,10 @@ def main():
             drain = stage_event_drain(sandbox)  # before the child starts, so it holds nothing the child wrote
         guard = load_guard_config.configuration()
         stopped = None
+        if sandbox is not None:
+            print('delegate_env: the shared sandbox denies writes to project settings such as .agents/ '
+                  'and to .git/config. Route project settings edits and worktree creation to the coordinator or a run outside the '
+                  'shared sandbox.', file=sys.stderr, flush=True)
         if guard is None and cap is None:
             code = subprocess.call(argv, env=env, stdin=stdin)
         else:
