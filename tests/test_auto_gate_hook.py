@@ -924,7 +924,7 @@ auto_gate.fcntl.flock = contend
         else:
             script = folder / "ledger.py"
             args = ["start", "--project", "fixture", "--task", "fixture", "--kind", kind,
-                    "--grade", "easy", "--agent", "subagent", "--budget", "5", "--level", "1"]
+                    "--grade", "easy", "--agent", "claude", "--budget", "5", "--level", "1"]
         if kind == "review":
             from tests.test_route_pick import MACHINE
             self.config.write_text(self.config.read_text() + "\n" + MACHINE)
@@ -1319,13 +1319,12 @@ class HostRoleGateTest(unittest.TestCase):
         self.complete_file(doc, data={"content": "y" * 5992})
         self.assertEqual(self.markdown_count(), 12000)
         reason = self.deny(self.bash("printf more >> shared.md", **agent))
-        self.assertIn("--agent subagent", reason)
         self.assertIn("12,000 Markdown characters", reason)
         self.assertIn("12,000 Markdown characters", self.deny(self.file(doc, data={"content": "blocked"})))
 
     def test_dispatched_subagent_markdown_is_unlimited_and_does_not_charge_host(self):
         agent = {"agent_id": "fixture-agent"}
-        self.start()
+        self.historical_subagent_handoff()
         path = self.repo / "shared.md"
         command = "printf more >> shared.md"
         opaque = "fixture-script"
@@ -1416,7 +1415,7 @@ class HostRoleGateTest(unittest.TestCase):
         self.assertEqual(self.bash(command, kind="PostToolUse"), {})
         self.assertEqual(self.markdown_count(), 12007)
 
-        self.start()
+        self.historical_subagent_handoff()
         agent = {"agent_id": "fixture-agent"}
         command = f"mv {source} agent-move.md"
         self.assertEqual(self.bash(command, **agent), {})
@@ -1573,7 +1572,7 @@ class HostRoleGateTest(unittest.TestCase):
         target = self.repo / "tracked.txt"
         self.assertEqual(self.file(target), {})
         self.assertEqual(self.hook(self.payload("Skill", {"skill": controlled[0]})), {})
-        self.start()
+        self.historical_subagent_handoff()
         self.deny(self.file(target))
         self.deny(self.hook(self.payload("Skill", {"skill": controlled[0]})))
 
@@ -1934,30 +1933,42 @@ route_pick.routing_evidence = lambda text: ([{evidence!r}], {{"codex": {{"defaul
         self.assertEqual(self.bash(command, kind="PostToolUse", turn="next"), {})
         self.deny(self.file(self.repo / "tracked.txt", turn="next"))
 
-    def start(self, agent="subagent", *, cwd=None, branch=None, pick_kind="implement"):
+    def start(self, *, cwd=None, branch=None, pick_kind="implement"):
         result = self.run_script("ledger.py", "start", "--project", "fixture", "--task", "fixture",
-                                 "--kind", "implement", "--grade", "easy", "--agent", agent, "--budget", "5",
+                                 "--kind", "implement", "--grade", "easy", "--agent", "claude", "--budget", "5",
                                  "--level", "1", "--pick-kind", pick_kind,
                                  *(("--branch", branch) if branch else ()), cwd=cwd)
         self.assertEqual(result.returncode, 0, result.stderr)
         return result.stdout.strip()
 
+    def historical_subagent_handoff(self, *, cwd=None, branch=None, pick_kind="implement"):
+        """Seed the hook state from a legacy handoff while using the current ledger for lifecycle tests."""
+        ident = self.start(cwd=cwd, branch=branch, pick_kind=pick_kind)
+        seed = f"""import auto_gate
+checkout = auto_gate.checkout(os.getcwd())
+key = auto_gate.bucket(os.getcwd(), {branch!r})
+auto_gate.open_run({ident!r}, key, checkout.identity, True)
+raise SystemExit(0)
+"""
+        result = self.run_script("ledger.py", setup=seed, cwd=cwd)
+        self.assertEqual((result.returncode, result.stderr), (0, ""))
+        return ident
+
     def test_host_write_names_handoff_that_allows_the_same_call_as_subagent(self):
         command = "printf example > tracked.txt"
         reason = self.deny(self.bash(command))
         self.assertIn("ledger.py start --kind implement", reason)
-        self.assertIn("--agent subagent", reason)
-        self.start(branch="fixture-main")
+        self.historical_subagent_handoff(branch="fixture-main")
         self.assertEqual(self.bash(command, agent_id="fixture-agent"), {})
         self.deny(self.bash(command))
 
     def test_subagent_write_names_handoff_on_its_branch(self):
         command = "printf example > tracked.txt"
         actor = {"agent_id": "fixture-agent", "cwd": self.worktree}
-        self.start(branch="fixture-main")
+        self.historical_subagent_handoff(branch="fixture-main")
         reason = self.deny(self.bash(command, **actor))
-        self.assertIn("ledger.py start --kind implement --agent subagent", reason)
-        self.start(branch="fixture-linked", cwd=self.worktree)
+        self.assertIn("Return the work to the host to route to an implementation runner.", reason)
+        self.historical_subagent_handoff(branch="fixture-linked", cwd=self.worktree)
         self.assertEqual(self.bash(command, **actor), {})
 
     def test_skill_denial_names_handoff_that_allows_the_skill(self):
@@ -1967,8 +1978,8 @@ route_pick.routing_evidence = lambda text: ([{evidence!r}], {{"codex": {{"defaul
         self.assertIn("ledger.py start --kind implement", reason)
         self.assertIn("--pick-kind plan", reason)
         event = self.payload("Skill", data, agent_id="fixture-agent")
-        self.assertIn("ledger.py start --kind implement --agent subagent", self.deny(self.hook(event)))
-        self.start(branch="fixture-main", pick_kind="plan")
+        self.assertIn("Return the work to the host to route to an implementation runner.", self.deny(self.hook(event)))
+        self.historical_subagent_handoff(branch="fixture-main", pick_kind="plan")
         self.assertEqual(self.hook(event), {})
 
     def test_record_refusals_name_the_owner_command_that_opens_the_write(self):
@@ -2006,11 +2017,11 @@ route_pick.routing_evidence = lambda text: ([{evidence!r}], {{"codex": {{"defaul
                 self.execute_bash(command)
                 observed = self.bash(command, kind="PostToolUse", **event)["additionalContext"]
                 pause = self.deny(self.bash(command, **event))
-                step = "/delegate host" if not actor else "ledger.py start --kind implement --agent subagent"
+                step = "/delegate host" if not actor else "Return the work to the host to route to an implementation runner."
                 self.assertIn(step, observed)
                 self.assertIn(step, pause)
                 if actor:
-                    self.start(branch="fixture-main")
+                    self.historical_subagent_handoff(branch="fixture-main")
                 else:
                     self.prompt("/delegate host finish the fixture", turn=turn)
                 self.assertEqual(self.bash(command, **event), {})
@@ -2084,9 +2095,9 @@ route_pick.routing_evidence = lambda text: ([{evidence!r}], {{"codex": {{"defaul
         one, two = self.repo / "tracked.txt", self.worktree / "tracked.txt"
         agent = {"agent_id": "fixture-agent"}
         self.deny(self.file(one, **agent))
-        other = self.start(agent="claude", cwd=self.worktree)
+        other = self.start(cwd=self.worktree)
         self.deny(self.file(two, **agent))
-        ident = self.start()
+        ident = self.historical_subagent_handoff()
         self.assertEqual(self.file(one, **agent), {})
         self.assertEqual(self.bash("printf example > " + shlex.quote(str(one)), **agent), {})
         self.deny(self.file(two, **agent))
@@ -2094,7 +2105,7 @@ route_pick.routing_evidence = lambda text: ([{evidence!r}], {{"codex": {{"defaul
         failed = self.run_script("ledger.py", "finish", ident, "--outcome", "error")
         self.assertEqual(failed.returncode, 0, failed.stderr)
         self.deny(self.file(one, **agent))
-        ident = self.start()
+        ident = self.historical_subagent_handoff()
         end = self.run_script("delegate_env.py", setup=f"import delegate_env\nassert delegate_env.record_ended(7, {ident!r})\nraise SystemExit(0)")
         self.assertEqual((end.returncode, end.stdout, end.stderr), (0, "", ""))
         self.deny(self.file(one, **agent))
@@ -2191,7 +2202,7 @@ raise SystemExit(0)
                          warning["additionalContext"])
         self.deny(self.bash("fixture-other"))
         self.assertEqual(self.bash("fixture-other", turn="next"), {})
-        self.start()
+        self.historical_subagent_handoff()
         self.assertEqual(self.bash("fixture-other"), {})
         self.deny(self.bash("printf example > " + shlex.quote(str(target))))
 
@@ -2281,7 +2292,7 @@ auto_gate.open_run("fixture-handoff", checkout.branch(), checkout.identity, True
         self.git("merge", "--no-edit", "fixture-linked")
         self.assertEqual(self.bash(command, kind="PostToolUse"), {})
 
-        self.start()
+        self.historical_subagent_handoff()
         command = "fixture-saved script"
         self.assertEqual(self.bash(command), {})
         target.write_text("A delegate may be writing now\n")
