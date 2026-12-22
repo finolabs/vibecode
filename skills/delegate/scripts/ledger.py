@@ -2816,7 +2816,7 @@ def process_cwd_reason(sweep, path, end):
     try:
         done = subprocess.run([lsof, "-nP", "-d", "cwd", "-F0n"], env={"LC_ALL": "C"},
                               capture_output=True, timeout=remaining)
-        if done.returncode != 0 or done.stderr:
+        if done.returncode not in (0, 1):
             return unknown
         folders = [codecs.escape_decode(field[1:])[0] for field in done.stdout.split(b"\0")
                    if field.startswith(b"n")]
