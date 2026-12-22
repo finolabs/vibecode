@@ -34,7 +34,7 @@ The signal is metadata the plugin's own scripts read. It is not a security bound
 ## A2. Hooks in worker mode
 
 - **Session start** (`session_start.py`, Claude Code and Codex) prints only this fixed line and nothing else: `Delegated run: follow the brief; skip coding-router; do not run merge_check.py or gh pr; the coordinator owns gates and reviews. In a delegated run, run every command in the foreground. Never start a background command or end your turn while one runs. Commit before you report.` No router reminder, user-only line, plugin state, quota, ledger, parallel slots, away or overlay text, checkout warning, session id, context counts, compaction title or handover. It never prints the dispatch id.
-- **Compaction nudge** (`compact_nudge.py`, Claude Code and Codex) prints nothing. A worker's context is the coordinator's to manage through the budget and the brief.
+- **Compaction nudge** (`compact_nudge.py`, Codex) prints nothing. A worker's context is the coordinator's to manage through the budget and the brief.
 - **Update notice** (`update_check.py` with no arguments, the session-start hook) prints nothing and starts no fetch worker. Its other commands (`status`, `whats-new`, `target` and the rest) are unchanged; a worker has no reason to run them.
 - No hook blocks. Every one of them exits 0.
 

@@ -67,7 +67,6 @@ class ManifestTest(unittest.TestCase):
             ("PostToolUse", "^(Bash|Read|WebFetch|mcp__.+__.+)$", "output_cut_hook.py", (), 5, None),
             ("UserPromptSubmit", None, "metrics_hook.py", (), 5, True),
             ("UserPromptSubmit", None, "open_dispatch_nudge.py", (), 5, None),
-            ("UserPromptSubmit", None, "compact_nudge.py", (), 5, None),
             ("Stop", None, "proof_nudge.py", (), 5, None),
             ("Stop", None, "afk_stop_hook.py", (), 5, None),
             ("PermissionRequest", None, "afk_permit_hook.py", (), 5, None),

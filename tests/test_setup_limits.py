@@ -342,9 +342,9 @@ class ConsentInventoryTests(unittest.TestCase):
 
     def test_threshold_row_keeps_one_advisory_recommendation(self):
         feature = (REFS / "features/compaction.md").read_text().split("## Native threshold", 1)[1].split("## Context", 1)[0]
-        self.assertIn("assumes 400K (400,000 tokens)", feature)
-        self.assertIn("under the one approval", feature)
-        self.assertLess(feature.index("assumes 400K"), feature.index("Recommended threshold"))
+        self.assertIn("Recommended threshold", feature)
+        self.assertIn("preview the change and ask for its own explicit yes", feature)
+        self.assertIn("Approval of the main setup table does not approve this preview", feature)
         self.assertIn("never preselected or prefilled", feature)
         # The suggested numbers live in one place, marked advisory.
         details = (REFS / "compaction-details.md").read_text()

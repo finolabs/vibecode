@@ -4,6 +4,9 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 ## [Unreleased]
 
+- Claude Code uses background compaction with PreCompact summary guidance. The compaction nudge is gone. Use `/setup compaction` to preview and separately approve an `autoCompactWindow`.
+- Codex uses one handover band (85% by default). The reminder tells the agent to save the `tidy` handover, write back decisions and lessons and continue while Codex compacts automatically. [Design](docs/specs/compaction-nudge.md)
+
 ## [0.4.1] - 2026-12-21
 
 ### Setup and updates

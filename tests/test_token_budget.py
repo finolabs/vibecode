@@ -67,8 +67,7 @@ HOST_STARTUP = {
 # Coverage limit: these are measured from the hooks' source constants, not from their emission sites, so text a
 # hook appends where it prints is not counted (spec "CI follow-up").
 HOOK_CEILINGS = {
-    "compact_nudge.py (Claude Code prompt)": 81.95,          # 74.5
-    "compact_nudge.py --host codex (Codex prompt)": 80.025,  # 72.75
+    "compact_nudge.py --host codex (Codex prompt)": 34.1,    # 31
     "open_dispatch_nudge.py fixed text": 41.8,               # 38
     "metrics_hook.py router reminder": 46.2,                 # 42
     "merge_notice_hook.py": 114.95,                          # 104.5
@@ -314,8 +313,6 @@ def output_health_size():
 
 def measure_hooks():
     nudge, _ = constants("compact_nudge.py")
-    # Pinned synthetic renderings: a two-digit band percent, the 400K assumed threshold on Claude Code, and a
-    # five-character size with the auto-compact threshold on Codex (the spec's longest renderings).
     dispatch, _ = constants("open_dispatch_nudge.py")
     merge, _ = constants("merge_notice_hook.py")
     away, _ = constants("away_gate_hook.py")
@@ -324,8 +321,7 @@ def measure_hooks():
     host = auto["HOST_STEP"] + auto["OWNER_STEP"] + auto["START_HELP"]
     subagent = auto["SUBAGENT_STEP"] + auto["START_HELP"]
     return {
-        "compact_nudge.py (Claude Code prompt)": size(nudge["MESSAGE"].format("90", "400K", nudge["ASSUMED"])),
-        "compact_nudge.py --host codex (Codex prompt)": size(nudge["MESSAGE"].format("90", "1.25M", nudge["THRESHOLD"])),
+        "compact_nudge.py --host codex (Codex prompt)": size(nudge["MESSAGE"]),
         "open_dispatch_nudge.py fixed text": size(dispatch["LINE"].replace("{count}", "").replace("{ids}", "")),
         "metrics_hook.py router reminder": size(constants("metrics_hook.py")[0]["REMINDER"]),
         "merge_notice_hook.py": max(size(merge[k]) for k in ("LINE", "MANUAL_LINE", "OFF_LINE")),

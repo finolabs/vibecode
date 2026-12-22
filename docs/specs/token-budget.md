@@ -52,8 +52,7 @@ No bundled hook adds model-facing text on every prompt or on every tool call. Th
 
 | Host and event | Hook | Largest text payload | Ceiling | When it can print |
 | --- | --- | ---: | ---: | --- |
-| Claude Code prompt | `compact_nudge.py` | 74.5 | 81.95 | One nudge per threshold band. Longest rendering uses the 400K assumed auto-compact threshold. |
-| Codex prompt | `compact_nudge.py --host codex` | 72.75 | 80.025 | One nudge per threshold band after hook trust. Longest rendering uses a five-character size and `auto-compact threshold`. |
+| Codex prompt | `compact_nudge.py --host codex` | 31 | 34.1 | One fixed handover reminder per threshold cycle after hook trust. |
 | Claude Code prompt | `open_dispatch_nudge.py` | 38 fixed | 41.8 | Overdue or ended dispatches without outcomes. Count and up to five IDs are variable. Five synthetic IDs and a count of five give a 66.5 payload. |
 | Claude Code prompt and matched tools | `metrics_hook.py` | 42 | 46.2 | Prompt handling is silent. The router reminder is limited to an eligible first edit without a router receipt (62.5 stdout with JSON). |
 | Codex matched tools | `metrics_hook.py --host codex` | 0 | — | No tool-event message on Codex. |
