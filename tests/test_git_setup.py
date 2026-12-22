@@ -124,15 +124,17 @@ class GitSetupTest(unittest.TestCase):
         parent = self.configure_ignores(keep + '\n'.join(rules) + '\n')
         self.write('original.txt', 'unstaged and unrelated\n')
         before = self.snapshot()
-        preview, digest = self.preview()
+        preview, _ = self.preview()
         self.assertEqual(before, self.snapshot())
-        self.assertIn('Change [ignore:8]', preview)
+        self.assertIn('Keep [ignore:8]', preview)
         self.assertNotIn('.finolabs/vibecode/settings.json', preview)
         for path in paths:
             self.assertIn(json.dumps(path), preview)
         for start, rule in enumerate(rules, 5):
             self.assertIn(f'Remove .gitignore line {start} {json.dumps(rule)}', preview)
-        applied = self.apply(digest)
+        choices = [arg for index in range(5, 5 + len(rules)) for arg in ('--only', f'ignore:{index}')]
+        _, digest = self.preview(*choices)
+        applied = self.apply(digest, *choices)
         self.assertEqual(self.git('log', '-1', '--format=%s'), git_setup.COMMIT)
         self.assertEqual(self.git('diff-tree', '--no-commit-id', '--name-only', '-r', 'HEAD'), '.gitignore')
         self.assertEqual(self.git('rev-parse', 'HEAD^'), parent)
@@ -244,15 +246,17 @@ class GitSetupTest(unittest.TestCase):
         self.assertIn('.claude/private-notes.txt', self.git('ls-files', '--others', '--exclude-standard'))
 
     def test_token_bearing_paths_require_explicit_selection(self):
-        self.configure_ignores('.mcp.json\n.codex/\n')
-        self.write('.mcp.json')
-        self.write('.codex/config.toml')
+        rules = '.mcp.json\n.codex/\n.claude/settings.json\n'
+        self.configure_ignores(rules)
+        for path in ('.mcp.json', '.codex/config.toml', '.claude/settings.json'):
+            self.write(path)
         output, digest = self.preview()
-        self.assertIn('Keep [ignore:1]', output)
-        self.assertIn('Keep [ignore:2]', output)
-        self.assertEqual(output.count('can hold tokens'), 2)
+        for index in range(1, 4):
+            self.assertIn(f'Keep [ignore:{index}]', output)
+        self.assertEqual(output.count('can hold tokens'), 3)
+        self.assertTrue(git_setup.token_path('.claude/settings.local.json'))
         self.apply(digest)
-        self.assertEqual((self.repo / '.gitignore').read_text(), '.mcp.json\n.codex/\n')
+        self.assertEqual((self.repo / '.gitignore').read_text(), rules)
 
     def test_commit_timeout_uses_a_separate_undo_budget(self):
         self.configure_ignores('CLAUDE.md\n')
