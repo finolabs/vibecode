@@ -1136,7 +1136,8 @@ class HostRoleGateTest(unittest.TestCase):
                    "notes/adr/0001.md", "decisions/design.md", "docs/context/terms.md", "docs/CONTEXT.md",
                    "ignored/draft.py", "README.md", "CHANGELOG.md", "docs/file.md", "specs/plan.md", "specs/tasks.md",
                    "specs/research.md", "specs/data-model.md", "specs/quickstart.md", "specs/contracts/tracked.md",
-                   "specs/CLAUDE.md", ".finolabs/AGENTS.md", "ignored/AGENTS.override.md")
+                   "specs/CLAUDE.md", ".finolabs/AGENTS.md", "ignored/AGENTS.override.md",
+                   ".finolabs/agents/example.md", "ignored/rules/example.md")
         denied = ("src/module.py", "docs/entry.mdx", "specs/ui.html", "samples/voice.wav", "samples/video.mp4",
                   "data/new.csv", "specs/rules/extra.md", "specs/SKILL.md", "skills/example/scripts/run.py")
         for root in (self.repo, self.worktree):

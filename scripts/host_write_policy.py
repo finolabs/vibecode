@@ -37,11 +37,13 @@ def write_policy(path, checkout, ignored):
         return "allow"
     if markdown and ".git" in folders:
         return "hold"
+    if ".git" not in relative.parts and ((folders and folders[0] == ".finolabs") or ignored(relative)):
+        return "allow"
     if markdown and (name.lower() == "skill.md" or any(folder.lower() in ("rules", "agents") for folder in folders)
                      or in_instruction_directory(folders, RULE_DIRS)):
         return "instruction"
     if markdown or not instruction_path(relative):
-        if (folders and folders[0] == ".finolabs") or name == "CONTEXT.md":
+        if name == "CONTEXT.md":
             return "allow"
         if markdown:
             if "specs" in folders:
@@ -49,8 +51,6 @@ def write_policy(path, checkout, ignored):
                     return "allow"
             elif folders[:2] == (".specify", "memory") or {"adr", "decisions", "context"}.intersection(folders):
                 return "allow"
-        if ignored(relative):
-            return "allow"
     if markdown:
         return "markdown"
     return "document" if relative.suffix.lower() in MINOR_EXTENSIONS else "hold"
