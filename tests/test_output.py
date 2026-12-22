@@ -96,6 +96,21 @@ class OutputTest(unittest.TestCase):
             self.assertLessEqual(len(result.encode()), 4096)
             self.assertRegex(result, r'\[\d+ bytes omitted\. Use --full\.\]')
 
+    def test_find_and_list_include_codex_temporary_output(self):
+        os.environ['TMPDIR'] = str(self.base)
+        temporary = self.base / output_store.TEMP_PARENT / output_store.STORE
+        temporary.parent.mkdir(mode=0o700)
+        temporary.mkdir(mode=0o700)
+        self.saved('temporary needle', '2-log.txt', folder=temporary / self.folder.name)
+        self.saved('canonical needle')
+
+        found = self.ok('find', 'needle', '--session', self.session)
+        self.assertIn('temporary needle', found)
+        self.assertIn('canonical needle', found)
+        listed = self.ok('list', '--project')
+        self.assertIn('  1  log', listed)
+        self.assertIn('  2  log', listed)
+
     def test_find_with_fts_and_fallback(self):
         self.saved('ordinary line\nNEAR a needle "*" -\n')
         fts = self.ok('find', 'NEAR', 'needle')
