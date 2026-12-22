@@ -149,7 +149,7 @@ class SettingsHooksE2a(E2aRoot):
         self.assertEqual(heavy, HEAVY_DENIAL.decode() if on else "")
         self.assertEqual(stopped, json.dumps(STOP, separators=(",", ":")) + "\n" if on else "{}\n")
         self.assertEqual(nudge, MESSAGE)
-        self.assertEqual(self.nudge_mark.read_text(), "90000088" if on else "90000085")
+        self.assertEqual(self.nudge_mark.read_text(), "90000070" if on else "90000085")
         self.assertIn("Delegation mode: " + ("auto" if on else "suggest") + "\n", start)
         self.assertEqual("coding-router" in start, not on)
         self.assertNotIn("settings invalid:", start)
