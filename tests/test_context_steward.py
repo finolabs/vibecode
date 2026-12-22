@@ -99,10 +99,10 @@ class ContextStewardTest(unittest.TestCase):
         self.assertIn("references/context-pressure.md", hygiene)
         hygiene += (folder / "references/context-pressure.md").read_text()
         hygiene += (folder / "references/context-settings.md").read_text()
-        for phrase in ("prepare", "context_steward.py", "handover_state.py", "judge.py",
-                       "host enforces", "advisory, agent judgment", "unverified on every host", "standalone",
-                       "Only when the script says `compact`", "then run `context_steward.py check` again",
-                       "small host model", "unvalidated"):
+        for phrase in ("prepare", "context_steward.py", "handover_state.py",
+                       "host enforces", "advisory, agent judgment", "standalone",
+                       "Save it at milestones", "when the Codex handover reminder fires",
+                       "Only when the user wants a manual compaction", "let the host compact"):
             self.assertIn(phrase, hygiene)
         self.assertNotIn("fnl-steward", hygiene)
         delegate = (ROOT / "skills/delegate/SKILL.md").read_text()
