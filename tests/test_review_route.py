@@ -2347,6 +2347,15 @@ class VersionRouteTest(unittest.TestCase):
         self.assertTrue(lines[0].startswith("version-security:"), lines)
         uncovered = self.repo.commit({"later.py": "uncovered\n"})
         self.repo.release([])
+        unit["state"] = "OPEN"
+        code, lines, _ = self.route(1, "code")
+        self.assertEqual(code, 1)
+        self.assertTrue(lines[0].startswith("build:"), lines)
+        unit["state"] = "CLOSED"
+        code, lines, _ = self.route(1, "code")
+        self.assertEqual(code, 1)
+        self.assertTrue(lines[0].startswith("version-test:"), lines)
+        self.repo.receipt()
         self.assertEqual(self.route(1, "code"), (0, ["claude agent capability"], f"uncovered commit: {uncovered[:12]}\n"))
 
     def test_security_routing_finishes_missing_parts_before_an_open_fix(self):
