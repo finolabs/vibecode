@@ -1,5 +1,7 @@
 # Host subagent review
 
+Status: implemented; for 0.4.2, with local routing, ledger and merge fixtures. Live host subagent dispatch is unverified.
+
 The owner scoped this change to 0.4.2 on 18/12/2026 and approved the rule on 22/12/2026. A coordinator can use a fresh in-session review context before asking the owner to wait or grant an exception.
 
 ## Routing and quota
