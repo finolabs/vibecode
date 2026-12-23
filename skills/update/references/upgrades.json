@@ -959,7 +959,7 @@
         {
           "id": "0.4.3/claude-5-6-defaults",
           "kind": "setup",
-          "text": "Saved matrices keep Claude 5.5 where selected. For Claude 5.6, run /setup scan, then /setup delegation. Keep Opus 5.5 if your organization can use neither 30-day retention nor zero data retention.",
+          "text": "Saved Claude 5.5 selections stay. For 5.6, run /setup scan, then /setup delegation. Keep Opus 5.5 if neither 30-day nor zero data retention is available to your organization.",
           "setup": "/setup delegation"
         }
       ]
