@@ -30,7 +30,7 @@ DISPOSITION = re.compile(r'^(?:#{3,6}[ \t]+)?(?:\*\*)?(fix[ -]now|defer|reject):
 # Reported, never refused: a brief written before 0.4.0 has no level line (docs/specs/review-convergence.md), and one
 # from an older coordinator has no round line (docs/specs/review-rounds.md 5.4); a review brief without the generated
 # brief's Need section or a test-module count in its budget warns (docs/specs/review-scope.md E2).
-WARNINGS = {'rule_7_test_level', 'rule_8_round', 'rule_9_need', 'rule_9_budget'}
+WARNINGS = {'rule_7_test_level', 'rule_8_round', 'rule_9_need', 'rule_9_budget', 'rule_8_verify_options'}
 MODULE_COUNT = re.compile(r'\b[0-9]+ test modules?\b', re.I)
 LIST_ITEM = re.compile(r'^( {0,3})(?:[-+*]|[0-9]+[.)])[ \t]+\S')
 
@@ -113,6 +113,23 @@ def final_verify_ok(lines, raw):
     if first.startswith('None.') or any(line.strip() == 'Level: 0' for line in lines[start:end]):
         return True
     return any(runs_verify(raw[i], lines[i] != raw[i]) for i in range(start, end))
+
+
+VERIFY_OPTIONS = re.compile(r"(?<!\S)--(brief|base|head|complete-host)(?==|\s|$)")
+
+
+def verify_option_warnings(lines, raw):
+    for i, line in enumerate(raw):
+        if not runs_verify(line, lines[i] != line):
+            continue
+        command = line
+        end = i
+        while raw[end].rstrip().endswith("\\") and end + 1 < len(raw):
+            end += 1
+            command += " " + raw[end]
+        options = set(VERIFY_OPTIONS.findall(command.split("verify_claim.py", 1)[1].replace("`", "")))
+        if "complete-host" not in options and not {"brief", "base", "head"} <= options:
+            yield "rule_8_verify_options", i + 1
 
 
 KIND_HEADING = re.compile(r'###[ \t]+(code|security|docs|ui)[ \t]*')
@@ -269,6 +286,7 @@ def lint(text, filename=''):
     advice_or_review = not rework and any(p.search(t) for p in (REVIEW, ADVICE) for t in (title, filename))
     if '## Tests to run' in lines and not advice_or_review and not final_verify_ok(lines, raw):
         errors.append(('rule_8_final_verify', lines.index('## Tests to run') + 1))
+    errors.extend(verify_option_warnings(lines, raw))
     batch_line = next((i for i, line in enumerate(lines, 1) if line.rstrip() == 'Batch: mechanical'), None)
     if batch_line is not None:
         for label, rule in (('Plan acknowledgment:', 'rule_b3_plan_acknowledgment'),

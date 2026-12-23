@@ -73,7 +73,7 @@ Read skills, references, briefs, handovers, host config and scoped instructions 
 Base and new commit SHAs, the test output, uncommitted files, open points.
 ```
 
-**Secrets and environments.** Run `python3 -I <this skill folder>/scripts/brief_check.py <brief>` before dispatch. This rule-1 lint requires the headings, the environment constraint and the worker constraint (`rule_1_worker`; a review brief keeps the line and says otherwise in its task), the foreground constraint (`rule_1_foreground`), and a final `verify_claim.py` step in an implementation brief's tests (`rule_8_final_verify`; not for advice, review or level 0), and refuses rule-4 secret patterns; diagnostics name only the rule and line. It is a lint, not the allowlist control.
+**Secrets and environments.** Run `python3 -I <this skill folder>/scripts/brief_check.py <brief>` before dispatch. This rule-1 lint requires the headings, the environment constraint and the worker constraint (`rule_1_worker`; a review brief keeps the line and says otherwise in its task), the foreground constraint (`rule_1_foreground`), and a final `verify_claim.py` step in an implementation brief's tests (`rule_8_final_verify`; not for advice, review or level 0), warns if the verification command omits `--brief`, `--base` or `--head` (`rule_8_verify_options`), and refuses rule-4 secret patterns; diagnostics name only the rule and line. It is a lint, not the allowlist control.
 
 **Multi-unit mechanical batches only.** Add these standalone lines outside code fences to the batch brief. Omit them for ordinary briefs, including individual pilot units.
 
@@ -91,4 +91,4 @@ The pre-dispatch `brief_check.py` refuses a marked brief if either field has no 
 
 **Test level.** `## Tests to run` has exactly one line `Level: <0 to 4>`, outside code fences; levels 3 and 4 also need a filled `Question:`, `Cost:` and `Stop:` line there. Otherwise the lint prints `warning rule_7_test_level` and still accepts the brief; fix the line before dispatch (advisory). Whether the level fits the change is agent judgment (advisory).
 
-**Unreadable briefs.** `rule_1_unreadable line=1` means the file could not be read safely: unreadable, invalid UTF-8, over 8 MiB, containing NUL, an unsupported escape, a C1 control or a Unicode format character (category Cf, including a zero-width joiner or BOM). One leading BOM is stripped before linting; any later BOM remains unreadable. These characters make a log `not_scanned`.
+**Unreadable briefs.** `rule_1_unreadable line=1` means the file could not be read safely: unreadable, invalid UTF-8, over 8 MiB, containing NUL, an unsupported escape, a C1 control or a Unicode format character (category Cf, including a zero-width joiner or BOM). One leading BOM is stripped before linting; any later BOM remains unreadable.

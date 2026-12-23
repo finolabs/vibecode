@@ -54,6 +54,48 @@ class LogScanTest(unittest.TestCase):
         self.assertIn(main / '.finolabs' / 'logs', log_scan.run_log_folders(tree))
         self.assertIsNone(log_scan.main_checkout(Path(self.tmp.name).resolve() / 'logs'))
 
+    def test_cli_uses_the_main_worktree_log_folder(self):
+        import subprocess
+        main = Path(self.tmp.name).resolve() / 'main'
+        tree = main.with_name('linked')
+        main.mkdir()
+        git = ['git', '-c', 'user.name=t', '-c', 'user.email=t@example.com']
+        subprocess.run([*git, 'init', '-q'], cwd=main, check=True)
+        subprocess.run([*git, 'commit', '-q', '--allow-empty', '-m', 'init'], cwd=main, check=True)
+        subprocess.run([*git, 'worktree', 'add', '-q', str(tree)], cwd=main, check=True)
+        logs = main / '.finolabs' / 'logs'
+        logs.mkdir(parents=True, mode=0o700)
+        log = logs / 'fixture.log'
+        log.write_text('ordinary output')
+        os.utime(log, (time.time() - 120, time.time() - 120))
+        with mock.patch.object(log_scan.Path, 'cwd', return_value=tree):
+            self.assert_output(self.cli('scan', str(log)), (0, 'no_findings file=1\n'))
+            self.assert_output(self.cli('show', str(log)), (0, 'ordinary output'))
+            self.assertEqual(self.cli('redact', str(log))[0], 0)
+            link = logs / 'link.log'
+            link.symlink_to(log)
+            self.assert_output(self.cli('scan', str(link)), (1, 'not_scanned file=1\n'))
+            warning = io.StringIO()
+            with contextlib.redirect_stderr(warning):
+                self.assertEqual(self.cli('scan', str(tree / 'outside.log'))[0], 1)
+            self.assertEqual(warning.getvalue(),
+                             "refused: the log is outside this repository's run-log folders\n")
+
+    def test_known_claude_metadata_requires_both_name_and_shape(self):
+        import json
+        import random
+        fields = {'session_id': '99af3669-425b-495f-8ea5-2ed179780a88',
+                  'credential_expires_at': '2026-12-23T10:42:00.000Z'}
+        self.write(json.dumps({'type': 'result', 'is_error': False, **fields}))
+        self.assertEqual(log_scan.scan(self.log)['status'], 'no_findings')
+        random_value = ''.join(random.Random(7).choices('abcdefghijklmnopqrstuvwxyz0123456789', k=40))
+        for name, value in fields.items():
+            for other in (random_value, value + '-extra'):
+                self.write(json.dumps({name: other}))
+                self.assertEqual([hit['kind'] for hit in log_scan.scan(self.log)['hits']], ['named_token'])
+        with self.assertRaises(ValueError):
+            sp.findings('ordinary\u200b output')
+
     def test_an_empty_log_is_not_scanned(self):
         self.write(b'')
         self.assertEqual(log_scan.scan(self.log)['status'], 'not_scanned')
@@ -225,14 +267,39 @@ class LogScanTest(unittest.TestCase):
         self.assertEqual(log_scan.scan(self.log)['status'], 'findings')
         self.assertFalse(key[2:] in self.cli('show', str(self.log))[1], 'normalized secret exposed')
 
-    def test_unsupported_escapes_c1_and_format_characters_refuse(self):
-        samples = [self.planted()[:6] + char + self.planted()[6:]
-                   for char in ('\x1b', '\x1bX', '\x85', '\u200b', '\u200d', '\ufeff')]
-        samples.append(self.planted() + '\x1b[')
+    def test_unsupported_escapes_and_c1_refuse_but_format_characters_scan(self):
+        key = self.planted()
+        samples = [key[:6] + char + key[6:] for char in ('\x1b', '\x1bX', '\x85')]
+        samples.append(key + '\x1b[')
         for text in samples:
             self.write(text)
             self.assertEqual(log_scan.scan(self.log)['status'], 'not_scanned')
             self.assert_output(self.cli('show', str(self.log)), (2, 'not_scanned\n'))
+
+        for char in ('\u200b', '\u200d', '\ufeff'):
+            before = 'ordinary' + char + '\n'
+            for ansi in ('', '\x1b[31m'):
+                split_key = key[:2] + ansi + key[2:6] + char + key[6:]
+                self.write(before + split_key + '\n')
+                result = log_scan.scan(self.log)
+                self.assertEqual(result['status'], 'findings')
+                self.assertIn((2, len(before), len(before) + len(split_key)),
+                              [(hit['line'], hit['start'], hit['end']) for hit in result['hits']])
+                escaped = f'\\u{ord(char):04x}'
+                for flags in ((), ('--full',)):
+                    self.assert_output(self.cli('show', str(self.log), *flags),
+                                       (0, f'ordinary{escaped}\n[REDACTED]\n'))
+                log_scan.redact(self.log, yes=True, digest=result['digest'])
+                self.assert_output(self.log.read_text(), before + '[REDACTED]\n')
+
+    def test_format_characters_in_clean_log_are_visible_in_terminal_views(self):
+        self.write('ordinary\u180e output\u200d continues\u202e\n')
+        expected = 'ordinary\\u180e output\\u200d continues\\u202e\n'
+        self.assert_output(self.cli('scan', str(self.log)), (0, 'no_findings file=1\n'))
+        for flags in ((), ('--full',)):
+            self.assert_output(self.cli('show', str(self.log), *flags), (0, expected))
+        with mock.patch.object(log_scan, 'REPORT_LIMIT', 1):
+            self.assert_output(self.cli('show', str(self.log)), (0, 'no_findings\n' + expected))
 
     def test_additional_secret_forms_and_safe_names(self):
         value = 'fixture' * 4
@@ -310,7 +377,7 @@ class LogScanTest(unittest.TestCase):
         self.write('\ufeffordinary\n')
         self.assertEqual(log_scan.scan(self.log)['status'], 'no_findings')
         self.write('\ufeff\ufeffordinary')
-        self.assertEqual(log_scan.scan(self.log)['status'], 'not_scanned')
+        self.assert_output(self.cli('show', str(self.log)), (0, '\\ufeff\\ufeffordinary'))
 
     def test_match_cap_redacts_whole_log(self):
         self.write((self.planted() + '\n') * sp.MAX_MATCHES)

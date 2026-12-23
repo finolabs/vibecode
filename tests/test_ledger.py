@@ -57,6 +57,37 @@ class LedgerTest(unittest.TestCase):
                 records.append(dict(event="ended", id=dispatch, ts=(started + timedelta(minutes=1)).isoformat(timespec="seconds"), exit=7))
         self.path.write_text("".join(json.dumps(row) + "\n" for row in records))
 
+    def test_finish_records_only_supported_blocked_causes(self):
+        dispatch = self.run_ledger(*START).stdout.strip()
+        for outcome, cause in (('error', 'login'), ('blocked', 'other')):
+            result = self.run_ledger('finish', dispatch, '--outcome', outcome, '--blocked-by', cause, check=False)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(len(self.records()), 1)
+        self.run_ledger('finish', dispatch, '--outcome', 'blocked', '--blocked-by', 'login')
+        self.assertEqual(self.records()[-1]['blocked_by'], 'login')
+
+    def test_scan_message_follows_a_successful_append(self):
+        spec = importlib.util.spec_from_file_location('fixture_ledger', LEDGER)
+        ledger = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(ledger)
+        args = ledger.build_parser().parse_args(['finish', 'fixture', '--outcome', 'rejected', '--retro'])
+        records = ({'fixture': {'agent': 'codex', 'kind': 'implement'}}, {})
+        for error in (OSError('fixture failure'), None):
+            warning = io.StringIO()
+            def append(record):
+                self.assertEqual(warning.getvalue(), '')
+                if error:
+                    raise error
+            with mock.patch.object(ledger, 'load', return_value=records), \
+                    mock.patch.object(ledger, 'finish_evidence', return_value={}), \
+                    mock.patch.object(ledger, 'append', side_effect=append), contextlib.redirect_stderr(warning):
+                if error:
+                    with self.assertRaises(OSError):
+                        ledger.finish_locked(args, 'findings')
+                else:
+                    ledger.finish_locked(args, 'findings')
+            self.assertEqual(warning.getvalue(), '' if error else 'ledger: recorded; log_scan: findings\n')
+
     def test_large_open_and_summary_show_a_verdict_and_keep_full_output(self):
         for args, finished, prefix in ((("open",), False, "ledger: 80 open dispatches"),
                                       (("summary",), True, "ledger: 80 finished dispatches"),
@@ -121,7 +152,7 @@ class LedgerTest(unittest.TestCase):
             self.assertEqual(output.getvalue(), '')
             unverified = 'ledger: warning: accepted without a verify receipt; run checks.py run --dispatch '
             lines = [line for line in warning.getvalue().splitlines() if not line.startswith(unverified)]
-            self.assertEqual(lines, [] if status == 'no_findings' else ['ledger: log_scan: ' + status])
+            self.assertEqual(lines, [] if status == 'no_findings' else ['ledger: recorded; log_scan: ' + status])
             done = self.records()[-1]
             self.assertEqual(done['log_scan'], status)
             self.assertEqual(done['head'], 'a' * 40)
@@ -2145,7 +2176,7 @@ class LedgerReviewFixesTest(unittest.TestCase):
         ident = self.run_ledger(*START, cwd=self.base).stdout.strip()
         result = self.run_ledger("finish", ident, "--outcome", "rejected", "--log-path", str(log), cwd=self.base)
         self.assertEqual(self.records()[-1]["log_scan"], "not_scanned")
-        self.assertIn("ledger: log_scan: not_scanned", result.stderr)
+        self.assertIn("ledger: recorded; log_scan: not_scanned", result.stderr)
 
     # 2. Dispatch ids never repeat.
     def test_two_starts_in_the_same_second_with_the_same_token_get_different_ids(self):

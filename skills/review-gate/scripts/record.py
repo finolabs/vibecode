@@ -397,7 +397,7 @@ def keep_route(args):
 
 
 def exception_route(args):
-    """Take one routing snapshot and retest quota-only exclusions with fresh readings."""
+    """Take one routing snapshot. Retest quota exclusions with fresh readings; ledger blocks still apply."""
     from collections import Counter
     from functools import cache
     import quota_probe

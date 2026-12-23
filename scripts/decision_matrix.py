@@ -385,13 +385,16 @@ def ledger_counts():
         return {}
 
 
+RECORDED_BLOCK = "Recorded block"
+RECENT_BLOCK_DROP = "recent run blocked ("
+BLOCK_CAUSES = ("login", "sandbox")
 RECORDED_QUOTA = "Recorded quota"
 RECORDED_DROP = "out of quota until "
 RECORDED_SUFFIX = " (recorded run)"
 
 
-def quota_outcomes(raw, current):
-    """The latest quota or successful finish per install and pool. A record it cannot read is left out on its own."""
+def quota_outcomes(raw, current, latest=None):
+    """Latest quota outcomes by install and pool, and optionally the latest finish by install."""
     starts, outcomes = {}, {}
     for line in raw.decode("utf-8").split("\n"):
         try:
@@ -400,17 +403,23 @@ def quota_outcomes(raw, current):
                 starts.setdefault(record["id"], record)
                 continue
             outcome = record["outcome"] if record["event"] == "finish" else None
-            if outcome not in ("quota", "accepted", "rejected"):
+            if not isinstance(outcome, str):
                 continue
             start = starts[record["id"]]
             family = LEDGER_INSTALL[start["agent"]]
             install = family if start.get("install") is None else start["install"]
             if not am.NAME.fullmatch(install) or family_of(install) != family or start.get("quota") not in (None, family):
                 continue
-            pool = quota_pool(family, record.get("actual_model") or start.get("model"))
             finished = quota_probe.timestamp(record["ts"])
-            if (family == "antigravity" and pool is None) or not (
-                    quota_probe.timestamp(start["ts"]) <= finished <= current):
+            if not quota_probe.timestamp(start["ts"]) <= finished <= current:
+                continue
+            if latest is not None and (install not in latest or finished >= latest[install][0]):
+                cause = record.get("blocked_by") if outcome == "blocked" else None
+                latest[install] = finished, cause
+            if outcome not in ("quota", "accepted", "rejected"):
+                continue
+            pool = quota_pool(family, record.get("actual_model") or start.get("model"))
+            if family == "antigravity" and pool is None:
                 continue
         except (ValueError, TypeError, KeyError, AttributeError, OverflowError, RecursionError):
             continue
@@ -449,9 +458,12 @@ def with_recorded_quota(lines):
     import data_root as dr
     try:
         current = quota_probe.now()
-        outcomes = quota_outcomes(dr.read_data("ledger.jsonl", LEDGER_LIMIT), current)
+        latest = {}
+        outcomes = quota_outcomes(dr.read_data("ledger.jsonl", LEDGER_LIMIT), current, latest)
+        blocks = [f"{RECORDED_BLOCK} {install} {cause}" for install, (finished, cause) in latest.items()
+                  if cause in BLOCK_CAUSES and current - finished < timedelta(minutes=60)]
         if not outcomes:
-            return lines
+            return [*lines, *blocks] if blocks else lines
         readings = [match for line in lines if (match := quota_probe.READING.fullmatch(line))]
         recorded = []
         for (install, pool), (finished, outcome) in outcomes.items():
@@ -463,7 +475,7 @@ def with_recorded_quota(lines):
             end = recorded_until(selected, family, pool, finished, current)
             if end is not None and end > current:
                 recorded.append(f"{RECORDED_QUOTA} {install} {pool or '-'} {quota_probe.stamp(end)}")
-        return [*lines, *recorded]
+        return [*lines, *blocks, *recorded]
     except (OSError, ValueError, TypeError, KeyError, AttributeError, OverflowError, RecursionError):
         return lines
 
@@ -478,6 +490,18 @@ def offered_model_drop(install, model):
         offered = quota_probe.offered_models()
         if offered and model not in offered:
             return MODEL_NOT_OFFERED
+    return None
+
+
+def recent_block_drop(lines, install):
+    prefix = f"{RECORDED_BLOCK} {install} "
+    for line in reversed(lines):
+        if line.startswith(RECORDED_QUOTA):
+            continue
+        if not line.startswith(RECORDED_BLOCK + " "):
+            break
+        if line.startswith(prefix) and line[len(prefix):] in BLOCK_CAUSES:
+            return f"{RECENT_BLOCK_DROP}{line[len(prefix):]})"
     return None
 
 
@@ -547,7 +571,8 @@ def legacy_runs(text, lines, kind, level, work_type=None, dispatcher=None, retry
                 found.append(run)
                 continue
             for option in offered:
-                option.drop = (offered_model_drop(agent, option.model) if reach else None)
+                option.drop = (recent_block_drop(lines, agent) or offered_model_drop(agent, option.model)
+                               if reach else None)
                 if option.drop and model_drops is not None:
                     model_drops.append((agent, option.drop))
                 option.drop = option.drop or blocked_quota_drop(lines, agent, option.model)
@@ -1697,6 +1722,8 @@ def member_drop(ctx, row, cand, member, first_explicit, quota=False, authors=Tru
     author rule: `run_choice.runs` sets quota drops before `route_pick` applies the author rule to the runs left, so an
     install both out of quota and of an author family is dropped for quota (J1, J3). `authors=False` leaves the author
     rule to the caller (a `then` slot applies it to the option its quota picked)."""
+    if quota and (blocked := recent_block_drop(ctx.lines, member)):
+        return blocked
     family = family_of(member)
     shown = printed(member, cand.model, cand.effort)
     mfamily = model_family(family, shown, gateway(ctx.data, member))
@@ -1889,7 +1916,8 @@ def dispatch(ctx, row, cands):
             reasons = [member_drop(ctx, row, c, member, e, quota=True, authors=False)
                        for c, e in zip(slot, explicit)]
             recorded = [(member, reason) for reason in reasons if reason and
-                        (reason == MODEL_NOT_OFFERED or reason.endswith(RECORDED_SUFFIX))]
+                        (reason == MODEL_NOT_OFFERED or reason.endswith(RECORDED_SUFFIX)
+                         or reason.startswith(RECENT_BLOCK_DROP))]
             drops.extend(recorded)
             ready = [i for i, reason in enumerate(reasons) if reason is None]
             if ready:
@@ -2591,7 +2619,8 @@ def role_family(text, source, kind, level=None):
     return found[0].quota if found else None
 
 
-def review_states(text, lines, kind, level=None, current=None, configured=None, source=None, recorded_drops=None):
+def review_states(text, lines, kind, level=None, current=None, configured=None, source=None, recorded_drops=None,
+                  *, ignore_recent_blocks=False):
     """{family: state} for one review kind (`code-review`, `security-review`, ...) for routing.
 
     In a confirmed matrix a family reviews only through its candidates in the resolver's review row at `level` (every
@@ -2602,11 +2631,12 @@ def review_states(text, lines, kind, level=None, current=None, configured=None, 
     source = source or source_state(text, None)
 
     def state(family, install, model):
-        reason = (offered_model_drop(install, model) or blocked_quota_drop(lines, install, model)
-                  if install is not None else None)
+        reason = (None if ignore_recent_blocks else recent_block_drop(lines, install or family))
+        if reason is None and install is not None:
+            reason = offered_model_drop(install, model) or blocked_quota_drop(lines, install, model)
         if reason:
             if recorded_drops is not None:
-                recorded_drops.append((install, reason))
+                recorded_drops.append((install or family, reason))
             return "out"
         return model_state(lines, family, model, current, labels=install_labels(install) if install else None,
                            configured=configured.get(family))
@@ -2723,7 +2753,8 @@ def independent_review(ctx, source, row, level, *, retry=False, recorded_drops=N
                 holder = listed[0].quota if listed else None
             if recorded_drops is not None:
                 recorded_drops.extend(drop for drop in drops
-                                      if drop[1] == MODEL_NOT_OFFERED or drop[1].endswith(RECORDED_SUFFIX))
+                                      if drop[1] == MODEL_NOT_OFFERED or drop[1].endswith(RECORDED_SUFFIX)
+                                      or drop[1].startswith(RECENT_BLOCK_DROP))
             for entry in entries:
                 if entry.quota not in present_families or entry.quota in authors:
                     continue

@@ -540,6 +540,11 @@ class AwayDecisionTest(AfkBase):
         return {'decision': text or 'Chose one table for settings (%d)' % n, 'date': '2026-11-0%d' % (n % 9 + 1),
                 'source': 'decisions/schema-%d' % n}
 
+    def test_screened_refuses_format_character(self):
+        afk = self.load()
+        self.assertFalse(afk.screened('ordinary text'))
+        self.assertTrue(afk.screened('ordinary\u200b text'))
+
     def test_packet_check_caps_drops_and_counts(self):
         self.setup_config(SETUP + '- Excerpts leave the machine: yes\n')
         status, output = self.invoke('packet-check', '--file', str(self.packet([self.excerpt(n) for n in range(8)])))

@@ -937,6 +937,10 @@ def finish_locked(args, status, thread=None):
         if len(args.review_url) > 8 or any(not REVIEW_URL.fullmatch(url) for url in args.review_url):
             sys.exit("ledger: invalid review URL")
     extra = {}
+    if args.blocked_by is not None:
+        if args.outcome != "blocked":
+            sys.exit("ledger: --blocked-by requires --outcome blocked")
+        extra["blocked_by"] = args.blocked_by
     if args.accept_unverified and args.outcome != "accepted":
         sys.exit("ledger: --accept-unverified requires accepted")
     if args.reason is not None and (not args.reason.strip() or len(args.reason) > 4096):
@@ -971,8 +975,6 @@ def finish_locked(args, status, thread=None):
     if args.reason is not None:
         # Free text is never persisted. The digest identifies the coordinator's report.
         extra["reason_id"] = hashlib.sha256(args.reason.encode()).hexdigest()
-    if status != "no_findings":
-        print("ledger: log_scan: " + status, file=sys.stderr)
     # Only an implementation head binds authorship for review routing; a review records the head it reviewed.
     if args.head is None:
         bound = {}
@@ -995,6 +997,8 @@ def finish_locked(args, status, thread=None):
         **({"quota_finish": snapshot} if snapshot is not None else {}),
         **evidence,
     })
+    if status != "no_findings":
+        print("ledger: recorded; log_scan: " + status, file=sys.stderr)
     if args.actual_model is None and (args.review_url is not None or (kind == "review" and args.outcome == "accepted")):
         print("ledger: warning: review accepted without --actual-model; merge_check.py will refuse "
               "a review marker that names a model", file=sys.stderr)
@@ -3047,6 +3051,7 @@ def build_parser(*, full_start_help=False):
                    help="each review comment an accepted review dispatch posted (repeat for a code and a security "
                         "comment); pattern-checked, never fetched; only the comment number is stored")
     f.add_argument("--outcome", required=True, choices=OUTCOMES)
+    f.add_argument("--blocked-by", choices=("login", "sandbox"), help="cause of a blocked run")
     f.add_argument("--rework-rounds", type=int, default=0)
     f.add_argument("--tests", default="not-run", choices=TESTS)
     f.add_argument("--note", default="")

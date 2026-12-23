@@ -17,7 +17,7 @@ WORKER_LINE = ('- A delegated run does not run `merge_check.py`, `gh pr` or post
                'the coordinator unless the brief says otherwise.')
 FOREGROUND_LINE = ('- In a delegated run, run every command in the foreground. Never start a background command '
                    'or end your turn while one runs. Commit before you report.')
-VERIFY_LINE = 'Last step, once, after your final commit: `python3 -I checks/scripts/verify_claim.py --brief b.json`.'
+VERIFY_LINE = 'Last step, once, after your final commit: `python3 -I checks/scripts/verify_claim.py --brief b.json --base BASE --head HEAD`.'
 
 
 class BriefCheckTest(unittest.TestCase):
@@ -26,6 +26,14 @@ class BriefCheckTest(unittest.TestCase):
                 'Tests to run': 'Level: 1\n' + VERIFY_LINE,
                 'Budget': '- At most 4 test modules, only through heavy_run.py.'}
         return '\n'.join('## ' + name + '\n' + body.get(name, 'none') for name in brief_check.HEADINGS) + '\n## Need\nnone'
+
+    def test_verify_command_warns_for_missing_required_options(self):
+        short = self.brief().replace(VERIFY_LINE, 'Run verify_claim.py --ledger-id demo.')
+        self.assertEqual([rule for rule, _ in brief_check.lint(short)], ['rule_8_verify_options'])
+        full = short.replace('--ledger-id demo', '--brief=b.json --base BASE --head HEAD --ledger-id demo')
+        self.assertEqual(brief_check.lint(full), [])
+        continued = full.replace('--base BASE --head HEAD', '--base BASE ' + chr(92) + '\n  --head HEAD')
+        self.assertEqual(brief_check.lint(continued), [])
 
     def test_missing_heading_and_rule_refuse(self):
         self.assertEqual(brief_check.lint(self.brief()), [])

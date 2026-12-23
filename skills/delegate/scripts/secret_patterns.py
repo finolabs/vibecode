@@ -4,6 +4,7 @@ import unicodedata
 from bisect import bisect_right
 from array import array
 from collections import Counter
+from datetime import datetime
 
 MAX_BYTES = 8 * 1024 * 1024
 NAME = re.compile(r'^[A-Z][A-Z0-9_]{0,63}$')
@@ -22,6 +23,23 @@ PRIVATE = re.compile(r'-----BEGIN[^\r\n]{0,80}PRIVATE KEY[^\r\n]{0,80}-----')
 PRIVATE_END = re.compile(r'-----END[^\r\n]{0,80}PRIVATE KEY[^\r\n]{0,80}-----')
 # Keep the complete candidate name, so an attacker cannot cause a valid suffix to be printed.
 PAIR = re.compile(r'''(?<![^\s=:,'"{}\[\]])(?P<quote>['"]?)(?P<name>[^\s=:,'"{}\[\]]+)(?P=quote)[ \t]*[=:][ \t]*(?:"(?P<double>(?:\\.|[^"\\\r\n])*)"|'(?P<single>(?:\\.|[^'\\\r\n])*)'|(?P<bare>[^\s,}\]'" ]*))''')
+
+
+UUID = re.compile(r'[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}')
+ISO_TIMESTAMP = re.compile(r'[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}'
+                           r'(?:[.,][0-9]+)?(?:Z|[+-][0-9]{2}:[0-9]{2})')
+
+
+def known_log_metadata(name, value):
+    if name == 'session_id':
+        return UUID.fullmatch(value) is not None
+    if name != 'credential_expires_at' or ISO_TIMESTAMP.fullmatch(value) is None:
+        return False
+    try:
+        datetime.fromisoformat(value.removesuffix('Z') + ('+00:00' if value.endswith('Z') else ''))
+    except ValueError:
+        return False
+    return True
 
 
 def value_group(match):
@@ -43,6 +61,21 @@ def normalized(text):
     return ''.join(chunks), offsets
 
 
+def without_format(text, offsets):
+    """Remove Unicode format characters and carry forward the raw offsets."""
+    chunks, mapped, pos = [], array('I'), 0
+    for match in NON_ASCII.finditer(text):
+        if unicodedata.category(match[0]) == 'Cf':
+            chunks.append(text[pos:match.start()])
+            mapped.extend(offsets[pos:match.start()])
+            pos = match.end()
+    if not pos:
+        return text, offsets
+    chunks.append(text[pos:])
+    mapped.extend(offsets[pos:])
+    return ''.join(chunks), mapped
+
+
 def safe_name(name):
     return name if NAME.fullmatch(name) and not PREFIX.search(name) and not SECRET_NAME.fullmatch(name) else None
 
@@ -51,17 +84,17 @@ class MatchLimit(Exception):
     pass
 
 
-def findings(text):
-    # Accept one UTF-8 BOM only at the start; spans still address raw input.
+def findings(text, *, allow_format=False, log_metadata=False):
+    # Skip a leading UTF-8 BOM in the raw scan; spans still address raw input.
     start = 1 if text.startswith('\ufeff') else 0
-    # Unknown escapes and invisible format characters cannot be shown safely.
+    # Unknown escapes and C1 controls always cause a refusal.
     pos = start
     for match in ANSI.finditer(text):
         if '\x1b' in text[pos:match.start()]:
             raise ValueError('unsupported escape')
         pos = match.end()
     if '\x1b' in text[pos:] or (not text.isascii() and any(
-            0x80 <= ord(m[0]) <= 0x9f or unicodedata.category(m[0]) == 'Cf'
+            0x80 <= ord(m[0]) <= 0x9f or (not allow_format and unicodedata.category(m[0]) == 'Cf')
             for m in NON_ASCII.finditer(text, start))):
         raise ValueError('unsupported control')
     hits, seen = [], set()
@@ -111,7 +144,8 @@ def findings(text):
             name = match['name']
             group = value_group(match)
             # Prefer false positives; quoted values may include spaces or punctuation.
-            if SENSITIVE.search(name) and len(match[group]) >= 16:
+            if (SENSITIVE.search(name) and len(match[group]) >= 16
+                    and not (log_metadata and known_log_metadata(name, match[group]))):
                 candidate()
                 add('named_token', *match.span(group), name)
             if '_' in name and NAME.fullmatch(name):
@@ -135,11 +169,19 @@ def findings(text):
             candidate()
             add('environment_dump', *match.span(), match['name'])
 
+    def scan_forms(view, offsets):
+        scan(view, offsets)
+        if allow_format and not view.isascii():
+            clean, mapped = without_format(view, offsets)
+            if len(clean) != len(view):
+                scan(clean, mapped)
+
     try:
-        scan(text[start:], range(start, len(text)))
+        # Scan both forms so secrets inside OSC payloads remain detectable.
+        scan_forms(text[start:], range(start, len(text)))
         if '\x1b' in text:
             clean, offsets = normalized(text)
-            scan(clean[start:], offsets[start:])
+            scan_forms(clean[start:], offsets[start:])
     except MatchLimit:
         # The unexamined tail must never reach show/redact as apparently safe text.
         return [dict(kind='match_limit', line=1, name=None, start=0, end=len(text))]

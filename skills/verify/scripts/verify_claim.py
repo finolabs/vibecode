@@ -11,6 +11,7 @@ A dispatch test receipt also covers a brief when every test is exactly
 level with no extra environment name (docs/specs/worker-mode.md); otherwise the tests run as listed.
 """
 import argparse
+from contextlib import contextmanager
 import fnmatch
 import hashlib
 import json
@@ -36,6 +37,34 @@ HEAVY = Path(__file__).resolve().parent / "heavy_run.py"  # the heavy-job lock c
 GRACE = 10  # seconds of reading after the wrapper exits, and of margin past its own deadline handling
 HEAVY_GRACE = 20  # heavy_run.py's own wait after its deadline: TERM to KILL, then KILL to giving up
 NOT_RUN = {"75": "heavy-job lock wait cap", "76": "the command already passed", "77": "a pause is active"}  # heavy_run.py's reserved exits
+
+
+REFUSAL_ERRORS = (OSError, ValueError, TypeError, subprocess.SubprocessError)
+FULL_REVISION = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
+
+
+class Refused(ValueError):
+    pass
+
+
+class Parser(argparse.ArgumentParser):
+    def error(self, message):
+        options = ("--brief", "--base", "--head", "--ledger-id", "--host-answers")
+        for option in options:
+            if message == f"argument {option}: expected one argument":
+                raise Refused(f"missing value for {option}")
+        raise Refused("invalid options")
+
+
+@contextmanager
+def refusal_stage(message):
+    try:
+        yield
+    except Refused:
+        raise
+    except REFUSAL_ERRORS as error:
+        error.verify_refusal = message
+        raise
 
 
 def relative(value):
@@ -86,7 +115,7 @@ def load_brief(path, checkout="."):
         raise ValueError("brief needs scope, tests and criteria")
     if not isinstance(brief["scope"], list) or not brief["scope"] or not all(relative(p) for p in brief["scope"]):
         raise ValueError("invalid scope")
-    if not isinstance(brief["tests"], list) or not brief["tests"] or len(brief["tests"]) > 50:
+    if not isinstance(brief["tests"], list) or not brief["tests"] or len(brief["tests"]) > 100:
         raise ValueError("list the targeted tests explicitly")
     for argv in brief["tests"]:
         if (not isinstance(argv, list) or not argv or
@@ -288,14 +317,18 @@ def run_verification(brief, base, head, dispatch, checkout, source, answers, tim
     if dispatch is not None:
         record.dispatch_id(dispatch)
     for rev in (base, head):
-        if not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", rev):
+        if not FULL_REVISION.fullmatch(rev):
             raise ValueError("base and head must be full commit ids")
     mechanical = True
     def check(label, passed, detail):
         nonlocal mechanical
         mechanical &= passed
         items.append((f"{'PASS' if passed else 'FAIL'} {label}: {detail}", not passed or label != "scope"))
-    check("head", record.current_head(checkout) == head, head)
+    def checkout_head():
+        with refusal_stage("invalid checkout"):
+            return record.current_head(checkout)
+
+    check("head", checkout_head() == head, head)
     # Only an ancestor base gives the coordinator's intended change range.
     try:
         record.git(checkout, "merge-base", "--is-ancestor", base, head)
@@ -304,7 +337,8 @@ def run_verification(brief, base, head, dispatch, checkout, source, answers, tim
         ancestor = False
     check("base", ancestor, base)
     def clean():
-        return not record.git(checkout, "status", "--porcelain", "--untracked-files=all")
+        with refusal_stage("invalid checkout"):
+            return not record.git(checkout, "status", "--porcelain", "--untracked-files=all")
     check("clean checkout", clean(), "committed bytes only")
     changed = record.git(checkout, "diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--name-only", "-z", base, head, "--")
     paths = [p for p in changed.split("\x00") if p]
@@ -321,7 +355,8 @@ def run_verification(brief, base, head, dispatch, checkout, source, answers, tim
                     and prior.get("brief_digest") == brief_digest
                     and prior["tests"] == prior["mechanical"] == "passed"):
                 return True, None
-        retire(dispatch)
+        with refusal_stage("invalid receipt storage"):
+            retire(dispatch)
     diff = record.git(checkout, "diff", "--no-ext-diff", "--no-textconv", "--stat", base, head, "--")
     outputs, tests_passed, waited = [], True, False
     reused = not again and dispatch is not None and receipt_covers(brief["tests"], dispatch, head, checkout)
@@ -371,7 +406,7 @@ def run_verification(brief, base, head, dispatch, checkout, source, answers, tim
             tests_passed &= passed
         items.extend((line, wait or not passed) for line in output.removesuffix("\n").split("\n"))
         outputs.append(f"Test {index}: {'WAIT' if wait else 'PASS' if passed else 'FAIL'}\n{output}")
-    check("final head", record.current_head(checkout) == head, head)
+    check("final head", checkout_head() == head, head)
     check("final checkout", clean(), "no test-induced changes")
     evidence = json.dumps({"head": head, "diff_summary": diff, "test_results": outputs}, ensure_ascii=False)
     requests, criteria = {}, []
@@ -409,8 +444,10 @@ def run_verification(brief, base, head, dispatch, checkout, source, answers, tim
             criteria.append(dict(id=cid, answer=combined, source="host", fallback=any(a["fallback"] for a in judged)))
             items.append((f"{cid}: {combined} (document answers compared in code)", combined != "yes"))
     if dispatch is not None:
-        record.write_verification(dispatch, head, "failed" if not tests_passed else "not-run" if waited else "passed",
-                                  "passed" if mechanical else "failed", criteria, checkout, evidence_id(requests), brief_digest=brief_digest)
+        with refusal_stage("invalid receipt storage"):
+            record.write_verification(dispatch, head, "failed" if not tests_passed else "not-run" if waited else "passed",
+                                      "passed" if mechanical else "failed", criteria, checkout, evidence_id(requests),
+                                      brief_digest=brief_digest)
     return mechanical, requests
 
 
@@ -443,11 +480,14 @@ def evidence_id(requests):
 
 def complete_host(requests, answers, dispatch, head, checkout, *, full=False):
     """Attach checked host judgments to the exact test run without rerunning tests."""
-    receipt = record.read_verification(dispatch)
-    if (receipt["head"] != head or record.current_head(checkout) != head
-            or receipt["checkout_id"] != record.checkout_identity(checkout)
-            or not isinstance(requests, dict) or receipt["evidence_id"] != evidence_id(requests)
-            or record.git(checkout, "status", "--porcelain", "--untracked-files=all")):
+    with refusal_stage("invalid receipt storage"):
+        receipt = record.read_verification(dispatch)
+    with refusal_stage("invalid checkout"):
+        current = record.current_head(checkout)
+        identity = record.checkout_identity(checkout)
+        dirty = record.git(checkout, "status", "--porcelain", "--untracked-files=all")
+    if (receipt["head"] != head or current != head or receipt["checkout_id"] != identity
+            or not isinstance(requests, dict) or receipt["evidence_id"] != evidence_id(requests) or dirty):
         raise ValueError("stale host evidence")
     criteria = []
     for item in receipt["criteria"]:
@@ -468,8 +508,9 @@ def complete_host(requests, answers, dispatch, head, checkout, *, full=False):
             item["answer"] = "yes" if values == ["yes", "yes"] else "no" if "no" in values else "insufficient"
         line = f"{item['id']}: {item['answer']} source={item['source']} fallback={str(item['fallback']).lower()}"
         items.append((line, item["answer"] != "yes"))
-    record.write_verification(dispatch, head, receipt["tests"], receipt["mechanical"], criteria,
-                              checkout, receipt["evidence_id"], brief_digest=receipt.get("brief_digest"))
+    with refusal_stage("invalid receipt storage"):
+        record.write_verification(dispatch, head, receipt["tests"], receipt["mechanical"], criteria,
+                                  checkout, receipt["evidence_id"], brief_digest=receipt.get("brief_digest"))
     passed = receipt["mechanical"] == "passed"
     print_verification(items, "PASS host completion" if passed else "FAIL host completion", full, terminal=False)
     return passed
@@ -527,7 +568,7 @@ def default_dispatch(argv):
 def main():
     argv = sys.argv[1:]
     implicit = default_dispatch(argv)
-    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser = Parser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--brief")
     parser.add_argument("--base")
     parser.add_argument("--head")
@@ -541,40 +582,41 @@ def main():
     parser.add_argument("--full", action="store_true", help="print all verification detail")
     named = [implicit] if implicit else named_dispatches(argv)
 
-    def refuse():
+    def refuse(message):
         retire_all(named)
-        print("verify_claim: refused; invalid brief, evidence, checkout or receipt storage", file=sys.stderr)
+        print("verify_claim: refused; " + message, file=sys.stderr)
         return 2
 
     try:
         args = parser.parse_args(argv)
-    except SystemExit as stop:
-        if stop.code:
-            retire_all(named)
-        raise
-    try:
-        if not args.head:
-            raise ValueError("head required")
+        required = ("head", "ledger_id", "host_answers") if args.complete_host else ("brief", "base", "head")
+        missing = ["--" + name.replace("_", "-") for name in required if not getattr(args, name)]
+        if missing:
+            return refuse("missing " + ", ".join(missing))
         answers = json.loads(judge.read_text(args.host_answers, 8 * 1024 * 1024)) if args.host_answers else {}
         if not isinstance(answers, dict):
             raise ValueError("invalid answer packet")
         if args.complete_host:
-            if not args.ledger_id or not args.host_answers or args.requests_out or args.brief or args.base or args.judge or args.again:
-                raise ValueError("invalid host completion options")
+            if args.requests_out or args.brief or args.base or args.judge or args.again:
+                return refuse("invalid options for --complete-host")
             requests = json.loads(judge.read_text(args.complete_host, 8 * 1024 * 1024))
             return 0 if complete_host(requests, answers, args.ledger_id, args.head, args.checkout, full=args.full) else 1
-        if not args.brief or not args.base:
-            raise ValueError("brief and base required")
-        brief = load_brief(args.brief, args.checkout)
-        head = record.current_head(args.checkout) if args.head == "HEAD" else args.head
+        if not FULL_REVISION.fullmatch(args.base) or (args.head != "HEAD" and not FULL_REVISION.fullmatch(args.head)):
+            return refuse("invalid evidence")
+        with refusal_stage("invalid brief"):
+            brief = load_brief(args.brief, args.checkout)
+        with refusal_stage("invalid checkout"):
+            head = record.current_head(args.checkout) if args.head == "HEAD" else args.head
         passed, requests = verify(brief, args.base, head, args.ledger_id, args.checkout,
                                   judge.judge_source(args.judge), answers, full=args.full,
                                   replace_receipt=True, again=args.again)
         if args.requests_out and requests is not None:
             write_packet(args.requests_out, requests)
         return 0 if passed else 1
-    except (OSError, ValueError, TypeError, subprocess.SubprocessError):
-        return refuse()
+    except Refused as error:
+        return refuse(str(error))
+    except REFUSAL_ERRORS as error:
+        return refuse(getattr(error, "verify_refusal", "invalid evidence"))
 
 
 if __name__ == "__main__":
