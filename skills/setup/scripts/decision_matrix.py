@@ -704,7 +704,6 @@ def legacy_pick(text, kind, level, work_type=None, authors=None, lines=(), dispa
         entries[-1].listed = run.listed
     order = list(matrix.agents)
     drops.sort(key=lambda drop: order.index(drop[0]))
-    entries = prefer_metered(entries, lines, lambda entry: (entry.install, entry.model), configured)
     return state, entries, dedupe_drops(drops)
 
 
@@ -1800,8 +1799,8 @@ def quota_slot_drop(reasons):
 QUOTA_AGE_MINUTES = 30
 
 
-def prefer_metered(runnable, lines, describe, configured=None):
-    """In a row, put usable fresh readings ahead of no-limits readings in their existing slots."""
+def prefer_metered(runnable, lines, describe, configured=None, data=None):
+    """In a row, put usable fresh readings ahead of no-limits gateway installs in their existing slots."""
     unlimited = {match[1] for line in lines if (match := quota_probe.UNLIMITED.fullmatch(line))}
     if not unlimited:
         return runnable
@@ -1823,6 +1822,8 @@ def prefer_metered(runnable, lines, describe, configured=None):
             continue
         member, model = run
         if family_of(member) == "claude" and unlimited.intersection(install_labels(member)):
+            if not gateway(data, member):
+                continue
             no_limits.append(item)
         elif quota_of(fresh, member, model, (configured or {}).get(family_of(member))) == "ok":
             metered.append(item)
@@ -2119,7 +2120,8 @@ def retry_result(ctx, row, level, work_type, ui, origin_now, retry_from):
     if phase is None or phase not in phases:
         return ["retry origin changed; restart"], None, None
     steps = sequence(ctx, row, level, phase, phases[phase])
-    steps = prefer_metered(steps, ctx.lines, lambda item: (item[1].members[0], item[1].model), ctx.configured)
+    steps = prefer_metered(steps, ctx.lines, lambda item: (item[1].members[0], item[1].model), ctx.configured,
+                           ctx.data)
     lines = []
     position = None
     if origin == origin_now:
@@ -2498,7 +2500,8 @@ def matrix_answer(ctx, row, level, work_type=None, ui=False):
                 more += family_drops
             phase_drops = install_order(ctx, dedupe_drops(level_drops + more))
         drops += phase_drops
-        runnable = prefer_metered(runnable, ctx.lines, lambda item: (item[1], item[0].model), ctx.configured)
+        runnable = prefer_metered(runnable, ctx.lines, lambda item: (item[1], item[0].model), ctx.configured,
+                                  ctx.data)
         steps = step_ids(ctx, row, level, phase, cands)
         entries, seen = [], {}
         for cand, member, fell_back in runnable:
@@ -2777,7 +2780,7 @@ def independent_review(ctx, source, row, level, *, retry=False, recorded_drops=N
             if choices:
                 ordered = [cell for _, cell in sorted(choices, key=lambda choice: choice[0])]
                 return prefer_metered(ordered, ctx.lines, lambda cell: (cell.entry.install, cell.entry.model),
-                                      ctx.configured)[0]
+                                      ctx.configured, ctx.data)[0]
     return None
 
 

@@ -15,6 +15,7 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 ### Fixed
 
+- Only no-limits gateway installs move behind installs with fresh usable quota. An ordinary Claude install that reads "no plan limits" keeps its slot in the confirmed row order.
 - The ledger confirms a recorded finish when its log scan has findings or did not complete.
 - Claude result logs stop flagging UUID session IDs and ISO 8601 credential expiry timestamps as named tokens.
 - Verification refusals name missing options or the invalid brief, evidence, checkout or receipt storage.
