@@ -71,23 +71,23 @@ agent that reads credential **files** it can reach (see rule 2, residual risk).
    Harmless pairs do not count toward that cap. A separate limit of 250,000 pairs per scan pass bounds
    pair matching; exceeding it gives `not_scanned`, without a finding or redaction. Matches are iterated;
    only environment-style pairs are retained for the dump window.
-   No exemption to the sensitive-name rule exists. Release 0.2.3 (package 7) tried exempting measured false positives
-   (timestamps, numbers, host field names, prose, pattern text, finally one expiry field with a validated timestamp);
-   security review built a real credential that each one hid, because a raw-log scan cannot tell a value's producer
-   and its pair capture can stop inside a longer value. Reducing false positives needs a trusted producer or schema.
-   The stance is to prefer false positives; no other ignore list exists. `no_findings` means only that nothing
-   matched these rules. This is a best-effort filter, not proof. Binary, compressed, unreadable or oversize
-   (over 8 MiB or the 250,000-pair per-pass limit) logs, lone ESC, unrecognized escape forms, C1 controls and Unicode format characters
-   (category Cf, including zero-width joiners and BOMs) give `not_scanned` for a log and
-   `rule_1_unreadable` for a brief. One leading BOM is stripped for scanning, with raw log offsets and
-   line numbers preserved; any later BOM, other Cf character or C1 control remains a refusal.
+   [Sandbox reliability](sandbox-reliability.md) gives the log scanner two named-value exceptions: UUID
+   shapes under `session_id` and ISO 8601 timestamps under `credential_expires_at`. Brief lint still applies
+   the normal sensitive-name rule to those fields. `no_findings` means only that nothing matched the filter.
+   Binary, compressed, unreadable or oversize logs (over 8 MiB or the 250,000-pair per-pass limit), lone ESC,
+   unrecognized escape forms and C1 controls give `not_scanned` for a log and `rule_1_unreadable` for a brief.
+   One leading BOM is stripped with raw offsets and line numbers preserved. Logs check both the text with
+   other Unicode format characters present and with them removed, and display the characters escaped.
+   Brief lint still refuses them.
    CR/LF token wrapping and other split-value
    evasions remain outside these rules. Output contains fixed kinds, file and raw line number, and a
    variable name only if it matches rule 2 and is not itself secret-shaped: known prefixes or all-caps
    hex/base32 names of 20 or more characters are suppressed. No value, length, prefix or entropy is printed.
    `ledger.py finish` records `log_scan: no_findings | findings | not_scanned`, never `clean`.
 5. **Redaction is a guarded write.** `log_scan.py redact <log>` previews and, with `--yes --digest`, rewrites only a
-   regular file (lstat; no symlink, no hardlink, owner is the current user) inside the run-log folder, using a temp
+   regular file (no symlink, no hardlink, owner is the current user) directly inside an allowed run-log
+   folder. Scan, show, redact and ledger finish use the private `.finolabs/logs/` folders of the current,
+   named or main checkout. Redaction uses a temp
    file created with `O_EXCL` in the same directory, mode copied from the original and never wider than 0600, then
    fsync and rename; no backup is made (a backup would keep the value). It refuses if mtime is under
    60 seconds and rechecks device, inode, size and mtime_ns (also owner, link count and ctime_ns) immediately
