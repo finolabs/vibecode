@@ -1,6 +1,8 @@
 # Sandbox reliability
 
-Status: part A approved by the owner on 23/12/2026 ("Làm luôn unit sandbox reliability cho 0.4.3 đi"); part B and its rule text approved by the owner on 23/12/2026 ("Duyệt phần B"). Target: 0.4.3. Extends [shared-sandbox.md](shared-sandbox.md).
+Status: implemented; parts A and B merged for 0.4.3.
+
+Part A approved by the owner on 23/12/2026 ("Làm luôn unit sandbox reliability cho 0.4.3 đi"); part B and its rule text approved by the owner on 23/12/2026 ("Duyệt phần B"). Target: 0.4.3. Extends [shared-sandbox.md](shared-sandbox.md).
 
 ## Goal
 

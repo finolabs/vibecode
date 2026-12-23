@@ -1,6 +1,6 @@
 # Release 0.4.3
 
-Status: in progress. The units are merged and the release documents and manifests are prepared. Diagram updates and release gates are open.
+Status: in progress; units merged, release documents prepared, diagram drift and release gates open.
 
 ## Why 0.4.3
 
