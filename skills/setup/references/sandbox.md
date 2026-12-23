@@ -20,6 +20,8 @@ No: Leave the file unchanged; each helper keeps its own sandbox. Ask later.
 Undo: Approve the `--remove` preview, or set FNL_SHARED_SANDBOX=off for a run.
 Choices: "Yes, turn on the shared sandbox" / "No, leave it off"
 
+Tell the user before asking that a Claude Code run there starts with a self-test: one short call on the fast model with their account, at most every four hours for each install, version and policy, up to three calls when the login needs renewal, one of them outside the sandbox. When it fails, the run is refused (advisory, agent judgment).
+
 After a yes run `sandbox_setup.py apply --digest <full digest> --yes`, then `sandbox_setup.py check` and report its lines. Before turning it off, use the removal preview below for each Claude install where you added dispatch rules. This order is advisory (agent judgment). Then run `sandbox_setup.py preview --remove`, show it, ask for its own yes and apply its digest; `srt` stays installed.
 
 Preview and confirm again after an update that changes the version of `srt` or moves `srt`, Node or `agybird` to another path: runs are refused until then. Node or `agybird` replaced at the same path needs nothing while the path checks pass. A config folder that the quota setup does not record is refused too. While the sandbox is on, the desktop command starts as recorded, `FNL_DISPATCH_ID=<id> delegate_env.py --hard-cap-minutes <minutes> --family antigravity -- <node> <desktop.mjs> ...`, with no time limit command or other launcher before it.
