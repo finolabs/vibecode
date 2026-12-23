@@ -1,6 +1,6 @@
 # Release drift check
 
-Status: approved by the owner with its rule text, 23/12/2026. Target: 0.4.3.
+Status: approved by the owner, 23/12/2026; reduced to one table per version with a new rule text the same day (owner: "Rút gọn"). Target: 0.4.3.
 
 ## Goal
 
@@ -15,27 +15,26 @@ A release cannot reach `main` while a place that describes the product still des
 
 ## Places
 
-For each pull request merged into the release branch since the previous tag, the script lists two kinds of place.
+The script lists these fixed surfaces once for the whole version, from the previous tag to the release branch head:
 
-1. **Fixed surfaces**, every pull request:
    - `README.md`: skill table, setup table, release and install text, diagram alt text and links.
-   - `skills/help/references/skills/<name>.md` for each skill the pull request changed, `skills/help/references/map.md`, `tips.md`, `troubleshooting.md`.
+   - `skills/help/references/skills/<name>.md` for each skill a pull request of the version changed, `skills/help/references/map.md`, `tips.md`, `troubleshooting.md`.
    - `skills/setup/references/check.md`.
    - `skills/update/references/upgrades.json`.
    - `PRIVACY.md`, `docs/how-it-compares.md`.
    - New: `skills/delegate/references/host-template.md`.
    - New: the instruction templates setup writes for users, `skills/setup/references/instructions/contract-template.md` and `work-tracking-block.md`.
    - New: `rules/AGENTS.md` and the `## Agent skills` block of `CLAUDE.md`.
-   - New: each `docs/diagrams/*.html` file (the diagram rule keeps its own pull request; this only lists the rows).
-2. **Derived places**: what `related_places.py` prints for that pull request, with the pull request's own changed files as the change and its merge base as the base. The words are the names of the skills, scripts and settings keys the pull request changed; the script takes them from the diff, so nobody has to remember them.
+   - New: each diagram in `docs/diagrams/`, its light and dark file as one place (the diagram rule keeps its own pull request; this only lists the rows).
+Every place needs a row, whether or not a pull request of the version changed it.
 
-A place the pull request itself changed needs no row.
+Related places that `related_places.py` finds are not listed here. The author already runs it before a pull request is ready and names each place in its body (`CLAUDE.md` "Checks before committing").
 
 ## Rows
 
-The release record (`docs/specs/release-X.Y.Z.md`) keeps its `## Drift review` section, one `### #<number>` table per merged pull request, columns `Place` and `Result`. A result is one of:
+The release record (`docs/specs/release-X.Y.Z.md`) keeps its `## Drift review` section, one table for the version, columns `Place` and `Result`. A result is one of:
 
-- `changed in #<number>`: a later pull request of the version updated it;
+- `changed in #<number>`: that pull request of the version updated it;
 - `checked: <reason>`: read against the change and still true, with the reason in a few words;
 - `deferred by the owner: <reason>`: only with the owner's words, as for diagrams today.
 
@@ -51,14 +50,14 @@ Not in scope: a gate in `release_stage.py` for other repositories. The list of p
 
 ## Rule text
 
-Proposed replacement for the last sentence of `CLAUDE.md` "Docs that describe the product" (needs the owner's yes before code lands):
+Replacement for the last sentence of `CLAUDE.md` "Docs that describe the product":
 
-> Before a release, `scripts/drift_check.py` lists, for every pull request merged into the release branch, the places on this list, the host config template, the instruction templates setup writes, `rules/AGENTS.md`, the `## Agent skills` block and the diagrams, plus every related place `related_places.py` finds for that pull request. The release record's drift review holds one row for each, marked changed, checked with a reason, or deferred by the owner; a bare dash does not count (enforcer: `drift_check.py` in the `checks` job of a release pull request into `main`).
+> Before a release, `scripts/drift_check.py` lists the places on this list, the host config template, the instruction templates setup writes, `rules/AGENTS.md`, the `## Agent skills` block and the diagrams, once for the whole version. The release record's drift review holds one row for each, marked changed with its pull request, checked with a reason, or deferred by the owner; a bare dash does not count (enforcer: `drift_check.py` in the `checks` job of a release pull request into `main`). Related places that `related_places.py` finds stay with each pull request, as "Checks before committing" says.
 
 ## Acceptance
 
-1. On the 0.4.2 range (`v0.4.1..v0.4.2`) with the current record, the script reports the dashes as malformed and lists `skills/delegate/references/host-template.md` as missing for at least one pull request that changed delegation behaviour.
-2. On a synthetic repository with two merged pull requests and a complete record, it prints `drift ok` and exits 0; removing one row makes it exit 1 with that row's `missing` line.
+1. On the 0.4.2 range (`v0.4.1..v0.4.2`) with the current record, the script reports the dashes as malformed and lists `skills/delegate/references/host-template.md` as missing, and asks for at most 60 rows.
+2. On a synthetic repository with two merged pull requests and one complete table, it prints `drift ok` and exits 0; removing one row makes it exit 1 with that row's `missing` line.
 3. A pull request into `main` from a `dev/v*` branch with a missing row fails `checks`; a pull request from any other branch does not run the step.
 4. `related_places.py` keeps its current behaviour for a single change.
 5. The help map, `troubleshooting.md` and the release section of `README.md` name the new check.
@@ -66,3 +65,7 @@ Proposed replacement for the last sentence of `CLAUDE.md` "Docs that describe th
 ## Tests
 
 One new module `tests/test_drift_check.py` on synthetic repositories built at run time; the existing `tests/test_related_places.py` if the shared code moves.
+
+## Why one table per version
+
+The first build asked for a table per pull request with every related place. On `v0.4.1..v0.4.2` that was 4,120 rows for 12 pull requests, 3,618 of them derived. Nobody can check that many, so they would be filled without reading, the fault this check is meant to end.
