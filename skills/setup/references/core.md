@@ -23,7 +23,7 @@ Columns: Setting, Recommended, Why or source, Saved in. Keep saved values. Resho
 | Delegation mode, coding guide | recorded, else `suggest`, on | `mode.py set` (`mode.md`) |
 | Host config: how helpers start and reach | scan; unknown commands stay open | `features/delegation.md` |
 | Runtime settings passed to helpers | as recorded; names given are listed, not saved | none; a new name is G4 |
-| Compaction threshold; reminder bands | the host's own (`auto`) when none is set; 85% and 95% | `compaction-details.md` |
+| Compaction | Native threshold and Codex handover band | Show the preview for its own approval in [Compaction](features/compaction.md). |
 | Release branch and unit review defaults | recorded, else off and full | `release-flow.md`, `features/release.md` |
 | Rework limit; blocking findings | recorded; show the current review rules | `features/delegation.md`; review briefs |
 | Companions | missing ones (`companions.md`): install lines printed | nothing stored |

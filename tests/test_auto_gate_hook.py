@@ -372,8 +372,8 @@ auto_gate.fcntl.flock = contend
                 ('"g"it switch -c x', "x"), ("git switch -c 'a&&b' origin/main;", "a&&b"),
                 ("cd r; git checkout -q -b x", "x"), ("git switch --create=x", "x"),
                 ("git status\ngit checkout -b x", "x"), ("git checkout -b x 2>&1 | tail -1", "x"),
-                ("git switch -c x 2>/dev/null", "x"), ('git -C r -C "$DIR" worktree add -b x p', "x"),
-                ("git -C r worktree add -B x p", "x"), ("git checkout -b x || true", "x"),
+                ("git switch -c x 2>/dev/null", "x"),
+                ("git -C . worktree add -B x p", "x"), ("git checkout -b x || true", "x"),
                 ("git checkout -b x # comment", "x"), (">.finolabs/out git worktree <in add -b x p", "x"),
                 ("git switch \\\n-c x", "x"), ("true &\\\n& git worktree add -b x p", "x"),
                 ('git checkout -b x "$(printf main)"', "x"),
@@ -394,6 +394,51 @@ auto_gate.fcntl.flock = contend
                 self.assert_no_command_text(command)
                 state.unlink()
                 self.folder.rmdir()
+
+    def test_bash_start_uses_handoff_for_the_named_checkout(self):
+        other = self.home / "other repo"
+        self.init_git(other)
+        (other / ".git/HEAD").write_text("ref: refs/heads/other\n")
+        other_common = hashlib.sha256(os.fsencode(other / ".git")).hexdigest()[:12]
+        other_key = other_common + "-" + self.key.split("-", 1)[1]
+        event = self.bash(shlex.join(["git", "-C", str(other), "worktree", "add", "-b", "x", "p"]))
+        handoff = json.dumps({"decision": "handoff", "decided": datetime.now(timezone.utc).isoformat()})
+        self.folder.mkdir(parents=True, mode=0o700)
+        (self.folder / (other_key + ".json")).write_text(handoff)
+        self.assertEqual(self.run_hook(event), "")
+        self.clear()
+        self.seed(handoff)
+        self.assert_deny(self.run_hook(event))
+
+    def test_bash_start_resolves_repeated_checkout_paths_in_order(self):
+        other = self.home / "other"
+        self.init_git(other)
+        (other / "sub").mkdir()
+        commands = ("git -C .. -C other/sub switch -c x",
+                    "git -C / -C " + shlex.quote(str(other)) + " checkout -b x")
+        for command in commands:
+            with self.subTest(command=command):
+                self.assert_deny(self.run_hook(self.bash(command)))
+        self.assertFalse(self.folder.exists())
+        other_common = hashlib.sha256(os.fsencode(other / ".git")).hexdigest()[:12]
+        other_key = other_common + "-" + self.key.split("-", 1)[1]
+        self.folder.mkdir(parents=True, mode=0o700)
+        (self.folder / (other_key + ".json")).write_text(
+            json.dumps({"decision": "keep", "decided": datetime.now(timezone.utc).isoformat()})
+        )
+        for command in commands:
+            with self.subTest(command=command):
+                self.assertEqual(self.run_hook(self.bash(command)), "")
+
+    def test_bash_start_with_unresolved_checkout_has_no_decision(self):
+        (self.repo / "~").mkdir()
+        (self.repo / "*").mkdir()
+        (self.repo / "file").touch()
+        for path in ('$DIR', '"$DIR"', '"$(pwd)"', '`pwd`', '~', '*', '..', 'file',
+                     'missing', 'missing -C .', 'missing -C ' + shlex.quote(str(self.repo))):
+            with self.subTest(path=path):
+                self.assertEqual(self.run_hook(self.bash(f"git -C {path} worktree add -b x p")), "")
+        self.assertFalse(self.folder.exists())
 
     def test_bash_start_without_a_literal_branch_makes_no_decision(self):
         for command in ("git worktree add --reason='a b' -f p main", "git worktree add --detach p",
@@ -924,7 +969,7 @@ auto_gate.fcntl.flock = contend
         else:
             script = folder / "ledger.py"
             args = ["start", "--project", "fixture", "--task", "fixture", "--kind", kind,
-                    "--grade", "easy", "--agent", "subagent", "--budget", "5", "--level", "1"]
+                    "--grade", "easy", "--agent", "claude", "--budget", "5", "--level", "1"]
         if kind == "review":
             from tests.test_route_pick import MACHINE
             self.config.write_text(self.config.read_text() + "\n" + MACHINE)
@@ -1136,7 +1181,8 @@ class HostRoleGateTest(unittest.TestCase):
                    "notes/adr/0001.md", "decisions/design.md", "docs/context/terms.md", "docs/CONTEXT.md",
                    "ignored/draft.py", "README.md", "CHANGELOG.md", "docs/file.md", "specs/plan.md", "specs/tasks.md",
                    "specs/research.md", "specs/data-model.md", "specs/quickstart.md", "specs/contracts/tracked.md",
-                   "specs/CLAUDE.md", ".finolabs/AGENTS.md", "ignored/AGENTS.override.md")
+                   "specs/CLAUDE.md", ".finolabs/AGENTS.md", "ignored/AGENTS.override.md",
+                   ".finolabs/agents/example.md", "ignored/rules/example.md")
         denied = ("src/module.py", "docs/entry.mdx", "specs/ui.html", "samples/voice.wav", "samples/video.mp4",
                   "data/new.csv", "specs/rules/extra.md", "specs/SKILL.md", "skills/example/scripts/run.py")
         for root in (self.repo, self.worktree):
@@ -1220,7 +1266,7 @@ class HostRoleGateTest(unittest.TestCase):
         self.assertIn("12,000 Markdown characters", self.deny(self.file(path)))
 
     def test_new_skill_rule_and_agent_markdown_are_held_but_existing_files_count(self):
-        held = ("skills/example/SKILL.md", "specs/rules/x.md", ".finolabs/agents/x.md", ".clinerules/x.md",
+        held = ("skills/example/SKILL.md", "specs/rules/x.md", ".clinerules/x.md",
                 "nested/.github/instructions/x.instructions.md", ".github/agents/x.md", ".cursor/rules/x.md")
         ordinary = (".claude/commands/x.md", ".github/prompts/x.prompt.md")
         for name in (*held, *ordinary):
@@ -1318,13 +1364,12 @@ class HostRoleGateTest(unittest.TestCase):
         self.complete_file(doc, data={"content": "y" * 5992})
         self.assertEqual(self.markdown_count(), 12000)
         reason = self.deny(self.bash("printf more >> shared.md", **agent))
-        self.assertIn("--agent subagent", reason)
         self.assertIn("12,000 Markdown characters", reason)
         self.assertIn("12,000 Markdown characters", self.deny(self.file(doc, data={"content": "blocked"})))
 
     def test_dispatched_subagent_markdown_is_unlimited_and_does_not_charge_host(self):
         agent = {"agent_id": "fixture-agent"}
-        self.start()
+        self.historical_subagent_handoff()
         path = self.repo / "shared.md"
         command = "printf more >> shared.md"
         opaque = "fixture-script"
@@ -1415,7 +1460,7 @@ class HostRoleGateTest(unittest.TestCase):
         self.assertEqual(self.bash(command, kind="PostToolUse"), {})
         self.assertEqual(self.markdown_count(), 12007)
 
-        self.start()
+        self.historical_subagent_handoff()
         agent = {"agent_id": "fixture-agent"}
         command = f"mv {source} agent-move.md"
         self.assertEqual(self.bash(command, **agent), {})
@@ -1572,7 +1617,7 @@ class HostRoleGateTest(unittest.TestCase):
         target = self.repo / "tracked.txt"
         self.assertEqual(self.file(target), {})
         self.assertEqual(self.hook(self.payload("Skill", {"skill": controlled[0]})), {})
-        self.start()
+        self.historical_subagent_handoff()
         self.deny(self.file(target))
         self.deny(self.hook(self.payload("Skill", {"skill": controlled[0]})))
 
@@ -1933,30 +1978,42 @@ route_pick.routing_evidence = lambda text: ([{evidence!r}], {{"codex": {{"defaul
         self.assertEqual(self.bash(command, kind="PostToolUse", turn="next"), {})
         self.deny(self.file(self.repo / "tracked.txt", turn="next"))
 
-    def start(self, agent="subagent", *, cwd=None, branch=None, pick_kind="implement"):
+    def start(self, *, cwd=None, branch=None, pick_kind="implement"):
         result = self.run_script("ledger.py", "start", "--project", "fixture", "--task", "fixture",
-                                 "--kind", "implement", "--grade", "easy", "--agent", agent, "--budget", "5",
+                                 "--kind", "implement", "--grade", "easy", "--agent", "claude", "--budget", "5",
                                  "--level", "1", "--pick-kind", pick_kind,
                                  *(("--branch", branch) if branch else ()), cwd=cwd)
         self.assertEqual(result.returncode, 0, result.stderr)
         return result.stdout.strip()
 
+    def historical_subagent_handoff(self, *, cwd=None, branch=None, pick_kind="implement"):
+        """Seed the hook state from a legacy handoff while using the current ledger for lifecycle tests."""
+        ident = self.start(cwd=cwd, branch=branch, pick_kind=pick_kind)
+        seed = f"""import auto_gate
+checkout = auto_gate.checkout(os.getcwd())
+key = auto_gate.bucket(os.getcwd(), {branch!r})
+auto_gate.open_run({ident!r}, key, checkout.identity, True)
+raise SystemExit(0)
+"""
+        result = self.run_script("ledger.py", setup=seed, cwd=cwd)
+        self.assertEqual((result.returncode, result.stderr), (0, ""))
+        return ident
+
     def test_host_write_names_handoff_that_allows_the_same_call_as_subagent(self):
         command = "printf example > tracked.txt"
         reason = self.deny(self.bash(command))
         self.assertIn("ledger.py start --kind implement", reason)
-        self.assertIn("--agent subagent", reason)
-        self.start(branch="fixture-main")
+        self.historical_subagent_handoff(branch="fixture-main")
         self.assertEqual(self.bash(command, agent_id="fixture-agent"), {})
         self.deny(self.bash(command))
 
     def test_subagent_write_names_handoff_on_its_branch(self):
         command = "printf example > tracked.txt"
         actor = {"agent_id": "fixture-agent", "cwd": self.worktree}
-        self.start(branch="fixture-main")
+        self.historical_subagent_handoff(branch="fixture-main")
         reason = self.deny(self.bash(command, **actor))
-        self.assertIn("ledger.py start --kind implement --agent subagent", reason)
-        self.start(branch="fixture-linked", cwd=self.worktree)
+        self.assertIn("Return the work to the host to route to an implementation runner.", reason)
+        self.historical_subagent_handoff(branch="fixture-linked", cwd=self.worktree)
         self.assertEqual(self.bash(command, **actor), {})
 
     def test_skill_denial_names_handoff_that_allows_the_skill(self):
@@ -1966,8 +2023,8 @@ route_pick.routing_evidence = lambda text: ([{evidence!r}], {{"codex": {{"defaul
         self.assertIn("ledger.py start --kind implement", reason)
         self.assertIn("--pick-kind plan", reason)
         event = self.payload("Skill", data, agent_id="fixture-agent")
-        self.assertIn("ledger.py start --kind implement --agent subagent", self.deny(self.hook(event)))
-        self.start(branch="fixture-main", pick_kind="plan")
+        self.assertIn("Return the work to the host to route to an implementation runner.", self.deny(self.hook(event)))
+        self.historical_subagent_handoff(branch="fixture-main", pick_kind="plan")
         self.assertEqual(self.hook(event), {})
 
     def test_record_refusals_name_the_owner_command_that_opens_the_write(self):
@@ -2005,11 +2062,11 @@ route_pick.routing_evidence = lambda text: ([{evidence!r}], {{"codex": {{"defaul
                 self.execute_bash(command)
                 observed = self.bash(command, kind="PostToolUse", **event)["additionalContext"]
                 pause = self.deny(self.bash(command, **event))
-                step = "/delegate host" if not actor else "ledger.py start --kind implement --agent subagent"
+                step = "/delegate host" if not actor else "Return the work to the host to route to an implementation runner."
                 self.assertIn(step, observed)
                 self.assertIn(step, pause)
                 if actor:
-                    self.start(branch="fixture-main")
+                    self.historical_subagent_handoff(branch="fixture-main")
                 else:
                     self.prompt("/delegate host finish the fixture", turn=turn)
                 self.assertEqual(self.bash(command, **event), {})
@@ -2083,9 +2140,9 @@ route_pick.routing_evidence = lambda text: ([{evidence!r}], {{"codex": {{"defaul
         one, two = self.repo / "tracked.txt", self.worktree / "tracked.txt"
         agent = {"agent_id": "fixture-agent"}
         self.deny(self.file(one, **agent))
-        other = self.start(agent="claude", cwd=self.worktree)
+        other = self.start(cwd=self.worktree)
         self.deny(self.file(two, **agent))
-        ident = self.start()
+        ident = self.historical_subagent_handoff()
         self.assertEqual(self.file(one, **agent), {})
         self.assertEqual(self.bash("printf example > " + shlex.quote(str(one)), **agent), {})
         self.deny(self.file(two, **agent))
@@ -2093,7 +2150,7 @@ route_pick.routing_evidence = lambda text: ([{evidence!r}], {{"codex": {{"defaul
         failed = self.run_script("ledger.py", "finish", ident, "--outcome", "error")
         self.assertEqual(failed.returncode, 0, failed.stderr)
         self.deny(self.file(one, **agent))
-        ident = self.start()
+        ident = self.historical_subagent_handoff()
         end = self.run_script("delegate_env.py", setup=f"import delegate_env\nassert delegate_env.record_ended(7, {ident!r})\nraise SystemExit(0)")
         self.assertEqual((end.returncode, end.stdout, end.stderr), (0, "", ""))
         self.deny(self.file(one, **agent))
@@ -2190,7 +2247,7 @@ raise SystemExit(0)
                          warning["additionalContext"])
         self.deny(self.bash("fixture-other"))
         self.assertEqual(self.bash("fixture-other", turn="next"), {})
-        self.start()
+        self.historical_subagent_handoff()
         self.assertEqual(self.bash("fixture-other"), {})
         self.deny(self.bash("printf example > " + shlex.quote(str(target))))
 
@@ -2280,7 +2337,7 @@ auto_gate.open_run("fixture-handoff", checkout.branch(), checkout.identity, True
         self.git("merge", "--no-edit", "fixture-linked")
         self.assertEqual(self.bash(command, kind="PostToolUse"), {})
 
-        self.start()
+        self.historical_subagent_handoff()
         command = "fixture-saved script"
         self.assertEqual(self.bash(command), {})
         target.write_text("A delegate may be writing now\n")
@@ -2328,14 +2385,13 @@ auto_gate.open_run("fixture-handoff", checkout.branch(), checkout.identity, True
         self.deny(self.file(target))
         self.assertEqual(self.file(target, turn="next"), {})
 
-        # An ignored new rule never appears in status. The host's native list can still name it.
+        # The host's native list can name an ignored new rule, and the allowance still applies.
         path = self.repo / "ignored/rules/new.md"
         path.parent.mkdir(parents=True)
         self.assertEqual(self.bash(command, turn="next"), {})
         path.write_text("Fixture instructions\n")
         response = {"bashEditDiff": {"changedFiles": [str(path)]}}
-        self.assertIn("Bash changed a file",
-                      self.bash(command, turn="next", kind="PostToolUse", tool_response=response)["additionalContext"])
+        self.assertEqual(self.bash(command, turn="next", kind="PostToolUse", tool_response=response), {})
 
     def test_absolute_argument_observes_another_checkout_and_snapshot_skips_error(self):
         command = "fixture-saved " + shlex.quote(str(self.worktree / "tracked.txt"))
@@ -2621,7 +2677,7 @@ auto_gate_bash.git = fail'''):
         setup = b" `.gitignore`, only when `setup`'s own script removes lines the user approved in its preview;"
         self.assertEqual(bullet.count(setup), 1)
         bullet = bullet.replace(setup, b"", 1)
-        self.assertEqual(hashlib.sha256(bullet).hexdigest(), "f76307430117390f6e183a3acbda3aa9804e700a64cb04e1de9a22ba220a3852")
+        self.assertEqual(hashlib.sha256(bullet).hexdigest(), "5275c603d063eeb39745ae2d80081d9ae355adf16ff1c192c58035e6fdfc87f8")
         for file, skills in (("auto_gate.py", ("delegate",)), ("delegate_env.py", ("delegate",)),
                              ("record.py", ("coding-router", "delegate", "review-gate", "verify"))):
             expected = (ROOT / "scripts" / file).read_bytes()

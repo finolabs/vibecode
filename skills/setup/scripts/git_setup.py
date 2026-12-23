@@ -138,7 +138,9 @@ def names_shared(pattern, path):
 
 def token_path(path):
     parts = path.rstrip('/').split('/')
-    return parts[-1] == '.mcp.json' or '.codex' in parts
+    return (parts[-1] == '.mcp.json' or '.codex' in parts
+            or (len(parts) > 1 and parts[-2] == '.claude'
+                and parts[-1] in {'settings.json', 'settings.local.json'}))
 
 
 def list_paths(paths):
@@ -428,7 +430,7 @@ class Repository:
             if affected:
                 text += f'; can expose {list_paths(affected)}'
             if tokens:
-                text += '; .mcp.json and .codex/ can hold tokens'
+                text += '; .mcp.json, .codex/, and Claude settings can hold tokens'
             if blocked:
                 notes.append(f'{text}; unavailable: {blocked}')
             else:

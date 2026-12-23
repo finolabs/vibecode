@@ -936,6 +936,22 @@
         {"id": "0.4.1/unit-review", "kind": "info", "text": "Update all installs to 0.4.1 before saving unit_review or Token saver. 0.4.0 rejects machine settings with either (all opt-ins off) and project settings with unit-review."},
         {"id": "0.4.1/grouped-units", "kind": "info", "text": "Light groups checks at the version. For an owner-requested early review, add Unit review level: Large to the PR body."}
       ]
+    },
+    {
+      "version": "0.4.2",
+      "items": [
+        {
+          "id": "0.4.2/claude-background-compaction",
+          "kind": "setup",
+          "text": "Claude Code nudge gone. /setup compaction proposes autoCompactWindow. /setup output is now /setup shorten.",
+          "setup": "/setup compaction"
+        },
+        {
+          "id": "0.4.2/codex-hook-trust",
+          "kind": "hook",
+          "text": "Codex now gives one handover reminder before automatic compaction. Open /hooks in a new session after the refresh to trust the updated plugin hooks."
+        }
+      ]
     }
   ]
 }

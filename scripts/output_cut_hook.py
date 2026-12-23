@@ -105,7 +105,7 @@ def configuration():
     try:
         root = dr.consent_root()
         raw, info = dr.read_settings_file(settings.MAX_BYTES)
-        data = settings.check(raw, info)
+        data = settings.check(raw, info, ignore_unknown=True)
         area = data.get("output_cut", {})
         if (area.get("enabled") is True and root is not None
                 and settings.collision(root) == settings.NO_COLLISION and root == dr.consent_root()):

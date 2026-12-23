@@ -16,7 +16,7 @@ BAD_DOCUMENTS = {
     "json": b"{",
     "repeat": b'{"schema":1,"schema":1,"converted":"2026-12-01"}',
     "size": b" " * (256 * 1024 + 1),
-    "unknown-key": document(extra="synthetic-rejected-text"),
+    "unknown-key": document(heavy_jobs={"limits": {"synthetic-rejected-text": True}}),
     "type": document(agent_snapshot={"enabled": "yes"}),
     "bound": document(compaction_stop={"nudge_bands": [88, 70]}),
     "date": document(instruction_check={"date": "2026-02-30"}),
@@ -67,6 +67,18 @@ class SettingsStatesE2a(E2aRoot):
             with self.subTest(area=area, source=state):
                 self.assertEqual(snap.state(area), state)
                 self.assertEqual(actual[area], value)
+
+    def test_unknown_keys_keep_converted_opt_ins_readable(self):
+        self.host(E2A_MARKER)
+        self.install(document(release_flow={"release_branch": True, "dev_build": False, "future_choice": ["new"]},
+                              future_area={"choice": True}, **E2A_ON))
+        with mock.patch.object(settings, "_TEST_JSON_PATH", True):
+            snap = settings.load()
+            self.assertEqual(snap.state("release_flow"), "settings")
+            self.assert_states(snap, "settings", ON_VIEWS)
+            self.assertNotIn("future_area", snap.data)
+            self.assertTrue(snap.data["release_flow"]["release_branch"])
+            self.assertNotIn("future_choice", snap.data["release_flow"])
 
     def test_e2a_source_states_and_revocation(self):
         with mock.patch.object(settings, "_TEST_JSON_PATH", True):
@@ -356,7 +368,7 @@ class E2bStates(unittest.TestCase):
             "json": b"{",
             "repeat": b'{"schema":1,"schema":1}',
             "size": b" " * (settings.MAX_BYTES + 1),
-            "unknown-key": {**HEADER, **ON, "extra": "fixture-decoy"},
+            "unknown-key": {**HEADER, **ON, "heavy_jobs": {"limits": {"fixture-decoy": True}}},
             "type": {**HEADER, **ON, "afk": {"hosts": True}},
             "bound": {**HEADER, **ON, "afk": {"lease_hours": 25}},
             "date": {**HEADER, **ON, "converted": "2026-02-30"},
@@ -550,7 +562,7 @@ class E2c1States(unittest.TestCase):
             ("json", b"{", 0o600),
             ("repeat", self.stored.replace(b'"schema": 1,', b'"schema": 1, "schema": 1,'), 0o600),
             ("size", b" " * (settings.MAX_BYTES + 1), 0o600),
-            ("unknown-key", dict(off, unexpected=True), 0o600),
+            ("unknown-key", dict(off, heavy_jobs={"limits": {"unexpected": True}}), 0o600),
             ("type", dict(off, reviews=[]), 0o600),
             ("bound", dict(off, reviews={"rework_limit": 5}), 0o600),
             ("date", dict(off, converted="2026-02-30"), 0o600),
@@ -642,7 +654,7 @@ class ActivationDiagnostics(E2aRoot):
         self.assertEqual(upgrade_state.state("settings-file"), upgrade_state.OPEN)
         self.host("## Notes\n```md\n## Instruction check\n```\n")
         self.assertEqual(upgrade_state.state("settings-file"), upgrade_state.DONE)
-        self.install(document(extra="private-decoy"))
+        self.install(document(heavy_jobs={"limits": {"private-decoy": True}}))
         item = checkup.settings_evidence(settings.load(canonical_only=True))
         self.assertIn("settings invalid: unknown-key", item["reason"])
         self.assertNotIn("private-decoy", item["reason"])

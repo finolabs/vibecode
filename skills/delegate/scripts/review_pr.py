@@ -308,13 +308,13 @@ PART_FIELD = re.compile(r"(?<![\w.-])part=([^\s;,()]*)")
 
 
 def review_part(second, kind):
-    """(index, total) for a security part, or None for a whole review."""
+    """(index, total) for a code or security part, or None for a whole review."""
     fields = PART_FIELD.findall(second)
     if not fields:
         return None
     match = re.fullmatch(r"([1-9][0-9]?)/([1-9][0-9]?)", fields[0]) if len(fields) == 1 else None
-    if kind != "security" or match is None or int(match[1]) > int(match[2]):
-        raise ValueError("part= must name one security review part as i/n, with 1 <= i <= n <= 99")
+    if kind not in ("code", "security") or match is None or int(match[1]) > int(match[2]):
+        raise ValueError("part= must name one code or security review part as i/n, with 1 <= i <= n <= 99")
     return int(match[1]), int(match[2])
 
 
@@ -676,15 +676,32 @@ def latest(found):
                key=lambda report: (report["created"], report["verdict"] == "REWORK"))
 
 
+def latest_review(found):
+    """Select the latest report, keeping an unfinished split ahead of a whole approval at the same head."""
+    chosen = latest(found)
+    if chosen is None or chosen["verdict"] != "APPROVE" or chosen.get("part", (1, 1))[1] > 1:
+        return chosen
+    split = [report for report in found if report["head"] == chosen["head"] and report["kind"] == chosen["kind"]
+             and report.get("part", (1, 1))[1] > 1]
+    previous = latest(split)
+    if previous is not None:
+        total = previous["part"][1]
+        for index in range(1, total + 1):
+            slot = latest([report for report in split if report["part"] == (index, total)])
+            if slot is None or slot["verdict"] != "APPROVE":
+                return previous
+    return chosen
+
+
 def decide(comments, can_write, kind, heads, eligible=None, walk=None):
     """The report that decides `kind` over `heads` (newest first): the latest of `candidates`' kept reports, with
     `survived` True; when none survives, the latest refused one with `survived` False, so its refusal is reported as
     before. None when no counted report names a head in `heads`. Without `eligible`, every report is eligible."""
     kept, refused = candidates(comments, can_write, kind, heads, eligible, walk)
-    chosen = latest(kept)
+    chosen = latest_review(kept)
     if chosen is not None:
         return {**chosen, "survived": True}
-    chosen = latest(refused)
+    chosen = latest_review(refused)
     return None if chosen is None else {**chosen, "survived": False}
 
 

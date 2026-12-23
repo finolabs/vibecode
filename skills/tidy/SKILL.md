@@ -11,7 +11,7 @@ The coordinator runs this skill (enforcer: `context_snapshot.py probe`, `quota_p
 
 ## Context pressure
 
-When the compaction nudge fires, context passes about 60%, the host is about to compact, or work hands over to a fresh session or another writer, read [references/context-pressure.md](references/context-pressure.md) and follow it: the context check (`context_steward.py`), the handover before compaction (`handover_state.py`), when to compact or start fresh, and the writeback. The host owns its compaction threshold; the writeback is advisory (agent judgment). A rename alone does not need it.
+At milestones, when the Codex handover reminder fires, when context passes about 60%, or when work hands over to a fresh session or another writer, read [references/context-pressure.md](references/context-pressure.md) and follow it: the context check (`context_steward.py`), the handover before compaction (`handover_state.py`), automatic compaction and when to start fresh, and the writeback. The host owns its compaction threshold; the writeback is advisory (agent judgment). A rename alone does not need it.
 
 ## Remember or recall
 
@@ -23,7 +23,7 @@ Corrected-lesson example: on 2026-11-07 a delegated test assertion dumped the pr
 Read [references/handover.md](references/handover.md) for saving and continuing a handover; `handoff` Resume points here.
 
 ## Cleanup
-Follow [references/cleanup.md](references/cleanup.md) after a delegated merge, at a spec or release end, at the compaction nudge, or on request.
+Follow [references/cleanup.md](references/cleanup.md) after a delegated merge, at a spec or release end, or on request.
 
 ## Titles
 

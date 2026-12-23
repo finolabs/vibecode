@@ -224,6 +224,10 @@ def open_counts(raw, now=None, stale=None, scope=None, other=None):
             if not isinstance(agent, str) or agent not in AGENTS:
                 raise ValueError('invalid agent')
             family = AGENTS[agent]
+            if agent == "subagent" and record.get("kind") == "review":
+                family = record.get("coordinator", family)
+                if family not in FAMILIES:
+                    raise ValueError('invalid coordinator')
             if identity in starts and (starts[identity] != family or
                     records[identity].get('project') != record.get('project')):
                 raise ValueError('ambiguous start')

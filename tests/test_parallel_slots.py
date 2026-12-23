@@ -130,6 +130,10 @@ class ParallelSlotsTest(unittest.TestCase):
         done = json.dumps(dict(event='finish', id='7', outcome='accepted', ts=now.isoformat()))
         self.assertEqual(slots.open_counts(raw + ('\n' + labelled + '\n' + done).encode(), now=now), counts)
 
+    def test_review_subagent_uses_the_coordinator_family_slot(self):
+        raw = json.dumps(dict(event="start", id="sub", agent="subagent", kind="review", coordinator="codex")).encode()
+        self.assertEqual(slots.open_counts(raw), dict(claude=0, codex=1, antigravity=0, zcode=0))
+
     def test_status_and_summary_report_stale_dispatches_without_counting_them(self):
         from datetime import datetime, timedelta, timezone
         self.host(4, None)

@@ -399,9 +399,18 @@ def bound_heads(records):
 
 # docs/specs/decision-matrix.md part E9: the bounded id type of every evidence surface, and a gateway id's opaque key.
 EVIDENCE_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,79}")
-# The install a ledger agent word spends when the start names no `install`.
-AGENT_INSTALL = {"claude": "claude", "claude-session": "claude", "subagent": "claude", "codex": "codex",
-                 "antigravity": "antigravity", "zcode": "zcode"}
+HOST_SUBAGENT = "host-subagent"
+
+
+def host_subagent(start):
+    return start.get("agent") == "subagent" and start.get("kind") == "review"
+
+
+def dispatch_family(start):
+    if host_subagent(start):
+        family = start.get("coordinator", "claude")
+        return family if family in ORDER else None
+    return ledger_family(start.get("agent"))
 
 
 # An implementation dispatch whose evidence model is unknown: an author model not recorded that no other binding of
@@ -413,9 +422,10 @@ UNRECORDED = "unknown"
 def start_install(start):
     """(install, quota family) of a start whose agent, install and recorded quota family agree as one identity, else
     (None, None): an inconsistent start establishes no family (security review B2 of PR 529)."""
-    agent = start.get("agent")
-    family = ledger_family(agent)
-    install = start.get("install") if start.get("install") is not None else AGENT_INSTALL.get(agent)
+    family = dispatch_family(start)
+    install = start.get("install")
+    if install is None:
+        install = family
     if family is None or not isinstance(install, str) or not install.startswith(family):
         return None, None
     if start.get("quota") is not None and start.get("quota") != family:
@@ -440,7 +450,10 @@ def derive_evidence(start, actual):
         if not isinstance(actual, str) or not EVIDENCE_ID.fullmatch(actual) or (
                 gateway and not re.fullmatch(rf"gw-{re.escape(install)}-[0-9a-f]{{12}}", actual)):
             return None
-        return ("unknown" if gateway else dm.catalog_family(quota, actual)), actual
+        family = "unknown" if gateway else dm.catalog_family(quota, actual)
+        if host_subagent(start) and family != quota:
+            family = "unknown"
+        return family, actual
     single = not gateway and start.get("agent") != "subagent" and dm.FAM.get(quota, {}).get("single_family") is True
     return (quota if single else "unknown"), "unknown"
 
@@ -709,7 +722,7 @@ def posted_reviews(head, ledger_text=None):
         if record.get("event") != "finish" or record.get("reviewed_head") != head:
             continue
         start = pairs.get(position)
-        family = ledger_family(start.get("agent")) if start else None
+        family = dispatch_family(start) if start else None
         if start is None or start.get("kind") != "review" or family is None:
             raise ValueError("corrupt ledger")
         # An explicitly unverified finish (`--accept-unverified`) is accepted anyway, never review credit.
@@ -729,6 +742,12 @@ def posted_reviews(head, ledger_text=None):
                 raise ValueError("corrupt ledger")
             reviews[(comment, evidence)] = (model, record["id"])
     return reviews
+
+
+def dispatch_is_host_subagent(dispatch, ledger_text=None):
+    """Whether the dispatch was started as a review by an in-session subagent."""
+    return any(record.get("id") == dispatch and record.get("event") == "start" and host_subagent(record)
+               for record in ledger_records(ledger_text))
 
 
 def dispatch_exception(dispatch, ledger_text=None):
@@ -764,7 +783,7 @@ def posted_reviewers(head, ledger_text=None):
         if record.get("event") != "finish" or record.get("reviewed_head") != head:
             continue
         start = pairs.get(position)
-        family = ledger_family(start.get("agent")) if start else None
+        family = dispatch_family(start) if start else None
         if start is None or start.get("kind") != "review" or family is None:
             raise ValueError("corrupt ledger")
         if (record.get("outcome") == "accepted" and record.get("review_posted") is True
@@ -951,6 +970,41 @@ def lead_kind(kinds):
     return next(kind for kind in LEAD_ORDER + tuple(kinds) if kind in kinds)
 
 
+def host_subagent_run(ctx, kind, level):
+    """A catalogued host model on the family's default install with corroborated, above-threshold quota."""
+    family = ctx.coordinator
+    if family not in ORDER or family in ctx.authors or dm.gateway(ctx.data, family):
+        return None
+    model, effort, _, _ = dm.legacy_choice(family, None, kind + "-review", level or 3)
+    if (dm.catalog_family(family, model) != family
+            or not dm.serves(ctx.data, family, dm.base_model(family, model), effort, ctx.allowed)
+            or dm.offered_model_drop(family, model) or dm.blocked_quota_drop(ctx.lines, family, model)):
+        return None
+    if dm.quota_of(ctx.lines, family, model, ctx.configured.get(family)) != "ok":
+        return None
+    qp = quota_probe
+    labels = dm.install_labels(family) or ("default",)
+    verified = {match.groups() for line in ctx.lines if (match := qp.FRESH_CACHED.fullmatch(line))}
+    current = qp.now()
+    for line in ctx.lines:
+        reading = qp.READING.fullmatch(line)
+        if reading is None or reading[1] != qp._agent(family) or reading[2] not in labels:
+            continue
+        if reading.groups()[:3] not in verified or qp.timestamp(reading[3]) < current - qp.FRESH_EVIDENCE:
+            continue
+        pool = quota_pool(family, model)
+        if qp.install_state(reading[4], reading[3], family, pool, current) != "ok":
+            continue
+        body, threshold, floor = qp.reading_thresholds(reading[4])
+        spent = [p for part in body.split("; ") if (p := qp.POOL.fullmatch(part))
+                 and (family != "claude" or p[1] in qp.CLAUDE_POOLS) and (pool is None or p[1] == pool)]
+        if spent and all(float(p[3]) > qp.routing_limit(p[2], threshold, floor) for p in spent):
+            run = dm.Run(family)
+            run.model, run.effort = model, effort
+            return run
+    return None
+
+
 class ReviewAssignment:
     """One kind's route: the family, its reason, the run it names and, for a level-bound independent review, the
     resolver cell it took, whose selected level may be a nearest approved level (review-merge-throughput.md B)."""
@@ -969,6 +1023,8 @@ class ReviewAssignment:
         return len(self.group) > 1
 
     def row(self, details=False):
+        if self.reason == HOST_SUBAGENT:
+            return "subagent", self.family, f"model={self.run.model}"
         reason = self.reason + (f"-one-run-{COUNT_WORDS[len(self.group)]}-comments" if self.combined else "")
         row = (self.family, FORMS[self.family], reason)
         if self.run and (details or self.borrowed or self.reason == "assigned-higher-model"):
@@ -1015,14 +1071,14 @@ def resolve_reviews(author, text, quota_lines, *, lane=False, kinds=("code", "se
     matrix = config.matrix_state(text, source)
     if matrix == "unset":
         raise ValueError("assignment matrix unset")
-    present = config.review_families(text, source)
+    present = set(config.review_families(text, source))
     if not present:
         raise ValueError("no present family")
     posting = config.read_posting(text)
     holders = am.parse(text).roles if matrix == "valid" and not confirmed else {}
     open_runs = cache(open_runs)  # One pool-load snapshot across review kinds and candidate levels.
     listed, independent, pinned = {}, {}, {}
-    effective, cells = {}, {}
+    effective, cells, host_runs = {}, {}, {}
     pin_source = defaults or source
     ctx = dm.Context(text, pin_source.data, source.state, dispatcher, quota_lines, open_runs,
                      authors=dict.fromkeys(authors), configured=configured)
@@ -1032,7 +1088,7 @@ def resolve_reviews(author, text, quota_lines, *, lane=False, kinds=("code", "se
             listed[kind, at] = matrix_runs(text, source, quota_lines, kind, at, dispatcher, open_runs,
                                            configured=configured) if confirmed \
                 else dm.legacy_runs(text, quota_lines, kind + "-review", at, dispatcher=dispatcher, configured=configured,
-                                    retry=retry)
+                                    retry=retry, model_drops=recorded_drops)
         return listed[kind, at]
 
     def chosen(kind, at):
@@ -1071,6 +1127,21 @@ def resolve_reviews(author, text, quota_lines, *, lane=False, kinds=("code", "se
         held = run is not None and run.drop is None and run.pinned and run.family in authors and run.family in present
         return run if held and higher_model(run.family, run.model, ranks) else None
 
+    @cache
+    def host_run(kind):
+        return host_subagent_run(ctx, kind, level)
+
+    def alternatives_out(kind):
+        """Reachable independent candidates must be out, even at a level the matrix could borrow."""
+        reachable = present - authors - ctx.unreached
+        if confirmed:
+            return all(dm.blocked_quota_drop(quota_lines, entry.install, entry.model)
+                       or dm.quota_of(quota_lines, entry.install, entry.model, ctx.configured.get(entry.quota)) == "out"
+                       for entry in candidates(text, source, kind)
+                       if entry.quota in reachable and entry.family not in authors | {"unknown"})
+        states = review_states(text, quota_lines, kind + "-review", level, configured=configured, source=source)
+        return all(states[family] == "out" for family in reachable)
+
     def choose(kind):
         # A ui review (ui-review-gate) goes to its own role's owner when that family is available, else it is
         # routed as a code review (owner decision, 28/11/2026).
@@ -1080,6 +1151,10 @@ def resolve_reviews(author, text, quota_lines, *, lane=False, kinds=("code", "se
                                              source=source, dispatcher=dispatcher, open_runs=open_runs,
                                              recorded_drops=recorded_drops)
         route_kind = effective.get(kind, kind)
+        host = host_run(route_kind)
+        if host and route_kind in ("docs", "ui") and role_family(text, source, route_kind, level) in ctx.unreached:
+            route_kind = effective[kind] = "code"
+            host = host_run(route_kind)
         if level is not None and matrix == "valid":
             # An independent review at the requested level, else at the nearest approved level of the same row
             # (review-merge-throughput.md B): the resolver applies the author rule while it selects each seat.
@@ -1101,6 +1176,8 @@ def resolve_reviews(author, text, quota_lines, *, lane=False, kinds=("code", "se
         states = review_states(text, quota_lines, kind + "-review", level, configured=configured, source=source,
                                recorded_drops=recorded_drops)
         other = [f for f in ORDER if f in present and f not in authors and states[f] != "out"]
+        if host:
+            other = [family for family in other if family not in ctx.unreached]
         # Posting is only a tie-break between otherwise valid independent fallbacks.
         other.sort(key=lambda f: posting.get(f) != "yes")
         assigned = role_family(text, source, kind, level)
@@ -1122,10 +1199,19 @@ def resolve_reviews(author, text, quota_lines, *, lane=False, kinds=("code", "se
         granted = (exceptions or {}).get(kind)
         try:
             found = choose(kind)
-        except NoFallbackFamily:
-            if granted is None:
-                raise
+        except NoFallbackFamily as error:
             found = (None, "same-family")
+            missing = error
+        else:
+            missing = None
+        if found[1] == "same-family":
+            route_kind = effective.get(kind, kind)
+            run = host_run(route_kind)
+            if run and alternatives_out(route_kind):
+                host_runs[kind] = run
+                return run.family, HOST_SUBAGENT
+        if missing is not None and granted is None:
+            raise missing
         # Q7 (owner decision 10/12/2026): the named family may be an author family.
         if granted is not None and found[1] == "same-family":
             return granted[0], f"owner-exception-{granted[1]}"
@@ -1172,7 +1258,7 @@ def resolve_reviews(author, text, quota_lines, *, lane=False, kinds=("code", "se
         # A ui or docs review that stays with the authors runs as a code review (`effective_kind`).
         route_kind = kind if kind not in ("ui", "docs") else "code" if reason == "same-family" \
             else effective.get(kind, kind)
-        run = own.get(kind)
+        run = own.get(kind) or host_runs.get(kind)
         if cell:
             # Keep the actual resolver tuple, including which model came from a pin.
             entry = cell.entry
@@ -1201,6 +1287,7 @@ def resolve_reviews(author, text, quota_lines, *, lane=False, kinds=("code", "se
     # One pass, several kinds (docs/specs/review-scope.md I6): the code, security and docs reviews one family takes
     # share one dispatch when one run can carry them; ui stays its own pass, and an owner exception its own route.
     shared = [assignments[kind] for kind in SHARED_KINDS if kind in assignments
+              and assignments[kind].reason != HOST_SUBAGENT
               and not assignments[kind].reason.startswith("owner-exception")]
     for family in dict.fromkeys(a.family for a in shared):
         members = {a.kind: a for a in shared if a.family == family}
@@ -1530,7 +1617,7 @@ def kind_round(comments, can_write, kind, h1, tip, checkout, ledger, fetch=True,
             return (version or not report.get("part")) and tied_report(report, literal, named)
 
         kept, _ = review_pr.candidates(comments, can_write, kind, [h0], eligible, walk or (lambda *_: True))
-        marker = review_pr.latest(kept)
+        marker = review_pr.latest_review(kept)
         if (marker is None or eligible(marker, marker["kind"], h0) is not True
                 or (version and not marker["ruled"])):
             raise Whole("no-baseline")
@@ -1597,6 +1684,14 @@ def pull_request(args, fields):
         if not isinstance(pr.get(field), str) or not OID.fullmatch(pr[field]):
             raise review_pr.Unknown("the pull request's head or base is unknown")
     return pr, comments
+
+
+def at_pull_request_head(checkout, head):
+    """The authorship walk for a pull request must start at its current head."""
+    try:
+        return resolve_ref(*git_dirs(checkout)) == head
+    except (OSError, ValueError):
+        return False
 
 
 def show_rounds(args, kinds):
@@ -1741,25 +1836,24 @@ def version_route(gate, repo, context, pr, kinds):
             with gate.release_objects(root) as git:
                 uncovered, _ = gate.version_coverage(git, root, repo, pr, gate.writer_check(repo, gate.permission),
                                                      history=gate.ledger_walk(repo))
-        if "security" in kinds or uncovered == []:
-            units = gate.open_pulls(repo, pr["headRefName"])
-            if any(not gate.security_fix_unit(unit, pr["headRefName"]) for unit in units):
-                return "build: finish and merge the open units before running the full suite.", []
-            missing, rework = gate.security_progress(pr, gate.writer_check(repo, gate.permission), root,
-                                                    gate.ledger_walk(repo))
-            if units and not missing:
-                if rework:
-                    return "security-fix: finish and merge the security fixes before requesting another review.", []
-                return "build: finish and merge the open units before running the full suite.", []
-            with gate.release_objects(root) as git:
-                files, base = gate.local_compare(git, pr)
-            state, _ = gate.version_tests(root, hosted, pr, files, base)
-            if state != "clean":
-                return {"failed": "test-fix: fix the test failures and run the full suite at the new head.",
-                        "missing": "version-test: get a clean full run at this head before requesting security.",
-                        "unknown": "unknown: establish the full test result before requesting security."}[state], []
-            if pr.get("isDraft") is True and "security" in kinds:
-                return "version-security: mark the release pull request ready before requesting security.", []
+        units = gate.open_pulls(repo, pr["headRefName"])
+        if any(not gate.security_fix_unit(unit, pr["headRefName"]) for unit in units):
+            return "build: finish and merge the open units before running the full suite.", []
+        missing, rework = gate.security_progress(pr, gate.writer_check(repo, gate.permission), root,
+                                                gate.ledger_walk(repo))
+        if units and not missing:
+            if rework:
+                return "security-fix: finish and merge the security fixes before requesting another review.", []
+            return "build: finish and merge the open units before running the full suite.", []
+        with gate.release_objects(root) as git:
+            files, base = gate.local_compare(git, pr)
+        state, _ = gate.version_tests(root, hosted, pr, files, base)
+        if state != "clean":
+            return {"failed": "test-fix: fix the test failures and run the full suite at the new head.",
+                    "missing": "version-test: get a clean full run at this head before requesting review.",
+                    "unknown": "unknown: establish the full test result before requesting review."}[state], []
+        if pr.get("isDraft") is True and "security" in kinds:
+            return "version-security: mark the release pull request ready before requesting security.", []
         if uncovered == []:
             if missing:
                 return f"version-security: {missing}. Request the remaining security review at this head.", []
@@ -1769,6 +1863,12 @@ def version_route(gate, repo, context, pr, kinds):
     return None, uncovered or []
 
 
+def base_refusal(with_pr):
+    accepted = "a full commit SHA" if with_pr else "a full commit SHA or a full ref name"
+    print(f"cannot route: --base needs {accepted}. Run `git rev-parse <reviewed-base-ref>` and "
+          "rerun with the resulting SHA as --base.", file=sys.stderr)
+
+
 def main(argv=None):
     from run_env import refuse_in_worker_mode  # docs/specs/worker-mode.md B1
     refuse_in_worker_mode()
@@ -1776,7 +1876,7 @@ def main(argv=None):
     parser.add_argument("--kind", type=kind_list, default="both",
                         help="every review kind the pull request needs, as a comma list (code,security,ui); both is code and "
                              "security; ui and docs route to the ui-review and docs-review roles, else as a code review")
-    parser.add_argument("--base", help="reviewed base ref; missing base cannot route")
+    parser.add_argument("--base", help="reviewed base commit SHA (a full ref name also works without --pr)")
     parser.add_argument("--lane", action="store_true", help="alias of --kind docs (the former low-risk lane)")
     parser.add_argument("--security-trigger", action="store_true")
     parser.add_argument("--level", type=int, choices=range(1, 6),
@@ -1810,6 +1910,11 @@ def main(argv=None):
     kinds = ("docs",) if args.lane else args.kind
     if args.rounds:
         return show_rounds(args, kinds)
+    if args.base is not None and not (OID.fullmatch(args.base) or
+                                      (args.pr is None and re.fullmatch(r"refs/[A-Za-z0-9_/.-]+", args.base))):
+        base_refusal(args.pr is not None)
+        return 2
+    checkout = Path.cwd()
     recorded_drops = []
     try:
         text = routing_host_text()
@@ -1827,6 +1932,11 @@ def main(argv=None):
             if context is not None:
                 fields += gate.PR_SCOPE + ",body,statusCheckRollup,isCrossRepository"
             pr, comments = pull_request(args, fields)
+            if not at_pull_request_head(checkout, pr["headRefOid"]):
+                print(f"cannot route: this checkout is outside the pull request's worktree at head {pr['headRefOid']}. "
+                      "Run `git worktree list` in the repository, then `cd <pull-request-worktree>` and rerun.",
+                      file=sys.stderr)
+                return 2
             if context is not None:
                 refusal, uncovered = version_route(gate, args.repo, context, pr, kinds)
                 if refusal:
@@ -1842,10 +1952,10 @@ def main(argv=None):
                 print(PROPORTION_LINE)
                 return 1
             exceptions = head_exceptions(comments, pr["headRefOid"], kinds)
-        if args.base is None or not (OID.fullmatch(args.base) or re.fullmatch(r"refs/[A-Za-z0-9_/.-]+", args.base)):
-            print("--base needs a full commit SHA or a full ref name", file=sys.stderr)
+        if args.base is None:
+            base_refusal(args.pr is not None)
             return 2
-        authors, ranks = author_evidence(Path.cwd(), base=args.base)
+        authors, ranks = author_evidence(checkout, base=args.base)
         lines, labels = quota_probe.routing_evidence(snap=config.settings.snapshot_for(text), include_expired=True)
         lines = dm.with_recorded_quota(lines)
         dispatches = []
@@ -1858,7 +1968,10 @@ def main(argv=None):
         # The continuation's scope applies only where a named checkpoint lifted a current stop or the cap (6.2).
         for kind, row in zip(kinds, rows):
             scope = f"-scope={args.owner_scope}" if args.owner_scope and kind in lifted else ""
-            print(" ".join((*row[:2], row[2] + scope, *row[3:])))
+            if row[0] == "subagent":
+                print(" ".join((*row, f"scope={args.owner_scope}")) if scope else " ".join(row))
+            else:
+                print(" ".join((*row[:2], row[2] + scope, *row[3:])))
         # One dispatch per family carries every kind it reviews in one pass (docs/specs/review-scope.md I6).
         for line in dispatches:
             print(line)

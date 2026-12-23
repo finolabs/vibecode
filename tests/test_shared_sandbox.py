@@ -33,6 +33,10 @@ VERSION = '0.0.83'
 BYPASS = '--dangerously-bypass-approvals-and-sandbox'
 AGY_SKIP_PERMISSIONS = '--dangerously-skip-permissions'
 REFUSED_LINE = re.compile(re.escape(sp.UNAVAILABLE) + r" \(cause: ([a-zA-Z ,]+)\); [a-z /.:,'-]+\n")
+PROJECT_SETTINGS_NOTICE = (
+    'delegate_env: the shared sandbox denies writes to project settings such as .agents/ and to .git/config. '
+    'Route project settings edits and worktree creation to the coordinator or a run outside the shared sandbox.\n'
+)
 SHIPPED_PLATFORMS = sp.PLATFORMS
 
 FAKE_SRT = '''#!{python}
@@ -143,7 +147,7 @@ class SandboxFixture(unittest.TestCase):
 
     def policy(self, *command, family='codex', options=()):
         command = command or self.codex()
-        self.assertEqual(self.run_wrapper(*command, family=family, options=options), (3, ''))
+        self.assertEqual(self.run_wrapper(*command, family=family, options=options), (3, PROJECT_SETTINGS_NOTICE))
         row = self.rows('srt')[-1]
         # The shell files are named inside the sandbox only: `srt` starts `bash` outside it.
         temporary = [path for path in row['policy']['filesystem']['allowWrite'] if Path(path).parent == self.base and Path(path).name.startswith('fnl-run-')]
@@ -191,7 +195,7 @@ class SharedSandboxTest(SandboxFixture):
                         ['-s', 'danger-full-access'], ['--', '--sandbox=read-only']):
             with self.subTest(options=options):
                 command = [*prefix, *options, 'a brief']
-                self.assertEqual(self.run_wrapper(*command), (3, ''))
+                self.assertEqual(self.run_wrapper(*command), (3, PROJECT_SETTINGS_NOTICE))
                 self.assertEqual(self.rows('agent')[-1]['argv'], command)
         self.config(state='off')
         command = [*prefix, '-s', 'workspace-write', 'a brief']
@@ -210,7 +214,7 @@ class SharedSandboxTest(SandboxFixture):
                        ['--output-last-message', str(self.root / 'logs/last-message.txt')]):
             with self.subTest(option=option):
                 command = [*prefix, *option, 'a brief']
-                self.assertEqual(self.run_wrapper(*command), (3, ''))
+                self.assertEqual(self.run_wrapper(*command), (3, PROJECT_SETTINGS_NOTICE))
                 self.assertEqual(self.rows('agent')[-1]['argv'], command)
         self.config(state='off')
         self.assertEqual(self.run_wrapper(*prefix, '-o', str(outside), 'a brief'), (3, ''))
@@ -291,7 +295,7 @@ class SharedSandboxTest(SandboxFixture):
 
     def test_on_wraps_the_original_argv_and_removes_the_policy(self):
         self.config()
-        self.assertEqual(self.run_wrapper(*self.codex()), (3, ''))
+        self.assertEqual(self.run_wrapper(*self.codex()), (3, PROJECT_SETTINGS_NOTICE))
         check, run = self.rows('srt')
         self.assertEqual(check['args'][3:], [*sp.MARK, '/usr/bin/true'])
         self.assertEqual((run['args'][3:5], run['args'][7:]), (sp.MARK, [*sp.KEEP_EXIT, *self.codex()]))
@@ -323,7 +327,7 @@ class SharedSandboxTest(SandboxFixture):
     def test_a_failed_launch_leaves_nothing_behind(self):
         self.config()
         with mock.patch.object(delegate_env.subprocess, 'call', side_effect=OSError('synthetic')):
-            self.assertEqual(self.run_wrapper(*self.codex()), (125, 'delegate_env: refused\n'))
+            self.assertEqual(self.run_wrapper(*self.codex()), (125, PROJECT_SETTINGS_NOTICE + 'delegate_env: refused\n'))
         self.assert_clean()
 
     # 3. The policy
@@ -525,7 +529,7 @@ class SharedSandboxTest(SandboxFixture):
                     helper.write_bytes(before)
                     helper.chmod(0o755)
                 self.script(self.bin / 'agy', agent + change + '\n')
-                self.assertEqual(self.run_wrapper(str(self.bin / 'agy'), '-p', 'x', family='antigravity'), (0, ''))
+                self.assertEqual(self.run_wrapper(str(self.bin / 'agy'), '-p', 'x', family='antigravity'), (0, PROJECT_SETTINGS_NOTICE))
                 self.assertEqual(helper.read_bytes() if helper.exists() else None, before)
                 self.assertFalse(helper.is_symlink())
                 self.assertEqual(sorted(path.name for path in helper.parent.iterdir()),
@@ -569,7 +573,7 @@ class SharedSandboxTest(SandboxFixture):
                 planted()
                 os.close(killed.shared)
                 self.script(self.bin / 'agy', '#!{python}\n')
-                self.assertEqual(self.run_wrapper(str(self.bin / 'agy'), '-p', 'x', family='antigravity'), (0, ''))
+                self.assertEqual(self.run_wrapper(str(self.bin / 'agy'), '-p', 'x', family='antigravity'), (0, PROJECT_SETTINGS_NOTICE))
                 self.assertFalse(helper.is_symlink())
                 self.assertEqual(helper.read_text(), 'kept')
                 self.assert_clean()
@@ -577,7 +581,7 @@ class SharedSandboxTest(SandboxFixture):
     def test_a_signal_that_ends_srt_itself_is_not_a_plain_failure(self):
         self.config()
         self.script(self.bin / 'codex', '#!{python}\nimport os, signal\nos.kill(os.getppid(), signal.SIGKILL)\n')
-        self.assertEqual(self.run_wrapper(*self.codex()), (128 + signal.SIGKILL, ''))
+        self.assertEqual(self.run_wrapper(*self.codex()), (128 + signal.SIGKILL, PROJECT_SETTINGS_NOTICE))
 
     def test_codex_gets_databases_of_its_own_and_its_installation_id_back(self):
         self.config()
@@ -587,7 +591,7 @@ class SharedSandboxTest(SandboxFixture):
         self.script(self.bin / 'codex', '#!{python}\nimport json, os\nfolder = os.environ["CODEX_SQLITE_HOME"]\n'
                     'json.dump([os.path.isdir(folder), os.path.dirname(folder) == os.environ["TMPDIR"]], open({here!r} + "/shown", "w"))\n'
                     'open(' + repr(str(identity)) + ', "w").write("two")\n')
-        self.assertEqual(self.run_wrapper(*self.codex()), (0, ''))
+        self.assertEqual(self.run_wrapper(*self.codex()), (0, PROJECT_SETTINGS_NOTICE))
         self.assertEqual(json.loads((self.base / 'shown').read_text()), [True, True])
         self.assertEqual((identity.read_text(), stat.S_IMODE(identity.stat().st_mode)), ('one', 0o640))
 
@@ -609,10 +613,10 @@ class SharedSandboxTest(SandboxFixture):
         (self.bin / 'bash').unlink()
         shell = sp.AGY_SHELL.replace(str(sp.SYSTEM_ROOTS), str(roots))
         with mock.patch.object(sp, 'SYSTEM_ROOTS', roots), mock.patch.object(sp, 'AGY_SHELL', shell):
-            self.assertEqual(self.run_wrapper(str(self.bin / 'agy'), '-p', 'x', family='antigravity'), (0, ''))
+            self.assertEqual(self.run_wrapper(str(self.bin / 'agy'), '-p', 'x', family='antigravity'), (0, PROJECT_SETTINGS_NOTICE))
             seen = json.loads((self.base / 'shown').read_text())
             self.assertEqual(seen, {'own': str(roots), 'shell': ['http://u:p@localhost:1'] * 2 + [str(roots), 'none']})
-            self.assertEqual(self.run_wrapper(str(self.bin / 'claude'), '-p', 'x', family='claude'), (0, ''))
+            self.assertEqual(self.run_wrapper(str(self.bin / 'claude'), '-p', 'x', family='claude'), (0, PROJECT_SETTINGS_NOTICE))
             seen = json.loads((self.base / 'shown').read_text())
             self.assertEqual((seen['own'], seen['shell'][0]), (str(roots), 'http://127.0.0.1:2'))  # its proxy stays
 
@@ -624,7 +628,7 @@ class SharedSandboxTest(SandboxFixture):
         self.script(self.bin / 'claude', '#!{python}\nimport json, subprocess\n'
                     'out = [subprocess.run([shell, "-c", ' + repr(script) + '], capture_output=True, text=True).stdout.split()\n'
                     '       for shell in ("/bin/bash", "/bin/zsh")]\njson.dump(out, open({here!r} + "/shown", "w"))\n')
-        self.assertEqual(self.run_wrapper(str(self.bin / 'claude'), '-p', 'x', family='claude'), (0, ''))
+        self.assertEqual(self.run_wrapper(str(self.bin / 'claude'), '-p', 'x', family='claude'), (0, PROJECT_SETTINGS_NOTICE))
         for *made, folder in json.loads((self.base / 'shown').read_text()):
             self.assertEqual(len(made), 5)
             self.assertTrue(all(path.startswith(folder + '/') for path in made), made)
@@ -1336,7 +1340,7 @@ class SharedSandboxTest(SandboxFixture):
                                                   supervision=['--dispatch-id', DISPATCH], routed=True),
                                  (125, 'delegate_env: refused\n'))
                 self.assertEqual(self.run_wrapper(*command, family=family, supervision=['--dispatch-id', DISPATCH],
-                                                  routed=True), (3, ''))
+                                                  routed=True), (3, PROJECT_SETTINGS_NOTICE))
                 self.assertEqual(self.rows('srt')[-1]['args'][-len(command):], command)
                 self.assertIn('FNL_DISPATCH_ID', self.rows('agent')[-1]['names'])
                 ended = json.loads(self.ledger.read_text().splitlines()[-1])
@@ -1395,7 +1399,7 @@ class SharedSandboxTest(SandboxFixture):
             code, error = self.run_wrapper(*self.codex(), supervision=['--hard-cap-minutes', '1'] if capped else [])
         (argv, child), = children
         self.assertEqual(argv[:2], [str(self.srt), '--settings'])
-        self.assertEqual((code, error), (124 if capped else 1, ''))
+        self.assertEqual((code, error), (124 if capped else 1, PROJECT_SETTINGS_NOTICE))
         if capped:
             self.assertEqual(now[0], 60)
             clock.sleep.assert_called_once_with(10)

@@ -25,6 +25,7 @@ import sys
 import time
 from contextlib import contextmanager, nullcontext
 from datetime import datetime, timedelta, timezone
+from functools import cache
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -36,8 +37,9 @@ import settings as machine_settings
 LIMIT = 65536
 TIMEOUT = 30
 MIN_AGE = 15 * 60
+MODELS_AGE = timedelta(minutes=30)
 MAX_INSTALLS = 4
-# Four sequential provider limits plus a bounded parsing/publication allowance.
+# At most four sequential commands per family, plus bounded parsing and publication.
 MARKER_AGE = MAX_INSTALLS * TIMEOUT + 30
 SOURCES = {"agy": "agy-usage", "claude": "claude-usage", "codex": "codex-rate-limits"}
 NAMES = {"agy": {"gemini", "argon", "claude-gpt", "other"},
@@ -527,6 +529,30 @@ def write_json(folder, name, value):
     dr.atomic_write(folder, name, json.dumps(value, allow_nan=False, separators=(",", ":")).encode())
 
 
+@cache
+def agy_model_pattern():
+    here = Path(__file__).resolve().parent
+    defaults = here / "matrix_defaults.json"
+    if not defaults.is_file():
+        defaults = here.parents[2] / "scripts/matrix_defaults.json"
+    return re.compile(json.loads(defaults.read_text(encoding="utf-8"))["families"]["antigravity"]["id"])
+
+
+def offered_models(folder=None, current=None):
+    """The private Antigravity list, or None when unavailable or expired."""
+    try:
+        with state_folder(read_only=True) if folder is None else nullcontext(folder) as state:
+            entry = read_json(state, "models.json")["agy"]["default"]
+        if not timedelta(0) <= (current or now()) - timestamp(entry["measured"]) < MODELS_AGE:
+            return None
+        ids = entry["ids"]
+        if isinstance(ids, list) and all(agy_model_pattern().fullmatch(model) for model in ids):
+            return ids
+    except (OSError, ValueError, TypeError, KeyError, IndexError, OverflowError):
+        pass
+    return None
+
+
 def read_cache(folder, repair=False, strict=False):
     # Status reads raise on an unsafe, capped or unparsable file. On-demand readings
     # pass repair=True: nothing here trusts the content, cadence comes from backoff.json,
@@ -737,13 +763,17 @@ def install_folder(agent, entry, label):
     return None if identity(dr.account_home() / ".claude") == own else folder
 
 
-def command(agent, entry, label, admit=None):
+def command(agent, entry, label, admit=None, *, models=False):
     """Run one install's usage reading. `admit`, when given, is a context entered around the launch itself: the
     reader holds the state lock there and rechecks the recorded installs, so setup cannot change them between the
     check and the start of the process."""
     launch = checked_executable(agent)
     folder = install_folder(agent, entry, label)
     argv = launch + (["app-server"] if agent == "codex" else ["-p", "/usage", "--output-format", "json"])
+    if models:
+        if agent != "agy":
+            raise ValueError("models requires agy")
+        argv = launch + ["models"]
     with working_folder() as cwd:
         with admit() if admit else nullcontext():  # held only while the process starts
             process = subprocess.Popen(argv, stdin=subprocess.PIPE if agent == "codex" else subprocess.DEVNULL,
@@ -827,6 +857,7 @@ def read_family(family, max_age_minutes=15):
 
     configs = {family: entry}
     cache, states, reasons, token = {}, {}, {}, None
+    refresh_models = False
     labels = entry["configs"]
     try:
         with state_folder(create=True) as folder:
@@ -845,6 +876,7 @@ def read_family(family, max_age_minutes=15):
                     states[label] = ("backoff" if retry and timestamp(retry["retry_after"]) > current
                                      and retry["error"] else "fresh" if saved else "unverified")
                 if jobs:
+                    refresh_models = family == "agy" and offered_models(folder, current) is None
                     token = claim_marker(folder, current)
                     for agent, label in jobs:
                         delays.setdefault(agent, {})[label] = {
@@ -871,7 +903,17 @@ def read_family(family, max_age_minutes=15):
                 measured = now()
                 groups, error, seconds = None, "", MIN_AGE
                 retry_after = None
+                models = None
                 try:
+                    if refresh_models:
+                        try:
+                            raw = command(agent, entry, label, admit, models=True)
+                            fields = (line.partition("\t") for line in raw.decode("utf-8").split("\n"))
+                            pattern = agy_model_pattern()
+                            models = sorted({model for model, tab, _ in fields if tab and pattern.fullmatch(model)})
+                        except (OSError, ValueError, TypeError, KeyError, IndexError, OverflowError,
+                                subprocess.TimeoutExpired):
+                            pass
                     groups = parse(agent, command(agent, entry, label, admit), measured)
                 except Refused as refused:
                     states[label] = refused.state
@@ -907,6 +949,12 @@ def read_family(family, max_age_minutes=15):
                     if not same_binding():
                         states[label] = "off"  # setup changed the installs during the reading: discard it
                         continue
+                    if models is not None:
+                        try:
+                            listing = {"measured": stamp(measured), "ids": models}
+                            write_json(folder, "models.json", {"agy": {"default": listing}})
+                        except (OSError, ValueError):
+                            pass
                     delays = prune(backoff(folder, configs, now()), family, labels)
                     if error == "no-limits":
                         cache = prune(read_cache(folder, repair=True), family, labels)

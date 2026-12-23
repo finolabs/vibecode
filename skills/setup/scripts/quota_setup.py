@@ -310,7 +310,7 @@ def invalidate(state, old_section, plan):
     old["codex"] = old["codex"] or {"default": home}
     new = {"claude": plan["configs"], "codex": plan["homes"] or {"default": home}}
     agents = set(plan["agents"])
-    for name in ("quota.json", "backoff.json"):
+    for name in ("quota.json", "backoff.json", "models.json"):
         try:
             data = qp.read_json(state, name)
         except FileNotFoundError:

@@ -17,7 +17,7 @@ svg{width:100%;min-width:900px;display:block}
 <p class="sub">The host splits and continues work inside a task. finolabs-vibecode routes work and checks its proof. In release flow, units land with their required evidence before the version tests and reviews.</p>
 <svg viewBox="0 0 1280 600" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="host-vs-vibecode-dark-title host-vs-vibecode-dark-desc">
 <title id="host-vs-vibecode-dark-title">The host splits the task; finolabs-vibecode governs it</title>
-<desc id="host-vs-vibecode-dark-desc">The host uses subagents, teams, loops, goals and schedules inside a task. finolabs-vibecode routes work across vendors and checks the worker’s tests and receipt at its head. A standalone pull request carries its required checks and reviews at its own head. In release flow, writers test grouped units once while building. A grouped unit pull request merges into the release branch without owner approval on a clean merge and a passed build or syntax check. The pull request gets no separate test run or review. On the owner's request, Unit review level: Large brings review forward. Full units keep their required reviews. After all units merge, the full suite, including end-to-end tests, runs before one code and security review pass over every commit. Fixes get a focused review and test run. After the last fix, the full suite runs again at the final head before main. Full units and standalone pull requests use owner approval or eligible auto-merge. The release pull request needs owner approval.</desc>
+<desc id="host-vs-vibecode-dark-desc">The host uses subagents, teams, loops, goals and schedules inside a task. finolabs-vibecode routes work across vendors and checks the worker’s tests and receipt at its head. A standalone pull request carries its required checks and reviews at its own head. In release flow, writers test grouped units once while building. A grouped unit pull request merges into the release branch without owner approval on a clean merge and a passed build or syntax check. The pull request gets no separate test run or review. On the owner's request, Unit review level: Large brings review forward. Full units keep their required reviews. After all units merge, the full suite, including end-to-end tests, runs before one code and security review pass over every commit. Version code review can split into parts at the same head. All parts must approve. An eligible independent host subagent can review when regular independent routes are unavailable. Fixes get a focused review and test run. After the last fix, the full suite runs again at the final head before main. Full units and standalone pull requests use owner approval or eligible auto-merge. The release pull request needs owner approval.</desc>
 <defs><marker id="host-vs-vibecode-dark-default" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#BCBCD0"/></marker></defs>
 <rect width="100%" height="100%" fill="#050510"/>
 <text x="40" y="72" fill="#FFFFFF" font-size="12" font-weight="500" font-family="'JetBrains Mono', ui-monospace, monospace" letter-spacing="0.14em">FINOLABS-VIBECODE · AROUND THE TASK</text>
@@ -27,8 +27,8 @@ svg{width:100%;min-width:900px;display:block}
 <text x="1224" y="300" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="end">Claude Code, Codex, Antigravity</text>
 <path d="M200,164 H240" fill="none" stroke="#BCBCD0" stroke-width="1.2" marker-end="url(#host-vs-vibecode-dark-default)"/>
 <path d="M400,164 H440" fill="none" stroke="#BCBCD0" stroke-width="1.2" marker-end="url(#host-vs-vibecode-dark-default)"/>
-<path d="M840,164 H880" fill="none" stroke="#BCBCD0" stroke-width="1.2" marker-end="url(#host-vs-vibecode-dark-default)"/>
-<path d="M1040,164 H1080" fill="none" stroke="#BCBCD0" stroke-width="1.2" marker-end="url(#host-vs-vibecode-dark-default)"/>
+<path d="M840,164 H866" fill="none" stroke="#BCBCD0" stroke-width="1.2" marker-end="url(#host-vs-vibecode-dark-default)"/>
+<path d="M1054,164 H1080" fill="none" stroke="#BCBCD0" stroke-width="1.2" marker-end="url(#host-vs-vibecode-dark-default)"/>
 <path d="M520,216 V320" fill="none" stroke="#BCBCD0" stroke-width="1.2" marker-end="url(#host-vs-vibecode-dark-default)"/>
 <path d="M600,372 H680" fill="none" stroke="#BCBCD0" stroke-width="1.2" marker-end="url(#host-vs-vibecode-dark-default)"/>
 <path d="M760,320 V228" fill="none" stroke="#BCBCD0" stroke-width="1.2" marker-end="url(#host-vs-vibecode-dark-default)"/>
@@ -66,13 +66,14 @@ svg{width:100%;min-width:900px;display:block}
 <text x="760" y="212" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">proof at head</text>
 </g>
 <g class="node">
-<rect x="880" y="112" width="160" height="116" rx="8" fill="#050510"/>
-<rect x="880" y="112" width="160" height="116" rx="8" fill="#16162A" stroke="rgba(255,255,255,0.55)" stroke-width="1"/>
+<rect x="866" y="112" width="188" height="140" rx="8" fill="#050510"/>
+<rect x="866" y="112" width="188" height="140" rx="8" fill="#16162A" stroke="rgba(255,255,255,0.55)" stroke-width="1"/>
 <text x="960" y="144" fill="#FFFFFF" font-size="16" font-weight="600" font-family="'Space Grotesk', system-ui, sans-serif" text-anchor="middle">Review gate</text>
 <text x="960" y="164" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">Large: review early</text>
 <text x="960" y="180" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">suite with E2E</text>
-<text x="960" y="196" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">then one pass:</text>
-<text x="960" y="212" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">code + security</text>
+<text x="960" y="196" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">version code: parts OK</text>
+<text x="960" y="212" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">+ security</text>
+<text x="960" y="231" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">Host subagent fallback</text>
 </g>
 <g class="node">
 <rect x="1080" y="112" width="160" height="116" rx="8" fill="#050510"/>
@@ -104,7 +105,8 @@ svg{width:100%;min-width:900px;display:block}
 <text x="1060" y="384" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">keep an agent taking turns</text>
 <text x="1060" y="404" fill="#BCBCD0" font-size="12" font-family="'JetBrains Mono', ui-monospace, monospace" text-anchor="middle">within host permissions</text>
 </g>
-<text x="40" y="496" fill="#BCBCD0" font-size="16" font-family="'Space Grotesk', system-ui, sans-serif" font-style="italic">After the last fix, rerun the full suite at the final head before merging to main.</text>
+<text x="40" y="502" fill="#BCBCD0" font-size="16" font-family="'Space Grotesk', system-ui, sans-serif" font-style="italic">After the last fix, rerun the full suite at the final head before merging to main.</text>
+<text x="40" y="480" fill="#BCBCD0" font-size="16" font-family="'Space Grotesk', system-ui, sans-serif" font-style="italic">If regular independent review routes are unavailable, an eligible independent host subagent can review.</text>
 <line x1="40" y1="528" x2="1240" y2="528" stroke="rgba(255,255,255,0.12)" stroke-width="0.8"/>
 <text x="40" y="560" fill="#BCBCD0" font-size="12" font-weight="500" font-family="'JetBrains Mono', ui-monospace, monospace" letter-spacing="0.14em">LEGEND</text>
 <rect x="140" y="548" width="32" height="16" rx="4" fill="rgba(188,188,208,0.10)" stroke="#8B8BA6" stroke-width="1" stroke-dasharray="4,3"/>

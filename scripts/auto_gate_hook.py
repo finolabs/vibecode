@@ -26,11 +26,10 @@ SUBAGENT_SKILL = "Host role: this skill needs an open subagent handoff. "
 PAUSE = "Host role: resolve the observed change before continuing with Bash. "
 OBSERVED = "Host role: Bash changed a file outside the actor's write allowance. "
 HOST_STEP = ("Record the handoff with ledger.py start --kind implement for the target checkout, "
-             "then give it the work; for a subagent add --agent subagent.")
+             "then give it the work.")
 OWNER_STEP = " The owner can let you do it by typing /delegate host and the task."
-SUBAGENT_STEP = ("The host runs ledger.py start --kind implement --agent subagent --branch <name> "
-                 "from that branch's checkout, then this call works. "
-                 "If routing refuses the subagent, the host uses the routed runner.")
+SUBAGENT_STEP = ("Return the work to the host to route to an implementation runner. "
+                 "The host records it with ledger.py start --kind implement.")
 START_HELP = " See ledger.py start --help for required fields. Pass the routed options."
 SKILL_ROUTE = " For a planning handoff, add --pick-kind plan."
 MARKDOWN_NOTICE = "Host role: 12,000 Markdown characters this turn. Hand off with the written text. "
@@ -96,6 +95,7 @@ class ShellReader:
     def word(self, depth, stop="", delimiter=False):
         """Read a word, or the opaque contents of an arithmetic/parameter expansion."""
         source = self.command
+        start = self.pos
         quote, quoted, nesting, parts, shape = "", False, 0, [], []
         while self.pos < len(source):
             char = source[self.pos]
@@ -166,6 +166,8 @@ class ShellReader:
             elif not quote and char in "@+!?*" and pair.endswith("("):
                 self.pos = following
                 self.expansion(depth, ")")
+                parts.append(OPAQUE)
+            elif not quote and (char in "*?[" or (char == "~" and self.pos == start + 1)):
                 parts.append(OPAQUE)
             else:
                 parts.append(char)
@@ -326,7 +328,7 @@ class ShellReader:
 
 
 def starts_work(command):
-    """The literal new branch name of the first start of work, or None (none, or no literal name)."""
+    """The new branch and its checkout operands for the first recognized start of work."""
     if (not isinstance(command, str) or len(command) >= INPUT_LIMIT
             or any((ord(char) < 32 and char not in "\t\n") or ord(char) == 127 for char in command)):
         return None
@@ -337,7 +339,8 @@ def starts_work(command):
 
 
 def starts_link(words):
-    """The literal branch a listed git form creates, or None. An opaque part can occur in an argument, never in an
+    """The literal branch and checkout operands of a listed Git form, or None. An opaque part can occur in an
+    argument, never in an
     option name; a branch name holding one is not literal, and `git worktree add` without `-b` or `-B` names none.
     A link with an unquoted brace expansion, or whose name is no valid branch, is no decision and hides no later
     link."""
@@ -348,7 +351,11 @@ def starts_link(words):
         from auto_gate import BRANCH
     except ImportError:
         return None  # no helper beside this script: no decision
-    return found if found and OPAQUE not in found and BRANCH.fullmatch(found) else None
+    if found:
+        branch, _ = found
+        if OPAQUE not in branch and BRANCH.fullmatch(branch):
+            return found
+    return None
 
 
 def starts_form(words):
@@ -394,7 +401,19 @@ def starts_form(words):
         i += 1
     if not (low <= operands <= high and (creates == 1 or not create)):
         return False
-    return names[0] if len(names) == 1 else False
+    return (names[0], words[2:verb:2]) if len(names) == 1 else False
+
+
+def start_checkout(gate, cwd, paths):
+    """Follow literal Git -C operands in order, without shell expansion or running Git."""
+    folder = os.fspath(cwd)
+    for path in paths:
+        if OPAQUE in path:
+            return None
+        folder = os.path.abspath(os.path.join(folder, path))
+        if not os.path.isdir(folder):
+            return None
+    return gate.checkout(folder)
 
 
 def event_digest(gate, event, *fields):
@@ -771,8 +790,9 @@ def before_bash(gate, bash, command, cwd, reading, turn, call, control, actor, s
     from host_write_policy import HOST_INSTRUCTIONS, instruction_path
 
     start_branch = None
-    if not control and (branch := starts_work(command)):
-        current = gate.checkout(os.fspath(cwd))
+    if not control and (start := starts_work(command)):
+        branch, paths = start
+        current = start_checkout(gate, cwd, paths)
         if current and current.ref and not gate.start_allowed(key := current.branch(branch)):
             if actor or not turn:
                 return "permissionDecisionReason", START

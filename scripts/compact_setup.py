@@ -483,6 +483,8 @@ def band_field(bands):
 
 def preview(host, folders, tokens, project=None, clear_models=False, model=None, bands=None, keep=False):
     validate_choice(host, tokens, clear_models, model)
+    if bands is not None and host != "codex":
+        raise Refusal("the handover band is for Codex only")
     if keep:
         # Bands alone: no native setting is read or written, so an `auto` value or any other stays as it is.
         if bands is None or tokens is not None or clear_models or model is not None or folders or project is not None:
@@ -558,7 +560,7 @@ def store_plan(host, tokens, root, targets, scope, clear_models, model, bands, o
             plan["output_hashes"] = outputs
         plan["bands"] = bands
         plan["host_sha256"], plan["host_mode"] = content_hash(raw), mode
-        print(f"Target: {root / ('settings.json' if update else 'host.md')}\nScope: both hosts, all repositories\n{field}")
+        print(f"Target: {root / ('settings.json' if update else 'host.md')}\nScope: Codex, all repositories\nHandover band: {bands[0]}%")
     value = digest(plan)
     with dr.data_folder("state/compact", create=True, private=True) as state:
         # An existing unsafe preview is never silently replaced.
@@ -636,6 +638,8 @@ def apply(value, yes):
         if type(plan["created"]) not in (int, float) or not 0 <= time.time() - plan["created"] <= 3600:
             raise Refusal("preview expired; preview again")
         if "bands" in plan:
+            if plan["host"] != "codex":
+                raise Refusal("the handover band is for Codex only; preview again")
             field = band_field(plan["bands"])
             host_folder = stack.enter_context(dr.root_folder())
             fcntl.flock(host_folder, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -741,7 +745,9 @@ def main():
         pre.add_argument("--project")
         pre.add_argument("--clear-model-overrides", action="store_true")
         pre.add_argument("--model")
-        pre.add_argument("--bands", nargs=2, type=int, metavar=("FIRST", "SECOND"))
+        band_choice = pre.add_mutually_exclusive_group()
+        band_choice.add_argument("--band", type=int)
+        band_choice.add_argument("--bands", nargs=2, type=int, metavar=("FIRST", "SECOND"))
         choice = pre.add_mutually_exclusive_group()
         choice.add_argument("--tokens", type=int)
         choice.add_argument("--off", action="store_true")
@@ -750,11 +756,13 @@ def main():
         app.add_argument("--yes", action="store_true")
         args = parser.parse_args()
         if args.action == "preview":
+            # Keep the existing pair on disk so older installs can still read the settings.
+            bands = [args.band, 99] if args.band is not None else args.bands
             keep = args.tokens is None and not args.off
-            if keep and args.bands is None:
+            if keep and bands is None:
                 raise Refusal("invalid arguments")  # neither a threshold choice nor bands
             preview(args.host, args.folder, args.tokens, args.project, args.clear_model_overrides, args.model,
-                    args.bands, keep)
+                    bands, keep)
         else:
             apply(args.digest, args.yes)
         return 0

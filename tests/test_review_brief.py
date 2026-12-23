@@ -46,7 +46,7 @@ def approved(*kinds, family="codex", head=HEAD):
 
 class BriefTest(unittest.TestCase):
     def run_brief(self, names, kinds, comments=(), fams=None, host="", carry=None, changes=10, data=None, head=HEAD,
-                  rounds=None):
+                  rounds=None, extra=()):
         data = data or dict(pr(comments=list(comments)), baseRefOid=OLD)
         answers = {"pr": json.dumps(data), "api": json.dumps(compare(names, changes))}
         out = io.StringIO()
@@ -59,7 +59,7 @@ class BriefTest(unittest.TestCase):
              patch.object(rb, "host_text", return_value=host), \
              patch.multiple(rb.review_route, **(rounds or {"local_ledger": lambda: None})), \
              contextlib.redirect_stdout(out):
-            code = rb.main(["7", "--repo", "acme/demo", "--kind", kinds, "--head", head])
+            code = rb.main(["7", "--repo", "acme/demo", "--kind", kinds, "--head", head, *extra])
         return code, out.getvalue()
 
     def test_brief_tells_the_reviewer_to_read_whole_rules(self):
@@ -320,6 +320,24 @@ class BriefTest(unittest.TestCase):
         self.assertIn("Scope: whole (round 1)", text)
         self.assertIn(f"Reviewed head: {OLD}", text)
         self.assertEqual(self.lint(text), [])
+
+    def test_part_brief_passes_handoff_lint_as_printed(self):
+        data = dict(pr(comments=[]), baseRefOid=OLD, baseRefName="main", headRefName="dev/v1.2.3",
+                    isCrossRepository=False, isDraft=False)
+        other = "scripts/other.py"
+        entries = [(name, {"code"}) for name in (CODE_FILE, other)]
+        with patch.multiple(mc, release_context=lambda *_: (Path.cwd(), False), default_branch=lambda *_: "main"), \
+             patch.multiple(rb, release_brief_stage=lambda *_: ("version-security", 1),
+                            version_changes=lambda *_: ([], entries, [])):
+            code, text = self.run_brief([CODE_FILE, other], "code", data=data,
+                                        extra=("--part", "2/4", "--paths", CODE_FILE))
+        self.assertEqual(code, 0, text)
+        self.assertIn("Stage: version-security", text)
+        self.assertIn("part 2/4", text)
+        self.assertIn(rb.literal(CODE_FILE), text)
+        self.assertNotIn(other, text)
+        self.assertIn("Reviewer: <family> model=<routed model> part=2/4", text)
+        self.assertEqual(brief_check.lint(text, "review-part.md"), [])
 
     def test_paths_are_rendered_as_data_literals(self):
         # Security B4 of PR 526: a path with a line break, a heading, backticks or a comment stays one literal.

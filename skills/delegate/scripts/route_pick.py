@@ -228,7 +228,8 @@ def routed_pick(text, work_type, level, author=None, quota_lines=(), dispatcher=
                         configured=configured, source=source, open_runs=open_runs, independent=assignment.borrowed)
         selected.note = result.note
         selected.drops = dm.dedupe_drops([(install, reason) for install, reason in result.drops
-                                          if reason == dm.QUOTA_UNREAD or reason.endswith(dm.RECORDED_SUFFIX)]
+                                          if reason in (dm.QUOTA_UNREAD, dm.MODEL_NOT_OFFERED)
+                                          or reason.endswith(dm.RECORDED_SUFFIX)]
                                          + selected.drops)
         result = selected
     return review_result(assignment, result)
@@ -258,7 +259,7 @@ def review_result(assignment, result):
         result.survivors = [pair] + [other for other in result.survivors if other != pair]
         result.emitted[run.agent] = emitted
     result.drops = [(install, reason) for install, reason in result.drops
-                    if install != run.agent or reason.endswith(dm.RECORDED_SUFFIX)]
+                    if install != run.agent or reason == dm.MODEL_NOT_OFFERED or reason.endswith(dm.RECORDED_SUFFIX)]
     return result
 
 
@@ -327,7 +328,7 @@ def routing_evidence(text, *, environment=True):
     return dm.with_recorded_quota(lines), labels
 
 
-QUOTA_AGE_MINUTES = 30
+QUOTA_AGE_MINUTES = dm.QUOTA_AGE_MINUTES
 
 
 def refresh_quota(text, installs, evidence):
@@ -388,7 +389,7 @@ def quota_candidates(text, work_type, level, options):
                         for run in dm.legacy_runs(text, (), legacy_kind(review_kind, options["shape"]), at,
                                                   work_type, options["dispatcher"], options["retry"],
                                                   author=options["author"] if kind == "base-merge" else None)
-                        if not run.drop)
+                        if not run.drop or run.drop == dm.MODEL_NOT_OFFERED)
 
 
 def repository(checkout):

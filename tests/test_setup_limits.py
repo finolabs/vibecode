@@ -83,7 +83,7 @@ RETIRED = [
     "Gather a version's pull requests on one release branch?", "Save this assignment matrix", "Save this decision matrix?",
 ]
 OLD_WORDS = ["afk", "auto-merge", "companions", "compaction", "delegation", "git", "metrics", "project", "quota", "release",
-             "verify", "instructions", "convert", "rollback", "doctor", "scan", "mode [args]"]
+             "verify", "instructions", "convert", "rollback", "doctor", "scan", "mode [args]", "output"]
 PREREQUISITES = {
     "output": "a converted install",
     "delegation": "the agent scan", "quota": "the agent scan", "review-posting": "the agent scan", "instruction-check": "nothing",
@@ -342,9 +342,9 @@ class ConsentInventoryTests(unittest.TestCase):
 
     def test_threshold_row_keeps_one_advisory_recommendation(self):
         feature = (REFS / "features/compaction.md").read_text().split("## Native threshold", 1)[1].split("## Context", 1)[0]
-        self.assertIn("assumes 400K (400,000 tokens)", feature)
-        self.assertIn("under the one approval", feature)
-        self.assertLess(feature.index("assumes 400K"), feature.index("Recommended threshold"))
+        self.assertIn("Recommended threshold", feature)
+        self.assertIn("preview the change and ask for its own explicit yes", feature)
+        self.assertIn("Approval of the main setup table does not approve this preview", feature)
         self.assertIn("never preselected or prefilled", feature)
         # The suggested numbers live in one place, marked advisory.
         details = (REFS / "compaction-details.md").read_text()
@@ -407,10 +407,12 @@ class EntryAndVocabularyTests(unittest.TestCase):
         for word, procedure in rows.items():
             self.assertTrue((REFS / procedure).is_file(), word)
         for path in FEATURES:
-            if path.stem in ("instruction-check", "review-posting", "output"):
+            if path.stem in ("instruction-check", "review-posting"):
                 self.assertNotIn(path.stem, rows)
             else:
                 self.assertEqual(rows[path.stem], "core.md" if path.stem == "project" else "features/" + path.name)
+        self.assertIn("| `output` | `/setup shorten` | `features/output.md` |", table)
+        self.assertIn("| `shorten` | Token saver", skill.split("## Old words", 1)[0])
         self.assertIn("with no notice", table)
         legacy = "/setup " + "roles"
         self.assertEqual(
@@ -553,7 +555,7 @@ OLD_WORD_CONTENT = {
     "companions": "companions.md", "instructions": GRANTS[22][1], "mode [args]": "--delegation-mode auto",
     "scan": "agent_scan.py", "project": "| Project row |", "git": "git_setup.py report", "verify": "checks_setup.py receipt on",
     "release": "settings_setup.py set release_flow", "auto-merge": GRANTS[27][1], "doctor": "/setup doctor",
-    "convert": "settings_setup.py convert", "rollback": "settings_setup.py rollback --to host",
+    "output": GRANTS[28][1], "convert": "settings_setup.py convert", "rollback": "settings_setup.py rollback --to host",
 }
 
 

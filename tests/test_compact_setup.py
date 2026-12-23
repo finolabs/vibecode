@@ -101,46 +101,38 @@ class CompactSetupTest(unittest.TestCase):
         self.assertEqual(before, after)
         self.assertEqual(stat.S_IMODE(self.plan.stat().st_mode), 0o600)
 
-    def test_preview_and_save_bands_with_threshold(self):
-        host = self.home / ".finolabs/vibecode/host.md"
-        host.parent.mkdir(parents=True)
-        original = "## Compaction stop\nEnabled: yes\nLimit bytes: 50000\n"
-        host.write_text(original)
+    def test_claude_previews_window_and_applies_only_after_yes_with_backup(self):
         before = self.target.read_bytes()
-        code, out, err = self.run_cli("preview", "--host", "claude", "--tokens", "150000",
-                                      "--bands", "70", "88")
+        code, out, err = self.run_cli("preview", "--host", "claude", "--tokens", "150000")
         self.assertEqual(code, 0, err)
-        self.assertIn("Nudge bands: 70 88", out)
+        self.assertIn("autoCompactWindow", out)
+        self.assertIn("150000", out)
+        self.assertIn("Backup: " + str(self.target) + ".bak-", out)
+        self.assertNotIn("Handover band", out)
         digest = out.split("Digest: ")[1].splitlines()[0]
         self.refuse("apply", "--digest", digest)
-        self.assertEqual(host.read_text(), original)
         self.assertEqual(self.target.read_bytes(), before)
+        self.assertFalse(list(self.claude.glob("*.bak-*")))
         self.apply(digest)
-        self.assertIn("Nudge bands: 70 88", host.read_text())
-        self.assertIn("Limit bytes: 50000", host.read_text())
+        backup, = self.claude.glob("*.bak-*")
+        self.assertEqual(backup.read_bytes(), before)
         self.assertEqual(json.loads(self.target.read_bytes())["autoCompactWindow"], 150000)
+        self.refuse("preview", "--host", "claude", "--band", "70")
+        self.refuse("preview", "--host", "claude", "--bands", "70", "88")
 
-    def test_bands_alone_keep_an_explicit_native_auto_value(self):
-        # PR 599 round 3, code B3: saving only the bands leaves every native setting, `auto` included, as it is.
-        host = self.home / ".finolabs/vibecode/host.md"
-        host.parent.mkdir(parents=True)
-        host.write_text("## Compaction stop\nEnabled: yes\n")
-        native = '{"autoCompactWindow": "auto", "modelSettings": {"m": {"autoCompactWindow": "auto"}}}\n'
-        self.target.write_text(native)
-        code, out, err = self.run_cli("preview", "--host", "claude", "--bands", "70", "88")
+    def test_codex_band_alone_keeps_native_config(self):
+        native = self.codex / "config.toml"
+        original = "model_auto_compact_token_limit = 150000\n"
+        native.write_text(original)
+        code, out, err = self.run_cli("preview", "--host", "codex", "--band", "70")
         self.assertEqual(code, 0, err)
-        self.assertIn("Native compaction settings: unchanged", out)
-        self.assertNotIn("Target: " + str(self.target), out)
+        self.assertIn("Handover band: 70%", out)
+        self.assertNotIn("Target: " + str(native), out)
         self.apply(out.split("Digest: ")[1].splitlines()[0])
-        self.assertIn("Nudge bands: 70 88", host.read_text())
-        self.assertEqual(self.target.read_text(), native)
-        self.assertEqual([p.name for p in self.claude.iterdir()], ["settings.json"])  # no backup either
-        # With neither bands nor a threshold choice, preview still refuses.
-        self.refuse("preview", "--host", "claude")
-        for extra in (("--clear-model-overrides",), ("--model", "m")):
-            self.refuse("preview", "--host", "claude", "--bands", "70", "88", *extra)
-        details = (SCRIPT.parents[1] / "references/compaction-details.md").read_text()
-        self.assertIn("run `preview --host <claude|codex> --bands <first> <second>` without `--tokens` or `--off`", details)
+        host = self.home / ".finolabs/vibecode/host.md"
+        self.assertIn("Nudge bands: 70 99", host.read_text())
+        self.assertEqual(native.read_text(), original)
+        self.assertFalse(list(self.codex.glob("*.bak-*")))
 
     def test_codex_save_rechecks_host_and_preserves_examples(self):
         host = self.home / ".finolabs/vibecode/host.md"
@@ -161,7 +153,7 @@ class CompactSetupTest(unittest.TestCase):
         machine.parent.mkdir(parents=True, exist_ok=True)
         machine.write_text('{"schema":1,"converted":"2026-11-01"}')
         machine.chmod(0o600)
-        token = self.preview("claude", "--tokens", "150000", "--bands", "70", "88")
+        token = self.preview("codex", "--tokens", "150000", "--band", "70")
         before = self.snapshot()
         original = cs.transform
 

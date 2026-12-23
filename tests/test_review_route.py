@@ -1689,6 +1689,7 @@ class LocalEvidenceTest(unittest.TestCase):
 
 class RoundCapTest(unittest.TestCase):
     def setUp(self):
+        self.enterContext(mock.patch.object(route, "at_pull_request_head", return_value=True))
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         account(self, Path(folder.name) / "account")
@@ -2138,6 +2139,7 @@ class RoutingStopTest(unittest.TestCase):
     """The per-kind stop and its checkpoint-scoped continuation (docs/specs/review-rounds.md 6.1-6.3)."""
 
     def setUp(self):
+        self.enterContext(mock.patch.object(route, "at_pull_request_head", return_value=True))
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         account(self, Path(folder.name) / "account")
@@ -2261,10 +2263,25 @@ class VersionRouteTest(unittest.TestCase):
 
     def route(self, number, kind):
         out, error = io.StringIO(), io.StringIO()
-        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(error):
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(error), \
+                mock.patch.object(route, "at_pull_request_head", return_value=True):
             code = route.main(["--kind", kind, "--pr", str(number), "--repo", self.repo.slug,
                                "--base", self.repo.base])
         return code, out.getvalue().splitlines(), error.getvalue()
+
+    def test_route_refuses_a_short_base_or_a_checkout_at_another_head(self):
+        self.repo.unit(2, {"code.py": "unit\n"})
+        for base, checkout, cause, fix in (
+            (self.repo.base[:12], self.repo.root, "full commit SHA", "git rev-parse"),
+            (self.repo.base, self.repo.root.parent, "pull request's worktree", "git worktree list"),
+            (self.repo.base, self.repo.root, "pull request's worktree", "git worktree list"),
+        ):
+            with self.subTest(cause=cause), mock.patch.object(Path, "cwd", return_value=checkout), \
+                    contextlib.redirect_stderr(io.StringIO()) as err:
+                code = route.main(["--kind", "code", "--pr", "2", "--repo", self.repo.slug, "--base", base])
+                self.assertEqual(code, 2)
+                self.assertIn(cause, err.getvalue())
+                self.assertIn(fix, err.getvalue())
 
     def test_grouped_unit_routes_code_only_once_raised_or_base_requires_full(self):
         import project_store
@@ -2347,6 +2364,15 @@ class VersionRouteTest(unittest.TestCase):
         self.assertTrue(lines[0].startswith("version-security:"), lines)
         uncovered = self.repo.commit({"later.py": "uncovered\n"})
         self.repo.release([])
+        unit["state"] = "OPEN"
+        code, lines, _ = self.route(1, "code")
+        self.assertEqual(code, 1)
+        self.assertTrue(lines[0].startswith("build:"), lines)
+        unit["state"] = "CLOSED"
+        code, lines, _ = self.route(1, "code")
+        self.assertEqual(code, 1)
+        self.assertTrue(lines[0].startswith("version-test:"), lines)
+        self.repo.receipt()
         self.assertEqual(self.route(1, "code"), (0, ["claude agent capability"], f"uncovered commit: {uncovered[:12]}\n"))
 
     def test_security_routing_finishes_missing_parts_before_an_open_fix(self):
@@ -2407,7 +2433,8 @@ class OnePullRequestPerSpecTest(unittest.TestCase):
 
     def test_a_draft_routes_nothing_and_says_why(self):
         dr.write_data("host.md", host().encode())
-        with mock.patch.object(route, "author_evidence", return_value=(("codex",), {})):
+        with mock.patch.object(route, "author_evidence", return_value=(("codex",), {})), \
+                mock.patch.object(route, "at_pull_request_head", return_value=True):
             for draft, code, lines in ((True, 1, [route.DRAFT_LINE]), (False, 0, ["claude agent capability"])):
                 pr = {"comments": [], "headRefOid": HEAD, "isDraft": draft}
                 with self.subTest(draft=draft), \
@@ -2461,10 +2488,63 @@ class OnePullRequestPerSpecTest(unittest.TestCase):
             route.author_families(self.checkout, tasks, base=self.main)
 
 
+def host_quota(family="codex", label="default", percent=80, age=0, corroborated=True):
+    current = qp.now()
+    measured = qp.stamp(current - timedelta(minutes=age))
+    reset = qp.stamp(current + timedelta(hours=1))
+    lines = [f"Quota {family}/{label}: measured {measured}; session 5h: {percent}% remaining, resets {reset};"
+             f" threshold 10%"]
+    if corroborated:
+        lines.append(f"Fresh cached quota {family}/{label}: {measured}")
+    return lines
+
+
+class HostSubagentRouteTest(unittest.TestCase):
+    MODEL = route.dm.legacy_choice("codex", None, "code-review", 3)[0]
+    ROUTE = ("subagent", "codex", f"model={MODEL}")
+    EXCEPTION = ("claude", "agent", "owner-exception-301")
+    MACHINE = host(("claude",)).replace("## Agent roles", "Coordinator: Codex\n\n## Agent roles")
+
+    def pick(self, lines, text=None, **query):
+        return route.route(query.pop("authors", "claude"), text or self.MACHINE, lines,
+                           kinds=("code",), exceptions={"code": ("claude", 301)}, **query)[0]
+
+    def test_uses_explicit_coordinator_or_host_after_normal_routes(self):
+        self.assertEqual(self.pick(host_quota()), self.ROUTE)
+        self.assertEqual(self.pick(host_quota(), host(("claude",)), dispatcher="codex"), self.ROUTE)
+        self.assertEqual(self.pick(host_quota(), dispatcher="claude"), self.EXCEPTION)
+        self.assertEqual(self.pick(host_quota(), authors=("claude", "codex")), self.EXCEPTION)
+
+    def test_other_independent_candidate_precedes_subagent_or_requires_a_quota_drop(self):
+        machine = self.MACHINE.replace("| Antigravity | no |", "| Antigravity | yes |")
+        self.assertEqual(self.pick(host_quota(), machine)[0], "antigravity")  # unknown quota is still a candidate
+        self.assertEqual(self.pick(host_quota() + host_quota("agy", percent=0), machine), self.ROUTE)
+        unreachable = machine + ("\n## Coordinators and reach\n\n| Coordinator | Antigravity |\n"
+                                 "| --- | --- |\n| Codex | no |\n")
+        self.assertEqual(self.pick(host_quota(), unreachable), self.ROUTE)
+
+    def test_requires_a_current_above_threshold_reading_on_the_hosts_install(self):
+        for lines in ([], host_quota(age=16), host_quota(percent=10), host_quota(percent=0),
+                      host_quota(label="alt"), host_quota(corroborated=False), host_quota(age=-1)):
+            with self.subTest(lines=lines):
+                self.assertEqual(self.pick(lines), self.EXCEPTION)
+
+    def test_cli_prints_the_host_route(self):
+        with tempfile.TemporaryDirectory() as root:
+            account(self, Path(root) / "account")
+            dr.write_data("host.md", self.MACHINE.encode())
+            with mock.patch.object(route, "author_evidence", return_value=(("claude",), {})), \
+                    mock.patch.object(qp, "routing_evidence", return_value=(host_quota(), {})), \
+                    contextlib.redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(route.main(["--base", HEAD, "--kind", "code", "--level", "3"]), 0)
+            self.assertEqual(out.getvalue().splitlines(), [" ".join(self.ROUTE)])
+
+
 class OwnerExceptionRouteTest(unittest.TestCase):
     """docs/specs/review-scope.md D3 for `review_route.py --pr`."""
 
     def setUp(self):
+        self.enterContext(mock.patch.object(route, "at_pull_request_head", return_value=True))
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         account(self, Path(folder.name) / "account")

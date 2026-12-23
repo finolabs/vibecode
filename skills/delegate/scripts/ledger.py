@@ -90,9 +90,6 @@ SEATS = ("coordinator", "other", "third")
 # Part E9: the bounded id type of every evidence surface, and the wider gateway id that travels only as an argument.
 EVIDENCE_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,79}")
 GATEWAY_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,95}")
-# The install a ledger agent word spends when no --install is named.
-AGENT_INSTALL = {"claude": "claude", "claude-session": "claude", "subagent": "claude", "codex": "codex",
-                 "antigravity": "antigravity", "zcode": "zcode"}
 
 
 def ledger_path():
@@ -376,6 +373,8 @@ def review_pick(args, family, runner, text, source, repo=None):
     assignment = rows[kinds.index(lead)]
     if len(kinds) > 1 and not all(row.group == kinds for row in rows):
         sys.exit("ledger: refused: " + " and ".join(kinds) + " need separate review dispatches")
+    if (args.agent == "subagent") != (assignment.reason == review_route.HOST_SUBAGENT):
+        sys.exit("ledger: refused: dispatch the transport assigned by review_route.py")
     if assignment.family != family:
         sys.exit(f"ledger: refused: review_route.py assigned this review to {assignment.family}")
     kind = answer["effective"][lead] + "-review"
@@ -386,10 +385,13 @@ def review_pick(args, family, runner, text, source, repo=None):
     if assignment.run:
         if (runner, args.model) != (assignment.run.agent, assignment.run.model):
             which = "higher-model " if assignment.reason == "assigned-higher-model" else ""
-            sys.exit(f"ledger: refused: install or model differs from the assigned {which}review")
+            sys.exit(f"ledger: refused: install or model differs from the assigned {which}review; "
+                     f"rerun ledger.py start with --install {assignment.run.agent} --model {assignment.run.model}")
         if args.effort is not None and args.effort != assignment.run.effort:
             sys.exit(f"ledger: refused: effort not listed for {runner}")
         args.effort = assignment.run.effort
+    if args.agent == "subagent":
+        return None, assignment
     # Only the review router can authorize an author's own family. An independent cell keeps every author excluded;
     # the resolver has already checked the exact selected entry.
     excluded = list(authors) if assignment.cell else [author for author in authors if author != family]
@@ -443,6 +445,12 @@ def exception_check(args, family, requested):
         sys.exit(f"ledger: refused: exception {args.exception} names kind {kind}, head {at[:12]} and family {named}")
 
 
+def start_family(args):
+    if args.agent == "subagent" and args.kind == "review":
+        return args.coordinator
+    return "claude" if args.agent in ("claude-session", "subagent") else args.agent
+
+
 def pick_fields(args):
     """Enforce the routing answer before writing a start (routing-resolver.md decision 11)."""
     fields = {"level": args.level}
@@ -478,7 +486,7 @@ def pick_fields(args):
         sys.exit("ledger: refused: --selected-level requires --kind review")
     elif args.review_kind:
         sys.exit("ledger: refused: --review-kind requires --kind review")
-    family = "claude" if args.agent in ("claude-session", "subagent") else args.agent
+    family = start_family(args)
     runner = args.install or family
     quota_exception = getattr(args, "quota_exception", None)
     if quota_exception is not None:
@@ -510,7 +518,8 @@ def pick_fields(args):
         # One resolver snapshot for the routing answer, the review route and the recorded rank (part G2).
         text = route_pick.host_text()
         probe = dm.quota_probe
-        if runner.startswith(family) and probe._agent(family) in probe.SOURCES and probe.config():
+        if (args.agent != "subagent" and runner.startswith(family)
+                and probe._agent(family) in probe.SOURCES and probe.config()):
             _, unread = route_pick.refresh_quota(text, (runner,), route_pick.routing_evidence(text))
             if runner in unread and quota_exception is None and probe.config():
                 sys.exit(f"ledger: refused: quota unread; run quota_probe.py read --family {unread[runner]}")
@@ -518,6 +527,11 @@ def pick_fields(args):
         repo = route_pick.repository(args.checkout)
         if args.kind == "review":
             result, assignment = review_pick(args, family, runner, text, source, repo)
+            if args.agent == "subagent":
+                query.update(kind=assignment.effective + "-review", review_kind=args.review_kind,
+                             requested_level=args.level, selected_level=assignment.selected, nearest_level=False,
+                             route_reason=assignment.reason, selected_effort=assignment.run.effort)
+                return {**fields, "pick_query": query, "install": runner, "quota": family, "family": family}, None
             query.update(kind=result.kind, review_kind=args.review_kind)
             if assignment is not None:
                 selected = assignment.selected
@@ -620,6 +634,11 @@ def cmd_start(args):
 
 
 def start_dispatch(args, *, quota_exception=None):
+    if args.agent == "subagent":
+        if args.kind == "implement":
+            sys.exit("ledger: refused: a subagent cannot dispatch implementation")
+        if args.kind == "review" and (args.coordinator is None or args.exception is not None):
+            sys.exit("ledger: refused: a subagent review needs --coordinator and its own route")
     session = os.environ.get("CLAUDE_CODE_SESSION_ID", "")
     if not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", session):
         session = ""  # unknown or unusable ids are recorded as null, never echoed
@@ -629,12 +648,12 @@ def start_dispatch(args, *, quota_exception=None):
         manual = effective(keys=("delegation_mode",), gate_opt_in=True)["delegation_mode"] == "manual"
     except Exception:
         manual = False
-    family = "claude" if args.agent in ("claude", "claude-session", "subagent") else args.agent
+    family = start_family(args)
     if manual and family != (args.coordinator or "claude") and args.route_by != "user":
         sys.exit("Delegation mode is manual: another agent family needs --route-by user")
     picked, notice = pick_fields(args)
     warnings = label_warnings(args)
-    snapshot = quota_snapshot(args.agent, args.install, args.model)  # never raises; None leaves the key out
+    snapshot = quota_snapshot(family, args.install, args.model)  # never raises; None leaves the key out
     # Flagged starts already hold the lock, including during their quota check, to serialize with quota finishes.
     with finish_lock() if quota_exception is None else nullcontext():
         # The identity is read under the lock: a cleanup claims and renames a worktree under this same lock, so
@@ -712,13 +731,13 @@ def start_dispatch(args, *, quota_exception=None):
                 pass  # the gate must not change the ledger command's output or exit
     print(dispatch_id)
     if args.details:
-        print("label: " + run_label(args.agent, args.model, args.project, args.task))
+        print("label: " + run_label(family, args.model, args.project, args.task))
         print("slug: " + slug)
         if stem is not None:
             print(f"log: {stem}")
     if notice:
         print(notice, file=sys.stderr)
-    print("label: " + run_label(args.agent, args.model, args.project, args.task), file=sys.stderr)
+    print("label: " + run_label(family, args.model, args.project, args.task), file=sys.stderr)
     for warning in warnings:
         print(warning, file=sys.stderr)
     coordinator = args.coordinator or "claude"
@@ -964,7 +983,8 @@ def finish_locked(args, status, thread=None):
     # A --retro finish is written after the fact, so the cache says nothing about the run's end.
     start = starts[args.id]
     evidence = finish_evidence(start, args.actual_model)
-    snapshot = None if args.retro else quota_snapshot(start.get("agent"), start.get("install"), start.get("model"))
+    from review_route import dispatch_family
+    snapshot = None if args.retro else quota_snapshot(dispatch_family(start), start.get("install"), start.get("model"))
     append({
         **extra,
         **bound,
@@ -1972,6 +1992,12 @@ def current(snapshot, key, at):
     return reset > at and reset > measured and reset <= measured + window + QUOTA_SLACK
 
 
+def quota_family(start):
+    if start.get("agent") == "subagent" and start.get("kind") == "review":
+        return QUOTA_FAMILY.get(start.get("coordinator", "claude"))
+    return QUOTA_FAMILY.get(start.get("agent"))
+
+
 def overlap_spans(starts, finishes):
     """For every start, valid or not: `(family, account, ts, end)`; family None counts for every family and account,
     ts None for every time, end None for a start still open (fail closed on whatever cannot be read)."""
@@ -1983,7 +2009,7 @@ def overlap_spans(starts, finishes):
             if agent not in AGENTS or ("install" in s and not (isinstance(install, str) and INSTALL.fullmatch(install))):
                 family = account = None
             else:
-                family = QUOTA_FAMILY.get(agent, agent)
+                family = quota_family(s)
                 account = quota_account(family, install)
             f = finishes.get(ident)
             end = None
@@ -2000,7 +2026,7 @@ def overlap_spans(starts, finishes):
 def unmeasured_reason(ident, s, f, times, spans, unreadable):
     """The first reason a dispatch is not measured, or `(None, key, drop)` for a measured one."""
     begun, ended = times
-    family = QUOTA_FAMILY.get(s["agent"])
+    family = quota_family(s)
     if family is None:
         return "no_snapshot", None, None
     first, last = s.get("quota_start"), f.get("quota_finish")
@@ -2049,7 +2075,7 @@ def quota_rows(since=None, project=None, model_key=None):
             unmeasured[reason] += 1
             continue
         model = model_key(s["model"]) if model_key else s["model"]
-        groups[(QUOTA_FAMILY[s["agent"]], key, model, effort_of(s))].append(drop)
+        groups[(quota_family(s), key, model, effort_of(s))].append(drop)
     rows = [{"family": family, "pool": pool, "model": model, "effort": effort, "pairs": len(drops),
              "median_pp": round(statistics.median(drops), 1), "small": len(drops) < 5}
             for (family, pool, model, effort), drops in groups.items()]
@@ -2816,7 +2842,7 @@ def process_cwd_reason(sweep, path, end):
     try:
         done = subprocess.run([lsof, "-nP", "-d", "cwd", "-F0n"], env={"LC_ALL": "C"},
                               capture_output=True, timeout=remaining)
-        if done.returncode != 0 or done.stderr:
+        if done.returncode not in (0, 1):
             return unknown
         folders = [codecs.escape_decode(field[1:])[0] for field in done.stdout.split(b"\0")
                    if field.startswith(b"n")]

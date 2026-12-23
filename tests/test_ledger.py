@@ -214,12 +214,11 @@ class LedgerTest(unittest.TestCase):
     def test_manual_accepts_user_route_and_own_family(self):
         self.set_mode("manual")
         self.run_ledger(*START, "--route-by", "user")
-        for agent, coordinator in (("claude", "claude"), ("claude-session", "claude"),
-                                   ("subagent", "claude"), ("codex", "codex")):
+        for agent, coordinator in (("claude", "claude"), ("claude-session", "claude"), ("codex", "codex")):
             with self.subTest(agent=agent, coordinator=coordinator):
                 args = [agent if a == "codex" else a for a in START]
                 self.run_ledger(*args, "--coordinator", coordinator)
-        self.assertEqual(len(self.records()), 5)
+        self.assertEqual(len(self.records()), 4)
 
     def test_nonmanual_and_unresolved_modes_allow_dispatch(self):
         for mode in ("suggest", "auto", "invalid", None):
@@ -294,7 +293,7 @@ class LedgerTest(unittest.TestCase):
     def test_start_prints_the_run_label_on_stderr_and_only_the_id_on_stdout(self):
         from tests.test_review_route import host
         for agent, model, runner in (("codex", "gpt-6.1-sol", "codex sol"), ("claude", "claude-opus-5-5", "claude opus"),
-                                     ("antigravity", "gemini-3-flash", "agy flash"), ("subagent", "sonnet", "claude sonnet"),
+                                     ("antigravity", "gemini-3-flash", "agy flash"),
                                      ("antigravity", "gemini-3.8-flash-high", "agy flash"),
                                      ("antigravity", "gemini-4-argon-medium", "agy argon"),
                                      ("antigravity", "claude-opus-5-5-low", "agy opus"),
@@ -433,6 +432,36 @@ class LedgerTest(unittest.TestCase):
         self.assertEqual(self.records()[-1]["review_comments"], [345678, 345679])
         [row] = json.loads(self.run_ledger("summary", "--json").stdout)
         self.assertEqual((row["kind"], row["accepted"], row["accepted_unverified"]), ("review", 1, 0))
+
+    def test_host_subagent_review_start_and_finish(self):
+        from tests.test_review_route import HostSubagentRouteTest, host_quota
+        spec = importlib.util.spec_from_file_location("subagent_ledger", LEDGER)
+        ledger = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(ledger)
+        import route_pick
+        host = HostSubagentRouteTest
+        (self.path.parent / "host.md").write_text(host.MACHINE)
+        args = ledger.build_parser().parse_args([
+            *START, "--kind", "review", "--review-kind", "code", "--agent", "subagent",
+            "--coordinator", "codex", "--author", "claude", "--model", host.MODEL, "--level", "3"])
+        with mock.patch.object(os, "environ", self.env), \
+                mock.patch.object(route_pick, "routing_evidence", return_value=(host_quota(), {})), \
+                contextlib.redirect_stdout(io.StringIO()) as output, contextlib.redirect_stderr(io.StringIO()):
+            args.func(args)
+        dispatch = output.getvalue().strip()
+        self.run_ledger("finish", dispatch, "--outcome", "accepted", "--head", "b" * 40,
+                        "--review-url", self.REVIEW_URL, "--actual-model", host.MODEL)
+        start, finish = self.records()
+        self.assertEqual((start["agent"], start["coordinator"], start["install"], start["family"], start["quota"]),
+                         ("subagent", "codex", "codex", "codex", "codex"))
+        self.assertEqual((finish["reviewed_head"], finish["review_comments"], finish["evidence_family"],
+                          finish["evidence_model"]), ("b" * 40, [345678], "codex", host.MODEL))
+
+    def test_subagent_implementation_is_refused_before_append(self):
+        result = self.run_ledger(*START, "--agent", "subagent", "--coordinator", "claude", check=False)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("a subagent cannot dispatch implementation", result.stderr)
+        self.assertFalse(self.path.exists())
 
     def test_actual_model_warning_only_on_accepted_reviews(self):
         for kind, outcome in (("review", "rejected"), ("implement", "accepted")):
@@ -998,13 +1027,21 @@ else:
                 self.assertNotEqual(refused.returncode, 0)
                 self.assertIn("assigned this review to antigravity", refused.stderr)
                 self.assertFalse(self.path.exists())
-        import route_pick
-        with mock.patch.dict(os.environ, self.env):
-            result = route_pick.pick((self.path.parent / "host.md").read_text(), None, 3,
-                                     author=["claude", "codex"], kind="code-review")
-        self.assertEqual([agent for agent, _ in result.survivors], ["antigravity"])
-        model = route_pick.lines(result)[0].split()[1]
-        self.run_ledger(*argv, "--agent", "antigravity", "--model", model)
+        import review_route
+        output = io.StringIO()
+        with mock.patch.object(os, "environ", self.env), \
+                mock.patch.object(review_route, "author_evidence", return_value=(("claude", "codex"), {})), \
+                contextlib.redirect_stdout(output):
+            self.assertEqual(review_route.main(["--base", "a" * 40, "--kind", "code", "--level", "3"]), 0)
+        family, _, _, install, model, *options = output.getvalue().splitlines()[0].split()
+        self.assertEqual((family, install), ("antigravity", "antigravity"))
+        flags = dict(option.split("=", 1) for option in options)
+        start = [*argv, "--agent", family, "--install", install, "--selected-level", flags["selected-level"],
+                 "--pick-kind", flags["pick-kind"], "--effort", flags["effort"]]
+        self.run_ledger(*start, "--model", model)
+        refused = self.run_ledger(*start, "--model", "synthetic-wrong-model", check=False)
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertIn(f"--install {install} --model {model}", refused.stderr)
         query = self.records()[-1]["pick_query"]
         self.assertEqual((query["author"], query["authors"]), ("claude", ["claude", "codex"]))
         self.assertEqual(self.records()[-1]["pick_result"], ["antigravity"])
