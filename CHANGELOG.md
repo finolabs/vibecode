@@ -16,8 +16,14 @@ All notable changes to this plugin are documented here. The format follows [Keep
 - The host config template records development and published builds, multiple installs per family and offered models.
 - Claude Code defaults to Opus and Sonnet 5.6 at the existing efforts. Saved matrices keep their model selections. To switch, run `/setup scan` and then `/setup delegation`.
 
+### Removed
+
+- Posting a review for another family. `post_review.py` has no `--relay-reviewer`, `--relayed-by` or `--relay-authority`, writes no relay receipt and refuses a report whose second line says it is relayed. `merge_check.py` counts no such comment, and setup no longer offers a "Standing relay" rule. Instead, the family that wrote a review posts it. When a run ends without its post, one short run of the same family posts the finished report, and if that fails too, the next eligible family reviews. `/setup doctor` reports an old "Standing relay" line and offers to remove it. Stored `relay` metrics lines stay readable until the retention removes them.
+
 ### Fixed
 
+- `delegate_env.py` refuses a review run in the shared sandbox that could not post its own review and names the flag or setting to change. No log file is created, so the same dispatch id can start again. The Antigravity and Claude Code pages show the complete review command first.
+- A family whose accepted review has a posted comment in the ledger shows posting `yes`, not a stale `unverified`.
 - Headless launches read the brief and open private logs in the wrapper so the command matches Claude Code dispatch rules. Default shared sandbox setup offers those rules. A denied launch pauses for same-session approval.
 - Within a routing row, only no-limits gateways move behind installs with fresh usable quota. Other installs keep their row position under this rule.
 - Routing skips an install for up to 60 minutes after a recorded login or sandbox block and explains why.
