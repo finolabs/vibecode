@@ -1,8 +1,8 @@
 # Sandbox reliability
 
-Status: implemented; parts A and B merged for 0.4.3.
+Status: implemented; parts A and B merged for 0.4.3. Part C implemented for 0.4.3. Claude Code auto mode remains unverified.
 
-Part A approved by the owner on 23/12/2026 ("Làm luôn unit sandbox reliability cho 0.4.3 đi"); part B and its rule text approved by the owner on 23/12/2026 ("Duyệt phần B"). Target: 0.4.3. Extends [shared-sandbox.md](shared-sandbox.md).
+Part A approved by the owner on 23/12/2026 ("Làm luôn unit sandbox reliability cho 0.4.3 đi"); part B and its rule text approved by the owner on 23/12/2026 ("Duyệt phần B"). Part C and its rule text approved on 23/12/2026. Target: 0.4.3. Extends [shared-sandbox.md](shared-sandbox.md).
 
 ## Goal
 
@@ -48,6 +48,27 @@ Approved new bullet at the end of the fourteenth scoped exception ("shared sandb
 
 `PRIVACY.md` (section "Shared sandbox") carries the same text.
 
+## Part C: Claude Code auto mode denies a delegated launch
+
+With the shared sandbox on, setup can allow the direct wrapped Codex and headless Antigravity commands in Claude Code's `permissions.allow`. [Claude Code's auto mode documentation](https://code.claude.com/docs/en/auto-mode-config) puts a matching allow rule before the classifier. With a rule installed, Claude Code denied 8 of 30 Codex launches on 23/12/2026. The denied launch forms fell outside the rule.
+
+A harmless wrapper was probed with one such rule in Claude Code 2.1.356 in default permission mode. **Auto mode itself was not probed.**
+
+| Command | Result |
+| --- | --- |
+| Plain wrapper command with a literal prompt | Allowed |
+| Same command with `--codex-home <folder>` after the cap | Allowed |
+| `cd <worktree> && <plain command>` | Allowed |
+| Shell substitution of the brief with `"$(cat <file>)"` | Refused: quoted text cannot be checked |
+| Stdout redirect inside or outside the worktree | Refused |
+| A leading `umask 077;` or `B=<file>;` | Refused |
+| `--codex-home` before `--dispatch-id` | Refused: no rule matches |
+
+1. **Launch.** The [family forms](../../skills/delegate/references/agents.md#per-family-contracts) use a plain wrapper command, optionally after `cd <worktree> &&`. After the family, id, cap and optional install folder, pass `--brief-file <absolute file> --save-log --` before the child command. The wrapper reads one nonempty UTF-8 brief of at most 256 KiB from a regular file owned by the user with one link and no group or world write, with a no-follow open and a bounded read. It passes the text as one child argument in place of the single `{brief}` word. The wrapper never writes the brief text to a diagnostic or the ledger.
+2. **Logs.** `ledger.py start --details` still prints `label:`, `slug:` and `log:`. It records a digest of the prepared private folder when a stem is available. The wrapper validates the unused route, derives the same folder via `log_scan.py` and opens the two files through its checked directory descriptor in exclusive mode 0600. It sends stdout to `.log` for Codex or `.json` for the JSON runners. It sends the child's stderr and its own further diagnostics to `.err`. Legacy launch forms keep working. The gate checks the ledger label and accepts wrapper-owned logs without a stdout redirect. When stdout is redirected, it checks the target as before.
+3. **Setup.** The [dispatch permission preview](../../skills/setup/references/sandbox.md#claude-code-dispatch-permissions) lists the existing narrow rule forms. Default includes the coordinating Claude Code install and the applicable families in its shared sandbox row, applies with the approved digest and backup after sandbox enablement, and names the removal command. Advanced asks separately. When auto mode denies the apply, give the approved command to the user. Doctor warns when the sandbox is on and a present family has no current rule.
+4. **Denials.** A host permission denial is handled by the [common dispatch procedure](../../skills/delegate/references/agents.md#when-an-agent-coordinates). The install fallback in parts A and B applies to launches the wrapper reaches.
+
 ## Acceptance
 
 Part A:
@@ -60,3 +81,9 @@ Part A:
 6. The new ledger line appears only after the record is written.
 
 Part B: with a fake `claude`, the check passes, renews once and passes, or refuses with the right line; a second run within four hours makes no call; a version change makes one; no prompt, output or path is stored.
+
+Part C:
+
+1. Synthetic dispatches verify literal brief argument passing, file refusals, private outputs and exclusive creation. The log and description tests cover wrapper-owned logs and old redirects.
+2. Match the documented Codex and Antigravity headless commands to the rules from the setup preview. Exercise the Default preview before sandbox enablement and require the sandbox for apply. Doctor names missing rules for present families.
+3. Help, the upgrade note, changelog and release record describe one launch form. The release drift check passes with the existing token ceilings.

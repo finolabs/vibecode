@@ -5,6 +5,7 @@ import datetime
 import json
 import os
 import re
+import shutil
 import shlex
 import stat
 import sys
@@ -1660,8 +1661,12 @@ def dispatch_rule_evidence(claude_home, sandbox):
             by_family.setdefault(family, []).append(rule)
     if not by_family and sandbox != 'on':
         return []
+    present = {family for family, (name, _) in setup.FAMILIES.items()
+               if sandbox == 'on' and shutil.which(name) is not None}
     current = stale = 0
-    for family, found in by_family.items():
+    missing = []
+    for family in sorted(present | by_family.keys()):
+        found = by_family.get(family, ())
         expected = []
         if sandbox == 'on':
             try:
@@ -1671,10 +1676,14 @@ def dispatch_rule_evidence(claude_home, sandbox):
         matches = sum(rule in expected for rule in found)
         current += matches
         stale += len(found) - matches
+        if family in present and not matches:
+            missing.append(family)
     reason = f'{current} current, {stale} stale'
     if stale:
         reason += '. Preview removal with claude_rules_setup.py remove (add --install <name> for a listed install).'
-    return [item('claude dispatch rules', 'warn' if stale else 'ok', reason)]
+    if missing:
+        reason += '. No current rule for ' + ', '.join(missing) + '. Run /setup delegation.'
+    return [item('claude dispatch rules', 'warn' if stale or missing else 'ok', reason)]
 
 
 def heading_check(status, text, snap):

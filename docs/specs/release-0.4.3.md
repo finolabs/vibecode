@@ -1,6 +1,6 @@
 # Release 0.4.3
 
-Status: in progress; units merged, release documents prepared, diagram drift and release gates open.
+Status: in progress; headless launch and Default dispatch permissions ready for integration, release documents prepared, diagram drift and release gates open.
 
 ## Why 0.4.3
 
@@ -21,9 +21,13 @@ The first-parent pull requests landed in this order. The #679 hotfix is included
 | #684 | `f100f035` | Only no-limits gateways move behind installs with fresh usable quota in the same row. |
 | #685 | `e5156fb3` | A wrapped Claude Code run checks the install before launch, tries login renewal once on a login error, and names the cause if it cannot start. |
 
+## Ready for integration
+
+- [Sandbox reliability, part C](sandbox-reliability.md#part-c-claude-code-auto-mode-denies-a-delegated-launch) moves brief and log handling into the wrapper so headless launches match the Claude Code dispatch rules offered in Default setup.
+
 ## Release gate
 
-- [x] Merge all implementation units into the version branch.
+- [ ] Merge the headless launch and Default dispatch permissions into the version branch.
 - [x] Prepare the dated changelog, README, upgrade guidance, release record and three manifests.
 - [ ] Merge the release preparation pull request and close each diagram row through the diagrams pull request or owner deferral.
 - [ ] Pass the drift check on the version branch and confirm the README and release manifests at the final head.
@@ -46,24 +50,24 @@ The rows compare the release branch to `v0.4.2`. Diagram rows cover both themes.
 | `docs/diagrams/host-vs-vibecode.html` | changed in #687 |
 | `docs/diagrams/request-to-merge.html` | changed in #687 |
 | `docs/diagrams/session-health.html` | checked: compaction, handover delivery and low-quota saves still match. |
-| `docs/diagrams/settings-scopes.html` | checked: the build entries belong to host prose and the changes introduce no new approval or settings scope. |
+| `docs/diagrams/settings-scopes.html` | checked: the build entries belong to host prose. Default includes the existing Claude Code dispatch permission target in its shared sandbox row. |
 | `docs/diagrams/skills-architecture.html` | changed in #687 |
 | `docs/diagrams/task-lifecycle.html` | changed in #687 |
 | `docs/how-it-compares.md` | changed in #686 |
 | `rules/AGENTS.md` | checked: the headless brief exception, receipt acceptance and version-flow pointer still match. |
-| `skills/delegate/references/host-template.md` | changed in #678 |
-| `skills/help/references/map.md` | changed in #685 |
+| `skills/delegate/references/host-template.md` | checked: headless templates link to the commands that use the private brief and log options. |
+| `skills/help/references/map.md` | checked: names the wrapper and dispatch rule writer. |
 | `skills/help/references/skills/coding-router.md` | changed in #686 |
-| `skills/help/references/skills/delegate.md` | changed in #686 |
+| `skills/help/references/skills/delegate.md` | checked: describes the same headless command and links to the denial procedure. |
 | `skills/help/references/skills/handoff.md` | changed in #686 |
 | `skills/help/references/skills/help.md` | checked: help still directs users to the same maps and skill pages; the new recovery instructions live in troubleshooting. |
 | `skills/help/references/skills/review-gate.md` | changed in #686 |
-| `skills/help/references/skills/setup.md` | checked: scan and delegation still own model changes, and the shared sandbox setup and approvals are the same. |
+| `skills/help/references/skills/setup.md` | checked: covers the Default dispatch permission preview and Advanced removal. |
 | `skills/help/references/skills/update.md` | checked: host update commands still install the official release and the checklist supplies the model upgrade guidance. |
 | `skills/help/references/skills/verify.md` | changed in #686 |
 | `skills/help/references/tips.md` | checked: sandbox enablement and write and network limits still match; the preflight runs at launch. |
-| `skills/help/references/troubleshooting.md` | changed in #685 |
-| `skills/setup/references/check.md` | changed in #686 |
+| `skills/help/references/troubleshooting.md` | checked: covers wrapper refusals and Claude Code auto mode denials separately. |
+| `skills/setup/references/check.md` | checked: describes missing and stale dispatch rule warnings. |
 | `skills/setup/references/instructions/contract-template.md` | checked: the test and receipt boundary, release grouping and quota exception are still valid. |
 | `skills/setup/references/instructions/work-tracking-block.md` | checked: task, checkout and pull request tracking do not depend on routing or scanner internals. |
-| `skills/update/references/upgrades.json` | changed in #686 |
+| `skills/update/references/upgrades.json` | checked: the 0.4.3 note covers the Claude model update and the dispatch permissions and launch form. |

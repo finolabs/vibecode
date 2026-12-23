@@ -41,10 +41,10 @@ def settings_path(install):
     return Path(folder) / 'settings.json'
 
 
-def rules(families):
+def rules(families, *, for_default=False):
     if not families or len(set(families)) != len(families) or any(f not in FAMILIES for f in families):
         raise cs.Refusal('choose each supported family once')
-    if sandbox_policy.configuration() is None:
+    if not for_default and sandbox_policy.configuration() is None:
         raise cs.Refusal('shared sandbox must be on')
     wrapper = WRAPPER.resolve(strict=True)
     if not wrapper.is_file() or not PLAIN.fullmatch(str(wrapper)):
@@ -84,7 +84,7 @@ def settings(raw):
     return data, allow
 
 
-def change(raw, families, remove):
+def change(raw, families, remove, *, for_default=False):
     data, allow = settings(raw)
     if remove:
         if families != []:
@@ -94,7 +94,7 @@ def change(raw, families, remove):
         removing = set(selected)
         updated = [rule for rule in allow if rule not in removing]
     else:
-        selected = rules(families)
+        selected = rules(families, for_default=for_default)
         added = [rule for rule in selected if rule not in allow]
         removed = 0
         updated = allow + added
@@ -106,12 +106,12 @@ def change(raw, families, remove):
     return (json.dumps(data, indent=2, ensure_ascii=False) + '\n').encode(), added, removed, selection
 
 
-def preview(families, install, remove):
+def preview(families, install, remove, *, for_default=False):
     path = settings_path(install)
     with dr.relocated_folder(path.parent) as folder:
         raw, mode = cs.read_target(folder, path.name)
         backup = backup_name(folder, path.name)
-    new, added, removed, selection = change(raw, families, remove)
+    new, added, removed, selection = change(raw, families, remove, for_default=for_default)
     plan = dict(families=families, install=install, remove=remove, selection=selection, created=time.time(),
                 path=str(path), sha256=cs.content_hash(raw), mode=mode, backup=backup)
     value = cs.digest(plan)
@@ -183,15 +183,16 @@ def main():
             pre = commands.add_parser(action, allow_abbrev=False)
             if action == 'preview':
                 pre.add_argument('--family', action='append', required=True)
+                pre.add_argument('--for-default', action='store_true')
             else:
-                pre.set_defaults(family=[])
+                pre.set_defaults(family=[], for_default=False)
             pre.add_argument('--install', default='claude')
         app = commands.add_parser('apply', allow_abbrev=False)
         app.add_argument('--digest', required=True)
         app.add_argument('--yes', action='store_true')
         args = parser.parse_args()
         if args.action != 'apply':
-            preview(args.family, args.install, args.action == 'remove')
+            preview(args.family, args.install, args.action == 'remove', for_default=args.for_default)
         else:
             apply(args.digest, args.yes)
         return 0

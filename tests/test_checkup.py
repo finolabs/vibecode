@@ -84,6 +84,24 @@ class CheckupTest(unittest.TestCase):
     def posting_rows(self):
         return [row for row in self.data()["setup"] if row["check"] == "antigravity posting rule"]
 
+    def test_dispatch_rules_warn_for_present_families_without_current_rules(self):
+        import claude_rules_setup
+        home = self.home / '.claude'
+        home.mkdir(exist_ok=True)
+        current = ['Bash(synthetic current rule)']
+        with mock.patch.object(checkup.shutil, 'which', side_effect=lambda name:
+                               '/synthetic/bin/codex' if name == 'codex' else None), \
+                mock.patch.object(claude_rules_setup, 'rules', return_value=current), \
+                mock.patch.object(claude_rules_setup, 'dispatch_family', return_value='codex'):
+            [row] = checkup.dispatch_rule_evidence(home, 'on')
+            self.assertEqual(row['status'], 'warn')
+            self.assertIn('codex', row['reason'])
+            self.assertIn('/setup delegation', row['reason'])
+            self.assertNotIn('antigravity', row['reason'])
+            self.write(home / 'settings.json', json.dumps({'permissions': {'allow': current}}))
+            [row] = checkup.dispatch_rule_evidence(home, 'on')
+            self.assertEqual(row['status'], 'ok')
+
     def test_dispatch_rules_are_stale_when_sandbox_is_off(self):
         wrapper = ROOT / 'skills/delegate/scripts/delegate_env.py'
         child = '/synthetic/bin/codex exec'

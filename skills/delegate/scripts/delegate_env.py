@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Rule 2 dispatch wrapper. Canonical host config stores names and consent only.
 
-The child's stdin is closed (`/dev/null`): briefs travel in argv. Only an Antigravity child gets the caller's stdin, and
-only when it is a regular file, because the `agybird` runner reads its brief there.
+A private `--brief-file` supplies the child's single `{brief}` argument. With `--save-log`, this wrapper opens
+the ledger-named stdout and stderr files. Briefs travel in argv and the child's stdin is closed (`/dev/null`).
+An Antigravity child can inherit regular-file stdin for the `agybird` runner's brief.
 
 The dispatch id (argument or inherited FNL_DISPATCH_ID) must name an unused start for the launched agent, install and applicable model.
 Every child gets that id in FNL_DISPATCH_ID and FNL_RUN_ROLE=worker, the worker-mode signal (docs/specs/worker-mode.md).
@@ -15,7 +16,7 @@ Code run also when its self-test there fails (`sandbox_self_test.py`). An argume
 is refused for every run outside it.
 """
 import argparse
-from contextlib import ExitStack, suppress
+from contextlib import ExitStack, redirect_stderr, suppress
 import hashlib
 import os
 from pathlib import Path
@@ -111,6 +112,49 @@ def prepare_logs():
     import log_scan
     with log_scan.folder_descriptor(stdout_log_folder(log_scan)):
         pass
+
+
+def read_brief(path):
+    """Open a private regular file once and read at most the brief limit plus one byte."""
+    if not Path(path).is_absolute():
+        raise ValueError('relative brief')
+    import log_scan
+    limit = 256 * 1024
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, 'rb') as source:
+        info = log_scan.check_file(source.fileno())
+        if info.st_mode & 0o022 or info.st_size > limit:
+            raise ValueError('unsafe brief')
+        contents = source.read(limit + 1)
+    if not contents or len(contents) > limit or b'\0' in contents:
+        raise ValueError('invalid brief')
+    return contents.decode('utf-8')
+
+
+def open_run_logs(family, ident, start, launch):
+    import log_scan
+    slug = start.get('slug')
+    root = log_scan.main_run_log_folder()
+    if (not isinstance(slug, str) or not re.fullmatch(r'[a-z0-9][a-z0-9-]{0,39}', slug)
+            or root is None or start.get('log_stem') != log_scan.run_log_folder_key(root)):
+        raise ValueError('no prepared log stem')
+    stem = f'{ident}-{slug}'
+    stdout = stem + ('.log' if family == 'codex' else '.json')
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
+    with log_scan.folder_descriptor(root) as folder:
+        output_fd = os.open(stdout, flags, 0o600, dir_fd=folder)
+        try:
+            error_fd = os.open(stem + '.err', flags, 0o600, dir_fd=folder)
+        except OSError:
+            os.close(output_fd)
+            os.unlink(stdout, dir_fd=folder)
+            raise
+    errors = launch.enter_context(os.fdopen(error_fd, 'w', encoding='utf-8', buffering=1))
+    launch.enter_context(redirect_stderr(errors))
+    output = launch.enter_context(os.fdopen(output_fd, 'wb'))
+    os.fchmod(errors.fileno(), 0o600)
+    os.fchmod(output.fileno(), 0o600)
+    return {'stdout': output, 'stderr': errors}
 
 
 def stop_group(child, *, hard_cap):
@@ -279,7 +323,7 @@ def review_effort(family, command, model, effort):
 
 
 def validate_dispatch(family, argv, folder, launch, ident):
-    """Claim the dispatch and match the agent, install and applicable model before spawning."""
+    """Return the dispatch reservation and its start after matching agent, install and model."""
     command = sandbox_policy.agent_command(argv)
     names = [Path(item).name for item in command[:2]]
     program = names[0] if names else ''
@@ -322,7 +366,7 @@ def validate_dispatch(family, argv, folder, launch, ident):
         if not isinstance(model, str) or effort != start.get('effort') or not review_effort(family, command, model, effort):
             raise EffortRefused()
     if family == 'zcode':
-        return release  # Its install selects the model.
+        return release, start  # Its install selects the model.
     flags = ('--model',) if family == 'antigravity' else ('-m', '--model')
     models = sandbox_policy.values(command, *flags)
     if starts[0].get('gateway') is True and len(models) == 1:
@@ -335,7 +379,7 @@ def validate_dispatch(family, argv, folder, launch, ident):
             raise RouteRefused()
     elif not isinstance(model, str) or not model or model == 'app' or models != [model]:
         raise RouteRefused()
-    return release
+    return release, start
 
 
 # Claude options whose next word is their value, and flags without one (docs/specs/run-names.md part B). Any other
@@ -552,6 +596,8 @@ def main():
     parser.add_argument('--family', required=True, choices=FAMILIES)
     parser.add_argument('--claude-config-dir')
     parser.add_argument('--codex-home')
+    parser.add_argument('--brief-file')
+    parser.add_argument('--save-log', action='store_true')
     parser.add_argument('command', nargs=argparse.REMAINDER)
     args = parser.parse_args()
     argv = args.command[1:] if args.command[:1] == ['--'] else args.command
@@ -560,15 +606,18 @@ def main():
     try:
         if not argv:
             raise ValueError('missing command')
-        if args.dispatch_id is not None or args.hard_cap_minutes is not None:
+        if args.dispatch_id is not None or args.hard_cap_minutes is not None or args.brief_file is not None or args.save_log:
             family = ('--family', args.family)
             cap = ('--hard-cap-minutes', args.hard_cap_minutes)
             options = [family, ('--dispatch-id', args.dispatch_id), cap,
-                       ('--claude-config-dir', args.claude_config_dir), ('--codex-home', args.codex_home)]
+                       ('--claude-config-dir', args.claude_config_dir), ('--codex-home', args.codex_home),
+                       ('--brief-file', args.brief_file)]
             if args.dispatch_id is None and sys.argv[1:2] == ['--hard-cap-minutes']:
                 # Older capped launches carry the id in the environment and put the cap first.
                 options[:3] = [cap, family]
             expected = [word for option, value in options if value is not None for word in (option, value)]
+            if args.save_log:
+                expected.append('--save-log')
             if sys.argv[1:] != [*expected, '--', *argv]:
                 print('delegate_env: refused: invalid wrapper argument order or format', file=sys.stderr)
                 return REFUSED
@@ -576,18 +625,28 @@ def main():
                 if '--' in argv:
                     print('delegate_env: refused: extra -- inside the child command', file=sys.stderr)
                     return REFUSED
-                reserved = {option for option, _ in options}
+                reserved = {option for option, _ in options[:-1]}
+                if args.brief_file is not None or args.save_log:
+                    reserved.update(('--brief-file', '--save-log'))
                 if any(word.partition('=')[0] in reserved for word in argv):
                     raise ValueError('repeated wrapper argument')
+        brief = None
+        if args.brief_file is not None:
+            if argv[0] == '{brief}' or argv.count('{brief}') != 1:
+                raise ValueError('invalid brief placeholder')
+            brief = read_brief(args.brief_file)
         program = None
         ident = os.environ.get('FNL_DISPATCH_ID')
         if args.dispatch_id is not None:
             if not DISPATCH_ID.fullmatch(args.dispatch_id) or (ident is not None and ident != args.dispatch_id):
                 raise ValueError('invalid dispatch id')
             ident = args.dispatch_id
+        if args.dispatch_id is not None or brief is not None:
             program = check_dispatch_program(args.family, argv)
             if program is not None:
                 argv[0] = program[0]
+        if brief is not None:
+            argv[argv.index('{brief}')] = brief
         cap = None
         if args.hard_cap_minutes is not None:
             if not re.fullmatch(r'[0-9]+', args.hard_cap_minutes):
@@ -597,14 +656,18 @@ def main():
                 raise ValueError('cannot supervise capped group')
         names, explicit = environment_options(args.family, config_dir=args.claude_config_dir, codex_home=args.codex_home)
         folder = explicit.get('CODEX_HOME', explicit.get('CLAUDE_CONFIG_DIR'))
-        release = validate_dispatch(args.family, argv, folder, launch, ident or '')
+        route = validate_dispatch(args.family, argv, folder, launch, ident or '')
+        child_logs = {}
+        if args.save_log:
+            child_logs = open_run_logs(args.family, ident, route[1], launch)
         argv = run_name_argv(args.family, argv, ident)
         env = run_env.environment(names=names, explicit=explicit)
         # Worker mode (docs/specs/worker-mode.md): every child carries its validated id and the fixed role marker.
         if ident:
             env['FNL_DISPATCH_ID'] = ident
         env['FNL_RUN_ROLE'] = 'worker'
-        prepare_logs()
+        if not args.save_log:
+            prepare_logs()
         sandbox = sandbox_policy.prepare(args.family, argv, env)
         if sandbox is not None:
             if args.family == 'codex':
@@ -633,9 +696,9 @@ def main():
                   'and to .git/config. Route project settings edits and worktree creation to the coordinator or a run outside the '
                   'shared sandbox.', file=sys.stderr, flush=True)
         if guard is None and cap is None:
-            code = subprocess.call(argv, env=env, stdin=stdin)
+            code = subprocess.call(argv, env=env, stdin=stdin, **child_logs)
         else:
-            child = subprocess.Popen(argv, env=env, stdin=stdin, start_new_session=True)
+            child = subprocess.Popen(argv, env=env, stdin=stdin, start_new_session=True, **child_logs)
             deadline = time.monotonic() + cap * 60 if cap is not None else None
             awake = None
             if cap is not None and sys.platform == 'darwin':
@@ -657,7 +720,7 @@ def main():
             if start_event_drain(ident, drain) is True:
                 drain = None  # the worker removes its own copy when it ends
         else:
-            release.pop_all()  # keep the reservation when the ledger cannot record the exit
+            route[0].pop_all()  # keep the reservation when the ledger cannot record the exit
         if stopped:
             return 124 if stopped == 'hard_cap' else 1
         return code if 0 <= code <= 255 and code != REFUSED else 1
@@ -680,12 +743,14 @@ def main():
         print('delegate_env: refused', file=sys.stderr)
         return REFUSED
     finally:
-        with suppress(OSError):  # a failed release keeps the id unavailable and preserves the child status
-            launch.close()
-        sandbox_policy.unpin(copies)
-        remove_staged_drain(drain)
-        if sandbox is not None:
-            sandbox.close()
+        try:
+            sandbox_policy.unpin(copies)
+            remove_staged_drain(drain)
+            if sandbox is not None:
+                sandbox.close()
+        finally:
+            with suppress(OSError):  # a failed release keeps the id unavailable and preserves the child status
+                launch.close()
 
 
 if __name__ == '__main__':
