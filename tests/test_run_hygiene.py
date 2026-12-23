@@ -233,8 +233,11 @@ class RunHygieneTest(unittest.TestCase):
         self.assertIn('Corrected-lesson example: on 2026-11-07 a delegated test assertion dumped the process environment', lesson)
         references = ROOT / 'skills/delegate/references'
         agents = '\n'.join(path.read_text() for path in [references / 'agents.md', *sorted((references / 'agents').glob('*.md'))])
-        for family in ('claude', 'codex', 'antigravity'):
-            self.assertIn(f'delegate_env.py --family {family} --dispatch-id <id> --hard-cap-minutes <minutes> --', agents)
+        for family, name in (('claude', 'claude-code'), ('codex', 'codex'), ('antigravity', 'antigravity')):
+            # The one launch form, in this order on one line; only optional `[--flag <value>]` parts may sit between.
+            form = (rf'`python3 -I <wrapper> --family {family} --dispatch-id <id> --hard-cap-minutes <minutes>'
+                    r'(?: \[[^\]\n]*\])* --brief-file <brief-file> --save-log -- ')
+            self.assertRegex((references / f'agents/{name}.md').read_text(), form)
         for expected in ('brief_check.py', 'agybird runner', 'environment-only',
                          'in-session subagents are not covered', 'never by a hook'):
             self.assertIn(expected, agents)
