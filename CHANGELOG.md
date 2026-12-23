@@ -9,7 +9,7 @@ All notable changes to this plugin are documented here. The format follows [Keep
 ### Added
 
 - Release pull requests into `main` require one complete drift review table. [Release drift check](docs/specs/release-drift-check.md)
-- Wrapped Claude Code runs check the install with a short fast-model call before launch. A login error triggers one renewal attempt outside the sandbox and a retry inside. A pass counts for four hours for the same install, versions and policy.
+- Every wrapped Claude Code run checks the install with a short fast-model call before launch. A login error triggers one renewal attempt outside the sandbox and a retry inside.
 
 ### Changed
 

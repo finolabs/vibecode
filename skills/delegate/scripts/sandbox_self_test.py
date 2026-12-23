@@ -1,8 +1,8 @@
 """The self-test before a wrapped Claude Code run (docs/specs/sandbox-reliability.md, part B).
 
 One fixed prompt on the family's fast model shows whether an install can work inside the shared sandbox. After a login
-error the same call runs once outside, where the program can renew its own login, then once more inside. A pass counts
-for four hours. Only the verdict is read from the output, and no output, prompt or path is stored or printed.
+error the same call runs once outside, where the program can renew its own login, then once more inside. Each run
+gets a fresh check. Only the verdict is read from the output, and no output, prompt or path is stored or printed.
 """
 from contextlib import ExitStack, suppress
 try:
@@ -25,7 +25,6 @@ import sandbox_policy
 
 STATE = 'state/sandbox-self-test'
 SECONDS = 60
-VALID = 4 * 3600
 LOGIN, OTHER = 'login blocked in the sandbox', 'self-test failed in the sandbox'  # causes of `sandbox_policy.CAUSES`
 PROMPT = 'Reply with OK.'
 VERSION = re.compile(r'^([0-9]+(?:\.[0-9]+){1,3}[A-Za-z0-9.+-]{0,40})(?: \(Claude Code\))?\s*$', re.M)
@@ -103,8 +102,7 @@ def install_label(config):
 
 
 def state_folder(stack, label):
-    """The private state folder with this install's lock held, so two starts at once make one check; None when it
-    cannot be used, and then the check runs and nothing is stored."""
+    """The private state folder with this install's lock held. If unavailable, only the inside check can run."""
     try:
         folder = stack.enter_context(dr.data_folder(STATE, create=True, private=True))
         lock = os.open(label + '.lock', os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600, dir_fd=folder)
@@ -115,21 +113,11 @@ def state_folder(stack, label):
         return None
 
 
-def passed(folder, name, key):
-    """Whether the stored record is a pass of exactly this install, versions and policy in the last four hours."""
-    try:
-        record = json.loads(dr.read_file(folder, name, 4096))
-        when = record.pop('time')
-        return record == {**key, 'passed': True} and type(when) is int and 0 <= time.time() - when < VALID
-    except (OSError, ValueError, TypeError, KeyError, AttributeError, RecursionError):
-        return False
-
-
-def attempt(sandbox, launch, inside, outside, cwd):
+def attempt(sandbox, launch, inside, outside, cwd, *, can_renew):
     """At most three calls; None for a pass, else the cause."""
     command = [*launch, *arguments()]
     cause = verdict(output([*sandbox.prefix, *command], inside, cwd))
-    if cause != LOGIN:
+    if cause != LOGIN or not can_renew:
         return cause
     try:
         # The one call outside the sandbox: never a program that an earlier wrapped run could have written.
@@ -155,14 +143,12 @@ def check(sandbox, launch, inside, outside):
     found = VERSION.search((output([*sandbox.prefix, *launch, '--version'], inside, cwd) or b'').decode('utf-8', 'replace'))
     label = install_label(sandbox.config)
     with ExitStack() as stack:
-        folder = state_folder(stack, label) if found else None  # without a version no result can be reused
-        key = {'install': label, 'cli': found and found[1], 'srt': sandbox.version, 'policy': policy_digest(sandbox)}
-        name = label + '.json'
-        if folder is not None and passed(folder, name, key):
-            return
-        cause = attempt(sandbox, launch, inside, outside, cwd)
+        folder = state_folder(stack, label)
+        cause = attempt(sandbox, launch, inside, outside, cwd, can_renew=folder is not None)
         if folder is not None:
+            record = {'install': label, 'cli': found and found[1], 'srt': sandbox.version,
+                      'policy': policy_digest(sandbox), 'time': int(time.time()), 'passed': cause is None}
             with suppress(OSError, ValueError):
-                dr.atomic_write(folder, name, json.dumps({**key, 'time': int(time.time()), 'passed': cause is None}).encode())
+                dr.atomic_write(folder, label + '.json', json.dumps(record).encode())
     if cause is not None:
         raise sandbox_policy.Unavailable(cause)
