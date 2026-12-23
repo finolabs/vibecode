@@ -20,25 +20,25 @@ The first-parent pull requests landed in this order. The #679 hotfix is included
 | #683 | `a86c6fab` | The release pull request checks one drift review table against the version’s merged changes. |
 | #684 | `f100f035` | Only no-limits gateways move behind installs with fresh usable quota in the same row. |
 | #685 | `e5156fb3` | A wrapped Claude Code run checks the install before launch, tries login renewal once on a login error, and names the cause if it cannot start. |
-
-## Ready for integration
-
-- [Sandbox reliability, part C](sandbox-reliability.md#part-c-claude-code-auto-mode-denies-a-delegated-launch) moves brief and log handling into the wrapper so headless launches match the Claude Code dispatch rules offered in Default setup.
-
-- Reviewers post their own reviews (owner decision, 23/12/2026). The relay options, receipts, setup question and rule are gone, a relayed comment counts for no review kind, and a shared-sandbox review run that could not post is refused before it starts. After a run without its post, one short run of the same family posts the report, then the next eligible family reviews.
+| #691 | `9335d7db` | Headless launches read the brief and open private logs in the wrapper, so they match the Claude Code dispatch rules that Default setup offers ([sandbox reliability, part C](sandbox-reliability.md#part-c-claude-code-auto-mode-denies-a-delegated-launch)). |
+| #692 | `ecf13b13` | Every wrapped Claude Code run checks its login first; no earlier pass is reused. A run that ends on an expired login starts once more before the owner is asked to sign in. |
+| #693 | `719e5dac` | A dispatch recorded before its worktree exists gets its log name. |
+| #694 | `bb3da969` | Test only: the planted break sits in a line the reference checker covers. |
+| #695 | `dcc5ead9` | Reviewers post their own reviews (owner decision, 23/12/2026). The relay options, receipts, setup question and rule are gone, a relayed comment counts for no review kind, and a shared-sandbox review run that could not post is refused before it starts. |
+| #696 | text only | The delegation diagram descriptions name the check before every run. |
 
 ## Release gate
 
-- [ ] Merge the headless launch and Default dispatch permissions into the version branch.
+- [x] Merge the headless launch and Default dispatch permissions into the version branch.
 - [x] Prepare the dated changelog, README, upgrade guidance, release record and three manifests.
-- [ ] Merge the release preparation pull request and close each diagram row through the diagrams pull request or owner deferral.
+- [x] Merge the release preparation pull request and close each diagram row through the diagrams pull request or owner deferral.
 - [ ] Pass the drift check on the version branch and confirm the README and release manifests at the final head.
 - [ ] Record full-suite evidence and required code and security review coverage at the release head.
 - [ ] Record owner approval to merge and tag `v0.4.3`.
 
 ## Drift review
 
-The rows compare the release branch to `v0.4.2`. Diagram rows cover both themes. #686 is the expected number of this pull request.
+The rows compare the release branch to `v0.4.2`. Diagram rows cover both themes. #686 prepared the release.
 
 | Place | Result |
 | --- | --- |
@@ -48,7 +48,7 @@ The rows compare the release branch to `v0.4.2`. Diagram rows cover both themes.
 | `docs/diagrams/afk-mechanism.html` | checked: lease intake, credential floor, decision ladder and the named quota grant still match. |
 | `docs/diagrams/assignment-matrix.html` | changed in #687 |
 | `docs/diagrams/away-decision-sequence.html` | checked: the ladder, permission replay and one-start grant still match. |
-| `docs/diagrams/delegation-sequence.html` | checked: the description still names the four hours. A diagram pull request follows. |
+| `docs/diagrams/delegation-sequence.html` | changed in #696 |
 | `docs/diagrams/host-vs-vibecode.html` | changed in #687 |
 | `docs/diagrams/request-to-merge.html` | changed in #687 |
 | `docs/diagrams/session-health.html` | checked: compaction, handover delivery and low-quota saves still match. |
