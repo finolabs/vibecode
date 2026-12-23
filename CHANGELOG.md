@@ -18,7 +18,7 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 ### Fixed
 
-- Headless launches read the brief and open private logs in the wrapper so the command matches Claude Code dispatch rules. Default shared sandbox setup offers those rules. A denied launch pauses for same-session approval.
+- Headless launches read the brief and open private logs in the wrapper so the command matches Claude Code dispatch rules. Default shared sandbox setup offers those rules. A denied launch pauses for same-session approval. A dispatch recorded before its worktree exists also gets its log name, so it can start.
 - Within a routing row, only no-limits gateways move behind installs with fresh usable quota. Other installs keep their row position under this rule.
 - Routing skips an install for up to 60 minutes after a recorded login or sandbox block and explains why.
 - Log scan, show and redact use the same private run-log folders as ledger finish. Logs elsewhere receive a refusal with the reason.
