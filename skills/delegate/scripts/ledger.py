@@ -203,10 +203,19 @@ def load(ended=None):
 
 
 def run_log_stem(checkout, dispatch_id, slug):
-    """`<main checkout>/.finolabs/logs/<id>-<slug>`, or None when no main checkout resolves."""
+    """`<main checkout>/.finolabs/logs/<id>-<slug>`, or None when no main checkout resolves.
+
+    A checkout that does not exist yet (a handoff can precede `git worktree add`) resolves from its nearest existing
+    parent folder, only when that folder belongs to the repository this command runs in."""
     try:
         from log_scan import main_run_log_folder
-        folder = main_run_log_folder(checkout)
+        base = Path(os.path.abspath(checkout))
+        future = not os.path.lexists(base)
+        while not os.path.lexists(base):
+            base = base.parent
+        folder = main_run_log_folder(base)
+        if future and folder != main_run_log_folder():
+            return None
     except Exception:
         return None
     return None if folder is None else folder / f"{dispatch_id}-{slug}"

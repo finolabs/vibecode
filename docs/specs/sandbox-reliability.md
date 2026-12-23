@@ -30,21 +30,23 @@ A delegated run that the shared sandbox cannot serve fails before it starts, wit
 
 ## Part B: self-test before a wrapped run
 
-Before `delegate_env.py` starts a wrapped Claude run, it checks that the install can work inside the sandbox, unless a check or a run of the same install, CLI version, `srt` version and policy passed in the last four hours.
+Before every wrapped Claude Code run, `delegate_env.py` checks that the install can work inside the sandbox. The per-install lock serializes checks and renewals. The last result is recorded when private state is available. If the lock is unavailable, the inside check still runs and renewal is skipped.
 
 1. The check is one short model call on the family's fast model inside the sandbox, with the run's own policy. It passes when the result JSON has no error.
-2. On a login error it makes the same call once outside the sandbox, where the CLI can renew its login, then repeats the check inside.
-3. If that fails too, the run is refused with `login blocked in the sandbox`, or `self-test failed in the sandbox` for another error. The coordinator records it with `--blocked-by`, and part A.1 routes on.
+2. On a login error, while holding the install lock, it makes the same call once outside the sandbox, where the CLI can renew its login, then repeats the check inside.
+3. A failed check refuses the run with `login blocked in the sandbox` for a login error or `self-test failed in the sandbox` for another error. The coordinator follows [“Login or sandbox block” in the ledger](../../skills/delegate/references/ledger.md#finish).
 
-Codex and Antigravity get no check: no login failure of theirs is recorded. The wrapped run still cannot renew a token that expires while it runs. Letting it write the lock file is left out: a renewal whose result cannot be stored could sign the owner's install out, and that was not tested.
+On 23/12/2026, an install passed its check at 16:43:18 with about three minutes left on its access token. The run ended at 16:46:24 with a 401 for an expired OAuth access token. The next start at 16:46:26 reused the pass and ended with the same 401. A plain call outside the sandbox renewed the login about a minute later. The coordinator had already asked the owner to sign in again.
 
-Cost: one fast-model call per install at most every four hours of use, two when the login needed renewal. A live call on 23/12/2026 with a larger model cost $0.05.
+An access token can still expire during a run, where the CLI cannot renew it. The result JSON field `credential_expires_at` describes the long-lived login and cannot predict access-token expiry. Recovery after a run ends with a 401 follows the ledger procedure above. Codex and Antigravity have no self-test.
+
+Each wrapped Claude Code run costs one fast-model call, up to three calls when the login needs renewal.
 
 ### Rule text
 
 Approved new bullet at the end of the fourteenth scoped exception ("shared sandbox") in `CLAUDE.md`:
 
-> - **Self-test** (owner decision, 23/12/2026; design in `docs/specs/sandbox-reliability.md`). Before it starts a wrapped Claude Code run, `delegate_env.py` may run the same install's `claude -p` with one fixed prompt on the family's fast model inside the sandbox, and, only when that reports a login error, once outside the sandbox so that the program can renew its own login, then once more inside. No tools, no session kept, a 60-second limit for each call, at most once per install, program version, `srt` version and policy in four hours. It also runs `claude --version` inside the sandbox before each wrapped run, with no model call, to read the program version. It reads only whether the result is an error and whether that error is a login error, stores only the install label, versions, a policy digest, the time and pass or fail in the data root's private state folder, and never reads or copies a login file. When it fails, the run is refused with one fixed line that names the cause.
+> - **Self-test** (owner decision, 23/12/2026; design in `docs/specs/sandbox-reliability.md`). Before it starts a wrapped Claude Code run, `delegate_env.py` may run the same install's `claude -p` with one fixed prompt on the family's fast model inside the sandbox, and, only when that reports a login error, once outside the sandbox so that the program can renew its own login, then once more inside. No tools, no session kept, a 60-second limit for each call; the check runs before every wrapped Claude Code run and no result is reused. It also runs `claude --version` inside the sandbox before each wrapped run, with no model call, to read the program version. It reads only whether the result is an error and whether that error is a login error, stores only the install label, versions, a policy digest, the time and pass or fail in the data root's private state folder, and never reads or copies a login file. When it fails, the run is refused with one fixed line that names the cause.
 
 `PRIVACY.md` (section "Shared sandbox") carries the same text.
 
@@ -65,7 +67,7 @@ A harmless wrapper was probed with one such rule in Claude Code 2.1.356 in defau
 | `--codex-home` before `--dispatch-id` | Refused: no rule matches |
 
 1. **Launch.** The [family forms](../../skills/delegate/references/agents.md#per-family-contracts) use a plain wrapper command, optionally after `cd <worktree> &&`. After the family, id, cap and optional install folder, pass `--brief-file <absolute file> --save-log --` before the child command. The wrapper reads one nonempty UTF-8 brief of at most 256 KiB from a regular file owned by the user with one link and no group or world write, with a no-follow open and a bounded read. It passes the text as one child argument in place of the single `{brief}` word. The wrapper never writes the brief text to a diagnostic or the ledger.
-2. **Logs.** `ledger.py start --details` still prints `label:`, `slug:` and `log:`. It records a digest of the prepared private folder when a stem is available. The wrapper validates the unused route, derives the same folder via `log_scan.py` and opens the two files through its checked directory descriptor in exclusive mode 0600. It sends stdout to `.log` for Codex or `.json` for the JSON runners. It sends the child's stderr and its own further diagnostics to `.err`. Legacy launch forms keep working. The gate checks the ledger label and accepts wrapper-owned logs without a stdout redirect. When stdout is redirected, it checks the target as before.
+2. **Logs.** `ledger.py start --details` still prints `label:`, `slug:` and `log:`. It records a digest of the prepared private folder when a stem is available. For a checkout that does not exist yet, the folder comes from its nearest existing parent folder when that belongs to the repository the command runs in. The wrapper validates the unused route, derives the same folder via `log_scan.py` and opens the two files through its checked directory descriptor in exclusive mode 0600. It sends stdout to `.log` for Codex or `.json` for the JSON runners. It sends the child's stderr and its own further diagnostics to `.err`. Legacy launch forms keep working. The gate checks the ledger label and accepts wrapper-owned logs without a stdout redirect. When stdout is redirected, it checks the target as before.
 3. **Setup.** The [dispatch permission preview](../../skills/setup/references/sandbox.md#claude-code-dispatch-permissions) lists the existing narrow rule forms. Default includes the coordinating Claude Code install and the applicable families in its shared sandbox row, applies with the approved digest and backup after sandbox enablement, and names the removal command. Advanced asks separately. When auto mode denies the apply, give the approved command to the user. Doctor warns when the sandbox is on and a present family has no current rule.
 4. **Denials.** A host permission denial is handled by the [common dispatch procedure](../../skills/delegate/references/agents.md#when-an-agent-coordinates). The install fallback in parts A and B applies to launches the wrapper reaches.
 
@@ -80,7 +82,7 @@ Part A:
 5. A synthetic Claude result JSON scans clean; the same names with a 40-character random value are findings.
 6. The new ledger line appears only after the record is written.
 
-Part B: with a fake `claude`, the check passes, renews once and passes, or refuses with the right line; a second run within four hours makes no call; a version change makes one; no prompt, output or path is stored.
+Part B uses a fake `claude` to check that a second start immediately after a pass calls inside again, a login error on the second start renews once and passes, and a failed check names the right cause. Each start runs `claude --version`. The record stores the last check metadata without saving the prompt, output or checkout path.
 
 Part C:
 

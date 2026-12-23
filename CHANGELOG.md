@@ -9,7 +9,7 @@ All notable changes to this plugin are documented here. The format follows [Keep
 ### Added
 
 - Release pull requests into `main` require one complete drift review table. [Release drift check](docs/specs/release-drift-check.md)
-- Wrapped Claude Code runs check the install with a short fast-model call before launch. A login error triggers one renewal attempt outside the sandbox and a retry inside. A pass counts for four hours for the same install, versions and policy.
+- Every wrapped Claude Code run checks the install with a short fast-model call before launch. A login error triggers one renewal attempt outside the sandbox and a retry inside.
 
 ### Changed
 
@@ -24,7 +24,7 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 - `delegate_env.py` refuses a review run in the shared sandbox that could not post its own review and names the flag or setting to change. No log file is created, so the same dispatch id can start again. The Antigravity and Claude Code pages show the complete review command first.
 - A family whose accepted review has a posted comment in the ledger shows posting `yes`, not a stale `unverified`.
-- Headless launches read the brief and open private logs in the wrapper so the command matches Claude Code dispatch rules. Default shared sandbox setup offers those rules. A denied launch pauses for same-session approval.
+- Headless launches read the brief and open private logs in the wrapper so the command matches Claude Code dispatch rules. Default shared sandbox setup offers those rules. A denied launch pauses for same-session approval. A dispatch recorded before its worktree exists also gets its log name, so it can start.
 - Within a routing row, only no-limits gateways move behind installs with fresh usable quota. Other installs keep their row position under this rule.
 - Routing skips an install for up to 60 minutes after a recorded login or sandbox block and explains why.
 - Log scan, show and redact use the same private run-log folders as ledger finish. Logs elsewhere receive a refusal with the reason.
