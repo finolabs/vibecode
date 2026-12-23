@@ -20,7 +20,7 @@ No: Leave the file unchanged; each helper keeps its own sandbox. Ask later.
 Undo: Approve the `--remove` preview, or set FNL_SHARED_SANDBOX=off for a run.
 Choices: "Yes, turn on the shared sandbox" / "No, leave it off"
 
-Tell the user before asking that a Claude Code run there starts with a self-test: one short call on the fast model with their account, at most every four hours for each install, version and policy, up to three calls when the login needs renewal, one of them outside the sandbox. When it fails, the run is refused (advisory, agent judgment).
+Tell the user before asking that every wrapped Claude Code run starts with a self-test. It makes one short call on the fast model with their account, up to three calls when the login needs renewal. One of those calls runs outside the sandbox. When it fails, the run is refused (advisory, agent judgment).
 
 After a yes run `sandbox_setup.py apply --digest <full digest> --yes`, then `sandbox_setup.py check` and report its lines. On Claude Code, show the auto mode entry below as soon as the sandbox is on.
 
