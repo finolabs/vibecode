@@ -9,6 +9,7 @@ from pathlib import Path
 import stat
 import sys
 import time
+import unicodedata
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -176,6 +177,14 @@ def safe_view(result):
     return view
 
 
+def display_text(text):
+    """Render format characters visibly before writing to the terminal."""
+    return sp.NON_ASCII.sub(
+        lambda match: ascii(match[0])[1:-1] if unicodedata.category(match[0]) == 'Cf' else match[0],
+        text,
+    )
+
+
 def redact(path, *, yes=False, digest=None, root=None):
     with opened_log(path, root) as (folder, fd, info):
         if time.time() - info.st_mtime < 60:
@@ -225,7 +234,7 @@ LOG_DIAGNOSTIC = re.compile(
 
 
 def main():
-    parser = Parser(description=__doc__, allow_abbrev=False)
+    parser = Parser(prog=display_text(Path(sys.argv[0]).name), description=__doc__, allow_abbrev=False)
     sub = parser.add_subparsers(dest='command', required=True)
     scan_parser = sub.add_parser('scan')
     scan_parser.add_argument('logs', nargs='+')
@@ -265,7 +274,7 @@ def main():
         if args.command == 'show':
             result = scan(args.log)
             try:
-                view = safe_view(result)
+                view = display_text(safe_view(result))
             except ValueError:
                 print('not_scanned')
                 return 2

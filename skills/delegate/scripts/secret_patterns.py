@@ -43,6 +43,21 @@ def normalized(text):
     return ''.join(chunks), offsets
 
 
+def without_format(text, offsets):
+    """Remove Unicode format characters and carry forward the raw offsets."""
+    chunks, mapped, pos = [], array('I'), 0
+    for match in NON_ASCII.finditer(text):
+        if unicodedata.category(match[0]) == 'Cf':
+            chunks.append(text[pos:match.start()])
+            mapped.extend(offsets[pos:match.start()])
+            pos = match.end()
+    if not pos:
+        return text, offsets
+    chunks.append(text[pos:])
+    mapped.extend(offsets[pos:])
+    return ''.join(chunks), mapped
+
+
 def safe_name(name):
     return name if NAME.fullmatch(name) and not PREFIX.search(name) and not SECRET_NAME.fullmatch(name) else None
 
@@ -52,16 +67,16 @@ class MatchLimit(Exception):
 
 
 def findings(text):
-    # Accept one UTF-8 BOM only at the start; spans still address raw input.
+    # Skip a leading UTF-8 BOM in the raw scan; spans still address raw input.
     start = 1 if text.startswith('\ufeff') else 0
-    # Unknown escapes and invisible format characters cannot be shown safely.
+    # Unknown escapes and C1 controls still cause a refusal.
     pos = start
     for match in ANSI.finditer(text):
         if '\x1b' in text[pos:match.start()]:
             raise ValueError('unsupported escape')
         pos = match.end()
     if '\x1b' in text[pos:] or (not text.isascii() and any(
-            0x80 <= ord(m[0]) <= 0x9f or unicodedata.category(m[0]) == 'Cf'
+            0x80 <= ord(m[0]) <= 0x9f
             for m in NON_ASCII.finditer(text, start))):
         raise ValueError('unsupported control')
     hits, seen = [], set()
@@ -135,11 +150,19 @@ def findings(text):
             candidate()
             add('environment_dump', *match.span(), match['name'])
 
+    def scan_forms(view, offsets):
+        scan(view, offsets)
+        if not view.isascii():
+            clean, mapped = without_format(view, offsets)
+            if len(clean) != len(view):
+                scan(clean, mapped)
+
     try:
-        scan(text[start:], range(start, len(text)))
+        # Scan both forms so secrets inside OSC payloads remain detectable.
+        scan_forms(text[start:], range(start, len(text)))
         if '\x1b' in text:
             clean, offsets = normalized(text)
-            scan(clean[start:], offsets[start:])
+            scan_forms(clean[start:], offsets[start:])
     except MatchLimit:
         # The unexamined tail must never reach show/redact as apparently safe text.
         return [dict(kind='match_limit', line=1, name=None, start=0, end=len(text))]
