@@ -931,6 +931,19 @@ class VerificationTest(unittest.TestCase):
             verify.retire(self.dispatch)
         self.assertEqual(target.read_text(), 'kept')
 
+    def test_cli_names_required_options_and_refusal_stage(self):
+        for extra, message in (
+            ([], 'missing --brief, --base, --head'),
+            (['--base', self.base, '--head', self.head, '--brief', str(self.root / 'missing.json')],
+             'invalid brief'),
+            (['--base', 'branch', '--head', self.head, '--brief', 'brief.json'], 'invalid evidence'),
+        ):
+            warning = io.StringIO()
+            with mock.patch.object(sys, 'argv', ['verify_claim.py', '--ledger-id', self.dispatch, *extra]), \
+                    contextlib.redirect_stderr(warning):
+                self.assertEqual(verify.main(), 2)
+            self.assertEqual(warning.getvalue(), 'verify_claim: refused; ' + message + '\n')
+
     def test_a_parser_refusal_still_retires_the_earlier_receipt(self):
         self.dispatch = self.start()
         passed, _ = self.run_verify()

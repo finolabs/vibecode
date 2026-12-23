@@ -10,6 +10,8 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 ### Fixed
 
+- Verification refusals name missing options or the invalid brief, evidence, checkout or receipt storage.
+- Brief lint warns when a verification command omits required options.
 - Routing skips an install for up to 60 minutes after a recorded login or sandbox block and explains the drop.
 - Scan, show and redact logs directly in the current, named or main checkout’s private run-log folder. An outside path reports the reason.
 - Scan logs containing Unicode format characters, detect secrets split by those characters, and escape the characters in terminal output.
