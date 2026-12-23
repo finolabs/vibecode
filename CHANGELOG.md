@@ -9,6 +9,10 @@ All notable changes to this plugin are documented here. The format follows [Keep
 - The host config template has places for plugin builds, several installs of one family and models each agent offers.
 - Claude Code defaults to Opus and Sonnet 5.6 at the existing efforts. Saved matrices can still route to 5.5.
 
+### Fixed
+
+- Only no-limits gateway installs move behind installs with fresh usable quota. An ordinary Claude install that reads "no plan limits" keeps its slot in the confirmed row order.
+
 ## [0.4.2] - 2026-12-22
 
 - The Claude Code auto gate checks Bash branch and worktree starts against the checkout selected by literal Git `-C` paths. A path needing shell expansion, a missing directory or a final directory outside Git gives no decision.

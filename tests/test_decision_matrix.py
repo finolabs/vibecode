@@ -564,6 +564,16 @@ class Expansion(unittest.TestCase):
                         self.assertEqual([install for install, _, _ in runnable(retry)], ["claudegw"])
                 self.assertEqual([install for install, _, _ in result], expected)
 
+    def test_no_limits_ordinary_claude_install_keeps_the_row_order(self):
+        data = base()
+        data["rows"]["implement.fix"]["1-4"] = [C("codex", "gpt-6.2-sol", "medium"),
+                                                C("claude", "claude-sonnet-5-5", "medium"),
+                                                C("antigravity", "gemini-4-carbon", "medium")]
+        lines = ["Quota claude/default: no plan limits (no reading)", reading("codex", "default", five=80),
+                 reading("antigravity", "default", five=80, pool="gemini")]
+        found = runnable(answer(data, "implement.fix", 2, lines=lines))
+        self.assertEqual([install for install, _, _ in found], ["codex", "claude", "antigravity"])
+
     def test_pool_member_must_serve_the_model(self):
         data = base()
         data["installs"]["claudegw"] = {"levels": [1, 5], "gateway": ["vendor-large-1"]}
@@ -893,12 +903,12 @@ class OutAtDispatch(unittest.TestCase):
 class Families(unittest.TestCase):
     """Part E8 fields on resolved candidates."""
 
-    def test_review_prefers_metered_quota_to_no_limits_role_holder(self):
+    def test_review_keeps_a_no_limits_ordinary_role_holder_first(self):
         data = base()
         data["rows"]["review.docs"] = {"1-5": [C("claude", "claude-sonnet-5-5", "medium"),
                                               C("codex", "gpt-6.2-sol", "medium")]}
         no_limits = "Quota claude/default: no plan limits (no reading)"
-        for left, expected in ((80, "codex"), (0, "claude")):
+        for left, expected in ((80, "claude"), (0, "claude")):
             with self.subTest(left=left):
                 ctx, source = ctx_of(data, authors={"antigravity": None},
                                      lines=[no_limits, reading("codex", "default", five=left)])
