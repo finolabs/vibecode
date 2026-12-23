@@ -688,7 +688,7 @@ def out_families(evidence, text=None, kinds=("code", "security"), source=None):
     spend below 10%. The merge check does not know the reviewed work's level, so a family counts as out only when it
     is out at every level, for every install and model the row could run (`decision_matrix.py potential`). A
     docs or ui review can route as a code review, so it needs the family out on both routes. Anything else is not
-    out; this never infers a state from cache leftovers."""
+    out; neither cached quota nor a ledger login or sandbox block supplies live quota evidence."""
     from pathlib import Path
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     import decision_matrix as dm

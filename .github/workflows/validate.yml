@@ -19,15 +19,30 @@ jobs:
         env:
           BASE_REF: ${{ github.base_ref }}
           EVENT_NAME: ${{ github.event_name }}
+          HEAD_REF: ${{ github.head_ref }}
         run: |
           unit_pr=false
           if [[ "$EVENT_NAME" == pull_request && "$BASE_REF" == dev/v* ]]; then
             unit_pr=true
           fi
           echo "unit_pr=$unit_pr" >> "$GITHUB_OUTPUT"
+          release_pr=false
+          if [[ "$EVENT_NAME" == pull_request && "$BASE_REF" == main && "$HEAD_REF" =~ ^dev/v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            release_pr=true
+          fi
+          echo "release_pr=$release_pr" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0 # the secret scan reads the whole history
+      - name: Release drift review
+        if: steps.release-base.outputs.release_pr == 'true'
+        env:
+          HEAD_REF: ${{ github.head_ref }}
+          RELEASE_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          base=$(git describe --tags --abbrev=0 --first-parent --match 'v[0-9]*' "$RELEASE_HEAD")
+          version=${HEAD_REF#dev/v}
+          python3 -I scripts/drift_check.py --base "$base" --head "$RELEASE_HEAD" --record "docs/specs/release-$version.md"
       - name: No secrets in the tree or history
         env:
           GITLEAKS_VERSION: 8.30.1

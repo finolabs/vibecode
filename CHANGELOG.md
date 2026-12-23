@@ -4,6 +4,10 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 ## [Unreleased]
 
+### Added
+
+- Require one complete drift review table per version in the release record before a release pull request can merge into `main`. [Release drift check](docs/specs/release-drift-check.md)
+
 ### Changed
 
 - The host config template has places for plugin builds, several installs of one family and models each agent offers.
@@ -12,6 +16,13 @@ All notable changes to this plugin are documented here. The format follows [Keep
 ### Fixed
 
 - Only no-limits gateway installs move behind installs with fresh usable quota. An ordinary Claude install that reads "no plan limits" keeps its slot in the confirmed row order.
+- The ledger confirms a recorded finish when its log scan has findings or did not complete.
+- Claude result logs stop flagging UUID session IDs and ISO 8601 credential expiry timestamps as named tokens.
+- Verification refusals name missing options or the invalid brief, evidence, checkout or receipt storage.
+- Brief lint warns when a verification command omits required options.
+- Routing skips an install for up to 60 minutes after a recorded login or sandbox block and explains the drop.
+- Scan, show and redact logs directly in the current, named or main checkout’s private run-log folder. An outside path reports the reason.
+- Scan logs containing Unicode format characters, detect secrets split by those characters, and escape the characters in terminal output.
 
 ## [0.4.2] - 2026-12-22
 
