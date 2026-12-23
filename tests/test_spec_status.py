@@ -10,7 +10,10 @@ SPECS = Path(__file__).resolve().parent.parent / "docs" / "specs"
 STATUS = re.compile(r"(?:draft|accepted|in progress|implemented|released|deferred)(?:; .+)?")
 # The release drift spec was approved with its text and is checked in verbatim.
 PRESERVED_STATUS = {
-    "release-drift-check.md": "approved by the owner with its rule text, 23/12/2026. Target: 0.4.3.",
+    "release-drift-check.md": (
+        'approved by the owner, 23/12/2026; reduced to one table per version with a new rule text '
+        'the same day (owner: "Rút gọn"). Target: 0.4.3.'
+    ),
 }
 # Unresolved spec filenames belong here, each commented as awaiting the owner.
 UNRESOLVED = set()

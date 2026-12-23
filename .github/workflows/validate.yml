@@ -27,7 +27,7 @@ jobs:
           fi
           echo "unit_pr=$unit_pr" >> "$GITHUB_OUTPUT"
           release_pr=false
-          if [[ "$EVENT_NAME" == pull_request && "$BASE_REF" == main && "$HEAD_REF" == dev/v[0-9]* ]]; then
+          if [[ "$EVENT_NAME" == pull_request && "$BASE_REF" == main && "$HEAD_REF" =~ ^dev/v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
             release_pr=true
           fi
           echo "release_pr=$release_pr" >> "$GITHUB_OUTPUT"

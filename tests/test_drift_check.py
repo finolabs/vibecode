@@ -13,18 +13,15 @@ RECORD = 'docs/specs/release-1.2.4.md'
 WORKFLOW = ROOT / '.github/workflows/validate.yml'
 FIXED = {
     'README.md', 'CLAUDE.md: ## Agent skills', 'rules/AGENTS.md', 'PRIVACY.md',
-    'docs/how-it-compares.md', 'docs/diagrams/example-dark.html',
+    'docs/how-it-compares.md', 'docs/diagrams/example.html',
     'skills/help/references/map.md', 'skills/help/references/tips.md',
     'skills/help/references/troubleshooting.md', 'skills/setup/references/check.md',
     'skills/update/references/upgrades.json', 'skills/delegate/references/host-template.md',
     'skills/setup/references/instructions/contract-template.md',
     'skills/setup/references/instructions/work-tracking-block.md',
 }
-DERIVED = {
-    'skills/help/references/skills/sample.md', 'skills/other/SKILL.md',
-    'skills/other/references/reference.md', 'docs/a/setting.md', 'docs/b/setting.md',
-    'docs/runner.md',
-}
+SAMPLE_HELP = 'skills/help/references/skills/sample.md'
+HOST_TEMPLATE = 'skills/delegate/references/host-template.md'
 
 
 class DriftCheckTest(unittest.TestCase):
@@ -44,19 +41,19 @@ class DriftCheckTest(unittest.TestCase):
         self.git('init', '-qb', 'dev/v1.2.4')
         self.write('README.md', 'Original\n')
         self.write('CLAUDE.md', '# Rules\n\n## Agent skills\n\nUse this block.\n')
-        self.write('docs/diagrams/example-dark.html', '<p>Example</p>\n')
+        self.write('docs/diagrams/example-light.html', '<p>Light example</p>\n')
+        self.write('docs/diagrams/example-dark.html', '<p>Dark example</p>\n')
         self.write('docs/diagrams/archive/skip.html', '<p>Archive</p>\n')
         self.write('skills/sample/SKILL.md', 'Original skill\n')
         self.write('skills/other/SKILL.md', 'Use `/sample`.\n')
         self.write('skills/other/references/reference.md', 'Use `/sample feature`.\n')
-        self.write('docs/a/setting.md', 'Use `refresh_window`.\n')
-        self.write('docs/b/setting.md', 'Use `refresh_window`.\n')
-        self.write('docs/runner.md', 'Run `new_runner.py`.\n')
+        self.write(SAMPLE_HELP, 'Sample help\n')
+        self.write('skills/help/references/skills/other.md', 'Other help\n')
         self.commit('Base')
         self.git('tag', 'v1.2.3')
         self.git('checkout', '-qb', 'unit-one')
         self.write('skills/sample/SKILL.md', 'Updated skill\n')
-        self.write('skills/sample/scripts/new_runner.py', 'window = settings.get("refresh_window")\n')
+        self.write('docs/diagrams/example-dark.html', '<p>Updated dark example</p>\n')
         self.write('CLAUDE.md', '# Adjust rules\n\n## Agent skills\n\nUse this block.\n')
         self.commit('Update the skill')
         self.merge('unit-one', 10)
@@ -65,14 +62,11 @@ class DriftCheckTest(unittest.TestCase):
         self.write('CLAUDE.md', '# Adjust rules\n\n## Agent skills\n\nNew block.\n')
         self.commit('Update the docs')
         self.merge('unit-two', 11)
-        self.rows = {
-            10: {place: 'checked: still matches' for place in FIXED | DERIVED},
-            11: {place: 'checked: still matches' for place in (FIXED | {'skills/sample/SKILL.md', 'skills/other/SKILL.md'})
-                 - {'README.md', 'CLAUDE.md: ## Agent skills'}},
-        }
-        self.rows[10]['README.md'] = 'changed in #11'
-        self.rows[10]['CLAUDE.md: ## Agent skills'] = 'changed in #11'
-        self.rows[10]['docs/diagrams/example-dark.html'] = 'deferred by the owner: follow up next version'
+        self.rows = {place: 'checked: still matches' for place in FIXED | {SAMPLE_HELP}}
+        self.rows['README.md'] = 'changed in #11'
+        self.rows['CLAUDE.md: ## Agent skills'] = 'changed in #11'
+        self.rows['docs/diagrams/example.html'] = 'changed in #10'
+        self.rows['PRIVACY.md'] = 'deferred by the owner: follow up next version'
 
     def write(self, name, content):
         path = self.root / name
@@ -96,61 +90,70 @@ class DriftCheckTest(unittest.TestCase):
         self.git('checkout', '-q', 'dev/v1.2.4')
         self.git('merge', '-q', '--no-ff', '-m', f'Merge pull request #{number} from example/{branch}', branch)
 
+    def table(self):
+        return '| Place | Result |\n| --- | --- |\n' + ''.join(
+            f'| `{place}` | {result} |\n' for place, result in sorted(self.rows.items())
+        )
+
     def record(self, tail=''):
-        text = '# Release\n\n## Drift review\n'
-        for number, rows in self.rows.items():
-            text += f'\n### #{number}\n\n| Place | Result |\n| --- | --- |\n'
-            for place, result in sorted(rows.items()):
-                text += f'| `{place}` | {result} |\n'
-        self.write(RECORD, text + tail)
+        self.write(RECORD, '# Release\n\n## Drift review\n\n' + self.table() + tail)
 
     def run_check(self, *args):
-        return self.command(sys.executable, str(SCRIPT), '--base', 'v1.2.3', '--record', RECORD, *args)
+        return self.command(sys.executable, '-I', str(SCRIPT), '--base', 'v1.2.3', '--record', RECORD, *args)
+
+    def assert_missing(self, outcome, *places):
+        self.assertEqual((outcome.returncode, outcome.stderr), (1, ''))
+        lines = outcome.stdout.splitlines()
+        self.assertEqual(len(lines), len(places), outcome.stdout)
+        for line, place in zip(lines, sorted(places)):
+            self.assertRegex(line, r'^missing #[1-9][0-9]* ' + re.escape(place) + '$')
 
     def test_complete_record_then_removed_row(self):
         self.record()
         status = self.git('status', '--porcelain')
         outcome = self.run_check()
-        self.assertEqual((outcome.returncode, outcome.stdout, outcome.stderr), (0, 'drift ok (2, 34)\n', ''))
+        self.assertEqual((outcome.returncode, outcome.stdout, outcome.stderr), (0, 'drift ok (2, 15)\n', ''))
         self.assertEqual(self.git('status', '--porcelain'), status)
-        del self.rows[10]['skills/delegate/references/host-template.md']
+        del self.rows[HOST_TEMPLATE]
         self.record()
-        outcome = self.run_check()
-        self.assertEqual((outcome.returncode, outcome.stdout),
-                         (1, 'missing #10 skills/delegate/references/host-template.md\n'))
+        self.assert_missing(self.run_check(), HOST_TEMPLATE)
 
-    def test_requires_each_derived_place_for_the_pr_that_touched_its_subject(self):
-        for place in DERIVED:
-            del self.rows[10][place]
+    def test_requires_only_changed_skill_help_and_one_place_per_diagram(self):
+        del self.rows[SAMPLE_HELP]
+        del self.rows['docs/diagrams/example.html']
         self.record()
-        outcome = self.run_check()
-        self.assertEqual(outcome.returncode, 1)
-        self.assertEqual(outcome.stdout.splitlines(), [f'missing #10 {place}' for place in sorted(DERIVED)])
+        self.assert_missing(self.run_check(), SAMPLE_HELP, 'docs/diagrams/example.html')
 
-    def test_reports_dashes_invalid_reasons_and_unrelated_later_changes(self):
-        self.rows[10]['docs/a/setting.md'] = '—'
-        self.rows[10]['docs/b/setting.md'] = 'checked:   '
-        self.rows[10]['docs/runner.md'] = 'changed in #11'
-        self.rows[11]['PRIVACY.md'] = 'changed in #10'
+    def test_rejects_dashes_empty_reasons_and_unrelated_changes(self):
+        self.rows['docs/how-it-compares.md'] = '—'
+        self.rows['PRIVACY.md'] = 'checked:   '
+        self.rows['README.md'] = 'changed in #10'
+        self.rows['CLAUDE.md: ## Agent skills'] = 'changed in #10'
+        self.rows['docs/diagrams/example.html'] = 'changed in #12'
         self.record()
-        outcome = self.run_check()
-        self.assertEqual(outcome.returncode, 1)
-        self.assertEqual(outcome.stdout.splitlines(), [
-            'missing #10 docs/a/setting.md', 'missing #10 docs/b/setting.md',
-            'missing #10 docs/runner.md', 'missing #11 PRIVACY.md',
-        ])
+        self.assert_missing(self.run_check(), 'docs/how-it-compares.md', 'PRIVACY.md', 'README.md',
+                            'CLAUDE.md: ## Agent skills', 'docs/diagrams/example.html')
+
+    def test_reports_legacy_dashes_once_per_place(self):
+        table = '| Surface | Result |\n| --- | --- |\n| Help map | — |\n'
+        self.write(RECORD, f'# Release\n\n## Drift review\n\n### #10\n\n{table}\n### #11\n\n{table}')
+        self.assert_missing(self.run_check(), *FIXED, SAMPLE_HELP, 'Help map')
 
     def test_ignores_tables_outside_the_section_and_in_fences(self):
-        del self.rows[10]['README.md']
-        table = '### #10\n\n| Place | Result |\n| --- | --- |\n| README.md | checked: matches |\n'
-        self.record('\n```markdown\n' + table + '```\n\n## Other\n\n' + table)
-        outcome = self.run_check()
-        self.assertEqual((outcome.returncode, outcome.stdout), (1, 'missing #10 README.md\n'))
+        example = self.table()
+        del self.rows['README.md']
+        self.record('\n```markdown\n' + example + '```\n\n## Other\n\n' + example)
+        self.assert_missing(self.run_check(), 'README.md')
 
     def test_duplicate_rows_do_not_cover_a_place(self):
-        self.record('| PRIVACY.md | checked: repeated |\n')
-        outcome = self.run_check()
-        self.assertEqual((outcome.returncode, outcome.stdout), (1, 'missing #11 PRIVACY.md\n'))
+        self.record('| docs/diagrams/example-light.html | checked: repeated |\n')
+        self.assert_missing(self.run_check(), 'docs/diagrams/example.html')
+
+    def test_two_tables_do_not_cover_a_version(self):
+        readme = self.rows.pop('README.md')
+        tail = f'\n| Place | Result |\n| --- | --- |\n| README.md | {readme} |\n'
+        self.record(tail)
+        self.assert_missing(self.run_check(), *FIXED, SAMPLE_HELP)
 
     def test_nonexistent_base_fails(self):
         self.record()
@@ -165,7 +168,7 @@ class DriftCheckTest(unittest.TestCase):
                  'Merge pull request #12 from example/dev/v1.2.4', 'dev/v1.2.4')
         self.git('tag', 'v1.2.4')
         outcome = self.run_check('--head', 'v1.2.4')
-        self.assertEqual((outcome.returncode, outcome.stdout), (0, 'drift ok (2, 34)\n'), outcome.stderr)
+        self.assertEqual((outcome.returncode, outcome.stdout), (0, 'drift ok (2, 15)\n'), outcome.stderr)
 
     def test_workflow_identifies_release_pr_and_propagates_failure(self):
         workflow = WORKFLOW.read_text(encoding='utf-8')
@@ -178,6 +181,8 @@ class DriftCheckTest(unittest.TestCase):
             ('pull_request', 'main', 'dev/v1.2.4', 'true'),
             ('pull_request', 'main', 'feature', 'false'),
             ('pull_request', 'main', 'dev/vnext', 'false'),
+            ('pull_request', 'main', 'dev/v1.2.4/topic', 'false'),
+            ('pull_request', 'main', 'dev/v1.2', 'false'),
             ('pull_request', 'dev/v1.2.4', 'dev/v1.2.5', 'false'),
             ('push', 'main', 'dev/v1.2.4', 'false'),
         ]:
@@ -195,9 +200,9 @@ class DriftCheckTest(unittest.TestCase):
         self.git('checkout', '-qb', 'main', 'v1.2.3')
         self.git('merge', '-q', '--no-ff', '-m', 'Test merge', 'dev/v1.2.4')
         (self.root / 'scripts').symlink_to(SCRIPT.parent, target_is_directory=True)
-        del self.rows[10]['README.md']
+        del self.rows['README.md']
         self.record()
         result = self.command('bash', '-e', '-c', step.split('run: |\n', 1)[1], env={
             **self.env, 'HEAD_REF': 'dev/v1.2.4', 'RELEASE_HEAD': release_head,
         })
-        self.assertEqual((result.returncode, result.stdout), (1, 'missing #10 README.md\n'), result.stderr)
+        self.assert_missing(result, 'README.md')

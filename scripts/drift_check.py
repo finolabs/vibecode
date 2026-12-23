@@ -1,16 +1,15 @@
 #!/usr/bin/env python3
 """Check the release record's drift rows against locally merged pull requests."""
 import argparse
-from collections import Counter, defaultdict
-from difflib import unified_diff
-from pathlib import Path, PurePosixPath
+from collections import Counter
+from itertools import groupby
+from pathlib import Path
 import re
 import sys
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from related_places import changed_skills, comparison, in_scope, related_places
-from select_tests import blob_texts, git_text, tree_files
+from select_tests import git_text, tree_files
 
 AGENT_SKILLS = 'CLAUDE.md: ## Agent skills'
 FIXED = {
@@ -30,15 +29,10 @@ FIXED = {
 }
 
 MERGE_SUBJECT = re.compile(r'Merge pull request #([1-9][0-9]*)(?: from .+)?')
-SETTING_KEY = r"""["']([A-Za-z][\w -]*)["']"""
-SETTING_FIELDS = re.compile(SETTING_KEY + r'\s*:|^\s*([A-Za-z][\w.-]*)\s*=')
-SETTING_ACCESS = r'(?:\.get\(|\[)\s*' + SETTING_KEY
-SETTINGS_ACCESS = re.compile(r'\b(?:settings|project_settings|machine_settings)' + SETTING_ACCESS)
-SCHEMA_ACCESS = re.compile(r'\b\w+' + SETTING_ACCESS)
-TEMPLATE_FIELD = re.compile(r'^\s*- ([A-Za-z][\w -]*):')
 RESULT = re.compile(r'(?:checked|deferred by the owner):\s*(.*)')
 CHANGED = re.compile(r'changed in #([1-9][0-9]*)')
 SEPARATOR = re.compile(r':?-{3,}:?')
+DIAGRAM = re.compile(r'(docs/diagrams/[^/]+?)(?:-light|-dark)?\.html')
 FENCE = re.compile(r'^ {0,3}(`{3,}|~{3,})')
 
 
@@ -68,39 +62,23 @@ def release_tip(head, record):
 def merged_prs(base, head):
     if git_text('.', 'merge-base', '--is-ancestor', base, head) is None:
         raise ValueError('base must be an ancestor of the release head')
-    history = read_git('log', '--first-parent', '--merges', '--reverse', '--format=%P%x09%s', f'{base}..{head}')
+    history = read_git('log', '--first-parent', '--merges', '--format=%H%x09%P%x09%s', f'{base}..{head}')
     seen = set()
     for line in history.splitlines():
-        parents, subject = line.split('\t', 1)
+        merge, parents, subject = line.split('\t', 2)
         match = MERGE_SUBJECT.fullmatch(subject)
         if match:
             number = match[1]
-            if number in seen or len(parents.split()) != 2:
+            parents = parents.split()
+            if number in seen or len(parents) != 2:
                 raise ValueError(f'ambiguous merge for #{number}')
             seen.add(number)
-            yield number, parents.split()
+            yield number, parents[0], merge
 
 
-def settings_file(path):
-    return PurePosixPath(path).stem in {'settings', 'settings_writer', 'config', 'host-template', 'project-settings'}
-
-
-def settings_keys(changed, before, after):
-    """Take key names from added and removed settings fields and accesses."""
-    names = set()
-    for path in changed:
-        schema = settings_file(path)
-        access = SCHEMA_ACCESS if schema else SETTINGS_ACCESS
-        patch = unified_diff(before.get(path, '').splitlines(), after.get(path, '').splitlines(), n=0)
-        for line in patch:
-            if not line.startswith(('+', '-')) or line.startswith(('+++ ', '--- ')):
-                continue
-            names.update(access.findall(line[1:]))
-            if schema:
-                names.update(quoted or assigned for quoted, assigned in SETTING_FIELDS.findall(line[1:]))
-                if path.endswith('.md'):
-                    names.update(TEMPLATE_FIELD.findall(line[1:]))
-    return names
+def diagram_place(path):
+    match = DIAGRAM.fullmatch(path)
+    return f'{match[1]}.html' if match else path
 
 
 def agent_skills_block(text):
@@ -108,35 +86,15 @@ def agent_skills_block(text):
     return section[1].strip() if section else ''
 
 
-def places(first, head):
-    base, changed, files = comparison(first, head)
-    skills = changed_skills(changed)
-    candidates = {path for path in changed if path.endswith('.py') or settings_file(path)}
-    before_paths = candidates | ({'CLAUDE.md'} & changed)
-    before = (blob_texts('.', {path: blob for path, blob in tree_files('.', base).items() if path in before_paths})
-              if before_paths else {})
-    blobs = {path: blob for path, blob in files.items() if in_scope(path)}
-    contents = blob_texts('.', blobs)
-    outside_scope = {path: files[path] for path in candidates - blobs.keys() if path in files}
-    names = skills | settings_keys(candidates, before, contents | blob_texts('.', outside_scope))
-    for path in changed:
-        file = PurePosixPath(path)
-        if 'scripts' in file.parts[:-1]:
-            names.update((file.name, file.stem))
-    words = re.compile(r'(?<![\w-])(?:' + '|'.join(map(re.escape, sorted(names))) + r')(?![\w-])'
-                       if names else r'(?!)')
-    matches, links, hosts = related_places(changed, blobs, contents, words)
-    required = FIXED | {f'skills/help/references/skills/{name}.md' for name in skills}
-    required.update(path for path in files
-                    if path.startswith('docs/diagrams/') and path.count('/') == 2 and path.endswith('.html'))
-    required.update(path for _, paths in matches.values() for path in paths)
-    required.update(path for path, _ in links)
-    required.update(hosts)
-
-    if ('CLAUDE.md' in changed
-            and agent_skills_block(before.get('CLAUDE.md', '')) != agent_skills_block(contents.get('CLAUDE.md', ''))):
-        changed.add(AGENT_SKILLS)
-    return required - changed, changed
+def places(first, merge):
+    paths = read_git('diff', '--name-only', '-z', '--no-renames', first, merge, '--').strip('\0')
+    changed = set(paths.split('\0')) if paths else set()
+    if 'CLAUDE.md' in changed:
+        before = git_text('.', 'show', f'{first}:CLAUDE.md') or ''
+        after = git_text('.', 'show', f'{merge}:CLAUDE.md') or ''
+        if agent_skills_block(before) != agent_skills_block(after):
+            changed.add(AGENT_SKILLS)
+    return {diagram_place(path) for path in changed}
 
 
 def table_cells(line):
@@ -146,11 +104,10 @@ def table_cells(line):
     return [cell.strip().replace(r'\|', '|') for cell in re.split(r'(?<!\\)\|', line[1:-1])]
 
 
-def drift_rows(text):
-    """Read only the drift section; keep old Surface rows for diagnostics."""
-    rows = defaultdict(list)
+def drift_cells(text):
+    """Yield table cells inside the drift section, excluding fenced examples."""
     section = False
-    number = header = fence = None
+    fence = None
     for line in text.splitlines():
         marker = FENCE.match(line)
         if fence:
@@ -159,61 +116,66 @@ def drift_rows(text):
             continue
         if marker:
             fence = marker[1]
+            yield []
             continue
         if re.match(r'^#{1,2}\s', line):
             if section:
                 break
             section = line.rstrip() == '## Drift review'
-        if not section:
+        if section:
+            yield table_cells(line)
+
+
+def drift_rows(text):
+    tables = []
+    legacy = set()
+    for is_table, block in groupby(drift_cells(text), bool):
+        if not is_table:
             continue
-        if line.startswith('### '):
-            match = re.fullmatch(r'### #([1-9][0-9]*)\s*', line)
-            number = match[1] if match else None
-            header = None
-        cells = table_cells(line)
-        if not number or not cells:
-            header = None
+        header = next(block)
+        if header not in (['Place', 'Result'], ['Surface', 'Result']):
             continue
-        if cells in (['Place', 'Result'], ['Surface', 'Result']):
-            header = cells[0]
-        elif header in ('Place', 'Surface') and len(cells) == 2 and all(SEPARATOR.fullmatch(c) for c in cells):
-            header = 'valid' if header == 'Place' else 'legacy'
-        elif header in ('valid', 'legacy'):
-            place = cells[0].replace('`', '')
-            if place:
-                rows[number].append((place, cells[1] if header == 'valid' and len(cells) == 2 else ''))
+        separators = next(block, [])
+        if len(separators) != 2 or not all(SEPARATOR.fullmatch(cell) for cell in separators):
+            continue
+        if header[0] == 'Surface':
+            # Collapse repeated invalid rows from the old per-PR format.
+            legacy.update(cells[0].strip('`') for cells in block if cells[0])
         else:
-            header = None
-    return rows
+            tables.append([(diagram_place(cells[0].strip('`')), cells[1] if len(cells) == 2 else '')
+                           for cells in block])
+    rows = [row for table in tables for row in table]
+    return rows, legacy, len(tables) == 1
 
 
-def valid_result(result, place, later):
+def valid_result(result, place, prs):
     changed = CHANGED.fullmatch(result)
     if changed:
-        return place in later.get(changed[1], ())
+        return place in prs.get(changed[1], ())
     reason = RESULT.fullmatch(result)
     return bool(reason and any(character.isalnum() for character in reason[1]))
 
 
 def check(base, head, record):
-    prs = [(number, *places(*parents)) for number, parents in merged_prs(base, head)]
-    rows = drift_rows(record)
-    missing = []
-    checked = 0
-    later = {}
-    for number, required, changed in reversed(prs):
-        entries = rows[number]
-        counts = Counter(place for place, _ in entries)
-        valid = {place for place, result in entries
-                 if counts[place] == 1 and valid_result(result, place, later)}
-        missing.extend((int(number), place) for place in (required | counts.keys()) - valid)
-        checked += len(valid)
-        later[number] = changed
-    for number, place in sorted(missing):
-        print(f'missing #{number} {place}')
+    prs = {number: places(first, merge) for number, first, merge in merged_prs(base, head)}
+    changed = set().union(*prs.values())
+    skills = {path.split('/')[1] for path in changed if path.startswith('skills/') and path.count('/') >= 2}
+    required = FIXED | {f'skills/help/references/skills/{name}.md' for name in skills}
+    required.update(diagram_place(path) for path in tree_files('.', head) if DIAGRAM.fullmatch(path))
+
+    rows, legacy, single_table = drift_rows(record)
+    counts = Counter(place for place, _ in rows)
+    valid = {place for place, result in rows
+             if single_table and place and counts[place] == 1 and valid_result(result, place, prs)}
+    expected = required | counts.keys() | legacy
+    missing = (expected - valid) | legacy
+    # Number the version's places in sorted order, even when only a few are missing.
+    for number, place in enumerate(sorted(expected), 1):
+        if place in missing:
+            print(f'missing #{number} {place or "(empty place)"}')
     if missing:
         return 1
-    print(f'drift ok ({len(prs)}, {checked})')
+    print(f'drift ok ({len(prs)}, {len(valid)})')
     return 0
 
 

@@ -6,7 +6,7 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 ### Added
 
-- Require complete drift review rows in the release record before a release pull request can merge into `main`. [Release drift check](docs/specs/release-drift-check.md)
+- Require one complete drift review table per version in the release record before a release pull request can merge into `main`. [Release drift check](docs/specs/release-drift-check.md)
 
 ### Changed
 
