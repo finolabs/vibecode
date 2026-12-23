@@ -62,8 +62,9 @@ def refusal_stage(message):
         yield
     except Refused:
         raise
-    except REFUSAL_ERRORS:
-        raise Refused(message) from None
+    except REFUSAL_ERRORS as error:
+        error.verify_refusal = message
+        raise
 
 
 def relative(value):
@@ -114,7 +115,7 @@ def load_brief(path, checkout="."):
         raise ValueError("brief needs scope, tests and criteria")
     if not isinstance(brief["scope"], list) or not brief["scope"] or not all(relative(p) for p in brief["scope"]):
         raise ValueError("invalid scope")
-    if not isinstance(brief["tests"], list) or not brief["tests"] or len(brief["tests"]) > 50:
+    if not isinstance(brief["tests"], list) or not brief["tests"] or len(brief["tests"]) > 100:
         raise ValueError("list the targeted tests explicitly")
     for argv in brief["tests"]:
         if (not isinstance(argv, list) or not argv or
@@ -614,8 +615,8 @@ def main():
         return 0 if passed else 1
     except Refused as error:
         return refuse(str(error))
-    except REFUSAL_ERRORS:
-        return refuse("invalid evidence")
+    except REFUSAL_ERRORS as error:
+        return refuse(getattr(error, "verify_refusal", "invalid evidence"))
 
 
 if __name__ == "__main__":

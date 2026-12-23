@@ -845,6 +845,15 @@ class VerificationTest(unittest.TestCase):
             path.write_text(json.dumps({**self.brief, 'tests': [argv]}))
             self.assertEqual(verify.load_brief(path)['tests'], [argv])
 
+    def test_brief_accepts_a_large_explicit_selection(self):
+        path = self.root / 'selected.json'
+        commands = [['python3', '-m', 'unittest', f'tests.test_{index}'] for index in range(101)]
+        path.write_text(json.dumps({**self.brief, 'tests': commands[:71]}))
+        self.assertEqual(verify.load_brief(path)['tests'], commands[:71])
+        path.write_text(json.dumps({**self.brief, 'tests': commands}))
+        with self.assertRaises(ValueError):
+            verify.load_brief(path)
+
     def test_bad_receipt_metadata_and_symlink_storage_are_refused(self):
         record = verify.record
         with self.assertRaises(ValueError):
