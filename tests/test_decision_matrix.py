@@ -171,6 +171,30 @@ class Defaults(unittest.TestCase):
             self.assertFalse(dm.higher_model("antigravity", model, {"antigravity": (1, True)}), model)
             self.assertTrue(dm.higher_model("antigravity", model, {"antigravity": (0, True)}), model)
 
+    def test_claude_5_6_is_served_alongside_5_5(self):
+        for name, tier in (("sonnet", "strong"), ("opus", "frontier")):
+            for version in ("5-5", "5-6"):
+                model = f"claude-{name}-{version}"
+                with self.subTest(model=model):
+                    self.assertEqual(dm.catalog_family("claude", model), "claude")
+                    self.assertEqual(dm.tier_of("claude", model), tier)
+                    self.assertEqual(dm.FAM["claude"]["models"][model]["top"], "xhigh")
+
+    def test_claude_higher_model_rule_compares_classes_across_versions(self):
+        groups = (
+            ("claude-sonnet-5-5", "claude-sonnet-5-6"),
+            ("claude-opus-5-5", "claude-opus-5-6"),
+            ("claude-fable-5-2", "claude-mythos-5-2"),
+        )
+        for reviewer_class, reviewers in enumerate(groups):
+            for author_class, authors in enumerate(groups):
+                for author in authors:
+                    ranks = {"claude": (dm.model_rank("claude", author), True)}
+                    for reviewer in reviewers:
+                        with self.subTest(reviewer=reviewer, author=author):
+                            self.assertEqual(dm.higher_model("claude", reviewer, ranks),
+                                             reviewer_class > author_class)
+
     def test_defaults_command_prints_the_table(self):
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
