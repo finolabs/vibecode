@@ -414,6 +414,15 @@ class OutputCutTest(unittest.TestCase):
             source = "Value: " + token.decode()
             self.assertEqual(mask(source, scan(source)), ("Value: [REDACTED]", 1))
 
+    def test_scan_refuses_random_token_split_by_format_character(self):
+        from output_secrets import scan
+
+        alphabet = "abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+        token = "".join(random.Random(120).sample(alphabet, 40))
+        self.assertEqual(len(scan("Value: " + token)), 1)
+        with self.assertRaisesRegex(ValueError, "unsupported control"):
+            scan("Value: " + token[:20] + "\u200b" + token[20:])
+
     def test_failure_lines_over_three_quarters_pass_even_when_masked_shorter(self):
         known = "".join(("gh", "p_", "z" * 32))
         failure = f"Error: value {known}\n"
