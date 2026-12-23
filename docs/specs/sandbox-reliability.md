@@ -1,6 +1,6 @@
 # Sandbox reliability
 
-Status: part A approved by the owner on 23/12/2026 ("Làm luôn unit sandbox reliability cho 0.4.3 đi"); part B waits for the owner's yes to its rule text. Target: 0.4.3. Extends [shared-sandbox.md](shared-sandbox.md).
+Status: part A approved by the owner on 23/12/2026 ("Làm luôn unit sandbox reliability cho 0.4.3 đi"); part B and its rule text approved by the owner on 23/12/2026 ("Duyệt phần B"). Target: 0.4.3. Extends [shared-sandbox.md](shared-sandbox.md).
 
 ## Goal
 
@@ -26,7 +26,7 @@ A delegated run that the shared sandbox cannot serve fails before it starts, wit
 4. **No finding on known harmless fields.** `named_token` skips a value only when both name and shape match: `session_id` with a UUID, `credential_expires_at` with an ISO 8601 time. Any other value under these names is still a finding.
 5. **A clear ledger line.** After a recorded finish whose scan is not clean: `ledger: recorded; log_scan: findings`.
 
-## Part B: self-test before a wrapped run (needs the owner's yes)
+## Part B: self-test before a wrapped run
 
 Before `delegate_env.py` starts a wrapped Claude run, it checks that the install can work inside the sandbox, unless a check or a run of the same install, CLI version, `srt` version and policy passed in the last four hours.
 
@@ -40,9 +40,9 @@ Cost: one fast-model call per install at most every four hours of use, two when 
 
 ### Rule text
 
-Proposed new bullet at the end of the fourteenth scoped exception ("shared sandbox") in `CLAUDE.md`:
+Approved new bullet at the end of the fourteenth scoped exception ("shared sandbox") in `CLAUDE.md`:
 
-> - **Self-test.** Before it starts a wrapped Claude Code run, `delegate_env.py` may run the same install's `claude -p` with one fixed prompt on the family's fast model inside the sandbox, and, only when that reports a login error, once outside the sandbox so that the program can renew its own login, then once more inside. No tools, no session kept, a 60-second limit for each call, at most once per install, program version, `srt` version and policy in four hours. It reads only whether the result is an error and whether that error is a login error, stores only the install label, versions, a policy digest, the time and pass or fail in the data root's private state folder, and never reads or copies a login file. When it fails, the run is refused with one fixed line that names the cause.
+> - **Self-test** (owner decision, 23/12/2026; design in `docs/specs/sandbox-reliability.md`). Before it starts a wrapped Claude Code run, `delegate_env.py` may run the same install's `claude -p` with one fixed prompt on the family's fast model inside the sandbox, and, only when that reports a login error, once outside the sandbox so that the program can renew its own login, then once more inside. No tools, no session kept, a 60-second limit for each call, at most once per install, program version, `srt` version and policy in four hours. It reads only whether the result is an error and whether that error is a login error, stores only the install label, versions, a policy digest, the time and pass or fail in the data root's private state folder, and never reads or copies a login file. When it fails, the run is refused with one fixed line that names the cause.
 
 `PRIVACY.md` (section "Shared sandbox") carries the same text.
 
