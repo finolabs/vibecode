@@ -8,12 +8,11 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 - The host config template has places for plugin builds, several installs of one family and models each agent offers.
 
-/^>>>>>>> 2df0adde/d
 ### Fixed
 
+- Routing skips an install for up to 60 minutes after a recorded login or sandbox block and explains the drop.
 - Scan, show and redact logs directly in the current, named or main checkout’s private run-log folder. An outside path reports the reason.
 - Scan logs containing Unicode format characters, detect secrets split by those characters, and escape the characters in terminal output.
->>>>>>> 2df0adde2fc7bb602170094e65f3e6c36c7b3b32
 
 ## [0.4.2] - 2026-12-22
 

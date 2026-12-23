@@ -103,6 +103,25 @@ def synthetic_home(test):
 
 
 class PickTest(unittest.TestCase):
+    def test_latest_blocked_install_falls_through_and_expires(self):
+        route = load()
+        dm = route.dm
+        current = datetime(2026, 12, 23, 11, tzinfo=timezone.utc)
+        start = dict(event='start', id='first', agent='claude', ts=(current - timedelta(hours=2)).isoformat())
+        first = dict(event='finish', id='first', outcome='blocked', blocked_by='login')
+        later = [dict(start, id='later'), dict(event='finish', id='later', outcome='accepted', ts=current.isoformat())]
+        for minutes, extra, expected in ((10, [], 'claudealt'), (61, [], 'claude'), (10, later, 'claude')):
+            with self.subTest(minutes=minutes, accepted=bool(extra)):
+                finish = dict(first, ts=(current - timedelta(minutes=minutes)).isoformat())
+                raw = '\n'.join(json.dumps(row) for row in [start, finish, *extra]).encode()
+                import data_root
+                with mock.patch.object(data_root, 'read_data', return_value=raw), \
+                        mock.patch.object(dm.quota_probe, 'now', return_value=current):
+                    lines = dm.with_recorded_quota([])
+                pick = route.pick(MACHINE + MATRIX, 'frontend', 3, quota_lines=lines)
+                self.assertEqual(pick.survivors[0][0], expected)
+                self.assertEqual(('claude', 'recent run blocked (login)') in pick.drops, expected == 'claudealt')
+
     def setUp(self):
         synthetic_home(self)
         self.rp = load()

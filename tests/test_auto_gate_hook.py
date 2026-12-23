@@ -1908,6 +1908,29 @@ route_pick.routing_evidence = lambda text: ([{evidence!r}], {{"codex": {{"defaul
             self.assertEqual(result.returncode, 0, (result.stdout, result.stderr))
             self.assertIn("drop codex: out of quota", result.stdout)
 
+    def test_record_exception_accepts_a_recent_sandbox_drop(self):
+        from tests.test_route_pick import MACHINE
+
+        self.config.write_text(self.config.read_text() + "\n" + MACHINE + "\n## Assignment matrix\n\n"
+                               "- Consent: yes (2026-11-09)\n- Judge: host\n- codex: levels 1-5\n\n")
+        setup = """import data_root, json, quota_probe
+from datetime import datetime, timezone
+quota_probe.now = lambda: datetime(2026, 12, 23, 11, 30, tzinfo=timezone.utc)
+rows = [
+    dict(event='start', id='demo', agent='codex', ts='2026-12-23T11:00:00Z'),
+    dict(event='finish', id='demo', ts='2026-12-23T11:20:00Z', outcome='blocked', blocked_by='sandbox'),
+]
+read_data = data_root.read_data
+data_root.read_data = lambda path, *args, **kwargs: (
+    ('\\n'.join(map(json.dumps, rows))).encode() if path == 'ledger.jsonl' else read_data(path, *args, **kwargs))
+"""
+        result = self.run_script('record.py', 'exception', '--branch', 'fixture-main',
+                                 '--kind', 'implement', '--level', '2', setup=setup)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        code, reason = result.stdout.splitlines()
+        self.assertRegex(code, r'^[0-9a-f]{12}$')
+        self.assertEqual(reason, 'drop codex: recent run blocked (sandbox)')
+
     def test_afk_log_binds_only_under_live_covering_lease_on_bash_completion(self):
         from tests.test_afk import ORIGIN_CONFIG, ROWS, SETUP
 

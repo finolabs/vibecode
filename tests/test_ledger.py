@@ -57,6 +57,15 @@ class LedgerTest(unittest.TestCase):
                 records.append(dict(event="ended", id=dispatch, ts=(started + timedelta(minutes=1)).isoformat(timespec="seconds"), exit=7))
         self.path.write_text("".join(json.dumps(row) + "\n" for row in records))
 
+    def test_finish_records_only_supported_blocked_causes(self):
+        dispatch = self.run_ledger(*START).stdout.strip()
+        for outcome, cause in (('error', 'login'), ('blocked', 'other')):
+            result = self.run_ledger('finish', dispatch, '--outcome', outcome, '--blocked-by', cause, check=False)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(len(self.records()), 1)
+        self.run_ledger('finish', dispatch, '--outcome', 'blocked', '--blocked-by', 'login')
+        self.assertEqual(self.records()[-1]['blocked_by'], 'login')
+
     def test_large_open_and_summary_show_a_verdict_and_keep_full_output(self):
         for args, finished, prefix in ((("open",), False, "ledger: 80 open dispatches"),
                                       (("summary",), True, "ledger: 80 finished dispatches"),

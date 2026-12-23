@@ -937,6 +937,10 @@ def finish_locked(args, status, thread=None):
         if len(args.review_url) > 8 or any(not REVIEW_URL.fullmatch(url) for url in args.review_url):
             sys.exit("ledger: invalid review URL")
     extra = {}
+    if args.blocked_by is not None:
+        if args.outcome != "blocked":
+            sys.exit("ledger: --blocked-by requires --outcome blocked")
+        extra["blocked_by"] = args.blocked_by
     if args.accept_unverified and args.outcome != "accepted":
         sys.exit("ledger: --accept-unverified requires accepted")
     if args.reason is not None and (not args.reason.strip() or len(args.reason) > 4096):
@@ -3047,6 +3051,7 @@ def build_parser(*, full_start_help=False):
                    help="each review comment an accepted review dispatch posted (repeat for a code and a security "
                         "comment); pattern-checked, never fetched; only the comment number is stored")
     f.add_argument("--outcome", required=True, choices=OUTCOMES)
+    f.add_argument("--blocked-by", choices=("login", "sandbox"), help="cause of a blocked run")
     f.add_argument("--rework-rounds", type=int, default=0)
     f.add_argument("--tests", default="not-run", choices=TESTS)
     f.add_argument("--note", default="")

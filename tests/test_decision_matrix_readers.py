@@ -590,6 +590,18 @@ class OutFamilies(unittest.TestCase):
         # An invalid file with no legacy section is no route: nothing is shown out.
         self.assertEqual(self.out(BARE, dict(matrix(), bogus=1), spent, {"codex": {"default"}}, current), set())
 
+    def test_recent_block_excludes_a_review_install_without_proving_quota(self):
+        current = datetime.now(timezone.utc)
+        data = matrix()
+        data["rows"]["review.code"] = {"1-5": [C("codex", "gpt-6.2-sol", "medium")]}
+        lines = ['Recorded block codex login']
+        configured = {"codex": {"default"}}
+        with source(BARE, data):
+            active = dm.load_source(BARE)
+            self.assertNotEqual(dm.review_states(BARE, [], 'code-review', 3, source=active)['codex'], 'out')
+            self.assertEqual(dm.review_states(BARE, lines, 'code-review', 3, source=active)['codex'], 'out')
+            self.assertNotIn('codex', mc.out_families(ev(lines, current, configured), text=BARE, source=active))
+
     def test_every_potential_install_must_be_out(self):
         current = datetime.now(timezone.utc)
         data = matrix()
