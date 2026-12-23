@@ -1,6 +1,6 @@
 # Agent roles: routed reviews, verification without an agent, and a navigator
 
-Status: in progress; part B (the host section) retired in 0.2.6; release 0.2.0 scripts and local tests are implemented; relay receipts and the dashboard relay count are implemented (0.3.3); the Jev judge is retired by owner decision of 26/11/2026 (part I), its code and privacy text removed in 0.3.4; independent navigator/judge validation and live-host routing, posting and SessionStart delivery remain unverified.
+Status: in progress; part B (the host section) retired in 0.2.6; release 0.2.0 scripts and local tests are implemented; relay receipts (0.3.3) are removed in 0.4.3, where each family posts its own reviews; the Jev judge is retired by owner decision of 26/11/2026 (part I), its code and privacy text removed in 0.3.4; independent navigator/judge validation and live-host routing, posting and SessionStart delivery remain unverified.
 
 ## Why
 

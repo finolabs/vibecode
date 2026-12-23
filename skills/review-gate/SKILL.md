@@ -5,7 +5,7 @@ description: Gate work on an independent code review. Use when a user story or i
 
 # Review gate
 
-`review_route.py` routes, `post_review.py` bounds posting and `merge_check.py` checks evidence. Other steps (routing first, fresh contexts, relay authorization, receipts, re-review) are advisory (agent judgment). No host access granted.
+`review_route.py` routes, `post_review.py` bounds posting and `merge_check.py` checks evidence. Other steps (routing first, fresh contexts, receipts, re-review) are advisory (agent judgment). No host access granted.
 **Advisory (agent judgment):** Talk to the user in the language they are using, including questions and option labels; keep command names, flags, file paths, skill names and other technical names unchanged.
 
 ## When the gate applies
@@ -55,7 +55,7 @@ Merge needs one `APPROVE` comment per required kind (rule 7) on the head or carr
 - a **security review** by the directly routed security reviewer; with no security trigger it still reviews and lists the trust paths it checked;
 - a **docs review** (`kind=docs`), alone, for a docs-only pull request, by the `docs-review` role's owner, else the code reviewer: accuracy against the code, links, generic content, no secret or machine path; and a **UI review** (`kind=ui`) from `ui-review-gate` when UI files change, beside the others.
 
-1. Each reviewer uses only `post_review.py`, one comment per routed kind, each with its own marker ([routing-and-posting.md](references/routing-and-posting.md); [relay-and-posting-setup.md](references/relay-and-posting-setup.md) "Posting path"). The comment's first line is a marker the merge check reads: `<!-- fnl-review kind=code|security|docs|ui head=<full head SHA> verdict=APPROVE|REWORK -->`.
+1. Each reviewer uses only `post_review.py`, one comment per routed kind, each with its own marker ([routing-and-posting.md](references/routing-and-posting.md); [posting-setup.md](references/posting-setup.md) "Posting path"). The comment's first line is a marker the merge check reads: `<!-- fnl-review kind=code|security|docs|ui head=<full head SHA> verdict=APPROVE|REWORK -->`.
 2. A push stales reviews. Review and post on the new head: delta and impact set if `review_route.py --rounds` qualifies a baseline, else the whole change ([convergence.md](references/convergence.md)). A base merge `merge_check.py` proves neutral needs no review or binding and adds no author family. Bind the last commit before it. No carry for `--fallback-family` or authors without write access ([merge-check.md](references/merge-check.md) "Review carry").
 3. A `REWORK` verdict closes only through a new `APPROVE` comment that rules on each of its open blocker ids: after fixes, or after the reviewer accepts the dispositions in "Findings" recorded in a reply. A stalled kind stops for the owner ([rework.md](references/rework.md)).
 4. **Merge check**: before merging, run `python3 -I <this skill's folder>/scripts/merge_check.py <number> --repo <owner/name>`; exit 0: go, 1: blocked, 2: cannot tell. On 2 or without the script, check by hand as [merge-check.md](references/merge-check.md) says. A pass merges pinned to that SHA, then runs the worktree sweep, as `commit-messages` "Branches" says, with this skill's copy: `python3 -I <this skill's folder>/scripts/worktree_sweep.py list` (read-only; advisory, agent judgment). After an owner-go merge, run `auto_merge.py merged` (merge-check.md "Metrics").
@@ -63,8 +63,8 @@ Merge needs one `APPROVE` comment per required kind (rule 7) on the head or carr
 6. **Without the plugin's agents**: [merge-check.md](references/merge-check.md) "Other reviewers".
 7. **Review kinds**: the script decides the floor, never an agent: `merge_check.py <number> --repo <owner/name> --kinds` prints them and why. Instruction files count as code; an unclassified file needs code and security. The agent may add kinds with the router marker's `add=` suffix, never remove one. Route them in one call: `review_route.py --base <base ref> --kind <kind>,<kind> --level <1-5>`. Classes: [merge-check.md](references/merge-check.md) "Review kinds".
 
-## Cannot post and relay
-A reviewer that cannot post, and a relay of its comment (at most once per review run), follow [relay-and-posting-setup.md](references/relay-and-posting-setup.md) "Cannot post" and "Relay".
+## Cannot post
+A reviewer that cannot post returns its report with `cannot-post: <reason>`. The coordinator follows [posting-setup.md](references/posting-setup.md#a-run-that-ends-without-its-post); nobody posts it for another family.
 The agent context file's Agent skills clause “reviewers may post code, security, docs and UI reviews” grants standing authority to post. “Pull requests follow `review-gate`” only adopts the gate. Merge authority comes separately from the owner's go, auto-merge, or `LIGHT UNIT MERGE OK` at a light unit's head for the coordinator to merge it into the release branch ([merge-check.md](references/merge-check.md)).
 ## Approval
 Approval binds to the reviewed bytes: a later change to affected code reopens the gate for it. Missing required proof stays open; an equivalent check needs its reason and evidence. A finished review or branch grants no push, merge, deploy or publish authority.
