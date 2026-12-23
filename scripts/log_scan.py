@@ -153,7 +153,7 @@ def scan_descriptor(fd):
         text = raw.decode('utf-8')
         if any(ord(c) < 32 and c not in '\t\n\r\x1b' for c in text):
             raise ValueError()
-        hits = sp.findings(text)
+        hits = sp.findings(text, allow_format=True)
     except (UnicodeError, ValueError):
         return dict(status='not_scanned', hits=[], text=None, digest=None)
     return dict(status='findings' if hits else 'no_findings', hits=hits, text=text,
@@ -172,7 +172,7 @@ def safe_view(result):
     if result['status'] == 'not_scanned':
         raise ValueError('refused')
     view = sp.redacted(result['text'], result['hits'])
-    if sp.findings(view):
+    if sp.findings(view, allow_format=True):
         raise ValueError('refused')
     return view
 

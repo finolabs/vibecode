@@ -66,17 +66,17 @@ class MatchLimit(Exception):
     pass
 
 
-def findings(text):
+def findings(text, *, allow_format=False):
     # Skip a leading UTF-8 BOM in the raw scan; spans still address raw input.
     start = 1 if text.startswith('\ufeff') else 0
-    # Unknown escapes and C1 controls still cause a refusal.
+    # Unknown escapes and C1 controls always cause a refusal.
     pos = start
     for match in ANSI.finditer(text):
         if '\x1b' in text[pos:match.start()]:
             raise ValueError('unsupported escape')
         pos = match.end()
     if '\x1b' in text[pos:] or (not text.isascii() and any(
-            0x80 <= ord(m[0]) <= 0x9f
+            0x80 <= ord(m[0]) <= 0x9f or (not allow_format and unicodedata.category(m[0]) == 'Cf')
             for m in NON_ASCII.finditer(text, start))):
         raise ValueError('unsupported control')
     hits, seen = [], set()
@@ -152,7 +152,7 @@ def findings(text):
 
     def scan_forms(view, offsets):
         scan(view, offsets)
-        if not view.isascii():
+        if allow_format and not view.isascii():
             clean, mapped = without_format(view, offsets)
             if len(clean) != len(view):
                 scan(clean, mapped)
