@@ -79,19 +79,25 @@ class ClaudeRulesSetupTest(unittest.TestCase):
         agents = ROOT / 'skills/delegate/references/agents'
         for family in ('codex', 'antigravity'):
             page = (agents / (family + '.md')).read_text()
-            [form] = re.findall(r'`(python3 -I <wrapper> --family ' + family + r' [^`]+)`', page)
-            for folder in ('', '--codex-home /synthetic/config ') if family == 'codex' else ('',):
-                command = (form.replace('<wrapper>', str(WRAPPER)).replace('<id>', 'd20260101-000000-abcd')
-                           .replace('<minutes>', '10').replace('<runner-minutes>', '7')
-                           .replace('<brief-file>', '/synthetic/brief.txt')
-                           .replace('[--codex-home <folder>] ', folder)
-                           .replace('<full model id>', 'synthetic-model')
-                           .replace('<model>', 'synthetic-model').replace('<effort>', 'medium')
-                           .replace('<last-message-file>', '/synthetic/last.txt'))
-                self.assertNotRegex(command, r'[<>;|$]')
-                self.assertIn('--brief-file /synthetic/brief.txt --save-log -- ', command)
-                self.assertTrue(any(re.fullmatch('.*'.join(map(re.escape, rule.split('*'))), command) for rule in rules),
-                                f'{family} documented command did not match an allow rule')
+            forms = re.findall(r'`(python3 -I <wrapper> --family ' + family + r' [^`]+)`', page)
+            self.assertTrue(forms, f'{family} page documents no launch form')
+            if family == 'antigravity':
+                self.assertTrue(any('--dangerously-skip-permissions' in form and 'enableTerminalSandbox' in form
+                                    for form in forms), 'antigravity page documents no review form')
+            for form in forms:
+                for folder in ('', '--codex-home /synthetic/config ') if family == 'codex' else ('',):
+                    command = (form.replace('<wrapper>', str(WRAPPER)).replace('<id>', 'd20260101-000000-abcd')
+                               .replace('<minutes>', '10').replace('<runner-minutes>', '7')
+                               .replace('<brief-file>', '/synthetic/brief.txt')
+                               .replace('[--codex-home <folder>] ', folder)
+                               .replace('<full model id>', 'synthetic-model')
+                               .replace('<model>', 'synthetic-model').replace('<effort>', 'medium')
+                               .replace('<last-message-file>', '/synthetic/last.txt'))
+                    self.assertNotRegex(command, r'[<>;|$]')
+                    self.assertIn('--brief-file /synthetic/brief.txt --save-log -- ', command)
+                    self.assertTrue(any(re.fullmatch('.*'.join(map(re.escape, rule.split('*'))), command)
+                                        for rule in rules),
+                                    f'{family} documented command did not match an allow rule')
 
     def test_preview_apply_backup_and_noop(self):
         original = self.settings.read_bytes()
