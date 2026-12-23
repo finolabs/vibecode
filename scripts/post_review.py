@@ -7,15 +7,14 @@ prints its absolute filename. Fill that file, then run post_review.py PR
 post_review.py PR --body-brief NAME instead: the bounded body is read from
 .finolabs/briefs/NAME in the working folder into a fresh private run and posted
 the same way. --body-stdin reads it from stdin; a command with a redirection
-does not match an Antigravity allow-rule. PR is the only positional argument. A relayed review adds
---relay-reviewer FAMILY --relayed-by FAMILY --relay-authority RECORD, all three or
-none; its second line must say it was relayed. No repository argument, browser,
-editing or generic gh command is allowed.
+does not match an Antigravity allow-rule. PR is the only positional argument. The family that
+wrote a review posts it: a report whose second line says it is relayed is refused.
+No repository argument, browser, editing or generic gh command is allowed.
 The repository comes only from the checkout's origin remote.
 
 One report may carry several kinds (docs/specs/review-scope.md I6): every line that is exactly a review marker starts
 the next comment, so a report of code, security and docs reviews posts as one comment per kind, each with its own
-marker, all at one head; ui posts alone, and so does a relay. Every comment is checked before the first is posted.
+marker, all at one head; ui posts alone. Every comment is checked before the first is posted.
 In worker mode, and with --dispatch ID, each marker's kind must be one the review dispatch was routed for (its
 `ledger.py start --review-kind`); without a dispatch id that check is left to merge_check.py.
 
@@ -33,9 +32,7 @@ the user's approved host setup. Preparing a file is not permission to post.
 Exit 0: prepared or posted and observed; 1: cannot-post; 2: invalid/unsafe input.
 A failed or unobserved post is never retried automatically. The coordinator calls
 posting_verified before setup records posting=yes; this script writes no host
-settings, event or verification receipt. After an observed relayed post it leaves
-one relay receipt through record.py (four enum fields, only with metrics consent);
-a failed receipt never changes the result.
+settings, event or receipt.
 """
 import argparse
 import configparser
@@ -48,16 +45,12 @@ import secrets
 import stat
 import subprocess
 import sys
-import time
 import urllib.parse
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import away_lease
 import data_root as dr
-import fnl_metrics as fm
 import git_metadata as metadata
-import record
 import review_pr
 
 CAP = 64 * 1024
@@ -94,7 +87,7 @@ def posting_verified(comments, expected_identity, expected_marker):
 
 The coordinator supplies the marker bound to this family's run and expected
 identity from the user's posting setup. It also verifies the PR being observed.
-No identity is inferred from the comment's claims or from a relay attribution.
+No identity is inferred from the comment's claims.
 """
     if not isinstance(expected_identity, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9-]*(?:\[bot\])?", expected_identity):
         return False
@@ -108,7 +101,7 @@ No identity is inferred from the comment's claims or from a relay attribution.
                and comment.get("includesCreatedEdit") is False
                and isinstance(comment.get("body"), str)
                and comment["body"].split("\n", 1)[0] == expected_marker
-               and not re.search(r"\brelay(?:ed)?\b", (comment["body"].splitlines() + ["", ""])[1], re.I)
+               and not review_pr.relayed(comment["body"])
                for comment in comments)
 
 
@@ -433,23 +426,6 @@ def history_eligibility(checkout, base, head):
         return None
 
 
-def check_relay(body, relay, checkout, repo):
-    """The relay receipt's fields, refused when they or the record do not fit this body's review kind; None when not relayed."""
-    if relay is None:
-        return None
-    reviewer, by, authority = relay
-    fields = {"reviewer": reviewer, "kind": MARKER.fullmatch(marker_line(body))[1], "by": by, "authority": authority}
-    second = (body.split("\n") + ["", ""])[1]
-    if (not all(check(fields[key]) for key, check in fm.SCHEMA["relay"].items())
-            or not fm.valid_relay_pairs(fields) or not re.search(r"\brelay(?:ed)?\b", second, re.I)):
-        raise ValueError("invalid relay")
-    # The one record this script can check: a lease relay needs a live away lease. The standing record and
-    # the owner's yes are labels the coordinator declares, not proof (agent-roles.md part D).
-    if authority == "lease-security" and away_lease.covered_lease(checkout, time.time(), repo.casefold()) is None:
-        raise ValueError("no live away lease covering this repository")
-    return fields
-
-
 def check_exception(executable, body, comments):
     """A second line naming `exception=<comment id>` posts only when that comment is a counted owner exception for this
     kind, head and reviewer family, written by the login the host CLI reports (docs/specs/review-scope.md D1 rule 4)."""
@@ -575,14 +551,13 @@ def hold_report(repo, pr, sections):
     return held
 
 
-def post(pr, path, checkout, relay=None, dispatch=None):
+def post(pr, path, checkout, dispatch=None):
     repo = checkout_remote(checkout)
     body = read_body(path)
     sections = split_report(body)
     several = len(sections) > 1
-    if relay is not None and several:
-        raise ValueError("a relay posts one kind")
-    relayed = check_relay(body, relay, checkout, repo)
+    if any(review_pr.relayed(section) for section in sections):
+        raise Refused("the second line says the review is relayed; the family that wrote a review posts it")
     # An owner exception covers one kind at one head (docs/specs/review-scope.md D1): it never rides in a batch.
     if several and any(review_pr.exception_field(second_line(section)) != (None, None) for section in sections):
         raise Refused("a review under an owner exception posts its one kind alone")
@@ -605,7 +580,7 @@ def post(pr, path, checkout, relay=None, dispatch=None):
         # Held from the first read of the comments through the last verification.
         shared = hold_report(repo, pr, sections)
         try:
-            return post_locked(pr, path, repo, sections, several, relayed, checkout)
+            post_locked(pr, path, repo, sections, several, checkout)
         finally:
             for fd in shared:
                 os.close(fd)
@@ -613,7 +588,7 @@ def post(pr, path, checkout, relay=None, dispatch=None):
         os.close(lock)
 
 
-def post_locked(pr, path, repo, sections, several, relayed, checkout=None):
+def post_locked(pr, path, repo, sections, several, checkout=None):
     body = "".join(sections)
     executable = trusted_gh()
     current = view(executable, pr, repo)
@@ -646,7 +621,6 @@ def post_locked(pr, path, repo, sections, several, relayed, checkout=None):
         check_exception(executable, section, comments)
     for section in pending:  # every comment is checked before the first write
         validate(section, current["comments"])
-    sent = 0
 
     def stop(error, index, unverified=None):
         if not several:
@@ -673,7 +647,6 @@ def post_locked(pr, path, repo, sections, several, relayed, checkout=None):
             failed = None
         except CannotPost as error:
             written, failed = None, error  # the write may have landed: reconcile with one read before reporting
-        sent += 1
         try:
             after = view(executable, pr, repo)
         except CannotPost as error:
@@ -692,13 +665,6 @@ def post_locked(pr, path, repo, sections, several, relayed, checkout=None):
         with dr.descend(parent, relative.parts[0], private=True) as folder:
             os.unlink("body.md", dir_fd=folder)
         os.rmdir(relative.parts[0], dir_fd=parent)
-    if relayed and sent:
-        try:
-            return record.write_relay(relative.parts[0][len("post-"):], **relayed)
-        except Exception as error:
-            fm.bump_errors(error)  # counted like a hook failure; a receipt never changes an observed post
-            return False
-    return False
 
 
 def positive_pr(value):
@@ -737,32 +703,26 @@ def main(argv=None):
     parser.add_argument("--body-file")
     parser.add_argument("--body-stdin", action="store_true")
     parser.add_argument("--body-brief", metavar="NAME")
-    parser.add_argument("--relay-reviewer")
-    parser.add_argument("--relayed-by")
-    parser.add_argument("--relay-authority")
     parser.add_argument("--dispatch", metavar="ID", help="the review dispatch whose routed kinds each marker must match")
     args = parser.parse_args(argv)
     if args.dispatch is not None:
         if not run_env.DISPATCH_ID.fullmatch(args.dispatch) or dispatch not in (None, args.dispatch):
             parser.error("--dispatch needs this run's dispatch id")
         dispatch = args.dispatch
-    relay = (args.relay_reviewer, args.relayed_by, args.relay_authority)
-    if any(value is not None for value in relay) and (not all(relay) or args.body_file is None):
-        parser.error("a relay needs --body-file and all three relay options")
     if args.body_stdin + (args.body_file is not None) + (args.body_brief is not None) > 1:
         parser.error("--body-stdin, --body-brief and --body-file exclude each other")
     try:
         if args.body_stdin or args.body_brief is not None:
             body = (body_from_data(sys.stdin.buffer.read(CAP + 1)) if args.body_stdin
                     else body_from_brief(Path.cwd(), args.body_brief))
-            receipt = post(args.pr, body, Path.cwd(), dispatch=dispatch)
-            print("posted" + ("; relay receipt recorded" if receipt else ""))
+            post(args.pr, body, Path.cwd(), dispatch=dispatch)
+            print("posted")
         elif args.body_file is None:
             checkout_remote(Path.cwd())
             print(create_run_folder())
         else:
-            receipt = post(args.pr, args.body_file, Path.cwd(), relay if all(relay) else None, dispatch=dispatch)
-            print("posted" + ("; relay receipt recorded" if receipt else ""))
+            post(args.pr, args.body_file, Path.cwd(), dispatch=dispatch)
+            print("posted")
         return 0
     except PartlyPosted as partly:
         print(partly.status())
