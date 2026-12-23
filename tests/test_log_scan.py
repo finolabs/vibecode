@@ -54,6 +54,33 @@ class LogScanTest(unittest.TestCase):
         self.assertIn(main / '.finolabs' / 'logs', log_scan.run_log_folders(tree))
         self.assertIsNone(log_scan.main_checkout(Path(self.tmp.name).resolve() / 'logs'))
 
+    def test_cli_uses_the_main_worktree_log_folder(self):
+        import subprocess
+        main = Path(self.tmp.name).resolve() / 'main'
+        tree = main.with_name('linked')
+        main.mkdir()
+        git = ['git', '-c', 'user.name=t', '-c', 'user.email=t@example.com']
+        subprocess.run([*git, 'init', '-q'], cwd=main, check=True)
+        subprocess.run([*git, 'commit', '-q', '--allow-empty', '-m', 'init'], cwd=main, check=True)
+        subprocess.run([*git, 'worktree', 'add', '-q', str(tree)], cwd=main, check=True)
+        logs = main / '.finolabs' / 'logs'
+        logs.mkdir(parents=True, mode=0o700)
+        log = logs / 'fixture.log'
+        log.write_text('ordinary output')
+        os.utime(log, (time.time() - 120, time.time() - 120))
+        with mock.patch.object(log_scan.Path, 'cwd', return_value=tree):
+            self.assert_output(self.cli('scan', str(log)), (0, 'no_findings file=1\n'))
+            self.assert_output(self.cli('show', str(log)), (0, 'ordinary output'))
+            self.assertEqual(self.cli('redact', str(log))[0], 0)
+            link = logs / 'link.log'
+            link.symlink_to(log)
+            self.assert_output(self.cli('scan', str(link)), (1, 'not_scanned file=1\n'))
+            warning = io.StringIO()
+            with contextlib.redirect_stderr(warning):
+                self.assertEqual(self.cli('scan', str(tree / 'outside.log'))[0], 1)
+            self.assertEqual(warning.getvalue(),
+                             "refused: the log is outside this repository's run-log folders\n")
+
     def test_an_empty_log_is_not_scanned(self):
         self.write(b'')
         self.assertEqual(log_scan.scan(self.log)['status'], 'not_scanned')

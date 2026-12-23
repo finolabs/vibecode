@@ -11,6 +11,7 @@ All notable changes to this plugin are documented here. The format follows [Keep
 /^>>>>>>> 2df0adde/d
 ### Fixed
 
+- Scan, show and redact logs directly in the current, named or main checkout’s private run-log folder. An outside path reports the reason.
 - Scan logs containing Unicode format characters, detect secrets split by those characters, and escape the characters in terminal output.
 >>>>>>> 2df0adde2fc7bb602170094e65f3e6c36c7b3b32
 

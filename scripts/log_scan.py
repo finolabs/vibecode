@@ -21,6 +21,14 @@ STATUSES = ('no_findings', 'findings', 'not_scanned')
 FOLDER_REFUSED = 'log_scan: run-log folder is open to other users; run chmod 700 on it and retry'
 
 
+OUTSIDE_REFUSED = "refused: the log is outside this repository's run-log folders"
+
+
+class OutsideRefused(ValueError):
+    def __init__(self):
+        super().__init__(OUTSIDE_REFUSED)
+
+
 class FolderRefused(ValueError):
     def __init__(self):
         super().__init__(FOLDER_REFUSED)
@@ -68,7 +76,7 @@ def log_root(path, checkout=None):
     for root in run_log_folders(checkout):
         if parent == root:
             return root
-    raise ValueError('refused')
+    raise OutsideRefused()
 
 
 @contextmanager
@@ -115,7 +123,7 @@ def same_file(folder, name, info):
 
 @contextmanager
 def opened_log(path, root=None):
-    root = Path(root) if root is not None else run_log_folder()
+    root = Path(root) if root is not None else log_root(path)
     path = Path(os.path.abspath(path))
     # Only immediate children, never resolve a path through an attacker-controlled symlink.
     if path.parent != root or path.name in ('.', '..'):
@@ -246,33 +254,39 @@ def main():
     redact_parser.add_argument('log')
     redact_parser.add_argument('--yes', action='store_true')
     redact_parser.add_argument('--digest')
+    for command in (scan_parser, show_parser, redact_parser):
+        command.add_argument('--checkout', help='also allow the named checkout’s private run-log folder')
     args = parser.parse_args()
+
+    def root(path):
+        return log_root(path, args.checkout) if args.checkout is not None else None
+
     try:
         if args.command == 'scan':
             status = 0
-            items, refusals = [], 0
+            items, refusals = [], []
             for index, path in enumerate(args.logs, 1):
                 try:
-                    result = scan(path)
-                except FolderRefused:
-                    refusals += 1
+                    result = scan(path, root(path))
+                except (FolderRefused, OutsideRefused) as refusal:
+                    refusals.append(str(refusal))
                     result = dict(status='not_scanned', hits=[])
                 except (OSError, ValueError):
                     result = dict(status='not_scanned', hits=[])
                 blocked = result['status'] != 'no_findings'
                 items.extend((line, blocked) for line in scan_lines(result, index))
                 status |= blocked
-            reserved = refusals * (len(FOLDER_REFUSED.encode()) + 1)
+            reserved = sum(len(message.encode()) + 1 for message in refusals)
             if not args.full and reserved + sum(len(line.encode()) + 1 for line, _ in items) > REPORT_LIMIT:
                 verdict = 'findings or unreadable logs' if status else 'no_findings'
                 items.insert(0, (f'{verdict}: {len(args.logs)} logs', True))
-            for _ in range(refusals):
-                print(FOLDER_REFUSED, file=sys.stderr)
+            for message in refusals:
+                print(message, file=sys.stderr)
             for line in bounded_lines(items, full=args.full, reserved=reserved):
                 print(line)
             return int(status)
         if args.command == 'show':
-            result = scan(args.log)
+            result = scan(args.log, root(args.log))
             try:
                 view = display_text(safe_view(result))
             except ValueError:
@@ -287,15 +301,15 @@ def main():
                 for line in bounded_lines(items):
                     print(line)
         else:
-            result = redact(args.log, yes=args.yes, digest=args.digest)
+            result = redact(args.log, yes=args.yes, digest=args.digest, root=root(args.log))
             for line in scan_lines(result):
                 print(line)
             if not args.yes:
                 print('digest=' + result['digest'])
                 print('transcript_stores: ~/.codex/sessions ~/.claude/projects')
         return 0
-    except FolderRefused:
-        print(FOLDER_REFUSED, file=sys.stderr)
+    except (FolderRefused, OutsideRefused) as refusal:
+        print(str(refusal), file=sys.stderr)
         print('not_scanned')
         return 2
     except (OSError, ValueError, UnicodeError):
