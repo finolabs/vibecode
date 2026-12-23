@@ -21,6 +21,14 @@ SCRIPT = SCRIPTS / "route_pick.py"
 sys.path.insert(0, str(SCRIPTS))
 
 
+import quota_probe
+
+
+def setUpModule():
+    # Synthetic routing cases supply their own model evidence, independent of the local CLI cache.
+    unittest.enterModuleContext(mock.patch.object(quota_probe, "offered_models", return_value=None))
+
+
 def load():
     spec = importlib.util.spec_from_file_location("route_pick_under_test", SCRIPT)
     module = importlib.util.module_from_spec(spec)
@@ -116,7 +124,7 @@ class PickTest(unittest.TestCase):
         self.assertEqual(picked(result), ["claude default", "codex default",
                           "drop claudealt: earlier eligible install of the same family"])
         self.assertEqual(self.rp.lines(result), [
-            "claude claude-opus-5-5 effort=medium why=matrix-implement-3,level-3 reason-required",
+            "claude claude-opus-5-6 effort=medium why=matrix-implement-3,level-3 reason-required",
             "codex gpt-6.2-sol effort=medium why=matrix-implement-3,level-3",
             "drop claudealt: earlier eligible install of the same family"])
 
@@ -308,7 +316,7 @@ class PickTest(unittest.TestCase):
 
     def test_rank_compares_install_and_model(self):
         result = self.pick()
-        self.assertEqual(self.rp.rank(result, "claude", "claude-opus-5-5"), (1, None))
+        self.assertEqual(self.rp.rank(result, "claude", "claude-opus-5-6"), (1, None))
         self.assertEqual(self.rp.rank(result, "codex", "gpt-6.2-sol"), (2, None))
         self.assertEqual(self.rp.rank(result, "codex", "other-model"), (0, "model not listed for codex"))
         self.assertEqual(self.rp.rank(result, "claudealt", "claude-opus-5-5")[0], 0)
@@ -328,7 +336,7 @@ class PickTest(unittest.TestCase):
                 code = self.rp.main(["pick", "--type", "frontend", "--level", "3"])
         self.assertEqual(code, 0)
         self.assertEqual(output.getvalue(),
-                         "claude claude-opus-5-5 effort=medium why=matrix-implement-3,level-3 reason-required self\n"
+                         "claude claude-opus-5-6 effort=medium why=matrix-implement-3,level-3 reason-required self\n"
                          "codex gpt-6.2-sol effort=medium why=matrix-implement-3,level-3\n"
                          "drop claudealt: earlier eligible install of the same family\n")
         self.assertNotIn("subprocess", SCRIPT.read_text())
@@ -380,7 +388,7 @@ class CommandTest(unittest.TestCase):
         result = self.run_pick("--type", "frontend", "--level", "5", "--author", "codex")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout,
-                         "claude claude-opus-5-5 effort=high why=matrix-implement-5,level-5 reason-required self\n"
+                         "claude claude-opus-5-6 effort=high why=matrix-implement-5,level-5 reason-required self\n"
                          "drop claudealt: earlier eligible install of the same family\n"
                          "drop codex: level 5 outside 1-4\n")
         self.assertNotIn(self.dir.name, result.stdout + result.stderr)
@@ -547,11 +555,11 @@ class ModelsTest(unittest.TestCase):
         # and takes the cell's effort; a removed or excluded pin is replaced by the cell.
         c = self.rp.choice
         self.assertEqual(c("claude", None, "implement", 1), ("claude-haiku-5-5", "low", "matrix-implement-1,level-1", False))
-        self.assertEqual(c("claude", None, "implement", 2)[:2], ("claude-sonnet-5-5", "medium"))
-        self.assertEqual(c("claude", None, "implement", 3, "frontend")[:2], ("claude-opus-5-5", "medium"))
+        self.assertEqual(c("claude", None, "implement", 2)[:2], ("claude-sonnet-5-6", "medium"))
+        self.assertEqual(c("claude", None, "implement", 3, "frontend")[:2], ("claude-opus-5-6", "medium"))
         self.assertEqual(c("claudealt", "claude-opus-5-5", "implement", 2),
                          ("claude-opus-5-5", "medium", "matrix-model,level-2", True))
-        self.assertEqual(c("claude", None, "implement", 5)[:2], ("claude-opus-5-5", "high"))
+        self.assertEqual(c("claude", None, "implement", 5)[:2], ("claude-opus-5-6", "high"))
         self.assertEqual(c("codex", None, "implement", 2), ("gpt-6.2-sol", "low", "matrix-implement-2,level-2", False))
         self.assertEqual(c("codex", None, "code-review", 4)[:2], ("gpt-6.2-sol", "high"))
         # Astra runs at medium wherever the defaults pick it (spec decision 41, owner decision 09/12/2026).
@@ -568,7 +576,7 @@ class ModelsTest(unittest.TestCase):
                          ("gemini-4-hydrogen-medium", "medium", "matrix-model,model-suffix", False))
         self.assertEqual(c("antigravity", "app", "implement", 3), ("app", "app", "matrix-model,app-effort", False))
         self.assertEqual(c("zcode", None, "implement", 3), ("default", "none", "no-effort-flag", False))
-        self.assertEqual(c("claude", None, "advisor", 2)[:2], ("claude-sonnet-5-5", "low"))
+        self.assertEqual(c("claude", None, "advisor", 2)[:2], ("claude-sonnet-5-6", "low"))
         # The navigator kind was retired in 0.4.0; its alias row is gone.
         self.assertNotIn("navigator", self.rp.MATRIX)
 
@@ -605,15 +613,15 @@ class ModelsTest(unittest.TestCase):
     def test_plan_row_is_the_owner_s(self):
         # Owner decision, 01/12/2026: Opus from level 3 on Claude Code.
         c = self.rp.choice
-        self.assertEqual(c("claude", None, "plan", 2)[:2], ("claude-sonnet-5-5", "medium"))
-        self.assertEqual(c("claude", None, "plan", 3)[:2], ("claude-opus-5-5", "medium"))
+        self.assertEqual(c("claude", None, "plan", 2)[:2], ("claude-sonnet-5-6", "medium"))
+        self.assertEqual(c("claude", None, "plan", 3)[:2], ("claude-opus-5-6", "medium"))
         self.assertEqual(c("codex", None, "plan", 2)[:2], ("gpt-6.2-sol", "low"))
         self.assertEqual(c("codex", None, "plan", 3)[:2], ("gpt-6.2-sol", "medium"))
         self.assertEqual(c("antigravity", None, "plan", 2)[:2], ("gemini-helium-medium", "medium"))
         self.assertEqual(c("antigravity", None, "plan", 3)[:2], ("gemini-4-neon-medium", "medium"))
         self.assertEqual(c("antigravity", None, "plan", 5)[:2], ("gemini-4-carbon-high", "high"))
         lines = self.rp.lines(self.rp.pick(host(PLAN), None, 2, kind="plan"))
-        self.assertEqual(lines, ["claude claude-sonnet-5-5 effort=medium why=matrix-plan-2,level-2",
+        self.assertEqual(lines, ["claude claude-sonnet-5-6 effort=medium why=matrix-plan-2,level-2",
                                  "codex gpt-6.2-sol effort=low why=matrix-plan-2,level-2",
                                  "drop claudealt: level 2 outside 3-5"])
         lines = self.rp.lines(self.rp.pick(host(PLAN), None, 3, kind="plan"))
@@ -628,7 +636,7 @@ class ModelsTest(unittest.TestCase):
         lines = self.rp.lines(self.rp.pick(host(text), None, 5, kind="security-review"))
         self.assertEqual(lines, ["claude claude-mythos-5-2 effort=medium why=matrix-model,level-5 reason-required"])
         lines = self.rp.lines(self.rp.pick(host(text), None, 3, kind="code-review"))
-        self.assertEqual(lines, ["claude claude-sonnet-5-5 effort=medium why=matrix-code-review-3,level-3"])
+        self.assertEqual(lines, ["claude claude-sonnet-5-6 effort=medium why=matrix-code-review-3,level-3"])
 
     def test_the_author_family_keeps_reviews_by_a_higher_model(self):
         # docs/specs/higher-model-reviews.md

@@ -207,6 +207,11 @@ BASELINE_BLOBS = {
 # strong default and in every product default cell that named it, at the same effort; Hydrogen stays served.
 REPINNED = {
     "run_choice": (
+        # Decision 45 (23/12/2026): S and O name the 5.6 defaults in the Claude rows and visual path.
+        ('CLAUDE = {"haiku": "claude-haiku-5-5", "sonnet": "claude-sonnet-5-5"'
+         ', "opus": "claude-opus-5-5"}\n',
+         'CLAUDE = {"haiku": "claude-haiku-5-5", "sonnet": "claude-sonnet-5-6"'
+         ', "opus": "claude-opus-5-6"}\n'),
         # Owner decision 12/12/2026 (decision 43): GPT-6.3 Astra replaces 6.2 in every default Astra cell.
         ('TERRA, SOL, ASTRA, LUNA = "gpt-6.1-terra", "gpt-6.2-sol", "gpt-6.2-astra", "gpt-6-luna"\n',
          'TERRA, SOL, ASTRA, LUNA = "gpt-6.1-terra", "gpt-6.2-sol", "gpt-6.3-astra", "gpt-6-luna"\n'),
