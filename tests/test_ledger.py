@@ -1177,7 +1177,7 @@ else:
 
     def test_pick_rank_one_records_fields_and_prints_no_warning(self):
         self.write_matrix_host()
-        result = self.start_picked("claude", "claude-opus-5-5")
+        result = self.start_picked("claude", "claude-opus-5-6")
         self.assertRegex(result.stdout, r"^d\d{8}-\d{6}-[0-9a-f]{4}\n$")
         self.assertEqual(result.stderr, "label: claude opus: demo add page\n")
         rec = self.records()[-1]
