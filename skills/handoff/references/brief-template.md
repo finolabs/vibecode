@@ -91,4 +91,4 @@ The pre-dispatch `brief_check.py` refuses a marked brief if either field has no 
 
 **Test level.** `## Tests to run` has exactly one line `Level: <0 to 4>`, outside code fences; levels 3 and 4 also need a filled `Question:`, `Cost:` and `Stop:` line there. Otherwise the lint prints `warning rule_7_test_level` and still accepts the brief; fix the line before dispatch (advisory). Whether the level fits the change is agent judgment (advisory).
 
-**Unreadable briefs.** `rule_1_unreadable line=1` means the file could not be read safely: unreadable, invalid UTF-8, over 8 MiB, containing NUL, an unsupported escape, a C1 control or a Unicode format character (category Cf, including a zero-width joiner or BOM). One leading BOM is stripped before linting; any later BOM remains unreadable. These characters make a log `not_scanned`.
+**Unreadable briefs.** `rule_1_unreadable line=1` means the file could not be read safely: unreadable, invalid UTF-8, over 8 MiB, containing NUL, an unsupported escape, a C1 control or a Unicode format character (category Cf, including a zero-width joiner or BOM). One leading BOM is stripped before linting; any later BOM remains unreadable.

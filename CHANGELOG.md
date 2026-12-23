@@ -4,6 +4,10 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 ## [Unreleased]
 
+### Fixed
+
+- Scan logs containing Unicode format characters, detect secrets split by those characters, and escape the characters in terminal output.
+
 ## [0.4.2] - 2026-12-22
 
 - The Claude Code auto gate checks Bash branch and worktree starts against the checkout selected by literal Git `-C` paths. A path needing shell expansion, a missing directory or a final directory outside Git gives no decision.

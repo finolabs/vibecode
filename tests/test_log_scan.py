@@ -225,14 +225,39 @@ class LogScanTest(unittest.TestCase):
         self.assertEqual(log_scan.scan(self.log)['status'], 'findings')
         self.assertFalse(key[2:] in self.cli('show', str(self.log))[1], 'normalized secret exposed')
 
-    def test_unsupported_escapes_c1_and_format_characters_refuse(self):
-        samples = [self.planted()[:6] + char + self.planted()[6:]
-                   for char in ('\x1b', '\x1bX', '\x85', '\u200b', '\u200d', '\ufeff')]
-        samples.append(self.planted() + '\x1b[')
+    def test_unsupported_escapes_and_c1_refuse_but_format_characters_scan(self):
+        key = self.planted()
+        samples = [key[:6] + char + key[6:] for char in ('\x1b', '\x1bX', '\x85')]
+        samples.append(key + '\x1b[')
         for text in samples:
             self.write(text)
             self.assertEqual(log_scan.scan(self.log)['status'], 'not_scanned')
             self.assert_output(self.cli('show', str(self.log)), (2, 'not_scanned\n'))
+
+        for char in ('\u200b', '\u200d', '\ufeff'):
+            before = 'ordinary' + char + '\n'
+            for ansi in ('', '\x1b[31m'):
+                split_key = key[:2] + ansi + key[2:6] + char + key[6:]
+                self.write(before + split_key + '\n')
+                result = log_scan.scan(self.log)
+                self.assertEqual(result['status'], 'findings')
+                self.assertIn((2, len(before), len(before) + len(split_key)),
+                              [(hit['line'], hit['start'], hit['end']) for hit in result['hits']])
+                escaped = f'\\u{ord(char):04x}'
+                for flags in ((), ('--full',)):
+                    self.assert_output(self.cli('show', str(self.log), *flags),
+                                       (0, f'ordinary{escaped}\n[REDACTED]\n'))
+                log_scan.redact(self.log, yes=True, digest=result['digest'])
+                self.assert_output(self.log.read_text(), before + '[REDACTED]\n')
+
+    def test_format_characters_in_clean_log_are_visible_in_terminal_views(self):
+        self.write('ordinary\u180e output\u200d continues\u202e\n')
+        expected = 'ordinary\\u180e output\\u200d continues\\u202e\n'
+        self.assert_output(self.cli('scan', str(self.log)), (0, 'no_findings file=1\n'))
+        for flags in ((), ('--full',)):
+            self.assert_output(self.cli('show', str(self.log), *flags), (0, expected))
+        with mock.patch.object(log_scan, 'REPORT_LIMIT', 1):
+            self.assert_output(self.cli('show', str(self.log)), (0, 'no_findings\n' + expected))
 
     def test_additional_secret_forms_and_safe_names(self):
         value = 'fixture' * 4
@@ -310,7 +335,7 @@ class LogScanTest(unittest.TestCase):
         self.write('\ufeffordinary\n')
         self.assertEqual(log_scan.scan(self.log)['status'], 'no_findings')
         self.write('\ufeff\ufeffordinary')
-        self.assertEqual(log_scan.scan(self.log)['status'], 'not_scanned')
+        self.assert_output(self.cli('show', str(self.log)), (0, '\\ufeff\\ufeffordinary'))
 
     def test_match_cap_redacts_whole_log(self):
         self.write((self.planted() + '\n') * sp.MAX_MATCHES)
