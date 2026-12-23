@@ -81,6 +81,21 @@ class LogScanTest(unittest.TestCase):
             self.assertEqual(warning.getvalue(),
                              "refused: the log is outside this repository's run-log folders\n")
 
+    def test_known_claude_metadata_requires_both_name_and_shape(self):
+        import json
+        import random
+        fields = {'session_id': '99af3669-425b-495f-8ea5-2ed179780a88',
+                  'credential_expires_at': '2026-12-23T10:42:00.000Z'}
+        self.write(json.dumps({'type': 'result', 'is_error': False, **fields}))
+        self.assertEqual(log_scan.scan(self.log)['status'], 'no_findings')
+        random_value = ''.join(random.Random(7).choices('abcdefghijklmnopqrstuvwxyz0123456789', k=40))
+        for name, value in fields.items():
+            for other in (random_value, value + '-extra'):
+                self.write(json.dumps({name: other}))
+                self.assertEqual([hit['kind'] for hit in log_scan.scan(self.log)['hits']], ['named_token'])
+        with self.assertRaises(ValueError):
+            sp.findings('ordinary\u200b output')
+
     def test_an_empty_log_is_not_scanned(self):
         self.write(b'')
         self.assertEqual(log_scan.scan(self.log)['status'], 'not_scanned')

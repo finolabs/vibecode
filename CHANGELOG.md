@@ -10,6 +10,7 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 ### Fixed
 
+- Claude result logs stop flagging UUID session IDs and ISO 8601 credential expiry timestamps as named tokens.
 - Verification refusals name missing options or the invalid brief, evidence, checkout or receipt storage.
 - Brief lint warns when a verification command omits required options.
 - Routing skips an install for up to 60 minutes after a recorded login or sandbox block and explains the drop.
