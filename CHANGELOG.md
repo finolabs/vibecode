@@ -4,6 +4,10 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 ## [Unreleased]
 
+### Changed
+
+- The host config template has places for plugin builds, several installs of one family and models each agent offers.
+
 ## [0.4.2] - 2026-12-22
 
 - The Claude Code auto gate checks Bash branch and worktree starts against the checkout selected by literal Git `-C` paths. A path needing shell expansion, a missing directory or a final directory outside Git gives no decision.
