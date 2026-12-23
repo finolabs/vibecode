@@ -24,6 +24,13 @@ Durable, never `/tmp` or a session scratchpad. Default: `.finolabs/` at the main
 
 Brief preamble that lets a delegated agent skip its own workflow entry read: "<preamble text>".
 
+## Plugin builds
+
+- Development build, run from a checkout: <install → checkout path>.
+- Published release: <install → catalog or release tag>.
+
+After each release, pin the new tag in the catalog the released installs use, then update each of them (`/update`) and check the version in the host's own plugin list.
+
 ## Dispatch marker
 
 Each headless command below passes the id printed by `ledger.py start` with the wrapper’s `--dispatch-id` option. Use the recorded absolute executable path. A saved shell-function or third-party launcher that lacks an executable record can still use its inherited dispatch id in 0.4.0. `delegate_env.py` requires an unused start for the routed agent and install, and checks the model when the command takes one. Usage metrics also use the id to identify delegated sessions. It is a short label and carries no task data.
@@ -43,6 +50,7 @@ Optional recipe (advisory, agent judgment). Confirm the knowledge server name on
 
 - First lint the brief with `brief_check.py` from `handoff`; set `umask 077` and create the private log folder as the common procedure in `agents.md` requires; the wrapper checks its mode. Headless command: python3 -I <delegate skill folder>/scripts/delegate_env.py --family claude --dispatch-id <id> --hard-cap-minutes <minutes> -- claude -p "$(cat "$B")" --model <full model id> --effort <effort> --output-format json --max-turns <n> --max-budget-usd <cap> --allowedTools "<tools the brief needs>" < /dev/null > "<log stem>.json" 2> "<log stem>.err"; add `--no-session-persistence` for a one-shot run (review, advice, a small task with no rework round expected).
 - Allowed models: <full model ids>.
+- Installs: <label → config folder, how it starts, quota label>. An install behind a gateway starts through the launcher that sets its gateway (for example the user's shell function); a command that only sets `CLAUDE_CONFIG_DIR` reaches no gateway and reports "Not logged in". Installs of one family are used in the decision matrix's order, and `route_pick.py` drops a later install while an earlier one is eligible.
 - With the shared sandbox on: the same command with its shared sandbox form (`agents/claude-code.md`).
 - How task sessions start on this host: <desktop app session tools | `claude -p` headless>.
 - Session title convention: <`<emoji> <project> <scope>: <activity>` as `tidy` says, or this machine's own>.
@@ -62,6 +70,7 @@ python3 -I <delegate skill folder>/scripts/delegate_env.py --family codex --disp
 ```
 
 - Allowed models: <list>.
+- Installs: <label → home folder (CODEX_HOME), executable or wrapper, workspace, quota label>.
 - One-shot runs (reviews, advice, small tasks with no rework round expected): add `--ephemeral` after `exec`, so no session file is saved.
 - Reviews and advice: `-s read-only`, or `python3 -I <delegate skill folder>/scripts/delegate_env.py --family codex --dispatch-id <id> --hard-cap-minutes <minutes> -- codex exec review --ephemeral -m <model> -c model_reasoning_effort=<effort> --base <branch> < /dev/null > "<log stem>.log" 2>&1`.
 - With the shared sandbox on: the same command with its shared sandbox form (`agents/codex.md`) in place of `-s`, `--add-dir` and the network overrides.
@@ -73,7 +82,7 @@ python3 -I <delegate skill folder>/scripts/delegate_env.py --family codex --disp
 - Desktop command: FNL_DISPATCH_ID=<id> python3 -I <delegate skill folder>/scripts/delegate_env.py --hard-cap-minutes <minutes> --family antigravity -- <recorded node> <recorded desktop.mjs> ... --via desktop > "<log stem>.log" 2>&1, with no `--model` (the app's model; the ledger records `--model app`).
 - First lint with `brief_check.py` from `handoff`; set `umask 077` and create the private log folder as the common procedure in `agents.md` requires; the wrapper checks its mode. Fallback command: python3 -I <delegate skill folder>/scripts/delegate_env.py --family antigravity --dispatch-id <id> --hard-cap-minutes <minutes> -- agy -p "$(cat "$B")" --model <model id with its effort suffix> --mode accept-edits --output-format json --print-timeout 30m > "<log stem>.json" 2> "<log stem>.err".
 - With the shared sandbox on: the fallback command with its shared sandbox form (`agents/antigravity.md`).
-- Allowed models and their pools: <list>.
+- Allowed models and their pools: <list>. Routing refuses a model `agy models` no longer offers (0.4.2 and later); record a new model with `/setup scan`, then change the matrix with `/setup delegation`.
 - For runs outside the shared sandbox, per-run settings file with allow-rules: <path>. Global allow-rules: <file path and the command prefixes allowed>. Everything else is soft-denied.
 - Rules the user granted per repository (test and check commands), as a record only: the grant itself lives in Antigravity's settings or the user's answer. <repository: literal commands, date approved>.
 
