@@ -4,26 +4,26 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 ## [Unreleased]
 
+## [0.4.3] - 2026-12-23
+
 ### Added
 
-- Require one complete drift review table per version in the release record before a release pull request can merge into `main`. [Release drift check](docs/specs/release-drift-check.md)
-- Before a Claude Code run in the shared sandbox, `delegate_env.py` checks with one short fast-model call that the install can work there. After a login error it lets the program renew its login once outside the sandbox and checks again. A failure refuses the run and names the cause, so routing can move on. A pass counts for four hours per install, version and policy. [Sandbox reliability](docs/specs/sandbox-reliability.md)
+- Release pull requests into `main` require one complete drift review table. [Release drift check](docs/specs/release-drift-check.md)
+- Wrapped Claude Code runs check the install with a short fast-model call before launch. A login error triggers one renewal attempt outside the sandbox and a retry inside. A pass counts for four hours for the same install, versions and policy.
 
 ### Changed
 
-- The host config template has places for plugin builds, several installs of one family and models each agent offers.
-- Claude Code defaults to Opus and Sonnet 5.6 at the existing efforts. Saved matrices can still route to 5.5.
+- The host config template records development and published builds, multiple installs per family and offered models.
+- Claude Code defaults to Opus and Sonnet 5.6 at the existing efforts. Saved matrices keep their model selections. To switch, run `/setup scan` and then `/setup delegation`.
 
 ### Fixed
 
-- Only no-limits gateway installs move behind installs with fresh usable quota. An ordinary Claude install that reads "no plan limits" keeps its slot in the confirmed row order.
-- The ledger confirms a recorded finish when its log scan has findings or did not complete.
-- Claude result logs stop flagging UUID session IDs and ISO 8601 credential expiry timestamps as named tokens.
-- Verification refusals name missing options or the invalid brief, evidence, checkout or receipt storage.
-- Brief lint warns when a verification command omits required options.
-- Routing skips an install for up to 60 minutes after a recorded login or sandbox block and explains the drop.
-- Scan, show and redact logs directly in the current, named or main checkout’s private run-log folder. An outside path reports the reason.
-- Scan logs containing Unicode format characters, detect secrets split by those characters, and escape the characters in terminal output.
+- Within a routing row, only no-limits gateways move behind installs with fresh usable quota. Other installs keep their row position under this rule.
+- Routing skips an install for up to 60 minutes after a recorded login or sandbox block and explains why.
+- Log scan, show and redact use the same private run-log folders as ledger finish. Logs elsewhere receive a refusal with the reason.
+- Log scans handle Unicode format characters, including secrets split by them. Terminal views escape those characters and scans accept UUID session IDs and ISO 8601 credential expiry timestamps.
+- The ledger confirms that it recorded a finish even when the log scan found something or could not scan the log.
+- Verification refusals identify missing options or the invalid input. Brief lint warns when the final verification command omits a required option.
 
 ## [0.4.2] - 2026-12-22
 
@@ -1209,7 +1209,8 @@ First public release.
 - Privacy notice, terms of use, issue and pull request templates, Dependabot and a validate workflow.
 - MIT license, contributing guide, security policy, Contributor Covenant 2.1 code of conduct, and contributor agent context in `CLAUDE.md`.
 
-[Unreleased]: https://github.com/finolabs/vibecode/compare/v0.4.2...HEAD
+[Unreleased]: https://github.com/finolabs/vibecode/compare/v0.4.3...HEAD
+[0.4.3]: https://github.com/finolabs/vibecode/compare/v0.4.2...v0.4.3
 [0.4.2]: https://github.com/finolabs/vibecode/compare/v0.4.1...v0.4.2
 [0.4.1]: https://github.com/finolabs/vibecode/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/finolabs/vibecode/compare/v0.3.7...v0.4.0
