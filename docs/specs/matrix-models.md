@@ -83,3 +83,4 @@ Example (the owner's rules):
 
 - Hydrogen (owner, 14/11/2026): design and video work first, at level 4 or above; it codes well, but code at level 4 or above goes to Argon.
 - Helium (owner, 19/12/2026): `gemini-helium`, released 18/12/2026, replaces Hydrogen wherever the product defaults name the family's strong model, at the same efforts, and ranks level with it; Hydrogen stays served, so a rule or matrix that names it still works. Decision 44 of [decision-matrix.md](decision-matrix.md) names the cells.
+- Claude 5.6 (owner, 23/12/2026) supplies the Claude strong and frontier defaults at the existing efforts. Sonnet and Opus 5.5 remain served at the same ranks. The benchmark evidence still covers the 5.5 models. See decision 45 of [decision-matrix.md](decision-matrix.md).

@@ -952,6 +952,17 @@
           "text": "Codex now gives one handover reminder before automatic compaction. Open /hooks in a new session after the refresh to trust the updated plugin hooks."
         }
       ]
+    },
+    {
+      "version": "0.4.3",
+      "items": [
+        {
+          "id": "0.4.3/claude-5-6-defaults",
+          "kind": "setup",
+          "text": "A saved matrix keeps the models it names. To move to Claude Opus and Sonnet 5.6, run /setup scan, then /setup delegation. Keep Opus 5.5 if your organization cannot use 30-day data retention and is ineligible for zero data retention.",
+          "setup": "/setup delegation"
+        }
+      ]
     }
   ]
 }
