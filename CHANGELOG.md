@@ -1188,7 +1188,8 @@ First public release.
 - Privacy notice, terms of use, issue and pull request templates, Dependabot and a validate workflow.
 - MIT license, contributing guide, security policy, Contributor Covenant 2.1 code of conduct, and contributor agent context in `CLAUDE.md`.
 
-[Unreleased]: https://github.com/finolabs/vibecode/compare/v0.4.1...HEAD
+[Unreleased]: https://github.com/finolabs/vibecode/compare/v0.4.2...HEAD
+[0.4.2]: https://github.com/finolabs/vibecode/compare/v0.4.1...v0.4.2
 [0.4.1]: https://github.com/finolabs/vibecode/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/finolabs/vibecode/compare/v0.3.7...v0.4.0
 [0.3.7]: https://github.com/finolabs/vibecode/compare/v0.3.6...v0.3.7
