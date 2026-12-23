@@ -104,7 +104,7 @@ def roles_words(families=ALL_FAMILIES, text=None):
         if not isinstance(text, str):
             raise ValueError("host")
         import decision_matrix
-        roles, posting = config.read_roles(text, decision_matrix.load_source(text)), config.read_posting(text)
+        roles, posting = config.read_roles(text, decision_matrix.load_source(text)), config.posting_states(text)
         parts = []
         for key in keys:
             allowed = ("host", "jev") if key == "judge" else ALL_FAMILIES

@@ -418,6 +418,14 @@ def posting_summary(text):
     return settings.matrix_posting_summary(settings.snapshot_for(text))
 
 
+def proven_posting(summary):
+    """The recorded words, with `yes` for a family whose accepted review in the ledger has a posted comment."""
+    from review_config import posted_families
+    states = dict(entry.split(' ') for entry in summary.split(', ')) if summary != 'not recorded' else {}
+    states.update({family: 'yes' for family in sorted(posted_families() - {'zcode'}) if states.get(family) != 'no'})
+    return ', '.join(f'{family} {state}' for family, state in states.items()) or 'not recorded'
+
+
 def table(matrix):
     lines = ['| Agent | Levels | Works on | Model | Roles |', '| --- | --- | --- | --- | --- |']
     for name, entry in matrix.agents.items():
@@ -483,7 +491,7 @@ def show():
         return 3
     print('\n'.join(table(matrix) + rules(matrix)))
     print(f'Judge: {matrix.judge}')
-    print(f'Review posting: {posting_summary(text)}')
+    print(f'Review posting: {proven_posting(posting_summary(text))}')
     if matrix.retired:
         # Reported once per reading (0.4.0); applying the matrix again writes `advisor` in its place.
         print('Retired: navigator role, read as advisor')

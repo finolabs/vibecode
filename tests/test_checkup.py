@@ -84,6 +84,18 @@ class CheckupTest(unittest.TestCase):
     def posting_rows(self):
         return [row for row in self.data()["setup"] if row["check"] == "antigravity posting rule"]
 
+    def test_an_old_standing_relay_line_is_reported_for_removal(self):
+        name = "standing relay line"
+        self.write(self.repo / "CLAUDE.md", "## Reviews\n\nReviewers post their own reviews, replacing the standing relay.\n"
+                                            "```\nStanding relay (owner): an example\n```\n")
+        self.assertEqual([row for row in self.data()["setup"] if row["check"] == name], [])
+        self.write(self.repo / "AGENTS.md", "## Reviews\n\n- **Standing relay** (owner, 2026-11-02): synthetic rule\n")
+        row = self.setup_item(name)
+        self.assertEqual(row["status"], "outdated")
+        self.assertIn("AGENTS.md", row["reason"])
+        self.assertIn("/setup instructions", row["reason"])
+        self.assertNotIn("synthetic rule", row["reason"])
+
     def test_dispatch_rules_warn_for_present_families_without_current_rules(self):
         import claude_rules_setup
         home = self.home / '.claude'

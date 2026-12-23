@@ -194,10 +194,27 @@ class IndependentMergeTest(unittest.TestCase):
                 ok, lines = self.evaluate(fam("claude", posted={"codex"}), data)
                 self.assertFalse(ok)
                 self.assertTrue(any("names no reviewing family" in line for line in lines), lines)
-        for second in ("Reviewer: codex", "Reviewer: codex model=x", "Reviewer: codex; relayed by claude",
-                       "Reviewer: codex, relayed", "Reviewer: codex (relayed)"):
+        for second in ("Reviewer: codex", "Reviewer: codex model=x", "Reviewer: codex; note", "Reviewer: codex (note)"):
             with self.subTest(second=second):
                 self.assertEqual(mc.reviewer_family(second), "codex")
+
+    def test_a_relayed_comment_counts_for_no_kind_and_is_named_in_one_line(self):
+        for second in ("Reviewer: codex; relayed by claude", "Reviewer: codex (Relay)"):
+            for kinds in (("code", "security", "ui"), ("docs",)):
+                for independent in (False, True):
+                    with self.subTest(second=second, kinds=kinds, independent=independent):
+                        data = pr(comments=[comment(marker(kind, "APPROVE") + "\n" + second) for kind in kinds])
+                        ok, lines = mc.evaluate(data, lambda who: who in WRITERS, adopted=False, independent=independent,
+                                                families=fam("claude", posted={"codex"}), required=set(kinds))
+                        self.assertFalse(ok)
+                        for kind in kinds:
+                            self.assertIn(f"BLOCK {kind} review: no counted verdict for this head", lines)
+                        self.assertEqual([line for line in lines if "relayed" in line], [
+                            f"note  relayed reviews do not count ({', '.join(kinds)}): the family that wrote a review posts it"])
+        own = [comment(marker(kind, "APPROVE") + "\nReviewer: codex") for kind in ("code", "security")]
+        ok, lines = mc.evaluate(pr(comments=own), lambda who: who in WRITERS, adopted=False)
+        self.assertTrue(ok, lines)
+        self.assertFalse([line for line in lines if "relayed" in line])
 
     def test_a_required_ui_review_needs_an_independent_reviewer(self):
         # Security review of PR 418: every required kind, ui included, is checked for independence.

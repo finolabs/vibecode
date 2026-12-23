@@ -4,6 +4,7 @@
 Setup alone writes these sections after confirmation. Invalid sections grant no
 roles or posting capability. Dates describe checks, not permission or access.
 """
+import json
 import re
 import sys
 from pathlib import Path
@@ -11,6 +12,7 @@ from pathlib import Path
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import assignments as am
+import data_root
 import settings
 from review_limits import host_text
 
@@ -108,6 +110,40 @@ def read_roles(text, source=None):
 
 def read_posting(text, today=None):
     return settings.review_posting(settings.snapshot_for(text), today)
+
+
+def posting_states(text, today=None):
+    """`read_posting`, with `yes` for each family that has proved it: its accepted review in the local ledger recorded
+    a posted comment (`ledger.py finish --review-url`). A recorded `no` stays."""
+    posting = read_posting(text, today)
+    return {**posting, **{family: "yes" for family in posted_families() if posting.get(family) != "no"}}
+
+
+def posted_families():
+    """Families with an accepted, posted review in the local ledger; an unreadable ledger or line proves nothing."""
+    try:
+        text = data_root.read_data("ledger.jsonl", 16 * 1024 * 1024).decode()
+    except (OSError, ValueError):
+        return set()
+    starts, found = {}, set()
+    for line in text.split("\n"):
+        if '"review' not in line:  # a review start holds the kind, its finish the comment fields
+            continue
+        try:
+            record = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(record, dict) or not isinstance(record.get("id"), str):
+            continue
+        if record.get("event") == "start" and record.get("kind") == "review":
+            agent = record.get("agent")
+            starts[record["id"]] = record.get("coordinator", "claude") if agent == "subagent" else agent
+        elif (record.get("event") == "finish" and record.get("outcome") == "accepted"
+              and record.get("review_posted") is True and record.get("review_comments")
+              and record.get("accept_unverified") is not True):
+            agent = starts.get(record["id"])
+            found.update(family for family in FAMILIES if isinstance(agent, str) and agent.startswith(family))
+    return found
 
 
 def security_fallback(text, today=None):

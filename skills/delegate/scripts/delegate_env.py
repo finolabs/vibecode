@@ -13,11 +13,13 @@ of its worker taken before the child started. Failures are silent.
 
 With the opt-in shared sandbox on (`sandbox_policy.py`), a covered child runs inside `srt` or is refused, and a Claude
 Code run also when its self-test there fails (`sandbox_self_test.py`). An argument that turns a host's own sandbox off
-is refused for every run outside it.
+is refused for every run outside it. Inside it, a review run started without what it needs to post its own review is
+refused before its log files exist.
 """
 import argparse
 from contextlib import ExitStack, redirect_stderr, suppress
 import hashlib
+import json
 import os
 from pathlib import Path
 import re
@@ -255,6 +257,59 @@ class RouteRefused(ValueError):
 
 class EffortRefused(RouteRefused):
     """The transport or command cannot run the selected review effort."""
+
+
+class ReviewRefused(ValueError):
+    """A review run in the shared sandbox lacks what it needs to post; the message is a fixed text."""
+
+
+def review_posting_gap(family, argv):
+    """What a review run in the shared sandbox must change to post its own review, as a fixed text, or None. The
+    sandbox is the boundary there, so a host's own prompts or sandbox would only stop the post."""
+    settings = sandbox_policy.configuration()
+    if (settings is None or sandbox_policy.desktop_command(family, argv, settings)
+            or not sandbox_policy.covers(family, argv)):
+        return None
+    command = sandbox_policy.agent_command(argv)
+    if family == 'antigravity':
+        if '--dangerously-skip-permissions' not in command:
+            return 'add --dangerously-skip-permissions'
+        if not any(terminal_sandbox_off(value) for value in sandbox_policy.values(command, *sandbox_policy.SETTINGS_NAMES)):
+            return 'add --settings with enableTerminalSandbox: false'
+    elif family == 'codex':
+        if '--dangerously-bypass-approvals-and-sandbox' not in command:
+            return 'add --dangerously-bypass-approvals-and-sandbox'
+    elif family == 'claude':
+        if 'plan' in sandbox_policy.values(command, '--permission-mode'):
+            return 'remove --permission-mode plan'
+        tools = allowed_tools(command)
+        if tools is not None and not re.search(r'(?:^|[\s,])Bash(?:$|[\s,(])', tools):
+            return 'add Bash in --allowedTools'
+    return None
+
+
+def terminal_sandbox_off(value):
+    """Whether an Antigravity `--settings` value (inline JSON or a file) turns its terminal sandbox off."""
+    try:
+        text = value if value.lstrip().startswith('{') else sandbox_policy.settings_file(value).decode()
+        return json.loads(text).get('enableTerminalSandbox') is False
+    except (OSError, ValueError, AttributeError, RecursionError):
+        return False
+
+
+def allowed_tools(command):
+    """Every tool the Claude command allows, as one text; None when it gives no such option. The option takes all the
+    words up to the next option."""
+    names, found, taking = ('--allowedTools', '--allowed-tools'), None, False
+    for word in command:
+        name, joined, value = word.partition('=')
+        if word.startswith('-'):
+            taking = name in names
+            if taking:
+                found = [*(found or []), *([value] if joined else [])]
+        elif taking:
+            found.append(word)
+    return None if found is None else ' '.join(found)
 
 
 def launch_install(family, program, folder):
@@ -657,6 +712,8 @@ def main():
         names, explicit = environment_options(args.family, config_dir=args.claude_config_dir, codex_home=args.codex_home)
         folder = explicit.get('CODEX_HOME', explicit.get('CLAUDE_CONFIG_DIR'))
         route = validate_dispatch(args.family, argv, folder, launch, ident or '')
+        if route[1].get('kind') == 'review' and (gap := review_posting_gap(args.family, argv)):
+            raise ReviewRefused(gap)  # before the log files, so the same id can start again
         child_logs = {}
         if args.save_log:
             child_logs = open_run_logs(args.family, ident, route[1], launch)
@@ -729,6 +786,9 @@ def main():
         return NAME_REFUSED
     except EffortRefused:
         print('delegate_env: refused: the command must honor the selected review effort', file=sys.stderr)
+        return REFUSED
+    except ReviewRefused as refusal:
+        print(f'delegate_env: refused: this review run could not post its own review; {refusal}', file=sys.stderr)
         return REFUSED
     except RouteRefused:
         print('delegate_env: refused: use an open dispatch id and its routed agent, install and model', file=sys.stderr)

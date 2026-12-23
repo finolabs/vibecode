@@ -309,15 +309,12 @@ class AfkRepositoriesTest(AfkBase):
         self.load()
         import away_lease
         from tests.test_merge_check_fallback import mc
-        from tests.test_post_review import post
 
         # Exercise their lease and identity readers, without querying a forge or a live review configuration.
         checkout = self.home / 'unknown'
         checkout.mkdir()
         (checkout / '.git').symlink_to(self.repo / '.git')
         head = 'a' * 40
-        body = f'<!-- fnl-review kind=security head={head} verdict=APPROVE -->\nReviewer: antigravity (relayed)\n'
-        relay = ('antigravity', 'codex', 'lease-security')
         for cwd, repo, covered in ((self.repo, 'example/demo', True), (self.repo, 'example/other', False),
                                    (self.other, 'example/other', False), (checkout, 'example/demo', False),
                                    (self.home, 'example/demo', False)):
@@ -327,11 +324,5 @@ class AfkRepositoriesTest(AfkBase):
                     patch.object(mc, 'open_fallback', return_value=(True, 'covered')):
                 self.assertEqual(mc.fallback({}, 'codex', {'authors': ['codex']}, None, {}, repo=repo)[0], covered)
                 self.assertEqual(away_lease.record_merge_ok(f'github.com/{repo}', 1, head, time.time()), covered)
-                if covered:
-                    self.assertEqual(post.check_relay(body, relay, cwd, f'github.com/{repo}')['authority'],
-                                     'lease-security')
-                else:
-                    with self.assertRaisesRegex(ValueError, 'no live away lease'):
-                        post.check_relay(body, relay, cwd, f'github.com/{repo}')
         receipts = json.loads((self.state / 'merge-ok.json').read_text())
         self.assertEqual([entry['repo'] for entry in receipts], ['github.com/example/demo'])

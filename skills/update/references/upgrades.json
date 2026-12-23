@@ -910,16 +910,8 @@
           "text": "Optional, off by default: one branch per version and development builds on your machine.",
           "setup": "/setup release"
         },
-        {
-          "id": "0.4.0/status-report",
-          "kind": "info",
-          "text": "/status reports progress in chat; /status purge removes old dashboard files and usage data."
-        },
-        {
-          "id": "0.4.0/stricter-dispatch",
-          "kind": "info",
-          "text": "Update scripts and kept briefs: ledger.py start needs --level and the routed install; finish reviews with --actual-model <id>; briefs need the worker and foreground rules."
-        }
+        {"id": "0.4.0/status-report", "kind": "info", "text": "/status reports progress in chat; /status purge removes old dashboard files and usage data."},
+        {"id": "0.4.0/stricter-dispatch", "kind": "info", "text": "Update scripts and kept briefs: ledger.py start needs --level and the routed install; finish reviews with --actual-model <id>; briefs need the worker and foreground rules."}
       ]
     },
     {
@@ -940,28 +932,15 @@
     {
       "version": "0.4.2",
       "items": [
-        {
-          "id": "0.4.2/claude-background-compaction",
-          "kind": "setup",
-          "text": "Claude Code nudge gone. /setup compaction proposes autoCompactWindow. /setup output is now /setup shorten.",
-          "setup": "/setup compaction"
-        },
-        {
-          "id": "0.4.2/codex-hook-trust",
-          "kind": "hook",
-          "text": "Codex now gives one handover reminder before automatic compaction. Open /hooks in a new session after the refresh to trust the updated plugin hooks."
-        }
+        {"id": "0.4.2/claude-background-compaction", "kind": "setup", "text": "Claude Code nudge gone. /setup compaction proposes autoCompactWindow. /setup output is now /setup shorten.", "setup": "/setup compaction"},
+        {"id": "0.4.2/codex-hook-trust", "kind": "hook", "text": "Codex now gives one handover reminder before automatic compaction. Open /hooks in a new session after the refresh to trust the updated plugin hooks."}
       ]
     },
     {
       "version": "0.4.3",
       "items": [
-        {
-          "id": "0.4.3/claude-5-6-defaults",
-          "kind": "setup",
-          "text": "Claude 5.5 stays. For 5.6: /setup scan, then /setup delegation. Keep Opus 5.5 without 30-day or zero retention. Dispatch rules: /setup delegation. Use --brief-file --save-log.",
-          "setup": "/setup delegation"
-        }
+        {"id": "0.4.3/claude-5-6-defaults", "kind": "setup", "text": "Claude 5.5 stays. For 5.6: /setup scan, then /setup delegation. Keep Opus 5.5 without 30-day or zero retention. Dispatch rules: /setup delegation. Use --brief-file --save-log.", "setup": "/setup delegation"},
+        {"id": "0.4.3/standing-relay", "kind": "setup", "text": "Each family posts its own reviews. Remove an old \"Standing relay\" line from your context files.", "setup": "/setup instructions"}
       ]
     }
   ]

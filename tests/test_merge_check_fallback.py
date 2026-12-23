@@ -52,7 +52,7 @@ class SameFamilyFallbackTest(unittest.TestCase):
         self.files = [{"filename": "docs/notes.md"}]
 
     def data(self, second=None, trigger="none"):
-        second = self.LINE + " relayed by the coordinator" if second is None else second
+        second = self.LINE if second is None else second
         return pr(comments=[comment(marker("code", "APPROVE") + "\n" + second),
                             comment(marker("security", "APPROVE") + "\n" + second)],
                   body=f"Summary\n<!-- fnl-router depth=NORMAL trigger={trigger} -->\n")
@@ -97,7 +97,7 @@ class SameFamilyFallbackTest(unittest.TestCase):
         """Code and security markers per (model, verdict, time); a None model leaves the model out of the line."""
         comments = []
         for model, verdict, at in reviews:
-            second = self.LINE + (f" model={model}" if model else "") + " relayed by the coordinator"
+            second = self.LINE + (f" model={model}" if model else "")
             for kind in ("code", "security"):
                 comments.append(comment(marker(kind, verdict) + "\n" + second, at=at))
         return pr(comments=comments, body="Summary\n<!-- fnl-router depth=NORMAL trigger=none -->\n")
@@ -876,7 +876,7 @@ class OpenLeaseFallbackTest(SameFamilyFallbackTest):
     def test_a_role_reviewer_may_name_itself(self):
         # A non-author role's marker may carry its own `Reviewer:` line; only a fallback line of another family refuses.
         self.roles = {"judge": "host", "code review": "codex", "security review": "claude"}
-        data = pr(comments=[comment(marker("code", "APPROVE") + "\nReviewer: codex, relayed by the coordinator"),
+        data = pr(comments=[comment(marker("code", "APPROVE") + "\nReviewer: codex, in its own run"),
                             comment(marker("security", "APPROVE") + "\n" + self.LINE)], body=ROUTED)
         ok, lines = self.evaluate(data)
         self.assertTrue(ok, lines)

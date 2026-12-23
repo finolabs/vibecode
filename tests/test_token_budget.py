@@ -112,7 +112,7 @@ SCENARIOS = {
         "review-gate/references/routing-and-posting.md",
         "review-gate/references/reviewers.md",
         "review-gate/references/convergence.md",
-        "review-gate/references/relay-and-posting-setup.md",
+        "review-gate/references/posting-setup.md",
         "review-gate/references/rework.md",
         "verify/SKILL.md",
     ]),

@@ -599,6 +599,19 @@ def retired_evidence(paths, reader=read):
                 "none in readable known context files; runtime loading unverified")
 
 
+STANDING_RELAY = re.compile(r"[\s>*_-]*standing relay\b", re.I)
+
+
+def standing_relay_evidence(paths, reader=read):
+    """One row only when a repository context file still opens a line with the retired "Standing relay" rule."""
+    names = [path.name for path in paths for status, text in [reader(path)] if status == "ok"
+             and any(STANDING_RELAY.match(line) for _, line in unfenced(text))]
+    if not names:
+        return []
+    return [item("standing relay line", "outdated", ", ".join(names) + ": each family posts its own reviews since 0.4.3; "
+                 "/setup instructions removes the line after a preview and your yes")]
+
+
 def renamed_evidence(paths, reader=read):
     """One row only when a readable instruction file names a skill by its old fnl- name."""
     found = sorted({name for path in paths for status, text in [reader(path)] if status == "ok"
@@ -1882,6 +1895,7 @@ def collect(payload=False):
             *posting_rule_evidence(home), *dispatch_rule_evidence(claude_home, sandbox),
             retired_evidence([*user_context, *context], reader=context_read),
             *renamed_evidence([*user_context, *context], reader=context_read),
+            *standing_relay_evidence(context, reader=context_read),
             item("effective settings", "ok", "delegation mode=" + settings["delegation_mode"] +
                  "; routing=" + settings["routing"] + "; auto gate=" + settings["auto_gate"] +
                  "; load guard=" + load_guard + "; shared sandbox=" + sandbox +

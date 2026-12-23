@@ -25,6 +25,8 @@ The first-parent pull requests landed in this order. The #679 hotfix is included
 
 - [Sandbox reliability, part C](sandbox-reliability.md#part-c-claude-code-auto-mode-denies-a-delegated-launch) moves brief and log handling into the wrapper so headless launches match the Claude Code dispatch rules offered in Default setup.
 
+- Reviewers post their own reviews (owner decision, 23/12/2026). The relay options, receipts, setup question and rule are gone, a relayed comment counts for no review kind, and a shared-sandbox review run that could not post is refused before it starts. After a run without its post, one short run of the same family posts the report, then the next eligible family reviews.
+
 ## Release gate
 
 - [ ] Merge the headless launch and Default dispatch permissions into the version branch.
@@ -40,9 +42,9 @@ The rows compare the release branch to `v0.4.2`. Diagram rows cover both themes.
 
 | Place | Result |
 | --- | --- |
-| `CLAUDE.md: ## Agent skills` | checked: router entry, help and review posting still match; the new gate lives in the repository checks. |
-| `PRIVACY.md` | changed in #686 |
-| `README.md` | changed in #686 |
+| `CLAUDE.md: ## Agent skills` | checked: router entry, help and review posting still match; the relay rule changed only under Reviews. |
+| `PRIVACY.md` | checked: no longer lists the relay receipt or event, and says lines from older versions stay until the retention removes them. |
+| `README.md` | checked: covers each family posting its own review and the refusal of a review run that could not post. |
 | `docs/diagrams/afk-mechanism.html` | checked: lease intake, credential floor, decision ladder and the named quota grant still match. |
 | `docs/diagrams/assignment-matrix.html` | changed in #687 |
 | `docs/diagrams/away-decision-sequence.html` | checked: the ladder, permission replay and one-start grant still match. |
@@ -56,18 +58,19 @@ The rows compare the release branch to `v0.4.2`. Diagram rows cover both themes.
 | `docs/how-it-compares.md` | changed in #686 |
 | `rules/AGENTS.md` | checked: the headless brief exception, receipt acceptance and version-flow pointer still match. |
 | `skills/delegate/references/host-template.md` | checked: headless templates link to the commands that use the private brief and log options. |
-| `skills/help/references/map.md` | checked: names the wrapper and dispatch rule writer. |
+| `skills/help/references/map.md` | checked: names the wrapper, its review refusal and dispatch rule writer; the relay options and receipt are gone. |
 | `skills/help/references/skills/coding-router.md` | changed in #686 |
 | `skills/help/references/skills/delegate.md` | checked: describes the same headless command and links to the denial procedure. |
 | `skills/help/references/skills/handoff.md` | changed in #686 |
 | `skills/help/references/skills/help.md` | checked: help still directs users to the same maps and skill pages; the new recovery instructions live in troubleshooting. |
-| `skills/help/references/skills/review-gate.md` | changed in #686 |
-| `skills/help/references/skills/setup.md` | checked: covers the Default dispatch permission preview and Advanced removal. |
+| `skills/help/references/skills/review-gate.md` | checked: says each family posts its own review and what follows a run without its post. |
+| `skills/help/references/skills/setup.md` | checked: covers the Default dispatch permission preview and Advanced removal, and never described the removed relay question. |
+| `skills/help/references/skills/status.md` | checked: the page never listed relay events; stored lines still read. |
 | `skills/help/references/skills/update.md` | checked: host update commands still install the official release and the checklist supplies the model upgrade guidance. |
 | `skills/help/references/skills/verify.md` | changed in #686 |
 | `skills/help/references/tips.md` | checked: sandbox enablement and write and network limits still match; the preflight runs at launch. |
-| `skills/help/references/troubleshooting.md` | checked: covers wrapper refusals and Claude Code auto mode denials separately. |
-| `skills/setup/references/check.md` | checked: describes missing and stale dispatch rule warnings. |
+| `skills/help/references/troubleshooting.md` | checked: covers wrapper refusals, the review posting refusal, the standing relay row and Claude Code auto mode denials separately. |
+| `skills/setup/references/check.md` | checked: describes missing and stale dispatch rule warnings and the standing relay row. |
 | `skills/setup/references/instructions/contract-template.md` | checked: the test and receipt boundary, release grouping and quota exception are still valid. |
 | `skills/setup/references/instructions/work-tracking-block.md` | checked: task, checkout and pull request tracking do not depend on routing or scanner internals. |
-| `skills/update/references/upgrades.json` | checked: the 0.4.3 note covers the Claude model update and the dispatch permissions and launch form. |
+| `skills/update/references/upgrades.json` | checked: the 0.4.3 notes cover the Claude model update, the dispatch permissions and launch form, and removing an old Standing relay line. |
