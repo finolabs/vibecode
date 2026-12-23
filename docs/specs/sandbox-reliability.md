@@ -1,6 +1,8 @@
 # Sandbox reliability
 
-Status: part A approved by the owner on 23/12/2026 ("Làm luôn unit sandbox reliability cho 0.4.3 đi"); part B and its rule text approved by the owner on 23/12/2026 ("Duyệt phần B"). Target: 0.4.3. Extends [shared-sandbox.md](shared-sandbox.md).
+Status: implemented; parts A and B merged for 0.4.3.
+
+Part A approved by the owner on 23/12/2026 ("Làm luôn unit sandbox reliability cho 0.4.3 đi"); part B and its rule text approved by the owner on 23/12/2026 ("Duyệt phần B"). Target: 0.4.3. Extends [shared-sandbox.md](shared-sandbox.md).
 
 ## Goal
 
@@ -42,7 +44,7 @@ Cost: one fast-model call per install at most every four hours of use, two when 
 
 Approved new bullet at the end of the fourteenth scoped exception ("shared sandbox") in `CLAUDE.md`:
 
-> - **Self-test** (owner decision, 23/12/2026; design in `docs/specs/sandbox-reliability.md`). Before it starts a wrapped Claude Code run, `delegate_env.py` may run the same install's `claude -p` with one fixed prompt on the family's fast model inside the sandbox, and, only when that reports a login error, once outside the sandbox so that the program can renew its own login, then once more inside. No tools, no session kept, a 60-second limit for each call, at most once per install, program version, `srt` version and policy in four hours. It reads only whether the result is an error and whether that error is a login error, stores only the install label, versions, a policy digest, the time and pass or fail in the data root's private state folder, and never reads or copies a login file. When it fails, the run is refused with one fixed line that names the cause.
+> - **Self-test** (owner decision, 23/12/2026; design in `docs/specs/sandbox-reliability.md`). Before it starts a wrapped Claude Code run, `delegate_env.py` may run the same install's `claude -p` with one fixed prompt on the family's fast model inside the sandbox, and, only when that reports a login error, once outside the sandbox so that the program can renew its own login, then once more inside. No tools, no session kept, a 60-second limit for each call, at most once per install, program version, `srt` version and policy in four hours. It also runs `claude --version` inside the sandbox before each wrapped run, with no model call, to read the program version. It reads only whether the result is an error and whether that error is a login error, stores only the install label, versions, a policy digest, the time and pass or fail in the data root's private state folder, and never reads or copies a login file. When it fails, the run is refused with one fixed line that names the cause.
 
 `PRIVACY.md` (section "Shared sandbox") carries the same text.
 
