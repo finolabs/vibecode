@@ -205,11 +205,11 @@ def load(ended=None):
 def run_log_stem(checkout, dispatch_id, slug):
     """`<main checkout>/.finolabs/logs/<id>-<slug>`, or None when no main checkout resolves."""
     try:
-        from log_scan import main_checkout
-        main = main_checkout(Path(os.path.abspath(checkout)))
+        from log_scan import main_run_log_folder
+        folder = main_run_log_folder(checkout)
     except Exception:
         return None
-    return None if main is None else main / ".finolabs" / "logs" / f"{dispatch_id}-{slug}"
+    return None if folder is None else folder / f"{dispatch_id}-{slug}"
 
 
 def prepared_log_stem(stem):
@@ -686,7 +686,8 @@ def start_dispatch(args, *, quota_exception=None):
         slug = run_slug(args.task)
         stem = run_log_stem(args.checkout, dispatch_id, slug)
         if args.details:
-            stem = prepared_log_stem(stem)  # the shell opens this folder before the wrapper checks it
+            stem = prepared_log_stem(stem)
+        from log_scan import run_log_folder_key
         head0 = checkout_head(args.checkout)
         record = {
             "checkout_id": checkout_id,
@@ -699,6 +700,7 @@ def start_dispatch(args, *, quota_exception=None):
             "budget_min": args.budget, "slug": slug, "head0": head0,
             # True only for a --details stem that passed the folder check: the gate then names that folder.
             "log": bool(args.details) and stem is not None and run_log_names_migrated(), **picked,
+            **({"log_stem": run_log_folder_key(stem.parent)} if args.details and stem is not None else {}),
             **({"effort": args.effort} if args.effort is not None else {}),
             **({"quota_start": snapshot} if snapshot is not None else {}),
         }

@@ -959,7 +959,7 @@
         {
           "id": "0.4.3/claude-5-6-defaults",
           "kind": "setup",
-          "text": "Saved Claude 5.5 selections stay. For 5.6, run /setup scan, then /setup delegation. Keep Opus 5.5 if neither 30-day nor zero data retention is available to your organization.",
+          "text": "Claude 5.5 stays. For 5.6: /setup scan, then /setup delegation. Keep Opus 5.5 without 30-day or zero retention. Dispatch rules: /setup delegation. Use --brief-file --save-log.",
           "setup": "/setup delegation"
         }
       ]

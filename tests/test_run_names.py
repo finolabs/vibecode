@@ -118,6 +118,7 @@ class LedgerStartDetailsTest(unittest.TestCase):
         self.assertIn("label: ", result.stderr)
         record = self.records()[-1]
         self.assertEqual((record["slug"], record["log"]), ("pr-7-code-review", False))
+        self.assertEqual(record["log_stem"], log_scan.run_log_folder_key(stem.parent))
         self.assertNotIn(str(self.base), json.dumps(record))
         # The printed id is the id every caller reads: finish closes it.
         done = subprocess.run([sys.executable, "-I", str(LEDGER), "finish", ident, "--outcome", "error"],
@@ -159,6 +160,7 @@ class LedgerStartDetailsTest(unittest.TestCase):
         lines = self.start("--details").stdout.splitlines()
         self.assertEqual([line.split(":")[0] for line in lines[1:]], ["label", "slug"])  # unsafe: no log line
         self.assertIs(self.records()[-1]["log"], False)
+        self.assertNotIn("log_stem", self.records()[-1])
 
     def test_log_is_true_only_with_the_migration_line_and_a_checked_details_stem(self):
         (self.data / "host.md").write_text("## Dispatch marker\n- Run log names: migrated (2026-12-15)\n")
@@ -364,6 +366,17 @@ class GateTest(unittest.TestCase):
         ]:
             with self.subTest(command=command), self.assertRaises(run_name_gate.Uncertain):
                 run_name_gate.dispatch(command)
+
+    def test_wrapper_owned_log_still_requires_the_description_and_checks_redirects(self):
+        command = gate_command(prefix=False, cap=True).replace(
+            ' -- /bin/claude', ' --brief-file /synthetic/brief.txt --save-log -- /bin/claude'
+        ).replace('"$(cat "$B")"', '{brief}')
+        self.assertIsNone(self.decide(command))
+        self.assertIn('Expected description:', self.decide(command, 'another label'))
+        self.assertIn('Expected log:', self.decide(command + ' > /synthetic/wrong.log'))
+        self.assertIn('Expected log:', self.decide(command + ' >&2'))
+        self.assertIsNone(self.decide(command + ' 2>/synthetic/wrong.err'))
+        self.assertIsNone(self.decide(command + ' ' + self.good))
 
     def test_denials(self):
         wrong = [

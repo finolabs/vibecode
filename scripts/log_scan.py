@@ -56,6 +56,17 @@ def main_checkout(base):
     return common.parent if common.name == '.git' else None
 
 
+def main_run_log_folder(checkout=None):
+    base = Path.cwd() if checkout is None else Path(os.path.abspath(checkout))
+    main = main_checkout(base)
+    return None if main is None else main / '.finolabs' / 'logs'
+
+
+def run_log_folder_key(root):
+    """Identify a prepared run-log folder without storing an absolute path in the ledger."""
+    return hashlib.sha256(os.fsencode(root)).hexdigest()
+
+
 def run_log_folders(checkout=None):
     """The run-log folders a log may sit in directly: this checkout's, the named checkout's and the main checkout's."""
     roots = [run_log_folder()]

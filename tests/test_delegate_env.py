@@ -86,6 +86,72 @@ class EndedLineTest(unittest.TestCase):
                 mock.patch.object(log_scan, 'run_log_folder', return_value=self.logs):
             return delegate_env.main()
 
+    def test_brief_file_is_one_literal_argument_and_logs_are_private(self):
+        self.record_program()
+        brief = self.home.parent / 'brief.txt'
+        brief.write_text("line one\n$(synthetic command) and 'quoted text'", encoding='utf-8')
+        self.starts['codex'].update(slug='synthetic-task', log_stem=log_scan.run_log_folder_key(self.logs))
+        self.write_starts()
+        options = ('--dispatch-id', DISPATCH, '--brief-file', str(brief), '--save-log')
+        child = "import sys; print(sys.argv[-1] == " + repr(brief.read_text()) + "); print('diagnostic', file=sys.stderr)"
+        with mock.patch.object(log_scan, 'main_run_log_folder', return_value=self.logs):
+            self.assertEqual(self.run_wrapper(child, options=options, suffix=('{brief}',)), 0)
+        output = self.logs / f'{DISPATCH}-synthetic-task.log'
+        errors = self.logs / f'{DISPATCH}-synthetic-task.err'
+        self.assertEqual(output.read_text(), 'True\n')
+        self.assertEqual(errors.read_text(), 'diagnostic\n')
+        self.assertEqual([stat.S_IMODE(path.stat().st_mode) for path in (output, errors)], [0o600, 0o600])
+        self.assertNotIn('synthetic command', self.ledger.read_text())
+
+    def test_brief_file_refuses_invalid_input_with_a_fixed_line(self):
+        brief = self.home.parent / 'brief.txt'
+        options = ('--brief-file', str(brief))
+        brief.write_text('synthetic brief')
+        link = brief.with_name('link.txt')
+        link.symlink_to(brief)
+        for flags, suffix in ((options, ()), (options, ('{brief}', '{brief}')),
+                              (('--brief-file', str(link)), ('{brief}',))):
+            with self.subTest(flags=flags, suffix=suffix), contextlib.redirect_stderr(io.StringIO()) as err:
+                self.assertEqual(self.run_wrapper('raise SystemExit(9)', options=flags, suffix=suffix), 125)
+                self.assertEqual(err.getvalue(), 'delegate_env: refused\n')
+        for contents, mode in ((b'', 0o600), (b'\xff', 0o600), (b'a' * (256 * 1024 + 1), 0o600),
+                               (b'brief', 0o622), (b'brief', 0o600)):
+            brief.write_bytes(contents)
+            brief.chmod(mode)
+            if contents == b'brief' and mode == 0o600:
+                os.link(brief, brief.with_name('hardlink.txt'))
+            with self.subTest(size=len(contents), mode=mode), contextlib.redirect_stderr(io.StringIO()) as err:
+                self.assertEqual(self.run_wrapper('raise SystemExit(9)', options=options, suffix=('{brief}',)), 125)
+                self.assertEqual(err.getvalue(), 'delegate_env: refused\n')
+
+    def test_save_log_routes_wrapper_refusal_to_the_error_file(self):
+        self.starts['codex'].update(slug='synthetic-task', log_stem=log_scan.run_log_folder_key(self.logs))
+        self.write_starts()
+        with mock.patch.object(delegate_env.sandbox_policy, 'prepare', side_effect=ValueError), \
+                mock.patch.object(log_scan, 'main_run_log_folder', return_value=self.logs), \
+                contextlib.redirect_stderr(io.StringIO()) as err:
+            self.assertEqual(self.run_wrapper('raise SystemExit(9)', options=('--save-log',)), 125)
+        self.assertEqual(err.getvalue(), '')
+        self.assertEqual((self.logs / f'{DISPATCH}-synthetic-task.err').read_text(), 'delegate_env: refused\n')
+        self.assertFalse(any(json.loads(line)['event'] == 'ended' for line in self.ledger.read_text().splitlines()))
+
+    def test_save_log_refuses_an_existing_file_and_keeps_the_dispatch_open(self):
+        self.starts['antigravity'].update(slug='synthetic-task', log_stem=log_scan.run_log_folder_key(self.logs))
+        self.write_starts()
+        ident = self.starts['antigravity']['id']
+        self.logs.mkdir(mode=0o700)
+        output = self.logs / f'{ident}-synthetic-task.json'
+        errors = self.logs / f'{ident}-synthetic-task.err'
+        errors.write_text('existing')
+        options = ('--save-log',)
+        with mock.patch.object(log_scan, 'main_run_log_folder', return_value=self.logs):
+            self.assertEqual(self.run_wrapper('raise SystemExit(9)', family='antigravity', options=options), 125)
+            self.assertFalse(output.exists())
+            self.assertEqual(errors.read_text(), 'existing')
+            errors.unlink()
+            self.assertEqual(self.run_wrapper("print('synthetic output')", family='antigravity', options=options), 0)
+        self.assertEqual(output.read_text(), 'synthetic output\n')
+
     def record_program(self):
         import hashlib
         path = self.programs['codex']
@@ -354,64 +420,51 @@ class EndedLineTest(unittest.TestCase):
             doc_lines = (refs / f'{doc}.md').read_text().splitlines()
             headless = next(line.split('`')[1] for line in doc_lines if line.startswith('- **Headless**'))
             wrapper, command = headless.split(' -- ', 1)
-            forms = [command]
-            if family == 'codex':
-                review = next(line for line in doc_lines if line.startswith('- **Read-only work**'))
-                forms.extend(form.split(' -- ', 1)[1] if ' -- ' in form else form
-                             for form in re.findall(r'`([^`]+)`', review) if 'model_reasoning_effort=' in form)
-                forms.append(forms[1].replace('--base <branch>', '--uncommitted'))
-            commands = [(wrapper + ' -- ' + form, False) for form in forms]
+            wrapper = re.sub(r' \[--(?:claude-config-dir|codex-home) <folder>\]', '', wrapper)
+            commands = [(wrapper + ' -- ' + command, False)]
             if family != 'zcode':
                 shared = next(line for line in doc_lines if line.startswith('- **With the shared sandbox on**'))
                 options = re.findall(r'`([^`]+)`', shared)
                 if family == 'claude':
                     prompt = next(option for option in options if option.startswith('-p '))
                     settings = next(option for option in options if option.startswith('--settings '))
-                    wrapped = [forms[0].replace(prompt, '').strip() + ' ' + settings + ' ' + prompt]
+                    wrapped = command.replace(prompt, settings + ' ' + prompt)
                 elif family == 'codex':
                     flags = next(option for option in options if option.startswith('--dangerously-bypass-'))
-                    wrapped = [forms[0].replace('-s workspace-write', flags),
-                               *(form + ' ' + flags for form in forms[1:])]
+                    wrapped = command.replace('-s workspace-write', flags)
                 else:
                     settings = next(option for option in options if option.startswith('--settings '))
                     flag = next(option for option in options if option == '--dangerously-skip-permissions')
-                    wrapped = [forms[0] + ' ' + settings + ' ' + flag]
-                commands.extend((wrapper + ' -- ' + form, True) for form in wrapped)
-            if named:
-                declared = next(line for line in doc_lines if line.startswith('- **Declared '))
-                shell_form, = [form for form in re.findall(r'`([^`]+)`', declared)
-                               if '<headless arguments>' in form]
-                commands.append(('python3 -I ' + shell_form.replace('<headless arguments>', command.split(maxsplit=1)[1]),
-                                 False))
+                    wrapped = ' '.join((command, settings, flag))
+                commands.append((wrapper + ' -- ' + wrapped, True))
             record = {'event': 'start', 'id': DISPATCH, 'agent': family, 'install': install,
                       'model': routed_model, 'effort': routed_effort, 'kind': 'implement'}
             if family != 'zcode':
                 record.update(kind='review', pick_query={'selected_effort': routed_effort})
             executable = str(self.home / (wanted_install if named else program))
-            values = {'this skill folder': 'skill', 'id': DISPATCH, 'minutes': '1', 'model': routed_model,
-                      'effort': routed_effort, 'branch': 'synthetic-base', 'worktree': str(self.home),
-                      'worktree, absolute': str(self.home), 'last-message-file': str(self.home / 'message'),
-                      'plan|edit': 'edit', f'{program} path': executable, 'zcode executable': executable,
-                      'full model id': routed_model,
-                      'model id with its effort suffix, as route_pick.py prints it; a pin without a suffix is printed '
-                      'with the routed one': routed_model}
+            brief = self.home / 'brief.txt'
+            brief.write_text('synthetic brief')
+            values = {'wrapper': 'delegate_env.py', 'id': DISPATCH, 'minutes': '1', 'runner-minutes': '1',
+                      'model': routed_model, 'effort': routed_effort, 'worktree': str(self.home),
+                      'last-message-file': str(self.home / 'message'), 'mode': 'edit',
+                      'zcode executable': executable, 'full model id': routed_model, 'brief-file': str(brief)}
             for form, wrapped in commands:
                 with self.subTest(family=family, form=form):
-                    command = form.replace('"$(cat "$B")"', shlex.quote('synthetic brief'))
-                    full = re.sub(r'<([^>]+)>', lambda m: shlex.quote(values[m[1]]), command)
+                    log_folder = self.logs / f'{family}-{wrapped}'
+                    record.update(slug='synthetic-task', log_stem=log_scan.run_log_folder_key(log_folder))
+                    full = re.sub(r'<([^>]+)>', lambda m: shlex.quote(values[m[1]]), form)
                     argv = shlex.split(full)[2:]
                     start = argv.index('--') + 1
-                    # Exercise the documented command name, with the routed test install
-                    # supplied by the synthetic program lookup.
+                    # Use the routed test install from the synthetic program lookup.
                     lookup = (executable, [executable]) if argv[start] == program and family != 'zcode' else None
                     expected = [executable, *argv[start + 1:]] if lookup else argv[start:]
+                    expected[expected.index('{brief}')] = 'synthetic brief'
                     sandbox = types.SimpleNamespace(
                         prefix=['synthetic-sandbox'], env={}, close=mock.Mock(),
                         policy={'filesystem': {'allowWrite': [str(self.home)]}},
                     )
                     if wrapped:
                         expected = sandbox.prefix + expected
-                    inherited = '--dispatch-id' not in argv
                     if family in ('claude', 'codex'):
                         flag = '--model' if family == 'claude' else '-m'
                         self.assertEqual(expected[expected.index(flag) + 1], routed_model)
@@ -436,8 +489,7 @@ class EndedLineTest(unittest.TestCase):
                         elif change == 'install':
                             actual[start] += 'alt'
                         self.ledger.write_text(json.dumps(record) + '\n')
-                        env = {**self.source, 'FNL_DISPATCH_ID': DISPATCH} if inherited else self.source
-                        with mock.patch.dict(os.environ, env, clear=True), \
+                        with mock.patch.dict(os.environ, self.source, clear=True), \
                                 mock.patch.object(sys, 'argv', actual), \
                                 mock.patch.object(delegate_env, 'check_dispatch_program', return_value=lookup), \
                                 mock.patch.object(delegate_env.sandbox_policy, 'prepare',
@@ -445,7 +497,7 @@ class EndedLineTest(unittest.TestCase):
                                 mock.patch.object(delegate_env.sandbox_self_test, 'check'), \
                                 mock.patch.object(delegate_env, 'stage_event_drain', return_value=None), \
                                 mock.patch.object(delegate_env, 'watch_load', return_value=None), \
-                                mock.patch.object(log_scan, 'run_log_folder', return_value=self.logs), \
+                                mock.patch.object(log_scan, 'main_run_log_folder', return_value=log_folder), \
                                 mock.patch.object(subprocess, 'call', return_value=0) as uncapped, \
                                 mock.patch.object(subprocess, 'Popen') as child:
                             child.return_value.wait.return_value = 0
@@ -987,7 +1039,7 @@ class EndedLineTest(unittest.TestCase):
 
     def test_no_drain_without_a_dispatch_id_even_if_a_child_exits(self):
         before = self.ledger.read_bytes()
-        with mock.patch.object(delegate_env, 'validate_dispatch', return_value=contextlib.ExitStack()):
+        with mock.patch.object(delegate_env, 'validate_dispatch', return_value=(contextlib.ExitStack(), {})):
             self.assertEqual(self.run_wrapper('import sys; sys.exit(2)', dispatch=None), 2)
         self.start_drain.assert_not_called()
         self.assertEqual(self.ledger.read_bytes(), before)
@@ -1065,11 +1117,10 @@ class FunctionDispatchEnvironmentTest(unittest.TestCase):
     def test_a_name_that_is_not_approved_does_not_reach_the_function(self):
         self.assertEqual(self.run_function('## Delegate environment\n- claude: none\n'), ['state:unset'])
 
-    def test_documented_launch_form_uses_the_filter_and_the_users_zsh(self):
+    def test_legacy_shell_function_keeps_the_wrapper_and_permission_flow(self):
         text = (ROOT / 'skills/delegate/references/agents/claude-code.md').read_text()
         line = next(l for l in text.splitlines() if 'Declared Claude Code commands' in l)
-        self.assertIn('delegate_env.py --family claude -- /bin/zsh -ic', line)
-        self.assertNotIn('never behind `delegate_env.py`', line)
+        self.assertIn('shell function keeps its inherited-id wrapper and its own permission flow', line)
 
     def test_an_approved_name_reaches_the_function(self):
         self.assertEqual(self.run_function('## Delegate environment\n- claude: LEVELS_SYNTH_NAME\n'), ['state:set'])

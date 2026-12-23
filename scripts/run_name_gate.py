@@ -29,7 +29,9 @@ RESERVED = {'if', 'then', 'else', 'elif', 'fi', 'while', 'until', 'for', 'do', '
             'select', '{', '}', '[[', ']]', '!', 'time', 'coproc'}
 PYTHON = {'python', 'python3'}
 INTERPRETER_FLAGS = {'-I', '-B', '-E', '-s', '-S', '-u', '-IB', '-BI'}
-WRAPPER_OPTIONS = ('--family', '--dispatch-id', '--hard-cap-minutes', '--claude-config-dir', '--codex-home')  # in order
+WRAPPER_OPTIONS = ('--family', '--dispatch-id', '--hard-cap-minutes', '--claude-config-dir', '--codex-home',
+                   '--brief-file', '--save-log')  # in order
+SAVED_LOG = object()
 FAMILIES = {'claude', 'codex', 'antigravity', 'zcode'}
 UNCERTAIN_TARGET = set('$`~*?[')
 
@@ -237,8 +239,8 @@ def valid_cap(word):
 
 
 def dispatch(command):
-    """(id, stdout) of the one dispatch in the command. stdout is a target Word, None for no redirect, or
-    Ellipsis when the log check cannot decide. Uncertain when the command holds no single readable dispatch."""
+    """(id, stdout) of the dispatch. stdout is a target Word, None for no redirect, SAVED_LOG for a wrapper-opened
+    file or Ellipsis for an uncertain target. Raise Uncertain when there is no single readable dispatch."""
     words, redirects, piped, script = dispatch_command(command)
     ids = []
     for word in words[:script]:
@@ -252,9 +254,14 @@ def dispatch(command):
     names, values, position = [], {}, script + 1
     while position < len(words) and words[position].raw != '--':
         option = words[position].raw
-        if option not in WRAPPER_OPTIONS or option in names or position + 1 >= len(words):
+        if option not in WRAPPER_OPTIONS or option in names:
             raise Uncertain()
         names.append(option)
+        if option == '--save-log':
+            position += 1
+            continue
+        if position + 1 >= len(words):
+            raise Uncertain()
         values[option] = words[position + 1].raw
         if option == '--dispatch-id':
             ids.append(literal_id(words[position + 1]))
@@ -272,15 +279,21 @@ def dispatch(command):
         raise Uncertain()
     # The wrapper's own order rule (delegate_env.py main): with an id or a cap argument the options keep this order;
     # older capped launches without an id argument may put the cap first.
-    if '--dispatch-id' in names or '--hard-cap-minutes' in names:
+    if set(names).intersection(('--dispatch-id', '--hard-cap-minutes', '--brief-file', '--save-log')):
         order = [option for option in WRAPPER_OPTIONS if option in names]
-        legacy = ['--hard-cap-minutes', '--family', *order[2:]] if '--dispatch-id' not in names else order
+        legacy = (['--hard-cap-minutes', '--family', *order[2:]]
+                  if '--dispatch-id' not in names and '--hard-cap-minutes' in names else order)
         if names not in (order, legacy):
             raise Uncertain()
-    if '--dispatch-id' in names and any(word.text == '--' or word.text.partition('=')[0] in WRAPPER_OPTIONS
+    reserved = WRAPPER_OPTIONS if '--brief-file' in names or '--save-log' in names else WRAPPER_OPTIONS[:-2]
+    if '--dispatch-id' in names and any(word.text == '--' or word.text.partition('=')[0] in reserved
                                         for word in children):
         raise Uncertain()
-    return ids[0], (Ellipsis if piped else stdout_target(redirects))
+    target = Ellipsis if piped else stdout_target(redirects)
+    if target is None and '--save-log' in names and not any(
+            io == '1' or (io is None and op not in ('<', '<<<', '<&')) for io, op, _ in redirects):
+        target = SAVED_LOG
+    return ids[0], target
 
 
 def stdout_target(redirects):
@@ -317,6 +330,8 @@ def stdout_target(redirects):
 
 def log_ok(target, ident, slug):
     """True when the stdout target names `<id>-<slug>.json` or `.log` in a `.finolabs/logs` folder."""
+    if target is SAVED_LOG:
+        return True
     if target is Ellipsis:
         return True  # cannot compare: only the description is enforced
     if target is None:
