@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 import select
 import shlex
+import shutil
 import signal
 import stat
 import subprocess
@@ -418,25 +419,22 @@ class EndedLineTest(unittest.TestCase):
             self.assertEqual(routed_model, expected_model)
 
             doc_lines = (refs / f'{doc}.md').read_text().splitlines()
-            headless = next(line.split('`')[1] for line in doc_lines if line.startswith('- **Headless**'))
+            headless_line = next(line for line in doc_lines if line.startswith('- **Headless**'))
+            headless = headless_line.split('`')[1]
             wrapper, command = headless.split(' -- ', 1)
             wrapper = re.sub(r' \[--(?:claude-config-dir|codex-home) <folder>\]', '', wrapper)
             commands = [(wrapper + ' -- ' + command, False)]
-            if family != 'zcode':
+            if family == 'codex':
                 shared = next(line for line in doc_lines if line.startswith('- **With the shared sandbox on**'))
-                options = re.findall(r'`([^`]+)`', shared)
-                if family == 'claude':
-                    prompt = next(option for option in options if option.startswith('-p '))
-                    settings = next(option for option in options if option.startswith('--settings '))
-                    wrapped = command.replace(prompt, settings + ' ' + prompt)
-                elif family == 'codex':
-                    flags = next(option for option in options if option.startswith('--dangerously-bypass-'))
-                    wrapped = command.replace('-s workspace-write', flags)
-                else:
-                    settings = next(option for option in options if option.startswith('--settings '))
-                    flag = next(option for option in options if option == '--dangerously-skip-permissions')
-                    wrapped = ' '.join((command, settings, flag))
-                commands.append((wrapper + ' -- ' + wrapped, True))
+                flags = next(option for option in re.findall(r'`([^`]+)`', shared)
+                             if option.startswith('--dangerously-bypass-'))
+                commands.append((wrapper + ' -- ' + command.replace('-s workspace-write', flags), True))
+            elif family != 'zcode':
+                review = next(line for line in doc_lines if line.startswith('- **Review with the shared sandbox on**'))
+                self.assertLess(doc_lines.index(review), doc_lines.index(headless_line))
+                review = re.sub(r' \[--claude-config-dir <folder>\]', '', review.split('`')[1])
+                self.assertIn('--brief-file <brief-file> --save-log -- ', review)
+                commands.append((review, True))
             record = {'event': 'start', 'id': DISPATCH, 'agent': family, 'install': install,
                       'model': routed_model, 'effort': routed_effort, 'kind': 'implement'}
             if family != 'zcode':
@@ -494,6 +492,8 @@ class EndedLineTest(unittest.TestCase):
                                 mock.patch.object(delegate_env, 'check_dispatch_program', return_value=lookup), \
                                 mock.patch.object(delegate_env.sandbox_policy, 'prepare',
                                                   return_value=sandbox if wrapped else None), \
+                                mock.patch.object(delegate_env.sandbox_policy, 'configuration',
+                                                  return_value={'desktop': None} if wrapped else None), \
                                 mock.patch.object(delegate_env.sandbox_self_test, 'check'), \
                                 mock.patch.object(delegate_env, 'stage_event_drain', return_value=None), \
                                 mock.patch.object(delegate_env, 'watch_load', return_value=None), \
@@ -525,6 +525,60 @@ class EndedLineTest(unittest.TestCase):
                         mock.patch.object(sys, 'argv', argv), \
                         mock.patch.object(log_scan, 'run_log_folder', return_value=self.logs):
                     self.assertEqual(delegate_env.main(), want)
+
+    def test_a_wrapped_review_run_names_what_it_lacks_to_post(self):
+        skip, bypass = '--dangerously-skip-permissions', '--dangerously-bypass-approvals-and-sandbox'
+        off = ['--settings', '{"enableTerminalSandbox": false}']
+        saved = self.home / 'agy.json'
+        saved.write_text('{"enableTerminalSandbox": false}')
+        for family, args, gap in (
+                ('antigravity', ['--mode', 'accept-edits', *off], skip),
+                ('antigravity', ['--mode', 'accept-edits', skip], 'enableTerminalSandbox: false'),
+                ('antigravity', [skip, '--settings', '{"enableTerminalSandbox": true}'], 'enableTerminalSandbox: false'),
+                ('antigravity', [skip, '--settings', '{}'], 'enableTerminalSandbox: false'),
+                ('antigravity', [skip, '--settings', str(self.home / 'missing.json')], 'enableTerminalSandbox: false'),
+                ('antigravity', [skip, *off], None), ('antigravity', [skip, f'--settings={saved}'], None),
+                ('codex', ['exec', '-s', 'workspace-write'], bypass), ('codex', ['exec', '--', bypass], bypass),
+                ('codex', ['exec', bypass], None),
+                ('claude', ['--permission-mode', 'plan'], '--permission-mode plan'),
+                ('claude', ['--permission-mode=plan', '--allowedTools', 'Bash'], '--permission-mode plan'),
+                ('claude', ['--allowedTools', 'Read,Grep'], 'Bash in --allowedTools'),
+                ('claude', ['--allowed-tools=Read', '-p', 'Bash'], 'Bash in --allowedTools'),
+                ('claude', ['--allowedTools', 'Read', 'Bash', '-p', 'x'], None),
+                ('claude', ['--allowedTools', 'Read,Bash(git diff *)'], None),
+                ('claude', ['--permission-mode', 'acceptEdits'], None), ('claude', ['-p', 'x'], None)):
+            command = ['agy' if family == 'antigravity' else family, *args]
+            with self.subTest(command=command):
+                with mock.patch.object(delegate_env.sandbox_policy, 'configuration', return_value={'desktop': None}):
+                    found = delegate_env.review_posting_gap(family, command)
+                self.assertTrue(found is None if gap is None else found and gap in found, found)
+                with mock.patch.object(delegate_env.sandbox_policy, 'configuration', return_value=None):
+                    self.assertIsNone(delegate_env.review_posting_gap(family, command))
+
+    def test_a_review_that_cannot_post_is_refused_before_any_log_and_its_id_starts_again(self):
+        flag = '--dangerously-bypass-approvals-and-sandbox'
+        sandbox = types.SimpleNamespace(prefix=['synthetic-sandbox'], env={}, close=mock.Mock(),
+                                        policy={'filesystem': {'allowWrite': [str(self.home)]}})
+        with mock.patch.object(delegate_env.sandbox_policy, 'configuration', return_value={'desktop': None}), \
+                mock.patch.object(delegate_env.sandbox_policy, 'prepare', return_value=sandbox), \
+                mock.patch.object(delegate_env, 'stage_event_drain', return_value=None), \
+                mock.patch.object(log_scan, 'main_run_log_folder', return_value=self.logs), \
+                mock.patch.object(subprocess, 'call', return_value=0) as child:
+            for kind, suffix, want in (('review', (), 125), ('review', (flag,), 0), ('implement', (), 0)):
+                with self.subTest(kind=kind, suffix=suffix), contextlib.redirect_stderr(io.StringIO()) as error:
+                    if want == 0:
+                        shutil.rmtree(self.logs, ignore_errors=True)
+                    self.starts['codex'].update(kind=kind, slug='synthetic-task',
+                                                log_stem=log_scan.run_log_folder_key(self.logs))
+                    if not suffix:  # the second review run reuses the refused run's own id and start record
+                        self.write_starts()
+                    child.reset_mock()
+                    self.assertEqual(self.run_wrapper('pass', options=('--save-log',), suffix=suffix), want)
+                    self.assertEqual(child.called, want == 0)
+                    if want:
+                        self.assertEqual(error.getvalue(), 'delegate_env: refused: this review run could not post its '
+                                         f'own review; add {flag}\n')
+                        self.assertEqual([path for path in self.logs.rglob('*') if path.is_file()], [])
 
     def test_borrowed_review_spawns_only_with_the_selected_effort(self):
         self.starts['codex'].update(kind='review', effort='high', pick_query={
