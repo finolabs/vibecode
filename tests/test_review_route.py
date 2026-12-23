@@ -791,7 +791,10 @@ class HigherModelRouteTest(unittest.TestCase):
             for level in (None, 4):
                 rows = self.pick(text, author="codex", ranks={}, level=level)
                 self.assertEqual(rows, [("claude", "agent", "assigned")] * 2)
-        self.assertEqual(self.pick(line, author="codex", ranks={}, level=3)[0][2], "assigned-one-run-two-comments")
+        self.assertEqual(self.pick(line, author="codex", ranks={}, level=3), [("claude", "agent", "assigned")] * 2)
+        matching = line.replace("claude-sonnet-5-5 for code-review", "claude-sonnet-5-6 for code-review")
+        self.assertEqual(self.pick(matching, author="codex", ranks={}, level=3),
+                         [("claude", "agent", "assigned-one-run-two-comments")] * 2)
         # Without a pin the table's two models stay one run (owner decision, 04/12/2026).
         plain = host(("claude", "codex")) + self.matrix("codex: levels 1-5; roles code-review, security-review")
         for level in (None, 1, 2, 3, 4, 5):
