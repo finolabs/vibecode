@@ -2,7 +2,7 @@
 
 | Spec | Status |
 | --- | --- |
-| [Release drift check](release-drift-check.md) | Approved for 0.4.3. The release pull request checks drift review rows against the local merge history. |
+| [Release drift check](release-drift-check.md) | implemented; the release pull request checks drift review rows against the local merge history. |
 | [Agent scan, mode command and consolidation](agent-scan-and-consolidation.md) | implemented; for 0.1.7; local script tests on macOS from Codex, behavior eval execution pending. |
 | [Usage metrics](usage-metrics.md) | implemented; see its verification and host limits. The dashboard page was removed in 0.4.0. |
 | [Update check](update-check.md) | implemented; `update` shows cached versions and asks before an update; see verification and host limits. |
