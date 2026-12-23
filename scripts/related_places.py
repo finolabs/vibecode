@@ -40,6 +40,12 @@ def snapshot(base):
     head = (git_text('.', 'rev-parse', '--verify', 'HEAD^{commit}') or '').strip()
     if not head:
         raise ValueError('missing HEAD')
+    _, changed, files = comparison(base, head)
+    blobs = {path: blob for path, blob in files.items() if in_scope(path)}
+    return changed, blobs, blob_texts('.', blobs)
+
+
+def comparison(base, head):
     ancestor = (git_text('.', 'merge-base', '--', base, head) or '').strip()
     if not ancestor:
         raise ValueError('missing merge base')
@@ -48,8 +54,7 @@ def snapshot(base):
     if paths is None:
         raise ValueError('diff unavailable')
     changed = set(paths.rstrip('\0').split('\0')) if paths else set()
-    blobs = {path: blob for path, blob in tree_files('.', head).items() if in_scope(path)}
-    return changed, blobs, blob_texts('.', blobs)
+    return ancestor, changed, tree_files('.', head)
 
 
 def matching_lines(words, content):
@@ -65,8 +70,13 @@ def print_section(title, rows):
         print(f'{len(rows) - ROW_LIMIT} more places omitted ({ROW_LIMIT}-row limit). Try a narrower --words pattern.')
 
 
-def report(changed, blobs, texts, words):
-    skills = {path.split('/')[1] for path in changed if path.startswith('skills/') and path.count('/') >= 2}
+def changed_skills(changed):
+    return {path.split('/')[1] for path in changed if path.startswith('skills/') and path.count('/') >= 2}
+
+
+def related_places(changed, blobs, texts, words):
+    """Return word matches (with copies), skill links, and host entry files."""
+    skills = changed_skills(changed)
     matches, links = {}, []
     for path, content in sorted(texts.items()):
         if path in changed:
@@ -82,14 +92,20 @@ def report(changed, blobs, texts, words):
         if path.startswith('skills/') and path.split('/')[1] not in skills:
             linked = skills.intersection(SKILL_REFERENCE.findall(content))
             if linked:
-                links.append(f'{path}: references {", ".join(sorted(linked))}')
+                links.append((path, linked))
 
+    hosts = {path for path in texts.keys() | changed if host_file(path)}
+    return matches, links, hosts
+
+
+def report(changed, blobs, texts, words):
+    matches, links, hosts = related_places(changed, blobs, texts, words)
     rows = [f'{path}: {lines}' + (f' (identical copies: {", ".join(copies)})' if copies else '')
             for lines, (path, *copies) in matches.values()]
     print_section('Untouched places with matching words', rows)
-    print_section('Places in untouched skills that reference touched skills', links)
+    print_section('Places in untouched skills that reference touched skills',
+                  [f'{path}: references {", ".join(sorted(linked))}' for path, linked in links])
     print('\nFiles hosts read first')
-    hosts = {path for path in texts.keys() | changed if host_file(path)}
     for path in sorted(hosts):
         status = 'changed' if path in changed else 'untouched'
         lines = matching_lines(words, texts.get(path, ''))

@@ -121,7 +121,7 @@ class WorkflowTests(unittest.TestCase):
                 output = pathlib.Path(folder) / "output"
                 subprocess.run(["/bin/bash", "-e", "-c", classify], check=True, capture_output=True,
                                env={"BASE_REF": base, "EVENT_NAME": event, "GITHUB_OUTPUT": str(output)})
-                unit = output.read_text().strip().removeprefix("unit_pr=")
+                unit = re.search(r"^unit_pr=(true|false)$", output.read_text(), re.M).group(1)
                 result = subprocess.run(["/bin/bash", "-e", "-c", script], capture_output=True,
                                         env={"CHECKS": checks_result, "TESTS": shards, "UNIT_PR": unit})
                 self.assertEqual(result.returncode, expected)

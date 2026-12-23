@@ -4,6 +4,10 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 ## [Unreleased]
 
+### Added
+
+- Require complete drift review rows in the release record before a release pull request can merge into `main`. [Release drift check](docs/specs/release-drift-check.md)
+
 ### Changed
 
 - The host config template has places for plugin builds, several installs of one family and models each agent offers.
