@@ -53,6 +53,18 @@ def commit(ref):
     return read_git('rev-parse', '--verify', '--end-of-options', f'{ref}^{{commit}}').strip()
 
 
+def release_tip(head, record):
+    """A published tag may point to the release PR's merge into main."""
+    version = re.fullmatch(r'release-(\d+\.\d+\.\d+)\.md', record.name)
+    if version:
+        parents, subject = read_git('show', '-s', '--format=%P%x09%s', head).rstrip('\n').split('\t', 1)
+        if (len(parents.split()) == 2 and MERGE_SUBJECT.fullmatch(subject)
+                and subject.endswith(f'/dev/v{version[1]}')
+                and git_text('.', 'rev-parse', '--verify', f'refs/tags/v{version[1]}^{{commit}}') == head + '\n'):
+            return parents.split()[1]
+    return head
+
+
 def merged_prs(base, head):
     if git_text('.', 'merge-base', '--is-ancestor', base, head) is None:
         raise ValueError('base must be an ancestor of the release head')
@@ -119,7 +131,7 @@ def places(first, head):
                     if path.startswith('docs/diagrams/') and path.count('/') == 2 and path.endswith('.html'))
     required.update(path for _, paths in matches.values() for path in paths)
     required.update(path for path, _ in links)
-    required.update(hosts - {'CLAUDE.md'})
+    required.update(hosts)
 
     if ('CLAUDE.md' in changed
             and agent_skills_block(before.get('CLAUDE.md', '')) != agent_skills_block(contents.get('CLAUDE.md', ''))):
@@ -212,7 +224,8 @@ def main(argv=None):
     parser.add_argument('--head', default='HEAD', help='release branch tip (default: HEAD)')
     args = parser.parse_args(argv)
     try:
-        return check(commit(args.base), commit(args.head), args.record.read_text(encoding='utf-8'))
+        head = release_tip(commit(args.head), args.record)
+        return check(commit(args.base), head, args.record.read_text(encoding='utf-8'))
     except ValueError as error:
         print(f'drift_check: {error}', file=sys.stderr)
     except OSError:

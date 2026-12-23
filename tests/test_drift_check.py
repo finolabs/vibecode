@@ -158,6 +158,15 @@ class DriftCheckTest(unittest.TestCase):
         self.assertEqual(outcome.returncode, 1)
         self.assertIn('could not read the Git comparison', outcome.stderr)
 
+    def test_follows_release_branch_when_published_tag_is_on_main(self):
+        self.record()
+        self.git('checkout', '-qb', 'main', 'v1.2.3')
+        self.git('merge', '-q', '--no-ff', '-m',
+                 'Merge pull request #12 from example/dev/v1.2.4', 'dev/v1.2.4')
+        self.git('tag', 'v1.2.4')
+        outcome = self.run_check('--head', 'v1.2.4')
+        self.assertEqual((outcome.returncode, outcome.stdout), (0, 'drift ok (2, 34)\n'), outcome.stderr)
+
     def test_workflow_identifies_release_pr_and_propagates_failure(self):
         workflow = WORKFLOW.read_text(encoding='utf-8')
         classify = re.search(r'id: release-base\n.*?run: \|\n((?: {10}[^\n]*\n)+)', workflow, re.S)[1]
