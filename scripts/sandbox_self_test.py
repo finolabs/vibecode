@@ -5,15 +5,18 @@ error the same call runs once outside, where the program can renew its own login
 for four hours. Only the verdict is read from the output, and no output, prompt or path is stored or printed.
 """
 from contextlib import ExitStack, suppress
-import fcntl
+try:
+    import fcntl
+except ImportError:
+    raise ImportError("finolabs-vibecode needs POSIX file APIs (pwd, fcntl) and supports macOS and Linux; on Windows run it under WSL.") from None
 import hashlib
 import json
 import os
 from pathlib import Path
 import re
+import shutil
 import signal
 import subprocess
-import tempfile
 import time
 
 import data_root as dr
@@ -134,8 +137,13 @@ def attempt(sandbox, launch, inside, outside, cwd):
                                       outside.get('PATH', ''))
     except (OSError, ValueError):
         return LOGIN
-    with tempfile.TemporaryDirectory(prefix='fnl-self-test-', dir=outside.get('TMPDIR')) as neutral:
+    neutral = Path(outside.get('TMPDIR') or '/tmp').resolve() / ('fnl-self-test-' + os.urandom(12).hex())
+    neutral.mkdir(mode=0o700)
+    try:
         output(command, outside, neutral)  # no project settings load here
+    finally:
+        with suppress(FileNotFoundError):
+            shutil.rmtree(neutral)
     return verdict(output([*sandbox.prefix, *command], inside, cwd))
 
 
