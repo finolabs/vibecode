@@ -481,6 +481,8 @@ One engineering practice for AI coding agents, packaged as a single plugin with 
 
 The [0.2.0 changes](CHANGELOG.md#020---2026-11-08) include [review roles, the navigator and verification receipts](docs/specs/agent-roles.md), [setup modes and companions](docs/specs/setup-restructure.md), [run hygiene](docs/specs/run-hygiene.md), [work records](docs/specs/work-tracking.md), [quota on demand](docs/specs/quota-on-demand.md) and [parallel slots](docs/specs/parallel-instances.md). [`route_task.py`](scripts/route_task.py) prints the budget and run form for the tier and effort of the first candidate the resolver (`decision_matrix.py resolve` or `route_pick.py pick`) printed; the resolver alone decides models, efforts and order.
 
+For 0.4.3, the release pull request’s `checks` job runs [`drift_check.py`](scripts/drift_check.py). It checks one table per version, with a row for each fixed product surface, each diagram across both themes, and the help page for each skill changed since the previous tag. See the [release drift check spec](docs/specs/release-drift-check.md) for the row format.
+
 Release 0.4.2 ([release record](docs/specs/release-0.4.2.md)):
 
 - **Compaction.** Claude Code compacts in the background with PreCompact summary guidance. Use `/setup compaction` to preview `autoCompactWindow`. Codex gives one handover reminder before automatic compaction.

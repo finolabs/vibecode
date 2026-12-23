@@ -273,7 +273,19 @@ class CheckReferencesTest(unittest.TestCase):
     def test_checks_as_a_word_a_script_or_stored_data_passes(self):
         path = self.root / "skills/advisor/SKILL.md"
         path.write_text(path.read_text() + "\nRun the checks with `checks.py run`; it reads `checks.json` and "
-                        "state/checks-receipts.\nThe `checks` skill was renamed `verify` in 0.4.0.\n")
+                        "state/checks-receipts. The `checks` job runs in CI.\n"
+                        "The `checks` skill was renamed `verify` in 0.4.0.\n")
+        result = self.check()
+        self.assertEqual(result.returncode, 0, result.stdout)
+
+    def test_spec_can_cite_a_named_rule_in_root_claude_instructions(self):
+        rules = self.root / "CLAUDE.md"
+        with rules.open("a", encoding="utf-8") as instructions:
+            instructions.write("\nProduct docs (owner decision, 01/01/2026): Keep docs current.\n")
+        spec = self.root / "docs/specs/example.md"
+        spec.parent.mkdir(parents=True, exist_ok=True)
+        spec.write_text('See `CLAUDE.md` "Product docs".\n')
+        subprocess.run(["git", "add", str(rules), str(spec)], cwd=self.root, check=True)
         result = self.check()
         self.assertEqual(result.returncode, 0, result.stdout)
 
