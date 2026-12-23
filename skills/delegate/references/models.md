@@ -131,13 +131,13 @@ Model and effort per family where no matrix states a row, before the ceiling and
 
 ## Matrix
 
-There is no hand-written matrix: run `decision_matrix.py resolve` (or `route_pick.py pick`) for the row and level and use what it prints. `decision_matrix.py show` renders the configured grid of this machine, and the block above lists the built-in default cells.
+`decision_matrix.py show` renders the configured grid. The block above lists the built-in defaults.
 
 ## Claude Code
 
 Recheck: `claude --help`, `/model` in a session, and the [model overview](https://platform.claude.com/docs/en/about-claude/models/choosing-a-model).
 
-- Models include Fable 5.2, Opus 5.6, Sonnet 5.6, and Haiku 5.5. Opus and Sonnet 5.5 remain available for saved cells. Lineup and effort words: the block above. `ultracode` is not an effort but a session setting (`/effort`, or `--effort ultracode`, which also sets `xhigh`) that makes Claude plan dynamic subagent workflows on its own, so routing never picks it. Pin full model IDs in headless runs: aliases such as `opus` map to different models on different providers.
+- Opus and Sonnet 5.6 are the defaults. Saved cells can still use 5.5. Routing skips `ultracode`, a session setting that starts dynamic subagent workflows and sets `xhigh`. Pin full model IDs in headless runs because aliases such as `opus` vary by provider.
 - Opus 5.6 on the Claude API requires 30-day data retention or eligibility for zero data retention. Keep Opus 5.5 if neither applies.
 - Strengths: long-running agentic coding and terminal work (Opus 5.5), frontend work (Opus 5.5 is second on BenchLM's frontend surface, 83.2), the strongest reasoning and coding for hard cases (Fable 5.2: BenchLM coding 92.3, first; at twice Opus's price, within the level floor above), speed with good judgement (Sonnet 5.5), cheap high-volume subtasks (Haiku 5.5).
 - Restricted: Mythos 5.2 is Fable 5.2 for organizations verified through Anthropic's programs, such as the Cyber Verification Program, with the same specifications and price ([model page](https://platform.claude.com/docs/en/models/mythos-5-2/overview), read 2026-12-03). No default cell picks it. A review by Fable or Mythos counts on a change Opus, Sonnet or Haiku wrote (`review-gate` "Who reviews"), at about twice Opus's price. An organization with access adds it to a row's candidates on the install signed in to that account through `/setup delegation`; the resolver holds it to the level floor above (`why=below-level-pin`). Work sent to that install must be work the organization's access covers (advisory, agent judgment).

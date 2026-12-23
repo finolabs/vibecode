@@ -116,7 +116,7 @@ SCENARIOS = {
         "review-gate/references/rework.md",
         "verify/SKILL.md",
     ]),
-    "release pass through versioning": (16995.25, [  # Includes the 0.4.2 compaction upgrade notes.
+    "release pass through versioning": (17094.25, [  # Includes the 0.4.3 Claude model upgrade note.
         "versioning/SKILL.md",
         "plugin-packaging/references/readme.md",
         "update/references/upgrades.json",

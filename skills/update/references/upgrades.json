@@ -959,7 +959,7 @@
         {
           "id": "0.4.3/claude-5-6-defaults",
           "kind": "setup",
-          "text": "A saved matrix keeps the models it names. To move to Claude Opus and Sonnet 5.6, run /setup scan, then /setup delegation. Keep Opus 5.5 if your organization cannot use 30-day data retention and is ineligible for zero data retention.",
+          "text": "Saved matrices keep their models. For Claude 5.6, run /setup scan, then /setup delegation. Keep Opus 5.5 if your organization can use neither 30-day retention nor zero data retention.",
           "setup": "/setup delegation"
         }
       ]
