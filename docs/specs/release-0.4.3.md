@@ -40,15 +40,15 @@ The rows compare the release branch to `v0.4.2`. Diagram rows cover both themes.
 | `PRIVACY.md` | changed in #686 |
 | `README.md` | changed in #686 |
 | `docs/diagrams/afk-mechanism.html` | checked: lease intake, credential floor, decision ladder and the named quota grant still match. |
-| `docs/diagrams/assignment-matrix.html` | diagram: the routing exclusions show quota failures and model offers but omit recently blocked installs. |
+| `docs/diagrams/assignment-matrix.html` | changed in #687 |
 | `docs/diagrams/away-decision-sequence.html` | checked: the ladder, permission replay and one-start grant still match. |
-| `docs/diagrams/delegation-sequence.html` | diagram: the dispatch sequence omits the sandbox self-test and blocked-install fallback; the release merge sequence omits the drift check. |
-| `docs/diagrams/host-vs-vibecode.html` | diagram: the release proof and merge lane omits the hosted drift check. |
-| `docs/diagrams/request-to-merge.html` | diagram: the release gate lists tests and reviews but omits the hosted drift check. |
+| `docs/diagrams/delegation-sequence.html` | changed in #687 |
+| `docs/diagrams/host-vs-vibecode.html` | changed in #687 |
+| `docs/diagrams/request-to-merge.html` | changed in #687 |
 | `docs/diagrams/session-health.html` | checked: compaction, handover delivery and low-quota saves still match. |
 | `docs/diagrams/settings-scopes.html` | checked: the build entries belong to host prose and the changes introduce no new approval or settings scope. |
-| `docs/diagrams/skills-architecture.html` | diagram: the gates lane shows the version test and review sequence but omits the drift review before the release pull request is ready. |
-| `docs/diagrams/task-lifecycle.html` | diagram: the release gate lists coverage, suite and security approval but omits the hosted drift check. |
+| `docs/diagrams/skills-architecture.html` | changed in #687 |
+| `docs/diagrams/task-lifecycle.html` | changed in #687 |
 | `docs/how-it-compares.md` | changed in #686 |
 | `rules/AGENTS.md` | checked: the headless brief exception, receipt acceptance and version-flow pointer still match. |
 | `skills/delegate/references/host-template.md` | changed in #678 |
