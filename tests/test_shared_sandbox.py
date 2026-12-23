@@ -32,7 +32,7 @@ DISPATCH = 'd20261203-101500-abcd'
 VERSION = '0.0.83'
 BYPASS = '--dangerously-bypass-approvals-and-sandbox'
 AGY_SKIP_PERMISSIONS = '--dangerously-skip-permissions'
-REFUSED_LINE = re.compile(re.escape(sp.UNAVAILABLE) + r" \(cause: ([a-zA-Z ,]+)\); [a-z /.:,'-]+\n")
+REFUSED_LINE = re.compile(re.escape(sp.UNAVAILABLE) + r" \(cause: ([a-zA-Z ,-]+)\); [a-z /.:,'-]+\n")
 PROJECT_SETTINGS_NOTICE = (
     'delegate_env: the shared sandbox denies writes to project settings such as .agents/ and to .git/config. '
     'Route project settings edits and worktree creation to the coordinator or a run outside the shared sandbox.\n'
@@ -72,8 +72,13 @@ raise SystemExit(3)
 
 class SandboxFixture(unittest.TestCase):
     """A synthetic home, checkout, agents and `srt`; `test_sandbox_setup.py` uses it too."""
+    SELF_TEST = False  # the fake agents answer no self-test; `test_sandbox_self_test.py` has one that does
 
     def setUp(self):
+        if not self.SELF_TEST:
+            patch = mock.patch.object(delegate_env.sandbox_self_test, 'check')
+            patch.start()
+            self.addCleanup(patch.stop)
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.base = Path(folder.name).resolve()

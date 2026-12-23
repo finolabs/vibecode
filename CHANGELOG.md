@@ -7,6 +7,7 @@ All notable changes to this plugin are documented here. The format follows [Keep
 ### Added
 
 - Require one complete drift review table per version in the release record before a release pull request can merge into `main`. [Release drift check](docs/specs/release-drift-check.md)
+- Before a Claude Code run in the shared sandbox, `delegate_env.py` checks with one short fast-model call that the install can work there. After a login error it lets the program renew its login once outside the sandbox and checks again. A failure refuses the run and names the cause, so routing can move on. A pass counts for four hours per install, version and policy. [Sandbox reliability](docs/specs/sandbox-reliability.md)
 
 ### Changed
 

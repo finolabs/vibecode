@@ -10,8 +10,9 @@ After the child exits, when FNL_DISPATCH_ID holds a valid dispatch id, it append
 code, `hard_cap` or `load_guard`) to the dispatch ledger, then starts the detached shadow drain from a private copy
 of its worker taken before the child started. Failures are silent.
 
-With the opt-in shared sandbox on (`sandbox_policy.py`), a covered child runs inside `srt` or is refused. An
-argument that turns a host's own sandbox off is refused for every run outside it.
+With the opt-in shared sandbox on (`sandbox_policy.py`), a covered child runs inside `srt` or is refused, and a Claude
+Code run also when its self-test there fails (`sandbox_self_test.py`). An argument that turns a host's own sandbox off
+is refused for every run outside it.
 """
 import argparse
 from contextlib import ExitStack, suppress
@@ -33,6 +34,7 @@ import data_root as dr
 import load_guard_config
 import run_env
 import sandbox_policy
+import sandbox_self_test
 import settings as machine_settings
 from quota_probe import ProgramRefused
 
@@ -607,7 +609,11 @@ def main():
         if sandbox is not None:
             if args.family == 'codex':
                 check_wrapped_codex(argv, sandbox.policy)
+            outside = dict(env)
             env.update(sandbox.env)
+            if args.family == 'claude':
+                sandbox_self_test.check(sandbox, program[1] if program is not None else
+                                        sandbox_self_test.launch_words(argv), env, outside)
         else:
             argv, copies = sandbox_policy.pin_settings(args.family, argv)
             if sandbox_policy.bypasses(args.family, argv):

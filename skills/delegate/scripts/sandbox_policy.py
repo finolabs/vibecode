@@ -32,10 +32,12 @@ UNAVAILABLE = 'delegate_env: refused: the shared sandbox is on but could not be 
 # `unknown`; no exception text, path, argument or environment value ever reaches the line an agent reads.
 CAUSES = ('another checkout', 'another install', 'unknown install', 'srt changed', 'policy refused', 'missing command',
           'unsupported', 'unsupported platform, data root or HOME', 'refused settings', 'not executable',
-          'output outside sandbox', 'nested sandbox')
+          'output outside sandbox', 'nested sandbox', 'login blocked in the sandbox', 'self-test failed in the sandbox')
 FIX = {'another checkout': 'start the run from inside the checkout it works on',
        'output outside sandbox': "write the last message under the run's worktree or the data root's logs/",
-       'nested sandbox': 'use the shared-sandbox form in references/agents/codex.md'}
+       'nested sandbox': 'use the shared-sandbox form in references/agents/codex.md',
+       'login blocked in the sandbox': 'finish the run with --outcome blocked --blocked-by login, then route again',
+       'self-test failed in the sandbox': 'finish the run with --outcome blocked --blocked-by sandbox, then route again'}
 REPORT = 'do not turn the sandbox off: report this line to the user, who can run /setup doctor'
 # The heavy-job lock files `heavy_run.py` opens in the plugin's fixed folder: each one writable, never the folder.
 LOCK_FILES = ('heavy.lock', 'heavy-intent.lock', *(f'light-{index}.lock' for index in range(1, 7)))
@@ -901,6 +903,8 @@ class Run:
     def __init__(self):
         self.prefix, self.env, self.name, self.lock, self.temporary = [], {}, None, None, None
         self.policy = None  # kept for the setup preview
+        self.config = self.version = None  # these four are for `sandbox_self_test.py`
+        self.own, self.writable = [], []
         self.kept = None
         self.receipt = None  # the receipt file this run made, removed again when the run leaves it empty
 
@@ -922,8 +926,10 @@ class Run:
         if family in KEPT_FILE:  # first: the policy refuses a link there, which a killed run may have left
             self.kept = KeptFile(config / KEPT_FILE[family])
         self.policy = body = policy(family, config, settings, home, root, found, temporary, env.get('FNL_DISPATCH_ID'))
-        check_srt(settings['srt'], [*body['filesystem']['allowWrite'], *every_writable(settings, home, root)],
-                  env.get('PATH', ''))
+        self.config, self.version = config, settings['version']
+        self.own = [*found, temporary, *([receipt] if receipt else [])]
+        self.writable = [*body['filesystem']['allowWrite'], *every_writable(settings, home, root)]
+        check_srt(settings['srt'], self.writable, env.get('PATH', ''))
         name = 'policy-' + secrets.token_hex(8) + '.json'
         with dr.data_folder(STATE, create=True, private=True) as folder:
             sweep(folder)

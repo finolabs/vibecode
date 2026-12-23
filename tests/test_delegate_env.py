@@ -442,6 +442,7 @@ class EndedLineTest(unittest.TestCase):
                                 mock.patch.object(delegate_env, 'check_dispatch_program', return_value=lookup), \
                                 mock.patch.object(delegate_env.sandbox_policy, 'prepare',
                                                   return_value=sandbox if wrapped else None), \
+                                mock.patch.object(delegate_env.sandbox_self_test, 'check'), \
                                 mock.patch.object(delegate_env, 'stage_event_drain', return_value=None), \
                                 mock.patch.object(delegate_env, 'watch_load', return_value=None), \
                                 mock.patch.object(log_scan, 'run_log_folder', return_value=self.logs), \

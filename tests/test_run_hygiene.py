@@ -35,6 +35,8 @@ MECHANICAL = {
     ('auto_merge.py', 'binding_origin'): ("[git, '-c', 'core.fsmonitor=false', '-C', str(root), 'remote', 'get-url', *mode, '--all', 'origin']", 'env'),
     # The recorded, owner-checked `srt` before a wrapped run, with the run's own allowlisted environment.
     ('sandbox_policy.py', 'probe'): ('[srt, *args]', 'env'),
+    # The self-test of a wrapped Claude run: the run's own program and allowlisted environment, fixed arguments.
+    ('sandbox_self_test.py', 'output'): ('argv', 'env'),
     # A fixed system program with an empty environment: no Python call removes a macOS access list.
     ('sandbox_policy.py', 'unlock'): ("['/bin/chmod', '-h', '-N', str(path)]", '{}'),
     # Exclude a newly created output store from Time Machine on macOS.
