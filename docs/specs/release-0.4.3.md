@@ -46,7 +46,7 @@ The rows compare the release branch to `v0.4.2`. Diagram rows cover both themes.
 | `docs/diagrams/afk-mechanism.html` | checked: lease intake, credential floor, decision ladder and the named quota grant still match. |
 | `docs/diagrams/assignment-matrix.html` | changed in #687 |
 | `docs/diagrams/away-decision-sequence.html` | checked: the ladder, permission replay and one-start grant still match. |
-| `docs/diagrams/delegation-sequence.html` | changed in #687 |
+| `docs/diagrams/delegation-sequence.html` | checked: the description still names the four hours. A diagram pull request follows. |
 | `docs/diagrams/host-vs-vibecode.html` | changed in #687 |
 | `docs/diagrams/request-to-merge.html` | changed in #687 |
 | `docs/diagrams/session-health.html` | checked: compaction, handover delivery and low-quota saves still match. |

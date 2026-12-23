@@ -82,20 +82,23 @@ class SelfTestTest(shared.SandboxFixture):
         path, = self.state.glob('*.json')
         return path
 
-    def test_a_pass_starts_the_run_and_the_next_one_makes_no_call(self):
-        self.assert_starts([True], OK)
-        self.assert_starts([])
+    def test_each_start_checks_inside_even_after_a_pass(self):
+        for _ in range(2):
+            self.assert_starts([True], OK)
+            self.assertEqual([(row['kind'], row['inside']) for row in self.new],
+                             [('version', True), ('call', True), ('run', True)])
         self.assertEqual(json.loads(self.ledger.read_text().splitlines()[-1])['exit'], 3)
 
-    def test_a_login_error_is_renewed_once_outside_and_checked_again(self):
+    def test_a_login_error_on_the_next_start_renews_once_and_checks_again(self):
+        self.assert_starts([True], OK)
         self.assert_starts([True, False, True], LOGIN, OK, OK)
-        self.assert_starts([])
+        self.assertEqual([row['kind'] for row in self.new], ['version', 'call', 'call', 'call', 'run'])
 
     def test_a_login_error_that_stays_refuses_the_run(self):
         self.assert_refuses(st.LOGIN, [True, False, True], LOGIN, LOGIN, LOGIN)
         self.assertEqual(len(self.ledger.read_text().splitlines()), 1)  # no `ended` line for a run that never started
         self.assertIs(json.loads(self.record().read_text())['passed'], False)
-        self.assert_starts([True], OK)  # a failure is never reused, so a repaired login works at once
+        self.assert_starts([True], OK)
 
     def test_another_error_after_the_renewal_names_the_self_test(self):
         self.assert_refuses(st.OTHER, [True, False, True], LOGIN, OK, OTHER)
@@ -114,36 +117,6 @@ class SelfTestTest(shared.SandboxFixture):
         self.assertEqual(st.verdict(json.dumps([{'type': 'system'}, LOGIN])), st.LOGIN)
         self.assertEqual(st.verdict(None), st.OTHER)
 
-    def test_a_pass_lasts_four_hours_for_one_program_srt_and_policy(self):
-        now = [1_800_000_000]
-        with mock.patch.object(st, 'time', mock.Mock(time=lambda: now[0])):
-            self.assert_starts([True], OK)
-            now[0] += 4 * 3600 - 1
-            self.assert_starts([])
-            now[0] += 1
-            self.assert_starts([True], OK)
-            now[0] -= 60  # a record from the future is no pass
-            self.assert_starts([True], OK)
-            self.version('2.1.401')
-            self.assert_starts([True], OK)
-            (self.base / 'version').write_text('0.0.84')
-            self.config(version='0.0.84')
-            self.assert_starts([True], OK)
-            self.config('- Network: example.com\n', version='0.0.84')
-            self.assert_starts([True], OK)
-            self.assert_starts([])
-
-    def test_runs_in_other_checkouts_share_one_result(self):
-        self.assert_starts([True], OK)
-        other = self.base / 'other-task'
-        self.git('-C', str(self.main), 'worktree', 'add', '-q', str(other))
-        self.git('init', '-q', '-b', 'main', str(self.base / 'second'))
-        for folder in (other, self.main, self.base / 'second'):
-            with self.subTest(folder=folder.name):
-                os.chdir(folder)
-                self.source['FNL_DISPATCH_ID'] = 'd20261203-101500-ab' + f'{len(folder.name):02x}'
-                self.assert_starts([])
-
     def test_each_install_has_its_own_result(self):
         other = self.home / '.claude-alt'
         other.mkdir(mode=0o700)
@@ -153,43 +126,18 @@ class SelfTestTest(shared.SandboxFixture):
         self.assert_starts([True], OK, options=('--claude-config-dir', str(other)))
         self.assertEqual(sorted(path.name for path in self.state.glob('*.json')), ['alt.json', 'default.json'])
 
-    def test_a_result_that_cannot_be_trusted_or_read_runs_the_check_again(self):
+    def test_an_unusable_state_folder_still_checks_inside(self):
         self.assert_starts([True], OK)
-        path, good = self.record(), self.record().read_bytes()
-        target = self.base / 'target'
-        target.write_bytes(good)
+        self.state.chmod(0o755)
+        self.assert_starts([True], OK)
+        self.assert_refuses(st.LOGIN, [True], LOGIN)
 
-        def link():
-            path.unlink()
-            path.symlink_to(target)
-        changes = {'not JSON': lambda: path.write_text('{'), 'not a record': lambda: path.write_text('[]'),
-                   'writable by others': lambda: path.chmod(0o666), 'link': link, 'missing': path.unlink,
-                   'extra field': lambda: path.write_text(json.dumps({**json.loads(good), 'more': 1})),
-                   'text for a pass': lambda: path.write_text(json.dumps({**json.loads(good), 'passed': 1.5})),
-                   'folder open to others': lambda: self.state.chmod(0o755)}
-        for name, change in changes.items():
-            with self.subTest(name):
-                change()
-                self.assert_starts([True], OK)
-        self.assert_starts([True], OK)  # the open folder stays unused, and is never a pass
-        self.assert_refuses(st.OTHER, [True], OTHER)
-
-    def test_a_result_that_cannot_be_written_is_checked_again(self):
-        write = st.dr.atomic_write
-
-        def refuse(folder, name, data):
-            if name == 'default.json':
-                raise OSError('synthetic')
-            return write(folder, name, data)
-        with mock.patch.object(st.dr, 'atomic_write', side_effect=refuse):
-            self.assert_starts([True], OK)
-            self.assert_starts([True], OK)
-
-    def test_an_unreadable_program_version_is_never_reused(self):
+    def test_an_unreadable_program_version_still_records_the_check(self):
         self.version('unknown')
         self.assert_starts([True], OK)
-        self.assert_starts([True], OK)
-        self.assertEqual(list(self.state.glob('*.json')) if self.state.exists() else [], [])
+        record = json.loads(self.record().read_text())
+        self.assertIsNone(record['cli'])
+        self.assertIs(record['passed'], True)
 
     def test_the_call_is_fixed_and_nothing_of_it_is_kept_or_printed(self):
         self.assert_starts([True, False, True], LOGIN, OK, OK)
