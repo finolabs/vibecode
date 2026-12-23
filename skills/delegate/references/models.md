@@ -131,7 +131,7 @@ Model and effort per family where no matrix states a row, before the ceiling and
 
 ## Matrix
 
-`decision_matrix.py show` renders the configured grid. The block above lists the built-in defaults.
+Use `decision_matrix.py resolve` or `route_pick.py pick` for the row and level. `decision_matrix.py show` renders the configured grid. The block above lists the built-in defaults.
 
 ## Claude Code
 
