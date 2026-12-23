@@ -1075,7 +1075,7 @@ def resolve_reviews(author, text, quota_lines, *, lane=False, kinds=("code", "se
     present = set(config.review_families(text, source))
     if not present:
         raise ValueError("no present family")
-    posting = config.read_posting(text)
+    posting = config.posting_states(text)
     holders = am.parse(text).roles if matrix == "valid" and not confirmed else {}
     open_runs = cache(open_runs)  # One pool-load snapshot across review kinds and candidate levels.
     listed, independent, pinned = {}, {}, {}
