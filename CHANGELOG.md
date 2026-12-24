@@ -4,9 +4,33 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 ## [Unreleased]
 
+## [0.4.3] - 2026-12-23
+
+### Added
+
+- Release pull requests into `main` require one complete drift review table. [Release drift check](docs/specs/release-drift-check.md)
+- Every wrapped Claude Code run checks the install with a short fast-model call before launch. A login error triggers one renewal attempt outside the sandbox and a retry inside.
+
+### Changed
+
+- The host config template records development and published builds, multiple installs per family and offered models.
+- Claude Code defaults to Opus and Sonnet 5.6 at the existing efforts. Saved matrices keep their model selections. To switch, run `/setup scan` and then `/setup delegation`.
+
+### Removed
+
+- Posting a review for another family. `post_review.py` has no `--relay-reviewer`, `--relayed-by` or `--relay-authority`, writes no relay receipt and refuses a report whose second line says it is relayed. `merge_check.py` counts no such comment, and setup no longer offers a "Standing relay" rule. Instead, the family that wrote a review posts it. When a run ends without its post, one short run of the same family posts the finished report, and if that fails too, the next eligible family reviews. `/setup doctor` reports an old "Standing relay" line and offers to remove it. Stored `relay` metrics lines stay readable until the retention removes them.
+
 ### Fixed
 
-- Scan logs containing Unicode format characters, detect secrets split by those characters, and escape the characters in terminal output.
+- `delegate_env.py` refuses a review run in the shared sandbox that could not post its own review and names the flag or setting to change. No log file is created, so the same dispatch id can start again. The Antigravity and Claude Code pages show the complete review command first.
+- A family whose accepted review has a posted comment in the ledger shows posting `yes`, not a stale `unverified`.
+- Headless launches read the brief and open private logs in the wrapper so the command matches Claude Code dispatch rules. Default shared sandbox setup offers those rules. A denied launch pauses for same-session approval. A dispatch recorded before its worktree exists also gets its log name, so it can start.
+- Within a routing row, only no-limits gateways move behind installs with fresh usable quota. Other installs keep their row position under this rule.
+- Routing skips an install for up to 60 minutes after a recorded login or sandbox block and explains why.
+- Log scan, show and redact use the same private run-log folders as ledger finish. Logs elsewhere receive a refusal with the reason.
+- Log scans handle Unicode format characters, including secrets split by them. Terminal views escape those characters and scans accept UUID session IDs and ISO 8601 credential expiry timestamps.
+- The ledger confirms that it recorded a finish even when the log scan found something or could not scan the log.
+- Verification refusals identify missing options or the invalid input. Brief lint warns when the final verification command omits a required option.
 
 ## [0.4.2] - 2026-12-22
 
@@ -1192,7 +1216,8 @@ First public release.
 - Privacy notice, terms of use, issue and pull request templates, Dependabot and a validate workflow.
 - MIT license, contributing guide, security policy, Contributor Covenant 2.1 code of conduct, and contributor agent context in `CLAUDE.md`.
 
-[Unreleased]: https://github.com/finolabs/vibecode/compare/v0.4.2...HEAD
+[Unreleased]: https://github.com/finolabs/vibecode/compare/v0.4.3...HEAD
+[0.4.3]: https://github.com/finolabs/vibecode/compare/v0.4.2...v0.4.3
 [0.4.2]: https://github.com/finolabs/vibecode/compare/v0.4.1...v0.4.2
 [0.4.1]: https://github.com/finolabs/vibecode/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/finolabs/vibecode/compare/v0.3.7...v0.4.0

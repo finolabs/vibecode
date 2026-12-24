@@ -20,6 +20,11 @@ dm = rp.dm  # the module the consumers import (the fixture's `dm` is a separate 
 TODAY = date(2026, 12, 9)
 
 
+def setUpModule():
+    # Synthetic routing cases supply their own model evidence, independent of the local CLI cache.
+    unittest.enterModuleContext(mock.patch.object(dm.quota_probe, "offered_models", return_value=None))
+
+
 def printed(text, kind="implement", level=3, **kwargs):
     return rp.lines(rp.pick(text, kwargs.pop("work_type", None), level, kind=kind, **kwargs), "claude")
 
@@ -43,7 +48,7 @@ class ResolverIsTheAuthority(unittest.TestCase):
             runs = rc.runs(text, [], "code-review", 3)
         self.assertEqual(spy.call_count, 1)
         self.assertEqual([(r.agent, r.pool) for r in runs], [("claude", None), ("antigravity", "gemini")])
-        self.assertEqual(rp.MATRIX["implement"]["claude"][3], ("claude-sonnet-5-5", "medium"))
+        self.assertEqual(rp.MATRIX["implement"]["claude"][3], ("claude-sonnet-5-6", "medium"))
 
     def test_row_keys_are_aliases_of_the_old_words(self):
         text = host(["claude: levels 1-5", "codex: levels 1-5"])
@@ -60,7 +65,7 @@ class ResolverIsTheAuthority(unittest.TestCase):
             rp.main(["pick", "--kind", "review.code", "--shape", "fix", "--level", "3"])
 
 
-NONE = ["claude claude-sonnet-5-5 effort=medium why=default-row,level-3 self",
+NONE = ["claude claude-sonnet-5-6 effort=medium why=default-row,level-3 self",
         "codex gpt-6.2-sol effort=medium why=default-row,level-3",
         "antigravity gemini-helium-medium effort=medium why=default-row,level-3"]  # part E7: the default rows
 
@@ -87,13 +92,13 @@ class IneligibleCandidates(unittest.TestCase):
     def test_below_level_floor_and_unavailable_pins_take_the_table(self):
         text = host(["claude: levels 1-5; model claude-fable-5-2", "codex: levels 1-5; model gpt-6-sol"])
         lines = printed(text)
-        self.assertIn("claude claude-sonnet-5-5 effort=medium why=below-level-pin,matrix-implement-3,level-3", lines[0])
+        self.assertIn("claude claude-sonnet-5-6 effort=medium why=below-level-pin,matrix-implement-3,level-3", lines[0])
         self.assertIn("codex gpt-6.2-sol effort=medium why=excluded-pin,matrix-implement-3,level-3", lines[1])
 
     def test_out_of_quota_and_one_install_per_family(self):
         text = host(["claude: levels 1-5", "claudealt: levels 1-5", "codex: levels 1-5"])
         lines = printed(text, quota_lines=[reading("codex", "default", five=0)])
-        self.assertEqual(lines, ["claude claude-sonnet-5-5 effort=medium why=matrix-implement-3,level-3 self",
+        self.assertEqual(lines, ["claude claude-sonnet-5-6 effort=medium why=matrix-implement-3,level-3 self",
                                  "drop claudealt: earlier eligible install of the same family",
                                  "drop codex: out of quota"])
 
@@ -324,7 +329,7 @@ class SourceStateMatrix(unittest.TestCase):
                     routes = [line for line in lines if " effort=" in line]
                     if row == "committee":
                         coordinator, other = routes
-                        self.assertEqual(coordinator.split()[:3], ["claude", "claude-sonnet-5-5", "effort=medium"])
+                        self.assertEqual(coordinator.split()[:3], ["claude", "claude-sonnet-5-6", "effort=medium"])
                         self.assertIn("seat=coordinator", coordinator)
                         self.assertIn("seat=other", other)
                     else:

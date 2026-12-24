@@ -59,7 +59,7 @@ REMOVED_USE = re.compile(r"(?:`|(?<![\w.-])[/$]|skills/|finolabs-vibecode:)" + R
 # stays only where removed names may, and on a line saying it was renamed; the plain word, `checks.py`, `checks.json`
 # and the `checks-*` state folders are not the skill.
 RENAMED_SKILLS = {"checks": "verify"}
-RENAMED_USE = re.compile(r"`checks`|(?:(?<![\w.-])[/$]|skills/|finolabs-vibecode:|/setup )checks(?![\w-]|\.\w)"
+RENAMED_USE = re.compile(r"`checks`(?! job\b)|(?:(?<![\w.-])[/$]|skills/|finolabs-vibecode:|/setup )checks(?![\w-]|\.\w)"
                          r"|references/(?:skills|features)/checks\.md")
 SETUP_HISTORY = {
     "docs/specs/agent-roles.md", "docs/specs/agent-scan-and-consolidation.md",
@@ -174,6 +174,12 @@ def check_names_and_sections(root, docs, problems):
                     problems.append(f"{rel}:{n}: `{name}` has no section \"{title}\"")
             for quoted, linked, title in FILE_SECTION.findall(line):
                 fname = quoted or linked
+                if quoted == "CLAUDE.md" and rel.parts[:2] == ("docs", "specs"):
+                    # Repository specs cite the root instructions and their named rule paragraphs.
+                    instructions = root / quoted
+                    if instructions.is_file() and (title in headings(instructions) or any(
+                            line.startswith(f"{title} (owner decision,") for _, line in lines(instructions))):
+                        continue
                 skill_dir = next((p for p in path.parents if p.parent.name == "skills"), None)
                 base = skill_dir or path.parent
                 matches = ([path.parent / linked] if linked and (path.parent / linked).exists()

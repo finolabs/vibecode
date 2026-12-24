@@ -54,6 +54,48 @@ class LogScanTest(unittest.TestCase):
         self.assertIn(main / '.finolabs' / 'logs', log_scan.run_log_folders(tree))
         self.assertIsNone(log_scan.main_checkout(Path(self.tmp.name).resolve() / 'logs'))
 
+    def test_cli_uses_the_main_worktree_log_folder(self):
+        import subprocess
+        main = Path(self.tmp.name).resolve() / 'main'
+        tree = main.with_name('linked')
+        main.mkdir()
+        git = ['git', '-c', 'user.name=t', '-c', 'user.email=t@example.com']
+        subprocess.run([*git, 'init', '-q'], cwd=main, check=True)
+        subprocess.run([*git, 'commit', '-q', '--allow-empty', '-m', 'init'], cwd=main, check=True)
+        subprocess.run([*git, 'worktree', 'add', '-q', str(tree)], cwd=main, check=True)
+        logs = main / '.finolabs' / 'logs'
+        logs.mkdir(parents=True, mode=0o700)
+        log = logs / 'fixture.log'
+        log.write_text('ordinary output')
+        os.utime(log, (time.time() - 120, time.time() - 120))
+        with mock.patch.object(log_scan.Path, 'cwd', return_value=tree):
+            self.assert_output(self.cli('scan', str(log)), (0, 'no_findings file=1\n'))
+            self.assert_output(self.cli('show', str(log)), (0, 'ordinary output'))
+            self.assertEqual(self.cli('redact', str(log))[0], 0)
+            link = logs / 'link.log'
+            link.symlink_to(log)
+            self.assert_output(self.cli('scan', str(link)), (1, 'not_scanned file=1\n'))
+            warning = io.StringIO()
+            with contextlib.redirect_stderr(warning):
+                self.assertEqual(self.cli('scan', str(tree / 'outside.log'))[0], 1)
+            self.assertEqual(warning.getvalue(),
+                             "refused: the log is outside this repository's run-log folders\n")
+
+    def test_known_claude_metadata_requires_both_name_and_shape(self):
+        import json
+        import random
+        fields = {'session_id': '99af3669-425b-495f-8ea5-2ed179780a88',
+                  'credential_expires_at': '2026-12-23T10:42:00.000Z'}
+        self.write(json.dumps({'type': 'result', 'is_error': False, **fields}))
+        self.assertEqual(log_scan.scan(self.log)['status'], 'no_findings')
+        random_value = ''.join(random.Random(7).choices('abcdefghijklmnopqrstuvwxyz0123456789', k=40))
+        for name, value in fields.items():
+            for other in (random_value, value + '-extra'):
+                self.write(json.dumps({name: other}))
+                self.assertEqual([hit['kind'] for hit in log_scan.scan(self.log)['hits']], ['named_token'])
+        with self.assertRaises(ValueError):
+            sp.findings('ordinary\u200b output')
+
     def test_an_empty_log_is_not_scanned(self):
         self.write(b'')
         self.assertEqual(log_scan.scan(self.log)['status'], 'not_scanned')

@@ -112,11 +112,11 @@ SCENARIOS = {
         "review-gate/references/routing-and-posting.md",
         "review-gate/references/reviewers.md",
         "review-gate/references/convergence.md",
-        "review-gate/references/relay-and-posting-setup.md",
+        "review-gate/references/posting-setup.md",
         "review-gate/references/rework.md",
         "verify/SKILL.md",
     ]),
-    "release pass through versioning": (16995.25, [  # Includes the 0.4.2 compaction upgrade notes.
+    "release pass through versioning": (17094.25, [  # Includes the 0.4.3 Claude model upgrade note.
         "versioning/SKILL.md",
         "plugin-packaging/references/readme.md",
         "update/references/upgrades.json",

@@ -73,6 +73,32 @@ class ClaudeRulesSetupTest(unittest.TestCase):
         start = f"Bash(python3 -I {WRAPPER} --family {family} --dispatch-id * "
         return [start + cap + "-- " + child + " *)" for cap in ("", "--hard-cap-minutes * ")]
 
+    def test_documented_headless_forms_match_the_previewed_rules(self):
+        output, _ = self.preview('preview', '--family', 'codex', '--family', 'antigravity')
+        rules = re.findall(r'^Add: Bash\((.+)\)$', output, re.M)
+        agents = ROOT / 'skills/delegate/references/agents'
+        for family in ('codex', 'antigravity'):
+            page = (agents / (family + '.md')).read_text()
+            forms = re.findall(r'`(python3 -I <wrapper> --family ' + family + r' [^`]+)`', page)
+            self.assertTrue(forms, f'{family} page documents no launch form')
+            if family == 'antigravity':
+                self.assertTrue(any('--dangerously-skip-permissions' in form and 'enableTerminalSandbox' in form
+                                    for form in forms), 'antigravity page documents no review form')
+            for form in forms:
+                for folder in ('', '--codex-home /synthetic/config ') if family == 'codex' else ('',):
+                    command = (form.replace('<wrapper>', str(WRAPPER)).replace('<id>', 'd20260101-000000-abcd')
+                               .replace('<minutes>', '10').replace('<runner-minutes>', '7')
+                               .replace('<brief-file>', '/synthetic/brief.txt')
+                               .replace('[--codex-home <folder>] ', folder)
+                               .replace('<full model id>', 'synthetic-model')
+                               .replace('<model>', 'synthetic-model').replace('<effort>', 'medium')
+                               .replace('<last-message-file>', '/synthetic/last.txt'))
+                    self.assertNotRegex(command, r'[<>;|$]')
+                    self.assertIn('--brief-file /synthetic/brief.txt --save-log -- ', command)
+                    self.assertTrue(any(re.fullmatch('.*'.join(map(re.escape, rule.split('*'))), command)
+                                        for rule in rules),
+                                    f'{family} documented command did not match an allow rule')
+
     def test_preview_apply_backup_and_noop(self):
         original = self.settings.read_bytes()
         output, digest = self.preview('preview', '--family', 'codex')
@@ -175,6 +201,18 @@ class ClaudeRulesSetupTest(unittest.TestCase):
         self.assertEqual(self.settings.read_bytes(), original + b'\n')
         self.assertFalse(list(self.default.glob('*.bak-*')))
 
+    def test_default_previews_before_enabling_but_cannot_apply_until_on(self):
+        original = self.settings.read_bytes()
+        self.record('off')
+        output, digest = self.preview('preview', '--for-default', '--family', 'codex')
+        self.assertEqual(re.findall(r'^Add: (.+)$', output, re.M), self.expected('codex'))
+        self.assertEqual(self.settings.read_bytes(), original)
+        self.assertNotEqual(self.invoke('apply', '--digest', digest, '--yes').returncode, 0)
+        self.assertEqual(self.settings.read_bytes(), original)
+        self.record('on')
+        self.apply(digest)
+        self.assertEqual(json.loads(self.settings.read_text())['permissions']['allow'][-2:], self.expected('codex'))
+
     def test_child_command_is_literal_and_independent_of_old_paths(self):
         _, digest = self.preview('preview', '--family', 'codex')
         (self.bin / 'codex').unlink()
@@ -231,12 +269,15 @@ class ClaudeRulesSetupTest(unittest.TestCase):
                 self.assertNotIn(private, evidence['reason'])
             return evidence
 
-        self.assertEqual(row()['reason'], '0 current, 0 stale')
-        _, digest = self.preview('preview', '--family', 'codex')
+        evidence = row()
+        self.assertEqual(evidence['status'], 'warn')
+        self.assertEqual(evidence['reason'],
+                         '0 current, 0 stale. No current rule for antigravity, codex. Run /setup delegation.')
+        _, digest = self.preview('preview', '--family', 'codex', '--family', 'antigravity')
         self.apply(digest)
         evidence = row()
         self.assertEqual(evidence['status'], 'ok')
-        self.assertEqual(evidence['reason'], '2 current, 0 stale')
+        self.assertEqual(evidence['reason'], '4 current, 0 stale')
         data = json.loads(self.settings.read_bytes())
         current = data['permissions']['allow'][-1]
         stale = current.replace(str(WRAPPER), str(self.home / 'old/delegate_env.py'))
@@ -244,7 +285,7 @@ class ClaudeRulesSetupTest(unittest.TestCase):
         self.settings.write_text(json.dumps(data))
         evidence = row()
         self.assertEqual(evidence['status'], 'warn')
-        self.assertIn('2 current, 2 stale', evidence['reason'])
+        self.assertIn('4 current, 2 stale', evidence['reason'])
         self.assertIn('claude_rules_setup.py remove', evidence['reason'])
         self.settings.write_text('{"permissions":')
         self.assertEqual(row()['status'], 'unverified')

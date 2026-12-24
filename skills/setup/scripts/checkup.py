@@ -5,6 +5,7 @@ import datetime
 import json
 import os
 import re
+import shutil
 import shlex
 import stat
 import sys
@@ -596,6 +597,19 @@ def retired_evidence(paths, reader=read):
     return item("retired skill pointers", "unverified" if unknown else "ok",
                 "some context files unreadable or symlink refused" if unknown else
                 "none in readable known context files; runtime loading unverified")
+
+
+STANDING_RELAY = re.compile(r"[\s>*_-]*standing relay\b", re.I)
+
+
+def standing_relay_evidence(paths, reader=read):
+    """One row only when a repository context file still opens a line with the retired "Standing relay" rule."""
+    names = [path.name for path in paths for status, text in [reader(path)] if status == "ok"
+             and any(STANDING_RELAY.match(line) for _, line in unfenced(text))]
+    if not names:
+        return []
+    return [item("standing relay line", "outdated", ", ".join(names) + ": each family posts its own reviews since 0.4.3; "
+                 "/setup instructions removes the line after a preview and your yes")]
 
 
 def renamed_evidence(paths, reader=read):
@@ -1660,8 +1674,12 @@ def dispatch_rule_evidence(claude_home, sandbox):
             by_family.setdefault(family, []).append(rule)
     if not by_family and sandbox != 'on':
         return []
+    present = {family for family, (name, _) in setup.FAMILIES.items()
+               if sandbox == 'on' and shutil.which(name) is not None}
     current = stale = 0
-    for family, found in by_family.items():
+    missing = []
+    for family in sorted(present | by_family.keys()):
+        found = by_family.get(family, ())
         expected = []
         if sandbox == 'on':
             try:
@@ -1671,10 +1689,14 @@ def dispatch_rule_evidence(claude_home, sandbox):
         matches = sum(rule in expected for rule in found)
         current += matches
         stale += len(found) - matches
+        if family in present and not matches:
+            missing.append(family)
     reason = f'{current} current, {stale} stale'
     if stale:
         reason += '. Preview removal with claude_rules_setup.py remove (add --install <name> for a listed install).'
-    return [item('claude dispatch rules', 'warn' if stale else 'ok', reason)]
+    if missing:
+        reason += '. No current rule for ' + ', '.join(missing) + '. Run /setup delegation.'
+    return [item('claude dispatch rules', 'warn' if stale or missing else 'ok', reason)]
 
 
 def heading_check(status, text, snap):
@@ -1873,6 +1895,7 @@ def collect(payload=False):
             *posting_rule_evidence(home), *dispatch_rule_evidence(claude_home, sandbox),
             retired_evidence([*user_context, *context], reader=context_read),
             *renamed_evidence([*user_context, *context], reader=context_read),
+            *standing_relay_evidence(context, reader=context_read),
             item("effective settings", "ok", "delegation mode=" + settings["delegation_mode"] +
                  "; routing=" + settings["routing"] + "; auto gate=" + settings["auto_gate"] +
                  "; load guard=" + load_guard + "; shared sandbox=" + sandbox +

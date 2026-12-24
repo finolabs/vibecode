@@ -89,6 +89,16 @@ def matrix(judge="host", **roles):
     return f"## Assignment matrix\n\n- Consent: yes (2026-11-09)\n- Judge: {judge}\n" + lines
 
 
+def setUpModule():
+    """One synthetic account root for the whole module: no test reads this machine's data root (its ledger, its
+    quota cache or its offered Antigravity models). A test that needs its own root nests one and keeps it."""
+    folder = tempfile.TemporaryDirectory()
+    unittest.addModuleCleanup(folder.cleanup)
+    holder = unittest.TestCase()
+    account(holder, Path(folder.name) / "account")
+    unittest.addModuleCleanup(holder.doCleanups)
+
+
 class ReviewConfigTest(unittest.TestCase):
     def test_owned_script_copies_match(self):
         for name in ("review_route.py", "review_carry.py", "run_choice.py", "review_config.py", "post_review.py",
@@ -346,6 +356,17 @@ class RouteTest(unittest.TestCase):
         self.assertEqual(self.pick(host(posting=posting))[0][0], "antigravity")
         self.assertEqual(self.pick(host(posting=posting) + matrix(code="codex", security="antigravity"))[0][0], "codex")
         self.assertEqual(self.pick(host(("claude", "codex"), posting=posting))[0][0], "codex")
+
+    def test_an_accepted_posted_review_in_the_ledger_marks_its_family_yes(self):
+        # The posting state routing reads comes from the local ledger (review_config.posted_families); this proves it
+        # on a synthetic ledger in a nested root, so nothing written here reaches the module's root.
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        account(self, Path(folder.name) / "account")
+        before = config.posting_states(host())
+        dr.write_data("ledger.jsonl", review_dispatch(HEAD, [url(1)]).encode())
+        self.assertEqual(config.posting_states(host())["claude"], "yes")
+        self.assertNotEqual(before.get("claude"), "yes")
 
     def test_zcode_reviews_headless(self):
         # Owner decision, 17/11/2026: ZCode is a review family like the others.
@@ -791,7 +812,10 @@ class HigherModelRouteTest(unittest.TestCase):
             for level in (None, 4):
                 rows = self.pick(text, author="codex", ranks={}, level=level)
                 self.assertEqual(rows, [("claude", "agent", "assigned")] * 2)
-        self.assertEqual(self.pick(line, author="codex", ranks={}, level=3)[0][2], "assigned-one-run-two-comments")
+        self.assertEqual(self.pick(line, author="codex", ranks={}, level=3), [("claude", "agent", "assigned")] * 2)
+        matching = line.replace("claude-sonnet-5-5 for code-review", "claude-sonnet-5-6 for code-review")
+        self.assertEqual(self.pick(matching, author="codex", ranks={}, level=3),
+                         [("claude", "agent", "assigned-one-run-two-comments")] * 2)
         # Without a pin the table's two models stay one run (owner decision, 04/12/2026).
         plain = host(("claude", "codex")) + self.matrix("codex: levels 1-5; roles code-review, security-review")
         for level in (None, 1, 2, 3, 4, 5):

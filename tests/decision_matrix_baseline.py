@@ -30,9 +30,11 @@ NAMES = ("route_pick", "run_choice", "assignments", "review_config", "quota_prob
 # families are listed in, which the contrast rule follows.
 # Re-pinned 19/12/2026 (decision-matrix spec decision 44): Helium is the family's strong default, Hydrogen stays
 # strong and served, so a pinned Hydrogen cell keeps its tier.
-STRONG = {"claude": ("claude-sonnet-5-5",), "codex": ("gpt-6.2-sol", "gpt-6.1-sol"),
+# Decision 45 (23/12/2026): Claude's 5.6 defaults go first, with the pinned 5.5 models retaining their tiers.
+STRONG = {"claude": ("claude-sonnet-5-6", "claude-sonnet-5-5"), "codex": ("gpt-6.2-sol", "gpt-6.1-sol"),
           "antigravity": ("gemini-helium", "gemini-4-hydrogen")}
-FRONTIER = {"claude": ("claude-opus-5-5", "claude-fable-5-2", "claude-mythos-5-2"), "codex": ("gpt-6.3-astra", "gpt-6.2-astra"),
+FRONTIER = {"claude": ("claude-opus-5-6", "claude-opus-5-5", "claude-fable-5-2", "claude-mythos-5-2"),
+            "codex": ("gpt-6.3-astra", "gpt-6.2-astra"),
             "antigravity": ("gemini-4-neon", "gemini-4-carbon")}
 FAST = {"claude": ("claude-haiku-5-5",), "codex": ("gpt-6.1-terra", "gpt-6-luna"), "antigravity": ()}
 TIER = {model: tier for tier, table in (("strong", STRONG), ("frontier", FRONTIER), ("fast", FAST))

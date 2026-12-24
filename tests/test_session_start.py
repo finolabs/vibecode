@@ -772,6 +772,28 @@ class StateBlockTest(SyntheticStateTest):
         self.state()
         self.assertEqual((self.root / "host.md").read_bytes(), original)
 
+    def test_a_posted_review_in_the_ledger_replaces_a_stale_unverified(self):
+        self.write("host.md", "## Agents on this machine\n| Claude Code | yes | x | x | x |\n| Codex | yes | x | x | x |\n"
+                   "| Antigravity | yes | x | x | x |\n## Review posting\n- antigravity: unverified (checked 2026-01-01)\n"
+                   "- claude: no (checked 2026-01-01)\n")
+
+        def dispatch(number, agent, kind="review", **finish):
+            ident = f"d20261201-10000{number}-abcd"
+            row = {"event": "finish", "id": ident, "outcome": "accepted", "review_posted": True, "review_comments": [number]}
+            return [{"event": "start", "id": ident, "agent": agent, "kind": kind}, {**row, **finish}]
+
+        def posting(*records):
+            self.write("ledger.jsonl", "".join(json.dumps(record) + "\n" for pair in records for record in pair))
+            return self.state().split("; posting ", 1)[1].split("\n", 1)[0]
+        self.assertEqual(posting(dispatch(1, "antigravity"), dispatch(2, "claude")),
+                         "claude no, codex unverified, antigravity yes")
+        for changed in (dict(outcome="rejected"), dict(review_comments=[]), dict(review_posted=False),
+                        dict(accept_unverified=True), dict(id="d20261201-100009-abcd")):
+            with self.subTest(changed=changed):
+                self.assertIn("antigravity unverified", posting(dispatch(1, "antigravity", **changed)))
+        self.assertIn("antigravity unverified", posting(dispatch(1, "antigravity", kind="implement")))
+        self.assertIn("codex yes", posting(dispatch(1, "codex")))
+
     def test_a_ui_review_role_prints_only_when_assigned(self):
         base = ("## Agents on this machine\n| Claude Code | yes | x | x | x |\n| Codex | yes | x | x | x |\n"
                 "## Assignment matrix\n- Consent: yes (2026-11-09)\n- Judge: host\n- codex: levels 1-5; roles code-review\n")

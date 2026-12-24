@@ -229,7 +229,8 @@ def routed_pick(text, work_type, level, author=None, quota_lines=(), dispatcher=
         selected.note = result.note
         selected.drops = dm.dedupe_drops([(install, reason) for install, reason in result.drops
                                           if reason in (dm.QUOTA_UNREAD, dm.MODEL_NOT_OFFERED)
-                                          or reason.endswith(dm.RECORDED_SUFFIX)]
+                                          or reason.endswith(dm.RECORDED_SUFFIX)
+                                          or reason.startswith(dm.RECENT_BLOCK_DROP)]
                                          + selected.drops)
         result = selected
     return review_result(assignment, result)
@@ -259,7 +260,8 @@ def review_result(assignment, result):
         result.survivors = [pair] + [other for other in result.survivors if other != pair]
         result.emitted[run.agent] = emitted
     result.drops = [(install, reason) for install, reason in result.drops
-                    if install != run.agent or reason == dm.MODEL_NOT_OFFERED or reason.endswith(dm.RECORDED_SUFFIX)]
+                    if install != run.agent or reason == dm.MODEL_NOT_OFFERED or reason.endswith(dm.RECORDED_SUFFIX)
+                                          or reason.startswith(dm.RECENT_BLOCK_DROP)]
     return result
 
 
@@ -343,7 +345,8 @@ def refresh_quota(text, installs, evidence):
                  and cutoff <= qp.timestamp(match[3]) <= current}
         fresh.update(("claude", match[1]) for line in lines if (match := qp.UNLIMITED.fullmatch(line)))
         return {install: agent for install in installs
-                if (agent := qp._agent(family(install))) in qp.SOURCES
+                if not dm.recent_block_drop(lines, install)
+                and (agent := qp._agent(family(install))) in qp.SOURCES
                 and all((agent, label) not in fresh for label in install_labels(install) or ("default",))}
 
     attempted = set()

@@ -204,8 +204,8 @@ from report_output import LIMIT as REPORT_LIMIT, bounded_lines
 from review_limits import host_text, rework_limit
 from review_pr import (CODE, PAGE, TIMEOUT, Unknown, candidates, carry_path_is_docs, check_review_pages, comment_id,
                        comment_marker, counted_exceptions, decide, due_stops, exception_field, gh, instruction_path,
-                       latest, login, path_class, permission, read_pull_request, review_part, rework_rounds, routed_for, run_gh, stop_line,
-                       writer_check)
+                       latest, login, path_class, permission, raw_marker, read_pull_request, relayed,
+                       review_part, rework_rounds, routed_for, run_gh, stop_line, writer_check)
 
 KIND_ORDER = ("code", "security", "docs", "ui")
 REVIEW_STATES = {"APPROVED", "CHANGES_REQUESTED", "DISMISSED"}
@@ -688,7 +688,7 @@ def out_families(evidence, text=None, kinds=("code", "security"), source=None):
     spend below 10%. The merge check does not know the reviewed work's level, so a family counts as out only when it
     is out at every level, for every install and model the row could run (`decision_matrix.py potential`). A
     docs or ui review can route as a code review, so it needs the family out on both routes. Anything else is not
-    out; this never infers a state from cache leftovers."""
+    out; neither cached quota nor a ledger login or sandbox block supplies live quota evidence."""
     from pathlib import Path
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     import decision_matrix as dm
@@ -1524,6 +1524,11 @@ def evaluate_reviews(pr, can_write, kinds, *, independent=False, families=None, 
     for kind in KIND_ORDER:
         if kind in kinds or kind in reviewed_kinds:
             lines.extend(stop_line(kind, stop) for stop in due_stops(pr["comments"], can_write, kind, head)[:1])
+    dropped = {match[1] for comment in pr["comments"] if relayed(comment.get("body"))
+               and (match := raw_marker(comment)) and match[2] in heads and can_write(login(comment))}
+    if dropped:
+        lines.append(f"note  relayed reviews do not count ({', '.join(k for k in KIND_ORDER if k in dropped)}): "
+                     "the family that wrote a review posts it")
     # Every required kind, ui included, needs an independent reviewer (routing-resolver.md decision 9).
     reviewed = selections
     if independent:

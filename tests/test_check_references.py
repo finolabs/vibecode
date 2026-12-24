@@ -53,7 +53,8 @@ BREAKS = [
      "--kind advice is not one of"),
     ("skills/delegate/references/route-judgment.md", "`--route-by table`", "`--route-by tables`",
      "--route-by tables is not one of"),
-    ("skills/delegate/references/host-template.md", "--max-turns <n>", "--max-turnz <n>",
+    ("skills/delegate/references/host-template.md", "its shared sandbox form (`agents/claude-code.md`)",
+     "its shared sandbox form (`agents/claude-code.md`, `--max-turnz`)",
      "--max-turnz is not described in agents/claude-code.md"),
     ("skills/delegate/SKILL.md", '`verify` "Accepting someone else\'s work"', '`verify` "No such heading"',
      '`verify` has no section "No such heading"'),
@@ -273,7 +274,19 @@ class CheckReferencesTest(unittest.TestCase):
     def test_checks_as_a_word_a_script_or_stored_data_passes(self):
         path = self.root / "skills/advisor/SKILL.md"
         path.write_text(path.read_text() + "\nRun the checks with `checks.py run`; it reads `checks.json` and "
-                        "state/checks-receipts.\nThe `checks` skill was renamed `verify` in 0.4.0.\n")
+                        "state/checks-receipts. The `checks` job runs in CI.\n"
+                        "The `checks` skill was renamed `verify` in 0.4.0.\n")
+        result = self.check()
+        self.assertEqual(result.returncode, 0, result.stdout)
+
+    def test_spec_can_cite_a_named_rule_in_root_claude_instructions(self):
+        rules = self.root / "CLAUDE.md"
+        with rules.open("a", encoding="utf-8") as instructions:
+            instructions.write("\nProduct docs (owner decision, 01/01/2026): Keep docs current.\n")
+        spec = self.root / "docs/specs/example.md"
+        spec.parent.mkdir(parents=True, exist_ok=True)
+        spec.write_text('See `CLAUDE.md` "Product docs".\n')
+        subprocess.run(["git", "add", str(rules), str(spec)], cwd=self.root, check=True)
         result = self.check()
         self.assertEqual(result.returncode, 0, result.stdout)
 

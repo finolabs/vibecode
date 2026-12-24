@@ -57,9 +57,6 @@ JUDGE_GRADERS = ("judge", "agent")
 JUDGE_RESULTS = ("validated", "unverified")
 JUDGE_FOLLOWED = ("yes", "no", "na")
 FAMILIES = ("claude", "codex", "antigravity", "zcode")  # review_config.FAMILIES
-# The record that authorized a relay (agent-roles.md part D): the standing code-review relay, a live away
-# lease's security-review relay, or the owner's yes for that one pull request.
-RELAY_AUTHORITIES = ("standing-code", "lease-security", "owner-pr")
 RETENTIONS = (30, 90, 365)
 MARKER_DAYS = 7
 NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
@@ -182,9 +179,14 @@ SCHEMA = {
     "router": {"depth": lambda v: v in DEPTHS, "trigger": lambda v: v in TRIGGERS},
     "judge": {"site": lambda v: v in JUDGE_SITES, "grader": lambda v: v in JUDGE_GRADERS,
               "result": lambda v: v in JUDGE_RESULTS, "followed": lambda v: v in JUDGE_FOLLOWED},
-    "relay": {"reviewer": lambda v: v in FAMILIES, "kind": lambda v: v in KINDS,
-              "by": lambda v: v in FAMILIES, "authority": lambda v: v in RELAY_AUTHORITIES},
     "kept": {"tasks": _tasks, "reason": lambda v: v in KEPT_REASONS, "route_by": lambda v: v in ROUTE_BY},
+}
+
+# Events no version writes any more; a line stored by an older one still reads until the retention removes it.
+RETIRED_SCHEMA = {
+    # Relayed reviews ended in 0.4.3 (owner decision, 23/12/2026).
+    "relay": {"reviewer": lambda v: v in FAMILIES, "kind": lambda v: v in KINDS, "by": lambda v: v in FAMILIES,
+              "authority": lambda v: v in ("standing-code", "lease-security", "owner-pr")},
 }
 
 # Part F extends existing lines, not their producers. Missing fields mean unknown, not zero.
@@ -197,7 +199,7 @@ OPTIONAL_FIELDS = {
 
 
 def event_schema(event, fields, stored=False):
-    schema = SCHEMA.get(event)
+    schema = SCHEMA.get(event, RETIRED_SCHEMA.get(event) if stored else None)
     if schema is None:
         return None
     optional = OPTIONAL_FIELDS.get(event, set())
@@ -220,13 +222,6 @@ def valid_judge_pairs(fields):
     return ((fields["grader"] != "agent" or fields["result"] == "validated")
             and (fields["followed"] == "na" or
                  fields["grader"] == "judge" and fields["result"] == "validated"))
-
-
-def valid_relay_pairs(fields):
-    """A relay is posted by another family, and each standing record covers one review kind."""
-    return (fields["reviewer"] != fields["by"]
-            and (fields["authority"] != "standing-code" or fields["kind"] == "code")
-            and (fields["authority"] != "lease-security" or fields["kind"] == "security"))
 
 
 def valid_gate_pairs(fields):
@@ -418,8 +413,6 @@ def build_event(event, sid, repo, fields):
             raise ValueError("bad value for " + key)
     if event == "judge" and not valid_judge_pairs(fields):
         raise ValueError("invalid judge field pair")
-    if event == "relay" and not valid_relay_pairs(fields):
-        raise ValueError("invalid relay field pair")
     if event == "merge_gate" and not valid_gate_pairs(fields):
         raise ValueError("invalid merge gate field pair")
     if event == "heavy_job" and not valid_heavy_pairs(fields):
@@ -445,7 +438,6 @@ def valid_event(item):
         return False
     return (all(check(item[key]) for key, check in schema.items())
             and (item["event"] != "judge" or valid_judge_pairs(item))
-            and (item["event"] != "relay" or valid_relay_pairs(item))
             and (item["event"] != "merge_gate" or valid_gate_pairs(item))
             and (item["event"] != "heavy_job" or valid_heavy_pairs(item))
             and valid_throughput_pairs(item["event"], item)

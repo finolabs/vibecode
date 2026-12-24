@@ -31,6 +31,11 @@ KIND_ROW = {"implement": "implement.feature", "code-review": "review.code", "sec
 # `AdvisorParity.test_goal_row_selects_as_advisor` covers it.
 
 
+def setUpModule():
+    # Synthetic routing cases supply their own model evidence, independent of the local CLI cache.
+    unittest.enterModuleContext(mock.patch.object(dm.quota_probe, "offered_models", return_value=None))
+
+
 def C(install, model, effort, **extra):
     return dict({"install": install, "model": model, "effort": effort}, **extra)
 
@@ -171,13 +176,37 @@ class Defaults(unittest.TestCase):
             self.assertFalse(dm.higher_model("antigravity", model, {"antigravity": (1, True)}), model)
             self.assertTrue(dm.higher_model("antigravity", model, {"antigravity": (0, True)}), model)
 
+    def test_claude_5_6_is_served_alongside_5_5(self):
+        for name, tier in (("sonnet", "strong"), ("opus", "frontier")):
+            for version in ("5-5", "5-6"):
+                model = f"claude-{name}-{version}"
+                with self.subTest(model=model):
+                    self.assertEqual(dm.catalog_family("claude", model), "claude")
+                    self.assertEqual(dm.tier_of("claude", model), tier)
+                    self.assertEqual(dm.FAM["claude"]["models"][model]["top"], "xhigh")
+
+    def test_claude_higher_model_rule_compares_classes_across_versions(self):
+        groups = (
+            ("claude-sonnet-5-5", "claude-sonnet-5-6"),
+            ("claude-opus-5-5", "claude-opus-5-6"),
+            ("claude-fable-5-2", "claude-mythos-5-2"),
+        )
+        for reviewer_class, reviewers in enumerate(groups):
+            for author_class, authors in enumerate(groups):
+                for author in authors:
+                    ranks = {"claude": (dm.model_rank("claude", author), True)}
+                    for reviewer in reviewers:
+                        with self.subTest(reviewer=reviewer, author=author):
+                            self.assertEqual(dm.higher_model("claude", reviewer, ranks),
+                                             reviewer_class > author_class)
+
     def test_defaults_command_prints_the_table(self):
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             self.assertEqual(dm.main(["defaults"]), 0)
         text = out.getvalue()
         self.assertTrue(text.startswith(f"defaults version {dm.D['version']}"))
-        self.assertIn("implement.feature 3: claude claude-sonnet-5-5 medium | codex gpt-6.2-sol medium", text)
+        self.assertIn("implement.feature 3: claude claude-sonnet-5-6 medium | codex gpt-6.2-sol medium", text)
         self.assertIn("image all: codex default medium", text)
 
 
@@ -321,14 +350,14 @@ class SourceStates(unittest.TestCase):
         self.assertEqual(source.state, "none")
         lines = dm.resolve_lines(dm.Context(BARE, None, "none"), source, "implement.feature", 3)
         self.assertTrue(lines[0].startswith("runnable source=none origin=implement.feature:3:"))
-        self.assertEqual(tuples(lines), [("claude", "claude-sonnet-5-5", "medium"), ("codex", "gpt-6.2-sol", "medium"),
+        self.assertEqual(tuples(lines), [("claude", "claude-sonnet-5-6", "medium"), ("codex", "gpt-6.2-sol", "medium"),
                                          ("antigravity", "gemini-helium-medium", "medium")])  # part E7: the default rows
 
     def test_legacy(self):
         source = dm.source_state(self.LEGACY, None, TODAY)
         self.assertEqual((source.state, source.legacy), ("legacy", True))
         lines = dm.resolve_lines(dm.Context(self.LEGACY, None, "legacy"), source, "implement.feature", 3)
-        self.assertEqual(tuples(lines), [("claude", "claude-sonnet-5-5", "medium"), ("codex", "gpt-6.2-sol", "medium")])
+        self.assertEqual(tuples(lines), [("claude", "claude-sonnet-5-6", "medium"), ("codex", "gpt-6.2-sol", "medium")])
 
     def test_matrix_without_section_and_with_matching_digest(self):
         self.assertEqual(source_of(base()).state, "matrix")
@@ -343,7 +372,7 @@ class SourceStates(unittest.TestCase):
         self.assertEqual((source.state, source.legacy), ("legacy-newer", True))
         lines = dm.resolve_lines(dm.Context(self.LEGACY, None, source.state), source, "implement.feature", 3)
         self.assertEqual(lines[1], "matrix stale: the assignment matrix changed after conversion")
-        self.assertEqual(tuples(lines)[0], ("claude", "claude-sonnet-5-5", "medium"))
+        self.assertEqual(tuples(lines)[0], ("claude", "claude-sonnet-5-6", "medium"))
 
     def test_digest_ignores_blank_lines_and_trailing_space(self):
         spaced = self.LEGACY.replace("- claude: levels 1-5\n", "- claude: levels 1-5   \n\n")
@@ -472,7 +501,7 @@ class Expansion(unittest.TestCase):
         data["rows"]["implement.design"] = {"1-4": {"as": "implement.feature"},
                                             "5": copy.deepcopy(data["rows"]["implement.fix"]["5"])}
         found = tuples(answer(data, "implement.design", 3))
-        self.assertEqual(found[0], ("claude", "claude-sonnet-5-5", "medium"))
+        self.assertEqual(found[0], ("claude", "claude-sonnet-5-6", "medium"))
 
     def test_user_modifier_before_product_rules(self):
         data = base()
@@ -492,9 +521,9 @@ class Expansion(unittest.TestCase):
     def test_default_modifier_is_todays_visual_rule(self):
         data = base()
         default3 = runnable(answer(data, "implement.feature", 3, ui=True))
-        self.assertEqual((default3[0][1], default3[0][2]["effort"]), ("claude-opus-5-5", "medium"))
+        self.assertEqual((default3[0][1], default3[0][2]["effort"]), ("claude-opus-5-6", "medium"))
         default2 = runnable(answer(data, "implement.feature", 2, ui=True))
-        self.assertEqual(default2[0][1], "claude-sonnet-5-5")
+        self.assertEqual(default2[0][1], "claude-sonnet-5-6")
         explicit3 = runnable(answer(data, "implement.fix", 3, ui=True))
         self.assertEqual(explicit3[0][1], "claude-sonnet-5-5")
 
@@ -534,6 +563,16 @@ class Expansion(unittest.TestCase):
                         retry = answer(data, "implement.fix", 2, lines=[unlimited, cached], retry_from=cursor)
                         self.assertEqual([install for install, _, _ in runnable(retry)], ["claudegw"])
                 self.assertEqual([install for install, _, _ in result], expected)
+
+    def test_no_limits_ordinary_claude_install_keeps_the_row_order(self):
+        data = base()
+        data["rows"]["implement.fix"]["1-4"] = [C("codex", "gpt-6.2-sol", "medium"),
+                                                C("claude", "claude-sonnet-5-5", "medium"),
+                                                C("antigravity", "gemini-4-carbon", "medium")]
+        lines = ["Quota claude/default: no plan limits (no reading)", reading("codex", "default", five=80),
+                 reading("antigravity", "default", five=80, pool="gemini")]
+        found = runnable(answer(data, "implement.fix", 2, lines=lines))
+        self.assertEqual([install for install, _, _ in found], ["codex", "claude", "antigravity"])
 
     def test_pool_member_must_serve_the_model(self):
         data = base()
@@ -813,10 +852,10 @@ class Retry(unittest.TestCase):
         source = dm.source_state(text, None, TODAY)
         ctx = dm.Context(text, None, source.state)
         lines = dm.resolve_lines(ctx, source, "implement.feature", 3, retry_from=("x", "run.c1.m0.e0", "claude",
-                                                                                 "claude-sonnet-5-5", "medium"))
-        self.assertEqual(tuples(lines)[0], ("claude", "claude-sonnet-5-5", "high"))
+                                                                                 "claude-sonnet-5-6", "medium"))
+        self.assertEqual(tuples(lines)[0], ("claude", "claude-sonnet-5-6", "high"))
         baseline = rc.choice("claude", None, "implement", 3, None, True)
-        self.assertEqual(baseline[:2], ("claude-sonnet-5-5", "high"))
+        self.assertEqual(baseline[:2], ("claude-sonnet-5-6", "high"))
 
 
 class OutAtDispatch(unittest.TestCase):
@@ -864,12 +903,12 @@ class OutAtDispatch(unittest.TestCase):
 class Families(unittest.TestCase):
     """Part E8 fields on resolved candidates."""
 
-    def test_review_prefers_metered_quota_to_no_limits_role_holder(self):
+    def test_review_keeps_a_no_limits_ordinary_role_holder_first(self):
         data = base()
         data["rows"]["review.docs"] = {"1-5": [C("claude", "claude-sonnet-5-5", "medium"),
                                               C("codex", "gpt-6.2-sol", "medium")]}
         no_limits = "Quota claude/default: no plan limits (no reading)"
-        for left, expected in ((80, "codex"), (0, "claude")):
+        for left, expected in ((80, "claude"), (0, "claude")):
             with self.subTest(left=left):
                 ctx, source = ctx_of(data, authors={"antigravity": None},
                                      lines=[no_limits, reading("codex", "default", five=left)])
@@ -1605,7 +1644,7 @@ class PinnedBaseline(unittest.TestCase):
         # The runner fails when any module of the checkout was loaded; this answer proves it loaded none.
         answer = run_baseline([pick_case(host(["claude: levels 1-5"]), "implement", 3, None, None, [], "claude",
                                          False, {})])
-        self.assertEqual(answer[0]["survivors"][0][:3], ["claude", "claude-sonnet-5-5", "medium"])
+        self.assertEqual(answer[0]["survivors"][0][:3], ["claude", "claude-sonnet-5-6", "medium"])
 
 
 CACHE = {}
@@ -1761,7 +1800,7 @@ class LegacyParity(unittest.TestCase):
             source = dm.source_state(text, None)
             ctx = dm.Context(text, None, source.state, "claude", [], authors={"claude": None})
             self.assertEqual(dm.pick_lines(ctx, "base-merge", 5, None, retry), expected["lines"])
-        self.assertEqual(expected["lines"][0].split()[:3], ["claude", "claude-sonnet-5-5", "effort=low"])
+        self.assertEqual(expected["lines"][0].split()[:3], ["claude", "claude-sonnet-5-6", "effort=low"])
         self.assertTrue(expected["lines"][0].endswith(" self"))
         self.assertIn("drop codex: not the author family", expected["lines"])
 

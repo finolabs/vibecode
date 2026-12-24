@@ -203,13 +203,22 @@ def load(ended=None):
 
 
 def run_log_stem(checkout, dispatch_id, slug):
-    """`<main checkout>/.finolabs/logs/<id>-<slug>`, or None when no main checkout resolves."""
+    """`<main checkout>/.finolabs/logs/<id>-<slug>`, or None when no main checkout resolves.
+
+    A checkout that does not exist yet (a handoff can precede `git worktree add`) resolves from its nearest existing
+    parent folder, only when that folder belongs to the repository this command runs in."""
     try:
-        from log_scan import main_checkout
-        main = main_checkout(Path(os.path.abspath(checkout)))
+        from log_scan import main_run_log_folder
+        base = Path(os.path.abspath(checkout))
+        future = not os.path.lexists(base)
+        while not os.path.lexists(base):
+            base = base.parent
+        folder = main_run_log_folder(base)
+        if future and folder != main_run_log_folder():
+            return None
     except Exception:
         return None
-    return None if main is None else main / ".finolabs" / "logs" / f"{dispatch_id}-{slug}"
+    return None if folder is None else folder / f"{dispatch_id}-{slug}"
 
 
 def prepared_log_stem(stem):
@@ -686,7 +695,8 @@ def start_dispatch(args, *, quota_exception=None):
         slug = run_slug(args.task)
         stem = run_log_stem(args.checkout, dispatch_id, slug)
         if args.details:
-            stem = prepared_log_stem(stem)  # the shell opens this folder before the wrapper checks it
+            stem = prepared_log_stem(stem)
+        from log_scan import run_log_folder_key
         head0 = checkout_head(args.checkout)
         record = {
             "checkout_id": checkout_id,
@@ -699,6 +709,7 @@ def start_dispatch(args, *, quota_exception=None):
             "budget_min": args.budget, "slug": slug, "head0": head0,
             # True only for a --details stem that passed the folder check: the gate then names that folder.
             "log": bool(args.details) and stem is not None and run_log_names_migrated(), **picked,
+            **({"log_stem": run_log_folder_key(stem.parent)} if args.details and stem is not None else {}),
             **({"effort": args.effort} if args.effort is not None else {}),
             **({"quota_start": snapshot} if snapshot is not None else {}),
         }
@@ -937,6 +948,10 @@ def finish_locked(args, status, thread=None):
         if len(args.review_url) > 8 or any(not REVIEW_URL.fullmatch(url) for url in args.review_url):
             sys.exit("ledger: invalid review URL")
     extra = {}
+    if args.blocked_by is not None:
+        if args.outcome != "blocked":
+            sys.exit("ledger: --blocked-by requires --outcome blocked")
+        extra["blocked_by"] = args.blocked_by
     if args.accept_unverified and args.outcome != "accepted":
         sys.exit("ledger: --accept-unverified requires accepted")
     if args.reason is not None and (not args.reason.strip() or len(args.reason) > 4096):
@@ -971,8 +986,6 @@ def finish_locked(args, status, thread=None):
     if args.reason is not None:
         # Free text is never persisted. The digest identifies the coordinator's report.
         extra["reason_id"] = hashlib.sha256(args.reason.encode()).hexdigest()
-    if status != "no_findings":
-        print("ledger: log_scan: " + status, file=sys.stderr)
     # Only an implementation head binds authorship for review routing; a review records the head it reviewed.
     if args.head is None:
         bound = {}
@@ -995,6 +1008,8 @@ def finish_locked(args, status, thread=None):
         **({"quota_finish": snapshot} if snapshot is not None else {}),
         **evidence,
     })
+    if status != "no_findings":
+        print("ledger: recorded; log_scan: " + status, file=sys.stderr)
     if args.actual_model is None and (args.review_url is not None or (kind == "review" and args.outcome == "accepted")):
         print("ledger: warning: review accepted without --actual-model; merge_check.py will refuse "
               "a review marker that names a model", file=sys.stderr)
@@ -3047,6 +3062,7 @@ def build_parser(*, full_start_help=False):
                    help="each review comment an accepted review dispatch posted (repeat for a code and a security "
                         "comment); pattern-checked, never fetched; only the comment number is stored")
     f.add_argument("--outcome", required=True, choices=OUTCOMES)
+    f.add_argument("--blocked-by", choices=("login", "sandbox"), help="cause of a blocked run")
     f.add_argument("--rework-rounds", type=int, default=0)
     f.add_argument("--tests", default="not-run", choices=TESTS)
     f.add_argument("--note", default="")

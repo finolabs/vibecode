@@ -127,7 +127,7 @@ One Codex headless code-review leg for an existing pull request. The coordinator
 | `review-gate/references/routing-and-posting.md` | 4,835.25 | — | Route, packet and posting |
 | `review-gate/references/reviewers.md` | 2,643.75 | — | Reviewer selection and scope |
 | `review-gate/references/convergence.md` | 942.5 | — | Before writing the review brief |
-| `review-gate/references/relay-and-posting-setup.md` | 1,222.25 | — | Posting path, even when no relay is needed |
+| `review-gate/references/posting-setup.md` | 1,222.25 | — | Posting path |
 | `review-gate/references/rework.md` | 258.75 | — | Existing pull request round-cap rules |
 | `checks/SKILL.md` | 1,355.75 | — | Before accepting delegated work. The posted review needs no separate check receipt. |
 | **Scenario total** | **40,172.75** | **44,190.025** |  |

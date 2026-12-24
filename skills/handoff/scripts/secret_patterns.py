@@ -4,6 +4,7 @@ import unicodedata
 from bisect import bisect_right
 from array import array
 from collections import Counter
+from datetime import datetime
 
 MAX_BYTES = 8 * 1024 * 1024
 NAME = re.compile(r'^[A-Z][A-Z0-9_]{0,63}$')
@@ -22,6 +23,23 @@ PRIVATE = re.compile(r'-----BEGIN[^\r\n]{0,80}PRIVATE KEY[^\r\n]{0,80}-----')
 PRIVATE_END = re.compile(r'-----END[^\r\n]{0,80}PRIVATE KEY[^\r\n]{0,80}-----')
 # Keep the complete candidate name, so an attacker cannot cause a valid suffix to be printed.
 PAIR = re.compile(r'''(?<![^\s=:,'"{}\[\]])(?P<quote>['"]?)(?P<name>[^\s=:,'"{}\[\]]+)(?P=quote)[ \t]*[=:][ \t]*(?:"(?P<double>(?:\\.|[^"\\\r\n])*)"|'(?P<single>(?:\\.|[^'\\\r\n])*)'|(?P<bare>[^\s,}\]'" ]*))''')
+
+
+UUID = re.compile(r'[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}')
+ISO_TIMESTAMP = re.compile(r'[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}'
+                           r'(?:[.,][0-9]+)?(?:Z|[+-][0-9]{2}:[0-9]{2})')
+
+
+def known_log_metadata(name, value):
+    if name == 'session_id':
+        return UUID.fullmatch(value) is not None
+    if name != 'credential_expires_at' or ISO_TIMESTAMP.fullmatch(value) is None:
+        return False
+    try:
+        datetime.fromisoformat(value.removesuffix('Z') + ('+00:00' if value.endswith('Z') else ''))
+    except ValueError:
+        return False
+    return True
 
 
 def value_group(match):
@@ -66,7 +84,7 @@ class MatchLimit(Exception):
     pass
 
 
-def findings(text, *, allow_format=False):
+def findings(text, *, allow_format=False, log_metadata=False):
     # Skip a leading UTF-8 BOM in the raw scan; spans still address raw input.
     start = 1 if text.startswith('\ufeff') else 0
     # Unknown escapes and C1 controls always cause a refusal.
@@ -126,7 +144,8 @@ def findings(text, *, allow_format=False):
             name = match['name']
             group = value_group(match)
             # Prefer false positives; quoted values may include spaces or punctuation.
-            if SENSITIVE.search(name) and len(match[group]) >= 16:
+            if (SENSITIVE.search(name) and len(match[group]) >= 16
+                    and not (log_metadata and known_log_metadata(name, match[group]))):
                 candidate()
                 add('named_token', *match.span(group), name)
             if '_' in name and NAME.fullmatch(name):

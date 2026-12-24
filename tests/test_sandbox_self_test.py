@@ -1,0 +1,208 @@
+"""The self-test before a wrapped Claude Code run (docs/specs/sandbox-reliability.md, part B), with a fake `claude`."""
+import json
+import os
+from pathlib import Path
+import stat
+import sys
+import unittest
+from unittest import mock
+
+from tests import test_shared_sandbox as shared
+
+import sandbox_policy as sp
+import sandbox_self_test as st
+
+MARK = 'synthetic-output-mark'
+OK = {'type': 'result', 'is_error': False, 'result': MARK}
+LOGIN = {'type': 'result', 'is_error': True,
+         'result': MARK + ' API Error: 401 OAuth access token has expired'}
+OTHER = {'type': 'result', 'is_error': True, 'result': MARK + ' API Error: 529 Overloaded'}
+
+# Each model call takes the next reply; the run itself (`a brief`) ends with exit 3.
+FAKE_CLAUDE = '''#!{python}
+import json, os, sys
+here = {here!r}
+args = sys.argv[1:]
+inside = 'CLAUDE_CODE_TMPDIR' in os.environ
+if args == ['--version']:
+    kind = 'version'
+elif 'a brief' in args:
+    kind = 'run'
+else:
+    kind = 'call'
+with open(here + '/claude.jsonl', 'a') as stream:
+    stream.write(json.dumps(dict(kind=kind, inside=inside, args=args, files=os.listdir('.'), cwd=os.getcwd())) + '\\n')
+if kind == 'version':
+    print(open(here + '/claude-version').read())
+elif kind == 'run':
+    raise SystemExit(3)
+else:
+    replies = json.load(open(here + '/replies.json'))
+    json.dump(replies[1:], open(here + '/replies.json', 'w'))
+    reply = replies[0]
+    print(reply if isinstance(reply, str) else json.dumps(reply))
+    raise SystemExit(1 if 'error' in str(reply).lower() else 0)
+'''
+
+
+class SelfTestTest(shared.SandboxFixture):
+    SELF_TEST = True
+
+    def setUp(self):
+        super().setUp()
+        self.claude = str(self.bin / 'claude')
+        self.script(self.bin / 'claude', FAKE_CLAUDE)
+        self.version('2.1.400')
+        self.config()
+        self.state = self.root / 'state/sandbox-self-test'
+
+    def version(self, text):
+        (self.base / 'claude-version').write_text(f'{text} (Claude Code)')
+
+    def start(self, *replies, options=(), command=None):
+        """The wrapper's result and the model calls this run made, as inside (True) or outside (False)."""
+        (self.base / 'replies.json').write_text(json.dumps(replies))
+        before = len(self.rows('claude'))
+        code, line = self.run_wrapper(*(command or (self.claude, '-p', 'a brief')), family='claude', options=options)
+        self.assertEqual(json.loads((self.base / 'replies.json').read_text()), [], 'every reply was used')
+        self.new = self.rows('claude')[before:]
+        return code, line, [row['inside'] for row in self.new if row['kind'] == 'call']
+
+    def assert_starts(self, calls, *replies, **options):
+        self.assertEqual(self.start(*replies, **options), (3, shared.PROJECT_SETTINGS_NOTICE, calls))
+        self.assertEqual([row['inside'] for row in self.new if row['kind'] == 'run'], [True])
+        self.assert_clean()
+
+    def assert_refuses(self, cause, calls, *replies):
+        self.assertEqual(self.start(*replies), (125, sp.refusal(cause) + '\n', calls))
+        self.assertEqual([row for row in self.new if row['kind'] == 'run'], [])
+        self.assert_clean()
+
+    def record(self):
+        path, = self.state.glob('*.json')
+        return path
+
+    def test_each_start_checks_inside_even_after_a_pass(self):
+        for _ in range(2):
+            self.assert_starts([True], OK)
+            self.assertEqual([(row['kind'], row['inside']) for row in self.new],
+                             [('version', True), ('call', True), ('run', True)])
+        self.assertEqual(json.loads(self.ledger.read_text().splitlines()[-1])['exit'], 3)
+
+    def test_a_login_error_on_the_next_start_renews_once_and_checks_again(self):
+        self.assert_starts([True], OK)
+        self.assert_starts([True, False, True], LOGIN, OK, OK)
+        self.assertEqual([row['kind'] for row in self.new], ['version', 'call', 'call', 'call', 'run'])
+
+    def test_a_login_error_that_stays_refuses_the_run(self):
+        self.assert_refuses(st.LOGIN, [True, False, True], LOGIN, LOGIN, LOGIN)
+        self.assertEqual(len(self.ledger.read_text().splitlines()), 1)  # no `ended` line for a run that never started
+        self.assertIs(json.loads(self.record().read_text())['passed'], False)
+        self.assert_starts([True], OK)
+
+    def test_another_error_after_the_renewal_names_the_self_test(self):
+        self.assert_refuses(st.OTHER, [True, False, True], LOGIN, OK, OTHER)
+
+    def test_another_error_never_calls_outside_the_sandbox(self):
+        for reply in (OTHER, 'no json', {'type': 'result'}, [], {'type': 'result', 'is_error': True,
+                      'result': 'request 401 took too long'}):
+            with self.subTest(reply=reply):
+                self.assert_refuses(st.OTHER, [True], reply)
+
+    def test_login_errors_and_verbose_output_are_recognised(self):
+        for text in ('Not logged in · Please run /login', 'Failed to authenticate. API Error: 401 {}',
+                     'OAuth token revoked', '{"type":"authentication_error"}'):
+            self.assertEqual(st.verdict(json.dumps(dict(LOGIN, result=text))), st.LOGIN, text)
+        self.assertIsNone(st.verdict(json.dumps([{'type': 'system'}, OK])))
+        self.assertEqual(st.verdict(json.dumps([{'type': 'system'}, LOGIN])), st.LOGIN)
+        self.assertEqual(st.verdict(None), st.OTHER)
+
+    def test_each_install_has_its_own_result(self):
+        other = self.home / '.claude-alt'
+        other.mkdir(mode=0o700)
+        self.config(before='## Quota probe\n- Quota probe: on\n- Date: 2026-12-03\n- Agents: claude\n'
+                           f'- Claude config: default: {self.home}/.claude\n- Claude config: alt: {other}\n\n')
+        self.assert_starts([True], OK)
+        self.assert_starts([True], OK, options=('--claude-config-dir', str(other)))
+        self.assertEqual(sorted(path.name for path in self.state.glob('*.json')), ['alt.json', 'default.json'])
+
+    def test_an_unusable_state_folder_still_checks_inside(self):
+        self.assert_starts([True], OK)
+        self.state.chmod(0o755)
+        self.assert_starts([True], OK)
+        self.assert_refuses(st.LOGIN, [True], LOGIN)
+
+    def test_an_unreadable_program_version_still_records_the_check(self):
+        self.version('unknown')
+        self.assert_starts([True], OK)
+        record = json.loads(self.record().read_text())
+        self.assertIsNone(record['cli'])
+        self.assertIs(record['passed'], True)
+
+    def test_the_call_is_fixed_and_nothing_of_it_is_kept_or_printed(self):
+        self.assert_starts([True, False, True], LOGIN, OK, OK)
+        calls = [row for row in self.new if row['kind'] == 'call']
+        self.assertEqual(calls[0]['args'], ['-p', 'Reply with OK.', '--model', 'haiku', '--output-format', 'json',
+                                            '--max-turns', '1', '--no-session-persistence', '--tools=',
+                                            '--strict-mcp-config', '--disable-slash-commands', '--settings',
+                                            '{"sandbox":{"enabled":false},"disableAllHooks":true}'])
+        for row in calls:
+            self.assertEqual((row['args'], row['files']), (calls[0]['args'], []))
+            self.assertFalse(Path(row['cwd']).exists())
+            self.assertNotIn(self.worktree, (Path(row['cwd']), *Path(row['cwd']).parents))
+        record = json.loads(self.record().read_text())
+        self.assertEqual({**record, 'policy': len(record['policy']), 'time': type(record['time'])},
+                         {'install': 'default', 'cli': '2.1.400', 'srt': shared.VERSION, 'policy': 64, 'time': int,
+                          'passed': True})
+        self.assertEqual((stat.S_IMODE(self.record().stat().st_mode), stat.S_IMODE(self.state.stat().st_mode)),
+                         (0o600, 0o700))
+        for path in (self.root / 'state').rglob('*'):
+            if path.is_file():
+                text = path.read_text()
+                for word in (MARK, st.PROMPT, str(self.base)):
+                    self.assertNotIn(word, text)
+
+    def test_only_a_wrapped_claude_run_is_checked(self):
+        with mock.patch.object(st, 'check') as check:
+            self.run_wrapper(*self.codex())
+            self.run_wrapper(str(self.bin / 'agy'), '-p', 'a brief', family='antigravity')
+            self.config(state='off')
+            self.run_wrapper(self.claude, '-p', 'a brief', family='claude')
+            check.assert_not_called()
+        self.assertEqual([row['kind'] for row in self.rows('claude')], ['run'])
+        self.assertEqual(len(self.rows('agent')), 2)
+
+    def test_a_program_a_run_could_have_written_never_starts_outside(self):
+        planted = self.worktree / 'claude'
+        self.script(planted, FAKE_CLAUDE)
+        (self.base / 'replies.json').write_text(json.dumps([LOGIN]))
+        code, line = self.run_wrapper(str(planted), '-p', 'a brief', family='claude')
+        self.assertEqual((code, line), (125, sp.refusal(st.LOGIN) + '\n'))
+        self.assertTrue(all(row['inside'] for row in self.rows('claude')))
+
+    def test_the_program_is_found_behind_a_timer_and_a_shell_function(self):
+        function = ['/bin/zsh', '-ic', 'claudealt "$@"', 'claudealt']
+        for argv, words in (([self.claude, '-p', 'x'], [self.claude]),
+                            (['timeout', '-k', '5', '60', 'claude', '-p', 'x', '--', 'y'], ['claude']),
+                            (['perl', '-e', 'alarm 60; exec @ARGV', 'claude', '-p'], ['claude']),
+                            ([*function, '-p', 'x'], function)):
+            with self.subTest(argv=argv):
+                self.assertEqual(st.launch_words(argv), words)
+
+    def test_a_call_that_does_not_end_is_stopped_with_its_group(self):
+        started = []
+        popen = st.subprocess.Popen
+
+        def spawn(*args, **kwargs):
+            self.assertTrue(kwargs['start_new_session'])
+            started.append(popen(*args, **kwargs))
+            return started[-1]
+        self.assertEqual(st.SECONDS, 60)
+        with mock.patch.object(st, 'SECONDS', 0.2), mock.patch.object(st.subprocess, 'Popen', side_effect=spawn):
+            self.assertIsNone(st.output([sys.executable, '-c', 'import time; time.sleep(30)'], {}, str(self.base)))
+        self.assertEqual(started[0].returncode, -9)
+        self.assertIsNone(st.output([str(self.base / 'absent')], {}, str(self.base)))
+
+
+if __name__ == '__main__':
+    unittest.main()

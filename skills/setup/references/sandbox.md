@@ -20,7 +20,11 @@ No: Leave the file unchanged; each helper keeps its own sandbox. Ask later.
 Undo: Approve the `--remove` preview, or set FNL_SHARED_SANDBOX=off for a run.
 Choices: "Yes, turn on the shared sandbox" / "No, leave it off"
 
-After a yes run `sandbox_setup.py apply --digest <full digest> --yes`, then `sandbox_setup.py check` and report its lines. Before turning it off, use the removal preview below for each Claude install where you added dispatch rules. This order is advisory (agent judgment). Then run `sandbox_setup.py preview --remove`, show it, ask for its own yes and apply its digest; `srt` stays installed.
+Tell the user before asking that every wrapped Claude Code run starts with a self-test. It makes one short call on the fast model with their account, up to three calls when the login needs renewal. One of those calls runs outside the sandbox. When it fails, the run is refused (advisory, agent judgment).
+
+After a yes run `sandbox_setup.py apply --digest <full digest> --yes`, then `sandbox_setup.py check` and report its lines. On Claude Code, show the auto mode entry below as soon as the sandbox is on.
+
+Before turning it off, preview removal of dispatch rules below for each Claude install that has them (advisory, agent judgment). Then run `sandbox_setup.py preview --remove`, show it, ask for its own yes and apply its digest; `srt` stays installed.
 
 Preview and confirm again after an update that changes the version of `srt` or moves `srt`, Node or `agybird` to another path: runs are refused until then. Node or `agybird` replaced at the same path needs nothing while the path checks pass. A config folder that the quota setup does not record is refused too. While the sandbox is on, the desktop command starts as recorded, `FNL_DISPATCH_ID=<id> delegate_env.py --hard-cap-minutes <minutes> --family antigravity -- <node> <desktop.mjs> ...`, with no time limit command or other launcher before it.
 
@@ -28,9 +32,9 @@ Enforcers: `sandbox_setup.py` for the path rules, the dry run, the stored privat
 
 ## Claude Code dispatch permissions
 
-Offer the add step after enabling the shared sandbox, or when revisiting setup with it on. Offering the step is advisory (agent judgment). Offer removal even with the sandbox off. For the default Claude Code install omit `--install`. For a listed install pass `--install <claude install name>` to each preview.
+In Default, show the preview for the coordinating Claude Code install in the shared sandbox row. Include Codex and headless Antigravity only when Default turns those families on for delegation. Use `preview --for-default` with the install and family options below, so the rules can be shown before the sandbox is on. The Default yes covers the displayed rules. Apply after the sandbox is on. In Advanced, offer the add step with the sandbox on and ask the separate question below (advisory, agent judgment). Offer removal even with the sandbox off. For the default Claude Code install omit `--install`. For a listed install pass `--install <claude install name>` to each preview.
 
-Run `python3 -I <this skill folder>/scripts/claude_rules_setup.py preview [--install <name>] --family <family>` for the selected families (Codex and headless Antigravity). Repeat `--family` for both. Show the rules to add, with and without a hard cap. If the preview reports no change, there is nothing to approve.
+Run `python3 -I <this skill folder>/scripts/claude_rules_setup.py preview [--install <name>] --family <family>` for the selected families (Codex and headless Antigravity). Repeat `--family` for both. Show the rules to add, with and without a hard cap. Show the target and backup as printed. If the preview reports no change, there is nothing to apply.
 
 "Allow dispatches for <families> through the wrapper shown, without a Claude Code permission prompt?"
 Yes: Add the shown rules to this install. Each rule names this wrapper and one family, followed by a dispatch id, an optional cap, and the command name with `exec` (Codex) or `-p` (headless Antigravity). A coordinator may choose the remaining child arguments, including a sandbox bypass flag. The wrapper checks the dispatch id and executable and refuses a bypass outside `srt`. Claude Code controls permission for shell operations around the wrapper.
@@ -38,4 +42,4 @@ No: Keep the current permissions.
 Undo: Preview removal of all this plugin's dispatch rules in this install, including stale rules, then confirm.
 Choices: "Yes, add the rules" / "No, keep current permissions"
 
-Offer both choices with neither preselected. After an explicit yes, run `claude_rules_setup.py apply --digest <full digest> --yes`. For removal, run `claude_rules_setup.py remove [--install <name>]`, show the target and removal count, and apply its digest only after a separate yes. A changed target or expired preview requires a fresh preview and yes.
+Offer both choices with neither preselected. After the approved screen or Advanced yes, run `python3 -I <this skill folder>/scripts/claude_rules_setup.py apply --digest <full digest> --yes` with the current digest. If auto mode denies this operation, report that setup left the rules unapplied and give the user that one command with the actual path and digest to run. In Default, if another approved writer changed the same settings file, preview again and apply only when the rules and target still match the approved screen. For removal, run `claude_rules_setup.py remove [--install <name>]`, show the target and removal count, and apply its digest only after a separate yes. A changed target or expired preview requires a fresh preview and yes.

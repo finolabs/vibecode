@@ -118,6 +118,7 @@ class LedgerStartDetailsTest(unittest.TestCase):
         self.assertIn("label: ", result.stderr)
         record = self.records()[-1]
         self.assertEqual((record["slug"], record["log"]), ("pr-7-code-review", False))
+        self.assertEqual(record["log_stem"], log_scan.run_log_folder_key(stem.parent))
         self.assertNotIn(str(self.base), json.dumps(record))
         # The printed id is the id every caller reads: finish closes it.
         done = subprocess.run([sys.executable, "-I", str(LEDGER), "finish", ident, "--outcome", "error"],
@@ -159,6 +160,7 @@ class LedgerStartDetailsTest(unittest.TestCase):
         lines = self.start("--details").stdout.splitlines()
         self.assertEqual([line.split(":")[0] for line in lines[1:]], ["label", "slug"])  # unsafe: no log line
         self.assertIs(self.records()[-1]["log"], False)
+        self.assertNotIn("log_stem", self.records()[-1])
 
     def test_log_is_true_only_with_the_migration_line_and_a_checked_details_stem(self):
         (self.data / "host.md").write_text("## Dispatch marker\n- Run log names: migrated (2026-12-15)\n")
@@ -178,6 +180,53 @@ class LedgerStartDetailsTest(unittest.TestCase):
         lines = self.start("--details", cwd=outside, checkout=outside).stdout.splitlines()
         self.assertEqual([line.split(":")[0] for line in lines[1:]], ["label", "slug"])
         self.assertIs(self.records()[-1]["log"], False)
+
+    def test_a_future_checkout_gets_a_log_name_the_wrapper_accepts(self):
+        programs = self.home / "bin"
+        programs.mkdir()
+        program = programs / "codex"
+        program.write_text("#!/bin/sh\necho synthetic output\n")
+        program.chmod(0o700)
+        self.env["PATH"] = f"{programs}{os.pathsep}{self.env['PATH']}"
+        brief = self.base / "brief.txt"
+        brief.write_text("synthetic brief")
+        brief.chmod(0o600)
+        # A script file runs under the synthetic account. The real wrapper runs with two seams: programs in a
+        # temporary folder pass, and no detached event drain starts.
+        wrapper = self.base / "wrapper.py"
+        wrapper.write_text(f"import sys\nsys.path.insert(0, {str(ROOT / 'skills/delegate/scripts')!r})\n"
+                           "import delegate_env, quota_probe\n"
+                           "quota_probe.program_file = lambda path, **options: (str(path), b'binary')\n"
+                           "delegate_env.start_event_drain = lambda *args: None\n"
+                           "sys.exit(delegate_env.main())\n")
+        (self.main / "trees").mkdir()
+        places = ((self.main / "trees/one", self.main), (self.main / "missing/deeper/two", self.linked),
+                  (self.linked / "three", self.main))
+        for number, (future, cwd) in enumerate(places):
+            with self.subTest(future=str(future.relative_to(self.base))):
+                lines = self.start("--details", cwd=cwd, checkout=future).stdout.splitlines()
+                stem = self.main / ".finolabs/logs" / f"{lines[0]}-pr-7-code-review"
+                self.assertEqual(lines[-1], f"log: {stem}")
+                self.assertEqual(self.records()[-1]["log_stem"], log_scan.run_log_folder_key(stem.parent))
+                self.assertFalse(future.exists())
+                git(self.main, "worktree", "add", "-q", "-b", f"future-{number}", str(future))
+                run = subprocess.run([sys.executable, "-I", str(wrapper), "--family", "codex", "--dispatch-id", lines[0],
+                                      "--hard-cap-minutes", "1", "--brief-file", str(brief), "--save-log", "--",
+                                      "codex", "exec", "-m", "m1", "{brief}"],
+                                     capture_output=True, text=True, env=self.env, cwd=future)
+                self.assertEqual(run.returncode, 0, run.stderr)
+                self.assertEqual(pathlib.Path(f"{stem}.log").read_text(), "synthetic output\n")
+
+    def test_a_future_checkout_outside_this_repository_gets_no_log_name(self):
+        other = self.base / "other"
+        other.mkdir()
+        git(other, "init", "-q")
+        for parent in (self.base, other):
+            with self.subTest(parent=parent.name):
+                lines = self.start("--details", cwd=self.main, checkout=parent / "future").stdout.splitlines()
+                self.assertEqual([line.split(":")[0] for line in lines[1:]], ["label", "slug"])
+                self.assertNotIn("log_stem", self.records()[-1])
+        self.assertFalse((other / ".finolabs").exists())
 
     def test_slug_derivation(self):
         self.assertEqual(run_slug("Fix Parser, Again!"), "fix-parser-again")
@@ -364,6 +413,17 @@ class GateTest(unittest.TestCase):
         ]:
             with self.subTest(command=command), self.assertRaises(run_name_gate.Uncertain):
                 run_name_gate.dispatch(command)
+
+    def test_wrapper_owned_log_still_requires_the_description_and_checks_redirects(self):
+        command = gate_command(prefix=False, cap=True).replace(
+            ' -- /bin/claude', ' --brief-file /synthetic/brief.txt --save-log -- /bin/claude'
+        ).replace('"$(cat "$B")"', '{brief}')
+        self.assertIsNone(self.decide(command))
+        self.assertIn('Expected description:', self.decide(command, 'another label'))
+        self.assertIn('Expected log:', self.decide(command + ' > /synthetic/wrong.log'))
+        self.assertIn('Expected log:', self.decide(command + ' >&2'))
+        self.assertIsNone(self.decide(command + ' 2>/synthetic/wrong.err'))
+        self.assertIsNone(self.decide(command + ' ' + self.good))
 
     def test_denials(self):
         wrong = [

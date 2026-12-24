@@ -39,6 +39,8 @@ Always delegate audio, video and HTML in `auto`. Dispatch these and office files
 
 In `auto`, route each task, even a single task or one received by message, before its first write (including shell writes) or creating its branch or worktree. `ledger.py start` checks the route and records the handoff. For a new branch, use `ledger.py start --kind implement --branch <name> --checkout <path>` with an existing parent. Create the checkout in a separate call, then launch. A keep opens recognized Bash starts only.
 
+For a [recorded login or sandbox block](ledger.md#finish), the router prints `drop <install>: recent run blocked (<word>)` and skips the install before picking the first eligible one. If all candidates are unusable, the block counts toward a host exception. Same-family review fallback still requires quota evidence.
+
 #### Host exception
 
 1. When the decision matrix leaves no usable agent, run `record.py exception --branch <b> --kind <k> --level <n>` from `delegate`'s scripts. It reruns the route and refuses while a candidate remains or a family counts as out of quota on a reading older than 15 minutes. Use the code and every printed reason a candidate dropped out in the host's native question tool, under the header `Host role`. Describe the one task and use exactly `Host does it` and `Hand off`. The owner opens the exception by choosing `Host does it` with a current code. `Hand off` leaves the task to routing. Stating the true kind and level and relaying the actual reasons are advisory (agent judgment). `record.py` enforces eligibility and the hook checks the code and answer.

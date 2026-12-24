@@ -978,6 +978,7 @@ def host_subagent_run(ctx, kind, level):
     model, effort, _, _ = dm.legacy_choice(family, None, kind + "-review", level or 3)
     if (dm.catalog_family(family, model) != family
             or not dm.serves(ctx.data, family, dm.base_model(family, model), effort, ctx.allowed)
+            or dm.recent_block_drop(ctx.lines, family)
             or dm.offered_model_drop(family, model) or dm.blocked_quota_drop(ctx.lines, family, model)):
         return None
     if dm.quota_of(ctx.lines, family, model, ctx.configured.get(family)) != "ok":
@@ -1074,7 +1075,7 @@ def resolve_reviews(author, text, quota_lines, *, lane=False, kinds=("code", "se
     present = set(config.review_families(text, source))
     if not present:
         raise ValueError("no present family")
-    posting = config.read_posting(text)
+    posting = config.posting_states(text)
     holders = am.parse(text).roles if matrix == "valid" and not confirmed else {}
     open_runs = cache(open_runs)  # One pool-load snapshot across review kinds and candidate levels.
     listed, independent, pinned = {}, {}, {}
@@ -1139,7 +1140,8 @@ def resolve_reviews(author, text, quota_lines, *, lane=False, kinds=("code", "se
                        or dm.quota_of(quota_lines, entry.install, entry.model, ctx.configured.get(entry.quota)) == "out"
                        for entry in candidates(text, source, kind)
                        if entry.quota in reachable and entry.family not in authors | {"unknown"})
-        states = review_states(text, quota_lines, kind + "-review", level, configured=configured, source=source)
+        states = review_states(text, quota_lines, kind + "-review", level, configured=configured, source=source,
+                               ignore_recent_blocks=True)
         return all(states[family] == "out" for family in reachable)
 
     def choose(kind):

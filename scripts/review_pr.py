@@ -195,9 +195,24 @@ def check_review_pages(*pages):
         raise Unknown(f"{PAGE} or more comments or reviews; a later verdict may be cut off")
 
 
-def comment_marker(comment):
+RELAYED = re.compile(r"\brelay(?:ed)?\b", re.I)
+
+
+def relayed(body):
+    """Whether a report's second line says another family posted it. Such a comment counts for no kind: the family
+    that wrote a review posts it (owner decision, 23/12/2026)."""
+    return bool(RELAYED.search((body_lines(body) + [""])[1]))
+
+
+def raw_marker(comment):
+    """The review marker of an unedited comment, a relayed one included."""
     first = (comment.get("body") or "").split("\n", 1)[0].strip()
     return MARKER.fullmatch(first) if comment.get("includesCreatedEdit") is False else None
+
+
+def comment_marker(comment):
+    """The review marker of an unedited comment that its own reviewer posted, or None."""
+    return None if relayed(comment.get("body")) else raw_marker(comment)
 
 
 # One review pass may post several kinds (docs/specs/review-scope.md I6): code, security and docs share one dispatch;

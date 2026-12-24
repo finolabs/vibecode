@@ -169,7 +169,7 @@ class QuotaExceptionTest(unittest.TestCase):
         (self.root / "state/quota/quota.json").unlink()
         self.write("state/quota/backoff.json", {"claude": {"default": {
             "retry_after": stamp(self.current + timedelta(days=6)), "error": "no-limits"}}})
-        self.in_process_start(agent="claude", model="claude-sonnet-5-5")
+        self.in_process_start(agent="claude", model="claude-sonnet-5-6")
         read.assert_not_called()
         self.assertEqual(self.starts()[-1]["agent"], "claude")
 

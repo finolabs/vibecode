@@ -84,6 +84,36 @@ class CheckupTest(unittest.TestCase):
     def posting_rows(self):
         return [row for row in self.data()["setup"] if row["check"] == "antigravity posting rule"]
 
+    def test_an_old_standing_relay_line_is_reported_for_removal(self):
+        name = "standing relay line"
+        self.write(self.repo / "CLAUDE.md", "## Reviews\n\nReviewers post their own reviews, replacing the standing relay.\n"
+                                            "```\nStanding relay (owner): an example\n```\n")
+        self.assertEqual([row for row in self.data()["setup"] if row["check"] == name], [])
+        self.write(self.repo / "AGENTS.md", "## Reviews\n\n- **Standing relay** (owner, 2026-11-02): synthetic rule\n")
+        row = self.setup_item(name)
+        self.assertEqual(row["status"], "outdated")
+        self.assertIn("AGENTS.md", row["reason"])
+        self.assertIn("/setup instructions", row["reason"])
+        self.assertNotIn("synthetic rule", row["reason"])
+
+    def test_dispatch_rules_warn_for_present_families_without_current_rules(self):
+        import claude_rules_setup
+        home = self.home / '.claude'
+        home.mkdir(exist_ok=True)
+        current = ['Bash(synthetic current rule)']
+        with mock.patch.object(checkup.shutil, 'which', side_effect=lambda name:
+                               '/synthetic/bin/codex' if name == 'codex' else None), \
+                mock.patch.object(claude_rules_setup, 'rules', return_value=current), \
+                mock.patch.object(claude_rules_setup, 'dispatch_family', return_value='codex'):
+            [row] = checkup.dispatch_rule_evidence(home, 'on')
+            self.assertEqual(row['status'], 'warn')
+            self.assertIn('codex', row['reason'])
+            self.assertIn('/setup delegation', row['reason'])
+            self.assertNotIn('antigravity', row['reason'])
+            self.write(home / 'settings.json', json.dumps({'permissions': {'allow': current}}))
+            [row] = checkup.dispatch_rule_evidence(home, 'on')
+            self.assertEqual(row['status'], 'ok')
+
     def test_dispatch_rules_are_stale_when_sandbox_is_off(self):
         wrapper = ROOT / 'skills/delegate/scripts/delegate_env.py'
         child = '/synthetic/bin/codex exec'
@@ -958,7 +988,7 @@ class CheckupTest(unittest.TestCase):
         config.write_text("\n".join("## " + h for h in sorted(checkup.HEADINGS)))
         self.assertEqual(self.setup_item("host config")["status"], "ok")
         template = (ROOT / "skills/delegate/references/host-template.md").read_text()
-        self.assertEqual(checkup.HEADINGS, set(re.findall(r"^## (.+)$", template, re.M)) - {"Effort preference", "ZCode", "Machine rules"})
+        self.assertEqual(checkup.HEADINGS, set(re.findall(r"^## (.+)$", template, re.M)) - {"Effort preference", "ZCode", "Machine rules", "Plugin builds"})
         self.assertNotIn("ZCode", checkup.HEADINGS)  # host configs written before ZCode stay complete
         self.assertNotIn("Limits", checkup.HEADINGS)  # retired in 0.2.5: a host config without it is complete
         config.write_text("\n".join("## " + h for h in sorted(checkup.HEADINGS)) + "\n## Machine rules\n")
@@ -1141,7 +1171,7 @@ class CheckupTest(unittest.TestCase):
     def test_template_keeps_prose_sections_and_points_to_the_settings_file(self):
         template = (ROOT / "skills/delegate/references/host-template.md").read_text()
         headings = re.findall(r"^## (.+)$", template, re.M)
-        expected = ['Machine rules', 'Effort preference', 'Briefs folder', 'Dispatch marker',
+        expected = ['Machine rules', 'Effort preference', 'Briefs folder', 'Plugin builds', 'Dispatch marker',
                     'Claude Code', 'Codex', 'Antigravity', 'ZCode']
         self.assertEqual(headings, expected)
         self.assertTrue(all('`' not in heading and len(heading) <= 60 for heading in headings))
