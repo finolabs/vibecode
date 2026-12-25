@@ -574,14 +574,46 @@ class NamedTokenStanceTest(unittest.TestCase):
 
 class GluedPrefixTest(unittest.TestCase):
     """A key prefix glued to the text before it still matches (19/11/2026: a word boundary was tried and dropped,
-    because it missed keys after an escaped newline in raw JSON or %20 in a URL; a plain word such as `ask-...`
-    may be read as a key, which fails closed)."""
+    because it missed keys after an escaped newline in raw JSON or %20 in a URL). `findings` alone
+    skips plain hyphenated words such as `ask-...`; the bare pattern still matches them, which fails closed."""
 
     def test_glued_keys_still_match(self):
         for key in ("sk-" + "A1b2C3d4E5f6G7h8J9k0", "ghp_" + "abcdefghijklmnopqrstuvwxyzABCDEFGHIJ"):
             for text in (key, "\\n" + key, "%20" + key, "a" + key):
                 with self.subTest(text=text[:6]):
                     self.assertTrue(sp.PREFIX.search(text))
+
+    def test_plain_hyphenated_words_are_no_finding(self):
+        names = ('ta' + 'sk-lifecycle-dark.png', 'docs/diagrams/ta' + 'sk-lifecycle-dark.html',
+                 'a' + 'sk-the-owner-before-merging', 'Ri' + 'sk-Assessment-Summary.',
+                 'space-grote' + 'sk-latin-normal.woff2', 'ta' + 'sk-lifecycle-dark/index.html')
+        for index, name in enumerate(names):
+            with self.subTest(case=index):
+                self.assertEqual(len(sp.findings(name)), 0)
+                self.assertEqual(len(sp.findings(f'see "{name}" and \x1b[1m{name}\x1b[0m\n')), 0)
+        # Skipped names never use up the match budget.
+        self.assertEqual(len(sp.findings((names[0] + '\n') * (sp.MAX_MATCHES + 1))), 0)
+
+    def test_every_key_shape_stays_found_when_glued_or_split(self):
+        lead = 'sk' + '-'
+        bodies = ('f' * 16, 'fixture' * 4, 'A1b2C3d4E5f6G7h8J9k0', 'proj-' + 'Ab3_' * 8, 'ant-' + 'api03-' + 'x9Y-' * 6,
+                  'ant-' + 'f' * 16, '0123456789abcdef' * 2, 'UPPER' * 4, 'word-word-word-' + 'q7Z' * 3,
+                  'or-v1-' + 'ab12' * 8, 'some-plain-words=' + 'f' * 8)
+        for index, body in enumerate(bodies):
+            key = lead + body
+            for glue in ('', 'a', 'ta', '\\n', '%3D', '7', '"', "'", '=', '-'):
+                with self.subTest(case=index, glue=ascii(glue)):
+                    spans = [(h['start'], h['end']) for h in sp.findings(glue + key) if h['kind'] == 'key']
+                    self.assertTrue((len(glue), len(glue + key)) in spans, 'the key was not located')
+            for at in (1, 5, len(key) - 2):
+                with self.subTest(case=index, split=at):
+                    split = 'ta' + key[:at] + '\u034f' + key[at:]
+                    self.assertTrue(any((h['start'], h['end']) == (2, len(split)) for h in sp.findings(split)),
+                                    'the split key was not located')
+        # Words alone are still a key when nothing, a digit, a quote or a sign comes before the prefix.
+        for glue in ('', '7', '"', '=', ' ', '\x1b[31m'):
+            with self.subTest(words=ascii(glue)):
+                self.assertTrue(sp.findings(glue + lead + 'plain-words-as-a-key'))
 
 if __name__ == '__main__':
     unittest.main()

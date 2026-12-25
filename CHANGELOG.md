@@ -4,6 +4,10 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 ## [Unreleased]
 
+### Fixed
+
+- Log scans, brief checks and the output hook no longer take plain hyphenated names, such as a file name that starts with `task-`, for a key.
+
 ## [0.4.4] - 2026-12-25
 
 ### Fixed

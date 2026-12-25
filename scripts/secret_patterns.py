@@ -17,6 +17,8 @@ INVISIBLE = frozenset(map(chr, (0x034f, 0x115f, 0x1160, 0x3164, 0xffa0, 0x180b, 
 NEWLINE = re.compile(r'\n')
 TOKEN = r'[A-Za-z0-9+/_=.-]'
 PREFIX = re.compile(r'(?:sk-ant-|sk-|sk_live_|sk_test_|ghp_|gho_|ghu_|ghs_|github_pat_|glpat-|xoxb-|xoxp-|npm_|AKIA|ASIA|AIza)' + TOKEN + r'{16,}')
+# A name, not a key: a letter comes before `sk-` and only words of at most 15 letters, with no digit but in a file ending, follow.
+WORDS = re.compile(r'sk-[A-Z]?[a-z]{1,15}(?:[-._/]+[A-Z]?[a-z]{1,15})*(?:\.[a-z]{1,5}[0-9])?[-._/]*')
 BEARER = re.compile(r'Authorization[ \t]*:[ \t]*Bearer[ \t]+' + TOKEN + r'{16,}', re.I)
 SECRET_NAME = re.compile(r'(?:[A-F0-9]{20,}|[A-Z2-7]{20,})')
 MAX_MATCHES = 1000
@@ -83,6 +85,11 @@ def safe_name(name):
     return name if NAME.fullmatch(name) and not PREFIX.search(name) and not SECRET_NAME.fullmatch(name) else None
 
 
+def plain_words(text, match):
+    before = text[match.start() - 1:match.start()]
+    return before.isascii() and before.isalpha() and WORDS.fullmatch(match[0]) is not None
+
+
 class MatchLimit(Exception):
     pass
 
@@ -114,6 +121,8 @@ def findings(text, *, allow_format=False, log_metadata=False):
 
         def matches(pattern):
             for match in pattern.finditer(clean):
+                if pattern is PREFIX and plain_words(clean, match):
+                    continue
                 candidate()
                 yield match
 
