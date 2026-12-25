@@ -1,6 +1,6 @@
 # Release 0.4.4
 
-Status: in progress
+Status: in progress; units, release documents and diagrams merged; suite, reviews and owner approval open.
 
 ## Why 0.4.4
 
@@ -19,13 +19,17 @@ Delegated runs start on more supported macOS and Codex setups and give a reason 
 | #705 | `16ce8f53` | Setup writes instructions for additional recorded installs directly under the home directory. After a move, the sandbox names a missing Git folder and points to `git worktree repair`. |
 | #706 | `908cb3aa` | Log scans and the output hook mask secrets split by invisible characters. Away-mode inputs screen control and format characters. The wrapper tightens brief and posting checks, and the Claude Code login check bounds its output and process lifetime. |
 | #707 | `8ad5c41f` | Review routing and the gate reuse commit evidence during a run, helping long release histories fit within the same lookup budget. |
+| #708 | `670a6e64` | Release documents and drift review. The hygiene test knows the doctor's gate probe. |
+| #709 | `5b1e39b8` | Five diagram pairs say that the gate names the review kinds. |
+| #711 | pending | Tests only: the gate check tests no longer depend on the machine's Python or on the first run of a new executable. |
 
 ## Release gate
 
 - [x] Merge the implementation pull requests into the version branch.
 - [x] Prepare the dated changelog, README, upgrade guidance, release record and three manifests.
-- [ ] Merge the release preparation pull request into the version branch.
-- [ ] Resolve the diagram rows through the diagrams pull request and its UI review, or owner deferral. Resolve the repository instructions wording separately.
+- [x] Merge the release preparation pull request into the version branch.
+- [x] Resolve the diagram rows through the diagrams pull request. Its UI review is part of the version's reviews.
+- [ ] Settle the wording of "Grouped units" in the repository instructions with the owner.
 - [ ] Pass the drift check and confirm the README and manifests at the final release head.
 - [ ] Record full-suite evidence and all required independent reviews at the release head.
 - [ ] Record the backlog completeness assessment and obtain owner approval to merge and tag `v0.4.4`.
