@@ -37,6 +37,10 @@ MECHANICAL = {
     ('sandbox_policy.py', 'probe'): ('[srt, *args]', 'env'),
     # The self-test of a wrapped Claude run: the run's own program and allowlisted environment, fixed arguments.
     ('sandbox_self_test.py', 'output'): ('argv', 'env'),
+    # The doctor imports the auto gate with the hook launcher's Python and a fixed environment.
+    ('checkup.py', 'auto_gate_evidence'): (
+        '[python, "-I", "-B", "-c", GATE_LOAD, str(scripts)]',
+        '{"HOME": str(dr.account_home()), "PATH": "/usr/bin:/bin"}'),
     # A fixed system program with an empty environment: no Python call removes a macOS access list.
     ('sandbox_policy.py', 'unlock'): ("['/bin/chmod', '-h', '-N', str(path)]", '{}'),
     # Exclude a newly created output store from Time Machine on macOS.

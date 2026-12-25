@@ -1,0 +1,68 @@
+# Release 0.4.4
+
+Status: in progress
+
+## Why 0.4.4
+
+Delegated runs start on more supported macOS and Codex setups and give a reason when they cannot start. Routing preserves quota blocks, verification bounds its wait, and the release gate, review router and briefs agree about what the whole version still needs reviewed.
+
+## Already merged
+
+| PR | Merge | What users see |
+| --- | --- | --- |
+| #699 | `5c8ff887` | The three hosts report the 0.4.4 development build. |
+| #700 | `7f901b8c` | The shared sandbox accepts the protected macOS Cryptex search path. |
+| #701 | `2e9f6838` | A sandboxed Codex install can read a shared `config.toml` from another recorded install. The policy check identifies links it cannot read. |
+| #702 | `4c11503b` | The auto gate loads on Python 3.9. The doctor checks whether it loads, and the dispatch wrapper names the cause of its own refusals. |
+| #703 | `67f48e2a` | An accepted or rejected run can still record quota exhaustion. Advisor and committee routes skip recently blocked installs, ledger starts refuse a mismatched branch without an explicit checkout, and verification reports when it runs out of time. |
+| #704 | `09404303` | The release gate, router and review briefs use the whole version’s review requirements. A qualifying release code approval can leave just the fix for the next round. Route evidence limits apply to candidates for the pull request. |
+| #705 | `16ce8f53` | Setup writes instructions for additional recorded installs directly under the home directory. After a move, the sandbox names a missing Git folder and points to `git worktree repair`. |
+| #706 | `908cb3aa` | Log scans and the output hook mask secrets split by invisible characters. Away-mode inputs screen control and format characters. The wrapper tightens brief and posting checks, and the Claude Code login check bounds its output and process lifetime. |
+| #707 | `8ad5c41f` | Review routing and the gate reuse commit evidence during a run, helping long release histories fit within the same lookup budget. |
+
+## Release gate
+
+- [x] Merge the implementation pull requests into the version branch.
+- [x] Prepare the dated changelog, README, upgrade guidance, release record and three manifests.
+- [ ] Merge the release preparation pull request into the version branch.
+- [ ] Resolve the diagram rows through the diagrams pull request and its UI review, or owner deferral. Resolve the repository instructions wording separately.
+- [ ] Pass the drift check and confirm the README and manifests at the final release head.
+- [ ] Record full-suite evidence and all required independent reviews at the release head.
+- [ ] Record the backlog completeness assessment and obtain owner approval to merge and tag `v0.4.4`.
+
+## Drift review
+
+The rows compare the version branch with `v0.4.3`. Diagram rows cover both themes and their published descriptions. Release preparation is #708.
+
+| Place | Result |
+| --- | --- |
+| `CLAUDE.md: ## Agent skills` | checked: the block still points to the router and `merge_check.py --kinds` for the review floor. The Grouped units paragraph elsewhere still describes a fixed code-and-security pass over every commit. |
+| `PRIVACY.md` | changed in #708 |
+| `README.md` | changed in #708 |
+| `docs/diagrams/afk-mechanism.html` | checked: screening input characters leaves coordinator intake, the decision ladder and the one-run quota grant intact. |
+| `docs/diagrams/assignment-matrix.html` | checked: install and pool skips still apply to recorded quota exhaustion, and the later-finish text describes the login and sandbox block. |
+| `docs/diagrams/away-decision-sequence.html` | checked: input screening leaves the ladder, permission replay and quota grant consumption intact. |
+| `docs/diagrams/delegation-sequence.html` | diagram: shows only a code-and-security version pass over every commit. The gate uses version-wide kinds and can reuse qualifying earlier code coverage. |
+| `docs/diagrams/host-vs-vibecode.html` | diagram: shows a fixed version code-and-security pass. The version's changed files, router additions and existing coverage determine the reviews due. |
+| `docs/diagrams/request-to-merge.html` | diagram: shows code and security as the only version reviews. Required kinds can include UI and router additions, and earlier code coverage can carry. |
+| `docs/diagrams/session-health.html` | checked: the verification time budget and quota routing changes leave compaction, handover and takeover procedures intact. |
+| `docs/diagrams/settings-scopes.html` | checked: the doctor’s new import check and the sandbox fixes preserve option scope, approval and digest rules. |
+| `docs/diagrams/skills-architecture.html` | diagram: labels the version pass as code and security alone. The release gate determines the full set of required kinds. |
+| `docs/diagrams/task-lifecycle.html` | diagram: limits the version pass to code and security and calls out only security scope carry. Earlier qualifying code approvals can also cover reviewed commits, and the gate may require other kinds. |
+| `docs/how-it-compares.md` | changed in #708 |
+| `rules/AGENTS.md` | checked: the release-flow pointer, headless-worker rule and matching receipt requirement still apply. |
+| `skills/delegate/references/host-template.md` | checked: recorded install and quota labels still feed the same launch forms, including the shared sandbox form for Codex. |
+| `skills/help/references/map.md` | changed in #708 |
+| `skills/help/references/skills/coding-router.md` | changed in #708 |
+| `skills/help/references/skills/delegate.md` | changed in #703 |
+| `skills/help/references/skills/handoff.md` | checked: release briefs still name the stage and use the review round's scope and prior findings, including the new qualifying code baseline. |
+| `skills/help/references/skills/help.md` | checked: Start, Contents, Explain and Route still lead to the same help entry points. |
+| `skills/help/references/skills/review-gate.md` | changed in #708 |
+| `skills/help/references/skills/setup.md` | changed in #708 |
+| `skills/help/references/skills/verify.md` | changed in #703 |
+| `skills/help/references/tips.md` | checked: the doctor still reports findings before changes, and eligible unchanged base merges still carry reviews. |
+| `skills/help/references/troubleshooting.md` | changed in #705 |
+| `skills/setup/references/check.md` | changed in #705 |
+| `skills/setup/references/instructions/contract-template.md` | changed in #708 |
+| `skills/setup/references/instructions/work-tracking-block.md` | checked: extending the list of eligible instruction files leaves project block content and per-file approval intact. |
+| `skills/update/references/upgrades.json` | changed in #708 |

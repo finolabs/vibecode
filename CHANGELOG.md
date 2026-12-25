@@ -4,22 +4,18 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 ## [Unreleased]
 
+## [0.4.4] - 2026-12-25
+
 ### Fixed
 
-- Release review routing and the merge gate reuse commit evidence within the existing lookup budget, including when a long release branch contains many base merges.
-- Counted code approvals on a release pull request cover their reviewed commits, so the next round can review the fix alone.
-- The merge gate, router and review brief agree on review kinds for the whole version, including UI changes and router additions.
-- The route evidence note applies its record limit to candidates for the pull request, so old project history no longer consumes the limit.
-- The shared sandbox accepts macOS's own Cryptexes folder on the search path, which SIP keeps closed to writes, and still refuses any folder another user can write.
-- In the shared sandbox, a Codex install whose `config.toml` is a link to the `config.toml` of another recorded Codex install can read that one file, so its runs start. The rest of the other install's folder stays hidden. `sandbox_setup.py check` names a `config.toml` link that the sandbox cannot read.
-- The auto gate loads on Python 3.9, the version macOS ships, where it silently made no decision and `ledger.py start --branch` refused valid names. `/setup doctor` adds an `auto gate` row that is not `ok` when the gate cannot load. `delegate_env.py` names the cause of its own refusals, such as `--save-log` on a run recorded without `--details`.
-- `ledger.py finish --ended-on-quota` records an accepted or rejected run that also hit its quota, such as a review that posted first. Routing keeps that install out until its reset or a newer good reading. An accepted run no longer clears a quota block recorded after that run ended.
-- Advisor and committee seats skip an install with a recorded login or sandbox block from the last 60 minutes, as other routing does.
-- `ledger.py start --kind implement --branch <name>` without `--checkout` is refused when the current checkout is on another branch, so a receipt is never bound to the wrong checkout.
-- `verify_claim.py` ends within a 10-minute command. When the wait for load, memory or the heavy-job lock, or the tests, use up its 9 minutes, it names the cause, writes no pass and says how to continue.
-- `/setup instructions` can write the instruction file of every Claude Code or Codex install that the quota setup records in a folder directly in the home folder, whatever its name, such as `~/.claudealt` or `~/.codexalt`. Before, only names with a hyphen were accepted.
-- When a worktree's `.git` file names a Git folder that no longer exists, as after a move to a new machine, the shared sandbox refusal gives the cause `missing Git folder` and says to run `git worktree repair`, not `unknown`.
-- Secret masking finds known and random tokens split by characters that show nothing: Unicode format characters, the combining grapheme joiner, Hangul fillers and variation selectors. The output hook now masks such output instead of leaving it whole. The afk screen refuses control and format characters other than tab and line ends. `delegate_env.py` no longer counts a brief's text as a review run's posting permission, and refuses a brief behind a link to a place another user can write. The sandbox self-test keeps at most 64 KiB of output, stops the call's whole process group and never works below a shared temporary folder.
+- The release gate, review router and briefs agree on the whole version’s review kinds, including UI changes and router additions. A qualifying earlier code approval lets the next round review the fix alone. Long release histories reuse commit evidence within the gate’s lookup budget, and old ledger entries outside the pull request no longer consume its route evidence limit.
+- The shared sandbox accepts the protected macOS Cryptex search path and lets Codex read a linked `config.toml` from another recorded install. The sandbox check names config links it cannot read.
+- The auto gate loads on Python 3.9. `/setup doctor` reports whether it loads, and the dispatch wrapper names its own refusals.
+- Routing skips recently blocked installs in advisor and committee seats. `ledger.py finish --ended-on-quota` preserves the run’s outcome and the quota block, and late acceptance of an earlier run no longer clears a newer quota block.
+- The ledger refuses to start work on a different branch without an explicit checkout. Verification reports when waits or tests exhaust its nine-minute budget and leaves no passing receipt.
+- `/setup instructions` can update additional Claude Code and Codex installs in real, account-owned folders directly under the home directory when quota setup records them. Sandbox refusals after moving a worktree now identify a missing Git folder and suggest `git worktree repair`.
+- Log scans and the output hook mask secrets split by invisible characters, and away-mode inputs reject control and format characters except tabs and line endings.
+- Sandboxed review launches check posting permissions independently of brief text and reject briefs linked into locations writable by another user. The Claude Code login check caps captured output at 64 KiB, stops its process group and uses a private temporary location for renewal.
 
 ## [0.4.3] - 2026-12-23
 
@@ -1233,7 +1229,8 @@ First public release.
 - Privacy notice, terms of use, issue and pull request templates, Dependabot and a validate workflow.
 - MIT license, contributing guide, security policy, Contributor Covenant 2.1 code of conduct, and contributor agent context in `CLAUDE.md`.
 
-[Unreleased]: https://github.com/finolabs/vibecode/compare/v0.4.3...HEAD
+[Unreleased]: https://github.com/finolabs/vibecode/compare/v0.4.4...HEAD
+[0.4.4]: https://github.com/finolabs/vibecode/compare/v0.4.3...v0.4.4
 [0.4.3]: https://github.com/finolabs/vibecode/compare/v0.4.2...v0.4.3
 [0.4.2]: https://github.com/finolabs/vibecode/compare/v0.4.1...v0.4.2
 [0.4.1]: https://github.com/finolabs/vibecode/compare/v0.4.0...v0.4.1

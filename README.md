@@ -46,7 +46,7 @@ Subagents, Claude Code agent teams, Antigravity `/swarm`, `/loop`, `/goal` and s
 | Who picks the agent | The host or your prompt, among that vendor's models. | Your decision matrix (or assignment matrix) and each family's remaining quota, across vendors (`delegate`). |
 | What proof is required | Whatever the prompt asks for. | Targeted tests run once, by the delegate, with a passing receipt bound to the checkout's head (`verify`). |
 | Who reviews | Whatever the prompt sets up, within one vendor (`/swarm` includes a verifier). | A fresh-context reviewer from another model family when one is usable, with results pinned to the commit. Grouped units are reviewed at the tested version unless the owner asks to bring review forward. |
-| What may merge | Nothing merge-specific: permissions, hooks and sandboxes bound what an agent may run. | `merge_check.py` must pass. A release pull request needs review coverage, full-suite proof and security approval at the head. Merge waits for your go unless auto-merge applies. |
+| What may merge | Nothing merge-specific: permissions, hooks and sandboxes bound what an agent may run. | `merge_check.py` must pass. A release pull request needs review coverage, full-suite proof and every required approval at its head, including security. A release merge waits for your approval. |
 | What survives the session | Little: results return to the caller; an agent team's config ends with the session (its task list stays on disk), and a Claude Code subagent's optional `memory` persists. | A dispatch ledger, verification receipts, and review markers on the pull request. |
 
 <p align="center">
@@ -79,12 +79,12 @@ codex plugin add finolabs-vibecode@finolabs
 **Antigravity** (in a terminal):
 
 ```bash
-agy plugin install https://github.com/finolabs/vibecode/tree/v0.4.3
+agy plugin install https://github.com/finolabs/vibecode/tree/v0.4.4
 ```
 
 ## How a change flows
 
-The router sets depth and gates, and verify checks the worker’s tests and receipt. A standalone pull request carries its required checks and reviews at its head. In release flow, grouped units merge on `LIGHT UNIT MERGE OK` at their checked head. Full units use your approval or eligible auto-merge. The release pull request needs full-suite proof, review coverage, security approval and your go.
+The router sets depth and gates, and verify checks the worker’s tests and receipt. A standalone pull request carries its required checks and reviews at its head. In release flow, grouped units merge on `LIGHT UNIT MERGE OK` at their checked head. Full units use your approval or eligible auto-merge. The release pull request needs full-suite proof, review coverage, all required approvals and your go.
 
 <p align="center">
   <picture>
@@ -107,7 +107,7 @@ On Codex, use `$` instead of `/` for every skill command below. Claude Code and 
 2. **Open a new chat.** Plugins load when a chat starts.
 3. **Open plugin help.** Type `/finolabs-vibecode:help` on Claude Code, `$help` on Codex or `/help` on Antigravity. On Claude Code the full name avoids the host's own `/help`. It tells you in plain words where to start, and you can ask it anything about the plugin.
 4. **Type `/setup`.** Choose Default for one screen and one approval, or Advanced to review individual grants. In a repository, type `/setup project` too. Nothing changes without your yes.
-5. **Check that setup worked.** Type `/setup doctor`. It reads your setup, says in plain words what will run on its own and what will ask you first on your host, and lists what is missing. It compares recorded local plugin versions and tells you where to run `/update` when they differ. Its limits block shows where the effective values came from and warns about approved check wrappers with a possible load gate. Anything it cannot see from files, it marks unverified.
+5. **Check that setup worked.** Type `/setup doctor`. It reads your setup, says in plain words what will run on its own and what will ask you first on your host, and lists what is missing. It compares recorded local plugin versions and tells you where to run `/update` when they differ. When the auto gate is on, the doctor checks whether it loads. Its limits block shows where the effective values came from and warns about approved check wrappers with a possible load gate. Anything it cannot see from files, it marks unverified.
 6. **Say what you want to build, in your own words.** For example: "I run a small shop and want a page that tracks my stock and turns red when an item runs low." The assistant plans it, builds it, checks it and tells you where to see it.
 7. **Later, once you have a first result:** type `/setup instructions` to teach your assistants how you like to work (on Codex, type `$setup instructions` right after step 4), and `/finolabs-vibecode:status` to see repository progress.
 
@@ -138,8 +138,8 @@ You were given this repository's link to install it for the user. Follow these s
    | --- | --- |
    | Claude Code | `claude plugin marketplace add finolabs/plugins`, then `claude plugin install finolabs-vibecode@finolabs` |
    | Codex | `codex plugin marketplace add finolabs/plugins`, then `codex plugin add finolabs-vibecode@finolabs` |
-   | Antigravity | `agy plugin install https://github.com/finolabs/vibecode/tree/v0.4.3` |
-   | Other agents | `npx skills add https://github.com/finolabs/vibecode/tree/v0.4.3 -a <agent>` |
+   | Antigravity | `agy plugin install https://github.com/finolabs/vibecode/tree/v0.4.4` |
+   | Other agents | `npx skills add https://github.com/finolabs/vibecode/tree/v0.4.4 -a <agent>` |
 
 5. **Verify** that `claude plugin list`, `codex plugin list` or `agy plugin list` shows `finolabs-vibecode`. Report the command output to the user, and report any failure as it is.
 6. **Hand over to the user.** Plugins load when a session starts. Tell the user, in one message and in this order: open a new session; type `/finolabs-vibecode:help` (`$help` on Codex); then `/setup` (`$setup` on Codex), and `/setup project` in a repository. Only the user can start these, because setup interviews them before it writes host config and instructions. Tell them `/setup instructions` (choose user scope for their working contract) comes after their first result, or right after setup on Codex.
@@ -266,7 +266,7 @@ Codex runs a plugin's hooks only after you trust them: open `/hooks` once in a n
 ### Antigravity
 
 ```bash
-agy plugin install https://github.com/finolabs/vibecode/tree/v0.4.3
+agy plugin install https://github.com/finolabs/vibecode/tree/v0.4.4
 ```
 
 The following distinguishes shipped support from live delivery; local tests do not prove a host ran a hook.
@@ -290,7 +290,7 @@ See [context snapshot](docs/specs/context-snapshot.md), [compaction delivery](do
 ### Single skills, any agent
 
 ```bash
-npx skills add https://github.com/finolabs/vibecode/tree/v0.4.3
+npx skills add https://github.com/finolabs/vibecode/tree/v0.4.4
 ```
 
 The installer lists the skills to choose from; `--skill <name>` takes one directly and `-a <agent>` picks the agent. It copies editable files into your project (or, with `-g`, for every project); to move to a newer release, run the command again with its tag. The plugin path also carries the agents, the session hook and the Antigravity rule, which single-skill installs leave out.
@@ -482,6 +482,12 @@ The trigger cases check that each skill fires on a representative prompt and tha
 One engineering practice for AI coding agents, packaged as a single plugin with a focused skill set. It tells an agent how to route a change, how deep to go, how to delegate to other agents and accept their work, how to commit, version and release, and which review and verification gates a change must pass.
 
 The [0.2.0 changes](CHANGELOG.md#020---2026-11-08) include [review roles, the navigator and verification receipts](docs/specs/agent-roles.md), [setup modes and companions](docs/specs/setup-restructure.md), [run hygiene](docs/specs/run-hygiene.md), [work records](docs/specs/work-tracking.md), [quota on demand](docs/specs/quota-on-demand.md) and [parallel slots](docs/specs/parallel-instances.md). [`route_task.py`](scripts/route_task.py) prints the budget and run form for the tier and effort of the first candidate the resolver (`decision_matrix.py resolve` or `route_pick.py pick`) printed; the resolver alone decides models, efforts and order.
+
+Release 0.4.4 ([release record](docs/specs/release-0.4.4.md)):
+
+- **Version reviews.** The gate, router and brief use the whole version to determine review kinds. A qualifying earlier code approval can cover reviewed commits and leave only the fix for the next code review.
+- **Sandbox and setup.** The shared sandbox accepts the protected macOS search path and a Codex configuration shared with another recorded install. Setup can update instructions for more recorded installs, and the doctor checks whether the auto gate loads on the hook launcher's Python.
+- **Delegation and verification.** Dispatch refusals name the cause. Routing respects quota exhaustion even when a run can be accepted. Verification reports waits and tests that hit its time limit.
 
 Release 0.4.3 ([release record](docs/specs/release-0.4.3.md)):
 
@@ -761,7 +767,7 @@ Start any of them with `/setup` (on Codex, also `$setup instructions` right afte
 
 Published by [FINOLABS](https://github.com/finolabs) and listed in its plugin catalog, [finolabs/plugins](https://github.com/finolabs/plugins). Maintained by [Fioenix](https://github.com/fioenix).
 
-It targets Claude Code, Codex and Antigravity from one `skills/` folder, and can hand tasks to ZCode. Release documented here: **0.4.3** (phase 0, under the `versioning` rules). See the [release record](docs/specs/release-0.4.3.md) for release evidence and [GitHub](https://github.com/finolabs/vibecode/releases) for published releases.
+It targets Claude Code, Codex and Antigravity from one `skills/` folder, and can hand tasks to ZCode. Release documented here: **0.4.4** (phase 0, under the `versioning` rules). See the [release record](docs/specs/release-0.4.4.md) for release evidence and [GitHub](https://github.com/finolabs/vibecode/releases) for published releases.
 
 ## Contributing
 
