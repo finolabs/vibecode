@@ -44,7 +44,7 @@ class BriefCheckTest(unittest.TestCase):
         for stage, kind, accepted in ((None, 'security', True), ('unit-review', 'code', True),
                                       ('unit-review', 'security', False), ('test-fix', 'security', False),
                                       ('security-fix', 'docs', True), ('version-test', 'security', False),
-                                      ('version-security', 'security', True), ('version-security', 'ui', False),
+                                      ('version-security', 'security', True), ('version-security', 'ui', True),
                                       ('unknown', 'code', False)):
             with self.subTest(stage=stage, kind=kind):
                 text = '# Review brief\n' + (f'Stage: {stage}\n' if stage else '') + self.brief()

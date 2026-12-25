@@ -228,7 +228,7 @@ UNIT_KINDS = frozenset(('code', 'docs', 'ui'))
 STAGE_KINDS = {
     'build': frozenset(), 'unit-review': UNIT_KINDS, 'unit-merge': frozenset(),
     'test-fix': UNIT_KINDS, 'security-fix': UNIT_KINDS,
-    'version-test': frozenset(('code',)), 'version-security': frozenset(('code', 'security')),
+    'version-test': frozenset(('code',)), 'version-security': UNIT_KINDS | {'security'},
     'release': frozenset(), 'unknown': frozenset(),
 }
 
