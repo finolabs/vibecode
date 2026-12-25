@@ -32,8 +32,10 @@ UNAVAILABLE = 'delegate_env: refused: the shared sandbox is on but could not be 
 # `unknown`; no exception text, path, argument or environment value ever reaches the line an agent reads.
 CAUSES = ('another checkout', 'another install', 'unknown install', 'srt changed', 'policy refused', 'missing command',
           'unsupported', 'unsupported platform, data root or HOME', 'refused settings', 'not executable',
-          'output outside sandbox', 'nested sandbox', 'login blocked in the sandbox', 'self-test failed in the sandbox')
+          'output outside sandbox', 'nested sandbox', 'login blocked in the sandbox', 'self-test failed in the sandbox',
+          'missing Git folder')
 FIX = {'another checkout': 'start the run from inside the checkout it works on',
+       'missing Git folder': "run git worktree repair with the worktree's path from the main checkout",
        'output outside sandbox': "write the last message under the run's worktree or the data root's logs/",
        'nested sandbox': 'use the shared-sandbox form in references/agents/codex.md',
        'login blocked in the sandbox': 'finish the run with --outcome blocked --blocked-by login, then route again',
@@ -376,16 +378,30 @@ def config_folder(family, argv, env, home):
     return folder
 
 
+def checkout_dirs(path):
+    """`git_metadata.checkout_dirs`, naming the case where a worktree's `.git` file leads to a folder that is gone."""
+    try:
+        return git_metadata.checkout_dirs(path)
+    except FileNotFoundError:
+        path = Path(os.path.abspath(path))
+        dot = next((folder / '.git' for folder in (path, *path.parents) if os.path.lexists(folder / '.git')), None)
+        if dot is not None and dot.is_file():
+            git = Path(os.path.abspath(dot.parent / git_metadata.bounded(dot, 4096).decode().strip()[len('gitdir: '):]))
+            if git.parent.name == 'worktrees' and not os.path.lexists(git):
+                raise ValueError('missing Git folder') from None
+        raise
+
+
 def checkout(argv):
     """(worktree, git folder, common folder) of the working folder; a run pointed at another checkout is refused."""
-    found = git_metadata.checkout_dirs(os.getcwd())
+    found = checkout_dirs(os.getcwd())
     for index, item in enumerate(argv):
         target = None
         if item in ('-C', '--cd', '--cwd') and index + 1 < len(argv):
             target = argv[index + 1]
         elif item.startswith(('--cd=', '--cwd=')):
             target = item.split('=', 1)[1]
-        if target is not None and git_metadata.checkout_dirs(target)[0] != found[0]:
+        if target is not None and checkout_dirs(target)[0] != found[0]:
             raise ValueError('another checkout')
     return found
 
@@ -1033,7 +1049,7 @@ def prepare(family, argv, env):
             if sys.platform not in PLATFORMS or root is None:
                 raise ValueError('unsupported')
             try:
-                worktree, _, common = git_metadata.checkout_dirs(os.getcwd())
+                worktree, _, common = checkout_dirs(os.getcwd())
                 own = [worktree, common]
             except git_metadata.NoCheckout:
                 own = []

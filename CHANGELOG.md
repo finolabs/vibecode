@@ -17,6 +17,8 @@ All notable changes to this plugin are documented here. The format follows [Keep
 - Advisor and committee seats skip an install with a recorded login or sandbox block from the last 60 minutes, as other routing does.
 - `ledger.py start --kind implement --branch <name>` without `--checkout` is refused when the current checkout is on another branch, so a receipt is never bound to the wrong checkout.
 - `verify_claim.py` ends within a 10-minute command. When the wait for load, memory or the heavy-job lock, or the tests, use up its 9 minutes, it names the cause, writes no pass and says how to continue.
+- `/setup instructions` can write the instruction file of every Claude Code or Codex install that the quota setup records in a folder directly in the home folder, whatever its name, such as `~/.claudealt` or `~/.codexalt`. Before, only names with a hyphen were accepted.
+- When a worktree's `.git` file names a Git folder that no longer exists, as after a move to a new machine, the shared sandbox refusal gives the cause `missing Git folder` and says to run `git worktree repair`, not `unknown`.
 
 ## [0.4.3] - 2026-12-23
 
