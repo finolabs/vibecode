@@ -42,13 +42,13 @@ The rows compare the version branch with `v0.4.3`. Diagram rows cover both theme
 | `docs/diagrams/afk-mechanism.html` | checked: screening input characters leaves coordinator intake, the decision ladder and the one-run quota grant intact. |
 | `docs/diagrams/assignment-matrix.html` | checked: install and pool skips still apply to recorded quota exhaustion, and the later-finish text describes the login and sandbox block. |
 | `docs/diagrams/away-decision-sequence.html` | checked: input screening leaves the ladder, permission replay and quota grant consumption intact. |
-| `docs/diagrams/delegation-sequence.html` | diagram: shows only a code-and-security version pass over every commit. The gate uses version-wide kinds and can reuse qualifying earlier code coverage. |
-| `docs/diagrams/host-vs-vibecode.html` | diagram: shows a fixed version code-and-security pass. The version's changed files, router additions and existing coverage determine the reviews due. |
-| `docs/diagrams/request-to-merge.html` | diagram: shows code and security as the only version reviews. Required kinds can include UI and router additions, and earlier code coverage can carry. |
+| `docs/diagrams/delegation-sequence.html` | changed in #709 |
+| `docs/diagrams/host-vs-vibecode.html` | changed in #709 |
+| `docs/diagrams/request-to-merge.html` | changed in #709 |
 | `docs/diagrams/session-health.html` | checked: the verification time budget and quota routing changes leave compaction, handover and takeover procedures intact. |
 | `docs/diagrams/settings-scopes.html` | checked: the doctor’s new import check and the sandbox fixes preserve option scope, approval and digest rules. |
-| `docs/diagrams/skills-architecture.html` | diagram: labels the version pass as code and security alone. The release gate determines the full set of required kinds. |
-| `docs/diagrams/task-lifecycle.html` | diagram: limits the version pass to code and security and calls out only security scope carry. Earlier qualifying code approvals can also cover reviewed commits, and the gate may require other kinds. |
+| `docs/diagrams/skills-architecture.html` | changed in #709 |
+| `docs/diagrams/task-lifecycle.html` | changed in #709 |
 | `docs/how-it-compares.md` | changed in #708 |
 | `rules/AGENTS.md` | checked: the release-flow pointer, headless-worker rule and matching receipt requirement still apply. |
 | `skills/delegate/references/host-template.md` | checked: recorded install and quota labels still feed the same launch forms, including the shared sandbox form for Codex. |
@@ -59,6 +59,7 @@ The rows compare the version branch with `v0.4.3`. Diagram rows cover both theme
 | `skills/help/references/skills/help.md` | checked: Start, Contents, Explain and Route still lead to the same help entry points. |
 | `skills/help/references/skills/review-gate.md` | changed in #708 |
 | `skills/help/references/skills/setup.md` | changed in #708 |
+| `skills/help/references/skills/update.md` | checked: `git diff v0.4.3..HEAD -- skills/update` changes only the 0.4.4 entries in `references/upgrades.json`; the page's checklist, arguments and tips still match. |
 | `skills/help/references/skills/verify.md` | changed in #703 |
 | `skills/help/references/tips.md` | checked: the doctor still reports findings before changes, and eligible unchanged base merges still carry reviews. |
 | `skills/help/references/troubleshooting.md` | changed in #705 |
