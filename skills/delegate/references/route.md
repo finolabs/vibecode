@@ -53,4 +53,4 @@ Use the `coding-router` "Proportion" coordinator matrix. Prefer headless task ru
 
 ### Quota fallback
 
-Record a spent run with `ledger.py finish --outcome quota`. The router skips it and prints its retry time, even in backoff; use the next candidate ([dispatch.md](dispatch.md)). Moving up a tier spends more quota and needs the user's yes; moving down a tier is only for easy and medium work.
+Record a spent run with `ledger.py finish --outcome quota`, or add `--ended-on-quota` when you accept or reject its work. The router skips it and prints its retry time, even in backoff; use the next candidate ([dispatch.md](dispatch.md)). Moving up a tier spends more quota and needs the user's yes; moving down a tier is only for easy and medium work.

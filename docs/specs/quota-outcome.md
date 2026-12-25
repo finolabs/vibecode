@@ -15,7 +15,10 @@ The owner requested this change on 15/12/2026. It applies to delegation and revi
    a new `quota` outcome.
 3. End the wait early when a successful reading of the install, measured after the
    quota finish, shows the applicable quota at or above the floor. A later finish
-   of `accepted` or `rejected` also clears the wait for that install and pool.
+   of `accepted` or `rejected` also clears the wait for that install and pool,
+   judged at the time the run ended when the ledger has its `ended` line. A run accepted
+   or rejected with `--ended-on-quota` counts as a `quota` outcome instead: it clears
+   nothing and starts the same wait.
 4. Both route commands report the drop, for example
    `drop antigravity: out of quota until <UTC time> (recorded run)`. Use the next
    candidate in the existing order. Keep the matrix, roles and quota settings as

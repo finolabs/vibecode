@@ -66,6 +66,18 @@ class LedgerTest(unittest.TestCase):
         self.run_ledger('finish', dispatch, '--outcome', 'blocked', '--blocked-by', 'login')
         self.assertEqual(self.records()[-1]['blocked_by'], 'login')
 
+    def test_finish_records_a_quota_end_only_beside_accepted_or_rejected(self):
+        dispatch = self.run_ledger(*START).stdout.strip()
+        refused = self.run_ledger("finish", dispatch, "--outcome", "quota", "--ended-on-quota", check=False)
+        self.assertIn("--ended-on-quota goes only with --outcome accepted or rejected", refused.stderr)
+        self.assertEqual(len(self.records()), 1)
+        self.run_ledger("finish", dispatch, "--outcome", "accepted", "--accept-unverified", "--reason", "posted",
+                        "--ended-on-quota")
+        self.assertIs(self.records()[-1]["ended_on_quota"], True)
+        dispatch = self.run_ledger(*START).stdout.strip()
+        self.run_ledger("finish", dispatch, "--outcome", "rejected")
+        self.assertNotIn("ended_on_quota", self.records()[-1])
+
     def test_scan_message_follows_a_successful_append(self):
         spec = importlib.util.spec_from_file_location('fixture_ledger', LEDGER)
         ledger = importlib.util.module_from_spec(spec)

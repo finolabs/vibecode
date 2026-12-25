@@ -394,13 +394,19 @@ RECORDED_SUFFIX = " (recorded run)"
 
 
 def quota_outcomes(raw, current, latest=None):
-    """Latest quota outcomes by install and pool, and optionally the latest finish by install."""
-    starts, outcomes = {}, {}
+    """Latest quota outcomes by install and pool, and optionally the latest finish by install.
+
+    An accepted or rejected run says what it met when it ended, not when it was accepted: its `ended` line gives that
+    time, and one that ended on quota (`ledger.py finish --ended-on-quota`) counts as a quota outcome."""
+    starts, ended, outcomes = {}, {}, {}
     for line in raw.decode("utf-8").split("\n"):
         try:
             record = json.loads(line, object_pairs_hook=quota_probe.unique_keys)
             if record["event"] == "start":
                 starts.setdefault(record["id"], record)
+                continue
+            if record["event"] == "ended":
+                ended[record["id"]] = quota_probe.timestamp(record["ts"])
                 continue
             outcome = record["outcome"] if record["event"] == "finish" else None
             if not isinstance(outcome, str):
@@ -411,7 +417,8 @@ def quota_outcomes(raw, current, latest=None):
             if not am.NAME.fullmatch(install) or family_of(install) != family or start.get("quota") not in (None, family):
                 continue
             finished = quota_probe.timestamp(record["ts"])
-            if not quota_probe.timestamp(start["ts"]) <= finished <= current:
+            started = quota_probe.timestamp(start["ts"])
+            if not started <= finished <= current:
                 continue
             if latest is not None and (install not in latest or finished >= latest[install][0]):
                 cause = record.get("blocked_by") if outcome == "blocked" else None
@@ -421,6 +428,11 @@ def quota_outcomes(raw, current, latest=None):
             pool = quota_pool(family, record.get("actual_model") or start.get("model"))
             if family == "antigravity" and pool is None:
                 continue
+            if outcome != "quota":
+                if started <= ended.get(record["id"], finished) <= finished:
+                    finished = ended.get(record["id"], finished)
+                if record.get("ended_on_quota") is True:
+                    outcome = "quota"
         except (ValueError, TypeError, KeyError, AttributeError, OverflowError, RecursionError):
             continue
         key = install, pool

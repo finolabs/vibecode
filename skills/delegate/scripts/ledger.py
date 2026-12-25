@@ -952,6 +952,8 @@ def finish_locked(args, status, thread=None):
         if args.outcome != "blocked":
             sys.exit("ledger: --blocked-by requires --outcome blocked")
         extra["blocked_by"] = args.blocked_by
+    if args.ended_on_quota and args.outcome not in ("accepted", "rejected"):
+        sys.exit("ledger: --ended-on-quota goes only with --outcome accepted or rejected; else use --outcome quota")
     if args.accept_unverified and args.outcome != "accepted":
         sys.exit("ledger: --accept-unverified requires accepted")
     if args.reason is not None and (not args.reason.strip() or len(args.reason) > 4096):
@@ -1004,6 +1006,7 @@ def finish_locked(args, status, thread=None):
         "event": "finish", "id": args.id, "ts": now(), "outcome": args.outcome,
         "rework_rounds": args.rework_rounds, "tests": args.tests, "note": args.note,
         "log_scan": status, **({"retro": True} if args.retro else {}),
+        **({"ended_on_quota": True} if args.ended_on_quota else {}),
         **({"codex_thread": thread} if thread and starts[args.id].get("agent") == "codex" else {}),
         **({"quota_finish": snapshot} if snapshot is not None else {}),
         **evidence,
@@ -3063,6 +3066,8 @@ def build_parser(*, full_start_help=False):
                         "comment); pattern-checked, never fetched; only the comment number is stored")
     f.add_argument("--outcome", required=True, choices=OUTCOMES)
     f.add_argument("--blocked-by", choices=("login", "sandbox"), help="cause of a blocked run")
+    f.add_argument("--ended-on-quota", action="store_true",
+                   help="the accepted or rejected run also hit its quota; routing keeps the install out")
     f.add_argument("--rework-rounds", type=int, default=0)
     f.add_argument("--tests", default="not-run", choices=TESTS)
     f.add_argument("--note", default="")
