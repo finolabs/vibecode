@@ -14,9 +14,11 @@ import json
 import os
 from pathlib import Path
 import re
+import selectors
 import shutil
 import signal
 import subprocess
+import sys
 import time
 
 import data_root as dr
@@ -25,6 +27,7 @@ import sandbox_policy
 
 STATE = 'state/sandbox-self-test'
 SECONDS = 60
+LIMIT = 64 * 1024
 LOGIN, OTHER = 'login blocked in the sandbox', 'self-test failed in the sandbox'  # causes of `sandbox_policy.CAUSES`
 PROMPT = 'Reply with OK.'
 VERSION = re.compile(r'^([0-9]+(?:\.[0-9]+){1,3}[A-Za-z0-9.+-]{0,40})(?: \(Claude Code\))?\s*$', re.M)
@@ -54,22 +57,41 @@ def launch_words(argv):
 
 
 def output(argv, env, cwd):
-    """What one bounded call prints, or None when it does not start or finish; its process group ends with it."""
+    """What one bounded call prints, or None when it does not start or finish or prints over the limit; its process
+    group ends with it, also when only the group's leader has exited."""
     try:
         child = subprocess.Popen(argv, env=env, cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                  stderr=subprocess.DEVNULL, start_new_session=True)
     except OSError:
         return None
+    deadline, found = time.monotonic() + SECONDS, bytearray()
     try:
-        return child.communicate(timeout=SECONDS)[0]
+        with selectors.DefaultSelector() as ready:
+            ready.register(child.stdout, selectors.EVENT_READ)
+            while ready.select(max(0, deadline - time.monotonic())):
+                chunk = os.read(child.stdout.fileno(), LIMIT + 1 - len(found))
+                if not chunk:
+                    child.wait(max(0, deadline - time.monotonic()))
+                    return bytes(found)
+                found += chunk
+                if len(found) > LIMIT:
+                    return None
+        return None
     except subprocess.TimeoutExpired:
         return None
     finally:
-        if child.poll() is None:
-            with suppress(OSError):
-                os.killpg(child.pid, signal.SIGKILL)
-            child.wait()
+        with suppress(OSError):
+            os.killpg(child.pid, signal.SIGKILL)
+        child.wait()
         child.stdout.close()
+
+
+def own_temporary(env):
+    """TMPDIR, else the folder macOS keeps for this account; never the shared /tmp, where another user can add files."""
+    folder = env.get('TMPDIR') or (os.confstr(65537) if sys.platform == 'darwin' else None)  # _CS_DARWIN_USER_TEMP_DIR
+    if not folder:
+        raise ValueError('no temporary folder of its own')
+    return Path(folder).resolve()
 
 
 def verdict(data):
@@ -123,9 +145,9 @@ def attempt(sandbox, launch, inside, outside, cwd, *, can_renew):
         # The one call outside the sandbox: never a program that an earlier wrapped run could have written.
         sandbox_policy.check_programs([launch[0], *filter(os.path.isabs, launch[1:])], sandbox.writable,
                                       outside.get('PATH', ''))
+        neutral = own_temporary(outside) / ('fnl-self-test-' + os.urandom(12).hex())
     except (OSError, ValueError):
         return LOGIN
-    neutral = Path(outside.get('TMPDIR') or '/tmp').resolve() / ('fnl-self-test-' + os.urandom(12).hex())
     neutral.mkdir(mode=0o700)
     try:
         output(command, outside, neutral)  # no project settings load here
