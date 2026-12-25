@@ -150,6 +150,13 @@ class SandboxFixture(unittest.TestCase):
     def codex(self, *extra):
         return [str(self.bin / 'codex'), 'exec', *extra, 'a brief']
 
+    def two_codex_installs(self):
+        """Turns the sandbox on with a default Codex install and one recorded as `alt`; returns both folders."""
+        main, alt = self.home / '.codex', self.home / '.codex-alt'
+        self.config(before='## Quota probe\n\n- Quota probe: on\n- Date: 2026-12-03\n- Agents: codex\n'
+                           f'- Codex home: default: {main}\n- Codex home: alt: {alt}\n\n')
+        return main, alt
+
     def policy(self, *command, family='codex', options=()):
         command = command or self.codex()
         self.assertEqual(self.run_wrapper(*command, family=family, options=options), (3, PROJECT_SETTINGS_NOTICE))
@@ -789,6 +796,68 @@ class SharedSandboxTest(SandboxFixture):
         for path in (self.worktree, self.main / '.git', self.home / '.codex'):
             self.assertIn(str(path), files['allowRead'])
         self.assertNotIn(str(self.home / '.ssh'), files['allowRead'])
+
+    def test_a_config_linked_to_another_recorded_codex_install_is_readable_and_nothing_else_there(self):
+        main, alt = self.two_codex_installs()
+        before = self.policy(options=('--codex-home', str(alt)))['filesystem']
+        target = main / 'config.toml'
+        target.write_text('')
+        target.chmod(0o600)
+        (main / 'auth.json').write_text('')
+        (alt / 'config.toml').symlink_to(target)
+        files = self.policy(options=('--codex-home', str(alt)))['filesystem']
+        self.assertEqual(files['allowRead'], [str(target)])
+        self.assertEqual(files['denyRead'], before['denyRead'])
+        self.assertIn(str(main), files['denyRead'])
+        self.assertEqual([path for path in files['allowWrite'] if main in (Path(path), *Path(path).parents)], [])
+        self.assertEqual(len(files['allowWrite']), len(before['allowWrite']))
+        self.assertIn(str(alt / 'config.toml'), files['denyWrite'])
+        # The install that holds the file, and every other family, get what they had.
+        self.assertEqual(self.policy()['filesystem']['allowRead'], [])
+        (self.home / '.claude/config.toml').symlink_to(target)
+        self.assertEqual(self.policy(str(self.bin / 'claude'), '-p', family='claude')['filesystem']['allowRead'], [])
+
+    def test_a_config_link_to_anything_else_opens_nothing(self):
+        main, alt = self.two_codex_installs()
+        link, target, unrecorded = alt / 'config.toml', main / 'config.toml', self.home / '.codex-unrecorded'
+        unrecorded.mkdir(mode=0o700)
+        for path in (target, main / 'auth.json', main / 'other.toml', unrecorded / 'config.toml',
+                     self.home / '.claude/config.toml'):
+            path.write_text('')
+            path.chmod(0o600)
+
+        def allowed():
+            return self.policy(options=('--codex-home', str(alt)))['filesystem']['allowRead']
+
+        self.assertEqual(allowed(), [])  # no config
+        link.write_text('')
+        self.assertEqual(allowed(), [])  # a plain one
+        for path in (main / 'auth.json', main / 'other.toml', unrecorded / 'config.toml',
+                     self.home / '.claude/config.toml'):
+            with self.subTest(path.relative_to(self.home)):
+                link.unlink()
+                link.symlink_to(path)
+                self.assertEqual(allowed(), [])
+        link.unlink()
+        link.symlink_to(target)
+        self.assertEqual(allowed(), [str(target)])  # so each case below is refused for its own reason
+        for mode in (0o620, 0o602):
+            with self.subTest(mode=oct(mode)):
+                target.chmod(mode)
+                self.assertEqual(allowed(), [])
+        target.chmod(0o600)
+        with self.subTest('second name'):
+            os.link(target, main / 'second')
+            self.assertEqual(allowed(), [])
+            (main / 'second').unlink()
+        with self.subTest('another owner'), mock.patch.object(sp.os, 'getuid', return_value=os.getuid() + 1):
+            self.assertIsNone(sp.shared_config('codex', alt, self.home))
+        with self.subTest('missing'):
+            target.unlink()
+            self.assertEqual(allowed(), [])
+        with self.subTest('folder'):
+            target.mkdir()
+            self.assertEqual(allowed(), [])
 
     # 4. Repository files
 
