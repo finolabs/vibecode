@@ -310,7 +310,7 @@ scans a descriptor-checked regular file inside the private run-log folder before
 The ledger's `log_scan` is one of three fixed words: `no_findings`, `findings`, `not_scanned`, never `clean`.
 It copies no log text and is not a usage-metrics field. Binary, unreadable, unsupported-control and over-8-MiB logs, or logs exceeding 250,000 pairs per scan pass, are `not_scanned`; 1,000 candidate hits instead produce a whole-input `match_limit` finding.
 `log_scan.py show` prints only a located redacted view and refuses unsupported logs; scan output contains
-fixed kinds, file ordinals and line numbers, plus safe variable names only, never values or value fragments. Scan, show and redact use the same private run-log folders as ledger finish. Log scans detect secrets split by Unicode format characters and the redacted terminal view escapes those characters.
+fixed kinds, file ordinals and line numbers, plus safe variable names only, never values or value fragments. Scan, show and redact use the same private run-log folders as ledger finish. Log scans detect secrets split by Unicode format characters or by other characters that show nothing, and the redacted terminal view escapes the format characters.
 Redaction requires a preview digest and `--yes`, refuses logs modified in the last 60 seconds and rechecks descriptor metadata before rename, and atomically replaces the
 original without a backup; an idle open descriptor alone is not detected and a concurrent same-user write after the final check remains a race. Agents' own transcript stores remain untouched and may require owner cleanup;
 provider copies cannot be undone. HOME remains reachable: the protection is environment-only for headless

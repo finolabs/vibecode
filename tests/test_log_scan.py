@@ -96,6 +96,17 @@ class LogScanTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             sp.findings('ordinary\u200b output')
 
+    def test_an_invisible_character_outside_cf_does_not_hide_a_known_token(self):
+        planted = self.planted()
+        for char in '\u034f\u115f\u1160\u3164\uffa0\u180b\ufe0f\U000e0100':
+            with self.subTest(char=ascii(char)):
+                split = planted[:5] + char + planted[5:]
+                self.write('caf\u00e9 ' + split + ' end\n')
+                self.assertEqual(log_scan.scan(self.log)['status'], 'findings')
+                self.assertTrue(log_scan.safe_view(log_scan.scan(self.log)) == 'caf\u00e9 [REDACTED] end\n')
+                self.assertTrue(sp.findings(split))  # the form of the brief lint and the afk screen
+        self.assertEqual(sp.findings('done \u2714\ufe0f'), [])
+
     def test_an_empty_log_is_not_scanned(self):
         self.write(b'')
         self.assertEqual(log_scan.scan(self.log)['status'], 'not_scanned')

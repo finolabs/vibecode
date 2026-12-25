@@ -19,6 +19,7 @@ All notable changes to this plugin are documented here. The format follows [Keep
 - `verify_claim.py` ends within a 10-minute command. When the wait for load, memory or the heavy-job lock, or the tests, use up its 9 minutes, it names the cause, writes no pass and says how to continue.
 - `/setup instructions` can write the instruction file of every Claude Code or Codex install that the quota setup records in a folder directly in the home folder, whatever its name, such as `~/.claudealt` or `~/.codexalt`. Before, only names with a hyphen were accepted.
 - When a worktree's `.git` file names a Git folder that no longer exists, as after a move to a new machine, the shared sandbox refusal gives the cause `missing Git folder` and says to run `git worktree repair`, not `unknown`.
+- Secret masking finds known and random tokens split by characters that show nothing: Unicode format characters, the combining grapheme joiner, Hangul fillers and variation selectors. The output hook now masks such output instead of leaving it whole. The afk screen refuses control and format characters other than tab and line ends. `delegate_env.py` no longer counts a brief's text as a review run's posting permission, and refuses a brief behind a link to a place another user can write. The sandbox self-test keeps at most 64 KiB of output, stops the call's whole process group and never works below a shared temporary folder.
 
 ## [0.4.3] - 2026-12-23
 

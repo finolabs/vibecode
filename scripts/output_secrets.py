@@ -1,7 +1,7 @@
 """One scan for saved output, its excerpt and the output reader."""
 import re
 
-from secret_patterns import MAX_BYTES, MAX_MATCHES, findings, normalized, redacted, redaction_spans
+from secret_patterns import MAX_BYTES, MAX_MATCHES, findings, normalized, redacted, redaction_spans, without_format
 
 RANDOM = re.compile(r"(?<![A-Za-z0-9+/_-])[A-Za-z0-9+/_-]{24,}")
 HEX = re.compile(r"[a-fA-F0-9]{7,128}")
@@ -38,6 +38,23 @@ def random_spans(text):
             yield match.span()
 
 
+def located_random_spans(text):
+    """Random tokens in the text without ANSI, then also without the characters shown as nothing, each span once."""
+    view, offsets = normalized(text) if "\x1b" in text else (text, range(len(text)))
+    forms = [(view, offsets)]
+    if not view.isascii():
+        clean, mapped = without_format(view, offsets)
+        if len(clean) != len(view):
+            forms.append((clean, mapped))
+    seen = set()
+    for view, offsets in forms:
+        for left, right in random_spans(view):
+            span = offsets[left], offsets[right - 1] + 1
+            if span not in seen:
+                seen.add(span)
+                yield span
+
+
 def scan(text, fragments=()):
     """Return located findings or fail closed if any scan cannot finish."""
     if len(text.encode()) > MAX_BYTES:
@@ -45,19 +62,14 @@ def scan(text, fragments=()):
     hits = []
     for start, end in [(0, len(text)), *fragments]:
         part = text[start:end]
-        for hit in findings(part):
+        for hit in findings(part, allow_format=True):
             if hit["kind"] == "match_limit":
                 raise ValueError("output scan match limit")
             if (hit["kind"] == "named_token" and hit["name"]
                     and digest(part, hit["start"], hit["end"], hit["name"])):
                 continue
             hits.append(dict(start=start + hit["start"], end=start + hit["end"]))
-        if "\x1b" in part:
-            clean, offsets = normalized(part)
-            spans = ((offsets[left], offsets[right - 1] + 1) for left, right in random_spans(clean))
-        else:
-            spans = random_spans(part)
-        for left, right in spans:
+        for left, right in located_random_spans(part):
             hits.append(dict(start=start + left, end=start + right))
             if len(hits) >= MAX_MATCHES:
                 raise ValueError("output scan match limit")

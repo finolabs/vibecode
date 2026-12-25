@@ -11,6 +11,9 @@ NAME = re.compile(r'^[A-Z][A-Z0-9_]{0,63}$')
 SENSITIVE = re.compile(r'KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL|SESSIONID|SESSID|(?:^|_)(?:PASS|PASSWD|PASSPHRASE|AUTH|COOKIE|COOKIES|SESSION|PRIVATE)(?:_|$)', re.I)
 ANSI = re.compile(r'\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\))')
 NON_ASCII = re.compile(r'[^\x00-\x7f]')
+# Shown as nothing, yet outside category Cf: the combining grapheme joiner, the Hangul fillers and variation selectors.
+INVISIBLE = frozenset(map(chr, (0x034f, 0x115f, 0x1160, 0x3164, 0xffa0, 0x180b, 0x180c, 0x180d, 0x180f,
+                                *range(0xfe00, 0xfe10), *range(0xe0100, 0xe01f0))))
 NEWLINE = re.compile(r'\n')
 TOKEN = r'[A-Za-z0-9+/_=.-]'
 PREFIX = re.compile(r'(?:sk-ant-|sk-|sk_live_|sk_test_|ghp_|gho_|ghu_|ghs_|github_pat_|glpat-|xoxb-|xoxp-|npm_|AKIA|ASIA|AIza)' + TOKEN + r'{16,}')
@@ -62,10 +65,10 @@ def normalized(text):
 
 
 def without_format(text, offsets):
-    """Remove Unicode format characters and carry forward the raw offsets."""
+    """Remove format characters and the others shown as nothing, and carry forward the raw offsets."""
     chunks, mapped, pos = [], array('I'), 0
     for match in NON_ASCII.finditer(text):
-        if unicodedata.category(match[0]) == 'Cf':
+        if match[0] in INVISIBLE or unicodedata.category(match[0]) == 'Cf':
             chunks.append(text[pos:match.start()])
             mapped.extend(offsets[pos:match.start()])
             pos = match.end()
@@ -100,10 +103,9 @@ def findings(text, *, allow_format=False, log_metadata=False):
     hits, seen = [], set()
     # Lines always refer to raw input, even when an OSC contains newlines.
     newlines = [m.start() for m in NEWLINE.finditer(text)]
-    count = 0
 
     def scan(clean, offsets):
-        nonlocal count
+        count = 0  # for each form, so scanning a second one never spends the first one's budget
         def candidate():
             nonlocal count
             count += 1
@@ -171,7 +173,7 @@ def findings(text, *, allow_format=False, log_metadata=False):
 
     def scan_forms(view, offsets):
         scan(view, offsets)
-        if allow_format and not view.isascii():
+        if not view.isascii():
             clean, mapped = without_format(view, offsets)
             if len(clean) != len(view):
                 scan(clean, mapped)

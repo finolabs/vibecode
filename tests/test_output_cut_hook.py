@@ -414,14 +414,62 @@ class OutputCutTest(unittest.TestCase):
             source = "Value: " + token.decode()
             self.assertEqual(mask(source, scan(source)), ("Value: [REDACTED]", 1))
 
-    def test_scan_refuses_random_token_split_by_format_character(self):
-        from output_secrets import scan
+    # Shown as nothing: two of category Cf, then the ones outside it.
+    FORMAT = "\u200b\u2060"
+    INVISIBLE = "\u034f\u115f\u1160\u3164\uffa0\u180b\ufe00\ufe0f\U000e0100\U000e01ef"
+
+    def assert_split_tokens_masked(self, characters):
+        from output_secrets import mask, scan
 
         alphabet = "abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"
-        token = "".join(random.Random(120).sample(alphabet, 40))
-        self.assertEqual(len(scan("Value: " + token)), 1)
-        with self.assertRaisesRegex(ValueError, "unsupported control"):
-            scan("Value: " + token[:20] + "\u200b" + token[20:])
+        tokens = {"random": "".join(random.Random(120).sample(alphabet, 40)),
+                  "known": "".join(("gh", "p_", "z" * 37))}
+        for char in characters:
+            for kind, token in tokens.items():
+                for lead in ("", "\x1b[31mred\x1b[0m "):
+                    with self.subTest(char=ascii(char), kind=kind, ansi=bool(lead)):
+                        head, tail = lead + f"caf\u00e9{char} Value: ", f" {char}end\n"
+                        # A split every five characters leaves no part that either check knows.
+                        text = head + char.join(token[i:i + 5] for i in range(0, 40, 5)) + tail
+                        try:
+                            masked = mask(text, scan(text))
+                        except ValueError as error:
+                            self.fail(f"scan refused: {error}")
+                        self.assertTrue(masked == (head + "[REDACTED]" + tail, 1), "content suppressed")
+
+    def test_tokens_split_by_format_characters_are_masked_at_their_offsets(self):
+        self.assert_split_tokens_masked(self.FORMAT)
+
+    def test_tokens_split_by_other_invisible_characters_are_masked_at_their_offsets(self):
+        self.assert_split_tokens_masked(self.INVISIBLE)
+
+    def test_a_token_split_by_a_format_character_is_masked_in_stored_output(self):
+        alphabet = "abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+        token = "".join(random.Random(121).sample(alphabet, 40))
+        split = token[:20] + "\u200b" + token[20:]
+        original = "Value: " + split + "\n" + PADDING
+        output = self.run_hook(self.bash(original))
+        self.assertTrue(output, "the output was not cut")
+        saved = self.stored(json.loads(output)["hookSpecificOutput"]["updatedToolOutput"]).read_text()
+        self.assertTrue(saved == original.replace(split, "[REDACTED]"), "content suppressed")
+
+    def test_ordinary_text_with_invisible_characters_stays_as_it_is(self):
+        from output_secrets import mask, scan
+
+        text = ("\ufeffTeam \U0001f469\u200d\U0001f4bb and \u2764\ufe0f, keys 1\ufe0f\u20e3 2\ufe0f\u20e3 3\ufe0f\u20e3\n"
+                "soft\u00adhyphen\u00adated words, test_merge_\u200baccepts_2_\u200breviews_AtHead\n"
+                "src/\u200bservice/\u200bhandlers2.py \u3164 \u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645\n")
+        self.assertTrue(mask(text, scan(text)) == (text, 0))
+
+    def test_an_invisible_character_never_unmasks_what_is_masked_without_it(self):
+        from output_secrets import mask, scan
+
+        alphabet = "abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+        token = "".join(random.Random(122).sample(alphabet, 40))
+        text = token + "\ufe0f" + "ordinarylowercaseword" * 6
+        self.assertFalse(token in mask(text, scan(text))[0], "content suppressed")
+        many = ("".join(("gh", "p_", "z" * 32)) + "\n") * 600 + "\u2764\ufe0f"
+        self.assertEqual(mask(many, scan(many))[1], 600)
 
     def test_failure_lines_over_three_quarters_pass_even_when_masked_shorter(self):
         known = "".join(("gh", "p_", "z" * 32))
