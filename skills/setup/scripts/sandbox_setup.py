@@ -37,6 +37,7 @@ PACKAGE = '@anthropic-ai/sandbox-runtime'
 TESTED = '0.0.83'  # the version the spec read; a newer one works when its dry run passes
 COMMANDS = {'claude': 'claude', 'codex': 'codex', 'antigravity': 'agy'}
 NAMES = {'claude': 'Claude Code', 'codex': 'Codex', 'antigravity': 'Antigravity CLI'}
+LINKED = 'its config.toml is a link the sandbox cannot read, so every run would fail'
 PLAN = {'on', 'created', 'root', 'sha256', 'mode', 'backup', 'section'}
 ADVICE = f'''Install srt yourself; setup never does. Give it a folder of its own outside every git work tree: npm's global folder
 is often an nvm clone or Homebrew's, and both are refused.
@@ -165,12 +166,13 @@ def installs(env):
 
 
 def trial(family, command, settings, env):
-    """(the policy a run of this install would get here, None), or (None, why such a run would be refused). Runs
-    `srt --version` and the policy around `true`; the policy file is removed."""
+    """(the policy a run of this install would get here, None or `LINKED`), or (None, why such a run would be refused).
+    Runs `srt --version` and the policy around `true`; the policy file is removed."""
     run = sp.Run()
     try:
         run.start(family, [command], env, settings)
-        return json.loads(json.dumps(run.policy).replace(run.temporary.name, 'fnl-run-<random>')), None
+        body = json.loads(json.dumps(run.policy).replace(run.temporary.name, 'fnl-run-<random>'))
+        return body, LINKED if sp.hidden_config(family, run.config, run.policy) else None
     except (OSError, ValueError, sp.subprocess.SubprocessError) as error:
         return None, reason(error)
     finally:
@@ -185,7 +187,8 @@ def family_lines(results):
     lines = []
     for family in COMMANDS:
         real = f'; real run: {sp.RECORDED_RUNS.get(family, "unverified")}'
-        own = [f'{name}: ' + ('dry run passed' if problem is None else f'every run would be refused: {problem}') + real
+        own = [f'{name}: ' + ('dry run passed' if problem is None else problem if problem == LINKED else
+                              f'every run would be refused: {problem}') + real
                for (item, name), (_, problem) in results.items() if item == family]
         lines += own or [f'{NAMES[family]}: no dry run{real}']
     return lines
@@ -353,7 +356,7 @@ def apply(value, yes):
 
 
 def check():
-    """0 when off, or when every install found passes; 1 when some run would be refused."""
+    """0 when off, or when every install found passes; 1 when some run would be refused or could not read its config."""
     snap = writer.settings.load(canonical_only=True)
     if sp.switched_off():
         print('shared sandbox: off (FNL_SHARED_SANDBOX=off)')
@@ -378,7 +381,7 @@ def check():
     print('\n'.join(family_lines(results)))
     if not results:
         print('No agent command is on PATH, so no policy was tried.')
-    failed = version != settings['version'] or not results or any(body is None for body, _ in results.values())
+    failed = version != settings['version'] or not results or any(problem is not None for _, problem in results.values())
     try:
         check_desktop(settings, root, env)
         print('Antigravity desktop: ' + ('the confirmed command may start outside the sandbox' if settings['desktop'] else

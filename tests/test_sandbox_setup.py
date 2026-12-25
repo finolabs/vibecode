@@ -300,6 +300,26 @@ class SandboxSetupTest(SandboxFixture):
         self.source['FNL_SHARED_SANDBOX'] = 'off'
         self.assertEqual(self.run_setup('check'), (0, 'shared sandbox: off (FNL_SHARED_SANDBOX=off)\n', ''))
 
+    def test_check_names_a_codex_config_link_the_sandbox_cannot_read(self):
+        main, alt = self.two_codex_installs()
+        link, line = alt / 'config.toml', 'Codex alt: its config.toml is a link the sandbox cannot read, so every run would fail; real run: unverified\n'
+        for name in ('config.toml', 'other.toml'):
+            (main / name).write_text('synthetic-content')
+            (main / name).chmod(0o600)
+        (self.base / 'open.toml').write_text('')
+        for target, readable in ((main / 'config.toml', True), (self.base / 'open.toml', True),
+                                 (main / 'other.toml', False), (self.home / '.ssh/missing', False)):
+            with self.subTest(target.name):
+                link.unlink(missing_ok=True)
+                link.symlink_to(target)
+                code, out, err = self.run_setup('check')
+                self.assertEqual((code, err), (0 if readable else 1, ''))
+                self.assertIn('Codex alt: dry run passed; real run: unverified\n' if readable else line, out)
+                self.assertIn('Codex: dry run passed', out)
+                self.assertNotIn(str(target), out)
+                self.assertNotIn('synthetic-content', out)
+        self.assert_clean()
+
     def test_doctor_reports_the_same_without_running_anything(self):
         def row():
             with mock.patch.dict(os.environ, self.source, clear=True):
