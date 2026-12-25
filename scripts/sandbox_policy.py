@@ -637,6 +637,10 @@ def check_file(path, package, writable):
     return first, info
 
 
+# The folders of macOS's own programs that its default search path goes through.
+CRYPTEXES = ('/System/Cryptexes', '/System/Volumes/Preboot/Cryptexes')
+
+
 def open_to_others(info):
     """Whether another ordinary user can change this file or folder. On macOS the groups of root and of the admins may:
     Homebrew's folders, `/Applications` and `/var/run` belong to them, and their members can act as root."""
@@ -655,9 +659,9 @@ def steps(path):
         return stat.S_ISDIR(info.st_mode) and info.st_uid == 0 and bool(info.st_mode & stat.S_ISVTX)
 
     def system(folder, info):
-        # macOS's Cryptexes folders under /System are open to all by mode, yet SIP refuses every write to them.
+        # These two folders are open to all by mode, yet SIP refuses every write to them.
         return (sys.platform == 'darwin' and stat.S_ISDIR(info.st_mode) and info.st_uid == 0
-                and folder.startswith('/System/') and not os.access(folder, os.W_OK))
+                and folder in CRYPTEXES and not os.access(folder, os.W_OK))
 
     rest, current, passed, links = list(Path(path).parts[1:]), '/', [], 0
     while rest:
