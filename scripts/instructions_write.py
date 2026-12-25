@@ -6,7 +6,8 @@ preview --target <path> --content-file <path> [--block "Agent skills"|"Work trac
 apply --digest <64 hex> --yes
     Re-checks the plan and writes atomically, keeping a backup that never overwrites an earlier one.
 
-Allowed targets are a closed list: the user-level files `hosts.md` lists (Codex uses the account-derived default only), and
+Allowed targets are a closed list: the user-level files `hosts.md` lists (Codex uses the account-derived default only),
+the same files of the other installs that the canonical machine settings record in a folder directly in the home folder, and
 AGENTS.md, CLAUDE.md and CLAUDE.local.md at the git top level of the working folder, and the afk overlay
 `AGENTS.afk.md` at the top of the repository's main checkout (docs/specs/afk-overlay.md): refused when Git tracks
 it; its backups go to the private state, and `apply` adds it to the local
@@ -71,6 +72,20 @@ def git_top():
     return os.path.realpath(text) if text.startswith("/") else None
 
 
+def recorded_install(folder, name):
+    """Whether the canonical machine settings record this folder for the family that loads `name`, and it is a real
+    folder of the user. The environment selects neither the settings nor a folder."""
+    family = {"CLAUDE.md": "claude", "AGENTS.md": "codex", "AGENTS.override.md": "codex"}.get(name)
+    if family is None:
+        return False
+    import settings
+    installs = settings.quota_probe(settings.load(canonical_only=True)).get(family, {}).get("configs", {})
+    if folder not in installs.values():
+        return False
+    info = os.lstat(folder)
+    return stat.S_ISDIR(info.st_mode) and info.st_uid == os.getuid()
+
+
 def allowed(target):
     """Return (base folder, relative parts) when the target is on the closed list, else refuse."""
     if ".." in Path(target).parts:
@@ -84,6 +99,8 @@ def allowed(target):
     if (rel is not None and len(rel) == 2 and re.fullmatch(r"\.(claude|codex)-[\w.-]{1,40}", rel[0], re.ASCII)
             and rel[1] in (("CLAUDE.md",) if rel[0].startswith(".claude") else ("AGENTS.md", "AGENTS.override.md"))
             and stat.S_ISDIR(os.lstat(os.path.join(home, rel[0])).st_mode)):
+        return home, rel
+    if rel is not None and len(rel) == 2 and recorded_install(os.path.dirname(path), rel[1]):
         return home, rel
     # Environment overrides cannot expand the instruction writer's closed target list.
     codex = os.path.join(home, ".codex")

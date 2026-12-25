@@ -149,6 +149,7 @@ class BriefTest(unittest.TestCase):
 
         def inspect(_root, _repo, _settings, stage):
             stage.update(head=head, version="v1.2.3")
+            stage["counts"]["uncovered"] = 1
             return "version-security", "a counted security approval", None
 
         with (patch.multiple(mc, release_context=lambda *_: (repo.root, False), default_branch=lambda *_: "main"),
@@ -320,6 +321,11 @@ class BriefTest(unittest.TestCase):
         self.assertIn("Scope: whole (round 1)", text)
         self.assertIn(f"Reviewed head: {OLD}", text)
         self.assertEqual(self.lint(text), [])
+
+    def test_version_review_stage_allows_docs_and_ui_sections(self):
+        code, text = self.run_brief(["docs/diagrams/overview.html"], "docs,ui")
+        self.assertEqual(code, 0, text)
+        self.assertEqual(self.lint(text.replace("\n\n## Need", "\nStage: version-security\n\n## Need", 1)), [])
 
     def test_part_brief_passes_handoff_lint_as_printed(self):
         data = dict(pr(comments=[]), baseRefOid=OLD, baseRefName="main", headRefName="dev/v1.2.3",

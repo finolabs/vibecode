@@ -590,6 +590,21 @@ def commit_parents(commit):
     return parents
 
 
+def commit_trailer_ranks(commit):
+    """The families and highest ranks named by a commit's co-author trailers."""
+    body = commit.split(b"\n\n", 1)[1].decode("utf-8", "replace").replace("\r\n", "\n").rstrip()
+    ranks = {}
+    for line in trailer_block(body):
+        if not COAUTHOR.match(line):
+            continue
+        match = TRAILER.fullmatch(line)
+        if not match:
+            raise ValueError("unverified or conflicting trailers")
+        family = match[1].split()[0].lower()
+        ranks[family] = max(ranks.get(family, 0), named_rank(family, line.split("<", 1)[0]))
+    return ranks
+
+
 def author_families(checkout, ledger_text=None, *, base=None, head="HEAD"):
     """Every verified family that wrote base..head, in `ORDER` (`author_evidence`)."""
     return author_evidence(checkout, ledger_text, base=base, head=head)[0]
@@ -620,9 +635,11 @@ docs/specs/review-carry.md). A walk that does not start at the head is ignored.
         raise ValueError("review base required")
     base = resolve_ref(git, common, base)
 
-    parents_of = {}
+    # Retain only parsed evidence. Both walks reuse parents in shared history, and the head walk
+    # records trailer evidence while it has the commit bytes.
+    parents_of, trailers = {}, {}
 
-    def ancestry(start):
+    def ancestry(start, read_trailers=False):
         seen, pending = set(), [start]
         while pending:
             oid = pending.pop()
@@ -631,17 +648,23 @@ docs/specs/review-carry.md). A walk that does not start at the head is ignored.
             if len(seen) >= 10000:
                 raise ValueError("oversized commit range")
             seen.add(oid)
-            kind, commit = git_object(common, oid)
-            if kind != "commit":
-                raise ValueError("not a commit")
-            parents_of[oid] = commit_parents(commit)
+            if oid not in parents_of:
+                kind, commit = git_object(common, oid)
+                if kind != "commit":
+                    raise ValueError("not a commit")
+                parents_of[oid] = commit_parents(commit)
+                if read_trailers:
+                    try:
+                        trailers[oid] = commit_trailer_ranks(commit)
+                    except ValueError:
+                        trailers[oid] = None  # refuse only if the range counts this commit
             pending.extend(p for p in parents_of[oid] if p not in seen)
             if len(pending) > 10000:
                 raise ValueError("oversized commit range")
         return seen
 
     excluded = ancestry(base)
-    reviewed = ancestry(head) - excluded
+    reviewed = ancestry(head, read_trailers=True) - excluded
     if carried is None and len(parents_of[head]) == 2:
         import review_carry
         carried, _ = review_carry.carried_heads(checkout, head, base, review_pr.carry_path_is_docs)
@@ -667,26 +690,15 @@ docs/specs/review-carry.md). A walk that does not start at the head is ignored.
             ranks[family] = (max([top, *(named_rank(family, model) for model in named)]),
                              complete and bool(named) and all(model_rank(family, model) for model in named))
     for oid in counted:
-        _, commit = git_object(common, oid)
-        headers, body = commit.split(b"\n\n", 1)
-        message = body.decode("utf-8", "replace").replace("\r\n", "\n").rstrip()
-        found = set()
-        for line in trailer_block(message):
-            if not COAUTHOR.match(line):
-                continue
-            match = TRAILER.fullmatch(line)
-            if not match:
-                raise ValueError("unverified or conflicting trailers")
-            family = match[1].split()[0].lower()
-            found.add(family)
-            if family in ranks:
-                top, complete = ranks[family]
-                ranks[family] = (max(top, named_rank(family, line.split("<", 1)[0])), complete)
         # A merge commit (two or more parents, such as syncing the base branch into the pull request) needs no
         # trailer; one it carries must still lie inside the bound set (routing-resolver.md decision 8).
+        found = trailers[oid]
         merge = len(parents_of[oid]) >= 2
-        if (not found and not merge) or not found <= families:
+        if found is None or (not found and not merge) or not found.keys() <= families:
             raise ValueError("unverified or conflicting trailers")
+        for family, rank in found.items():
+            top, complete = ranks[family]
+            ranks[family] = (max(top, rank), complete)
     return tuple(f for f in ORDER if f in families), ranks
 
 
@@ -1574,7 +1586,7 @@ def version_fix_round(comments, can_write, previous_head):
     return bool(previous and (previous.get("part") or previous["verdict"] == "REWORK"))
 
 
-def kind_round(comments, can_write, kind, h1, tip, checkout, ledger, fetch=True, *, version=False):
+def kind_round(comments, can_write, kind, h1, tip, checkout, ledger, fetch=True, *, version=False, author=None):
     """One kind's round view: {next, latest, count, baseline, base, scope, diff, open, unresolved}. `ledger` is the
     local ledger's text or None. A head already reviewed keeps its round, ordered by its first attempt, and only a
     round before it can be the baseline. The baseline is the marker `review_pr.decide` selects at that earlier head,
@@ -1592,6 +1604,7 @@ def kind_round(comments, can_write, kind, h1, tip, checkout, ledger, fetch=True,
             "count": history[-1]["count"] if history else None, "known": bool(history), "baseline": None,
             "base": None, "diff": None, "open": sorted(state["open"]),
             "unresolved": sorted(state["unresolved"], key=lambda cid: (cid is None, cid or 0))}
+    version_code = version and kind == "code"
     version = version and kind == "security"
 
     def qualified(h0, h1):
@@ -1637,6 +1650,21 @@ def kind_round(comments, can_write, kind, h1, tip, checkout, ledger, fetch=True,
         if ledger is None:
             raise Whole("no-ledger")
         h0 = earlier[-1]
+        if version_code:
+            gate = version_gate()
+            if gate is None:
+                raise Whole("error")
+            pr = {"comments": comments, "author": author, "baseRefOid": tip, "headRefOid": h1}
+            try:
+                with gate.release_objects(checkout) as git:
+                    h0 = gate.version_review_base(git, checkout, pr, can_write, ledger_text=ledger)
+            except gate.Unknown:
+                raise Whole("error") from None
+            if h0 is None:
+                raise Whole("no-baseline")
+            base, diff = record_d(checkout, h0, h1, tip, fetch=False)
+            view.update(baseline=h0, base=base, diff=diff, scope="narrowed")
+            return view
         marker, base, diff = qualified(h0, h1)
         if version:
             # An unsplit fix round can serve as a baseline only if its own base qualified.
@@ -1699,11 +1727,11 @@ def at_pull_request_head(checkout, head):
 def show_rounds(args, kinds):
     """`--rounds`: read-only, routes nothing; 0 when everything could be read, else 2."""
     try:
-        gate = version_gate() if "security" in kinds else None
+        gate = version_gate() if {"code", "security"}.intersection(kinds) else None
         context = gate.release_context(args.repo) if gate else None
         fields = "comments,headRefOid,baseRefOid"
         if context is not None:
-            fields += ",baseRefName,headRefName,isCrossRepository"
+            fields += ",baseRefName,headRefName,isCrossRepository,author"
         pr, comments = pull_request(args, fields)
         version = context is not None and gate.version_mode(pr, args.repo, context) == "version"
     except (OSError, ValueError, KeyError, TypeError, AttributeError, review_pr.Unknown):
@@ -1719,7 +1747,9 @@ def show_rounds(args, kinds):
     views, lines, deltas = {}, [], []
     try:
         for kind in kinds:
-            options = {"version": True, "fetch": False} if version and kind == "security" else {}
+            options = {"version": True, "fetch": False} if version and kind in {"code", "security"} else {}
+            if options and kind == "code":
+                options["author"] = pr.get("author")
             views[kind] = kind_round(comments, can_write, kind, pr["headRefOid"], pr["baseRefOid"],
                                      context[0] if options else Path.cwd(), ledger, **options)
             complete = complete and views[kind]["scope"] != "whole:error" and not views[kind].get("unreadable")
@@ -1813,7 +1843,14 @@ def version_gate():
 
 def version_route(gate, repo, context, pr, kinds):
     """Return a stage refusal and the code review's uncovered commits, if any."""
+    refusal, uncovered, _ = pull_request_route(gate, repo, context, pr, kinds)
+    return refusal, uncovered
+
+
+def pull_request_route(gate, repo, context, pr, requested):
+    """A stage refusal, code coverage gaps, and the kinds to route."""
     mode = gate.version_mode(pr, repo, context)
+    kinds = requested or ("code", "security")
     if mode == "unit":
         from project_progress import unit_review
 
@@ -1824,45 +1861,46 @@ def version_route(gate, repo, context, pr, kinds):
                 level = gate.unit_level(git, pr)
             if level == "Tiny" and set(kinds) - added:
                 return ("unit-merge: route this unit at the version review. "
-                        "For an owner-requested early review, add `Unit review level: Large` to the pull request body."), []
+                        "For an owner-requested early review, add `Unit review level: Large` to the pull request body."), [], kinds
         if "security" in kinds and "security" not in added:
             if pr.get("isDraft") is True:
-                return "build: mark the unit pull request ready for review. Security is at the version.", []
-            return "unit-review: check `merge_check.py --kinds` for reviews due. Security is at the version.", []
-    if mode != "version" or not {"code", "security"}.intersection(kinds):
-        return None, []
+                return "build: mark the unit pull request ready for review. Security is at the version.", [], kinds
+            return "unit-review: check `merge_check.py --kinds` for reviews due. Security is at the version.", [], kinds
+    if mode != "version":
+        return None, [], kinds
     root, hosted = context
-    uncovered = None
     try:
-        if "code" in kinds:
-            with gate.release_objects(root) as git:
-                uncovered, _ = gate.version_coverage(git, root, repo, pr, gate.writer_check(repo, gate.permission),
-                                                     history=gate.ledger_walk(repo))
+        can_write, history = gate.writer_check(repo, gate.permission), gate.ledger_walk(repo)
         units = gate.open_pulls(repo, pr["headRefName"])
         if any(not gate.security_fix_unit(unit, pr["headRefName"]) for unit in units):
-            return "build: finish and merge the open units before running the full suite.", []
-        missing, rework = gate.security_progress(pr, gate.writer_check(repo, gate.permission), root,
-                                                gate.ledger_walk(repo))
+            return "build: finish and merge the open units before running the full suite.", [], kinds
+        missing, rework = gate.security_progress(pr, can_write, root, history)
         if units and not missing:
             if rework:
-                return "security-fix: finish and merge the security fixes before requesting another review.", []
-            return "build: finish and merge the open units before running the full suite.", []
+                return "security-fix: finish and merge the security fixes before requesting another review.", [], kinds
+            return "build: finish and merge the open units before running the full suite.", [], kinds
         with gate.release_objects(root) as git:
             files, base = gate.local_compare(git, pr)
-        state, _ = gate.version_tests(root, hosted, pr, files, base)
-        if state != "clean":
-            return {"failed": "test-fix: fix the test failures and run the full suite at the new head.",
-                    "missing": "version-test: get a clean full run at this head before requesting review.",
-                    "unknown": "unknown: establish the full test result before requesting review."}[state], []
-        if pr.get("isDraft") is True and "security" in kinds:
-            return "version-security: mark the release pull request ready before requesting security.", []
-        if uncovered == []:
-            if missing:
-                return f"version-security: {missing}. Request the remaining security review at this head.", []
-            return "version-security: unit reviews cover every commit. Request security at this head.", []
+            state, _ = gate.version_tests(root, hosted, pr, files, base)
+            if state != "clean":
+                return {"failed": "test-fix: fix the test failures and run the full suite at the new head.",
+                        "missing": "version-test: get a clean full run at this head before requesting review.",
+                        "unknown": "unknown: establish the full test result before requesting review."}[state], [], kinds
+            if pr.get("isDraft") is True:
+                return "version-security: mark the release pull request ready before requesting review.", [], kinds
+            uncovered, _ = gate.version_coverage(git, root, repo, pr, can_write, history=history)
+            file_kinds, _ = gate.local_floor(git, files)
+        required = gate.review_kinds(pr, gate.version_floor(file_kinds, uncovered), True, version=True)
+        not_due = set(requested or ()) - required
+        if not_due:
+            if missing and "code" in not_due:
+                return f"version-security: {missing}. Request the remaining security review at this head.", [], kinds
+            available = ", ".join(kind for kind in KINDS if kind in required)
+            return f"version-security: review kinds required at this head: {available}.", [], kinds
+        kinds = requested or tuple(kind for kind in KINDS if kind in required)
     except (OSError, ValueError, KeyError, TypeError, AttributeError, review_pr.Unknown):
-        return "unknown: establish the release evidence before requesting a review.", []
-    return None, uncovered or []
+        return "unknown: establish the release evidence before requesting a review.", [], kinds
+    return None, uncovered if "code" in kinds else [], kinds
 
 
 def base_refusal(with_pr):
@@ -1875,9 +1913,9 @@ def main(argv=None):
     from run_env import refuse_in_worker_mode  # docs/specs/worker-mode.md B1
     refuse_in_worker_mode()
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
-    parser.add_argument("--kind", type=kind_list, default="both",
-                        help="every review kind the pull request needs, as a comma list (code,security,ui); both is code and "
-                             "security; ui and docs route to the ui-review and docs-review roles, else as a code review")
+    parser.add_argument("--kind", type=kind_list,
+                        help="comma-separated review kinds; both is code and security. Defaults to the required "
+                             "kinds for a release pull request, and to both otherwise")
     parser.add_argument("--base", help="reviewed base commit SHA (a full ref name also works without --pr)")
     parser.add_argument("--lane", action="store_true", help="alias of --kind docs (the former low-risk lane)")
     parser.add_argument("--security-trigger", action="store_true")
@@ -1909,7 +1947,8 @@ def main(argv=None):
         return 2
     if args.rounds and (args.owner_scope is not None or args.checkpoint):
         return 2
-    kinds = ("docs",) if args.lane else args.kind
+    requested = ("docs",) if args.lane else args.kind
+    kinds = requested or ("code", "security")
     if args.rounds:
         return show_rounds(args, kinds)
     if args.base is not None and not (OID.fullmatch(args.base) or
@@ -1932,7 +1971,7 @@ def main(argv=None):
             context = gate.release_context(args.repo) if gate else None
             fields = "comments,headRefOid,isDraft"
             if context is not None:
-                fields += gate.PR_SCOPE + ",body,statusCheckRollup,isCrossRepository"
+                fields += gate.PR_SCOPE + ",author,body,statusCheckRollup,isCrossRepository"
             pr, comments = pull_request(args, fields)
             if not at_pull_request_head(checkout, pr["headRefOid"]):
                 print(f"cannot route: this checkout is outside the pull request's worktree at head {pr['headRefOid']}. "
@@ -1940,7 +1979,7 @@ def main(argv=None):
                       file=sys.stderr)
                 return 2
             if context is not None:
-                refusal, uncovered = version_route(gate, args.repo, context, pr, kinds)
+                refusal, uncovered, kinds = pull_request_route(gate, args.repo, context, pr, requested)
                 if refusal:
                     print(refusal)
                     return 2 if refusal.startswith("unknown:") else 1
@@ -1961,7 +2000,7 @@ def main(argv=None):
         lines, labels = quota_probe.routing_evidence(snap=config.settings.snapshot_for(text), include_expired=True)
         lines = dm.with_recorded_quota(lines)
         dispatches = []
-        rows = route(authors, text, lines, lane=args.lane, kinds=args.kind, level=args.level,
+        rows = route(authors, text, lines, lane=args.lane, kinds=kinds, level=args.level,
                      configured=labels, ranks=ranks, dispatcher=args.coordinator,
                      source=source, open_runs=dm.ledger_counts, exceptions=exceptions, details=True,
                      dispatches=dispatches, recorded_drops=recorded_drops)

@@ -6,6 +6,10 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 ### Fixed
 
+- Release review routing and the merge gate reuse commit evidence within the existing lookup budget, including when a long release branch contains many base merges.
+- Counted code approvals on a release pull request cover their reviewed commits, so the next round can review the fix alone.
+- The merge gate, router and review brief agree on review kinds for the whole version, including UI changes and router additions.
+- The route evidence note applies its record limit to candidates for the pull request, so old project history no longer consumes the limit.
 - The shared sandbox accepts macOS's own Cryptexes folder on the search path, which SIP keeps closed to writes, and still refuses any folder another user can write.
 - In the shared sandbox, a Codex install whose `config.toml` is a link to the `config.toml` of another recorded Codex install can read that one file, so its runs start. The rest of the other install's folder stays hidden. `sandbox_setup.py check` names a `config.toml` link that the sandbox cannot read.
 - The auto gate loads on Python 3.9, the version macOS ships, where it silently made no decision and `ledger.py start --branch` refused valid names. `/setup doctor` adds an `auto gate` row that is not `ok` when the gate cannot load. `delegate_env.py` names the cause of its own refusals, such as `--save-log` on a run recorded without `--details`.
@@ -13,6 +17,8 @@ All notable changes to this plugin are documented here. The format follows [Keep
 - Advisor and committee seats skip an install with a recorded login or sandbox block from the last 60 minutes, as other routing does.
 - `ledger.py start --kind implement --branch <name>` without `--checkout` is refused when the current checkout is on another branch, so a receipt is never bound to the wrong checkout.
 - `verify_claim.py` ends within a 10-minute command. When the wait for load, memory or the heavy-job lock, or the tests, use up its 9 minutes, it names the cause, writes no pass and says how to continue.
+- `/setup instructions` can write the instruction file of every Claude Code or Codex install that the quota setup records in a folder directly in the home folder, whatever its name, such as `~/.claudealt` or `~/.codexalt`. Before, only names with a hyphen were accepted.
+- When a worktree's `.git` file names a Git folder that no longer exists, as after a move to a new machine, the shared sandbox refusal gives the cause `missing Git folder` and says to run `git worktree repair`, not `unknown`.
 - Secret masking finds known and random tokens split by characters that show nothing: Unicode format characters, the combining grapheme joiner, Hangul fillers and variation selectors. The output hook now masks such output instead of leaving it whole. The afk screen refuses control and format characters other than tab and line ends. `delegate_env.py` no longer counts a brief's text as a review run's posting permission, and refuses a brief behind a link to a place another user can write. The sandbox self-test keeps at most 64 KiB of output, stops the call's whole process group and never works below a shared temporary folder.
 
 ## [0.4.3] - 2026-12-23

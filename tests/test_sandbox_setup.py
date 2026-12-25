@@ -320,6 +320,14 @@ class SandboxSetupTest(SandboxFixture):
                 self.assertNotIn('synthetic-content', out)
         self.assert_clean()
 
+    def test_check_names_a_worktree_whose_git_folder_is_missing(self):
+        self.config()
+        (self.worktree / '.git').write_text(f'gitdir: {self.base}/old-home/repo/.git/worktrees/task\n')
+        code, out, err = self.run_setup('check')
+        self.assertEqual((code, err), (1, ''))
+        self.assertIn('Codex: every run would be refused: missing Git folder; real run: unverified\n', out)
+        self.assertNotIn('old-home', out)
+
     def test_doctor_reports_the_same_without_running_anything(self):
         def row():
             with mock.patch.dict(os.environ, self.source, clear=True):

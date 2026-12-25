@@ -68,6 +68,8 @@ def round_scope(pr, can_write, kind, version_root=None):
         ledger = None
     # The brief is read-only: a missing baseline object is never fetched into the clone; the round is then whole.
     options = {"version": True} if version_root is not None else {}
+    if options and kind == "code":
+        options["author"] = pr.get("author")
     view = review_route.kind_round(pr["comments"], can_write, kind, pr["headRefOid"], pr.get("baseRefOid"),
                                    version_root or Path.cwd(), ledger, fetch=False, **options)
     if view["scope"] == "narrowed":
@@ -180,7 +182,8 @@ def judged(pr, can_write, adopted, required, reasons, kinds, repo, mode=None, ve
     families = mc.independent_families(pr, reviewed, carry=carry if can_write(mc.login(pr)) else None)
     # Merge state and checks are not review decisions; a state GitHub has not computed must not hide them.
     _, lines = mc.evaluate({**pr, "mergeStateStatus": "CLEAN"}, can_write, adopted=adopted, required=required,
-                           reasons=reasons, independent=True, families=families, repo=repo, carry=carry,
+                           reasons=reasons, independent=True, families=families, repo=repo,
+                           carry=None if version_root is not None else carry,
                            mode=mode, version_root=version_root, full_run=("missing", "review evidence only"))
     result = {}
     for kind in kinds:
@@ -310,7 +313,7 @@ def brief(pr, kinds, entries, files, commits, can_write, text, version_root=None
             qualifies[kind] = view["scope"] == "narrowed"
             if qualifies[kind]:
                 deltas[kind] = view["diff"]
-                if version_root is not None and kind == "security":
+                if version_root is not None and kind in {"code", "security"}:
                     paths[kind] = delta_paths(version_root, view["baseline"], head)
         out.append(f"### {kind}")
         out += [f"- {literal(path)}" for path in paths[kind]] or ["- no changed path of this kind"]
@@ -449,14 +452,20 @@ def release_brief_stage(pr, repo, context, mode):
             return "test-fix", 0
         return "unit-review", 0
     root, hosted = context
-    evidence = {"head": None, "version": None, "counts": {"units": 0, "uncovered": 0}}
+    evidence = {"head": None, "version": None, "counts": {"units": 0, "uncovered": None}}
     stage, missing, _ = release_stage.inspect(root, repo, {"hosted-ci": ("on" if hosted else "off", "effective")},
                                              evidence)
     if stage == "unknown":
         raise mc.Unknown(missing)
     if evidence["head"] != pr["headRefOid"] or f"dev/{evidence['version']}" != pr["headRefName"]:
         raise mc.Unknown("the release stage does not name this pull request head")
-    return stage, evidence["counts"]["uncovered"]
+    uncovered = evidence["counts"]["uncovered"]
+    if uncovered is None:
+        with mc.release_objects(root) as git:
+            gaps, _ = mc.version_coverage(git, root, repo, pr, mc.writer_check(repo, mc.permission),
+                                          history=mc.ledger_walk(repo))
+        uncovered = len(gaps)
+    return stage, uncovered
 
 
 def main(argv=None):
@@ -504,7 +513,8 @@ def main(argv=None):
         version_root = context[0] if mode == "version" else None
         if version_root is not None:
             files, entries, commits = version_changes(version_root, pr)
-            required = ({"security", "code"} if uncovered else {"security"}) if stage == "version-security" else set()
+            file_kinds = set().union(*(kinds for _, kinds in entries))
+            required = mc.version_floor(file_kinds, uncovered)
             reasons = ["version coverage"]
         else:
             files, merge_base, commits = changes(args.repo, pr.get("baseRefOid"), args.head)
@@ -525,8 +535,10 @@ def main(argv=None):
             raise mc.Unknown("--paths must name changed paths at the pull request head")
         can_write = mc.writer_check(args.repo, mc.permission)
         adopted = mc.adoption_at(args.repo, pr.get("baseRefOid"))[0]
-        allow_add = mode == "unit" or (mode is None and adopted)
-        kinds = mc.review_kinds(pr, required, allow_add) if stage != "build" else set()
+        version = mode == "version"
+        paused = version and (pr.get("isDraft") is True or stage not in {"version-security", "release"})
+        kinds = (mc.review_kinds(pr, required, mode is not None or adopted, version=version)
+                 if version or stage != "build" else set())
         judgement = judged(pr, can_write, adopted, required, reasons, kinds, args.repo, mode, version_root) if kinds else {}
         if stage == "unit-review" and kinds and all(result[0] in ("approved", "exception") for result in judgement.values()):
             stage = "unit-merge"
@@ -534,7 +546,7 @@ def main(argv=None):
         need, wanted = [], []
         for kind in requested:
             stop = stopped_checkpoint(pr, can_write, kind)
-            if kind == "docs" and "code" in kinds:
+            if kind == "docs" and "code" in kinds and kind not in kinds:
                 need.append(f"- {kind}: covered by code")
             elif kind not in kinds:
                 need.append(f"- {kind}: not needed: not in the required set")
@@ -545,6 +557,8 @@ def main(argv=None):
             elif judgement[kind][0] == "exception":
                 need.append(f"- {kind}: not needed: approved under owner exception {judgement[kind][2]} at "
                             f"{judgement[kind][1]}; it counts only as that exception, and the owner merges by hand")
+            elif paused:
+                need.append(f"- {kind}: stopped: wait for the release pull request to reach review")
             else:
                 need.append(f"- {kind}: needed: {judgement[kind][1]}")
                 wanted.append(kind)
@@ -552,7 +566,7 @@ def main(argv=None):
         if part:
             out[0] += f" ({args.kind} part {args.part})"
         if stage:
-            out.append(f"Stage: {stage}")
+            out.append(f"Stage: {'version-security' if stage == 'release' and wanted else stage}")
             if mode == "unit" and "security" in kinds:
                 out.append("Router adds security.")
         out += ["", "## Need", *need]

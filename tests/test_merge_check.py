@@ -346,6 +346,137 @@ class VersionFlowTest(unittest.TestCase):
         release["comments"].append(comment(report("code", "APPROVE", direct)))
         self.assert_gate(0, "MERGE OK")
 
+    def test_counted_version_review_leaves_only_the_fix_to_review(self):
+        import review_route
+
+        self.repo.settings(hosted=True)
+
+        def change(path):
+            self.repo.commit({path: "synthetic change\n"})
+            self.repo.git("commit", "--amend", "-qm",
+                          "Synthetic change\n\nCo-Authored-By: Claude <noreply@example.com>")
+            return self.repo.git("rev-parse", "HEAD")
+
+        first = change("first.py")
+        earlier = change("second.py")
+        fix = change("fix.py")
+        head = change("fix_tests.py")
+        parts = [comment(report("code", "APPROVE", earlier).replace("model=synthetic", f"part={i}/2"), cid=100 + i)
+                 for i in (1, 2)]
+        security = comment(report("security", "APPROVE", head).replace(" model=synthetic", ""), cid=103)
+        delta = comment(report("code", "APPROVE", head).replace(" model=synthetic", ""),
+                        at="2026-11-03T01:00:00Z", cid=104)
+        rework = comment(report("code", "REWORK", head).replace(" model=synthetic", ""),
+                         at="2026-11-03T02:00:00Z", cid=105)
+        release = self.repo.release([*parts, security], checks=[{"name": "suite", "conclusion": "SUCCESS"}])
+        rows = [dict(event="bind", head=oid, agent="claude", ts="2026-11-01T00:00:00Z")
+                for oid in (earlier, head)]
+        for item in (*parts, security, delta, rework):
+            cid = mc.comment_id(item)
+            kind, oid = mc.comment_marker(item).group(1, 2)
+            rows.extend([dict(event="start", id=f"r{cid}", ts="2026-11-01T00:00:00Z", kind="review",
+                              agent="codex", model="", review_kinds=[kind]),
+                         dict(event="finish", id=f"r{cid}", ts="2026-11-03T03:00:00Z", outcome="accepted",
+                              reviewed_head=oid, review_posted=True, review_comments=[cid])])
+        ledger = "\n".join(map(json.dumps, rows))
+        no_review_ledger = "\n".join(map(json.dumps, rows[:2]))
+
+        def uncovered(data, evidence):
+            with (patch.object(review_route, "read_ledger", return_value=evidence),
+                  patch.object(review_route, "local_ledger", return_value=evidence),
+                  mc.release_objects(self.repo.root) as git):
+                gaps, _ = mc.version_coverage(git, self.repo.root, self.repo.slug, data, lambda _: True,
+                                              independent=True)
+            return set(gaps)
+
+        with self.subTest("two new commits"):
+            self.assertEqual(uncovered(release, ledger), {fix, head})
+        with self.subTest("split code review narrows the fix brief"):
+            view = review_route.kind_round(release["comments"], lambda _: True, "code", head, self.repo.base,
+                                           self.repo.root, ledger, fetch=False, version=True)
+            self.assertEqual((view["scope"], view["baseline"]), ("narrowed", earlier))
+        with self.subTest("missing posting record"):
+            self.assertEqual(uncovered(release, no_review_ledger), {first, earlier, fix, head})
+        with self.subTest("same family"):
+            same_family = [dict(item, body=item["body"].replace("Reviewer: codex", "Reviewer: claude"))
+                           for item in parts]
+            self.assertEqual(uncovered(dict(release, comments=same_family),
+                                       ledger.replace('"agent": "codex"', '"agent": "claude"')),
+                             {first, earlier, fix, head})
+        with self.subTest("later REWORK"):
+            self.assertEqual(uncovered(dict(release, comments=[*parts, security, rework]), ledger),
+                             {first, earlier, fix, head})
+        with self.subTest("reviewed head no longer an ancestor"):
+            self.repo.git("switch", "-qc", "other-release", self.repo.base)
+            other = change("other.py")
+            self.assertEqual(uncovered(dict(release, headRefOid=other), ledger), {other})
+        with self.subTest("delta review finishes coverage"):
+            release["comments"].append(delta)
+            with (patch.object(review_route, "read_ledger", return_value=ledger),
+                  patch.object(review_route, "local_ledger", return_value=ledger)):
+                self.assert_gate(0, "MERGE OK", options=("--independent",))
+        with self.subTest("base moved"):
+            self.repo.git("switch", "-q", "main")
+            moved = change("main.py")
+            self.repo.git("switch", "-q", self.repo.branch)
+            self.repo.git("merge", "-q", "--no-edit", "main")
+            synced = change("sync.py")
+            updated = dict(release, headRefOid=synced, baseRefOid=moved, comments=parts)
+            self.assertTrue({first, earlier, fix, head, synced} <= uncovered(updated, ledger))
+
+    def test_version_kinds_match_in_gate_router_and_brief(self):
+        import release_stage
+        import review_brief
+        import review_route
+
+        self.repo.settings(hosted=True)
+        added = "<!-- fnl-router depth=NORMAL trigger=none add=docs,ui -->"
+        for filename, body, landed, expected in (
+                ("feature.py", added, True, {"security", "docs", "ui"}),
+                ("docs/diagrams/release.html", "", True, {"security", "ui"}),
+                ("fix.py", added, False, {"code", "security", "docs", "ui"})):
+            if landed:
+                unit = self.repo.unit(len(self.repo.pulls) + 2, {filename: "synthetic\n"})
+                if filename.endswith(".html"):
+                    unit["comments"].append(comment(report("ui", "APPROVE", unit["headRefOid"])))
+                self.repo.land(unit)
+            else:
+                self.repo.commit({filename: "synthetic\n"})
+            data = self.repo.release([], checks=[{"name": "suite", "conclusion": "SUCCESS"}])
+            data["body"] = body
+            head = data["headRefOid"]
+
+            def route_rows(*args, kinds, **kwargs):
+                return [("claude", "synthetic", kind) for kind in kinds]
+
+            for flags in ((), ("--kinds",), ("--ci-context", "synthetic-gate")):
+                with self.subTest(filename=filename, surface=flags or "merge"):
+                    _, output = self.gate(1, *flags)
+                    line = next(line for line in output.splitlines() if line.startswith("kinds: "))
+                    self.assertEqual(set(line.split(" (", 1)[0].split()[1:]), expected, output)
+            with (self.subTest(filename=filename, surface="router"), redirect_stdout(io.StringIO()) as out,
+                  patch("sys.stderr", io.StringIO()) as err):
+                with (patch.multiple(review_route, version_gate=lambda: mc, routing_host_text=lambda: "",
+                                     held_lines=lambda *_: ([], set()), head_exceptions=lambda *_: {},
+                                     author_evidence=lambda *_, **_kw: (("codex",), {}), route=route_rows,
+                                     at_pull_request_head=lambda *_: True),
+                      patch.object(review_route.review_pr, "gh", self.repo.gh),
+                      patch.object(review_route.quota_probe, "routing_evidence", return_value=([], {}))):
+                    code = review_route.main(["--pr", "1", "--repo", self.repo.slug, "--base", self.repo.base])
+                self.assertEqual(code, 0, out.getvalue())
+                self.assertEqual({line.split()[-1] for line in out.getvalue().splitlines()}, expected)
+                self.assertEqual(err.getvalue(), "" if landed else f"uncovered commit: {head[:12]}\n")
+            with self.subTest(filename=filename, surface="brief"), redirect_stdout(io.StringIO()) as out:
+                with (patch.object(review_brief, "mc", mc),
+                      patch.object(release_stage, "gate", mc),
+                      patch.object(mc, "independent_families", return_value=fam("claude"))):
+                    code = review_brief.main(["1", "--repo", self.repo.slug, "--head", head,
+                                              "--kind", "code,security,docs,ui"])
+                self.assertEqual(code, 0, out.getvalue())
+                need = out.getvalue().split("## Need\n")[1].split("\n\n")[0]
+                self.assertEqual({line.split(":")[0].removeprefix("- ") for line in need.splitlines()
+                                  if ": needed:" in line}, expected)
+
     def test_fix_round_needs_every_part_every_open_id_and_the_same_base(self):
         import review_route
 
@@ -461,8 +592,9 @@ class VersionFlowTest(unittest.TestCase):
         first = self.repo.unit(2, {"CHANGELOG.md": log + "- First.\n"})
         second = self.repo.unit(3, {"CHANGELOG.md": log + "- Second.\n"})
         self.repo.land(first)
-        self.repo.land(second, {"CHANGELOG.md": log + "- First.\n- Second.\n"})
-        self.repo.release()
+        head = self.repo.land(second, {"CHANGELOG.md": log + "- First.\n- Second.\n"})
+        release = self.repo.release()
+        release["comments"].append(comment(report("docs", "APPROVE", head)))
         self.repo.receipt()
         self.assert_gate(0, "MERGE OK")
 
@@ -1066,7 +1198,8 @@ class RouteEvidenceNoteTest(unittest.TestCase):
         self.ledger.parent.mkdir(parents=True, mode=0o700)
         self.repo = root / "repo"
         self.repo.mkdir()
-        self.git_env = {**os.environ, "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull}
+        self.git_env = {"PATH": os.defpath, "HOME": str(self.home), "GIT_CONFIG_NOSYSTEM": "1",
+                        "GIT_CONFIG_GLOBAL": os.devnull}
         self.git("init", "-q")
         self.git("config", "user.name", "Synthetic Author")
         self.git("config", "user.email", "author@example.com")
@@ -1147,7 +1280,7 @@ class RouteEvidenceNoteTest(unittest.TestCase):
         with patch.object(mc, "ROUTE_COMMITS", 2):
             self.assertEqual(mc.route_evidence_note(self.pr), "note  route evidence: not checked (more than 500 commits)")
         with patch.object(mc, "ROUTE_RECORDS", 0):
-            self.write(self.keep(None))
+            self.write(self.keep(self.base))
             self.assertEqual(mc.route_evidence_note(self.pr),
                              "note  route evidence: not checked (more than 2,000 ledger records)")
 
@@ -1190,6 +1323,16 @@ class RouteEvidenceNoteTest(unittest.TestCase):
                              "note  route evidence: not checked (more than 2,000 ledger records)")
         with patch.object(mc, "ledger_project", return_value=None):
             self.assertEqual(mc.route_evidence_note(self.pr), "note  route evidence: not checked (unknown project)")
+
+    def test_project_history_does_not_exhaust_the_pull_requests_record_budget(self):
+        history = [self.keep(self.root, "0" * 12)] * 1001
+        for number in range(501):
+            start, finish = self.dispatch(f"old-{number}", self.root, f"{number:040x}",
+                                          started="2025-12-01T00:00:00+00:00")
+            finish["ts"] = "2025-12-02T00:00:00+00:00"
+            history.extend((start, finish))
+        self.write(*history, *self.dispatch("this-pr", self.base, self.last))
+        self.assertIsNone(mc.route_evidence_note(self.pr))
 
     def test_the_note_changes_no_verdict_exit_or_auto_merge_answer(self):
         for verdict in ((True, ["ok    checks"]), (False, ["BLOCK checks: synthetic"])):

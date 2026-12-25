@@ -1114,6 +1114,37 @@ class SharedSandboxTest(SandboxFixture):
         (self.worktree / '.git').write_text(f'gitdir: {self.base}/other/.git/worktrees/task\n')
         self.assert_refused()
 
+    def test_a_worktree_whose_git_folder_is_missing_is_named_and_another_failure_keeps_its_cause(self):
+        self.config()
+        link = self.worktree / '.git'
+        known = link.read_text()
+        healthy = Path(known.strip()[8:])
+        for name in (self.base / 'old-home/repo/.git/worktrees/task', healthy.with_name('gone')):
+            with self.subTest(name=name.name):
+                link.write_text(f'gitdir: {name}\n')
+                self.assert_refused(cause='missing Git folder')
+        os.chdir(self.main)
+        self.assert_refused(str(self.bin / 'codex'), 'exec', '-C', str(self.worktree), cause='missing Git folder')
+        self.assert_refused(str(self.bin / 'codex'), 'exec', '-C', str(self.base / 'nowhere'), cause='unknown')
+        os.chdir(self.worktree)
+        for text in ('not a git file\n', f'gitdir: {self.base}/old-home/repo/.git/modules/task\n'):
+            link.write_text(text)
+            self.assert_refused(cause='unknown')
+        link.write_text(known)
+        (healthy / 'commondir').rename(healthy / 'kept')
+        self.assert_refused(cause='unknown')
+        (healthy / 'kept').rename(healthy / 'commondir')
+        self.assertIn(str(self.worktree), self.policy()['filesystem']['allowWrite'])
+        self.assertIn('git worktree repair', sp.refusal('missing Git folder'))
+
+    def test_git_worktree_repair_ends_the_refusal_after_the_repository_moved(self):
+        self.config()
+        moved = self.base / 'moved'
+        self.main.rename(moved)
+        self.assert_refused(cause='missing Git folder')
+        self.git('-C', str(moved), 'worktree', 'repair', str(self.worktree))
+        self.assertIn(str(self.worktree), self.policy()['filesystem']['allowWrite'])
+
     def test_a_run_outside_a_checkout_or_pointed_at_another_is_not_wrapped(self):
         self.config()
         self.assert_refused(str(self.bin / 'codex'), 'exec', '-s', 'read-only', '-C', str(self.main))
