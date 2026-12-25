@@ -47,6 +47,10 @@ FAMILIES = ('claude', 'codex', 'antigravity', 'zcode')
 DISPATCH_ID = re.compile(r'd[0-9]{8}-[0-9]{6}-[0-9a-f]{4}')  # the ids `ledger.py start` writes
 
 
+class Refused(ValueError):
+    """A refusal this script raises itself; the message is a fixed text without any value from the run."""
+
+
 class Parser(argparse.ArgumentParser):
     def error(self, message):
         print('delegate_env: refused', file=sys.stderr)
@@ -74,9 +78,9 @@ def environment_options(family, source=None, host_text=None, config_dir=None, co
         if inherited:
             codex_home = inherited
     if config_dir is not None and family != 'claude':
-        raise ValueError('refused config directory')
+        raise Refused('--claude-config-dir applies only to --family claude')
     if codex_home is not None and family != 'codex':
-        raise ValueError('refused config directory')
+        raise Refused('--codex-home applies only to --family codex')
     explicit = {'CLAUDE_CONFIG_DIR': config_dir} if config_dir is not None else {}
     if codex_home is not None:
         explicit['CODEX_HOME'] = codex_home
@@ -119,17 +123,17 @@ def prepare_logs():
 def read_brief(path):
     """Open a private regular file once and read at most the brief limit plus one byte."""
     if not Path(path).is_absolute():
-        raise ValueError('relative brief')
+        raise Refused('--brief-file needs an absolute path')
     import log_scan
     limit = 256 * 1024
     fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     with os.fdopen(fd, 'rb') as source:
         info = log_scan.check_file(source.fileno())
         if info.st_mode & 0o022 or info.st_size > limit:
-            raise ValueError('unsafe brief')
+            raise Refused('the brief file must be at most 256 KiB and not writable by others')
         contents = source.read(limit + 1)
     if not contents or len(contents) > limit or b'\0' in contents:
-        raise ValueError('invalid brief')
+        raise Refused('the brief file is empty, holds a NUL byte or is over 256 KiB')
     return contents.decode('utf-8')
 
 
@@ -137,9 +141,13 @@ def open_run_logs(family, ident, start, launch):
     import log_scan
     slug = start.get('slug')
     root = log_scan.main_run_log_folder()
-    if (not isinstance(slug, str) or not re.fullmatch(r'[a-z0-9][a-z0-9-]{0,39}', slug)
-            or root is None or start.get('log_stem') != log_scan.run_log_folder_key(root)):
-        raise ValueError('no prepared log stem')
+    prepared = start.get('log_stem')
+    if not isinstance(slug, str) or not re.fullmatch(r'[a-z0-9][a-z0-9-]{0,39}', slug) or prepared is None:
+        raise Refused('--save-log needs a log prepared at the start; record the run with ledger.py start --details, '
+                      'or launch without --save-log')
+    if root is None or prepared != log_scan.run_log_folder_key(root):
+        raise Refused('the log prepared for this run belongs to another checkout; launch from a checkout of the '
+                      'repository the run was recorded for')
     stem = f'{ident}-{slug}'
     stdout = stem + ('.log' if family == 'codex' else '.json')
     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
@@ -234,20 +242,20 @@ def check_dispatch_program(family, argv):
     if family == 'zcode':
         program = Path(argv[0])
         if not program.is_absolute() or not program.is_file() or not os.access(program, os.X_OK):
-            raise ValueError('unrecorded program')
+            raise Refused('the ZCode command must start with the absolute path of an executable file')
         text = dr.read_data('host.md').decode()
         _, rows = load_guard_config.heavy_jobs(text, '## ZCode')
         paths = [row[len('- Executable: '):] for row in rows.values() if row.startswith('- Executable: ')]
         if len(paths) != 1 or not Path(paths[0]).is_absolute() or argv[0] != paths[0]:
-            raise ValueError('unrecorded program')
+            raise Refused('the ZCode program is not the one recorded in the host config')
         return None
     from quota_probe import checked_program
     name = 'agy' if family == 'antigravity' else family
     if Path(argv[0]).name != name:
-        raise ValueError('wrong command')
+        raise Refused('the child command must start with the family program found on PATH')
     found, launch = checked_program(name)
     if argv[0] not in (name, found):
-        raise ValueError('wrong command')
+        raise Refused('the child command must start with the family program found on PATH')
     return found, launch
 
 
@@ -660,7 +668,7 @@ def main():
     launch = ExitStack()
     try:
         if not argv:
-            raise ValueError('missing command')
+            raise Refused('no child command after --')
         if args.dispatch_id is not None or args.hard_cap_minutes is not None or args.brief_file is not None or args.save_log:
             family = ('--family', args.family)
             cap = ('--hard-cap-minutes', args.hard_cap_minutes)
@@ -684,17 +692,20 @@ def main():
                 if args.brief_file is not None or args.save_log:
                     reserved.update(('--brief-file', '--save-log'))
                 if any(word.partition('=')[0] in reserved for word in argv):
-                    raise ValueError('repeated wrapper argument')
+                    raise Refused('a wrapper option is repeated inside the child command')
         brief = None
         if args.brief_file is not None:
             if argv[0] == '{brief}' or argv.count('{brief}') != 1:
-                raise ValueError('invalid brief placeholder')
+                raise Refused('with --brief-file, the child command needs exactly one {brief} argument after '
+                              'the program')
             brief = read_brief(args.brief_file)
         program = None
         ident = os.environ.get('FNL_DISPATCH_ID')
         if args.dispatch_id is not None:
-            if not DISPATCH_ID.fullmatch(args.dispatch_id) or (ident is not None and ident != args.dispatch_id):
-                raise ValueError('invalid dispatch id')
+            if not DISPATCH_ID.fullmatch(args.dispatch_id):
+                raise Refused('--dispatch-id is not an id that ledger.py start writes')
+            if ident is not None and ident != args.dispatch_id:
+                raise Refused('--dispatch-id differs from the inherited FNL_DISPATCH_ID')
             ident = args.dispatch_id
         if args.dispatch_id is not None or brief is not None:
             program = check_dispatch_program(args.family, argv)
@@ -705,10 +716,12 @@ def main():
         cap = None
         if args.hard_cap_minutes is not None:
             if not re.fullmatch(r'[0-9]+', args.hard_cap_minutes):
-                raise ValueError('invalid cap')
+                raise Refused('--hard-cap-minutes takes a whole number from 1 to 1440')
             cap = int(args.hard_cap_minutes)
-            if not 1 <= cap <= 1440 or signal.getsignal(signal.SIGCHLD) != signal.SIG_DFL:
-                raise ValueError('cannot supervise capped group')
+            if not 1 <= cap <= 1440:
+                raise Refused('--hard-cap-minutes takes a whole number from 1 to 1440')
+            if signal.getsignal(signal.SIGCHLD) != signal.SIG_DFL:
+                raise Refused('--hard-cap-minutes cannot supervise the run while SIGCHLD is ignored or handled')
         names, explicit = environment_options(args.family, config_dir=args.claude_config_dir, codex_home=args.codex_home)
         folder = explicit.get('CODEX_HOME', explicit.get('CLAUDE_CONFIG_DIR'))
         route = validate_dispatch(args.family, argv, folder, launch, ident or '')
@@ -737,7 +750,8 @@ def main():
         else:
             argv, copies = sandbox_policy.pin_settings(args.family, argv)
             if sandbox_policy.bypasses(args.family, argv):
-                raise ValueError('bypass outside the shared sandbox')
+                raise Refused('outside the shared sandbox, the command must not turn a host sandbox off or carry '
+                              'settings that cannot be read')
         if program is not None:
             argv = [*program[1], *argv[1:]]
         if sandbox is not None:
@@ -796,7 +810,7 @@ def main():
     except sandbox_policy.Unavailable as error:
         print(sandbox_policy.refusal(error.cause), file=sys.stderr)
         return REFUSED
-    except ProgramRefused as refusal:
+    except (Refused, ProgramRefused) as refusal:
         print(f'delegate_env: refused: {refusal}', file=sys.stderr)
         return REFUSED
     except (OSError, ValueError, UnicodeError):

@@ -33,6 +33,8 @@ VERSION = '0.0.83'
 BYPASS = '--dangerously-bypass-approvals-and-sandbox'
 AGY_SKIP_PERMISSIONS = '--dangerously-skip-permissions'
 REFUSED_LINE = re.compile(re.escape(sp.UNAVAILABLE) + r" \(cause: ([a-zA-Z ,-]+)\); [a-z /.:,'-]+\n")
+OUTSIDE_REFUSED = ('delegate_env: refused: outside the shared sandbox, the command must not turn a host sandbox off or '
+                   'carry settings that cannot be read\n')
 PROJECT_SETTINGS_NOTICE = (
     'delegate_env: the shared sandbox denies writes to project settings such as .agents/ and to .git/config. '
     'Route project settings edits and worktree creation to the coordinator or a run outside the shared sandbox.\n'
@@ -878,7 +880,7 @@ class SharedSandboxTest(SandboxFixture):
         command = (str(self.bin / 'agy'), '-p', 'a brief', AGY_SKIP_PERMISSIONS)
         for family in delegate_env.FAMILIES:
             with self.subTest(family=family):
-                self.assertEqual(self.run_wrapper(*command, family=family), (125, 'delegate_env: refused\n'))
+                self.assertEqual(self.run_wrapper(*command, family=family), (125, OUTSIDE_REFUSED))
         self.assertEqual(self.rows('agent'), [])
 
     def test_wrapped_antigravity_accepts_skip_permissions(self):
@@ -912,7 +914,7 @@ class SharedSandboxTest(SandboxFixture):
             ['--settings', '{"enableTerminalSandbox": null}'], ['--settings', str(large)])]
         for family, command in commands:
             with self.subTest(command=command):
-                self.assertEqual(self.run_wrapper(*command, family=family), (125, 'delegate_env: refused\n'))
+                self.assertEqual(self.run_wrapper(*command, family=family), (125, OUTSIDE_REFUSED))
         self.assertEqual(self.rows('agent'), [])
         # A brief that only mentions the flag, and Claude settings that keep the sandbox, run as before.
         brief = f'explain {BYPASS}'
@@ -934,7 +936,7 @@ class SharedSandboxTest(SandboxFixture):
         perl = ['/usr/bin/perl', '-e', 'exec @ARGV']
         self.assertEqual(self.run_wrapper(*perl, claude, '-p', '--', off, family='claude'), (3, ''))
         for command in ([claude, '-p', off], [claude, '-p', off, '--', 'x'], ['/usr/bin/env', '--', claude, '-p', off]):
-            self.assertEqual(self.run_wrapper(*command, family='claude'), (125, 'delegate_env: refused\n'))
+            self.assertEqual(self.run_wrapper(*command, family='claude'), (125, OUTSIDE_REFUSED))
         self.config()
         self.policy(str(self.bin / 'codex'), 'exec', BYPASS, 'a brief')
 
@@ -959,7 +961,7 @@ class SharedSandboxTest(SandboxFixture):
         # The user's switch brings back each host's own sandbox, and still refuses the bypass.
         self.source['FNL_SHARED_SANDBOX'] = 'off'
         self.assertEqual(self.run_wrapper(*self.codex()), (3, ''))
-        self.assertEqual(self.run_wrapper(str(self.bin / 'codex'), 'exec', BYPASS), (125, 'delegate_env: refused\n'))
+        self.assertEqual(self.run_wrapper(str(self.bin / 'codex'), 'exec', BYPASS), (125, OUTSIDE_REFUSED))
 
     def test_a_platform_without_a_recorded_run_is_refused(self):
         self.config()
@@ -1412,7 +1414,8 @@ class SharedSandboxTest(SandboxFixture):
                 other = self.bin / ('agy' if family == 'codex' else 'codex')
                 self.assertEqual(self.run_wrapper(str(other), *command[1:], family=family,
                                                   supervision=['--dispatch-id', DISPATCH], routed=True),
-                                 (125, 'delegate_env: refused\n'))
+                                 (125, 'delegate_env: refused: the child command must start with the '
+                                       'family program found on PATH\n'))
                 self.assertEqual(self.run_wrapper(*command, family=family, supervision=['--dispatch-id', DISPATCH],
                                                   routed=True), (3, PROJECT_SETTINGS_NOTICE))
                 self.assertEqual(self.rows('srt')[-1]['args'][-len(command):], command)

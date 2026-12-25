@@ -8,6 +8,7 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 - The shared sandbox accepts macOS's own Cryptexes folder on the search path, which SIP keeps closed to writes, and still refuses any folder another user can write.
 - In the shared sandbox, a Codex install whose `config.toml` is a link to the `config.toml` of another recorded Codex install can read that one file, so its runs start. The rest of the other install's folder stays hidden. `sandbox_setup.py check` names a `config.toml` link that the sandbox cannot read.
+- The auto gate loads on Python 3.9, the version macOS ships, where it silently made no decision and `ledger.py start --branch` refused valid names. `/setup doctor` adds an `auto gate` row that is not `ok` when the gate cannot load. `delegate_env.py` names the cause of its own refusals, such as `--save-log` on a run recorded without `--details`.
 
 ## [0.4.3] - 2026-12-23
 
