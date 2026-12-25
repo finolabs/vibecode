@@ -922,6 +922,25 @@ class LedgerTest(unittest.TestCase):
                 "--author", "claude", "--selected-level", "3", "--install", "codexalt",
                 "--model", "gpt-6.2-sol", "--effort", "high"]
 
+    def test_advise_start_keeps_a_named_install_through_a_recent_block(self):
+        from tests.decision_matrix_fixture import machine
+        (self.path.parent / "host.md").write_text(machine(present=("claude", "codex")))
+        path = self.path.parent / "decision-matrix.json"
+        path.write_text(json.dumps({"schema": 1, "consent": "2026-12-07", "installs": {
+            "claude": {"levels": [1, 5]}, "codexalt": {"levels": [1, 5]}},
+            "rows": {"advisor": {"1-5": [{"install": "codexalt", "model": "gpt-6.2-sol", "effort": "medium"}]}}}))
+        path.chmod(0o600)
+        argv = [*START, "--kind", "advise", "--coordinator", "claude", "--install", "codexalt",
+                "--model", "gpt-6.2-sol", "--effort", "medium"]
+        dispatch = self.run_ledger(*argv).stdout.strip()
+        self.run_ledger("finish", dispatch, "--outcome", "blocked", "--blocked-by", "login")
+        refused = self.run_ledger(*argv, check=False)
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertIn("recent run blocked (login)", refused.stderr)
+        self.assertEqual(len(self.records()), 2)
+        self.run_ledger(*argv, "--named", "codexalt")
+        self.assertEqual((self.records()[-1]["event"], self.records()[-1]["install"]), ("start", "codexalt"))
+
     def test_borrowed_start_records_exact_confirmed_cell_and_original_level(self):
         args = self.borrowed_review_matrix()
         self.run_ledger(*args, "--review-kind", "docs")

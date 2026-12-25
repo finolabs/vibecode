@@ -1733,7 +1733,8 @@ def member_drop(ctx, row, cand, member, first_explicit, quota=False, authors=Tru
     author rule: `run_choice.runs` sets quota drops before `route_pick` applies the author rule to the runs left, so an
     install both out of quota and of an author family is dropped for quota (J1, J3). `authors=False` leaves the author
     rule to the caller (a `then` slot applies it to the option its quota picked)."""
-    if quota and (blocked := recent_block_drop(ctx.lines, member)):
+    # An advisor the user names is kept through a recent login or sandbox block, as `quota_drop(named=True)` does.
+    if quota and not (row in ADVICE and "named" in cand.why) and (blocked := recent_block_drop(ctx.lines, member)):
         return blocked
     family = family_of(member)
     shown = printed(member, cand.model, cand.effort)
@@ -2355,7 +2356,11 @@ def matrix_committee(ctx, level):
     _, cell = row_cell(ctx.data, "committee", 0)
     if cell is None and converted_advice(ctx, "advisor"):
         phases, drops = matrix_answer(ctx, "advisor", level)
-        entries = default_seats(ctx, level, phases[0][1])
+        # Naming keeps an advisor through a recent block, not a committee seat.
+        blocked = [(e.install, recent_block_drop(ctx.lines, e.install)) for e in phases[0][1]]
+        blocked = [(install, reason) for install, reason in blocked if reason]
+        drops = blocked + drops
+        entries = default_seats(ctx, level, [e for e in phases[0][1] if e.install not in dict(blocked)])
         for entry in entries:
             if entry.seat == "coordinator":
                 entry.step = "run.c0.m0.e0"
