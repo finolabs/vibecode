@@ -2043,6 +2043,33 @@ class AdvisorParity(unittest.TestCase):
                            lease={"codex"})
         self.assertIn(["antigravity", "not in lease hosts"], lease["drops"])
 
+    def test_a_recent_block_skips_advice_and_committee_seats_but_not_a_named_agent(self):
+        def seats(row, install, cause="login", **kwargs):
+            entries, drops, _ = resolver_advice(ADVICE_HOST, row, 3, quota=[f"{dm.RECORDED_BLOCK} {install} {cause}"],
+                                                **kwargs)
+            return [entry[0] for entry in entries], drops
+        for cause in dm.BLOCK_CAUSES:
+            for row in ("advisor", "advisor.choose", "committee"):
+                for install in ("codex", "antigravity"):
+                    with self.subTest(row=row, install=install, cause=cause):
+                        found, drops = seats(row, install, cause)
+                        self.assertNotIn(install, found)
+                        self.assertIn(f"{install}: recent run blocked ({cause})", str(drops).replace("', '", ": "))
+        self.assertNotIn("antigravity", seats("committee", "antigravity", third=True)[0])
+        for row in ("advisor", "advisor.choose"):
+            with self.subTest(named=row):
+                self.assertEqual(seats(row, "antigravity", named="antigravity")[0][0], "antigravity")
+
+    def test_matrix_committee_third_skips_a_recent_block(self):
+        data = base()
+        data["rows"]["committee"] = {"all": {"coordinator": {"claude": C("claude", "claude-opus-5-5", "medium")},
+                                             "seats": [C("codex", "gpt-6.2-sol", "medium")]}}
+        def seats(lines):
+            return [(install, fields["seat"]) for install, _, fields in
+                    runnable(answer(data, "committee", 3, coordinator="claude", third=True, lines=lines))]
+        self.assertIn(("antigravity", "third"), seats([]))
+        self.assertNotIn(("antigravity", "third"), seats([f"{dm.RECORDED_BLOCK} antigravity sandbox"]))
+
     def test_named_coordinator_family_install(self):
         # Owner decision 08/12/2026 (spec answer 33): a named install of the coordinator's family wins in ordinary
         # advice, and is dropped in choose mode and from the committee's other seat.

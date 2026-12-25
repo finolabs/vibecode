@@ -39,7 +39,7 @@ Always delegate audio, video and HTML in `auto`. Dispatch these and office files
 
 In `auto`, route each task, even a single task or one received by message, before its first write (including shell writes) or creating its branch or worktree. `ledger.py start` checks the route and records the handoff. For a new branch, use `ledger.py start --kind implement --branch <name> --checkout <path>` with an existing parent. Create the checkout in a separate call, then launch. A keep opens recognized Bash starts only.
 
-For a [recorded login or sandbox block](ledger.md#finish), the router prints `drop <install>: recent run blocked (<word>)` and skips the install before picking the first eligible one. If all candidates are unusable, the block counts toward a host exception. Same-family review fallback still requires quota evidence.
+For a [recorded login or sandbox block](ledger.md#finish), the router prints `drop <install>: recent run blocked (<word>)` and skips the install before picking the first eligible one, advisor and committee seats included. The coordinator's own committee seat stays, and an advisor the user named keeps its own rule. If all candidates are unusable, the block counts toward a host exception. Same-family review fallback still requires quota evidence.
 
 #### Host exception
 

@@ -2207,8 +2207,10 @@ def legacy_entries(ctx, row, level, work_type, retry=False, reach=True):
     return entries, drops, "matrix invalid" if state == "invalid" else None
 
 
-def quota_drop(lines, install, model, *, quota_exception=None):
-    recorded = offered_model_drop(install, model) or blocked_quota_drop(lines, install, model)
+def quota_drop(lines, install, model, *, quota_exception=None, named=False):
+    """`named`: the user named this agent, so a recent login or sandbox block does not drop it."""
+    recorded = ((None if named else recent_block_drop(lines, install)) or offered_model_drop(install, model)
+                or blocked_quota_drop(lines, install, model))
     if recorded:
         return recorded
     return install_quota(lines, install, model, quota_exception=quota_exception)[1]
@@ -2281,7 +2283,7 @@ def legacy_advice(ctx, row, level, retry=False, reach=True):
             elif coordinator in (family, mfamily):
                 drop = "coordinator family"
             else:
-                drop = quota_drop(ctx.lines, install, model)
+                drop = quota_drop(ctx.lines, install, model, named=how == "named")
         elif how == "pick":
             model, effort, why, reason, pinned = item.model, item.effort, item.why, item.reason, item.pin == "explicit"
             if family == coordinator:
@@ -2294,7 +2296,7 @@ def legacy_advice(ctx, row, level, retry=False, reach=True):
             elif family == coordinator and how != "named":  # `SKILL.md`: an agent the user names wins
                 drop = "coordinator family"
             else:
-                drop = quota_drop(ctx.lines, install, model)
+                drop = quota_drop(ctx.lines, install, model, named=how == "named")
         if drop:
             drops.append((install, drop))
             continue
