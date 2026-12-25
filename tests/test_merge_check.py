@@ -1066,7 +1066,8 @@ class RouteEvidenceNoteTest(unittest.TestCase):
         self.ledger.parent.mkdir(parents=True, mode=0o700)
         self.repo = root / "repo"
         self.repo.mkdir()
-        self.git_env = {**os.environ, "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull}
+        self.git_env = {"PATH": os.defpath, "HOME": str(self.home), "GIT_CONFIG_NOSYSTEM": "1",
+                        "GIT_CONFIG_GLOBAL": os.devnull}
         self.git("init", "-q")
         self.git("config", "user.name", "Synthetic Author")
         self.git("config", "user.email", "author@example.com")
@@ -1147,7 +1148,7 @@ class RouteEvidenceNoteTest(unittest.TestCase):
         with patch.object(mc, "ROUTE_COMMITS", 2):
             self.assertEqual(mc.route_evidence_note(self.pr), "note  route evidence: not checked (more than 500 commits)")
         with patch.object(mc, "ROUTE_RECORDS", 0):
-            self.write(self.keep(None))
+            self.write(self.keep(self.base))
             self.assertEqual(mc.route_evidence_note(self.pr),
                              "note  route evidence: not checked (more than 2,000 ledger records)")
 
@@ -1190,6 +1191,16 @@ class RouteEvidenceNoteTest(unittest.TestCase):
                              "note  route evidence: not checked (more than 2,000 ledger records)")
         with patch.object(mc, "ledger_project", return_value=None):
             self.assertEqual(mc.route_evidence_note(self.pr), "note  route evidence: not checked (unknown project)")
+
+    def test_project_history_does_not_exhaust_the_pull_requests_record_budget(self):
+        history = [self.keep(self.root, "0" * 12)] * 1001
+        for number in range(501):
+            start, finish = self.dispatch(f"old-{number}", self.root, f"{number:040x}",
+                                          started="2025-12-01T00:00:00+00:00")
+            finish["ts"] = "2025-12-02T00:00:00+00:00"
+            history.extend((start, finish))
+        self.write(*history, *self.dispatch("this-pr", self.base, self.last))
+        self.assertIsNone(mc.route_evidence_note(self.pr))
 
     def test_the_note_changes_no_verdict_exit_or_auto_merge_answer(self):
         for verdict in ((True, ["ok    checks"]), (False, ["BLOCK checks: synthetic"])):
