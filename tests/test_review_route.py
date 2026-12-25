@@ -1052,6 +1052,40 @@ class SharedQuotaTest(unittest.TestCase):
         self.assertEqual(qp.quota_state([marker], "codex", configured={"default"}), "out")
 
 
+class VersionAuthorEvidenceTest(unittest.TestCase):
+    def test_long_history_fits_a_single_read_of_each_commit(self):
+        repo = VersionRepository(self)
+        tree = repo.git("rev-parse", "HEAD^{tree}")
+        base = head = repo.base
+        commits = [head]
+        merge_heads = []
+        for number in range(110):
+            base = repo.git("commit-tree", tree, "-p", base, "-m", f"Base change {number}")
+            head = repo.git("commit-tree", tree, "-p", head, "-m",
+                            f"Release change {number}\n\nCo-Authored-By: Codex <noreply@example.com>")
+            commits.extend((base, head))
+            head = repo.git("commit-tree", tree, "-p", head, "-p", base, "-m", f"Merge base {number}")
+            commits.append(head)
+            merge_heads.append(head)
+        reviewed = repo.git("rev-parse", f"{head}^1")
+        ledger = bound(reviewed, "codex")
+        _, common = route.git_dirs(repo.root)
+        # Scale the byte limit to this fixture's real loose-object costs.
+        with mock.patch.dict(route.spent, {"bytes": 0}):
+            for oid in commits:
+                route.git_object(common, oid)
+            unique_bytes = route.spent["bytes"]
+        for budget in (unique_bytes, unique_bytes - 1):
+            with self.subTest(budget=budget), mock.patch.object(route, "MAX_LOOKUP_BYTES", budget), \
+                    mock.patch.dict(route.spent, {"bytes": 0}):
+                args = dict(base=base, head=head, carried=[merge_heads[-1], reviewed])
+                if budget == unique_bytes:
+                    self.assertEqual(route.author_evidence(repo.root, ledger, **args)[0], ("codex",))
+                else:
+                    with self.assertRaisesRegex(ValueError, "object lookup budget"):
+                        route.author_evidence(repo.root, ledger, **args)
+
+
 class LocalEvidenceTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

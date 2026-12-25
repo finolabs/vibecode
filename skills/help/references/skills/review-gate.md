@@ -11,6 +11,7 @@ Typed by the user, or loaded by the agent when the task matches.
 ## Tips
 
 - For a Light pull request into a release branch, `merge_check.py --kinds` shows the review floor. A plain check that prints `LIGHT UNIT MERGE OK` allows the coordinator to merge into that branch at the named head. Unreviewed commits still need code review at the release head.
+- For a release pull request into the default branch, the gate, router and brief use the whole version's changed files, router additions and the gaps in code coverage. An independently approved earlier head with recorded postings can cover its commits, so a later code review can cover the fix alone.
 
 - In a delegated run, `review_route.py`, `merge_check.py` and `auto_merge.py` refuse with `coordinator-only; report to the coordinator`. With the Agent skills posting clause, a review run posts its own marker with `post_review.py`, which in a delegated run works only for an open review dispatch (not one the coordinator closed); the coordinator closes the dispatch.
 - Reviews never run on a draft pull request: `review_route.py` routes none until it is marked ready, which happens when every task of the unit has landed.

@@ -1,6 +1,6 @@
 # Review brief
 
-With release flow active, `Stage:` names the review stage. A fix pull request's scope covers the fix. A release pull request uses the version's scope from `review_route.py --rounds`. `brief_check.py` refuses review kinds outside the declared stage. Older briefs can omit `Stage:`.
+With release flow active, `Stage:` names the review stage. A fix pull request's scope covers the fix. A release pull request uses the same kinds as `merge_check.py --kinds`, and its code and security scopes follow `review_route.py --rounds`. A qualifying earlier code approval on the release pull request leaves only the delta to review. `brief_check.py` accepts docs and UI in the version review stage. Older briefs can omit `Stage:`.
 
 A needed review brief prints the approved release scale and any stance from the matching checkout. Without a saved stance, it directs reviewers to the applicable user or repository instructions and names the [security fallback](convergence.md). Use the instructions or constitution when they state the scale. The coordinator supplies that scale when the script has no approved setting. Data-loss and exposure protections and the owner's rules apply at every scale.
 
