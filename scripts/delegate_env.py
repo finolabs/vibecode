@@ -124,6 +124,12 @@ def read_brief(path):
     """Open a private regular file once and read at most the brief limit plus one byte."""
     if not Path(path).is_absolute():
         raise Refused('--brief-file needs an absolute path')
+    parent = os.path.dirname(path)
+    if os.path.realpath(parent) != parent:
+        try:
+            sandbox_policy.steps(path)
+        except ValueError:
+            raise Refused('the brief file is behind a link to a place another user can write') from None
     import log_scan
     limit = 256 * 1024
     fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
@@ -711,6 +717,7 @@ def main():
             program = check_dispatch_program(args.family, argv)
             if program is not None:
                 argv[0] = program[0]
+        posting = list(argv)  # without the brief's text, which must never count as an option
         if brief is not None:
             argv[argv.index('{brief}')] = brief
         cap = None
@@ -725,7 +732,7 @@ def main():
         names, explicit = environment_options(args.family, config_dir=args.claude_config_dir, codex_home=args.codex_home)
         folder = explicit.get('CODEX_HOME', explicit.get('CLAUDE_CONFIG_DIR'))
         route = validate_dispatch(args.family, argv, folder, launch, ident or '')
-        if route[1].get('kind') == 'review' and (gap := review_posting_gap(args.family, argv)):
+        if route[1].get('kind') == 'review' and (gap := review_posting_gap(args.family, posting)):
             raise ReviewRefused(gap)  # before the log files, so the same id can start again
         child_logs = {}
         if args.save_log:

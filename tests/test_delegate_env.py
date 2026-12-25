@@ -130,6 +130,33 @@ class EndedLineTest(unittest.TestCase):
                 self.assertEqual(self.run_wrapper('raise SystemExit(9)', options=options, suffix=('{brief}',)), 125)
                 self.assertEqual(err.getvalue(), f'delegate_env: refused{reason}\n')
 
+    def test_a_brief_behind_a_parent_link_needs_a_place_only_this_user_can_write(self):
+        self.record_program()
+        base = self.home.parent
+        for name, mode, want in (('private', 0o700, 0), ('shared', 0o777, 125)):
+            folder = base / name
+            (folder / 'inner').mkdir(parents=True, mode=0o700)
+            folder.chmod(mode)
+            for path in ('brief.txt', 'inner/brief.txt'):
+                (folder / path).write_text('synthetic brief')
+            link = base / (name + '-link')
+            link.symlink_to(folder)
+            for path in (link / 'brief.txt', link / 'inner/brief.txt'):
+                with self.subTest(path=str(path.relative_to(base))), contextlib.redirect_stderr(io.StringIO()) as err:
+                    self.write_starts()
+                    self.assertEqual(self.run_wrapper('pass', options=('--brief-file', str(path)), suffix=('{brief}',)), want)
+                    self.assertEqual(err.getvalue(), '' if want == 0 else 'delegate_env: refused: the brief file is '
+                                     'behind a link to a place another user can write\n')
+
+    @unittest.skipUnless(os.path.realpath(tempfile.gettempdir()).startswith(('/private/tmp/', '/private/var/')),
+                         "needs a temporary folder behind macOS's own /tmp or /var link")
+    def test_a_brief_behind_the_links_of_macos_is_read(self):
+        with tempfile.NamedTemporaryFile('w') as brief:
+            brief.write('synthetic brief')
+            brief.flush()
+            path = os.path.realpath(brief.name).removeprefix('/private')
+            self.assertEqual(delegate_env.read_brief(path), 'synthetic brief')
+
     def test_save_log_without_a_prepared_log_names_the_cause_and_the_fix(self):
         unprepared = ('delegate_env: refused: --save-log needs a log prepared at the start; record the run with '
                       'ledger.py start --details, or launch without --save-log\n')
@@ -627,6 +654,20 @@ class EndedLineTest(unittest.TestCase):
                         self.assertEqual(error.getvalue(), 'delegate_env: refused: this review run could not post its '
                                          f'own review; add {flag}\n')
                         self.assertEqual([path for path in self.logs.rglob('*') if path.is_file()], [])
+
+    def test_the_text_of_a_brief_never_counts_as_the_permission_to_post(self):
+        self.record_program()
+        flag = '--dangerously-bypass-approvals-and-sandbox'
+        brief = self.home.parent / 'brief.txt'
+        brief.write_text(flag)
+        self.starts['codex'].update(kind='review')
+        self.write_starts()
+        with mock.patch.object(delegate_env.sandbox_policy, 'configuration', return_value={'desktop': None}), \
+                mock.patch.object(delegate_env.sandbox_policy, 'prepare', side_effect=AssertionError('not refused')), \
+                contextlib.redirect_stderr(io.StringIO()) as error:
+            self.assertEqual(self.run_wrapper('pass', options=('--brief-file', str(brief)), suffix=('{brief}',)), 125)
+        self.assertEqual(error.getvalue(), 'delegate_env: refused: this review run could not post its own review; '
+                         f'add {flag}\n')
 
     def test_borrowed_review_spawns_only_with_the_selected_effort(self):
         self.starts['codex'].update(kind='review', effort='high', pick_query={
