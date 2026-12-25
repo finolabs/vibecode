@@ -1910,6 +1910,31 @@ def base_refusal(with_pr):
           "rerun with the resulting SHA as --base.", file=sys.stderr)
 
 
+def argument_refusal(args):
+    """The first argument that does not fit the others and what it needs, or None."""
+    if args.lane and args.security_trigger:
+        return "--lane cannot be combined with --security-trigger"
+    if args.pr is not None:
+        if not re.fullmatch(r"[1-9][0-9]*", args.pr):
+            return "--pr needs a pull request number"
+        if args.repo is None:
+            return "--pr needs --repo <owner/name>"
+        if not re.fullmatch(r"[\w.-]+/[\w.-]+", args.repo):
+            return "--repo needs the form <owner/name>"
+    else:
+        for name, given in (("--repo", args.repo is not None), ("--owner-scope", args.owner_scope is not None),
+                            ("--rounds", args.rounds)):
+            if given:
+                return f"{name} needs --pr <number>"
+    if args.checkpoint and args.owner_scope is None:
+        return "--checkpoint needs --owner-scope <delta|bar>"
+    if args.diff and not args.rounds:
+        return "--diff needs --rounds"
+    if args.rounds and args.owner_scope is not None:
+        return "--rounds cannot be combined with --owner-scope"
+    return None
+
+
 def main(argv=None):
     from run_env import refuse_in_worker_mode  # docs/specs/worker-mode.md B1
     refuse_in_worker_mode()
@@ -1937,16 +1962,9 @@ def main(argv=None):
     parser.add_argument("--diff", action="store_true", help="with --rounds: print the delta of each narrowed kind")
     parser.add_argument("--full", action="store_true", help="print the complete review delta with --rounds --diff")
     args = parser.parse_args(argv)
-    if args.lane and args.security_trigger:
-        return 2
-    if args.pr is not None:
-        if not re.fullmatch(r"[1-9][0-9]*", args.pr) or not re.fullmatch(r"[\w.-]+/[\w.-]+", args.repo or ""):
-            return 2
-    elif args.repo is not None or args.owner_scope is not None or args.rounds:
-        return 2
-    if (args.checkpoint and args.owner_scope is None) or (args.diff and not args.rounds):
-        return 2
-    if args.rounds and (args.owner_scope is not None or args.checkpoint):
+    refusal = argument_refusal(args)
+    if refusal:
+        print(f"cannot route: {refusal}", file=sys.stderr)
         return 2
     requested = ("docs",) if args.lane else args.kind
     kinds = requested or ("code", "security")

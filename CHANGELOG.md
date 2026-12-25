@@ -7,6 +7,7 @@ All notable changes to this plugin are documented here. The format follows [Keep
 ### Fixed
 
 - Log scans, brief checks and the output hook no longer take plain hyphenated names, such as a file name that starts with `task-`, for a key.
+- `review_route.py` names the argument it refuses and what that argument needs. Before, it could exit with status 2 and print nothing.
 
 ## [0.4.4] - 2026-12-25
 
