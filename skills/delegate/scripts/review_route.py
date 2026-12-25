@@ -590,6 +590,21 @@ def commit_parents(commit):
     return parents
 
 
+def commit_trailer_ranks(commit):
+    """The families and highest ranks named by a commit's co-author trailers."""
+    body = commit.split(b"\n\n", 1)[1].decode("utf-8", "replace").replace("\r\n", "\n").rstrip()
+    ranks = {}
+    for line in trailer_block(body):
+        if not COAUTHOR.match(line):
+            continue
+        match = TRAILER.fullmatch(line)
+        if not match:
+            raise ValueError("unverified or conflicting trailers")
+        family = match[1].split()[0].lower()
+        ranks[family] = max(ranks.get(family, 0), named_rank(family, line.split("<", 1)[0]))
+    return ranks
+
+
 def author_families(checkout, ledger_text=None, *, base=None, head="HEAD"):
     """Every verified family that wrote base..head, in `ORDER` (`author_evidence`)."""
     return author_evidence(checkout, ledger_text, base=base, head=head)[0]
@@ -620,9 +635,11 @@ docs/specs/review-carry.md). A walk that does not start at the head is ignored.
         raise ValueError("review base required")
     base = resolve_ref(git, common, base)
 
-    parents_of = {}
+    # Retain only parsed evidence. Both walks reuse parents in shared history, and the head walk
+    # records trailer evidence while it has the commit bytes.
+    parents_of, trailers = {}, {}
 
-    def ancestry(start):
+    def ancestry(start, read_trailers=False):
         seen, pending = set(), [start]
         while pending:
             oid = pending.pop()
@@ -631,17 +648,23 @@ docs/specs/review-carry.md). A walk that does not start at the head is ignored.
             if len(seen) >= 10000:
                 raise ValueError("oversized commit range")
             seen.add(oid)
-            kind, commit = git_object(common, oid)
-            if kind != "commit":
-                raise ValueError("not a commit")
-            parents_of[oid] = commit_parents(commit)
+            if oid not in parents_of:
+                kind, commit = git_object(common, oid)
+                if kind != "commit":
+                    raise ValueError("not a commit")
+                parents_of[oid] = commit_parents(commit)
+                if read_trailers:
+                    try:
+                        trailers[oid] = commit_trailer_ranks(commit)
+                    except ValueError:
+                        trailers[oid] = None  # refuse only if the range counts this commit
             pending.extend(p for p in parents_of[oid] if p not in seen)
             if len(pending) > 10000:
                 raise ValueError("oversized commit range")
         return seen
 
     excluded = ancestry(base)
-    reviewed = ancestry(head) - excluded
+    reviewed = ancestry(head, read_trailers=True) - excluded
     if carried is None and len(parents_of[head]) == 2:
         import review_carry
         carried, _ = review_carry.carried_heads(checkout, head, base, review_pr.carry_path_is_docs)
@@ -667,26 +690,15 @@ docs/specs/review-carry.md). A walk that does not start at the head is ignored.
             ranks[family] = (max([top, *(named_rank(family, model) for model in named)]),
                              complete and bool(named) and all(model_rank(family, model) for model in named))
     for oid in counted:
-        _, commit = git_object(common, oid)
-        headers, body = commit.split(b"\n\n", 1)
-        message = body.decode("utf-8", "replace").replace("\r\n", "\n").rstrip()
-        found = set()
-        for line in trailer_block(message):
-            if not COAUTHOR.match(line):
-                continue
-            match = TRAILER.fullmatch(line)
-            if not match:
-                raise ValueError("unverified or conflicting trailers")
-            family = match[1].split()[0].lower()
-            found.add(family)
-            if family in ranks:
-                top, complete = ranks[family]
-                ranks[family] = (max(top, named_rank(family, line.split("<", 1)[0])), complete)
         # A merge commit (two or more parents, such as syncing the base branch into the pull request) needs no
         # trailer; one it carries must still lie inside the bound set (routing-resolver.md decision 8).
+        found = trailers[oid]
         merge = len(parents_of[oid]) >= 2
-        if (not found and not merge) or not found <= families:
+        if found is None or (not found and not merge) or not found.keys() <= families:
             raise ValueError("unverified or conflicting trailers")
+        for family, rank in found.items():
+            top, complete = ranks[family]
+            ranks[family] = (max(top, rank), complete)
     return tuple(f for f in ORDER if f in families), ranks
 
 
