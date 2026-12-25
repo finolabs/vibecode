@@ -8,6 +8,7 @@ import os
 import struct
 import hashlib
 import re
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -1190,6 +1191,71 @@ class CheckupTest(unittest.TestCase):
             row = next(r for r in rows[host] if r["check"] == "mode enforcement")
             self.assertEqual(row["status"], "unverified")
             self.assertIn(expected, row["reason"])
+
+    def fake_python(self, body):
+        path = self.write(self.base / "python3", "#!/bin/sh\n" + body)
+        path.chmod(0o755)
+        return str(path)
+
+    def test_the_gate_check_uses_the_launchers_interpreters_in_its_order(self):
+        launcher = (ROOT / "scripts/launch_hook.sh").read_text()
+        self.assertEqual(re.search(r"for python in (.+); do", launcher)[1].split(), list(checkup.HOOK_PYTHONS))
+        for path in (checkup.SYSTEM_PYTHON, checkup.MACOS_FOLDER, checkup.TOOLS_PYTHON):
+            self.assertIn(path, launcher)
+        present = self.fake_python("exit 0\n")
+        with mock.patch.object(checkup, "HOOK_PYTHONS", (str(self.base / "absent"), present, "/synthetic/later")):
+            self.assertEqual(checkup.hook_python(), present)
+        with mock.patch.multiple(checkup, HOOK_PYTHONS=(present,), SYSTEM_PYTHON=present, MACOS_FOLDER=str(self.base)):
+            for tools, expected in ((str(self.base / "absent"), None), (present, present)):
+                with self.subTest(tools=tools), mock.patch.object(checkup, "TOOLS_PYTHON", tools):
+                    self.assertEqual(checkup.hook_python(), expected)
+            with mock.patch.multiple(checkup, MACOS_FOLDER=str(self.base / "absent"), TOOLS_PYTHON=str(self.base / "absent")):
+                self.assertEqual(checkup.hook_python(), present)
+
+    def test_the_gate_row_is_ok_only_when_the_gate_loads(self):
+        no_decision = "the gate makes no decision"
+        for body, status, words in (
+            ("echo 3.9.6\nexit 1\n", "missing", ("Python 3.9.6", no_decision)),
+            ("exit 1\n", "missing", ("does not run", no_decision)),
+            ("echo 3.9.6\nexec sleep 30\n", "unverified", ("did not finish",)),
+            ("echo 3.9.6\necho loaded\n", "ok", ("Python 3.9.6",)),
+        ):
+            with self.subTest(body=body), mock.patch.object(checkup, "HOOK_PYTHONS", (self.fake_python(body),)), \
+                    mock.patch.object(checkup, "GATE_SECONDS", 0.5):
+                [row] = checkup.auto_gate_evidence("on")
+                self.assertEqual((row["check"], row["status"]), ("auto gate", status), row["reason"])
+                for word in words:
+                    self.assertIn(word, row["reason"])
+                short = row["reason"].replace(str(self.base / "python3"), "/opt/homebrew/bin/python3")
+                self.assertLessEqual(len(short), checkup.REASON_LIMIT)
+        with mock.patch.object(checkup, "HOOK_PYTHONS", ()):
+            [row] = checkup.auto_gate_evidence("on")
+        self.assertEqual(row["status"], "missing")
+        self.assertIn("no Python", row["reason"])
+        self.assertIn(no_decision, row["reason"])
+        self.assertEqual(checkup.auto_gate_evidence("off"), [])
+
+    def test_the_gate_check_loads_the_real_gate_and_writes_nothing(self):
+        self.assertFalse([row for row in self.data()["setup"] if row["check"] == "auto gate"])
+        self.write(self.home / ".finolabs/vibecode/host.md", "## Auto gate\n\non\n\n## Delegation mode\n\nauto\n")
+        # The account fixture rewrites direct runs of sys.executable, so a wrapper starts it.
+        python = self.fake_python(f'exec {shlex.quote(sys.executable)} "$@"\n')
+        with mock.patch.object(checkup, "HOOK_PYTHONS", (python,)):
+            [row] = checkup.auto_gate_evidence("on")
+        self.assertEqual(row["status"], "ok", row["reason"])
+        broken = self.base / "plugin/scripts"
+        self.write(broken / "auto_gate_hook.py", "")
+        self.write(broken / "auto_gate.py", "raise TypeError('synthetic')\n")
+        before = self.tree()
+        with mock.patch.object(checkup, "HOOK_PYTHONS", (python,)):
+            [row] = checkup.auto_gate_evidence("on", broken)
+        self.assertEqual(row["status"], "missing")
+        self.assertIn("Python " + ".".join(map(str, sys.version_info[:3])), row["reason"])
+        self.assertNotIn("synthetic", row["reason"])
+        self.assertEqual(self.tree(), before)
+        self.assertEqual(checkup.auto_gate_evidence("on", self.base / "none")[0]["status"], "unverified")
+        if checkup.hook_python():
+            self.assertEqual(self.setup_item("auto gate")["status"], "ok")
 
     def test_load_guard_state_uses_only_canonical_consent_and_the_off_switch(self):
         self.env['ORCHESTRATION_HOST_CONFIG'] = str(self.write(self.base / 'decoy.md', '## Heavy jobs\n- Load guard: on\n'))
