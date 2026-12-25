@@ -9,6 +9,7 @@ try:
     import fcntl
 except ImportError:
     raise ImportError("finolabs-vibecode needs POSIX file APIs (pwd, fcntl) and supports macOS and Linux; on Windows run it under WSL.") from None
+from fnmatch import fnmatchcase
 import hashlib
 import json
 import os
@@ -96,6 +97,7 @@ SYSTEM_ROOTS = Path('/etc/ssl/cert.pem')
 # One small file each program opens for writing in every session and cannot work without, though it only writes the
 # same content again. Other sessions read it, so it is put back when a run leaves anything else there.
 KEPT_FILE = {'codex': 'installation_id', 'antigravity': 'antigravity-cli/bin/agentapi'}
+AGY_TEMPORARY = '.agentapi.?*.tmp'  # one name with a nonempty random part, never a subtree
 # Every shell of a run reads this first. macOS `mktemp` takes the account's shared folder, not TMPDIR, unless told.
 SHELL = ('mktemp() { case " $* " in *XXX*) command mktemp "$@";; *) command mktemp -p "$TMPDIR" "$@";; esac; }\n'
          if sys.platform == 'darwin' else '')
@@ -572,6 +574,11 @@ def policy(family, config, settings, home, root, found, temporary, dispatch=None
                 inside(kept_file, folder) or inside(folder, kept_file.parent) and agy for folder in write):
             raise ValueError('refused writable path')  # nothing else in Antigravity's folder of programs is writable
         write.append(kept_file)
+        if agy:
+            pattern = kept_file.with_name(AGY_TEMPORARY)
+            write.append(pattern)
+            # srt also reads a glob literally when a path with that spelling exists.
+            deny.append(pattern / '*')
     # `srt` makes these writable for every command; the rule does not.
     shared = Path(os.path.realpath('/tmp')) / 'claude'
     if inside(temporary, shared):
@@ -828,21 +835,29 @@ def remove_state(name):
 class KeptFile:
     """The one file a run may rewrite although other sessions of the program read it. Runs of one install overlap, so
     its state from before the first of them is in the private state folder until the last one ends. Every run puts that
-    state back, and the next run does it for one that was killed."""
+    state back, and the next run does it for one that was killed. Only a run with no live peers removes temporary
+    files."""
 
-    def __init__(self, path):
+    def __init__(self, path, *, temporary_pattern=None):
         self.path, self.shared = path, None
+        self.temporary_pattern = temporary_pattern
+        if temporary_pattern is not None and os.path.realpath(literal(path.parent)) != str(path.parent):
+            raise ValueError('refused writable path')
         self.name = 'kept-' + hashlib.sha256(str(path).encode()).hexdigest()[:16] + '.json'
         with self.folder() as folder:
+            recovering = True
             try:
                 self.shared = os.open(self.name, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=folder)
             except FileNotFoundError:
+                recovering = False
                 dr.atomic_write(folder, self.name, json.dumps(file_state(path)).encode())
                 self.shared = os.open(self.name, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=folder)
             try:
                 self.state = json.loads(os.read(self.shared, 16384))
                 if self.alone():
                     put_back(path, self.state)
+                    if recovering:
+                        self.clean_temporary()
                 fcntl.flock(self.shared, fcntl.LOCK_SH | fcntl.LOCK_NB)
             except BaseException:
                 os.close(self.shared)
@@ -865,11 +880,27 @@ class KeptFile:
         except BlockingIOError:
             return False
 
+    def clean_temporary(self):
+        """Remove leftovers while holding the install's exclusive state lock."""
+        if self.temporary_pattern is None:
+            return
+        folder = self.path.parent
+        if os.path.realpath(folder) != str(folder):
+            raise ValueError('refused writable path')
+        try:
+            names = os.listdir(folder)
+        except FileNotFoundError:
+            return
+        for name in names:
+            if fnmatchcase(name, self.temporary_pattern):
+                put_back(folder / name, None)
+
     def close(self):
         try:
             with self.folder() as folder:
                 put_back(self.path, self.state)
                 if self.alone():
+                    self.clean_temporary()
                     os.unlink(self.name, dir_fd=folder)
         finally:
             os.close(self.shared)
@@ -975,7 +1006,8 @@ class Run:
         os.mkdir(temporary, 0o700)
         self.temporary = temporary
         if family in KEPT_FILE:  # first: the policy refuses a link there, which a killed run may have left
-            self.kept = KeptFile(config / KEPT_FILE[family])
+            self.kept = KeptFile(config / KEPT_FILE[family],
+                                 temporary_pattern=AGY_TEMPORARY if family == 'antigravity' else None)
         self.policy = body = policy(family, config, settings, home, root, found, temporary, env.get('FNL_DISPATCH_ID'))
         self.config, self.version = config, settings['version']
         self.own = [*found, temporary, *([receipt] if receipt else [])]

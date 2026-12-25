@@ -10,6 +10,7 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 - The release gate, review router and briefs agree on the whole version’s review kinds, including UI changes and router additions. A qualifying earlier code approval lets the next round review the fix alone. Long release histories reuse commit evidence within the gate’s lookup budget, and old ledger entries outside the pull request no longer consume its route evidence limit.
 - The shared sandbox accepts the protected macOS Cryptex search path and lets Codex read a linked `config.toml` from another recorded install. The sandbox check names config links it cannot read.
+- Antigravity CLI 1.6.4 can run commands again in the shared sandbox. Previously every command failed when the CLI tried to write its helper.
 - The auto gate loads on Python 3.9. `/setup doctor` reports whether it loads, and the dispatch wrapper names its own refusals.
 - Routing skips recently blocked installs in advisor and committee seats. `ledger.py finish --ended-on-quota` preserves the run’s outcome and the quota block, and late acceptance of an earlier run no longer clears a newer quota block.
 - The ledger refuses to start work on a different branch without an explicit checkout. Verification reports when waits or tests exhaust its nine-minute budget and leaves no passing receipt.
