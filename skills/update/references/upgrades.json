@@ -942,6 +942,13 @@
         {"id": "0.4.3/claude-5-6-defaults", "kind": "setup", "text": "Claude 5.5 stays. For 5.6: /setup scan, then /setup delegation. Keep Opus 5.5 without 30-day or zero retention. Dispatch rules: /setup delegation. Use --brief-file --save-log.", "setup": "/setup delegation"},
         {"id": "0.4.3/standing-relay", "kind": "setup", "text": "Each family posts its own reviews. Remove an old \"Standing relay\" line from your context files.", "setup": "/setup instructions"}
       ]
+    },
+    {
+      "version": "0.4.4",
+      "items": [
+        {"id": "0.4.4/recorded-instructions", "kind": "setup", "text": "To write instructions for an additional Claude Code or Codex install in an owned, real folder directly under your home directory, enable quota probing and record the install with /setup quota, then run /setup instructions.", "setup": "/setup quota"},
+        {"id": "0.4.4/moved-worktree", "kind": "info", "text": "If the sandbox reports missing Git folder after a move, run git worktree repair <worktree path> from the main checkout before retrying."}
+      ]
     }
   ]
 }

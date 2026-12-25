@@ -14,7 +14,7 @@ Each rule line says who enforces it: a host setting, a hook, the review gate, or
 
 ## 2. Authority and approvals (required)
 
-- Actions that need the user's explicit yes: push, merge, deploy, publish, send messages, delete or overwrite data, change shared settings or other people's work. Keep the standing yes from an `afk` lease (next bullet). If the user approves an exception for light units, record that the coordinator may merge one into the release branch on `LIGHT UNIT MERGE OK` at its head. Group the full suite and the code and security review at the version. Record `Unit reviews: full` only if the owner chooses individual reviews for this repository.
+- Actions that need the user's explicit yes: push, merge, deploy, publish, send messages, delete or overwrite data, change shared settings or other people's work. Keep the standing yes from an `afk` lease (next bullet). If the user approves an exception for light units, record that the coordinator may merge one into the release branch on `LIGHT UNIT MERGE OK` at its head. Group the full suite and the required reviews at the version. Record `Unit reviews: full` only if the owner chooses individual reviews for this repository.
 - Whether repository or organization ownership grants access by itself (recommended: no).
 - How to handle conflicting instructions (recommended: expose the conflict; a newer instruction does not win by being newer).
 - Other sessions and agents: may the agent message, rename or stop sessions it did not start? (recommended: only with authority).
