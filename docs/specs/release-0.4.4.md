@@ -1,6 +1,6 @@
 # Release 0.4.4
 
-Status: release documents prepared. Diagram review and release gates are open.
+Status: in progress
 
 ## Why 0.4.4
 
