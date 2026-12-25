@@ -520,6 +520,75 @@ class SharedSandboxTest(SandboxFixture):
         helper.symlink_to(helper.parent / 'other')
         self.assert_refused(str(self.bin / 'agy'), '-p', 'a brief', family='antigravity')
 
+    def test_antigravity_may_write_its_helpers_temporary_name_pattern(self):
+        helper = self.agy_helper()
+        folder = helper.parent
+        self.config()
+        command = [str(self.bin / 'agy'), '-p', 'a brief']
+        for family, argv, expected in (
+                ('antigravity', command, ['agentapi', '.agentapi.?*.tmp']),
+                ('codex', self.codex(), [])):
+            with self.subTest(family=family):
+                files = self.policy(*argv, family=family)['filesystem']
+                writes = map(Path, files['allowWrite'])
+                self.assertCountEqual([os.path.relpath(path, folder) for path in writes
+                                       if path.is_relative_to(folder) or path in folder.parents], expected)
+                self.assertEqual(str(folder / '.agentapi.?*.tmp/*') in files['denyWrite'], family == 'antigravity')
+        self.config(f'- Extra writable: {folder / ".agentapi.09eac61c169147b5.tmp"}\n')
+        self.assert_refused(*command, family='antigravity')
+        self.config()
+        config = self.home / '.gemini[other]'
+        config.mkdir()
+        with mock.patch.object(sp, 'config_folder', return_value=config):
+            self.assert_refused(*command, family='antigravity')
+
+    def test_antigravity_cleans_temporary_helpers_after_the_last_run_and_after_a_kill(self):
+        helper = self.agy_helper()
+        folder = helper.parent
+        other = folder / 'other'
+        neighbours = ['.agentapi..tmp', '.agentapi.tmp.keep', 'other']
+        for name in neighbours[:-1]:
+            (folder / name).touch()
+        leftover = folder / '.agentapi.1111111111111111.tmp'
+        link = folder / '.agentapi.2222222222222222.tmp'
+        directory = folder / '.agentapi.3333333333333333.tmp'
+        other.chmod(0o640)
+        self.config()
+        command = [str(self.bin / 'agy'), '-p', 'a brief']
+
+        def start():
+            run = sp.prepare('antigravity', command, self.source)
+            self.addCleanup(run.close)
+            return run
+
+        with mock.patch.dict(os.environ, self.source, clear=True):
+            first = start()
+            leftover.write_text('left behind')
+            leftover.chmod(0)
+            link.symlink_to(other)
+            directory.mkdir()
+            (directory / 'child').touch()
+            directory.chmod(0)
+            self.addCleanup(lambda: directory.chmod(0o700) if directory.exists() else None)
+            second = start()
+            first.close()
+            self.assertTrue(leftover.exists() and link.is_symlink() and directory.is_dir())
+            second.close()
+            self.assertCountEqual([path.name for path in folder.iterdir()], neighbours)
+            self.assert_clean()
+
+            killed = sp.KeptFile(helper)
+            try:
+                leftover.write_text('left by a killed run')
+                helper.write_text('replaced by a killed run')
+            finally:
+                os.close(killed.shared)
+            after = start()
+            self.assertCountEqual([path.name for path in folder.iterdir()], neighbours)
+            after.close()
+            self.assertEqual((other.read_text(), stat.S_IMODE(other.stat().st_mode)), ('other', 0o640))
+            self.assert_clean()
+
     def test_a_helper_the_run_changed_is_put_back(self):
         helper = self.agy_helper()
         self.config()

@@ -21,7 +21,8 @@ Delegated runs start on more supported macOS and Codex setups and give a reason 
 | #707 | `8ad5c41f` | Review routing and the gate reuse commit evidence during a run, helping long release histories fit within the same lookup budget. |
 | #708 | `670a6e64` | Release documents and drift review. The hygiene test knows the doctor's gate probe. |
 | #709 | `5b1e39b8` | Five diagram pairs say that the gate names the review kinds. |
-| #711 | pending | Tests only: the gate check tests no longer depend on the machine's Python or on the first run of a new executable. |
+| #711 | `4822f9cd` | Tests only: the gate check tests no longer depend on the machine's Python or on the first run of a new executable. |
+| #712 | pending | Antigravity CLI 1.6.4 can run commands in the shared sandbox again. |
 
 ## Release gate
 
@@ -41,7 +42,7 @@ The rows compare the version branch with `v0.4.3`. Diagram rows cover both theme
 | Place | Result |
 | --- | --- |
 | `CLAUDE.md: ## Agent skills` | checked: the block still points to the router and `merge_check.py --kinds` for the review floor. The Grouped units paragraph elsewhere still describes a fixed code-and-security pass over every commit. |
-| `PRIVACY.md` | changed in #708 |
+| `PRIVACY.md` | changed in #712 |
 | `README.md` | changed in #708 |
 | `docs/diagrams/afk-mechanism.html` | checked: screening input characters leaves coordinator intake, the decision ladder and the one-run quota grant intact. |
 | `docs/diagrams/assignment-matrix.html` | checked: install and pool skips still apply to recorded quota exhaustion, and the later-finish text describes the login and sandbox block. |
