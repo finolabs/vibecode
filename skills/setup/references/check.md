@@ -28,6 +28,8 @@ The `other installs' instructions` row checks other discovered local Claude Code
 
 `checkup.py` flags Claude heavy-job hooks from a different installed copy or with missing files. Run `/setup delegation` from the installed plugin to preview reinstalling the hook. It also flags recorded commands tied to a package version. Run `/setup delegation` again for the sandbox or desktop runner and `/setup quota` for quota commands.
 
+With the auto gate on, `checkup.py` adds an `auto gate` row. It imports the gate once, for at most two seconds, with the Python that `launch_hook.sh` would pick, runs no hook and writes nothing. `ok` means the gate loads there, not that a decision was exercised. `missing` names the Python version that cannot load it, or says that no Python was found or that it does not run: the gate then makes no decision, so report it as off. `unverified` means that the import ran out of time or that the hook scripts are not beside this skill.
+
 Token saver requires `output_cut.enabled: true`. `FNL_OUTPUT_CUT=off` wins. Claude Code cuts eligible `Bash`, `Read`, `WebFetch` and MCP text. Codex needs a trusted `PreToolUse` hook for plain shell commands. Antigravity needs a user-scope `PostToolUse` hook for `run_command`. From the installed plugin, `python3 -I skills/setup/scripts/output_cut_setup.py preview` shows the Antigravity change without writing. After a separate yes, `apply --digest DIGEST --yes` writes the hook with a local backup. The Advanced question asks before it turns Token saver on. Report the setting and hook declaration as file evidence. Verify actual replacement only in a separately approved host trial. Another plugin that shortens output too conflicts with it; name it and let the user choose.
 
 ## Report groups

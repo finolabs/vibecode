@@ -7,6 +7,7 @@ All notable changes to this plugin are documented here. The format follows [Keep
 ### Fixed
 
 - The shared sandbox accepts macOS's own Cryptexes folder on the search path, which SIP keeps closed to writes, and still refuses any folder another user can write.
+- The auto gate loads on Python 3.9, the version macOS ships, where it silently made no decision and `ledger.py start --branch` refused valid names. `/setup doctor` adds an `auto gate` row that is not `ok` when the gate cannot load. `delegate_env.py` names the cause of its own refusals, such as `--save-log` on a run recorded without `--details`.
 
 ## [0.4.3] - 2026-12-23
 
