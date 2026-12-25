@@ -525,6 +525,58 @@ class VerificationTest(unittest.TestCase):
             self.run_verify()
             self.assertEqual(self.receipt()['tests'], 'failed')
 
+    def limited(self, gates, total=2.0):
+        """Verify through the real heavy_run.py with `gates` patched into it, its own wait cap far past `total`."""
+        wrapper = self.root / 'gated_heavy_run.py'
+        wrapper.write_text((GATES_OPEN % str(SCRIPTS)).replace(
+            'sys.exit(h.main())', 'limits = h.limits\nh.limits = lambda: dict(limits(), wait_minutes=.2)\n'
+            + gates + '\nsys.exit(h.main())'))
+        self.output = io.StringIO()
+        start = time.monotonic()
+        with mock.patch.object(verify, 'HEAVY', wrapper), mock.patch.object(verify, 'TOTAL', total, create=True), \
+                mock.patch.object(verify, 'HEAVY_GRACE', .3), mock.patch.object(verify, 'GRACE', .3):
+            passed, _ = self.run_verify(timeout=60)
+        return passed, self.output.getvalue(), time.monotonic() - start
+
+    def test_a_wait_that_uses_up_the_total_time_stops_names_its_cause_and_writes_no_pass(self):
+        ran = self.root / 'ran'
+        command = [sys.executable, '-c', f'open({str(ran)!r}, "w")']
+        self.brief['tests'] = [command, [*command, 'second']]
+        for gates, cause in (('h.read_load = lambda: 999.0', 'load'),
+                             ('h.memory_gates_available = lambda: True; h.read_free_gb = lambda: 0.1; '
+                              'h.read_pressure = lambda: "normal"; h.read_swapout_bytes = lambda: 0', 'memory'),
+                             ('h.take_slot = h.take_lock = lambda *_: ("another heavy job holds the lock", "lock", None)',
+                              'the heavy-job lock')):
+            with self.subTest(cause=cause):
+                passed, output, elapsed = self.limited(gates)
+                self.assertFalse(passed)
+                self.assertLess(elapsed, 6)
+                self.assertIn(f'verify_claim: stopped at its time limit while waiting for {cause}; no pass was written. '
+                              'Run the same command again, without --again: tests that passed at this head are reused.\n',
+                              output)
+                self.assertEqual(output.count('stopped at its time limit'), 1)
+                self.assertIn('WAIT test 2: no test ran (time limit)', output)
+                self.assertNotIn('FAIL test', output)
+                self.assertFalse(ran.exists())
+                self.assertEqual((self.receipt()['tests'], self.receipt()['mechanical']), ('not-run', 'failed'))
+
+    def test_a_test_cut_by_the_total_time_is_unfinished_and_the_next_run_reuses_the_passed_ones(self):
+        slow = self.root / 'slow'
+        slow.write_text('')
+        code = f'import os, time; time.sleep(20 if os.path.exists({str(slow)!r}) else 0)'
+        self.brief['tests'] = [[sys.executable, '-c', 'pass'], [sys.executable, '-c', code]]
+        passed, output, elapsed = self.limited('', total=4.0)
+        self.assertFalse(passed)
+        self.assertLess(elapsed, 8)
+        self.assertIn('WAIT test 2: the test did not finish (time limit)', output)
+        self.assertIn('stopped at its time limit while the tests were running; no pass was written.', output)
+        self.assertNotIn('FAIL test', output)
+        self.assertEqual(self.receipt()['tests'], 'not-run')
+        slow.unlink()
+        passed, output, _ = self.limited('', total=10.0)
+        self.assertTrue(passed, output)
+        self.assertIn('PASS test 1: exit=0 pass record', output)
+
     def test_a_pause_prints_wait_and_records_not_run(self):
         stub = self.root / 'paused_heavy_run.py'
         stub.write_text('import sys\nprint("heavy_run: paused", file=sys.stderr)\nsys.exit(77)\n')
