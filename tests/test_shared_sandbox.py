@@ -1425,5 +1425,52 @@ class SharedSandboxTest(SandboxFixture):
         self.assertEqual(wrapped, plain)
 
 
+class SystemFolderOnPathTest(unittest.TestCase):
+    """macOS's own Cryptexes folder is open to every user at the mode level, while SIP refuses writes to it."""
+    FOLDER_MODE = stat.S_IFDIR | 0o777
+
+    def lookup(self, path, folder, mode=FOLDER_MODE, owner=0, writable=False, platform='darwin'):
+        """Run `steps` over a made-up tree in which every folder on the way is root-owned and closed, except `folder`."""
+        modes = {str(parent): (stat.S_IFDIR | 0o755, 0, 0) for parent in Path(path).parents}
+        modes[str(Path(path))] = (stat.S_IFDIR | 0o755, 0, 0)
+        modes[folder] = (mode, owner, 0)
+
+        def fake_lstat(item, **kwargs):
+            kind, uid, gid = modes[str(item)]
+            return os.stat_result((kind, 1, 1, 1, uid, gid, 0, 0, 0, 0))
+        with mock.patch.object(sp.os, 'lstat', side_effect=fake_lstat), \
+                mock.patch.object(sp.os, 'access', return_value=writable), \
+                mock.patch.object(sp.sys, 'platform', platform):
+            return sp.steps(path)
+
+    def test_the_cryptexes_folder_on_the_search_path_is_accepted(self):
+        folder = '/System/Volumes/Preboot/Cryptexes'
+        self.assertEqual(self.lookup(f'{folder}/App/usr/bin', folder)[-1], f'{folder}/App/usr/bin')
+
+    def test_the_same_mode_is_refused_outside_system(self):
+        with self.assertRaisesRegex(ValueError, 'another user can write it'):
+            self.lookup('/opt/cryptexes/App/usr/bin', '/opt/cryptexes')
+
+    def test_the_same_mode_is_refused_when_access_says_writable(self):
+        folder = '/System/Volumes/Preboot/Cryptexes'
+        with self.assertRaisesRegex(ValueError, 'another user can write it'):
+            self.lookup(f'{folder}/App/usr/bin', folder, writable=True)
+
+    def test_the_same_mode_is_refused_when_the_owner_is_not_root(self):
+        folder = '/System/Volumes/Preboot/Cryptexes'
+        with self.assertRaisesRegex(ValueError, 'another user can write it'):
+            self.lookup(f'{folder}/App/usr/bin', folder, owner=os.getuid() + 1)
+
+    def test_the_same_mode_is_refused_on_linux(self):
+        folder = '/System/Volumes/Preboot/Cryptexes'
+        with self.assertRaisesRegex(ValueError, 'another user can write it'):
+            self.lookup(f'{folder}/App/usr/bin', folder, platform='linux')
+
+    @unittest.skipUnless(sys.platform == 'darwin' and os.path.isdir('/System/Cryptexes/App/usr/bin'),
+                         'needs the macOS Cryptexes folder')
+    def test_the_real_cryptexes_bin_folder_on_the_search_path_is_accepted(self):
+        self.assertEqual(sp.steps('/System/Cryptexes/App/usr/bin')[-1], '/System/Volumes/Preboot/Cryptexes/App/usr/bin')
+
+
 if __name__ == '__main__':
     unittest.main()

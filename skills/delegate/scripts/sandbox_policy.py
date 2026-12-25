@@ -601,6 +601,11 @@ def steps(path):
         info = os.lstat(folder)
         return stat.S_ISDIR(info.st_mode) and info.st_uid == 0 and bool(info.st_mode & stat.S_ISVTX)
 
+    def system(folder, info):
+        # macOS's Cryptexes folders under /System are open to all by mode, yet SIP refuses every write to them.
+        return (sys.platform == 'darwin' and stat.S_ISDIR(info.st_mode) and info.st_uid == 0
+                and folder.startswith('/System/') and not os.access(folder, os.W_OK))
+
     rest, current, passed, links = list(Path(path).parts[1:]), '/', [], 0
     while rest:
         name = rest.pop(0)
@@ -623,7 +628,7 @@ def steps(path):
             rest = [*(target.parts[1:] if target.is_absolute() else target.parts), *rest]
             current = '/' if target.is_absolute() else current
             continue
-        if open_to_others(info) and not shared(item):
+        if open_to_others(info) and not shared(item) and not system(item, info):
             raise ValueError('another user can write it')
         current = item
     if shared(current):
