@@ -1760,7 +1760,10 @@ def review(folder, args):
 
 
 def screened(value):
-    """True when a value holds a secret, a machine path or a sensitive assignment."""
+    """True when a value holds a secret, a machine path, a sensitive assignment, or a control or format character
+    other than tab and line ends."""
+    if any(c not in '\t\n\r' and unicodedata.category(c) in ('Cc', 'Cf') for c in value):
+        return True
     try:
         if secret_patterns.findings(value):
             return True
