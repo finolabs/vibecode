@@ -2082,7 +2082,7 @@ def run(args):
         print('artificial load is not allowed (checks "Proportion")', file=sys.stderr)
         return 2
     for number in (args.poll, args.wait_seconds, args.max_seconds, args.max_minutes, args.max_minutes_each,
-                   args.max_seconds_each):
+                   args.max_seconds_each, args.total_seconds):
         if number is not None and not (0 < number < 10 ** 7):
             print('heavy_run: times must be positive finite numbers', file=sys.stderr)
             return 2
@@ -2149,6 +2149,8 @@ def run(args):
     wait = args.wait_seconds if args.wait_seconds is not None else config['wait_minutes'] * 60
     max_seconds = args.max_seconds if args.max_seconds is not None else (
         args.max_minutes if args.max_minutes is not None else config['max_minutes']) * 60
+    if args.total_seconds is not None:
+        wait = min(wait, args.total_seconds)
     try:
         fd = open_lock()  # the only writable descriptor: it writes the holder record and never takes the lock
         try:
@@ -2244,6 +2246,8 @@ def run(args):
     # One start instant, taken before the launch, sets both the enforced maximum run time and the recorded deadline.
     started, started_wall = time.monotonic(), time.time()
     waited = started - entry
+    if args.total_seconds is not None:
+        max_seconds = max(0, min(max_seconds, args.total_seconds - waited))
     try:
         # The command inherits only the read-only descriptions that hold the kernel locks (the main lock and a light
         # run's slot), so a killed wrapper leaves them held by the command's group; never a writable or intent one.
@@ -2677,6 +2681,8 @@ def main(argv=None):
     runner.add_argument('--max-minutes', type=float, default=None, help='stop the command after this long (default 90)')
     runner.add_argument('--wait-seconds', type=float, default=None, help=argparse.SUPPRESS)
     runner.add_argument('--max-seconds', type=float, default=None, help=argparse.SUPPRESS)
+    # The caller's limit for the wait and the command together (verify_claim.py); it only shortens the two limits above.
+    runner.add_argument('--total-seconds', type=float, default=None, help=argparse.SUPPRESS)
     runner.add_argument('--batch', action='store_true',
                         help='run each unittest module as its own child; light workers yield to waiting heavy jobs')
     runner.add_argument('--max-minutes-each', type=float, default=None,

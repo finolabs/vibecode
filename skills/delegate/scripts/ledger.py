@@ -642,7 +642,25 @@ def cmd_start(args):
         start_dispatch(args)
 
 
+def default_checkout(args):
+    """The current folder when `--checkout` is absent. With `--branch` it must be on that branch: the start binds the
+    receipt to this checkout, and work on another branch happens in another one."""
+    if args.kind == "implement" and args.branch is not None:
+        try:
+            sys.path.insert(0, str(Path(__file__).resolve().parent))
+            from auto_gate import checkout
+            found = checkout(".")
+        except ImportError:
+            found = None
+        if found is not None and found.ref != "refs/heads/" + args.branch:
+            sys.exit("ledger: refused: the current checkout is not on the branch --branch names; add --checkout <path> "
+                     "with the worktree of this dispatch (it may not exist yet), or --checkout . for this one")
+    return "."
+
+
 def start_dispatch(args, *, quota_exception=None):
+    if args.checkout is None:
+        args.checkout = default_checkout(args)
     if args.agent == "subagent":
         if args.kind == "implement":
             sys.exit("ledger: refused: a subagent cannot dispatch implementation")
@@ -952,6 +970,8 @@ def finish_locked(args, status, thread=None):
         if args.outcome != "blocked":
             sys.exit("ledger: --blocked-by requires --outcome blocked")
         extra["blocked_by"] = args.blocked_by
+    if args.ended_on_quota and args.outcome not in ("accepted", "rejected"):
+        sys.exit("ledger: --ended-on-quota goes only with --outcome accepted or rejected; else use --outcome quota")
     if args.accept_unverified and args.outcome != "accepted":
         sys.exit("ledger: --accept-unverified requires accepted")
     if args.reason is not None and (not args.reason.strip() or len(args.reason) > 4096):
@@ -1004,6 +1024,7 @@ def finish_locked(args, status, thread=None):
         "event": "finish", "id": args.id, "ts": now(), "outcome": args.outcome,
         "rework_rounds": args.rework_rounds, "tests": args.tests, "note": args.note,
         "log_scan": status, **({"retro": True} if args.retro else {}),
+        **({"ended_on_quota": True} if args.ended_on_quota else {}),
         **({"codex_thread": thread} if thread and starts[args.id].get("agent") == "codex" else {}),
         **({"quota_finish": snapshot} if snapshot is not None else {}),
         **evidence,
@@ -2992,7 +3013,8 @@ def build_parser(*, full_start_help=False):
     s.add_argument("--quota-exception", type=install_name, metavar="INSTALL",
                    help="use the typed or afk quota exception for this install")
     s.add_argument("--budget", type=budget_minutes, required=True, help="time budget in minutes (1 to 240)")
-    s.add_argument("--checkout", default=".", help="delegated checkout; only its hash is stored")
+    s.add_argument("--checkout", help="delegated checkout, default the current folder (refused with --branch when "
+                                      "it is on another branch); only its hash is stored")
     s.add_argument("--details", action="store_true",
                    help="after the id, print the run's label:, slug: and log: (stem of its log files) lines")
     s.add_argument("--branch", type=branch_name,
@@ -3063,6 +3085,8 @@ def build_parser(*, full_start_help=False):
                         "comment); pattern-checked, never fetched; only the comment number is stored")
     f.add_argument("--outcome", required=True, choices=OUTCOMES)
     f.add_argument("--blocked-by", choices=("login", "sandbox"), help="cause of a blocked run")
+    f.add_argument("--ended-on-quota", action="store_true",
+                   help="the accepted or rejected run also hit its quota; routing keeps the install out")
     f.add_argument("--rework-rounds", type=int, default=0)
     f.add_argument("--tests", default="not-run", choices=TESTS)
     f.add_argument("--note", default="")

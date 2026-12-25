@@ -9,6 +9,10 @@ All notable changes to this plugin are documented here. The format follows [Keep
 - The shared sandbox accepts macOS's own Cryptexes folder on the search path, which SIP keeps closed to writes, and still refuses any folder another user can write.
 - In the shared sandbox, a Codex install whose `config.toml` is a link to the `config.toml` of another recorded Codex install can read that one file, so its runs start. The rest of the other install's folder stays hidden. `sandbox_setup.py check` names a `config.toml` link that the sandbox cannot read.
 - The auto gate loads on Python 3.9, the version macOS ships, where it silently made no decision and `ledger.py start --branch` refused valid names. `/setup doctor` adds an `auto gate` row that is not `ok` when the gate cannot load. `delegate_env.py` names the cause of its own refusals, such as `--save-log` on a run recorded without `--details`.
+- `ledger.py finish --ended-on-quota` records an accepted or rejected run that also hit its quota, such as a review that posted first. Routing keeps that install out until its reset or a newer good reading. An accepted run no longer clears a quota block recorded after that run ended.
+- Advisor and committee seats skip an install with a recorded login or sandbox block from the last 60 minutes, as other routing does.
+- `ledger.py start --kind implement --branch <name>` without `--checkout` is refused when the current checkout is on another branch, so a receipt is never bound to the wrong checkout.
+- `verify_claim.py` ends within a 10-minute command. When the wait for load, memory or the heavy-job lock, or the tests, use up its 9 minutes, it names the cause, writes no pass and says how to continue.
 
 ## [0.4.3] - 2026-12-23
 

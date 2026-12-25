@@ -1336,14 +1336,17 @@ class RecordedQuota(unittest.TestCase):
         data["rows"]["review.code"] = {"1-5": list(candidates)}
         self.dr.write_data("decision-matrix.json", raw(data))
 
-    def finish(self, agent="antigravity", model=GEMINI, *, install=None, outcome="quota", at=None):
+    def finish(self, agent="antigravity", model=GEMINI, *, install=None, outcome="quota", at=None, ended=None, **extra):
         at = self.NOW - timedelta(minutes=10) if at is None else at
         identity = str(len(self.rows))
         start = {"event": "start", "id": identity, "agent": agent, "model": model,
                  "ts": stamp(at - timedelta(minutes=1))}
         if install:
             start["install"] = install
-        self.rows += [start, {"event": "finish", "id": identity, "outcome": outcome, "ts": stamp(at)}]
+        if ended:
+            start["ts"] = stamp(ended - timedelta(minutes=1))
+            self.rows += [start, {"event": "ended", "id": identity, "ts": stamp(ended), "exit": 0}]
+        self.rows += [start, {"event": "finish", "id": identity, "outcome": outcome, "ts": stamp(at), **extra}]
         self.dr.write_data("ledger.jsonl", "\n".join(map(json.dumps, self.rows)).encode())
 
     def cache(self, measured, *groups):
@@ -1417,6 +1420,37 @@ class RecordedQuota(unittest.TestCase):
                 self.assertTrue(self.cli(self.pick)[1][0].startswith("codexalt "))
                 self.finish(outcome=outcome, at=at + timedelta(seconds=1))
                 self.assertTrue(self.cli(self.pick)[1][0].startswith("antigravity "))
+
+    def test_accepted_run_that_ended_on_quota_keeps_the_block_until_reset_or_a_newer_reading(self):
+        for outcome in ("accepted", "rejected"):
+            with self.subTest(outcome=outcome):
+                self.clock.return_value, self.rows = self.NOW, []
+                reset = self.NOW + timedelta(hours=1)
+                self.cache(self.NOW - timedelta(minutes=20), ("gemini", "5h", 0, reset))
+                self.finish(at=self.NOW - timedelta(minutes=12))
+                self.finish(outcome=outcome, ended_on_quota=True)
+                drop = f"drop antigravity: out of quota until {stamp(reset)} (recorded run)"
+                for router in (self.pick, self.review):
+                    self.assertIn(drop, self.cli(router)[1])
+                self.cache(self.NOW, ("gemini", "5h", .9, reset))
+                self.assertTrue(self.cli(self.pick)[1][0].startswith("antigravity "))
+                self.cache(self.NOW - timedelta(minutes=20), ("gemini", "5h", 0, reset))
+                self.clock.return_value = reset
+                self.assertTrue(self.cli(self.pick)[1][0].startswith("antigravity "))
+
+    def test_accepted_run_without_a_quota_end_blocks_nothing(self):
+        self.finish(outcome="accepted")
+        self.finish(outcome="accepted", ended_on_quota="yes")  # only the ledger's own true counts
+        lines = self.cli(self.pick)[1]
+        self.assertTrue(lines[0].startswith("antigravity "))
+        self.assertFalse(any("(recorded run)" in line for line in lines))
+
+    def test_late_acceptance_of_a_run_that_ended_before_the_block_keeps_it(self):
+        self.finish(at=self.NOW - timedelta(minutes=10))
+        self.finish(outcome="accepted", at=self.NOW - timedelta(minutes=2), ended=self.NOW - timedelta(minutes=20))
+        self.assertTrue(self.cli(self.pick)[1][0].startswith("codexalt "))
+        self.finish(outcome="accepted", at=self.NOW - timedelta(minutes=1), ended=self.NOW - timedelta(minutes=5))
+        self.assertTrue(self.cli(self.pick)[1][0].startswith("antigravity "))
 
     def test_other_install_and_pool_stay_eligible_and_damage_leaves_out_one_record(self):
         self.matrix(C("antigravity", self.GEMINI, "medium"), C("antigravity", self.CLAUDE, "medium"),
@@ -2008,6 +2042,33 @@ class AdvisorParity(unittest.TestCase):
         lease = self.three(ADVICE_HOST, "advisor.choose", 3, ("codex", "gpt-6.2-sol", "medium"), named="antigravity",
                            lease={"codex"})
         self.assertIn(["antigravity", "not in lease hosts"], lease["drops"])
+
+    def test_a_recent_block_skips_advice_and_committee_seats_but_not_a_named_agent(self):
+        def seats(row, install, cause="login", **kwargs):
+            entries, drops, _ = resolver_advice(ADVICE_HOST, row, 3, quota=[f"{dm.RECORDED_BLOCK} {install} {cause}"],
+                                                **kwargs)
+            return [entry[0] for entry in entries], drops
+        for cause in dm.BLOCK_CAUSES:
+            for row in ("advisor", "advisor.choose", "committee"):
+                for install in ("codex", "antigravity"):
+                    with self.subTest(row=row, install=install, cause=cause):
+                        found, drops = seats(row, install, cause)
+                        self.assertNotIn(install, found)
+                        self.assertIn(f"{install}: recent run blocked ({cause})", str(drops).replace("', '", ": "))
+        self.assertNotIn("antigravity", seats("committee", "antigravity", third=True)[0])
+        for row in ("advisor", "advisor.choose"):
+            with self.subTest(named=row):
+                self.assertEqual(seats(row, "antigravity", named="antigravity")[0][0], "antigravity")
+
+    def test_matrix_committee_third_skips_a_recent_block(self):
+        data = base()
+        data["rows"]["committee"] = {"all": {"coordinator": {"claude": C("claude", "claude-opus-5-5", "medium")},
+                                             "seats": [C("codex", "gpt-6.2-sol", "medium")]}}
+        def seats(lines):
+            return [(install, fields["seat"]) for install, _, fields in
+                    runnable(answer(data, "committee", 3, coordinator="claude", third=True, lines=lines))]
+        self.assertIn(("antigravity", "third"), seats([]))
+        self.assertNotIn(("antigravity", "third"), seats([f"{dm.RECORDED_BLOCK} antigravity sandbox"]))
 
     def test_named_coordinator_family_install(self):
         # Owner decision 08/12/2026 (spec answer 33): a named install of the coordinator's family wins in ordinary

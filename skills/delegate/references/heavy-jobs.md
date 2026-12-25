@@ -2,7 +2,7 @@
 
 Use `scripts/heavy_run.py` ([dispatch.md](dispatch.md), "Heavy-job lock"). The heavy command list (`heavy_jobs.gate.commands` or defaults) runs alone up to `Load limit`. Other commands share `Light slots` (3) up to `Light load` (15). A heavy waiter blocks new light starts.
 
-At the same clean checkout and head, matching argv with a recorded pass exits 76. Use `run --again 'reason' -- <command>` with up to 200 characters. `FNL_NO_RERUN=off` allows repeats and keeps recording. Exit 75 is the wait cap. Exit 77 is a pause.
+At the same clean checkout and head, matching argv with a recorded pass exits 76. Use `run --again 'reason' -- <command>` with up to 200 characters. `FNL_NO_RERUN=off` allows repeats and keeps recording. Exit 75 is the wait cap (9 minutes in `verify_claim.py`). Exit 77 is a pause.
 
 `run --batch` runs light modules in parallel. `--together a,b` keeps dependent modules together. A light worker yields to a heavy waiter between modules and rejoins within its wait and run budgets. Extra workers return unfinished work. Recorded passes are `SKIPPED`; a group skips only when all members match in order. Other unstarted modules are `NOT RUN`. Heavy batches hold the exclusive lock.
 
