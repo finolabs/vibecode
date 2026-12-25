@@ -642,7 +642,25 @@ def cmd_start(args):
         start_dispatch(args)
 
 
+def default_checkout(args):
+    """The current folder when `--checkout` is absent. With `--branch` it must be on that branch: the start binds the
+    receipt to this checkout, and work on another branch happens in another one."""
+    if args.kind == "implement" and args.branch is not None:
+        try:
+            sys.path.insert(0, str(Path(__file__).resolve().parent))
+            from auto_gate import checkout
+            found = checkout(".")
+        except ImportError:
+            found = None
+        if found is not None and found.ref != "refs/heads/" + args.branch:
+            sys.exit("ledger: refused: the current checkout is not on the branch --branch names; add --checkout <path> "
+                     "with the worktree of this dispatch (it may not exist yet), or --checkout . for this one")
+    return "."
+
+
 def start_dispatch(args, *, quota_exception=None):
+    if args.checkout is None:
+        args.checkout = default_checkout(args)
     if args.agent == "subagent":
         if args.kind == "implement":
             sys.exit("ledger: refused: a subagent cannot dispatch implementation")
@@ -2995,7 +3013,8 @@ def build_parser(*, full_start_help=False):
     s.add_argument("--quota-exception", type=install_name, metavar="INSTALL",
                    help="use the typed or afk quota exception for this install")
     s.add_argument("--budget", type=budget_minutes, required=True, help="time budget in minutes (1 to 240)")
-    s.add_argument("--checkout", default=".", help="delegated checkout; only its hash is stored")
+    s.add_argument("--checkout", help="delegated checkout, default the current folder (refused with --branch when "
+                                      "it is on another branch); only its hash is stored")
     s.add_argument("--details", action="store_true",
                    help="after the id, print the run's label:, slug: and log: (stem of its log files) lines")
     s.add_argument("--branch", type=branch_name,
