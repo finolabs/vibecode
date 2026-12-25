@@ -605,6 +605,20 @@ def commit_trailer_ranks(commit):
     return ranks
 
 
+@cache
+def _commit_evidence(common, oid):
+    """Parsed evidence shared by author walks in this process and Git common folder."""
+    kind, commit = git_object(common, oid)
+    if kind != "commit":
+        raise ValueError("not a commit")
+    parents = tuple(commit_parents(commit))
+    try:
+        trailers = commit_trailer_ranks(commit)
+    except ValueError:
+        trailers = None  # refuse only if the range counts this commit
+    return parents, trailers
+
+
 def author_families(checkout, ledger_text=None, *, base=None, head="HEAD"):
     """Every verified family that wrote base..head, in `ORDER` (`author_evidence`)."""
     return author_evidence(checkout, ledger_text, base=base, head=head)[0]
@@ -635,11 +649,7 @@ docs/specs/review-carry.md). A walk that does not start at the head is ignored.
         raise ValueError("review base required")
     base = resolve_ref(git, common, base)
 
-    # Retain only parsed evidence. Both walks reuse parents in shared history, and the head walk
-    # records trailer evidence while it has the commit bytes.
-    parents_of, trailers = {}, {}
-
-    def ancestry(start, read_trailers=False):
+    def ancestry(start):
         seen, pending = set(), [start]
         while pending:
             oid = pending.pop()
@@ -648,24 +658,15 @@ docs/specs/review-carry.md). A walk that does not start at the head is ignored.
             if len(seen) >= 10000:
                 raise ValueError("oversized commit range")
             seen.add(oid)
-            if oid not in parents_of:
-                kind, commit = git_object(common, oid)
-                if kind != "commit":
-                    raise ValueError("not a commit")
-                parents_of[oid] = commit_parents(commit)
-                if read_trailers:
-                    try:
-                        trailers[oid] = commit_trailer_ranks(commit)
-                    except ValueError:
-                        trailers[oid] = None  # refuse only if the range counts this commit
-            pending.extend(p for p in parents_of[oid] if p not in seen)
+            parents, _ = _commit_evidence(common, oid)
+            pending.extend(p for p in parents if p not in seen)
             if len(pending) > 10000:
                 raise ValueError("oversized commit range")
         return seen
 
     excluded = ancestry(base)
-    reviewed = ancestry(head, read_trailers=True) - excluded
-    if carried is None and len(parents_of[head]) == 2:
+    reviewed = ancestry(head) - excluded
+    if carried is None and len(_commit_evidence(common, head)[0]) == 2:
         import review_carry
         carried, _ = review_carry.carried_heads(checkout, head, base, review_pr.carry_path_is_docs)
     chain = list(carried or ())
@@ -692,8 +693,8 @@ docs/specs/review-carry.md). A walk that does not start at the head is ignored.
     for oid in counted:
         # A merge commit (two or more parents, such as syncing the base branch into the pull request) needs no
         # trailer; one it carries must still lie inside the bound set (routing-resolver.md decision 8).
-        found = trailers[oid]
-        merge = len(parents_of[oid]) >= 2
+        parents, found = _commit_evidence(common, oid)
+        merge = len(parents) >= 2
         if found is None or (not found and not merge) or not found.keys() <= families:
             raise ValueError("unverified or conflicting trailers")
         for family, rank in found.items():
