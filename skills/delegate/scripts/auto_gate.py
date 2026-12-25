@@ -23,6 +23,7 @@ from dataclasses import dataclass
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from typing import Optional
 
 import sys
 sys.dont_write_bytecode = True
@@ -148,7 +149,7 @@ class Checkout:
     root: Path
     git: Path
     common: Path
-    ref: str | None
+    ref: Optional[str]  # not `str | None`: Python 3.9 evaluates it
 
     @property
     def identity(self):
