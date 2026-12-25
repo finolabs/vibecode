@@ -98,7 +98,7 @@ class LogScanTest(unittest.TestCase):
 
     def test_an_invisible_character_outside_cf_does_not_hide_a_known_token(self):
         planted = self.planted()
-        for char in '\u034f\u115f\u1160\u3164\uffa0\u180b\ufe0f\U000e0100':
+        for char in '\u034f\u115f\u1160\u3164\uffa0\u17b4\u17b5\u180b\ufe0f\U000e0100':
             with self.subTest(char=ascii(char)):
                 split = planted[:5] + char + planted[5:]
                 self.write('caf\u00e9 ' + split + ' end\n')

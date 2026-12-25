@@ -11,8 +11,9 @@ NAME = re.compile(r'^[A-Z][A-Z0-9_]{0,63}$')
 SENSITIVE = re.compile(r'KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL|SESSIONID|SESSID|(?:^|_)(?:PASS|PASSWD|PASSPHRASE|AUTH|COOKIE|COOKIES|SESSION|PRIVATE)(?:_|$)', re.I)
 ANSI = re.compile(r'\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\))')
 NON_ASCII = re.compile(r'[^\x00-\x7f]')
-# Shown as nothing, yet outside category Cf: the combining grapheme joiner, the Hangul fillers and variation selectors.
-INVISIBLE = frozenset(map(chr, (0x034f, 0x115f, 0x1160, 0x3164, 0xffa0, 0x180b, 0x180c, 0x180d, 0x180f,
+# Shown as nothing, yet outside category Cf: the combining grapheme joiner, the Hangul fillers, two Khmer vowels
+# and variation selectors.
+INVISIBLE = frozenset(map(chr, (0x034f, 0x115f, 0x1160, 0x3164, 0xffa0, 0x17b4, 0x17b5, 0x180b, 0x180c, 0x180d, 0x180f,
                                 *range(0xfe00, 0xfe10), *range(0xe0100, 0xe01f0))))
 NEWLINE = re.compile(r'\n')
 TOKEN = r'[A-Za-z0-9+/_=.-]'

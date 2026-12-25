@@ -9,6 +9,7 @@ All notable changes to this plugin are documented here. The format follows [Keep
 - Log scans, brief checks and the output hook no longer take plain hyphenated names, such as a file name that starts with `task-`, for a key.
 - `review_route.py` names the argument it refuses and what that argument needs. Before, it could exit with status 2 and print nothing.
 - The shared sandbox accepts only the two macOS Cryptexes folders as protected although open by mode. Any other folder under `/System` that others can write by mode, such as one below `/System/Volumes/Data`, is refused on the search path.
+- Log scans and the output hook also mask secrets split by the invisible Khmer vowels U+17B4 and U+17B5. Away-mode inputs refuse every invisible character those scans know, variation selectors after an emoji included.
 
 ## [0.4.4] - 2026-12-25
 
