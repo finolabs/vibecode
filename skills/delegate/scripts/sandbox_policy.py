@@ -456,6 +456,34 @@ def installs(family, home):
     return [home / DEFAULT_FOLDER[family], *(Path(folder) for folder in recorded.values() if folder)]
 
 
+def shared_config(family, config, home):
+    """The `config.toml` of another recorded Codex install that this install's own is a link to, or None. A run may read
+    that one file; one that another user can write, or that has a second name, stays hidden with the rest."""
+    link = config / 'config.toml'
+    if family != 'codex' or not link.is_symlink():
+        return None
+    target = Path(os.path.realpath(link))
+    if target not in [folder / 'config.toml' for folder in installs('codex', home) if folder != config]:
+        return None
+    try:
+        info = os.lstat(target)
+    except OSError:
+        return None
+    safe = (stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid() and not info.st_mode & 0o022
+            and info.st_nlink == 1)
+    return target if safe else None
+
+
+def hidden_config(family, config, body):
+    """Whether this Codex install's `config.toml` is a link to a place that its policy, `body`, hides."""
+    link, files = config / 'config.toml', body['filesystem']
+    if family != 'codex' or not link.is_symlink():
+        return False
+    target = os.path.realpath(link)
+    return (any(inside(target, folder) for folder in files['denyRead'])
+            and not any(inside(target, path) for path in files['allowRead']))
+
+
 def every_writable(settings, home, root):
     """What some run inside the sandbox can write on this machine, of any family and recorded install, beside a
     checkout: a program there could have been planted by an earlier run of another family."""
@@ -548,6 +576,8 @@ def policy(family, config, settings, home, root, found, temporary, dispatch=None
     hidden += map(Path, settings['read_denied'])
     readable = [path for path in (config, worktree, common, temporary) if any(path != item and item in path.parents
                                                                              for item in hidden)]
+    shared_file = shared_config(family, config, home)
+    readable += [shared_file] if shared_file else []
     hosts = dict.fromkeys((API_HOST, *PROVIDER_HOSTS[family], *settings['hosts']))
     denied = PUSH_HOSTS - ({PUSH_HOST} & set(hosts))
     return {

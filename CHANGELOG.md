@@ -7,6 +7,7 @@ All notable changes to this plugin are documented here. The format follows [Keep
 ### Fixed
 
 - The shared sandbox accepts macOS's own Cryptexes folder on the search path, which SIP keeps closed to writes, and still refuses any folder another user can write.
+- In the shared sandbox, a Codex install whose `config.toml` is a link to the `config.toml` of another recorded Codex install can read that one file, so its runs start. The rest of the other install's folder stays hidden. `sandbox_setup.py check` names a `config.toml` link that the sandbox cannot read.
 
 ## [0.4.3] - 2026-12-23
 
