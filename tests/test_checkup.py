@@ -1254,8 +1254,11 @@ class CheckupTest(unittest.TestCase):
         self.assertNotIn("synthetic", row["reason"])
         self.assertEqual(self.tree(), before)
         self.assertEqual(checkup.auto_gate_evidence("on", self.base / "none")[0]["status"], "unverified")
-        if checkup.hook_python():
-            self.assertEqual(self.setup_item("auto gate")["status"], "ok")
+        # The doctor's own row, in process so the wrapper is the interpreter it finds, whatever Python runs the tests.
+        with mock.patch.object(checkup, "HOOK_PYTHONS", (python,)), mock.patch.dict(os.environ, self.env, clear=True), \
+                mock.patch.object(Path, "cwd", return_value=self.repo):
+            [row] = [r for r in checkup.collect()["setup"] if r["check"] == "auto gate"]
+        self.assertEqual(row["status"], "ok", row["reason"])
 
     def test_load_guard_state_uses_only_canonical_consent_and_the_off_switch(self):
         self.env['ORCHESTRATION_HOST_CONFIG'] = str(self.write(self.base / 'decoy.md', '## Heavy jobs\n- Load guard: on\n'))
