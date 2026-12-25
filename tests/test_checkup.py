@@ -1193,8 +1193,10 @@ class CheckupTest(unittest.TestCase):
             self.assertIn(expected, row["reason"])
 
     def fake_python(self, body):
-        path = self.write(self.base / "python3", "#!/bin/sh\n" + body)
+        # macOS checks a new executable at its first run, so one run with a guard argument happens here, untimed.
+        path = self.write(self.base / "python3", '#!/bin/sh\n[ "$1" = "--fnl-warm" ] && exit 0\n' + body)
         path.chmod(0o755)
+        subprocess.run([str(path), "--fnl-warm"], check=True, timeout=30)
         return str(path)
 
     def test_the_gate_check_uses_the_launchers_interpreters_in_its_order(self):
