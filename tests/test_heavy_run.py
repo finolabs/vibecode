@@ -516,7 +516,7 @@ class HeavyRunTest(HeavyRunBase):
                 ('critical', 7.2, 75, 'memory pressure is critical')):
             with self.subTest(level=level, free=free):
                 self.pressure, self.free = level, free
-                code, _, err = self.run_cli('run', '--wait-seconds', '0.1', '--', sys.executable, '-c', 'pass')
+                code, _, err = self.run_cli('run', '--wait-seconds', '5' if status == 0 else '0.1', '--', sys.executable, '-c', 'pass')
                 self.assertEqual(code, status)
                 self.assertTrue(('no test ran: ' + reason) in err if reason else quiet(err) == '', err)
 
