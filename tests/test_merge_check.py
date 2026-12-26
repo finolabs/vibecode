@@ -727,7 +727,7 @@ class MergeCheckTest(unittest.TestCase):
             with patch.multiple(mc, gh=fake, adoption_at=lambda *_: (False, False), permission=lambda *_: True,
                                 auto_merge_setting=lambda *_: ("on", "project"),
                                 compare=lambda *_: ([{"filename": shared, "status": "modified"}], BASE),
-                                required_kinds=lambda *_: ({"code", "security"}, []),
+                                required_kinds=lambda *_, static_diagrams=False: ({"code", "security"}, []),
                                 independent_families=lambda *_, **__: families, record_gate=lambda *_: None,
                                 away_receipt=lambda *_: False, route_evidence_note=lambda *_: None), \
                     patch.object(mc, "tied", return_value=("fixture", None)), redirect_stdout(out):

@@ -7,6 +7,7 @@ from pathlib import Path
 # select-tests: reads skills/*/scripts/*
 ROOT = Path(__file__).resolve().parent.parent
 MAP = ROOT / "skills/help/references/map.md"
+LOCAL_RELEASE_CHECK = "scripts/drift_check.py"
 
 
 class HelpMapTest(unittest.TestCase):
@@ -15,13 +16,20 @@ class HelpMapTest(unittest.TestCase):
 
     def test_every_script_name_is_listed_with_an_existing_path(self):
         scripts = sorted(list((ROOT / "scripts").iterdir()) + list((ROOT / "skills").glob("*/scripts/*")))
-        names = {path.name for path in scripts if path.is_file() and not path.name.startswith(".")}
+        names = {path.name for path in scripts if path.is_file() and not path.name.startswith(".")
+                 and path != ROOT / LOCAL_RELEASE_CHECK}
         listed = re.findall(r"^\| `((?:scripts|skills/[a-z][a-z-]*/scripts)/([^`/]+))` \|", self.text, re.M)
         for path, _ in listed:
             self.assertTrue((ROOT / path).is_file(), f"map lists {path}, which does not exist")
         listed_names = [name for _, name in listed]
         self.assertEqual(sorted(set(listed_names)), sorted(listed_names), "a script name is listed twice")
         self.assertEqual(sorted(names - set(listed_names)), [], "scripts missing from the map")
+
+    def test_local_release_check_stays_in_project_instructions(self):
+        self.assertIn(LOCAL_RELEASE_CHECK, (ROOT / "CLAUDE.md").read_text(encoding="utf-8"))
+        mentions = [path.relative_to(ROOT) for path in (ROOT / "skills").rglob("*.md")
+                    if LOCAL_RELEASE_CHECK in path.read_text(encoding="utf-8")]
+        self.assertEqual(mentions, [])
 
     def test_every_setup_feature_is_listed(self):
         features = sorted(p.stem for p in (ROOT / "skills/setup/references/features").glob("*.md"))
