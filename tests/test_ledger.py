@@ -14,6 +14,7 @@ import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from tests.data_root_fixture import account
+from tests.merge_check_fixture import owner_answer
 from unittest import mock
 
 LEDGER = Path(__file__).resolve().parent.parent / "skills/delegate/scripts/ledger.py"
@@ -1113,12 +1114,14 @@ class LedgerTest(unittest.TestCase):
                 self.assertIn("assigned this review to codex" if authors else "requires --author", result.stderr)
                 self.assertFalse(self.path.exists())
 
-    def exception_gh(self, comments, login="owner", head="a" * 40):
+    def exception_gh(self, comments, login="owner", head="a" * 40, owner_file=None):
         """A fake gh on a synthetic PATH: the pull request view and the host CLI's login (docs/specs/review-scope.md D)."""
         folder = Path(self.dir.name) / "bin"
         folder.mkdir(exist_ok=True)
         state = Path(self.dir.name) / "gh.json"
-        state.write_text(json.dumps({"pr": {"headRefOid": head, "comments": comments}, "login": login}))
+        pr = {"headRefOid": head, "comments": comments}
+        state.write_text(json.dumps({"pr": pr, "login": login,
+                                     "graph": owner_answer({**pr, "state": "OPEN"}, owner_file)}))
         fake = folder / "gh"
         fake.write_text(f"#!{sys.executable}\n" + f"""import json, sys
 state = json.load(open({str(state)!r}))
@@ -1127,6 +1130,8 @@ if args[:2] == ["pr", "view"] and args[2] == "7" and args[3:5] == ["--repo", "ow
     print(json.dumps(state["pr"]))
 elif args == ["api", "user", "--jq", ".login"] and state["login"]:
     print(state["login"])
+elif args[:2] == ["api", "graphql"]:
+    print(json.dumps(state["graph"]))
 else:
     sys.exit(1)
 """)
@@ -1164,7 +1169,11 @@ else:
         result = self.run_ledger(*[a if a != "claude" else "antigravity" for a in argv[:-2]], "--model", "default",
                                  *exception, check=False)
         self.assertNotIn("names an author family", result.stderr)  # Q7, owner decision 10/12/2026
-        self.exception_gh([note(301)])
+        # docs/specs/hosted-exceptions.md rule 6: the owner file on the default branch names another ID, then this one.
+        self.exception_gh([note(301)], owner_file="1002\n")
+        result = self.run_ledger(*argv, *exception, check=False)
+        self.assertIn("comment 301 is no owner exception", result.stderr)
+        self.exception_gh([note(301)], owner_file="1001\n")
         self.run_ledger(*argv, *exception)
         record = self.records()[-1]
         self.assertEqual((record["exception"], record["pick_query"]["review_kind"]), (301, "code"))

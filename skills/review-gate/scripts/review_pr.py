@@ -29,6 +29,7 @@ Review rounds (docs/specs/review-rounds.md 4.3, 5.3, 6.1). The marker's first li
   attempt i-1 are both `REWORK` and either count is unknown or the later is not lower, or when attempt i is a `REWORK`
   and the third or later attempt at its head. Its checkpoint is `<kind>:<comment id of attempt i>`.
 """
+import hashlib
 import json
 import re
 import subprocess
@@ -136,7 +137,11 @@ def gh(*args):
 
 
 def read_pull_request(number, repo, fields, read):
-    return json.loads(read("pr", "view", number, "--repo", repo, "--json", fields))
+    """The pull request's `fields`. Each owner exception comment also carries what `mark_exceptions` read about it."""
+    pr = json.loads(read("pr", "view", number, "--repo", repo, "--json", fields))
+    if isinstance(pr, dict):
+        mark_exceptions(pr, number, repo, read)
+    return pr
 
 
 def login(node):
@@ -292,13 +297,152 @@ def exception_comments(comments):
     return found
 
 
+# The one account whose exceptions the hosted check counts (docs/specs/hosted-exceptions.md): a GitHub user ID in this
+# file on the default branch. `HEAD:` names that branch whatever the pull request holds, so its own copy is never read.
+OWNER_FILE = ".github/merge-check-owner"
+OWNER_ID = re.compile(r"([1-9][0-9]{0,19})\n")
+OWNER_QUERY = """query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) {
+  defaultBranchRef { name }
+  object(expression: "HEAD:%s") { __typename ... on Blob { byteSize text } }
+  pullRequest(number: $number) { state baseRefName headRefOid comments(last: %d) { nodes {
+    url body includesCreatedEdit lastEditedAt author { __typename login ... on User { databaseId } } } } } } }""" % (
+    OWNER_FILE, PAGE)
+EVIDENCE = re.compile(r"([1-9][0-9]{0,19}(?:,[1-9][0-9]{0,19})*):[0-9a-f]{64}")
+
+
+def owner_snapshot(number, repo, read):
+    """One read of OWNER_FILE on the default branch and of the pull request's comments with their authors' IDs.
+    `owner` is the ID the file names, None without the file and False when the file is malformed. Any other answer
+    raises Unknown."""
+    owner, name = repo.split("/")[-2:]
+    answer = read("api", "graphql", "-F", f"number={number}", "-f", f"owner={owner}", "-f", f"name={name}",
+                  "-f", f"query={OWNER_QUERY}")
+    try:
+        data = json.loads(answer)
+        found = data["data"]["repository"]
+        pull, blob = found["pullRequest"], found["object"]
+        facts = {"default": found["defaultBranchRef"]["name"], "base": pull["baseRefName"], "head": pull["headRefOid"],
+                 "state": pull["state"]}
+        if data.get("errors") or not all(isinstance(value, str) and value for value in facts.values()):
+            raise ValueError("incomplete answer")
+        named = None
+        if blob is not None:
+            text = blob.get("text")
+            match = OWNER_ID.fullmatch(text) if isinstance(text, str) else None
+            named = int(match[1]) if match and blob.get("byteSize") == len(text) else False
+        comments = {cid: node for node in pull["comments"]["nodes"] if (cid := comment_id(node)) is not None}
+        return {**facts, "owner": named, "comments": comments}
+    except (ValueError, KeyError, TypeError, AttributeError):
+        raise Unknown(f"{OWNER_FILE} and the comments' authors could not be read") from None
+
+
+def same_comment(node, comment):
+    """Whether the snapshot's comment is still the unedited `comment`."""
+    return (isinstance(node, dict) and node.get("includesCreatedEdit") is False and node.get("lastEditedAt") is None
+            and isinstance(node.get("body"), str) and node["body"] == comment.get("body")
+            and login(node) == login(comment))
+
+
+def mark_exceptions(pr, number, repo, read):
+    """Record on each exception comment (`exceptionOwner`) whether the account OWNER_FILE names wrote it, whether that
+    is required (a pull request into a default branch that holds the file) and why it did not count. It reads GitHub
+    only when some comment is an exception marker and never raises: a failed read counts for nothing."""
+    marked = exception_comments(pr.get("comments"))
+    if not marked:
+        return
+    snapshot = failed = None
+    try:
+        snapshot = owner_snapshot(number, repo, read)
+    except Unknown as error:
+        failed = str(error)
+    pr["exceptionSnapshot"] = snapshot
+    for comment, _ in marked:
+        named, required, reason = False, True, failed
+        if snapshot is not None:
+            node = snapshot["comments"].get(comment_id(comment))
+            author = (node or {}).get("author") or {}
+            if snapshot["base"] != snapshot["default"]:
+                required, reason = False, "the pull request is not into the default branch"
+            elif snapshot["owner"] is None:
+                required, reason = False, f"the default branch has no {OWNER_FILE}"
+            elif snapshot["owner"] is False:
+                reason = f"{OWNER_FILE} on the default branch does not hold one GitHub user ID"
+            elif not same_comment(node, comment):
+                reason = "it changed while it was read"
+            elif (author.get("__typename") != "User" or type(author.get("databaseId")) is not int
+                  or author["databaseId"] != snapshot["owner"]):
+                reason = f"its author is not the account {OWNER_FILE} names"
+            else:
+                named = True
+        comment["exceptionOwner"] = {"named": named, "required": required, "reason": reason}
+
+
+def exception_evidence(snapshot, ids):
+    """`<ids>:<digest>` over the owner ID, the pull request's head, base and state, and the comments `ids`; None when
+    one of them is missing or edited or the file names no account. Two equal values mean that nothing changed."""
+    ids = sorted(set(ids))
+    if not ids or not snapshot or not snapshot["owner"]:
+        return None
+    rows = [snapshot["comments"].get(cid) for cid in ids]
+    if not all(row and same_comment(row, row) for row in rows):
+        return None
+    facts = [[snapshot[key] for key in ("owner", "default", "base", "head", "state")],
+             [[cid, row["body"], row["author"]] for cid, row in zip(ids, rows)]]
+    digest = hashlib.sha256(json.dumps(facts, sort_keys=True).encode()).hexdigest()
+    return ",".join(map(str, ids)) + ":" + digest
+
+
+def exception_unchanged(evidence, number, repo, read):
+    """Read GitHub again: whether `evidence` still describes it. A malformed value or a failed read is no."""
+    match = EVIDENCE.fullmatch(evidence)
+    if not match:
+        return False
+    try:
+        return exception_evidence(owner_snapshot(number, repo, read), map(int, match[1].split(","))) == evidence
+    except Unknown:
+        return False
+
+
+UNCHECKED = {"named": False, "required": True, "reason": f"the account {OWNER_FILE} names was not checked"}
+
+
 def owner_exceptions(comments, owner):
     """{comment id: (kind, head, family)} of the counted exceptions: unedited comments by `owner` whose first line is
-    an exception marker. With no owner login, none counts."""
+    an exception marker, also by the account OWNER_FILE names where that is required (a comment `mark_exceptions` did
+    not read never counts). With no owner login, none counts."""
     if not isinstance(owner, str) or not owner:
         return {}
     return {cid: match.groups() for comment, match in exception_comments(comments)
-            if login(comment) == owner and (cid := comment_id(comment)) is not None}
+            if login(comment) == owner and (cid := comment_id(comment)) is not None
+            and ((mark := comment.get("exceptionOwner", UNCHECKED))["named"] or not mark["required"])}
+
+
+def hosted_exceptions(comments):
+    """The exceptions the hosted status counts: by the account OWNER_FILE names; there is no host CLI login to read."""
+    return {cid: match.groups() for comment, match in exception_comments(comments)
+            if comment.get("exceptionOwner", UNCHECKED)["named"] and (cid := comment_id(comment)) is not None}
+
+
+def exception_refusal(comments, cid, kinds, head, reviewer, hosted=False):
+    """Why comment `cid` is no counted exception for one of `kinds`, for `head` and for `reviewer`."""
+    comment = next((item for item in comments if comment_id(item) == cid), None)
+    if comment is None:
+        return "the pull request has no such comment"
+    if comment.get("includesCreatedEdit") is not False:
+        return "it was edited"
+    match = next((found for _, found in exception_comments([comment])), None)
+    if match is None:
+        return "its first line is no exception marker"
+    mark = comment.get("exceptionOwner", UNCHECKED)
+    if not mark["named"] and (hosted or mark["required"]):
+        return mark["reason"]
+    if match[1] not in kinds:
+        return f"it names kind {match[1]}"
+    if match[2] != head:
+        return f"it names head {match[2][:12]}"
+    if match[3] != reviewer:
+        return f"it names reviewer {match[3]}"
+    return "its author is not that login, or the login could not be read"
 
 
 def counted_exceptions(comments, read_login=None):
