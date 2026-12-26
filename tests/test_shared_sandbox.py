@@ -33,6 +33,8 @@ VERSION = '0.0.83'
 BYPASS = '--dangerously-bypass-approvals-and-sandbox'
 AGY_SKIP_PERMISSIONS = '--dangerously-skip-permissions'
 REFUSED_LINE = re.compile(re.escape(sp.UNAVAILABLE) + r" \(cause: ([a-zA-Z ,-]+)\); [a-z /.:,'-]+\n")
+OUTSIDE_REFUSED = ('delegate_env: refused: outside the shared sandbox, the command must not turn a host sandbox off or '
+                   'carry settings that cannot be read\n')
 PROJECT_SETTINGS_NOTICE = (
     'delegate_env: the shared sandbox denies writes to project settings such as .agents/ and to .git/config. '
     'Route project settings edits and worktree creation to the coordinator or a run outside the shared sandbox.\n'
@@ -149,6 +151,13 @@ class SandboxFixture(unittest.TestCase):
 
     def codex(self, *extra):
         return [str(self.bin / 'codex'), 'exec', *extra, 'a brief']
+
+    def two_codex_installs(self):
+        """Turns the sandbox on with a default Codex install and one recorded as `alt`; returns both folders."""
+        main, alt = self.home / '.codex', self.home / '.codex-alt'
+        self.config(before='## Quota probe\n\n- Quota probe: on\n- Date: 2026-12-03\n- Agents: codex\n'
+                           f'- Codex home: default: {main}\n- Codex home: alt: {alt}\n\n')
+        return main, alt
 
     def policy(self, *command, family='codex', options=()):
         command = command or self.codex()
@@ -352,7 +361,7 @@ class SharedSandboxTest(SandboxFixture):
                          ([], False, True))
         common, codex = self.main / '.git', self.home / '.codex'
         temporary, = [path for path in files['allowWrite'] if Path(path).parent == self.base and Path(path).name.startswith('fnl-run-')]
-        locks = [self.root / name for name in ('heavy.lock', 'heavy-intent.lock', 'light-1.lock', 'light-2.lock',
+        locks = [self.root / name for name in ('heavy.lock', 'heavy-2.lock', 'heavy-intent.lock', 'light-1.lock', 'light-2.lock',
                                                'light-3.lock', 'light-4.lock', 'light-5.lock', 'light-6.lock')]
         # Each lock file is writable on its own; the fixed folder that holds them never is.
         self.assertEqual([path for path in files['allowWrite'] if Path(path).parent == self.root
@@ -510,6 +519,75 @@ class SharedSandboxTest(SandboxFixture):
         self.config()
         helper.symlink_to(helper.parent / 'other')
         self.assert_refused(str(self.bin / 'agy'), '-p', 'a brief', family='antigravity')
+
+    def test_antigravity_may_write_its_helpers_temporary_name_pattern(self):
+        helper = self.agy_helper()
+        folder = helper.parent
+        self.config()
+        command = [str(self.bin / 'agy'), '-p', 'a brief']
+        for family, argv, expected in (
+                ('antigravity', command, ['agentapi', '.agentapi.?*.tmp']),
+                ('codex', self.codex(), [])):
+            with self.subTest(family=family):
+                files = self.policy(*argv, family=family)['filesystem']
+                writes = map(Path, files['allowWrite'])
+                self.assertCountEqual([os.path.relpath(path, folder) for path in writes
+                                       if path.is_relative_to(folder) or path in folder.parents], expected)
+                self.assertEqual(str(folder / '.agentapi.?*.tmp/*') in files['denyWrite'], family == 'antigravity')
+        self.config(f'- Extra writable: {folder / ".agentapi.09eac61c169147b5.tmp"}\n')
+        self.assert_refused(*command, family='antigravity')
+        self.config()
+        config = self.home / '.gemini[other]'
+        config.mkdir()
+        with mock.patch.object(sp, 'config_folder', return_value=config):
+            self.assert_refused(*command, family='antigravity')
+
+    def test_antigravity_cleans_temporary_helpers_after_the_last_run_and_after_a_kill(self):
+        helper = self.agy_helper()
+        folder = helper.parent
+        other = folder / 'other'
+        neighbours = ['.agentapi..tmp', '.agentapi.tmp.keep', 'other']
+        for name in neighbours[:-1]:
+            (folder / name).touch()
+        leftover = folder / '.agentapi.1111111111111111.tmp'
+        link = folder / '.agentapi.2222222222222222.tmp'
+        directory = folder / '.agentapi.3333333333333333.tmp'
+        other.chmod(0o640)
+        self.config()
+        command = [str(self.bin / 'agy'), '-p', 'a brief']
+
+        def start():
+            run = sp.prepare('antigravity', command, self.source)
+            self.addCleanup(run.close)
+            return run
+
+        with mock.patch.dict(os.environ, self.source, clear=True):
+            first = start()
+            leftover.write_text('left behind')
+            leftover.chmod(0)
+            link.symlink_to(other)
+            directory.mkdir()
+            (directory / 'child').touch()
+            directory.chmod(0)
+            self.addCleanup(lambda: directory.chmod(0o700) if directory.exists() else None)
+            second = start()
+            first.close()
+            self.assertTrue(leftover.exists() and link.is_symlink() and directory.is_dir())
+            second.close()
+            self.assertCountEqual([path.name for path in folder.iterdir()], neighbours)
+            self.assert_clean()
+
+            killed = sp.KeptFile(helper)
+            try:
+                leftover.write_text('left by a killed run')
+                helper.write_text('replaced by a killed run')
+            finally:
+                os.close(killed.shared)
+            after = start()
+            self.assertCountEqual([path.name for path in folder.iterdir()], neighbours)
+            after.close()
+            self.assertEqual((other.read_text(), stat.S_IMODE(other.stat().st_mode)), ('other', 0o640))
+            self.assert_clean()
 
     def test_a_helper_the_run_changed_is_put_back(self):
         helper = self.agy_helper()
@@ -790,6 +868,68 @@ class SharedSandboxTest(SandboxFixture):
             self.assertIn(str(path), files['allowRead'])
         self.assertNotIn(str(self.home / '.ssh'), files['allowRead'])
 
+    def test_a_config_linked_to_another_recorded_codex_install_is_readable_and_nothing_else_there(self):
+        main, alt = self.two_codex_installs()
+        before = self.policy(options=('--codex-home', str(alt)))['filesystem']
+        target = main / 'config.toml'
+        target.write_text('')
+        target.chmod(0o600)
+        (main / 'auth.json').write_text('')
+        (alt / 'config.toml').symlink_to(target)
+        files = self.policy(options=('--codex-home', str(alt)))['filesystem']
+        self.assertEqual(files['allowRead'], [str(target)])
+        self.assertEqual(files['denyRead'], before['denyRead'])
+        self.assertIn(str(main), files['denyRead'])
+        self.assertEqual([path for path in files['allowWrite'] if main in (Path(path), *Path(path).parents)], [])
+        self.assertEqual(len(files['allowWrite']), len(before['allowWrite']))
+        self.assertIn(str(alt / 'config.toml'), files['denyWrite'])
+        # The install that holds the file, and every other family, get what they had.
+        self.assertEqual(self.policy()['filesystem']['allowRead'], [])
+        (self.home / '.claude/config.toml').symlink_to(target)
+        self.assertEqual(self.policy(str(self.bin / 'claude'), '-p', family='claude')['filesystem']['allowRead'], [])
+
+    def test_a_config_link_to_anything_else_opens_nothing(self):
+        main, alt = self.two_codex_installs()
+        link, target, unrecorded = alt / 'config.toml', main / 'config.toml', self.home / '.codex-unrecorded'
+        unrecorded.mkdir(mode=0o700)
+        for path in (target, main / 'auth.json', main / 'other.toml', unrecorded / 'config.toml',
+                     self.home / '.claude/config.toml'):
+            path.write_text('')
+            path.chmod(0o600)
+
+        def allowed():
+            return self.policy(options=('--codex-home', str(alt)))['filesystem']['allowRead']
+
+        self.assertEqual(allowed(), [])  # no config
+        link.write_text('')
+        self.assertEqual(allowed(), [])  # a plain one
+        for path in (main / 'auth.json', main / 'other.toml', unrecorded / 'config.toml',
+                     self.home / '.claude/config.toml'):
+            with self.subTest(path.relative_to(self.home)):
+                link.unlink()
+                link.symlink_to(path)
+                self.assertEqual(allowed(), [])
+        link.unlink()
+        link.symlink_to(target)
+        self.assertEqual(allowed(), [str(target)])  # so each case below is refused for its own reason
+        for mode in (0o620, 0o602):
+            with self.subTest(mode=oct(mode)):
+                target.chmod(mode)
+                self.assertEqual(allowed(), [])
+        target.chmod(0o600)
+        with self.subTest('second name'):
+            os.link(target, main / 'second')
+            self.assertEqual(allowed(), [])
+            (main / 'second').unlink()
+        with self.subTest('another owner'), mock.patch.object(sp.os, 'getuid', return_value=os.getuid() + 1):
+            self.assertIsNone(sp.shared_config('codex', alt, self.home))
+        with self.subTest('missing'):
+            target.unlink()
+            self.assertEqual(allowed(), [])
+        with self.subTest('folder'):
+            target.mkdir()
+            self.assertEqual(allowed(), [])
+
     # 4. Repository files
 
     def test_a_policy_file_in_the_repository_changes_nothing(self):
@@ -809,7 +949,7 @@ class SharedSandboxTest(SandboxFixture):
         command = (str(self.bin / 'agy'), '-p', 'a brief', AGY_SKIP_PERMISSIONS)
         for family in delegate_env.FAMILIES:
             with self.subTest(family=family):
-                self.assertEqual(self.run_wrapper(*command, family=family), (125, 'delegate_env: refused\n'))
+                self.assertEqual(self.run_wrapper(*command, family=family), (125, OUTSIDE_REFUSED))
         self.assertEqual(self.rows('agent'), [])
 
     def test_wrapped_antigravity_accepts_skip_permissions(self):
@@ -843,7 +983,7 @@ class SharedSandboxTest(SandboxFixture):
             ['--settings', '{"enableTerminalSandbox": null}'], ['--settings', str(large)])]
         for family, command in commands:
             with self.subTest(command=command):
-                self.assertEqual(self.run_wrapper(*command, family=family), (125, 'delegate_env: refused\n'))
+                self.assertEqual(self.run_wrapper(*command, family=family), (125, OUTSIDE_REFUSED))
         self.assertEqual(self.rows('agent'), [])
         # A brief that only mentions the flag, and Claude settings that keep the sandbox, run as before.
         brief = f'explain {BYPASS}'
@@ -865,7 +1005,7 @@ class SharedSandboxTest(SandboxFixture):
         perl = ['/usr/bin/perl', '-e', 'exec @ARGV']
         self.assertEqual(self.run_wrapper(*perl, claude, '-p', '--', off, family='claude'), (3, ''))
         for command in ([claude, '-p', off], [claude, '-p', off, '--', 'x'], ['/usr/bin/env', '--', claude, '-p', off]):
-            self.assertEqual(self.run_wrapper(*command, family='claude'), (125, 'delegate_env: refused\n'))
+            self.assertEqual(self.run_wrapper(*command, family='claude'), (125, OUTSIDE_REFUSED))
         self.config()
         self.policy(str(self.bin / 'codex'), 'exec', BYPASS, 'a brief')
 
@@ -890,7 +1030,7 @@ class SharedSandboxTest(SandboxFixture):
         # The user's switch brings back each host's own sandbox, and still refuses the bypass.
         self.source['FNL_SHARED_SANDBOX'] = 'off'
         self.assertEqual(self.run_wrapper(*self.codex()), (3, ''))
-        self.assertEqual(self.run_wrapper(str(self.bin / 'codex'), 'exec', BYPASS), (125, 'delegate_env: refused\n'))
+        self.assertEqual(self.run_wrapper(str(self.bin / 'codex'), 'exec', BYPASS), (125, OUTSIDE_REFUSED))
 
     def test_a_platform_without_a_recorded_run_is_refused(self):
         self.config()
@@ -1023,7 +1163,7 @@ class SharedSandboxTest(SandboxFixture):
         # Security B4 (round 3): the runtime's subtree grant must never become a folder's, so a missing name is
         # created as a private regular file, and `<name>/*` keeps the file writable but denies replacing it.
         self.config()
-        names = ('heavy.lock', 'heavy-intent.lock', *('light-%d.lock' % index for index in range(1, 7)))
+        names = ('heavy.lock', 'heavy-2.lock', 'heavy-intent.lock', *('light-%d.lock' % index for index in range(1, 7)))
         for name in names:
             with contextlib.suppress(FileNotFoundError):
                 (self.root / name).unlink()
@@ -1042,6 +1182,37 @@ class SharedSandboxTest(SandboxFixture):
         self.git('init', '-q', str(self.base / 'other'))
         (self.worktree / '.git').write_text(f'gitdir: {self.base}/other/.git/worktrees/task\n')
         self.assert_refused()
+
+    def test_a_worktree_whose_git_folder_is_missing_is_named_and_another_failure_keeps_its_cause(self):
+        self.config()
+        link = self.worktree / '.git'
+        known = link.read_text()
+        healthy = Path(known.strip()[8:])
+        for name in (self.base / 'old-home/repo/.git/worktrees/task', healthy.with_name('gone')):
+            with self.subTest(name=name.name):
+                link.write_text(f'gitdir: {name}\n')
+                self.assert_refused(cause='missing Git folder')
+        os.chdir(self.main)
+        self.assert_refused(str(self.bin / 'codex'), 'exec', '-C', str(self.worktree), cause='missing Git folder')
+        self.assert_refused(str(self.bin / 'codex'), 'exec', '-C', str(self.base / 'nowhere'), cause='unknown')
+        os.chdir(self.worktree)
+        for text in ('not a git file\n', f'gitdir: {self.base}/old-home/repo/.git/modules/task\n'):
+            link.write_text(text)
+            self.assert_refused(cause='unknown')
+        link.write_text(known)
+        (healthy / 'commondir').rename(healthy / 'kept')
+        self.assert_refused(cause='unknown')
+        (healthy / 'kept').rename(healthy / 'commondir')
+        self.assertIn(str(self.worktree), self.policy()['filesystem']['allowWrite'])
+        self.assertIn('git worktree repair', sp.refusal('missing Git folder'))
+
+    def test_git_worktree_repair_ends_the_refusal_after_the_repository_moved(self):
+        self.config()
+        moved = self.base / 'moved'
+        self.main.rename(moved)
+        self.assert_refused(cause='missing Git folder')
+        self.git('-C', str(moved), 'worktree', 'repair', str(self.worktree))
+        self.assertIn(str(self.worktree), self.policy()['filesystem']['allowWrite'])
 
     def test_a_run_outside_a_checkout_or_pointed_at_another_is_not_wrapped(self):
         self.config()
@@ -1343,7 +1514,8 @@ class SharedSandboxTest(SandboxFixture):
                 other = self.bin / ('agy' if family == 'codex' else 'codex')
                 self.assertEqual(self.run_wrapper(str(other), *command[1:], family=family,
                                                   supervision=['--dispatch-id', DISPATCH], routed=True),
-                                 (125, 'delegate_env: refused\n'))
+                                 (125, 'delegate_env: refused: the child command must start with the '
+                                       'family program found on PATH\n'))
                 self.assertEqual(self.run_wrapper(*command, family=family, supervision=['--dispatch-id', DISPATCH],
                                                   routed=True), (3, PROJECT_SETTINGS_NOTICE))
                 self.assertEqual(self.rows('srt')[-1]['args'][-len(command):], command)
@@ -1423,6 +1595,53 @@ class SharedSandboxTest(SandboxFixture):
             row.pop('ts')
         self.assertEqual(plain, {'event': 'ended', 'id': DISPATCH, 'exit': 3})
         self.assertEqual(wrapped, plain)
+
+
+class SystemFolderOnPathTest(unittest.TestCase):
+    """macOS's own Cryptexes folder is open to every user at the mode level, while SIP refuses writes to it."""
+    FOLDER_MODE = stat.S_IFDIR | 0o777
+
+    def lookup(self, path, folder, mode=FOLDER_MODE, owner=0, writable=False, platform='darwin'):
+        """Run `steps` over a made-up tree in which every folder on the way is root-owned and closed, except `folder`."""
+        modes = {str(parent): (stat.S_IFDIR | 0o755, 0, 0) for parent in Path(path).parents}
+        modes[str(Path(path))] = (stat.S_IFDIR | 0o755, 0, 0)
+        modes[folder] = (mode, owner, 0)
+
+        def fake_lstat(item, **kwargs):
+            kind, uid, gid = modes[str(item)]
+            return os.stat_result((kind, 1, 1, 1, uid, gid, 0, 0, 0, 0))
+        with mock.patch.object(sp.os, 'lstat', side_effect=fake_lstat), \
+                mock.patch.object(sp.os, 'access', return_value=writable), \
+                mock.patch.object(sp.sys, 'platform', platform):
+            return sp.steps(path)
+
+    def test_the_cryptexes_folder_on_the_search_path_is_accepted(self):
+        folder = '/System/Volumes/Preboot/Cryptexes'
+        self.assertEqual(self.lookup(f'{folder}/App/usr/bin', folder)[-1], f'{folder}/App/usr/bin')
+
+    def test_the_same_mode_is_refused_outside_system(self):
+        with self.assertRaisesRegex(ValueError, 'another user can write it'):
+            self.lookup('/opt/cryptexes/App/usr/bin', '/opt/cryptexes')
+
+    def test_the_same_mode_is_refused_when_access_says_writable(self):
+        folder = '/System/Volumes/Preboot/Cryptexes'
+        with self.assertRaisesRegex(ValueError, 'another user can write it'):
+            self.lookup(f'{folder}/App/usr/bin', folder, writable=True)
+
+    def test_the_same_mode_is_refused_when_the_owner_is_not_root(self):
+        folder = '/System/Volumes/Preboot/Cryptexes'
+        with self.assertRaisesRegex(ValueError, 'another user can write it'):
+            self.lookup(f'{folder}/App/usr/bin', folder, owner=os.getuid() + 1)
+
+    def test_the_same_mode_is_refused_on_linux(self):
+        folder = '/System/Volumes/Preboot/Cryptexes'
+        with self.assertRaisesRegex(ValueError, 'another user can write it'):
+            self.lookup(f'{folder}/App/usr/bin', folder, platform='linux')
+
+    @unittest.skipUnless(sys.platform == 'darwin' and os.path.isdir('/System/Cryptexes/App/usr/bin'),
+                         'needs the macOS Cryptexes folder')
+    def test_the_real_cryptexes_bin_folder_on_the_search_path_is_accepted(self):
+        self.assertEqual(sp.steps('/System/Cryptexes/App/usr/bin')[-1], '/System/Volumes/Preboot/Cryptexes/App/usr/bin')
 
 
 if __name__ == '__main__':

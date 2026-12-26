@@ -110,20 +110,92 @@ class EndedLineTest(unittest.TestCase):
         brief.write_text('synthetic brief')
         link = brief.with_name('link.txt')
         link.symlink_to(brief)
-        for flags, suffix in ((options, ()), (options, ('{brief}', '{brief}')),
-                              (('--brief-file', str(link)), ('{brief}',))):
+        placeholder = ': with --brief-file, the child command needs exactly one {brief} argument after the program'
+        unsafe = ': the brief file must be at most 256 KiB and not writable by others'
+        for flags, suffix, reason in ((options, (), placeholder), (options, ('{brief}', '{brief}'), placeholder),
+                                      (('--brief-file', 'brief.txt'), ('{brief}',), ': --brief-file needs an absolute path'),
+                                      (('--brief-file', str(link)), ('{brief}',), '')):
             with self.subTest(flags=flags, suffix=suffix), contextlib.redirect_stderr(io.StringIO()) as err:
                 self.assertEqual(self.run_wrapper('raise SystemExit(9)', options=flags, suffix=suffix), 125)
-                self.assertEqual(err.getvalue(), 'delegate_env: refused\n')
-        for contents, mode in ((b'', 0o600), (b'\xff', 0o600), (b'a' * (256 * 1024 + 1), 0o600),
-                               (b'brief', 0o622), (b'brief', 0o600)):
+                self.assertEqual(err.getvalue(), f'delegate_env: refused{reason}\n')
+        # Undecodable bytes and a hard link are refused outside this script, so their line stays bare.
+        for contents, mode, reason in ((b'', 0o600, ': the brief file is empty, holds a NUL byte or is over 256 KiB'), (b'\xff', 0o600, ''),
+                                       (b'a' * (256 * 1024 + 1), 0o600, unsafe), (b'brief', 0o622, unsafe),
+                                       (b'brief', 0o600, '')):
             brief.write_bytes(contents)
             brief.chmod(mode)
             if contents == b'brief' and mode == 0o600:
                 os.link(brief, brief.with_name('hardlink.txt'))
             with self.subTest(size=len(contents), mode=mode), contextlib.redirect_stderr(io.StringIO()) as err:
                 self.assertEqual(self.run_wrapper('raise SystemExit(9)', options=options, suffix=('{brief}',)), 125)
-                self.assertEqual(err.getvalue(), 'delegate_env: refused\n')
+                self.assertEqual(err.getvalue(), f'delegate_env: refused{reason}\n')
+
+    def test_a_brief_behind_a_parent_link_needs_a_place_only_this_user_can_write(self):
+        self.record_program()
+        base = self.home.parent
+        for name, mode, want in (('private', 0o700, 0), ('shared', 0o777, 125)):
+            folder = base / name
+            (folder / 'inner').mkdir(parents=True, mode=0o700)
+            folder.chmod(mode)
+            for path in ('brief.txt', 'inner/brief.txt'):
+                (folder / path).write_text('synthetic brief')
+            link = base / (name + '-link')
+            link.symlink_to(folder)
+            for path in (link / 'brief.txt', link / 'inner/brief.txt'):
+                with self.subTest(path=str(path.relative_to(base))), contextlib.redirect_stderr(io.StringIO()) as err:
+                    self.write_starts()
+                    self.assertEqual(self.run_wrapper('pass', options=('--brief-file', str(path)), suffix=('{brief}',)), want)
+                    self.assertEqual(err.getvalue(), '' if want == 0 else 'delegate_env: refused: the brief file is '
+                                     'behind a link to a place another user can write\n')
+
+    @unittest.skipUnless(os.path.realpath(tempfile.gettempdir()).startswith(('/private/tmp/', '/private/var/')),
+                         "needs a temporary folder behind macOS's own /tmp or /var link")
+    def test_a_brief_behind_the_links_of_macos_is_read(self):
+        with tempfile.NamedTemporaryFile('w') as brief:
+            brief.write('synthetic brief')
+            brief.flush()
+            path = os.path.realpath(brief.name).removeprefix('/private')
+            self.assertEqual(delegate_env.read_brief(path), 'synthetic brief')
+
+    def test_save_log_without_a_prepared_log_names_the_cause_and_the_fix(self):
+        unprepared = ('delegate_env: refused: --save-log needs a log prepared at the start; record the run with '
+                      'ledger.py start --details, or launch without --save-log\n')
+        elsewhere = ('delegate_env: refused: the log prepared for this run belongs to another checkout; launch from a '
+                     'checkout of the repository the run was recorded for\n')
+        for fields, expected in (
+            ({'slug': 'synthetic-task'}, unprepared),
+            ({'slug': 'synthetic-task', 'log_stem': log_scan.run_log_folder_key(self.home / 'other')}, elsewhere),
+        ):
+            with self.subTest(fields=sorted(fields)):
+                self.starts['codex'] = {'event': 'start', 'id': DISPATCH, 'agent': 'codex', 'model': 'synthetic-model', **fields}
+                self.write_starts()
+                with mock.patch.object(log_scan, 'main_run_log_folder', return_value=self.logs), \
+                        contextlib.redirect_stderr(io.StringIO()) as err:
+                    self.assertEqual(self.run_wrapper('raise SystemExit(9)', options=('--save-log',)), 125)
+                self.assertEqual(err.getvalue(), expected)
+                self.assertFalse(self.logs.exists())
+                self.assertEqual(len(self.lines()), 2)
+
+    def test_the_wrappers_own_refusals_name_their_cause(self):
+        for kwargs, reason in (
+            (dict(options=('--hard-cap-minutes', '0')), '--hard-cap-minutes takes a whole number from 1 to 1440'),
+            (dict(options=('--hard-cap-minutes', 'synthetic-secret')), '--hard-cap-minutes takes a whole number from 1 to 1440'),
+            (dict(options=('--claude-config-dir', '/synthetic')), '--claude-config-dir applies only to --family claude'),
+            (dict(options=('--codex-home', '/synthetic'), family='antigravity'), '--codex-home applies only to --family codex'),
+        ):
+            with self.subTest(kwargs=kwargs), contextlib.redirect_stderr(io.StringIO()) as err:
+                self.assertEqual(self.run_wrapper('raise SystemExit(9)', **kwargs), 125)
+                self.assertEqual(err.getvalue(), f'delegate_env: refused: {reason}\n')
+        with mock.patch.object(sys, 'argv', ['delegate_env.py', '--family', 'codex']), \
+                mock.patch.dict(os.environ, self.source, clear=True), contextlib.redirect_stderr(io.StringIO()) as err:
+            self.assertEqual(delegate_env.main(), 125)
+        self.assertEqual(err.getvalue(), 'delegate_env: refused: no child command after --\n')
+
+    def test_an_error_from_another_module_keeps_the_bare_line(self):
+        with mock.patch.object(delegate_env.run_env, 'environment', side_effect=ValueError('synthetic detail')), \
+                contextlib.redirect_stderr(io.StringIO()) as err:
+            self.assertEqual(self.run_wrapper('raise SystemExit(9)'), 125)
+        self.assertEqual(err.getvalue(), 'delegate_env: refused\n')
 
     def test_save_log_routes_wrapper_refusal_to_the_error_file(self):
         self.starts['codex'].update(slug='synthetic-task', log_stem=log_scan.run_log_folder_key(self.logs))
@@ -201,10 +273,13 @@ class EndedLineTest(unittest.TestCase):
 
     def test_conflicting_or_invalid_argument_id_is_refused_before_launch(self):
         self.record_program()
-        for arg, inherited in [(DISPATCH, 'd20261112-101500-dcba'), ('invalid', None)]:
+        for arg, inherited, reason in [
+            (DISPATCH, 'd20261112-101500-dcba', '--dispatch-id differs from the inherited FNL_DISPATCH_ID'),
+            ('invalid', None, '--dispatch-id is not an id that ledger.py start writes'),
+        ]:
             with contextlib.redirect_stderr(io.StringIO()) as error:
                 self.assertEqual(self.run_wrapper('pass', dispatch=inherited, options=['--dispatch-id', arg]), 125)
-            self.assertEqual(error.getvalue(), 'delegate_env: refused\n')
+            self.assertEqual(error.getvalue(), f'delegate_env: refused: {reason}\n')
             self.assertEqual(len(self.lines()), 2)
 
     def test_argument_id_requires_first_path_executable(self):
@@ -215,7 +290,7 @@ class EndedLineTest(unittest.TestCase):
         self.programs['codex'] = str(other)
         with contextlib.redirect_stderr(io.StringIO()) as error:
             self.assertEqual(self.run_wrapper('pass', options=['--dispatch-id', DISPATCH]), 125)
-        self.assertEqual(error.getvalue(), 'delegate_env: refused\n')
+        self.assertEqual(error.getvalue(), 'delegate_env: refused: the child command must start with the family program found on PATH\n')
         self.assertEqual(len(self.lines()), 2)
 
     def test_dispatch_program_follows_a_versioned_path_upgrade(self):
@@ -267,7 +342,7 @@ class EndedLineTest(unittest.TestCase):
             (dict(options=[*ident, '--']), delimiter),
             (dict(options=ident + cap + ['--']), delimiter),
             (dict(options=ident + cap + ['--family', 'codex']), order),
-            *((dict(options=ident, suffix=[word]), '') for word in
+            *((dict(options=ident, suffix=[word]), ': a wrapper option is repeated inside the child command') for word in
                ('--family', '--family=codex', '--dispatch-id', '--hard-cap-minutes')),
         ]:
             self.write_starts()
@@ -300,7 +375,7 @@ class EndedLineTest(unittest.TestCase):
         self.programs['codex'] = str(alias)
         with contextlib.redirect_stderr(io.StringIO()) as error:
             self.assertEqual(self.run_wrapper('pass', options=['--dispatch-id', DISPATCH]), 125)
-        self.assertEqual(error.getvalue(), 'delegate_env: refused\n')
+        self.assertEqual(error.getvalue(), 'delegate_env: refused: the child command must start with the family program found on PATH\n')
         self.assertEqual(len(self.lines()), 2)
 
     def test_argument_id_only_accepts_the_headless_antigravity_executable(self):
@@ -579,6 +654,20 @@ class EndedLineTest(unittest.TestCase):
                         self.assertEqual(error.getvalue(), 'delegate_env: refused: this review run could not post its '
                                          f'own review; add {flag}\n')
                         self.assertEqual([path for path in self.logs.rglob('*') if path.is_file()], [])
+
+    def test_the_text_of_a_brief_never_counts_as_the_permission_to_post(self):
+        self.record_program()
+        flag = '--dangerously-bypass-approvals-and-sandbox'
+        brief = self.home.parent / 'brief.txt'
+        brief.write_text(flag)
+        self.starts['codex'].update(kind='review')
+        self.write_starts()
+        with mock.patch.object(delegate_env.sandbox_policy, 'configuration', return_value={'desktop': None}), \
+                mock.patch.object(delegate_env.sandbox_policy, 'prepare', side_effect=AssertionError('not refused')), \
+                contextlib.redirect_stderr(io.StringIO()) as error:
+            self.assertEqual(self.run_wrapper('pass', options=('--brief-file', str(brief)), suffix=('{brief}',)), 125)
+        self.assertEqual(error.getvalue(), 'delegate_env: refused: this review run could not post its own review; '
+                         f'add {flag}\n')
 
     def test_borrowed_review_spawns_only_with_the_selected_effort(self):
         self.starts['codex'].update(kind='review', effort='high', pick_query={

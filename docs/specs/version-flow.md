@@ -50,7 +50,7 @@ Two release branches open at once, a missing object, an unreadable setting or a 
 With `--pr` it reads the base branch.
 
 - A Light unit without a raised level is routed to the version review. The refusal shows `Unit review level: Large` for an owner-requested early review. Full units and version fixes follow their normal routes. Unit security is routed only when the router marker adds it.
-- The release pull request: `security` is refused until the full suite is clean at its head, a later round on the fixes included. `code` is refused while the unit reviews cover every commit; uncovered commits are listed and only they are routed.
+- On the release pull request, every review waits for a clean full suite at its head. Routing defaults to the kinds the merge gate requires. An explicit `--kind` can select from that set. When code review is due, the router lists the commits still to review.
 
 ### `merge_check.py`
 
@@ -58,11 +58,11 @@ Both modes hold only when the checkout's `origin` is the repository named and it
 
 - **Unit mode** (base is a release branch): [Grouped units](setup-default.md#grouped-units) need a clean merge and passing build or syntax evidence. An owner-requested `Unit review level: Large` brings review forward. Full units need reviews by content and passing reported checks. The line `security: at the version` says where that review is.
 - **Version mode** (head is a release branch, base is the default branch):
-  1. **Coverage.** Every non-merge commit in `base..head` lies in the reviewed range of a merged pull request into that release branch with a counted review of each kind its files need, security excepted. A merge commit counts when its tree is the one `git merge-tree` computes, or differs only in `CHANGELOG.md` with both sides' entries kept. What is left is listed by commit and needs a code review on the release pull request.
+  1. **Coverage.** A merged unit covers its non-merge commits with counted reviews of the kinds its files need, with security at the version. A merge commit counts when its tree is the one `git merge-tree` computes, or differs only in `CHANGELOG.md` with both sides' entries kept. A counted earlier code approval on the release pull request covers `base..reviewed head`, including reviewed merge resolutions. The reviewed head must be an ancestor of the current head and already contain the current base. Every part of a split must approve. The local ledger must tie the approvals to independent reviewers at the reviewed head, with the same family, model and kind checks as the independent gate. A later code `REWORK`, an owner exception, or missing evidence provides no earlier coverage. A counted code approval at the current head covers the remaining commits.
   2. **Tests.** A full run at the head with no new failure: the batch receipt over every test module, or passing hosted checks where `hosted-ci` is on. A matching local receipt of `checks.py run` at the head also counts when no batch receipt exists there. With local receipts enabled, every check of the approved list must run and pass, including in repositories that use other test runners. The local check list receipt does not count for `--auto-merge`.
-  3. **Security.** A counted security review at the head: a whole review, every part of one split, or a fix round over such a review ("Version reviews in parts").
+  3. **Review kinds.** Security needs a counted review at the current head through a whole review, a complete split or a qualifying fix round ("Version reviews in parts"). Code is due for gaps in coverage. The whole version's changed files supply the remaining kinds, including UI for diagrams. A valid router marker can add kinds. The merge check, `--kinds`, the router and the review brief use this set.
 
-  Changed files come from local Git, not from the host's comparison, which stops at 300 files. `--independent` and `--auto-merge` apply to each unit review that coverage counts, so one same-family review in the version turns auto-merge off for it.
+  Changed files come from local Git. `--independent` and `--auto-merge` apply to each unit review that coverage counts, so one same-family review in the version turns auto-merge off for it. Author evidence reuses parsed commit data within the existing object lookup budget and refuses when reading the range exceeds it.
 
   The local Git deadline starts with 120 seconds and renews at the start of each merged unit and after the last unit. If a local Git read runs out of time, the merge check reports `UNKNOWN` with the timeout reason.
 - **Changelog.** `review_carry.py` reads an `Unreleased` section whose entries stand outside a `###` group, so a base merge that only joins changelog entries keeps its reviews.
@@ -85,7 +85,7 @@ After a security fix the head moves, and the parts that approved do not run agai
 
 - `select_tests.py --all` prints every test module for the release branch.
 - `heavy_run.py run --batch` over the full list on any branch other than the release branch prints one note that the full suite belongs to the version test stage (advisory). It still runs.
-- `review_brief.py` writes `Stage: <stage>`, and for a fix pull request limits the scope to the fix. `brief_check.py` refuses a review brief whose kinds do not fit its stage.
+- `review_brief.py` writes `Stage: <stage>`. For a code round with a counted release baseline, the brief and `review_route.py --rounds` use the delta from that reviewed head. Security uses its fix-round rules. `brief_check.py` accepts docs and UI alongside the other version review kinds.
 - Hosted CI of this repository: a pull request into a release branch runs the light checks; the test shards run on a pull request into the default branch. The required check passes without shards only when the base is a release branch.
 
 ## Release scale and proportion

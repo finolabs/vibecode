@@ -545,6 +545,13 @@ class AwayDecisionTest(AfkBase):
         self.assertFalse(afk.screened('ordinary text'))
         self.assertTrue(afk.screened('ordinary\u200b text'))
 
+    def test_screened_refuses_control_and_leading_format_characters(self):
+        afk = self.load()
+        for char in ('\x00', '\x08', '\x1b[31m', '\x7f', '\x85', '\u202e', '\ufeff'):
+            with self.subTest(char=ascii(char)):
+                self.assertTrue(afk.screened(char + 'ordinary text'))
+        self.assertFalse(afk.screened('ordinary\ttext\r\nsecond line\n'))  # the layout of an ordinary text file
+
     def test_packet_check_caps_drops_and_counts(self):
         self.setup_config(SETUP + '- Excerpts leave the machine: yes\n')
         status, output = self.invoke('packet-check', '--file', str(self.packet([self.excerpt(n) for n in range(8)])))

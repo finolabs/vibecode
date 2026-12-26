@@ -36,6 +36,9 @@ LIMIT = 65536
 HEAVY = Path(__file__).resolve().parent / "heavy_run.py"  # the heavy-job lock checks.py also launches through
 GRACE = 10  # seconds of reading after the wrapper exits, and of margin past its own deadline handling
 HEAVY_GRACE = 20  # heavy_run.py's own wait after its deadline: TERM to KILL, then KILL to giving up
+TOTAL = 540  # seconds for all tests with their waits, so the whole command fits a host's 10-minute command limit
+STOPPED = ("verify_claim: stopped at its time limit while %s; no pass was written. Run the same command again, "
+           "without --again: tests that passed at this head are reused.")
 NOT_RUN = {"75": "heavy-job lock wait cap", "76": "the command already passed", "77": "a pause is active"}  # heavy_run.py's reserved exits
 
 
@@ -153,15 +156,25 @@ def signal_group(pid, number):
         pass
 
 
-def run_test(argv, checkout, timeout, label="verify test", *, again=False):
+def wait_cause(output):
+    """What heavy_run.py waited for when it gave up, from its own `no test ran:` line, as fixed words."""
+    found = re.search(r"^no test ran: (load|memory|free memory|the wait cap)?", output, re.M)
+    return "waiting for " + {"load": "load", "memory": "memory", "free memory": "memory",
+                             "the wait cap": "load, memory or the heavy-job lock"}.get(found and found[1], "the heavy-job lock")
+
+
+def run_test(argv, checkout, timeout, label="verify test", *, again=False, within=None):
     """Launch one test through heavy_run.py's machine-wide lock, in the form checks.py uses, with `timeout` seconds as
     its maximum run time. No shell. Past the combined output cap the run fails, but the verifier sends no signal: a
     TERM could reach the wrapper before it installs its handler and leave the test unsupervised. Reading goes on and
     discards the output until the wrapper exits, at the latest at its own deadline, and the wrapper gets KILL only when
     it outlives `timeout` plus its own deadline handling (HEAVY_GRACE) plus GRACE after the cap. Reading never blocks:
     at end of output it waits for the wrapper, and it stops GRACE seconds after the wrapper exited even when a stray
-    descendant still holds the pipe."""
+    descendant still holds the pipe. `within` caps the wait and the test together, in seconds; a wrapper that outlives it
+    and its own deadline handling gets KILL too."""
     launch = [sys.executable, "-I", str(HEAVY), "run", "--label", label, "--max-minutes", repr(timeout / 60)]
+    if within is not None:
+        launch.extend(("--total-seconds", repr(within)))
     if again:
         launch.extend(("--again", "verify_claim --again"))
     env = run_env.environment()
@@ -169,7 +182,8 @@ def run_test(argv, checkout, timeout, label="verify test", *, again=False):
         env["FNL_SHARED_SANDBOX_RUN"] = ""
     process = subprocess.Popen([*launch, "--", *argv], cwd=checkout, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                start_new_session=True, env=env)
-    chunks, total, over, kill_at, exited_at, ended = [], 0, False, None, None, False
+    chunks, total, over, exited_at, ended = [], 0, False, None, False
+    kill_at = None if within is None else time.monotonic() + within + HEAVY_GRACE + GRACE
     selector = selectors.DefaultSelector()
     try:
         selector.register(process.stdout, selectors.EVENT_READ)
@@ -180,7 +194,7 @@ def run_test(argv, checkout, timeout, label="verify test", *, again=False):
                 exited_at = now
             if exited_at is not None and (ended or now >= exited_at + GRACE):
                 break  # the wrapper is gone; a descendant outside its group may keep the pipe open
-            if over and exited_at is None and now >= kill_at:
+            if kill_at is not None and exited_at is None and now >= kill_at:
                 signal_group(process.pid, signal.SIGKILL)  # the wrapper outlived its own deadline handling
             if ended:
                 time.sleep(0.05)  # end of output: a child can close stdout and keep running under the wrapper
@@ -194,7 +208,8 @@ def run_test(argv, checkout, timeout, label="verify test", *, again=False):
                 continue
             total += len(chunk)
             if total > LIMIT and not over:
-                over, kill_at = True, now + timeout + HEAVY_GRACE + GRACE  # no TERM: the wrapper keeps supervising
+                over = True  # no TERM: the wrapper keeps supervising
+                kill_at = min(kill_at or float("inf"), now + timeout + HEAVY_GRACE + GRACE)
             if not over:
                 chunks.append(chunk)
         process.wait()
@@ -358,7 +373,8 @@ def run_verification(brief, base, head, dispatch, checkout, source, answers, tim
         with refusal_stage("invalid receipt storage"):
             retire(dispatch)
     diff = record.git(checkout, "diff", "--no-ext-diff", "--no-textconv", "--stat", base, head, "--")
-    outputs, tests_passed, waited = [], True, False
+    outputs, tests_passed, waited, stopped = [], True, False, None
+    deadline = time.monotonic() + TOTAL - HEAVY_GRACE - GRACE  # leaves the last wrapper its own deadline handling
     reused = not again and dispatch is not None and receipt_covers(brief["tests"], dispatch, head, checkout)
     if reused:  # the worker's own recorded run stands in for the rerun; the receipt below is written as before
         for index in range(1, len(brief["tests"]) + 1):
@@ -388,24 +404,36 @@ def run_verification(brief, base, head, dispatch, checkout, source, answers, tim
         if evidence := recorded(argv, passes):
             reuse_pass(index, evidence)
             continue
+        within = deadline - time.monotonic()
+        if stopped or within <= 0:
+            mechanical, waited, stopped = False, True, stopped or "the tests were running"
+            items.append((f"WAIT test {index}: no test ran (time limit)", True))
+            outputs.append(f"Test {index}: WAIT\n")
+            continue
         try:
             passed, output, code = ((False, "Test names heavy_run.py; list the bare command; refused", "refused")
                                     if names_wrapper(argv) else run_test(argv, checkout, timeout, f"verify test {index}",
-                                                                         **run_options))
+                                                                         within=within, **run_options))
         except OSError:
             passed, output, code = False, "Test executable unavailable", "unavailable"
         if code == "76" and not again and (evidence := recorded(argv, record.recorded_passes())):
             reuse_pass(index, evidence)
             continue
-        wait = code in NOT_RUN
+        if code in ("75", "124") and time.monotonic() >= deadline:
+            stopped = wait_cause(output) if code == "75" else "the tests were running"
+        wait = code in NOT_RUN or stopped is not None
         if wait:  # heavy_run.py maps a command's own reserved exit to 1
             mechanical, waited = False, True
-            items.append((f"WAIT test {index}: no test ran ({NOT_RUN[code]})", True))
+            why = "the test did not finish (time limit)" if code == "124" else (
+                "no test ran (time limit)" if stopped else f"no test ran ({NOT_RUN[code]})")
+            items.append((f"WAIT test {index}: {why}", True))
         else:
             check(f"test {index}", passed, f"exit={code}")
             tests_passed &= passed
         items.extend((line, wait or not passed) for line in output.removesuffix("\n").split("\n"))
         outputs.append(f"Test {index}: {'WAIT' if wait else 'PASS' if passed else 'FAIL'}\n{output}")
+    if stopped:
+        items.append((STOPPED % stopped, True))
     check("final head", checkout_head() == head, head)
     check("final checkout", clean(), "no test-induced changes")
     evidence = json.dumps({"head": head, "diff_summary": diff, "test_results": outputs}, ensure_ascii=False)

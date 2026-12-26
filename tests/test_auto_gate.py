@@ -1,10 +1,15 @@
 """Auto gate state safety, with a synthetic account home only."""
 
+# select-tests: reads scripts/*
+import ast
+import builtins
 import hashlib
 import importlib.util
 import json
 import os
+import re
 import shutil
+import subprocess
 import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
@@ -277,3 +282,81 @@ class AutoGateStateTest(unittest.TestCase):
         with self.assertRaises(OSError):
             self.gate.start_allowed(self.key)
         self.assertFalse((self.repo / (self.key + ".json")).exists())
+
+
+SYSTEM_PYTHON = "/usr/bin/python3"
+
+
+def hook_modules():
+    """Every script a host manifest or `launch_hook.sh` runs, with the modules in `scripts/` that they import."""
+    scripts = ROOT / "scripts"
+    names = {path.stem for path in scripts.glob("*_hook.py")}  # setup installs some of these outside the manifests
+    for manifest in ROOT.glob(".*-plugin/hooks.json"):
+        names.update(re.findall(r"/scripts/(\w+)\.py", manifest.read_text()))
+    pending = sorted(names)
+    while pending:
+        for node in ast.walk(ast.parse((scripts / (pending.pop() + ".py")).read_text())):
+            found = ([alias.name for alias in node.names] if isinstance(node, ast.Import) else
+                     [node.module] if isinstance(node, ast.ImportFrom) and node.module else [])
+            new = {name for name in found if (scripts / (name + ".py")).is_file()} - names
+            names |= new
+            pending += sorted(new)
+    return sorted(names)
+
+
+def evaluated_unions(source):
+    """Lines with a `|` between types that Python 3.9 would evaluate: an annotation without the future import, or
+    any other expression, such as an alias, that joins a built-in type or None."""
+    tree = ast.parse(source)
+    lazy = any(isinstance(node, ast.ImportFrom) and node.module == "__future__"
+               and any(alias.name == "annotations" for alias in node.names) for node in tree.body)
+
+    def unions(node):
+        return [part for part in ast.walk(node) if isinstance(part, ast.BinOp) and isinstance(part.op, ast.BitOr)]
+
+    def typed(node):
+        return (isinstance(node, ast.Constant) and node.value is None
+                or isinstance(node, ast.Name) and isinstance(getattr(builtins, node.id, None), type)
+                or isinstance(node, ast.Subscript) and typed(node.value))
+
+    annotations = [part for node in ast.walk(tree) for part in (getattr(node, "annotation", None), getattr(node, "returns", None))
+                   if part is not None]
+    inside = {id(part) for annotation in annotations for part in unions(annotation)}
+    lines = {part.lineno for part in unions(tree) if id(part) not in inside and (typed(part.left) or typed(part.right))}
+    if not lazy:
+        lines |= {part.lineno for annotation in annotations for part in unions(annotation)}
+    return sorted(lines)
+
+
+class OldestPythonTest(unittest.TestCase):
+    def test_hook_scripts_evaluate_no_type_union(self):
+        modules = hook_modules()
+        self.assertLessEqual({"auto_gate_hook", "auto_gate", "auto_gate_bash", "shell_writes", "session_start"}, set(modules))
+        found = {name: lines for name in modules
+                 if (lines := evaluated_unions((ROOT / "scripts" / (name + ".py")).read_text()))}
+        self.assertEqual(found, {})
+
+    def test_the_union_check_separates_evaluated_from_lazy(self):
+        future = "from __future__ import annotations\n"
+        for source, lines in (("x: int | None = None", [1]), ("def f(a: 'int | None', b: str | Path): pass", [1]),
+                              ("def f() -> tuple | None: pass", [1]), ("Alias = list[int] | None", [1]),
+                              (future + "Alias = Path | None", [2]), (future + "x: int | None = None", []),
+                              ("flags = os.O_RDONLY | os.O_NOFOLLOW", []), ("x: 'int | None' = None", [])):
+            with self.subTest(source=source):
+                self.assertEqual(evaluated_unions(source), lines)
+
+    def test_hook_scripts_import_on_the_system_python(self):
+        try:
+            version = subprocess.run([SYSTEM_PYTHON, "-I", "-c", "import sys; print(sys.version_info[:2] == (3, 9))"],
+                                     capture_output=True, text=True, timeout=30, env={})
+        except OSError:
+            version = None
+        if version is None or version.stdout.strip() != "True":
+            self.skipTest("no Python 3.9 at " + SYSTEM_PYTHON)
+        code = ("import importlib, sys\nsys.path.insert(0, sys.argv[1])\nfor name in sys.argv[2:]:\n"
+                "    try:\n        importlib.import_module(name)\n"
+                "    except Exception as error:\n        print(name, type(error).__name__)\n")
+        with tempfile.TemporaryDirectory() as home:
+            result = subprocess.run([SYSTEM_PYTHON, "-I", "-B", "-c", code, str(ROOT / "scripts"), *hook_modules()],
+                                    capture_output=True, text=True, timeout=60, cwd=home, env={"HOME": home})
+        self.assertEqual((result.returncode, result.stdout), (0, ""), result.stderr[-500:])

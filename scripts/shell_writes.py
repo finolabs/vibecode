@@ -6,6 +6,7 @@ import re
 import warnings
 from dataclasses import dataclass, field, replace
 from pathlib import Path
+from typing import Optional
 
 
 INPUT_LIMIT = 64 * 1024
@@ -47,7 +48,7 @@ class Writes:
     opaque: bool = False
     moves: bool = False
     harmless: bool = True
-    placement: tuple | None = None
+    placement: Optional[tuple] = None  # not `tuple | None`: Python 3.9 evaluates it
     unlisted: bool = False
 
     @property

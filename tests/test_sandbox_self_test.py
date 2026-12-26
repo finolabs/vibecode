@@ -1,9 +1,12 @@
 """The self-test before a wrapped Claude Code run (docs/specs/sandbox-reliability.md, part B), with a fake `claude`."""
+import contextlib
 import json
 import os
 from pathlib import Path
+import signal
 import stat
 import sys
+import time
 import unittest
 from unittest import mock
 
@@ -202,6 +205,68 @@ class SelfTestTest(shared.SandboxFixture):
             self.assertIsNone(st.output([sys.executable, '-c', 'import time; time.sleep(30)'], {}, str(self.base)))
         self.assertEqual(started[0].returncode, -9)
         self.assertIsNone(st.output([str(self.base / 'absent')], {}, str(self.base)))
+
+    def call(self, code, seconds=20):
+        with mock.patch.object(st, 'SECONDS', seconds):
+            return st.output([sys.executable, '-c', code], {}, str(self.base))
+
+    def test_output_over_the_limit_is_a_failed_call_without_a_hang(self):
+        write = 'import os\nfor _ in range(64): os.write(1, b"x" * 1024)\n'
+        self.assertEqual(len(self.call(write) or b''), 64 * 1024)
+        self.assertIsNone(self.call(write + 'os.write(1, b"x")'))
+        started = time.monotonic()
+        self.assertIsNone(self.call(write + 'os.write(1, b"x")\nimport time; time.sleep(30)', seconds=8))
+        self.assertLess(time.monotonic() - started, 6)
+
+    def test_a_group_whose_leader_already_exited_is_stopped(self):
+        # The leader starts a child that outlives it, with stdout closed and with stdout still open.
+        for stdout, seconds in (('subprocess.DEVNULL', 20), ('None', 2)):
+            with self.subTest(stdout=stdout):
+                note = self.base / 'child-pid'
+                self.call('import subprocess, sys\n'
+                          f'child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], stdout={stdout})\n'
+                          f'open({str(note)!r}, "w").write(str(child.pid))', seconds)
+                pid = int(note.read_text())
+                self.addCleanup(self.stop, pid)
+                deadline = time.monotonic() + 3
+                while self.alive(pid) and time.monotonic() < deadline:
+                    time.sleep(0.05)
+                self.assertFalse(self.alive(pid), 'a process of the group still runs')
+
+    @staticmethod
+    def alive(pid):
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return False
+        return True
+
+    @staticmethod
+    def stop(pid):
+        with contextlib.suppress(ProcessLookupError):
+            os.kill(pid, signal.SIGKILL)
+
+    def test_the_call_outside_never_runs_below_a_shared_temporary_folder(self):
+        folders = []
+
+        def output(argv, env, cwd):
+            folders.append(Path(cwd))
+            return json.dumps(LOGIN)
+        sandbox = mock.Mock(prefix=[], writable=[])
+        own = self.base / 'own'
+        own.mkdir(mode=0o700)
+        for outside, platform, parent in (({'TMPDIR': str(self.base)}, 'darwin', self.base), ({}, 'darwin', own),
+                                          ({'TMPDIR': ''}, 'darwin', own), ({}, 'linux', None)):
+            with self.subTest(names=sorted(outside), platform=platform), \
+                    mock.patch.object(st, 'output', side_effect=output), \
+                    mock.patch.object(st.sandbox_policy, 'check_programs'), \
+                    mock.patch.object(sys, 'platform', platform), \
+                    mock.patch.object(os, 'confstr', return_value=str(own)), \
+                    mock.patch.object(Path, 'mkdir', autospec=True) as made, mock.patch.object(st.shutil, 'rmtree'):
+                folders.clear()
+                self.assertEqual(st.attempt(sandbox, ['claude'], {}, outside, self.base, can_renew=True), st.LOGIN)
+                self.assertEqual([call.args[0].parent for call in made.call_args_list], [parent] if parent else [])
+                self.assertEqual(len(folders), 3 if parent else 1)
 
 
 if __name__ == '__main__':

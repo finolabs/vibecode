@@ -66,6 +66,47 @@ class LedgerTest(unittest.TestCase):
         self.run_ledger('finish', dispatch, '--outcome', 'blocked', '--blocked-by', 'login')
         self.assertEqual(self.records()[-1]['blocked_by'], 'login')
 
+    def test_finish_records_a_quota_end_only_beside_accepted_or_rejected(self):
+        dispatch = self.run_ledger(*START).stdout.strip()
+        refused = self.run_ledger("finish", dispatch, "--outcome", "quota", "--ended-on-quota", check=False)
+        self.assertIn("--ended-on-quota goes only with --outcome accepted or rejected", refused.stderr)
+        self.assertEqual(len(self.records()), 1)
+        self.run_ledger("finish", dispatch, "--outcome", "accepted", "--accept-unverified", "--reason", "posted",
+                        "--ended-on-quota")
+        self.assertIs(self.records()[-1]["ended_on_quota"], True)
+        dispatch = self.run_ledger(*START).stdout.strip()
+        self.run_ledger("finish", dispatch, "--outcome", "rejected")
+        self.assertNotIn("ended_on_quota", self.records()[-1])
+
+    def test_branch_without_checkout_refuses_a_checkout_on_another_branch(self):
+        repo = Path(self.dir.name).resolve() / "branch-repo"
+        env = {**self.env, "PATH": os.defpath, "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull}
+        git = lambda *args: subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True, env=env)
+        repo.mkdir()
+        git("init", "-q", "-b", "main")
+        git("-c", "user.name=Synthetic Author", "-c", "user.email=author@example.com", "commit", "--allow-empty",
+            "-qm", "Base")
+        def start(*args):
+            return subprocess.run([sys.executable, "-I", str(LEDGER), *START, *args], cwd=repo, env=env,
+                                  capture_output=True, text=True)
+        refused = start("--branch", "feature/synthetic")
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertIn("--checkout", refused.stderr)
+        self.assertNotIn("feature/synthetic", refused.stderr)
+        self.assertFalse(self.path.exists())
+        # The documented flow (the future worktree), an explicit current checkout and its own branch all still start.
+        worktree = repo.parent / "future"
+        for args in (("--branch", "feature/synthetic", "--checkout", str(worktree)),
+                     ("--branch", "feature/synthetic", "--checkout", "."), ("--branch", "main"), ()):
+            with self.subTest(args=args[:1] + args[2:3]):
+                done = start(*args)
+                self.assertEqual(done.returncode, 0, done.stderr)
+        identity = lambda path: hashlib.sha256(os.fsencode(path)).hexdigest()
+        self.assertEqual([record["checkout_id"] for record in self.records()],
+                         [identity(worktree), identity(repo), identity(repo), identity(repo)])
+        git("checkout", "-q", "--detach")
+        self.assertNotEqual(start("--branch", "main").returncode, 0)
+
     def test_scan_message_follows_a_successful_append(self):
         spec = importlib.util.spec_from_file_location('fixture_ledger', LEDGER)
         ledger = importlib.util.module_from_spec(spec)
@@ -863,6 +904,57 @@ class LedgerTest(unittest.TestCase):
         self.assertIn("no eligible", result.stderr)
         self.assertFalse(self.path.exists())
 
+    def gateway_matrix(self):
+        from tests.decision_matrix_fixture import machine
+        (self.path.parent / 'host.md').write_text(machine(present=('claude', 'codex')))
+        path = self.path.parent / 'decision-matrix.json'
+        candidates = [
+            {'install': 'claudegw', 'model': 'vendor-test', 'effort': 'medium'},
+            {'install': 'claudealt', 'model': 'vendor-test', 'effort': 'medium'},
+            {'install': 'codex', 'model': 'gpt-6.2-sol', 'effort': 'medium'},
+        ]
+        path.write_text(json.dumps({'schema': 1, 'consent': '2026-12-07', 'installs': {
+            'claudegw': {'levels': [1, 5], 'gateway': ['vendor-test']},
+            'claudealt': {'levels': [1, 5], 'gateway': ['vendor-test']},
+            'codex': {'levels': [1, 5]},
+        }, 'rows': {'implement.feature': {'1-4': candidates, '5': {'plan': True, 'run': candidates}}}}))
+        path.chmod(0o600)
+
+    def gateway_start(self, project, install='claudegw', *, check=True):
+        family, model = ('codex', 'gpt-6.2-sol') if install == 'codex' else ('claude', 'vendor-test')
+        return self.run_ledger(*START, '--project', project, '--agent', family, '--install', install,
+                               '--model', model, '--effort', 'medium', check=check)
+
+    def test_gateway_start_is_machine_wide_until_finish_or_staleness(self):
+        self.gateway_matrix()
+        first = self.gateway_start('first').stdout.strip()
+        refused = self.gateway_start('second', check=False)
+        self.assertEqual(refused.returncode, 1)
+        self.assertEqual(refused.stdout, '')
+        self.assertEqual(refused.stderr, f'ledger: refused: gateway install claudegw has an open dispatch {first}\n')
+        self.assertEqual(len(self.records()), 1)
+        self.gateway_start('second', 'claudealt')
+        self.gateway_start('first', 'codex')
+        self.gateway_start('second', 'codex')
+        self.run_ledger('finish', first, '--outcome', 'cancelled')
+        second = self.gateway_start('second').stdout.strip()
+        rows = self.records()
+        rows[-1]['ts'] = (datetime.now(timezone.utc) - timedelta(hours=2)).isoformat()
+        self.assertEqual(rows[-1]['id'], second)
+        self.path.write_text(''.join(json.dumps(row) + '\n' for row in rows))
+        self.gateway_start('third')
+
+    def test_concurrent_starts_of_one_gateway_append_only_one_dispatch(self):
+        from concurrent.futures import ThreadPoolExecutor
+        self.gateway_matrix()
+        with ThreadPoolExecutor(max_workers=2) as workers:
+            starts = [workers.submit(self.gateway_start, project, check=False) for project in ('first', 'second')]
+            winner, refused = sorted((start.result() for start in starts), key=lambda result: result.returncode)
+        self.assertEqual((winner.returncode, refused.returncode), (0, 1))
+        ident = winner.stdout.strip()
+        self.assertEqual(refused.stderr, f'ledger: refused: gateway install claudegw has an open dispatch {ident}\n')
+        self.assertEqual([row['id'] for row in self.records()], [ident])
+
     def borrowed_review_matrix(self, selected=3, security_effort="high"):
         from tests.decision_matrix_fixture import machine
         (self.path.parent / "host.md").write_text(machine(present=("claude", "codex")))
@@ -880,6 +972,25 @@ class LedgerTest(unittest.TestCase):
         return [*START, "--kind", "review", "--review-kind", "code", "--pick-kind", "code-review",
                 "--author", "claude", "--selected-level", "3", "--install", "codexalt",
                 "--model", "gpt-6.2-sol", "--effort", "high"]
+
+    def test_advise_start_keeps_a_named_install_through_a_recent_block(self):
+        from tests.decision_matrix_fixture import machine
+        (self.path.parent / "host.md").write_text(machine(present=("claude", "codex")))
+        path = self.path.parent / "decision-matrix.json"
+        path.write_text(json.dumps({"schema": 1, "consent": "2026-12-07", "installs": {
+            "claude": {"levels": [1, 5]}, "codexalt": {"levels": [1, 5]}},
+            "rows": {"advisor": {"1-5": [{"install": "codexalt", "model": "gpt-6.2-sol", "effort": "medium"}]}}}))
+        path.chmod(0o600)
+        argv = [*START, "--kind", "advise", "--coordinator", "claude", "--install", "codexalt",
+                "--model", "gpt-6.2-sol", "--effort", "medium"]
+        dispatch = self.run_ledger(*argv).stdout.strip()
+        self.run_ledger("finish", dispatch, "--outcome", "blocked", "--blocked-by", "login")
+        refused = self.run_ledger(*argv, check=False)
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertIn("recent run blocked (login)", refused.stderr)
+        self.assertEqual(len(self.records()), 2)
+        self.run_ledger(*argv, "--named", "codexalt")
+        self.assertEqual((self.records()[-1]["event"], self.records()[-1]["install"]), ("start", "codexalt"))
 
     def test_borrowed_start_records_exact_confirmed_cell_and_original_level(self):
         args = self.borrowed_review_matrix()
@@ -1378,7 +1489,7 @@ else:
     def test_start_branch_is_validated_and_never_stored(self):
         result = self.run_ledger(*START, "--branch", "a..b", check=False)
         self.assertEqual(result.returncode, 2)
-        self.run_ledger(*START, "--branch", "feature/synthetic")
+        self.run_ledger(*START, "--branch", "feature/synthetic", "--checkout", ".")
         self.assertNotIn("feature/synthetic", self.path.read_text())
 
     def test_bind_head_binds_the_current_head_for_review_routing(self):

@@ -71,6 +71,94 @@ class InstructionsWriteTest(unittest.TestCase):
                 self.assertEqual(self.run_cli("preview", "--target", str(self.home / target),
                                               "--content-file", str(draft))[0], code)
 
+    def record(self, claude=(), codex=(), *, raw=None):
+        """Synthetic canonical machine settings that record these install folders."""
+        root = self.home / ".finolabs/vibecode"
+        root.mkdir(parents=True, exist_ok=True, mode=0o700)
+        root.parent.chmod(0o700)
+        entries = lambda folders: [{"label": f"alt{number}", "folder": str(folder)} for number, folder in enumerate(folders)]
+        area = {"enabled": True, "date": "2026-12-01", "agents": ["claude", "codex"], "claude_configs": entries(claude),
+                "codex_homes": [{"label": "default", "folder": str(self.home / ".codex")}, *entries(codex)]}
+        path = root / "settings.json"
+        path.write_text(json.dumps({"schema": 1, "converted": "2026-12-01", "quota_probe": area}) if raw is None else raw)
+        path.chmod(0o600)
+        return path
+
+    def test_recorded_installs_with_any_folder_name_are_written_after_approval(self):
+        claude, codex = self.home / ".claudealt", self.home / ".codexalt"
+        for folder in (claude, codex):
+            folder.mkdir()
+        self.record([claude], [codex])
+        for target in (claude / "CLAUDE.md", codex / "AGENTS.md", codex / "AGENTS.override.md"):
+            with self.subTest(target=target.name):
+                digest, _ = self.preview(target)
+                self.assertFalse(target.exists())
+                self.assertEqual(self.apply(digest)[0], 1)
+                self.assertEqual(self.apply(digest, "--yes")[0], 0)
+                self.assertEqual(target.read_text(), self.content.read_text())
+
+    def test_a_legacy_host_config_records_installs_too(self):
+        claude = self.home / ".claudealt"
+        claude.mkdir()
+        self.record().unlink()
+        host = self.home / ".finolabs/vibecode/host.md"
+        host.write_text(f"## Quota probe\n\n- Quota probe: on\n- Date: 2026-12-01\n- Agents: claude\n- Claude config: alt: {claude}\n")
+        host.chmod(0o600)
+        self.preview(claude / "CLAUDE.md")
+
+    def test_other_folders_and_file_names_stay_refused_beside_recorded_installs(self):
+        claude, codex, other = self.home / ".claudealt", self.home / ".codexalt", self.home / ".codexother"
+        nested, link = self.home / "nested/.claudealt", self.home / ".claudelink"
+        for folder in (claude, codex, other, nested):
+            folder.mkdir(parents=True)
+        link.symlink_to(claude)
+        gone, outside = self.home / ".claudegone", self.outside / ".codexalt"
+        outside.mkdir()
+        self.record([claude, nested, link, gone], [codex, outside])
+        self.preview(claude / "CLAUDE.md")
+        for target in (other / "AGENTS.md", claude / "AGENTS.md", claude / "settings.json", codex / "CLAUDE.md",
+                       codex / "config.toml", codex / "rules/AGENTS.md", nested / "CLAUDE.md", link / "CLAUDE.md",
+                       gone / "CLAUDE.md", outside / "AGENTS.md"):
+            with self.subTest(target=str(target.relative_to(self.home.parent))):
+                self.refused("preview", "--target", str(target), "--content-file", str(self.content))
+
+    def test_a_recorded_folder_owned_by_another_user_is_refused(self):
+        claude = self.home / ".claudealt"
+        claude.mkdir()
+        self.record([claude])
+        real = os.lstat
+
+        def lstat(path, **options):
+            info = real(path, **options)
+            if str(path) != str(claude):
+                return info
+            fields = list(info)
+            fields[4] += 1
+            return os.stat_result(fields)
+        with mock.patch.object(os, "lstat", side_effect=lstat):
+            self.refused("preview", "--target", str(claude / "CLAUDE.md"), "--content-file", str(self.content))
+
+    def test_unusable_settings_and_overrides_record_no_install(self):
+        claude = self.home / ".claudealt"
+        claude.mkdir()
+        target = ("preview", "--target", str(claude / "CLAUDE.md"), "--content-file", str(self.content))
+        self.refused(*target)
+        self.record(raw="{")
+        self.refused(*target)
+        path = self.record([claude])
+        path.chmod(0o644)
+        self.refused(*target)
+        path.chmod(0o600)
+        digest, _ = self.preview(claude / "CLAUDE.md")
+        self.record()
+        self.refused("apply", "--digest", digest, "--yes")
+        self.assertEqual(list(claude.iterdir()), [])
+        override = self.outside / "host.md"
+        override.write_text(f"## Quota probe\n\n- Quota probe: on\n- Date: 2026-12-01\n- Agents: claude\n- Claude config: alt: {claude}\n")
+        with mock.patch.dict(os.environ, {"ORCHESTRATION_HOST_CONFIG": str(override), "CLAUDE_CONFIG_DIR": str(claude),
+                                          "HOME": str(self.outside)}):
+            self.refused(*target)
+
     def run_cli(self, *args):
         out, err = io.StringIO(), io.StringIO()
         with mock.patch.object(sys, "argv", [str(SCRIPT), *args]), contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):

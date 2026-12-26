@@ -1052,6 +1052,128 @@ class SharedQuotaTest(unittest.TestCase):
         self.assertEqual(qp.quota_state([marker], "codex", configured={"default"}), "out")
 
 
+class VersionAuthorEvidenceTest(unittest.TestCase):
+    def test_ten_ranges_share_one_object_budget_across_worktrees(self):
+        repo = VersionRepository(self)
+        tree = repo.git("rev-parse", "HEAD^{tree}")
+        history = [repo.base]
+        for number in range(20):
+            history.append(repo.git("commit-tree", tree, "-p", history[-1], "-m",
+                                    f"Change {number}\n\nCo-Authored-By: Codex <noreply@example.com>"))
+        linked = repo.root.parent / "linked"
+        repo.git("worktree", "add", "--detach", str(linked), history[-1])
+        _, common = route.git_dirs(repo.root)
+        costs = []
+        with mock.patch.dict(route.spent, {"bytes": 0}):
+            for oid in history:
+                route.git_object(common, oid)
+                costs.append(route.spent["bytes"])
+        with mock.patch.object(route, "MAX_LOOKUP_BYTES", costs[-1]), mock.patch.dict(route.spent, {"bytes": 0}):
+            for index in range(11, 21):
+                base, head = history[index - 1:index + 1]
+                checkout = repo.root if index % 2 else linked
+                self.assertEqual(route.author_evidence(checkout, bound(head, "codex"), base=base, head=head)[0],
+                                 ("codex",))
+                self.assertEqual(route.spent["bytes"], costs[index])
+
+    def test_shared_history_matches_cold_reads_in_both_orders(self):
+        repo = VersionRepository(self)
+        tree = repo.git("rev-parse", "HEAD^{tree}")
+        good = repo.git("commit-tree", tree, "-p", repo.base, "-m",
+                        "Good\n\nCo-Authored-By: Claude Opus 5.5 <noreply@example.com>")
+        malformed = repo.git("commit-tree", tree, "-p", good, "-m",
+                             "Malformed\n\nCo-Authored-By: Unknown <noreply@example.com>")
+        final = repo.git("commit-tree", tree, "-p", malformed, "-m",
+                         "Final\n\nCo-Authored-By: Codex <noreply@example.com>")
+        ranges = [(malformed, final, bound(final, "codex")), (repo.base, good, bound(good, "claude")),
+                  (good, malformed, bound(malformed, "codex"))]
+        script = """
+import json
+import sys
+
+sys.path.insert(0, sys.argv[1])
+import review_route as route
+
+answers = []
+for base, head, ledger in json.loads(sys.argv[3]):
+    try:
+        answers.append(route.author_evidence(sys.argv[2], ledger, base=base, head=head))
+    except ValueError as error:
+        answers.append(str(error))
+print(json.dumps([answers, route.spent["bytes"]]))
+"""
+
+        def read(cases):
+            run = subprocess.run([sys.executable, "-I", "-c", script, str(ROOT / "scripts"), str(repo.root),
+                                  json.dumps(cases)], cwd=repo.root, env=repo.env, check=True, capture_output=True,
+                                 text=True)
+            return json.loads(run.stdout)
+
+        cold = [read([case]) for case in ranges]
+        expected = [answers[0] for answers, _ in cold]
+        self.assertEqual([expected[0][0], expected[1][0], expected[2]],
+                         [["codex"], ["claude"], "unverified or conflicting trailers"])
+        for order in (range(3), reversed(range(3))):
+            indexes = list(order)
+            answers, cost = read([ranges[index] for index in indexes])
+            self.assertEqual(answers, [expected[index] for index in indexes])
+            self.assertEqual(cost, cold[0][1])
+
+    def test_commit_evidence_stays_with_its_common_folder(self):
+        repo = VersionRepository(self)
+        other = repo.root.parent / "other"
+        repo.git("clone", "--no-hardlinks", "--quiet", str(repo.root), str(other))
+        tree = repo.git("rev-parse", "HEAD^{tree}")
+        head = repo.git("commit-tree", tree, "-p", repo.base, "-m",
+                        "Local change\n\nCo-Authored-By: Codex <noreply@example.com>")
+        ledger = bound(head, "codex")
+        with mock.patch.dict(route.spent, {"bytes": 0}):
+            expected = route.author_evidence(repo.root, ledger, base=repo.base, head=head)
+            with self.assertRaisesRegex(ValueError, "missing object"):
+                route.author_evidence(other, ledger, base=repo.base, head=head)
+            source = repo.root / ".git" / "objects" / head[:2] / head[2:]
+            target = other / ".git" / "objects" / head[:2] / head[2:]
+            target.parent.mkdir(exist_ok=True)
+            target.write_bytes(source.read_bytes())
+            self.assertEqual(route.author_evidence(other, ledger, base=repo.base, head=head), expected)
+            spent = route.spent["bytes"]
+            self.assertEqual(route.author_evidence(other, ledger, base=repo.base, head=head), expected)
+            self.assertEqual(route.spent["bytes"], spent)
+
+    def test_long_history_fits_a_single_read_of_each_commit(self):
+        repo = VersionRepository(self)
+        tree = repo.git("rev-parse", "HEAD^{tree}")
+        base = head = repo.base
+        commits = [head]
+        merge_heads = []
+        for number in range(110):
+            base = repo.git("commit-tree", tree, "-p", base, "-m", f"Base change {number}")
+            head = repo.git("commit-tree", tree, "-p", head, "-m",
+                            f"Release change {number}\n\nCo-Authored-By: Codex <noreply@example.com>")
+            commits.extend((base, head))
+            head = repo.git("commit-tree", tree, "-p", head, "-p", base, "-m", f"Merge base {number}")
+            commits.append(head)
+            merge_heads.append(head)
+        reviewed = repo.git("rev-parse", f"{head}^1")
+        ledger = bound(reviewed, "codex")
+        _, common = route.git_dirs(repo.root)
+        # Scale the byte limit to this fixture's real loose-object costs.
+        with mock.patch.dict(route.spent, {"bytes": 0}):
+            for oid in commits:
+                route.git_object(common, oid)
+            unique_bytes = route.spent["bytes"]
+        for budget in (unique_bytes, unique_bytes - 1):
+            route._commit_evidence.cache_clear()
+            with self.subTest(budget=budget), mock.patch.object(route, "MAX_LOOKUP_BYTES", budget), \
+                    mock.patch.dict(route.spent, {"bytes": 0}):
+                args = dict(base=base, head=head, carried=[merge_heads[-1], reviewed])
+                if budget == unique_bytes:
+                    self.assertEqual(route.author_evidence(repo.root, ledger, **args)[0], ("codex",))
+                else:
+                    with self.assertRaisesRegex(ValueError, "object lookup budget"):
+                        route.author_evidence(repo.root, ledger, **args)
+
+
 class LocalEvidenceTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

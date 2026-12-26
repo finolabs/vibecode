@@ -633,7 +633,7 @@ def added_kinds(body):
     return added | ({"ui"} if match.group(3) == "yes" else set())
 
 
-def independent_families(pr, kinds=("code", "security"), carry=None):
+def independent_families(pr, kinds=("code", "security"), carry=None, *, root=None, ledger_text=None):
     """{"authors": the pull request's verified author families, "posted": families with an accepted review dispatch at
     the head}, from the local ledger and the commits (docs/specs/routing-resolver.md decisions 8 and 9); None when
     either cannot be read. Never a routing pick: who would review now is not who reviewed.
@@ -649,9 +649,10 @@ def independent_families(pr, kinds=("code", "security"), carry=None):
         import review_config
         # One ledger snapshot for both checks, so a line appended between them cannot pair an older author set with a
         # newer review (round 15 of PR 418).
-        ledger_text = review_route.read_ledger()
+        if ledger_text is None:
+            ledger_text = review_route.read_ledger()
         carried = carry()[0] if carry is not None else ()
-        authors, ranks = review_route.author_evidence(Path.cwd(), ledger_text, base=pr.get("baseRefOid"),
+        authors, ranks = review_route.author_evidence(root or Path.cwd(), ledger_text, base=pr.get("baseRefOid"),
                                                       head=pr["headRefOid"], carried=carried)
         # Keyed by each dispatch's evidence family and model (`review_route.dispatch_evidence`, part E8), the same
         # reading the round baseline uses: a review whose evidence family is `unknown` matches no marker.
@@ -1632,9 +1633,9 @@ def evaluate_reviews(pr, can_write, kinds, *, independent=False, families=None, 
     return ok, lines, carried, approved_heads
 
 
-def review_kinds(pr, floor, allow_add, *, light=False):
+def review_kinds(pr, floor, allow_add, *, light=False, version=False):
     kinds = floor | (added_kinds(pr.get("body")) if allow_add else set())
-    return kinds - {"docs"} if not light and "code" in kinds else kinds
+    return kinds - {"docs"} if not (light or version) and "code" in kinds else kinds
 
 
 def owner_exception_approval(lines):
@@ -1685,7 +1686,7 @@ def evaluate(pr, can_write, lane_ok=None, *, adopted, independent=False, familie
     check_review_pages(pr.get("comments"), pr.get("reviews"))
     lines = [f"head {head}"]
     floor = set(CODE) if required is None else set(required)
-    kinds = review_kinds(pr, floor, mode == "unit" or (mode != "version" and adopted), light=light_check is not None)
+    kinds = review_kinds(pr, floor, mode is not None or adopted, light=light_check is not None, version=mode == "version")
     lines.append(kinds_line(kinds, list(reasons or [])
                             + ([f"added by the router marker: {','.join(k for k in KIND_ORDER if k in kinds - floor)}"]
                                if kinds - floor else [])))
@@ -1990,6 +1991,12 @@ def local_floor(git, files):
     return required_kinds(files, read, lambda path, side: by_path[path][side][0])
 
 
+def version_floor(file_kinds, uncovered):
+    """Security at the release head, file kinds, and code for gaps in coverage."""
+    kinds = file_kinds - ({"code", "docs"} if uncovered or "code" in file_kinds else set())
+    return kinds | ({"code", "security"} if uncovered else {"security"})
+
+
 PULL_LIST_LIMIT = 1000
 OPEN_PULL_FIELDS = "number,baseRefName,headRefName,isDraft,isCrossRepository"
 
@@ -2042,6 +2049,37 @@ def unit_reviews(pr, repo, root, git, can_write, *, independent=False, history=N
     if not ok or (carried and not unit_checks(pr, carried=True)[0]):
         return set(), lines
     return heads, lines
+
+
+def version_review_base(git, root, pr, can_write, ledger_text=None):
+    """An independently approved earlier code round on this release PR, or None."""
+    from review_carry import Unreadable
+    from review_pr import attempts
+
+    base, head = release_refs(pr)
+    check_review_pages(pr.get("comments"))
+    earlier = max((item for item in attempts(pr["comments"], can_write, "code")
+                   if item["head"] != head or item["verdict"] == "REWORK"),
+                  key=lambda item: (item["created"], item["verdict"] == "REWORK", item["index"]), default=None)
+    if earlier is None or earlier["verdict"] != "APPROVE":
+        return None
+    named = earlier["head"]
+    try:
+        # The current base must already be in the reviewed history. A main update after the
+        # review supplies no carry, even before the release branch merges it.
+        if not git.is_ancestor(named, head) or not git.is_ancestor(base, named):
+            return None
+    except Unreadable:
+        return None
+    if named == base:
+        return None
+    previous = dict(pr, headRefOid=named)
+    carry = (lambda: carry_heads(previous, root)) if can_write(login(pr)) else None
+    families = independent_families(previous, {"code"}, carry=carry, root=root, ledger_text=ledger_text)
+    if not valid_families(families):
+        return None
+    ok, lines, _, _ = evaluate_reviews(previous, can_write, {"code"}, independent=True, families=families)
+    return named if ok and not owner_exception_approval(lines) else None
 
 
 def version_coverage(git, root, repo, pr, can_write, *, independent=False, history=None):
@@ -2099,6 +2137,8 @@ def version_coverage(git, root, repo, pr, can_write, *, independent=False, histo
         covered.update(oid for oid in evidence if len(by_oid[oid]) < 2)
 
     git.renew_deadline()
+    if covered != by_oid.keys() and (named := version_review_base(git, root, pr, can_write)):
+        covered.update(reviewed_range(base, {named}))
     uncovered = [oid for oid in by_oid if oid not in covered]
     notes.extend(f"BLOCK independent unit reviews: #{number} has coverage without independent approval"
                  for number, commits in non_independent if (commits - covered) & by_oid.keys())
@@ -2262,6 +2302,7 @@ def run_gate(args):
                 files_cache.append(local_compare(git, pr))
                 uncovered, coverage_lines = version_coverage(git, root, args.repo, pr, can_write,
                                                              independent=args.independent, history=history)
+                file_kinds, file_reasons = local_floor(git, files_cache[0][0])
             coverage_lines.extend(f"note  uncovered commit: {oid[:12]}" for oid in uncovered)
             if not (args.lane or args.kinds):
                 units = open_pulls(args.repo, pr["headRefName"])
@@ -2292,7 +2333,7 @@ def run_gate(args):
             """The review kinds the changed files need; a list that cannot be read is code + security (decision 1),
             except under --auto-merge, where an incomplete inventory is unknown (docs/specs/auto-merge.md)."""
             if mode == "version":
-                return {"security", "code"} if uncovered else {"security"}, ["version coverage"]
+                return version_floor(file_kinds, uncovered), ["version coverage", *file_reasons]
             if light_level:
                 kinds, reasons = light_floor
                 return kinds - {"security"}, [f"{light_level} light unit", *reasons]
@@ -2317,8 +2358,8 @@ def run_gate(args):
         if args.lane or args.kinds:
             print(f"head {pr['headRefOid']}")
             kinds, reasons = floor()
-            if mode == "unit":
-                kinds = review_kinds(pr, kinds, True, light=bool(light_level))
+            if mode:
+                kinds = review_kinds(pr, kinds, True, light=bool(light_level), version=mode == "version")
             print(kinds_line(kinds, reasons))
             if mode == "unit":
                 print("security: at the version")
@@ -2338,7 +2379,8 @@ def run_gate(args):
             raise Unknown("the pull request body could not be read")
         adopted = adoption_at(args.repo, pr.get("baseRefOid"))[0]
         required, reasons = floor()
-        kinds = review_kinds(pr, required, mode == "unit" or (mode != "version" and adopted), light=bool(light_level))
+        kinds = review_kinds(pr, required, mode is not None or adopted, light=bool(light_level),
+                             version=mode == "version")
         reviewed = [kind for kind in ("code", "security", "docs") if kind in kinds]
         walk = []
 
@@ -2555,11 +2597,6 @@ def tied_commits(pr, review_route, objects):
     project = ledger_project()
     if project is None:
         return NOT_CHECKED % "unknown project"  # never other projects' records
-    ours = {r.get("id") for r in records if r.get("event") == "start" and r.get("project") == project}
-    if sum(1 for r in records if r.get("project") == project
-           or (r.get("event") == "finish" and r.get("id") in ours)) > ROUTE_RECORDS:
-        return NOT_CHECKED % "more than 2,000 ledger records"
-
     def below(oid):
         """`oid` and its ancestors inside the range, with the commits just outside it that they reach."""
         seen, pending = set(), [oid]
@@ -2591,28 +2628,47 @@ def tied_commits(pr, review_route, objects):
             return None
 
     oldest = min(times.values())
-    tied = set()
-    pairs = review_route.ledger_pairs(records)
-    for position, start in pairs.items():
+    branch = pr.get("headRefName")
+    branch = (hashlib.sha256(("refs/heads/" + branch).encode("utf-8")).hexdigest()[:12]
+              if isinstance(branch, str) else None)
+    dispatches, keeps = [], []
+    # Pair against the whole bounded ledger so a repeated start or finish cannot turn into
+    # valid evidence after filtering. Only candidates for this PR spend the Git work budget.
+    for position, start in review_route.ledger_pairs(records).items():
         finish = records[position]
         end = finish.get("head")
         if (start.get("kind") != "implement" or start.get("project") != project
                 or not isinstance(end, str) or not re.fullmatch(r"[0-9a-f]{40}", end)):
             continue
         head0 = start.get("head0")
-        if isinstance(head0, str) and re.fullmatch(r"[0-9a-f]{40}", head0):
+        if not isinstance(head0, str) or not SHA.fullmatch(head0):
+            head0 = None
+        finished = epoch(finish.get("ts"))
+        anchored = (head0 is not None and (end in parents or head0 in parents
+                                           or (branch is not None and start.get("branch") == branch)))
+        if not anchored and finished is not None and finished < oldest:
+            continue
+        dispatches.append((end, head0, start.get("ts")))
+        if 2 * len(dispatches) > ROUTE_RECORDS:
+            return NOT_CHECKED % "more than 2,000 ledger records"
+    for keep in records:
+        start = keep.get("head")
+        if (keep.get("event") == "keep" and keep.get("project") == project
+                and isinstance(start, str) and re.fullmatch(r"[0-9a-f]{40}", start)
+                and (start in parents or start == merge_base or (branch is not None and keep.get("branch") == branch))):
+            keeps.append(start)
+            if 2 * len(dispatches) + len(keeps) > ROUTE_RECORDS:
+                return NOT_CHECKED % "more than 2,000 ledger records"
+
+    tied = set()
+    for end, head0, started in dispatches:
+        if head0 is not None:
             covered = in_range(end)
             if covered:
                 tied |= covered - in_range(head0)
             continue
-        finished = epoch(finish.get("ts"))
-        if finished is not None and finished < oldest:
-            continue  # without head0, a dispatch that ended before the range's oldest commit ties none of them
-        began = epoch(start.get("ts"))
+        began = epoch(started)
         tied |= {oid for oid in in_range(end) if began is not None and times[oid] >= began}
-    branch = pr.get("headRefName")
-    branch = (hashlib.sha256(("refs/heads/" + branch).encode("utf-8")).hexdigest()[:12]
-              if isinstance(branch, str) else None)
     reach = {oid: below(oid) - {oid} for oid in agent}
     frontier = set().union(*reach.values()) - parents.keys()
     ancestry = {}
@@ -2625,13 +2681,7 @@ def tied_commits(pr, review_route, objects):
             ancestry[keep_head, commit] = git("merge-base", "--is-ancestor", keep_head, commit, codes=(0, 1))[0] == 0
         return ancestry[keep_head, commit]
 
-    for keep in records:
-        start = keep.get("head")
-        if (keep.get("event") != "keep" or keep.get("project") != project
-                or not isinstance(start, str) or not re.fullmatch(r"[0-9a-f]{40}", start)):
-            continue
-        if not (start in parents or start == merge_base or (branch is not None and keep.get("branch") == branch)):
-            continue
+    for start in keeps:
         if start in parents:
             tied |= {oid for oid in agent if start in reach[oid]}
         else:  # a proper ancestor through a commit just outside the range

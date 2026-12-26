@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-"""Read-only setup evidence; no host commands, network, or credential files."""
+"""Read-only setup evidence; no host commands, network, or credential files.
+
+With the auto gate on, it starts the hook launcher's Python once to see whether the gate loads there."""
 
 import datetime
 import json
@@ -8,6 +10,7 @@ import re
 import shutil
 import shlex
 import stat
+import subprocess
 import sys
 from pathlib import Path
 
@@ -1524,6 +1527,55 @@ def install_rows(home, active, snap):
     return result
 
 
+# The interpreters scripts/launch_hook.sh tries, in its order, and its macOS exception: the system Python is a stub
+# that can prompt to install the Command Line Tools when they are absent.
+SYSTEM_PYTHON = "/usr/bin/python3"
+HOOK_PYTHONS = ("/opt/homebrew/bin/python3", "/usr/local/bin/python3", SYSTEM_PYTHON)
+MACOS_FOLDER = "/System/Library/CoreServices"
+TOOLS_PYTHON = "/Library/Developer/CommandLineTools/usr/bin/python3"
+GATE_SECONDS = 2
+# Imports only: the hook decides nothing until its main() runs.
+GATE_LOAD = ("import sys; print('%d.%d.%d' % sys.version_info[:3], flush=True); sys.path.insert(0, sys.argv[1]); "
+             "import auto_gate_hook, auto_gate, auto_gate_bash, shell_writes, host_write_policy, settings; print('loaded')")
+
+
+def hook_python():
+    """The interpreter launch_hook.sh would run hooks with, or None."""
+    for path in HOOK_PYTHONS:
+        if path == SYSTEM_PYTHON and os.path.isdir(MACOS_FOLDER) and not os.access(TOOLS_PYTHON, os.X_OK):
+            continue
+        if os.access(path, os.X_OK):
+            return path
+    return None
+
+
+def auto_gate_evidence(setting, scripts=Path(__file__).resolve().parents[3] / "scripts"):
+    """With the setting on, whether the gate's modules import under the launcher's Python; runs no hook."""
+    if setting != "on":
+        return []
+    if not (scripts / "auto_gate_hook.py").is_file():
+        return [item("auto gate", "unverified", "on; the plugin's hook scripts are not beside this skill, so not checked")]
+    python = hook_python()
+    if python is None:
+        return [item("auto gate", "missing", "on, but the hook launcher finds no Python, so the gate makes no decision; "
+                     "install Python 3.9 or later")]
+    try:
+        result = subprocess.run([python, "-I", "-B", "-c", GATE_LOAD, str(scripts)], stdin=subprocess.DEVNULL,
+                                capture_output=True, text=True, timeout=GATE_SECONDS, cwd="/",
+                                env={"HOME": str(dr.account_home()), "PATH": "/usr/bin:/bin"})
+        lines = result.stdout.split()
+    except subprocess.TimeoutExpired:
+        return [item("auto gate", "unverified", f"on; loading it with {python} did not finish in {GATE_SECONDS} seconds")]
+    except (OSError, UnicodeError):
+        lines = []
+    if not lines or not re.fullmatch(r"\d+\.\d+\.\d+", lines[0]):
+        return [item("auto gate", "missing", f"on, but {python} does not run, so the gate makes no decision")]
+    if result.returncode or lines[1:] != ["loaded"]:
+        return [item("auto gate", "missing", f"on, but it does not load on Python {lines[0]} ({python}), so the gate "
+                     "makes no decision; run /update")]
+    return [item("auto gate", "ok", f"on; loads on Python {lines[0]} ({python}); decisions not exercised")]
+
+
 def heavy_gate_evidence(folder, found):
     import heavy_gate_setup as gate
 
@@ -1896,6 +1948,7 @@ def collect(payload=False):
             retired_evidence([*user_context, *context], reader=context_read),
             *renamed_evidence([*user_context, *context], reader=context_read),
             *standing_relay_evidence(context, reader=context_read),
+            *auto_gate_evidence(settings["auto_gate"]),
             item("effective settings", "ok", "delegation mode=" + settings["delegation_mode"] +
                  "; routing=" + settings["routing"] + "; auto gate=" + settings["auto_gate"] +
                  "; load guard=" + load_guard + "; shared sandbox=" + sandbox +

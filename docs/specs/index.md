@@ -36,7 +36,8 @@
 | [Release 0.3.6: scope](release-0.3.6.md) | released; tagged v0.3.6 on 2026-12-04; a real upgrade from 0.3.5 on a user's machine remains unverified. |
 | [Release 0.3.7: scope](release-0.3.7.md) | released; tagged v0.3.7 on 2026-12-04; a real upgrade from 0.3.6 on a user's machine remains unverified. |
 | [Release 0.4.0: scope](release-0.4.0.md) | released; tagged on 13/12/2026; see post-tag evidence. |
-| [Release 0.4.3](release-0.4.3.md) | in progress; units, release documents and diagrams merged; suite, reviews and owner approval open. |
+| [Release 0.4.4](release-0.4.4.md) | in progress; release documents and diagrams merged; the last unit, suite, reviews and owner approval are open. |
+| [Release 0.4.3](release-0.4.3.md) | released |
 | [Release 0.4.2](release-0.4.2.md) | in progress; units merged, release documents prepared. |
 | [Release 0.4.1](release-0.4.1.md) | in progress; units are merged and the version and changelog are prepared. Review, full-suite evidence and owner approval to merge and tag are pending. |
 | [Controlled A/B evaluation](ab-eval.md) | draft; for 0.4.1; owner decisions 12/12/2026 (Opus 5.5, delegation off, N = 5, US$400 cap); the helper `scripts/ab_eval.py` exists with its offline commands and fixture tests only, and the commands that launch runs, run acceptance tests, build packets and dispatch reviews are not built yet; no task case, preflight, pilot or paid run yet, and each run still needs the owner's yes. |
@@ -77,6 +78,7 @@
 | [Parallel agent instances](parallel-instances.md) | implemented; shared helper, setup, SessionStart, dashboard, CI copy group and documentation are integrated locally; targeted verification is recorded in the spec, while live-host scheduling and UI behavior remain unverified. The dashboard page was removed in 0.4.0. |
 | [Dashboard metrics](dashboard-metrics.md) | implemented; in 0.3.5; owner decision 01/12/2026: four metrics (model x effort scorecard, quota spent per dispatch, merge gate outcomes, heavy-job queue); ledger fields, three usage events and four dashboard panes, split into packages P0 (schema and the setup and status disclosures, a prerequisite for every writer) to P4; seven owner decisions settled (01/12/2026). The dashboard page was removed in 0.4.0. |
 | [Heavy-job guard and test scope](heavy-jobs.md) | implemented; `heavy_run.py`, the opt-in gate, its installer and the setup question; default load limit 25 (owner, 2026-11-23). |
+| [A second heavy job by free memory, and one machine-wide run per gateway install](heavy-memory-slots.md) | accepted; in 0.4.4 (owner decision, 26/12/2026: a second heavy job may run when free memory allows it, and a gateway install that serves a local model runs once per machine). |
 | [Agent levels](agent-levels.md) | implemented; retired in 0.3.1: `## Agent levels` is no longer read and `levels_setup.py` is removed; the matrix is the only source of levels, and `matrix_setup.py migrate` the only reader left. |
 | [README standard and release checklist](readme-standard.md) | implemented; shipped in 0.2.6 (pull request 268): `plugin-packaging` standard, checklist and `readme_check.py` wired into `versioning`; the owner kept the README's unpublished name (2026-11-13). |
 | [Auto-merge](auto-merge.md) | implemented; in 0.3.5; owner decisions 2026-11-30: opt-in standing merge authority at user and project scope, `merge_check.py --auto-merge`, `auto_merge.py` reader and local record; rule approved 2026-11-30. |

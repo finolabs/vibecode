@@ -78,7 +78,8 @@ agent that reads credential **files** it can reach (see rule 2, residual risk).
    unrecognized escape forms and C1 controls give `not_scanned` for a log and `rule_1_unreadable` for a brief.
    One leading BOM is stripped with raw offsets and line numbers preserved. Logs check both the text with
    other Unicode format characters present and with them removed, and display the characters escaped.
-   Brief lint still refuses them.
+   Brief lint still refuses them. Every scan also checks the text without the other characters that show
+   nothing: U+034F, the Hangul fillers and variation selectors.
    CR/LF token wrapping and other split-value
    evasions remain outside these rules. Output contains fixed kinds, file and raw line number, and a
    variable name only if it matches rule 2 and is not itself secret-shaped: known prefixes or all-caps

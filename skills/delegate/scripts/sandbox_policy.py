@@ -9,6 +9,7 @@ try:
     import fcntl
 except ImportError:
     raise ImportError("finolabs-vibecode needs POSIX file APIs (pwd, fcntl) and supports macOS and Linux; on Windows run it under WSL.") from None
+from fnmatch import fnmatchcase
 import hashlib
 import json
 import os
@@ -32,15 +33,17 @@ UNAVAILABLE = 'delegate_env: refused: the shared sandbox is on but could not be 
 # `unknown`; no exception text, path, argument or environment value ever reaches the line an agent reads.
 CAUSES = ('another checkout', 'another install', 'unknown install', 'srt changed', 'policy refused', 'missing command',
           'unsupported', 'unsupported platform, data root or HOME', 'refused settings', 'not executable',
-          'output outside sandbox', 'nested sandbox', 'login blocked in the sandbox', 'self-test failed in the sandbox')
+          'output outside sandbox', 'nested sandbox', 'login blocked in the sandbox', 'self-test failed in the sandbox',
+          'missing Git folder')
 FIX = {'another checkout': 'start the run from inside the checkout it works on',
+       'missing Git folder': "run git worktree repair with the worktree's path from the main checkout",
        'output outside sandbox': "write the last message under the run's worktree or the data root's logs/",
        'nested sandbox': 'use the shared-sandbox form in references/agents/codex.md',
        'login blocked in the sandbox': 'finish the run with --outcome blocked --blocked-by login, then route again',
        'self-test failed in the sandbox': 'finish the run with --outcome blocked --blocked-by sandbox, then route again'}
 REPORT = 'do not turn the sandbox off: report this line to the user, who can run /setup doctor'
 # The heavy-job lock files `heavy_run.py` opens in the plugin's fixed folder: each one writable, never the folder.
-LOCK_FILES = ('heavy.lock', 'heavy-intent.lock', *(f'light-{index}.lock' for index in range(1, 7)))
+LOCK_FILES = ('heavy.lock', 'heavy-2.lock', 'heavy-intent.lock', *(f'light-{index}.lock' for index in range(1, 7)))
 # Linux joins when a recorded run proves the policy there: `srt` expands a `**` deny once, at launch, so a project
 # settings folder created later in a nested folder would stay writable.
 PLATFORMS = ('darwin',)
@@ -94,6 +97,7 @@ SYSTEM_ROOTS = Path('/etc/ssl/cert.pem')
 # One small file each program opens for writing in every session and cannot work without, though it only writes the
 # same content again. Other sessions read it, so it is put back when a run leaves anything else there.
 KEPT_FILE = {'codex': 'installation_id', 'antigravity': 'antigravity-cli/bin/agentapi'}
+AGY_TEMPORARY = '.agentapi.?*.tmp'  # one name with a nonempty random part, never a subtree
 # Every shell of a run reads this first. macOS `mktemp` takes the account's shared folder, not TMPDIR, unless told.
 SHELL = ('mktemp() { case " $* " in *XXX*) command mktemp "$@";; *) command mktemp -p "$TMPDIR" "$@";; esac; }\n'
          if sys.platform == 'darwin' else '')
@@ -376,16 +380,30 @@ def config_folder(family, argv, env, home):
     return folder
 
 
+def checkout_dirs(path):
+    """`git_metadata.checkout_dirs`, naming the case where a worktree's `.git` file leads to a folder that is gone."""
+    try:
+        return git_metadata.checkout_dirs(path)
+    except FileNotFoundError:
+        path = Path(os.path.abspath(path))
+        dot = next((folder / '.git' for folder in (path, *path.parents) if os.path.lexists(folder / '.git')), None)
+        if dot is not None and dot.is_file():
+            git = Path(os.path.abspath(dot.parent / git_metadata.bounded(dot, 4096).decode().strip()[len('gitdir: '):]))
+            if git.parent.name == 'worktrees' and not os.path.lexists(git):
+                raise ValueError('missing Git folder') from None
+        raise
+
+
 def checkout(argv):
     """(worktree, git folder, common folder) of the working folder; a run pointed at another checkout is refused."""
-    found = git_metadata.checkout_dirs(os.getcwd())
+    found = checkout_dirs(os.getcwd())
     for index, item in enumerate(argv):
         target = None
         if item in ('-C', '--cd', '--cwd') and index + 1 < len(argv):
             target = argv[index + 1]
         elif item.startswith(('--cd=', '--cwd=')):
             target = item.split('=', 1)[1]
-        if target is not None and git_metadata.checkout_dirs(target)[0] != found[0]:
+        if target is not None and checkout_dirs(target)[0] != found[0]:
             raise ValueError('another checkout')
     return found
 
@@ -454,6 +472,34 @@ def installs(family, home):
     import quota_probe
     recorded = quota_probe.canonical_config(inventory=True).get(family, {}).get('configs', {})
     return [home / DEFAULT_FOLDER[family], *(Path(folder) for folder in recorded.values() if folder)]
+
+
+def shared_config(family, config, home):
+    """The `config.toml` of another recorded Codex install that this install's own is a link to, or None. A run may read
+    that one file; one that another user can write, or that has a second name, stays hidden with the rest."""
+    link = config / 'config.toml'
+    if family != 'codex' or not link.is_symlink():
+        return None
+    target = Path(os.path.realpath(link))
+    if target not in [folder / 'config.toml' for folder in installs('codex', home) if folder != config]:
+        return None
+    try:
+        info = os.lstat(target)
+    except OSError:
+        return None
+    safe = (stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid() and not info.st_mode & 0o022
+            and info.st_nlink == 1)
+    return target if safe else None
+
+
+def hidden_config(family, config, body):
+    """Whether this Codex install's `config.toml` is a link to a place that its policy, `body`, hides."""
+    link, files = config / 'config.toml', body['filesystem']
+    if family != 'codex' or not link.is_symlink():
+        return False
+    target = os.path.realpath(link)
+    return (any(inside(target, folder) for folder in files['denyRead'])
+            and not any(inside(target, path) for path in files['allowRead']))
 
 
 def every_writable(settings, home, root):
@@ -528,6 +574,11 @@ def policy(family, config, settings, home, root, found, temporary, dispatch=None
                 inside(kept_file, folder) or inside(folder, kept_file.parent) and agy for folder in write):
             raise ValueError('refused writable path')  # nothing else in Antigravity's folder of programs is writable
         write.append(kept_file)
+        if agy:
+            pattern = kept_file.with_name(AGY_TEMPORARY)
+            write.append(pattern)
+            # srt also reads a glob literally when a path with that spelling exists.
+            deny.append(pattern / '*')
     # `srt` makes these writable for every command; the rule does not.
     shared = Path(os.path.realpath('/tmp')) / 'claude'
     if inside(temporary, shared):
@@ -548,6 +599,8 @@ def policy(family, config, settings, home, root, found, temporary, dispatch=None
     hidden += map(Path, settings['read_denied'])
     readable = [path for path in (config, worktree, common, temporary) if any(path != item and item in path.parents
                                                                              for item in hidden)]
+    shared_file = shared_config(family, config, home)
+    readable += [shared_file] if shared_file else []
     hosts = dict.fromkeys((API_HOST, *PROVIDER_HOSTS[family], *settings['hosts']))
     denied = PUSH_HOSTS - ({PUSH_HOST} & set(hosts))
     return {
@@ -601,6 +654,11 @@ def steps(path):
         info = os.lstat(folder)
         return stat.S_ISDIR(info.st_mode) and info.st_uid == 0 and bool(info.st_mode & stat.S_ISVTX)
 
+    def system(folder, info):
+        # macOS's Cryptexes folders under /System are open to all by mode, yet SIP refuses every write to them.
+        return (sys.platform == 'darwin' and stat.S_ISDIR(info.st_mode) and info.st_uid == 0
+                and folder.startswith('/System/') and not os.access(folder, os.W_OK))
+
     rest, current, passed, links = list(Path(path).parts[1:]), '/', [], 0
     while rest:
         name = rest.pop(0)
@@ -623,7 +681,7 @@ def steps(path):
             rest = [*(target.parts[1:] if target.is_absolute() else target.parts), *rest]
             current = '/' if target.is_absolute() else current
             continue
-        if open_to_others(info) and not shared(item):
+        if open_to_others(info) and not shared(item) and not system(item, info):
             raise ValueError('another user can write it')
         current = item
     if shared(current):
@@ -777,21 +835,29 @@ def remove_state(name):
 class KeptFile:
     """The one file a run may rewrite although other sessions of the program read it. Runs of one install overlap, so
     its state from before the first of them is in the private state folder until the last one ends. Every run puts that
-    state back, and the next run does it for one that was killed."""
+    state back, and the next run does it for one that was killed. Only a run with no live peers removes temporary
+    files."""
 
-    def __init__(self, path):
+    def __init__(self, path, *, temporary_pattern=None):
         self.path, self.shared = path, None
+        self.temporary_pattern = temporary_pattern
+        if temporary_pattern is not None and os.path.realpath(literal(path.parent)) != str(path.parent):
+            raise ValueError('refused writable path')
         self.name = 'kept-' + hashlib.sha256(str(path).encode()).hexdigest()[:16] + '.json'
         with self.folder() as folder:
+            recovering = True
             try:
                 self.shared = os.open(self.name, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=folder)
             except FileNotFoundError:
+                recovering = False
                 dr.atomic_write(folder, self.name, json.dumps(file_state(path)).encode())
                 self.shared = os.open(self.name, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=folder)
             try:
                 self.state = json.loads(os.read(self.shared, 16384))
                 if self.alone():
                     put_back(path, self.state)
+                    if recovering:
+                        self.clean_temporary()
                 fcntl.flock(self.shared, fcntl.LOCK_SH | fcntl.LOCK_NB)
             except BaseException:
                 os.close(self.shared)
@@ -814,11 +880,27 @@ class KeptFile:
         except BlockingIOError:
             return False
 
+    def clean_temporary(self):
+        """Remove leftovers while holding the install's exclusive state lock."""
+        if self.temporary_pattern is None:
+            return
+        folder = self.path.parent
+        if os.path.realpath(folder) != str(folder):
+            raise ValueError('refused writable path')
+        try:
+            names = os.listdir(folder)
+        except FileNotFoundError:
+            return
+        for name in names:
+            if fnmatchcase(name, self.temporary_pattern):
+                put_back(folder / name, None)
+
     def close(self):
         try:
             with self.folder() as folder:
                 put_back(self.path, self.state)
                 if self.alone():
+                    self.clean_temporary()
                     os.unlink(self.name, dir_fd=folder)
         finally:
             os.close(self.shared)
@@ -924,7 +1006,8 @@ class Run:
         os.mkdir(temporary, 0o700)
         self.temporary = temporary
         if family in KEPT_FILE:  # first: the policy refuses a link there, which a killed run may have left
-            self.kept = KeptFile(config / KEPT_FILE[family])
+            self.kept = KeptFile(config / KEPT_FILE[family],
+                                 temporary_pattern=AGY_TEMPORARY if family == 'antigravity' else None)
         self.policy = body = policy(family, config, settings, home, root, found, temporary, env.get('FNL_DISPATCH_ID'))
         self.config, self.version = config, settings['version']
         self.own = [*found, temporary, *([receipt] if receipt else [])]
@@ -998,7 +1081,7 @@ def prepare(family, argv, env):
             if sys.platform not in PLATFORMS or root is None:
                 raise ValueError('unsupported')
             try:
-                worktree, _, common = git_metadata.checkout_dirs(os.getcwd())
+                worktree, _, common = checkout_dirs(os.getcwd())
                 own = [worktree, common]
             except git_metadata.NoCheckout:
                 own = []
