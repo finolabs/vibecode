@@ -333,6 +333,22 @@ class ReleaseStageTest(unittest.TestCase):
         self.repo.pulls[1]["headRefOid"] = "f" * 40
         self.assert_stage("unknown")
 
+    def test_version_requires_docs_and_ui_for_a_covered_diagram(self):
+        unit = self.repo.unit(2, {"docs/diagrams/sample.html": "<p>Example</p>\n"})
+        unit_head = unit["headRefOid"]
+        unit["comments"] = [comment(report(kind, "APPROVE", unit_head), cid=cid)
+                            for cid, kind in enumerate(("docs", "ui"), 101)]
+        head = self.repo.land(unit)
+        release = self.repo.release([])
+        self.repo.receipt()
+        self.assert_stage("version-security", "counted approvals for security, docs, ui")
+        release["comments"].append(comment(report("security", "APPROVE", head), cid=201))
+        self.assert_stage("version-security", "counted approvals for docs, ui")
+        release["comments"].append(comment(report("docs", "APPROVE", head), cid=202))
+        self.assert_stage("version-security", "counted approvals for ui")
+        release["comments"].append(comment(report("ui", "APPROVE", head), cid=203))
+        self.assert_stage("release", "none")
+
     def test_security_fix_waits_for_every_part_at_the_current_head(self):
         head = self.repo.land(self.repo.unit(2, {"code.py": "unit\n"}))
         first = comment(report("security", "REWORK", head).replace("model=synthetic", "part=1/2"), cid=101)
