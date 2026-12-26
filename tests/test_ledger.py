@@ -2385,9 +2385,9 @@ class LedgerReviewFixesTest(unittest.TestCase):
         matrix = MATRIX.replace("works on image-generation, transcription, frontend",
                                 "works on image-generation, transcription, frontend; roles code-review")
         (self.path.parent / "host.md").write_text(host(matrix))
-        routed = self.run_ledger(*START, "--model", "gpt-6.2-sol")
+        routed = self.run_ledger(*START, "--model", "gpt-6.1-terra")
         self.assertNotIn("warning", routed.stderr)
-        self.assertEqual(self.records()[-1]["model"], "gpt-6.2-sol")
+        self.assertEqual(self.records()[-1]["model"], "gpt-6.1-terra")
 
     def test_a_project_label_other_than_the_ledger_setting_warns_and_still_records(self):
         import project_store

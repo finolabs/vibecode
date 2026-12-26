@@ -154,6 +154,26 @@ class Defaults(unittest.TestCase):
             self.assertEqual(rr.named_rank("codex", "Codex (sol)"), 9)
             self.assertTrue(rr.higher_model("codex", "gpt-6.2-sol", {"codex": (4, True)}))
 
+    def test_owner_approved_defaults(self):
+        cases = (
+            ("implement.feature", "codex", 2, "gpt-6.1-terra", "medium"),
+            ("review.security", "codex", 5, "gpt-6.2-sol", "high"),
+            ("mechanical", "codex", 1, "gpt-6-luna", "medium"),
+            ("mechanical", "codex", 2, "gpt-6-luna", "medium"),
+            ("implement.feature", "antigravity", 1, "gemini-helium-medium", "medium"),
+            ("review.docs", "antigravity", 1, "gemini-helium-medium", "medium"),
+            ("review.docs", "antigravity", 2, "gemini-helium-medium", "medium"),
+            ("mechanical", "antigravity", 1, "gemini-helium-medium", "medium"),
+            ("mechanical", "antigravity", 2, "gemini-helium-medium", "medium"),
+        )
+        for row, family, level, model, effort in cases:
+            with self.subTest(row=row, family=family, level=level):
+                source = dm.source_state(BARE, None, TODAY)
+                ctx = dm.Context(BARE, source.data, source.state)
+                candidates = {install: (picked, value) for install, picked, value
+                              in tuples(dm.resolve_lines(ctx, source, row, level))}
+                self.assertEqual(candidates.get(family), (model, effort))
+
     def test_codex_effort_words_have_no_light(self):
         self.assertNotIn("light", dm.FAM["codex"]["words"])
         self.assertIn("ultra", dm.FAM["codex"]["never"])
@@ -990,10 +1010,8 @@ class Families(unittest.TestCase):
         self.assertIn("drop codex: author family", unknown)
 
     def test_an_owner_marked_default_is_the_only_default_pin(self):
-        # Spec decision 37 (owner decision 10/12/2026): only the marked level-5 Codex default of `review.code` and
-        # `review.security` prints `pin=explicit`; every other default cell stays `pin=default`.
-        self.assertEqual(dm.D["review_pins"], {"code-review": {"codex": {"5": "gpt-6.3-astra"}},
-                                               "security-review": {"codex": {"5": "gpt-6.3-astra"}}})
+        # Decision 46 keeps only the level-5 Codex code-review default marked as an explicit pin.
+        self.assertEqual(dm.D["review_pins"], {"code-review": {"codex": {"5": "gpt-6.3-astra"}}})
         for kind, families in dm.D["review_pins"].items():
             for family, levels in families.items():
                 for level, model in levels.items():
@@ -1003,7 +1021,7 @@ class Families(unittest.TestCase):
             for level in (4, 5):
                 with self.subTest(row=row, level=level):
                     pins = {i: f["pin"] for i, _, f in runnable(answer(data, row, level))}
-                    marked = level == 5 and row in ("review.code", "review.security")
+                    marked = level == 5 and row == "review.code"
                     self.assertEqual(pins.get("codex", pins.get("codex-accounts")), "explicit" if marked else "default")
                     self.assertEqual({i: p for i, p in pins.items() if not i.startswith("codex")},
                                      {"claude": "default", "antigravity": "default"})

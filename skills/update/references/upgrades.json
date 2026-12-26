@@ -949,6 +949,13 @@
         {"id": "0.4.4/recorded-instructions", "kind": "setup", "text": "Use /setup quota to enable probing and record a Claude Code or Codex install in a real folder you own directly under your home directory, then run /setup instructions.", "setup": "/setup quota"},
         {"id": "0.4.4/moved-worktree", "kind": "info", "text": "For a missing Git folder after a move, run git worktree repair <worktree path> from the main checkout."}
       ]
+    },
+    {
+      "version": "0.4.5",
+      "items": [
+        {"id": "0.4.5/codex-matrix-defaults", "kind": "info", "text": "Codex defaults to Terra medium for implementation level 2, Sol high for security review level 5, and Luna medium for mechanical levels 1-2. The level-5 Astra pin applies to code review."},
+        {"id": "0.4.5/antigravity-matrix-defaults", "kind": "info", "text": "Your saved matrix is unchanged. Antigravity defaults to Helium medium for implementation level 1 and docs review and mechanical work at levels 1-2."}
+      ]
     }
   ]
 }

@@ -207,6 +207,23 @@ BASELINE_BLOBS = {
 # strong default and in every product default cell that named it, at the same effort; Hydrogen stays served.
 REPINNED = {
     "run_choice": (
+        # Decision 46 (26/12/2026): reverse these cell changes before the earlier decisions.
+        ('        "codex": _row((TERRA, "low"), (SOL, "low"), (SOL, "medium"), (SOL, "high"), (ASTRA, "medium")),\n',
+         '        "codex": _row((TERRA, "low"), (TERRA, "medium"), (SOL, "medium"), (SOL, "high"), (ASTRA, "medium")),\n'),
+        ('        "antigravity": _row((HELIUM, "low"), (HELIUM, "medium"), (HELIUM, "medium"),\n',
+         '        "antigravity": _row((HELIUM, "medium"), (HELIUM, "medium"), (HELIUM, "medium"),\n'),
+        ('    "security-review": {\n'
+         '        "claude": _row((S, "medium"), (S, "medium"), (S, "medium"), (F, "medium"), (F, "medium")),\n'
+         '        "codex": _row((SOL, "medium"), (SOL, "medium"), (SOL, "medium"), (SOL, "high"), (ASTRA, "medium")),\n',
+         '    "security-review": {\n'
+         '        "claude": _row((S, "medium"), (S, "medium"), (S, "medium"), (F, "medium"), (F, "medium")),\n'
+         '        "codex": _row((SOL, "medium"), (SOL, "medium"), (SOL, "medium"), (SOL, "high"), (SOL, "high")),\n'),
+        ('        "antigravity": _row((HELIUM, "low"), (HELIUM, "low"), (HELIUM, "medium"), (HELIUM, "high"),\n',
+         '        "antigravity": _row((HELIUM, "medium"), (HELIUM, "medium"), (HELIUM, "medium"), (HELIUM, "high"),\n'),
+        ('        "codex": _row((LUNA, "low"), (LUNA, "low"), (TERRA, "low"), (TERRA, "low"), (TERRA, "low")),\n',
+         '        "codex": _row((LUNA, "medium"), (LUNA, "medium"), (TERRA, "low"), (TERRA, "low"), (TERRA, "low")),\n'),
+        ('        "antigravity": _row((HELIUM, "low"), (HELIUM, "low"), (HELIUM, "medium"), (HELIUM, "medium"),\n',
+         '        "antigravity": _row((HELIUM, "medium"), (HELIUM, "medium"), (HELIUM, "medium"), (HELIUM, "medium"),\n'),
         # Decision 45 (23/12/2026): S and O name the 5.6 defaults in the Claude rows and visual path.
         ('CLAUDE = {"haiku": "claude-haiku-5-5", "sonnet": "claude-sonnet-5-5"'
          ', "opus": "claude-opus-5-5"}\n',

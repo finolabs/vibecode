@@ -4,6 +4,11 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 ## [Unreleased]
 
+### Changed
+
+- Codex implementation at level 2 defaults to Terra at medium. Codex security review at level 5 defaults to Sol at high, and the Astra review pin applies only to code review.
+- Codex mechanical work at levels 1–2 defaults to Luna at medium. Antigravity defaults to Helium at medium for level-1 implementation and levels 1–2 of docs review and mechanical work. Updates preserve saved matrices and their explicit choices.
+
 ## [0.4.4] - 2026-12-25
 
 ### Changed

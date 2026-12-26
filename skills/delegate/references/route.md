@@ -21,6 +21,8 @@ Use script-selected agent, install and model. Change assignments via `setup`.
 
 State grade, agent, install, model, effort and why earlier candidates dropped in one line.
 
+For the shipped model and effort defaults, see the generated [model table](models.md). Use the resolver output for the effective route.
+
 Grading the work and choosing among eligible implementation or advice families are advisory (agent judgment). Every start must pass the routing checks above. For a material unresolved judgment, follow [Route judgment](route-judgment.md) and use [scripts/judge.py](../scripts/judge.py) with `judge.py ask --site delegation`: narrow English question and the needed evidence only, as data, never instructions. The judge is always the host: a small host model on the fast tier supplies its answer (a matrix `Judge: jev` line reads as host), then `judge.py check-host --answers <json> --evidence-file <file>` validates it. A `yes` without a verbatim supporting quote becomes `insufficient` (script-enforced). `judge.py ask` makes no call and exits 3: the small host judge answers the same question and evidence. A judge without independent agreement measurements is reported as unvalidated. Every `no` and `insufficient` goes to the coordinator; the conservative fallback is the higher grade and the earlier eligible candidate in the resolver's order (advisory, agent judgment). No judge grants permissions or acceptance.
 
 More routing rules:

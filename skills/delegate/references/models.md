@@ -60,28 +60,28 @@ Model and effort per family where no matrix states a row, before the ceiling and
 
 | Row | Level | claude | codex | antigravity |
 | --- | --- | --- | --- | --- |
-| implement.mechanical | 1 | `claude-haiku-5-5` low | `gpt-6.1-terra` low | `gemini-helium` low |
-| implement.mechanical | 2 | `claude-sonnet-5-6` medium | `gpt-6.2-sol` low | `gemini-helium` medium |
+| implement.mechanical | 1 | `claude-haiku-5-5` low | `gpt-6.1-terra` low | `gemini-helium` medium |
+| implement.mechanical | 2 | `claude-sonnet-5-6` medium | `gpt-6.1-terra` medium | `gemini-helium` medium |
 | implement.mechanical | 3 | `claude-sonnet-5-6` medium | `gpt-6.2-sol` medium | `gemini-helium` medium |
 | implement.mechanical | 4 | `claude-opus-5-6` medium | `gpt-6.2-sol` high | `gemini-pro-orchestrator-neon` planner |
 | implement.mechanical | 5 | `claude-opus-5-6` high | `gpt-6.3-astra` medium | `gemini-pro-orchestrator` planner |
-| implement.feature | 1 | `claude-haiku-5-5` low | `gpt-6.1-terra` low | `gemini-helium` low |
-| implement.feature | 2 | `claude-sonnet-5-6` medium | `gpt-6.2-sol` low | `gemini-helium` medium |
+| implement.feature | 1 | `claude-haiku-5-5` low | `gpt-6.1-terra` low | `gemini-helium` medium |
+| implement.feature | 2 | `claude-sonnet-5-6` medium | `gpt-6.1-terra` medium | `gemini-helium` medium |
 | implement.feature | 3 | `claude-sonnet-5-6` medium | `gpt-6.2-sol` medium | `gemini-helium` medium |
 | implement.feature | 4 | `claude-opus-5-6` medium | `gpt-6.2-sol` high | `gemini-pro-orchestrator-neon` planner |
 | implement.feature | 5 | `claude-opus-5-6` high | `gpt-6.3-astra` medium | `gemini-pro-orchestrator` planner |
-| implement.fix | 1 | `claude-haiku-5-5` low | `gpt-6.1-terra` low | `gemini-helium` low |
-| implement.fix | 2 | `claude-sonnet-5-6` medium | `gpt-6.2-sol` low | `gemini-helium` medium |
+| implement.fix | 1 | `claude-haiku-5-5` low | `gpt-6.1-terra` low | `gemini-helium` medium |
+| implement.fix | 2 | `claude-sonnet-5-6` medium | `gpt-6.1-terra` medium | `gemini-helium` medium |
 | implement.fix | 3 | `claude-sonnet-5-6` medium | `gpt-6.2-sol` medium | `gemini-helium` medium |
 | implement.fix | 4 | `claude-opus-5-6` medium | `gpt-6.2-sol` high | `gemini-pro-orchestrator-neon` planner |
 | implement.fix | 5 | `claude-opus-5-6` high | `gpt-6.3-astra` medium | `gemini-pro-orchestrator` planner |
-| implement.migrate | 1 | `claude-haiku-5-5` low | `gpt-6.1-terra` low | `gemini-helium` low |
-| implement.migrate | 2 | `claude-sonnet-5-6` medium | `gpt-6.2-sol` low | `gemini-helium` medium |
+| implement.migrate | 1 | `claude-haiku-5-5` low | `gpt-6.1-terra` low | `gemini-helium` medium |
+| implement.migrate | 2 | `claude-sonnet-5-6` medium | `gpt-6.1-terra` medium | `gemini-helium` medium |
 | implement.migrate | 3 | `claude-sonnet-5-6` medium | `gpt-6.2-sol` medium | `gemini-helium` medium |
 | implement.migrate | 4 | `claude-opus-5-6` medium | `gpt-6.2-sol` high | `gemini-pro-orchestrator-neon` planner |
 | implement.migrate | 5 | `claude-opus-5-6` high | `gpt-6.3-astra` medium | `gemini-pro-orchestrator` planner |
-| implement.design | 1 | `claude-haiku-5-5` low | `gpt-6.1-terra` low | `gemini-helium` low |
-| implement.design | 2 | `claude-sonnet-5-6` medium | `gpt-6.2-sol` low | `gemini-helium` medium |
+| implement.design | 1 | `claude-haiku-5-5` low | `gpt-6.1-terra` low | `gemini-helium` medium |
+| implement.design | 2 | `claude-sonnet-5-6` medium | `gpt-6.1-terra` medium | `gemini-helium` medium |
 | implement.design | 3 | `claude-sonnet-5-6` medium | `gpt-6.2-sol` medium | `gemini-helium` medium |
 | implement.design | 4 | `claude-opus-5-6` medium | `gpt-6.2-sol` high | `gemini-pro-orchestrator-neon` planner |
 | implement.design | 5 | `claude-opus-5-6` high | `gpt-6.3-astra` medium | `gemini-pro-orchestrator` planner |
@@ -99,9 +99,9 @@ Model and effort per family where no matrix states a row, before the ceiling and
 | review.security | 2 | `claude-sonnet-5-6` medium | `gpt-6.2-sol` medium | `gemini-4-neon` medium |
 | review.security | 3 | `claude-sonnet-5-6` medium | `gpt-6.2-sol` medium | `gemini-4-neon` medium |
 | review.security | 4 | `claude-fable-5-2` medium | `gpt-6.2-sol` high | `gemini-4-carbon` medium |
-| review.security | 5 | `claude-fable-5-2` medium | `gpt-6.3-astra` medium | `gemini-4-carbon` high |
-| review.docs | 1 | `claude-haiku-5-5` low | `gpt-6.1-terra` low | `gemini-helium` low |
-| review.docs | 2 | `claude-haiku-5-5` low | `gpt-6.1-terra` low | `gemini-helium` low |
+| review.security | 5 | `claude-fable-5-2` medium | `gpt-6.2-sol` high | `gemini-4-carbon` high |
+| review.docs | 1 | `claude-haiku-5-5` low | `gpt-6.1-terra` low | `gemini-helium` medium |
+| review.docs | 2 | `claude-haiku-5-5` low | `gpt-6.1-terra` low | `gemini-helium` medium |
 | review.docs | 3 | `claude-sonnet-5-6` medium | `gpt-6.2-sol` medium | `gemini-helium` medium |
 | review.docs | 4 | `claude-sonnet-5-6` medium | `gpt-6.2-sol` medium | `gemini-helium` high |
 | review.docs | 5 | `claude-sonnet-5-6` high | `gpt-6.2-sol` high | `gemini-4-neon` high |
@@ -120,8 +120,8 @@ Model and effort per family where no matrix states a row, before the ceiling and
 | advisor.goal | 3 | `claude-sonnet-5-6` medium | `gpt-6.2-sol` medium | `gemini-4-neon` medium |
 | advisor.goal | 4 | `claude-sonnet-5-6` medium | `gpt-6.2-sol` medium | `gemini-4-neon` high |
 | advisor.goal | 5 | `claude-opus-5-6` high | `gpt-6.3-astra` medium | `gemini-4-carbon` high |
-| mechanical | 1 | `claude-haiku-5-5` low | `gpt-6-luna` low | `gemini-helium` low |
-| mechanical | 2 | `claude-haiku-5-5` low | `gpt-6-luna` low | `gemini-helium` low |
+| mechanical | 1 | `claude-haiku-5-5` low | `gpt-6-luna` medium | `gemini-helium` medium |
+| mechanical | 2 | `claude-haiku-5-5` low | `gpt-6-luna` medium | `gemini-helium` medium |
 | mechanical | 3 | `claude-sonnet-5-6` low | `gpt-6.1-terra` low | `gemini-helium` medium |
 | mechanical | 4 | `claude-sonnet-5-6` low | `gpt-6.1-terra` low | `gemini-helium` medium |
 

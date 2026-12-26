@@ -310,8 +310,8 @@
      "low"
     ],
     [
-     "gpt-6.2-sol",
-     "low"
+     "gpt-6.1-terra",
+     "medium"
     ],
     [
      "gpt-6.2-sol",
@@ -329,7 +329,7 @@
    "antigravity": [
     [
      "gemini-helium",
-     "low"
+     "medium"
     ],
     [
      "gemini-helium",
@@ -458,8 +458,8 @@
      "high"
     ],
     [
-     "gpt-6.3-astra",
-     "medium"
+     "gpt-6.2-sol",
+     "high"
     ]
    ],
    "antigravity": [
@@ -533,11 +533,11 @@
    "antigravity": [
     [
      "gemini-helium",
-     "low"
+     "medium"
     ],
     [
      "gemini-helium",
-     "low"
+     "medium"
     ],
     [
      "gemini-helium",
@@ -783,11 +783,11 @@
    "codex": [
     [
      "gpt-6-luna",
-     "low"
+     "medium"
     ],
     [
      "gpt-6-luna",
-     "low"
+     "medium"
     ],
     [
      "gpt-6.1-terra",
@@ -805,11 +805,11 @@
    "antigravity": [
     [
      "gemini-helium",
-     "low"
+     "medium"
     ],
     [
      "gemini-helium",
-     "low"
+     "medium"
     ],
     [
      "gemini-helium",
@@ -829,11 +829,6 @@
  "kind_alias": {},
  "review_pins": {
   "code-review": {
-   "codex": {
-    "5": "gpt-6.3-astra"
-   }
-  },
-  "security-review": {
    "codex": {
     "5": "gpt-6.3-astra"
    }

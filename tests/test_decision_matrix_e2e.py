@@ -472,6 +472,7 @@ class OneCellEveryConsumer(unittest.TestCase):
                 record = json.loads(self.starts()[-1])
                 self.assertEqual((record["model"], record["family"], record["gateway"]), (key, "unknown", True))
                 self.assertNotIn(fast, self.starts()[-1])
+                self.script(LEDGER, "finish", record["id"], "--outcome", "rejected")
 
     def review_start(self, agent, model, level=3):
         return self.run_script(LEDGER, "start", "--project", "e2e", "--task", "review", "--kind", "review",

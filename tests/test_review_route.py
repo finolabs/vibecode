@@ -651,22 +651,21 @@ class HigherModelRouteTest(unittest.TestCase):
         self.assertEqual(self.pick(self.work(), spent, ranks={"claude": (0, False)}), [row, row])
 
     def test_an_owner_marked_default_is_the_codex_review_pin(self):
-        # Spec decision 37 (owner decision 10/12/2026): the level-5 Codex default of the code and security rows counts
-        # as `pin=explicit`; an unmarked default (level 4, Sol over a Terra author) still supplies no pin.
+        # Decision 46 leaves the level-5 code-review default as the only marked pin. Use a Terra author
+        # so both Astra and Sol qualify by rank.
         from datetime import date
         data = {"schema": 1, "consent": "2026-12-07", "source": {"legacy_digest": None, "converted": None},
                 "installs": {name: {"levels": [1, 5]} for name in ("claude", "codex")}, "rows": {}}
         text = host(("claude", "codex"))
         confirmed = route.dm.source_state(text, json.dumps(data).encode(), date(2026, 12, 9))
         self.assertEqual(confirmed.state, "matrix")
-        sol = {"codex": (route.model_rank("codex", "gpt-6.2-sol"), True)}
+        terra = {"codex": (route.model_rank("codex", "gpt-6.1-terra"), True)}
         row = ("codex", "headless", "assigned-higher-model", "codex", "gpt-6.3-astra", "effort=medium")
         for kind in ("code", "security"):
             with self.subTest(kind=kind):
                 self.assertEqual(self.pick(text, [self.quota("claude", "default", 0)],
-                                           author="codex", ranks=sol, level=5, kinds=(kind,), source=confirmed),
-                                 [row])
-        terra = {"codex": (route.model_rank("codex", "gpt-6.1-terra"), True)}
+                                           author="codex", ranks=terra, level=5, kinds=(kind,), source=confirmed),
+                                 [row] if kind == "code" else [("codex", "headless", "same-family")])
         rows = self.pick(text, author="codex", ranks=terra, level=4, kinds=("code",), source=confirmed)
         self.assertEqual(rows[0][:3], ("claude", "agent", "assigned"))
 
@@ -676,21 +675,20 @@ class HigherModelRouteTest(unittest.TestCase):
         text = host(("claude", "codex"))
         none = route.dm.source_state(text, None)
         self.assertEqual(none.state, "none")
-        sol = {"codex": (route.model_rank("codex", "gpt-6.2-sol"), True)}
+        terra = {"codex": (route.model_rank("codex", "gpt-6.1-terra"), True)}
         row = ("codex", "headless", "assigned-higher-model", "codex", "gpt-6.3-astra", "effort=medium")
         for kind in ("code", "security"):
             with self.subTest(kind=kind):
                 self.assertEqual(self.pick(text, [self.quota("claude", "default", 0)],
-                                           author="codex", ranks=sol, level=5, kinds=(kind,), source=none),
-                                 [row])
-                self.assertEqual(self.pick(text, author="codex", ranks=sol, level=5, kinds=(kind,), source=none),
+                                           author="codex", ranks=terra, level=5, kinds=(kind,), source=none),
+                                 [row] if kind == "code" else [("codex", "headless", "same-family")])
+                self.assertEqual(self.pick(text, author="codex", ranks=terra, level=5, kinds=(kind,), source=none),
                                  [("claude", "agent", "capability")])
-        terra = {"codex": (route.model_rank("codex", "gpt-6.1-terra"), True)}
         rows = self.pick(text, author="codex", ranks=terra, level=4, kinds=("code",), source=none)
         self.assertEqual(rows[0][:3], ("claude", "agent", "capability"))
         # A Codex reading out of quota leaves the pin unusable.
         out = [self.quota("codex", "default", 0, pool="week-all")]
-        rows = self.pick(text, out, author="codex", ranks=sol, level=5, kinds=("code",), source=none)
+        rows = self.pick(text, out, author="codex", ranks=terra, level=5, kinds=("code",), source=none)
         self.assertNotEqual(rows[0][0], "codex")
 
     @staticmethod
