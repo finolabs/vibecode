@@ -93,7 +93,7 @@ and its admission rules are specified in [Heavy memory slots](heavy-memory-slots
 
 - Accountability: the holder records, in the lock file (a light run in its own slot file, never the lock file), its label, repository code and folder name, dispatch id, the program name
   (never arguments, paths or environment values), pids, start time and deadline, so that `status` can say which repository
-  and which dispatch started the job. A job past its maximum run time (default 90 minutes, `Max job minutes`) is stopped
+  and which dispatch started the job. A job past its maximum run time (default 90 minutes, `Max job minutes`; a light run that gives no time: 15 minutes, or `Max job minutes` when that is lower) is stopped
   with SIGTERM then SIGKILL and the wrapper exits 124.
 - Usage: `heavy_run.py run -- <command> [args...]` and `status` (which heavy locks are held, the holders' labels and ages
   only when they are known to belong to the current holder, load, free memory; also the light slots in use with
@@ -124,7 +124,7 @@ and its admission rules are specified in [Heavy memory slots](heavy-memory-slots
   pause),
   so every waiting heavy run is represented at once, then checks for exclusive admission under the heavy locks.
   A light run takes the intent file exclusively without blocking and holds it across its
-  whole admission (a shared `flock` on the main lock, a check that the second heavy lock is free, then an exclusive one on one of `Light slots` slot files, all
+  whole admission (a shared `flock` on the main lock, a check that the second heavy lock is free or that its job meets part C of [Heavy memory slots](heavy-memory-slots.md), then an exclusive one on one of `Light slots` slot files, all
   non-blocking; a slot above a lowered `Light slots` that is still in use counts against the new limit), then
   releases it; holding the intent file, it refuses while a current mark is there, so no light run passes a heavy
   run during the pause between its tries (a mark counts, whatever other records hold, while its pid lives and its wait cap has not passed, so a
@@ -203,7 +203,7 @@ and its admission rules are specified in [Heavy memory slots](heavy-memory-slots
   and a healthy reading counts only when it came back within it), and a cap that ends, the batch's end, a pause that began (checked before every reading of
   that wait, so a pause releases the lock or slot without waiting for a healthy reading) or a forwarded
   signal stops the batch before the next module. The end and a signal are checked again right before each launch. Each module has its
-  own maximum run time (`--max-minutes-each`, default `Max job minutes`), enforced on its process group as for a single
+  own maximum run time (`--max-minutes-each`, default `Max job minutes`, at most 15 for a light module), enforced on its process group as for a single
   command; `--max-minutes`, when given, caps the whole batch, and no module starts after it. The holder record is
   rewritten for each module's child. From a successful launch on, each child is supervised; when its setup (the holder
   record, the output readers or the supervision itself) fails, its group gets SIGTERM, then SIGKILL after 10 s, it is

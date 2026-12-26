@@ -4,7 +4,7 @@ Status: accepted; owner decision, 15/12/2026 (the table and the four points belo
 
 ## Goal
 
-Writers can build units in parallel worktrees and pull requests, running the tests of each change once. Light units go straight to merge on a clean merge and a passing build or syntax check unless the body raises the level. Once all units land, run the full suite with its end-to-end tests, then review the version in one pass for code and security. Full units keep reviews by content. The release pull request goes to the default branch on the owner's go.
+Writers can build units in parallel worktrees and pull requests, running the tests of each change once. Light units go straight to merge on a clean merge and a passing build or syntax check unless the body raises the level. Once all units land, run the full suite with its end-to-end tests, then review the version in one pass for code and security. Full units keep reviews by content. The release pull request goes to the default branch on the owner's go or under auto-merge.
 
 The order is a routing rule, so `coding-router` owns it. Text alone does not hold an order, so scripts decide the stage and refuse a step that comes too early, and hooks remind.
 
@@ -28,7 +28,7 @@ The effective `release-branch` setting is on (the approved project settings, els
 | `test-fix` | the last run at the head has new failures, or a fix pull request is open | one fix pull request per cause; its code review covers the fix only; after the merge rerun the failed and affected modules | security review, review of the rest |
 | `version-security` | the full suite is clean at the head; no counted security approval covers it, or a part of a split review has not ruled at the head yet | mark the release pull request ready; one code and security pass over the version, every part of a split before any fix is merged | code review of covered commits |
 | `security-fix` | a blocking security finding has no merged fix, and the review that found it is complete at its head (a whole review, every part of the split, or a fix round) | a fix pull request as in `test-fix`; after the merge the stage is `version-test` again at the new head, and then the next security round covers only the fix and the open finding ids | a new whole review |
-| `release` | coverage, full suite and security review all hold at the head | merge the release pull request on the owner's go; tag per `versioning` | |
+| `release` | coverage, full suite and security review all hold at the head | merge the release pull request on the owner's go or under auto-merge; tag per `versioning` | |
 | `unknown` | evidence is missing, unreadable or contradicts itself | the reason is printed; settle it first | any step that depends on it |
 
 **Fix rounds.** Review each fix. After a fix only the failed and affected modules rerun, and once every fix is merged the full suite runs once more at the final head before `main` (owner decision, 20/12/2026).

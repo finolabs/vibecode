@@ -6,6 +6,9 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 ### Changed
 
+- Light runs can start beside the last running heavy job of another repository, whichever of the two heavy locks it holds. Before, they waited for a job on the second lock even when the first lock was free. The conditions are unchanged, and no new heavy job starts until these light runs end. A heavy job that only waits for the running job of its own repository does not stop them on either lock. `heavy_run.py status` and `pause.py status` show them. [Heavy memory slots](docs/specs/heavy-memory-slots.md)
+- A light run that gives `heavy_run.py` no time stops after 15 minutes instead of 90, or after the saved `max_minutes` when that is lower. In a batch the limit is per module. The message names `--max-minutes`, or `--max-minutes-each` for a batch. A run that asks for more than 15 minutes counts as a heavy job. A heavy job that gives no time keeps the saved limit, 90 minutes by default.
+- Auto-merge covers the release pull request. Where the owner turned it on, that pull request merges without a separate go once the merge check passes. The tag and the publication still wait for the owner.
 - `brief_check.py` prints `warning rule_1_location` for a brief inside a Git checkout but outside `.finolabs/briefs/` of the main checkout or of the worktree. The exit code stays the same.
 
 ### Fixed
