@@ -54,7 +54,7 @@ With `--pr` it reads the base branch.
 
 ### `merge_check.py`
 
-Both modes hold only when the checkout's `origin` is the repository named and its effective `release-branch` setting is on. Otherwise today's rules apply.
+Both modes hold only when the checkout's `origin` is the repository named and its effective `release-branch` setting is on. Otherwise today's rules apply. When a pull request has a release branch as its base, or as its head in the same repository, and the default branch cannot be read, the check answers `UNKNOWN` (exit 2) in every form, `--auto-merge` and `--kinds` included. It never falls back to today's rules, which skip the release checks.
 
 - **Unit mode** (base is a release branch): [Grouped units](setup-default.md#grouped-units) need a clean merge and passing build or syntax evidence. An owner-requested `Unit review level: Large` brings review forward. Full units need reviews by content and passing reported checks. The line `security: at the version` says where that review is.
 - **Version mode** (head is a release branch, base is the default branch):
