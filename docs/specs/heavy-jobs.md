@@ -35,7 +35,7 @@ Two gaps caused it:
   command heavy, so an unreadable user list fails closed); every other command is light. Heavy runs keep the exclusive lock and every gate.
   Up to `Light slots` light runs (accepts a saved value from 1 to 6) share the machine. Each starts only at a one-minute load
   at or below the lower of `Light load` (accepts any positive number) and `Load limit`, with the memory gates of its tier, and never while a heavy
-  job holds a lock or waits for one. A waiting heavy job blocks every new light start and waits for the running light
+  job holds a lock or waits for one, except beside one heavy job of another repository ([Heavy memory slots](heavy-memory-slots.md) part C). A waiting heavy job blocks every new light start and waits for the running light
   runs to drain. Both values are optional lines under `## Heavy jobs`; an invalid or
   out-of-range value uses the default. The artificial-load refusal stays first for both classes.
 - **Batch mode (owner, 2026-12-10):** measured, 61 test modules run as one wrapper call each took 7,698 s of wall
@@ -100,7 +100,7 @@ and its admission rules are specified in [Heavy memory slots](heavy-memory-slots
   the same record fields, the effective load limits and light-slot count with their sources, and whether a heavy job is waiting).
 - Exclusion: at most two heavy jobs from different repositories run on the machine. The second needs a known heavy holder
   aged at least 60 seconds and at least 12 GB free or the configured minimum, whichever is higher. Light runs exclude
-  heavy jobs, and at most `Light slots` light runs run together. A waiter that gives up never disturbs a holder. A holder that dies leaves no state that a later run
+  heavy jobs, except under [Heavy memory slots](heavy-memory-slots.md) part C, and at most `Light slots` light runs run together. A waiter that gives up never disturbs a holder. A holder that dies leaves no state that a later run
   must repair by guesswork, and no cleanup step may race with an acquisition.
 - Lifetime: protection lasts until the protected job's whole foreground lifecycle ends, including descendants that the
   command started and left running. Work the script cannot see (a container owned by the Docker daemon) is outside it,
@@ -115,6 +115,7 @@ and its admission rules are specified in [Heavy memory slots](heavy-memory-slots
   memory gates above add `sysctl -n kern.memorystatus_vm_pressure_level` and the `vm_stat` Swapouts count to each poll.
   A light run checks the lower of `Light load` and `Load limit` instead of `Load limit` alone, and waits while a heavy job holds or waits for the lock or
   every light slot is taken; at the cap it exits 75 the same way, naming the gate that held it.
+  Part C of [Heavy memory slots](heavy-memory-slots.md) is the one exception.
 - Light slots (mechanism, 2026-12-09; kernel locks only, so a killed process leaves nothing to clean up): a heavy run
   holds a shared `flock` on a separate intent file from its first poll until it starts or gives up (a try that
   collides with a light admission is retried at once, in short pauses, until held or the wait cap ends; before each
@@ -381,7 +382,7 @@ Limits: shares are dealt out in turn, not by duration, so one long module can ou
 11. The test module finishes in seconds and starts no Docker or other heavy work.
 12. Light runs start beside each other up to `Light slots`; the next one waits and exits 75 at the cap naming the
     slot gate. A light run waits while load is above `Light load`, memory pressure is not normal, or a heavy job holds
-    or waits for the lock.
+    or waits for the lock, outside part C of [Heavy memory slots](heavy-memory-slots.md).
 13. Heavy runs wait while any light slot is held. A second heavy run needs its own eligible slot.
 14. `Light slots` and `Light load` come from the canonical host config; invalid values use 3 and 15.
 15. `status` shows both heavy locks, the light slots in use and a waiting heavy job.

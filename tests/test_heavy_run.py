@@ -1182,7 +1182,8 @@ class HeavyRunTest(HeavyRunBase):
         self.assertNotIn('FNL_TEST_SECRET', ''.join(out[1:]))
 
 
-class HeavyMemorySlotsTest(HeavyRunBase):
+class SlotProcesses(HeavyRunBase):
+    """Real wrappers of several repositories on one temporary lock folder, driven by files, never by timing."""
     aged = ('actual_source = h.source; '
             'h.source = lambda *a, **k: dict((d := actual_source(*a, **k)), started=d["started"] - 90); ')
 
@@ -1205,14 +1206,14 @@ class HeavyMemorySlotsTest(HeavyRunBase):
                 self.fail(description() if callable(description) else description)
             time.sleep(0.01)
 
-    def start(self, name, repo, *, free=16, light=False, setup='', command=None, age=True):
+    def start(self, name, repo, *, free=16, light=False, setup='', command=None, age=True, wait=25):
         ready, release = self.root / (name + '.ready'), self.root / (name + '.release')
         if command is None:
             command = ('import time; from pathlib import Path; Path(%r).touch(); '
                        'exec("while not Path(%r).exists(): time.sleep(0.01)")' % (str(ready), str(release)))
         stderr = self.root / (name + '.stderr')
         with stderr.open('w') as stream:
-            wrapper = self.spawn('run', '--label', name, '--wait-seconds', '25', '--max-seconds', '30', '--',
+            wrapper = self.spawn('run', '--label', name, '--wait-seconds', str(wait), '--max-seconds', '30', '--',
                                  sys.executable, '-c', command, cwd=repo, wait_held=False, light=light, stderr=stream,
                                  setup=('h.read_free_gb = lambda: %r; h.REPORT_SECONDS = 0.05; '
                                         'h.process_age = lambda pid: 120; ' % free)
@@ -1254,6 +1255,8 @@ class HeavyMemorySlotsTest(HeavyRunBase):
         job[2].touch()
         self.assertEqual(job[0].wait(timeout=10), 0, job[3].read_text())
 
+
+class HeavyMemorySlotsTest(SlotProcesses):
     def test_different_repositories_overlap_at_the_memory_floor(self):
         one, two = self.repo('one'), self.repo('two')
         first = self.start('first', one)
@@ -1330,7 +1333,7 @@ class HeavyMemorySlotsTest(HeavyRunBase):
         self.finish(loser)
         self.finish(first)
 
-    def test_light_waits_for_either_remaining_heavy_job(self):
+    def test_light_waits_for_a_remaining_second_job_and_starts_beside_a_remaining_first(self):
         one, two, three = (self.repo(name) for name in ('one', 'two', 'three'))
         for ended in (0, 1):
             with self.subTest(ended=ended):
@@ -1341,11 +1344,14 @@ class HeavyMemorySlotsTest(HeavyRunBase):
                 jobs = (first, second)
                 self.finish(jobs[ended])
                 # An admitted wrapper can still have a pending mark. Exercise the lock check without that shortcut.
-                light = self.start('light-%d' % ended, three, light=True, setup='h.heavy_pending = lambda fd: False; ')
-                self.waiting(light, 'a second heavy job holds the lock' if ended == 0 else 'waiting on lock;')
-                self.finish(jobs[1 - ended])
+                light = self.start('light-%d' % ended, three, light=True, setup='h.heavy_pending = lambda *a: False; ')
+                if ended == 0:
+                    self.waiting(light, 'a second heavy job holds the lock')
+                    self.finish(second)
                 self.running(light, 'light-1.lock')
                 self.finish(light)
+                if ended == 1:
+                    self.finish(first)
 
     def test_primary_ending_before_the_shared_probe_retries_the_primary(self):
         one, two = self.repo('one'), self.repo('two')
