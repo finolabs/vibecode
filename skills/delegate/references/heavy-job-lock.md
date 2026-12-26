@@ -8,4 +8,4 @@ The holder record stores the label, repository code and folder name, dispatch id
 
 The wait cap defaults to 40 minutes. Waiting reports show the cause, holder, elapsed time and budget left, with the condition that held up a second heavy admission. At the cap the wrapper prints `no test ran:` and exits 75. A pause exits 77. A command that exits with a reserved code is reported as 1. The run cap defaults to 90 minutes and exits 124. The sampled unit-test memory ceiling defaults to 2 GiB and exits 125. Detached Docker launches and recognizable artificial load are refused. Use a foreground script that starts, tests and tears down its services.
 
-`/setup delegation` configures `heavy_jobs.limits` in the machine settings, or the `## Heavy jobs` rows on an unconverted install. The fixed admission rules are described in [Heavy memory slots](../../../docs/specs/heavy-memory-slots.md).
+`/setup delegation` configures `heavy_jobs.limits` in the machine settings, or the `## Heavy jobs` rows on an unconverted install. The second-slot rule applies automatically.
