@@ -35,7 +35,7 @@ After each release, pin the new tag in the catalog the released installs use, th
 
 Each headless command below passes the id printed by `ledger.py start` with the wrapper’s `--dispatch-id` option. Use the recorded absolute executable path. A saved shell-function or third-party launcher that lacks an executable record can still use its inherited dispatch id in 0.4.0. `delegate_env.py` requires an unused start for the routed agent and install, and checks the model when the command takes one. Usage metrics also use the id to identify delegated sessions. It is a short label and carries no task data.
 
-Run `ledger.py start --details` and copy its `label:` line as the run's name and Bash description, and its `log:` line as `<log stem>`. Every headless command writes its stdout to `"<log stem>.json"` or `"<log stem>.log"` literally, never through a shell variable, so the run-name gate can compare it (`docs/specs/run-names.md`).
+Run `ledger.py start --details` and copy its `label:` value (`<shape> <model>: <task> · <install> · <project>`) as the run's name and Bash description, and its `log:` line as `<log stem>`. Every headless command writes its stdout to `"<log stem>.json"` or `"<log stem>.log"` literally, never through a shell variable, so the run-name gate can compare it (`docs/specs/run-names.md`).
 
 - Run log names: migrated (<the date setup wrote this file>)
 

@@ -145,38 +145,46 @@ def heavy_facts():
     """(lines, blocked reasons, unknown reasons) from heavy_run's own read-only functions."""
     import heavy_run
     lines, blocked, unknown = [], [], []
-    state = heavy_run.lock_state()
-    if state == 'refused':
-        unknown.append('heavy lock: location refused')
-        lines.append('heavy lock: location refused')
-    elif state == 'held':
-        blocked.append('a heavy job holds the lock')
-        try:
-            who = heavy_run.holder()
-            lines.append('heavy lock: held, owner unknown' if not who else 'heavy lock: held\n' + heavy_run.describe(who))
-        except Exception:
-            lines.append('heavy lock: held, owner unknown')
-    else:
-        orphan = None
-        try:
-            fd = heavy_run.open_lock()
+    held = 0
+    for name, title in ((heavy_run.LOCK_NAME, 'heavy lock'), (heavy_run.SECOND_NAME, 'second heavy lock')):
+        state = heavy_run.lock_state(name)
+        if state == 'refused':
+            unknown.append(f'{title}: location refused')
+            lines.append(f'{title}: location refused')
+        elif state == 'held':
+            held += 1
+            blocked.append(f'a heavy job holds the {title}')
             try:
-                orphan = heavy_run.previous_group_running(fd)
-            finally:
-                os.close(fd)
-        except (heavy_run.Refused, OSError):
-            unknown.append('heavy lock: location refused')
-        if orphan:
-            blocked.append('a job from a stopped wrapper is still running')
-            lines.append('heavy lock: free, but a job from a stopped wrapper is still running')
-        elif orphan is not None:
-            lines.append('heavy lock: free')
+                who = heavy_run.holder(name)
+                owner = '\n' + heavy_run.describe(who) if who else ', owner unknown'
+            except Exception:
+                owner = ', owner unknown'
+            lines.append(f'{title}: held{owner}')
+        else:
+            try:
+                fd = heavy_run.open_record(name)
+                if fd is None:
+                    orphan = False
+                else:
+                    try:
+                        orphan = heavy_run.previous_group_running(fd)
+                    finally:
+                        os.close(fd)
+            except (heavy_run.Refused, OSError):
+                unknown.append(f'{title}: location refused')
+                lines.append(f'{title}: location refused')
+                continue
+            if orphan:
+                blocked.append('a job from a stopped wrapper is still running')
+                lines.append(f'{title}: free, but a job from a stopped wrapper is still running')
+            else:
+                lines.append(f'{title}: free')
     processes = heavy_run.waiting_count()
     if processes is None:
         unknown.append('waiting: unknown')
         lines.append('waiting: unknown')
     else:
-        waiting = max(0, processes - 1) if state == 'held' else processes
+        waiting = max(0, processes - held)
         lines.append('waiting: about %d' % waiting)
         if waiting:
             blocked.append('%d waiting wrapper%s' % (waiting, '' if waiting == 1 else 's'))

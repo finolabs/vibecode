@@ -678,7 +678,7 @@ def read_record(fd):
 def parse_record(raw):
     try:
         data = json.loads(raw.decode('utf-8'))
-    except (UnicodeError, ValueError):
+    except (UnicodeError, ValueError, RecursionError):
         return None
     return data if valid_record(data) else None
 
@@ -2596,19 +2596,27 @@ def try_exclusive(fd):
     return True
 
 
-def second_job_wait(peer, config, watch):
-    """Check the published peer and take fresh readings while this admission holds its own lock."""
+def peer_wait(peer):
+    """(record, reason, kind) from the peer's published record alone; the reason is None when a second job may try."""
     who = read_holder(peer)
     if (who is None or not who.get('heavy') or not who.get('child') or not group_alive(who['child'])
             or mark_process_exited(who['pid'])):
-        return HEAVY_HELD + '; second heavy job needs a valid heavy holder record', 'lock'
+        return who, HEAVY_HELD + '; second heavy job needs a valid heavy holder record', 'lock'
     repo, _ = repository()
     if not repo or not who.get('repo'):
-        return 'second heavy job needs both repository codes', 'lock'
+        return who, 'second heavy job needs both repository codes', 'lock'
     if repo == who['repo']:
-        return 'second heavy job must be from a different repository', 'lock'
+        return who, 'second heavy job must be from a different repository', 'lock'
     if time.time() - who['started'] < SECOND_MIN_AGE:
-        return 'second heavy job waits until the other job has run for 60 s', 'lock'
+        return who, 'second heavy job waits until the other job has run for 60 s', 'lock'
+    return who, None, None
+
+
+def second_job_wait(peer, config, watch):
+    """Check the published peer and take fresh readings while this admission holds its own lock."""
+    who, reason, kind = peer_wait(peer)
+    if reason is not None:
+        return reason, kind
     reason, kind = resource_wait_kind(config, watch, second=True)
     if reason is not None:
         return 'second heavy admission: ' + reason, kind
@@ -2669,12 +2677,25 @@ def take_heavy(lock, config, watch, allow_second):
         if reason is not None:
             fcntl.flock(lock, fcntl.LOCK_UN)
         return reason, kind, None
+    # The peer's record comes first: a start that cannot be second never takes the second lock, so a main holder still
+    # in admission (no valid record yet) does not see it held and give way.
+    _, early, early_kind = peer_wait(lock) if allow_second else (None, None, None)
     pair = second_lock_pair() if allow_second else None
     if pair is None:
         return (HEAVY_HELD if held_exclusively(lock) else LIGHT_HELD), 'lock', None
     fd, twin = pair
     admitted = False
     try:
+        if early is not None:
+            # Name the same state as a start that takes the lock. The shared probe runs only beside a live second group.
+            if not held_exclusively(lock):
+                return LIGHT_HELD, 'lock', None
+            if previous_group_running(fd):
+                if held_exclusively(twin):
+                    return 'the first and second heavy slots are in use', 'lock', None
+                return 'a second heavy job started by a stopped wrapper is still running', 'orphan', None
+            leftover = light_group_running()
+            return (leftover, 'orphan', None) if leftover else (early, early_kind, None)
         if not try_exclusive(twin):
             return ('the first and second heavy slots are in use' if held_exclusively(lock) else LIGHT_HELD), 'lock', None
         # Only a still-exclusive peer can make this a second admission. If the main lock is shared or just became

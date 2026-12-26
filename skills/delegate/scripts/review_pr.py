@@ -79,7 +79,7 @@ def instruction_path(name):
             or any(part in INSTRUCTION_FOLDERS for part in folders) or path_class(name)[0] == "instruction")
 
 
-def path_class(name):
+def path_class(name, *, static_diagrams=False):
     """(class, kinds) for one path by name alone; manifests and catalogs return their class for a content check."""
     if not isinstance(name, str) or not name or name.startswith("/") or "\\" in name:
         return "code", CODE
@@ -100,8 +100,7 @@ def path_class(name):
             or ("skills" in folders and extension in {".md", ".mdx", ".markdown"}
                 and not folded.startswith("skills/help/references/"))):
         return "instruction", CODE
-    # Diagram sources are illustrations that do not run: docs + ui (owner decision 30/11/2026).
-    if folders == ["docs", "diagrams"] and extension in {".html", ".htm"}:
+    if static_diagrams and folders == ["docs", "diagrams"] and extension in {".html", ".htm"}:
         return "diagram", frozenset(("docs", "ui"))
     if (extension in UI_EXTENSIONS or base.startswith("tailwind.config.") or TOKEN_FILE.fullmatch(base)
             or any(part in {"tokens", "design-tokens"} for part in folders)):
@@ -111,9 +110,9 @@ def path_class(name):
     return "code", CODE
 
 
-def carry_path_is_docs(name):
+def carry_path_is_docs(name, *, static_diagrams=False):
     # A .txt file can be a tool's input (requirements.txt, CMakeLists.txt).
-    return "docs" in path_class(name)[1] and not name.casefold().endswith(".txt")
+    return "docs" in path_class(name, static_diagrams=static_diagrams)[1] and not name.casefold().endswith(".txt")
 
 
 class Unknown(Exception):

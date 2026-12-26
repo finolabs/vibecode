@@ -405,8 +405,12 @@ def ledger_record(ident):
     starts = [record for record in records if record.get('event') == 'start']
     if len(starts) != 1 or any(record.get('event') in ('finish', 'ended') for record in records):
         return None
-    start = {key: starts[0].get(key) for key in ('agent', 'model', 'project', 'task', 'slug', 'log')}
+    start = {key: starts[0].get(key) for key in (
+        'agent', 'model', 'project', 'task', 'install', 'gateway', 'kind', 'coordinator', 'slug', 'log'
+    )}
     if not all(isinstance(start[key], str) for key in ('agent', 'model', 'project', 'task')):
+        return None
+    if start['install'] is not None and not isinstance(start['install'], str):
         return None
     if start['slug'] is not None and not (isinstance(start['slug'], str) and len(start['slug']) <= 40
                                           and SLUG.fullmatch(start['slug'])):
@@ -436,13 +440,19 @@ def decide(event):
         return None
     if record is None:
         return None
-    from run_names import run_label
-    label = run_label(record['agent'], record['model'], record['project'], record['task'])
+    from run_names import SEPARATOR, run_label
+    agent = record['agent']
+    if agent == 'subagent' and record['kind'] == 'review' and isinstance(record['coordinator'], str):
+        agent = record['coordinator']
+    fields = (agent, record['model'], record['project'], record['task'], record['install'])
+    label = run_label(*fields, gateway=record['gateway'] is True)
     checks_log = record['slug'] is not None and record['log'] is True
     if description == label and (not checks_log or log_ok(stdout, ident, record['slug'])):
         return None
     reason = MESSAGE
-    if len(label) <= LABEL_LIMIT and all(' ' <= char <= '~' for char in label):
+    # Only the formatter supplies the shape and separators. Check the source too, before whitespace is folded.
+    if (len(label) <= LABEL_LIMIT and all(value is None or value.isascii() for value in fields)
+            and all(' ' <= char <= '~' for char in label[1:].replace(SEPARATOR, ' '))):
         reason += f' Expected description: {label}.'
     if checks_log:
         reason += f' Expected log: .finolabs/logs/{ident}-{record["slug"]}.json or .log.'
