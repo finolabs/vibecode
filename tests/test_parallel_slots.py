@@ -149,8 +149,7 @@ class ParallelSlotsTest(unittest.TestCase):
         self.host()
         self.ledger(['claude', 'codex', 'codex', 'codex'])
         for family, count, expected in [('codex', 1, False), ('claude', 2, True), ('claude', 3, False),
-                                         # Antigravity's one machine-wide desktop slot (owner decision, 28/11/2026).
-                                         ('antigravity', 1, True), ('antigravity', 2, False), ('claude', 33, False)]:
+                                         ('antigravity', 1, True), ('antigravity', 2, True), ('claude', 33, False)]:
             with self.subTest(family=family, count=count):
                 self.assertEqual(self.command('check', '--family', family, '--count', str(count)),
                                  (0, 'Parallel slots: available\n') if expected else (3, 'Parallel slots: full\n'))
@@ -208,21 +207,48 @@ class ParallelSlotsTest(unittest.TestCase):
                                       '--waited', str(bound * 10), '--waiting', 'review:1'),
                          (3, 'Parallel slots: full\n'))
 
-    def test_antigravity_has_one_machine_wide_slot_across_projects(self):
-        """agybird 0.4.8 holds one desktop lock per machine (owner decision 4, 28/11/2026)."""
+    def test_antigravity_cli_in_another_project_leaves_desktop_slot_free(self):
+        row = dict(event='start', id='a', agent='antigravity', project='another-repository', model='cli-model')
+        self.write('ledger.jsonl', json.dumps(row))
+        state = slots.status()
+        self.assertEqual(state['families']['antigravity']['open'], 0)
+        self.assertEqual(state['families']['antigravity']['machine'], dict(open=0, cap=1, free=1))
+        self.assertEqual(self.command('check', '--family', 'antigravity', '--transport', 'desktop'),
+                         (0, 'Parallel slots: available\n'))
+
+    def test_antigravity_desktop_blocks_only_a_second_desktop_start(self):
         self.host(6, None)
-        self.assertEqual(slots.ANTIGRAVITY_MACHINE_SLOTS, 1)
-        self.assertEqual(self.command('check', '--family', 'antigravity'), (0, 'Parallel slots: available\n'))
-        self.assertEqual(self.command('check', '--family', 'antigravity', '--count', '2'), (3, 'Parallel slots: full\n'))
-        rows = [dict(event='start', id='a', agent='antigravity', project='another-repository')]
-        self.write('ledger.jsonl', ''.join(json.dumps(r) + '\n' for r in rows))
+        row = dict(event='start', id='a', agent='antigravity', project='another-repository', model='app')
+        self.write('ledger.jsonl', json.dumps(row))
         state = slots.status()
         self.assertEqual(state['families']['antigravity']['open'], 0)
         self.assertEqual(state['families']['antigravity']['machine'], dict(open=1, cap=1, free=0))
-        self.assertEqual(self.command('check', '--family', 'antigravity'), (3, 'Parallel slots: full\n'))
+        check = ('check', '--family', 'antigravity')
+        self.assertEqual(self.command(*check), (0, 'Parallel slots: available\n'))
+        self.assertEqual(self.command(*check, '--transport', 'cli'), (0, 'Parallel slots: available\n'))
+        self.assertEqual(self.command(*check, '--transport', 'desktop'), (3, 'Parallel slots: full\n'))
         self.assertEqual(self.command('check', '--family', 'codex'), (0, 'Parallel slots: available\n'))
-        self.write('ledger.jsonl', ''.join(json.dumps(r) + '\n' for r in rows + [dict(event='finish', id='a')]))
-        self.assertEqual(self.command('check', '--family', 'antigravity'), (0, 'Parallel slots: available\n'))
+        self.write('ledger.jsonl', '\n'.join(map(json.dumps, [row, dict(event='finish', id='a')])))
+        self.assertEqual(self.command(*check, '--transport', 'desktop'), (0, 'Parallel slots: available\n'))
+        self.assertEqual(self.command(*check, '--transport', 'desktop', '--count', '2'),
+                         (3, 'Parallel slots: full\n'))
+
+    def test_antigravity_cli_checks_repository_and_family_capacity(self):
+        self.host(3, 'antigravity=2')
+        row = dict(event='start', id='a', agent='antigravity', project=self.repo.name, model='app')
+        self.write('ledger.jsonl', json.dumps(row))
+        check = ('check', '--family', 'antigravity')
+        self.assertEqual(self.command(*check), (0, 'Parallel slots: available\n'))
+        self.assertEqual(self.command(*check, '--count', '2'), (3, 'Parallel slots: full\n'))
+        self.ledger(['codex'] * 3)
+        self.assertEqual(self.command(*check), (3, 'Parallel slots: full\n'))
+
+    def test_antigravity_start_without_model_takes_desktop_slot(self):
+        row = dict(event='start', id='a', agent='antigravity', project='another-repository')
+        self.write('ledger.jsonl', json.dumps(row))
+        self.assertEqual(slots.status()['families']['antigravity']['machine'], dict(open=1, cap=1, free=0))
+        self.assertEqual(self.command('check', '--family', 'antigravity', '--transport', 'desktop'),
+                         (3, 'Parallel slots: full\n'))
 
     def test_local_gateway_summary_is_machine_wide_and_family_check_is_unchanged(self):
         from datetime import datetime, timedelta, timezone

@@ -22,7 +22,7 @@ AGENTS = {'claude': 'claude', 'claude-session': 'claude', 'subagent': 'claude',
 HOST_LIMIT = 262144
 LEDGER_LIMIT = 16 * 1024 * 1024  # a coordinator's ledger passed 4 MiB within five weeks
 DEFAULT_LIMIT = 3
-# agybird 0.4.8 holds one desktop lock per machine, so Antigravity has one slot across every project
+# agybird 0.4.8 holds one lock per machine for Antigravity desktop runs across all projects
 # (docs/specs/antigravity-desktop.md, owner decision 4, 28/11/2026). Raise it in a release that follows
 # finolabs/agybird#59 and names the agybird version it follows.
 ANTIGRAVITY_MACHINE_SLOTS = 1
@@ -203,8 +203,8 @@ SKIPPED_EVENTS = ('ended', 'bind', 'keep', 'decision', 'question_denied', 'decis
 GATEWAY_INSTALL = re.compile(r'claude[a-z0-9]{1,24}')
 
 
-def open_counts(raw, now=None, stale=None, scope=None, other=None, installs=None):
-    """Count open dispatches by family and optionally collect named gateway candidates across all projects."""
+def open_counts(raw, now=None, stale=None, scope=None, other=None, installs=None, *, desktop_only=False):
+    """Count open dispatches by family, optionally restricted to Antigravity desktop runs."""
     now = now or datetime.now(timezone.utc)
     starts, finishes, records = {}, set(), {}
     # ledger.py writes ensure_ascii=False, so split on "\n" only: a label may hold U+2028 or U+0085.
@@ -242,6 +242,8 @@ def open_counts(raw, now=None, stale=None, scope=None, other=None, installs=None
             if stale is not None and matches:
                 stale[starts[identity]] = stale.get(starts[identity], 0) + 1
             continue
+        if desktop_only and (record['agent'] != 'antigravity' or record.get('model') not in (None, 'app')):
+            continue
         if installs is not None:
             install = record.get('install')
             if isinstance(install, str) and GATEWAY_INSTALL.fullmatch(install):
@@ -266,7 +268,7 @@ def status(repo=None, *, installs=None):
     families = {family: dict(open=counts[family], cap=settings['caps'][family],
                     free=None if settings['caps'][family] is None else max(0, settings['caps'][family] - counts[family]))
                 for family in FAMILIES}
-    machine = open_counts(raw)['antigravity']  # every project's open Antigravity runs, stale ones left out
+    machine = open_counts(raw, desktop_only=True)['antigravity']
     families['antigravity']['machine'] = dict(open=machine, cap=ANTIGRAVITY_MACHINE_SLOTS,
                                               free=max(0, ANTIGRAVITY_MACHINE_SLOTS - machine))
     return dict(limit=settings['limit'], open=opened, stale=sum(stale.values()),
@@ -274,9 +276,9 @@ def status(repo=None, *, installs=None):
                 scope=settings['scope'], other_projects=other.get('open', 0))
 
 
-def fits(state, family, count=1):
+def fits(state, family, count=1, *, transport='cli'):
     available = state['families'][family]['free']
-    machine = state['families'][family].get('machine')
+    machine = state['families'][family].get('machine') if transport == 'desktop' else None
     return (count <= state['free'] and (available is None or count <= available)
             and (machine is None or count <= machine['free']))
 
@@ -358,6 +360,8 @@ def main(argv=None):
             check = command
     check.add_argument('--family', choices=FAMILIES, required=True)
     check.add_argument('--count', type=positive_count, default=1)
+    check.add_argument('--transport', choices=('cli', 'desktop'), default='cli',
+                       help='use desktop for the Antigravity app slot (default: cli)')
     check.add_argument('--kind', choices=('review', 'implementation'))
     check.add_argument('--waited', type=minutes, default=0)
     check.add_argument('--waiting', type=waiting_item, action='append', default=[])
@@ -373,7 +377,7 @@ def main(argv=None):
         if args.command == 'status':
             print(json.dumps(state))
             return 0
-        available = fits(state, args.family, args.count)
+        available = fits(state, args.family, args.count, transport=args.transport)
         first = ahead(args.kind, args.waited, args.waiting) if available and args.kind else None
         if first:
             print(f'Parallel slots: wait (a ready {first[0]} that waited {first[1]} min goes first)')

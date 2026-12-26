@@ -9,6 +9,7 @@ All notable changes to this plugin are documented here. The format follows [Keep
 - Heavy-job load limits and light slots now default to values based on logical CPU count. Saved limits still take precedence. Status and doctor show the effective limits with their sources.
 - Only gateway installs marked `"local": true` in the decision matrix have one machine-wide dispatch slot. Remote gateways use the regular project and family slots.
 - Before a unit's first dispatch, coordinators are advised to list the tasks that can run together and start them up to the free-slot count.
+- Only desktop Antigravity dispatches take the machine-wide slot. The `agy -p` path follows the repository and family caps.
 
 ### Fixed
 
