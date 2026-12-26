@@ -197,7 +197,7 @@ class VersionRepository:
     branch = "dev/v1.2.3"
     slug = "sample/repo"
 
-    def __init__(self, test):
+    def __init__(self, test, base_files=None):
         from tests.data_root_fixture import account
 
         tmp = tempfile.TemporaryDirectory()
@@ -213,7 +213,7 @@ class VersionRepository:
         self.git("init", "-q", "-b", "main")
         self.git("remote", "add", "origin", f"https://github.com/{self.slug}.git")
         self.base = self.commit({"code.py": "base\n", "tests/test_sample.py": "# test fixture\n",
-                                 "CLAUDE.md": "Diagram sources: static\n"})
+                                 **(base_files or {})})
         self.git("switch", "-q", "-c", self.branch)
         self.pulls = {}
         self.batches = 0
