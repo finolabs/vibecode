@@ -6,6 +6,10 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 ## [0.4.4] - 2026-12-25
 
+### Changed
+
+- A second heavy job can run for a different repository once the first has run for 60 seconds and at least 12 GB is free, or the configured minimum if higher. Light jobs still wait for either heavy job. Each gateway install allows one open dispatch across projects, and routing skips a busy install.
+
 ### Fixed
 
 - The release gate, review router and briefs agree on the whole version’s review kinds, including UI changes and router additions. A qualifying earlier code approval lets the next round review the fix alone. Long release histories reuse commit evidence within the gate’s lookup budget, and old ledger entries outside the pull request no longer consume its route evidence limit.

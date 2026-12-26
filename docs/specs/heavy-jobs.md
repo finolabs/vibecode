@@ -35,8 +35,8 @@ Two gaps caused it:
   command heavy, so an unreadable user list fails closed); every other command is light. Heavy runs keep the exclusive lock and every gate.
   Up to `Light slots` light runs (default 3, accepted 1 to 6) share the machine; each starts only at a one-minute load
   at or below `Light load` (default 15, any positive number), never above `Load limit`, with the memory gates of its tier, and never while a heavy
-  job holds the lock or waits for it. A waiting heavy job blocks every new light start, waits for the running light
-  runs to drain and then starts alone. Both values are optional lines under `## Heavy jobs`; an invalid or
+  job holds a lock or waits for one. A waiting heavy job blocks every new light start and waits for the running light
+  runs to drain. Both values are optional lines under `## Heavy jobs`; an invalid or
   out-of-range value uses the default. The artificial-load refusal stays first for both classes.
 - **Batch mode (owner, 2026-12-10):** measured, 61 test modules run as one wrapper call each took 7,698 s of wall
   time for 886 s of test time; the admission readings (load, memory pressure, the swap-out window) took most of the
@@ -86,26 +86,27 @@ Two gaps caused it:
 
 ## A. The script (contract; mechanism is decided when the code is written)
 
-`skills/delegate/scripts/heavy_run.py` runs one command while holding the machine-wide lock. This part states what
-must hold. How the lock is kept is an implementation choice, settled in the code pull request and reviewed there.
+`skills/delegate/scripts/heavy_run.py` runs one command while holding a machine-wide lock. The second heavy lock
+and its admission rules are specified in [Heavy memory slots](heavy-memory-slots.md).
 
 - Accountability: the holder records, in the lock file (a light run in its own slot file, never the lock file), its label, repository code and folder name, dispatch id, the program name
   (never arguments, paths or environment values), pids, start time and deadline, so that `status` can say which repository
   and which dispatch started the job. A job past its maximum run time (default 90 minutes, `Max job minutes`) is stopped
   with SIGTERM then SIGKILL and the wrapper exits 124.
-- Usage: `heavy_run.py run -- <command> [args...]` and `status` (whether the lock is held, the holder's label and age
+- Usage: `heavy_run.py run -- <command> [args...]` and `status` (which heavy locks are held, the holders' labels and ages
   only when they are known to belong to the current holder, load, free memory; also the light slots in use with
   the same record fields, and whether a heavy job is waiting).
-- Exclusion: at any moment at most one heavy job runs on the machine, across every repository and every agent that
-  uses the script, and never beside a light run; at most `Light slots` light runs run together. A waiter that gives up never disturbs the holder. A holder that dies leaves no state that a later run
+- Exclusion: at most two heavy jobs from different repositories run on the machine. The second needs a known heavy holder
+  aged at least 60 seconds and at least 12 GB free or the configured minimum, whichever is higher. Light runs exclude
+  heavy jobs, and at most `Light slots` light runs run together. A waiter that gives up never disturbs a holder. A holder that dies leaves no state that a later run
   must repair by guesswork, and no cleanup step may race with an acquisition.
 - Lifetime: protection lasts until the protected job's whole foreground lifecycle ends, including descendants that the
   command started and left running. Work the script cannot see (a container owned by the Docker daemon) is outside it,
   which is why detached launches are refused (below).
-- Identity: the lock has one identity that survives a relocation of the data root and is not trusted from any recorded
-  text. Relocating the data root while a job holds the lock must not let a second job start. `status` never shows a
+- Identity: each lock's identity survives a relocation of the data root and is independent of recorded text.
+  Relocation does not free an occupied lock. `status` never shows a
   label or age that cannot be tied to the current holder; it says "held, owner unknown" instead.
-- Gate before start: wait while the lock is held, the one-minute load average exceeds the limit or is unreadable, or free memory
+- Gate before start: wait while admission is blocked, the one-minute load average exceeds the limit or is unreadable, or free memory
   is below the minimum. Poll every 15 seconds up to a wait cap (default 40 minutes), then exit 75 with a message that
   names the holder's label and age when known. Load and memory come from `os.getloadavg()` and `vm_stat`, run once per
   poll as fixed argv with no shell; on a platform without `vm_stat` only load is checked and `status` says so. The
@@ -118,9 +119,9 @@ must hold. How the lock is kept is an implementation choice, settled in the code
   try it writes into its own record of the intent file (one of 16) a mark, its own pid and the system-wide monotonic
   time of its wait cap, which needs no lock, and reads it back; when the mark cannot be written it retries with no
   pause),
-  so every waiting heavy run is represented at once, then takes the main lock exclusively, so it waits
-  for every shared holder. A light run takes the intent file exclusively without blocking and holds it across its
-  whole admission (a shared `flock` on the main lock, then an exclusive one on one of `Light slots` slot files, all
+  so every waiting heavy run is represented at once, then checks for exclusive admission under the heavy locks.
+  A light run takes the intent file exclusively without blocking and holds it across its
+  whole admission (a shared `flock` on the main lock, a check that the second heavy lock is free, then an exclusive one on one of `Light slots` slot files, all
   non-blocking; a slot above a lowered `Light slots` that is still in use counts against the new limit), then
   releases it; holding the intent file, it refuses while a current mark is there, so no light run passes a heavy
   run during the pause between its tries (a mark counts, whatever other records hold, while its pid lives and its wait cap has not passed, so a
@@ -138,8 +139,8 @@ must hold. How the lock is kept is an implementation choice, settled in the code
   for as long as the command, or any process that kept the inherited descriptor, runs. Protection then also rests
   on the holder record, written right after the command starts, which covers group members that closed the inherited
   descriptor: a light run whose slot records a live process group
-  of a stopped wrapper takes another slot; a light run waits while the main lock records such a heavy group; and a
-  heavy run waits while the main lock or any slot file records one; a slot file that exists but cannot be opened
+  of a stopped wrapper takes another slot; a light run waits while either heavy lock records such a heavy group; and a
+  heavy run waits while either heavy lock or any light slot file records one; a light slot file that exists but cannot be opened
   read-only or read safely counts as such a record (fail closed), and so does a nonempty record that cannot be
   decoded or validated (an interrupted publication), unless the complete `child` field it still shows names a group
   that is gone; a missing or empty one is free, and publication writes the rest after a short write. `status` counts
@@ -148,14 +149,14 @@ must hold. How the lock is kept is an implementation choice, settled in the code
   One start instant, taken right before the launch, sets both the enforced maximum run time and the recorded start
   and deadline. The intent lock works
   without metrics consent; the queue tickets stay a metrics count only. When a slot or intent file's location is
-  refused (a link, a foreign owner), a light run waits for the main lock alone, one at a time as before light slots,
+  refused (a link, a foreign owner), a light run uses the main lock exclusively and still checks the second lock,
   still at or below the lower of `Light load` and `Load limit`.
   The shared sandbox allows every lock file (owner, 2026-12-10), so a wrapped run is not such a case.
 - Threat model (owner decision, 2026-12-10): the lock prevents accidental overlap between cooperating jobs on this
   machine. It does not stop tampering by code that runs as the same user: such code can reopen the lock files by name
   and rewrite or empty a holder record, and `flock` is advisory, so the command can also release the lock it
   inherited. Keeping lock descriptors from the child is therefore not a protection, and the shared sandbox keeps its
-  scope of the eight named lock files. Accepted limit (owner decision, 2026-12-10): when a command starts a worker that
+  scope of the nine named lock files. Accepted limit (owner decision, 2026-12-10): when a command starts a worker that
   does not keep the inherited lock descriptors and the wrapper is killed before it writes the holder record, nothing
   holds the lock or records that worker, so a later run can start beside it.
 - Known limitation in 0.4.0 (owner decision, 2026-12-10, "Theo đề xuất"): heavy-waiter priority is not guaranteed.
@@ -305,7 +306,7 @@ rule in part C. `setup delegation` asks for the values, each write after a yes.
   time per coordinator.
 - `checks` gains the test-scope rule above and names `heavy_run.py` for tests and any command the host config marks heavy.
 - `coding-router` "Proportion" points to both.
-- A repository's own lock script may stay; it should call `heavy_run.py` so two locks cannot allow two heavy jobs.
+- A repository's own lock script may stay if it calls `heavy_run.py` for machine-wide admission.
 
 ## D. The gate (opt-in, Claude Code only)
 
@@ -365,7 +366,7 @@ Limits: shares are dealt out in turn, not by duration, so one long module can ou
    command's group, so the next heavy and light starts wait until it ends. A child holds only the read-only
    descriptors of the main lock and, for a light run, its slot, never a writable lock or slot descriptor or the intent
    descriptor.
-5. Relocating the data root while a job holds the lock does not admit a second job.
+5. Relocating the data root while a job holds the lock keeps it occupied.
 6. `status` prints held or free, load and free memory, and a label or age only when tied to the current holder;
    otherwise "held, owner unknown". It prints nothing from the environment or the command.
 7. A symlinked or foreign-owned lock location is refused.
@@ -378,10 +379,9 @@ Limits: shares are dealt out in turn, not by duration, so one long module can ou
 12. Light runs start beside each other up to `Light slots`; the next one waits and exits 75 at the cap naming the
     slot gate. A light run waits while load is above `Light load`, memory pressure is not normal, or a heavy job holds
     or waits for the lock.
-13. A heavy run waits while any light slot is held and starts alone when they drain; a heavy run never runs beside a
-    light run or another heavy run.
+13. Heavy runs wait while any light slot is held. A second heavy run needs its own eligible slot.
 14. `Light slots` and `Light load` come from the canonical host config; invalid values use 3 and 15.
-15. `status` shows the light slots in use and a waiting heavy job; its heavy lines are unchanged.
+15. `status` shows both heavy locks, the light slots in use and a waiting heavy job.
 16. A command that exits 75, 76 or 77 makes `run` exit 1 with the fixed reserved-code line; the wait cap still exits 75
     with `no test ran:` and a pause 77.
 17. `run --batch` reuses its admission (one memory watch, one light slot per light worker) until a heavy waiter
