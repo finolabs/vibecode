@@ -4,7 +4,7 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 ## [Unreleased]
 
-## [0.4.4] - 2026-12-25
+## [0.4.4] - 2026-12-26
 
 ### Changed
 
