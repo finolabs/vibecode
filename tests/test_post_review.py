@@ -16,6 +16,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 import post_review as post
 import data_root as dr
 from tests.data_root_fixture import account
+from tests.merge_check_fixture import owner_answer
 
 HEAD = "0123456789abcdef0123456789abcdef01234567"
 MARKER = f"<!-- fnl-review kind=code head={HEAD} verdict=APPROVE -->"
@@ -70,6 +71,11 @@ elif args[0] == "api" and len(args) == 4 and args[2:] == ["--jq", ".permission"]
         print("gh: Not Found (HTTP 404)", file=sys.stderr)
         sys.exit(1)
     print("admin" if parts[4] in admins else "write")
+elif args[:2] == ["api", "graphql"] and (root / "graph").exists():
+    print((root / "graph").read_text())
+elif args[:2] == ["api", "graphql"]:
+    print("gh: HTTP 502", file=sys.stderr)
+    sys.exit(1)
 elif args == ["api", "user", "--jq", ".login"] and (root / "login").exists():
     print((root / "login").read_text())
 elif args == ["api", "user", "--jq", ".login"]:
@@ -522,6 +528,13 @@ else:
                       MARKER.replace("kind=code", "kind=security") + "\nReviewer: codex exception=950\n"):
             with self.subTest(body=wrong.splitlines()[1]):
                 self.refused(wrong)
+        # docs/specs/hosted-exceptions.md rule 6: a failed read, then an owner file that names another account.
+        self.refused(body)
+        pull = {"comments": json.loads((self.base / "comments.json").read_text()), "headRefOid": HEAD, "state": "OPEN"}
+        for owner_file in ("1002\n", "1999\n"):  # the fixture gives every other account the ID 1999
+            (self.base / "graph").write_text(json.dumps(owner_answer(pull, owner_file)))
+            if owner_file == "1002\n":
+                self.refused(body)
         self.body.write_text(body)
         self.assertEqual(self.main(["31", "--body-file", str(self.body)])[:2], (0, "posted\n"))
         self.assertIn(["api", "user", "--jq", ".login"], self.calls())
