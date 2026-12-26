@@ -2,7 +2,7 @@
 
 Status: implemented; approved for 0.4.1
 
-The auto gate bullet in [CLAUDE.md](../../CLAUDE.md) governs.
+The rule [Auto gate](../rules/exceptions.md#auto-gate) governs.
 
 ## Problem and observations
 

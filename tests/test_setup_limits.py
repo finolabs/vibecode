@@ -1036,11 +1036,11 @@ class DefaultSetupTest(unittest.TestCase):
                            r"nor usage metrics, the same-family security fallback, review posting|"
                            r"separate auto-merge permission are outside the Default approval")
         paths = [ROOT / "README.md", ROOT / "PRIVACY.md", ROOT / "CLAUDE.md", ROOT / "docs/specs/setup-default.md",
-                 ROOT / "docs/how-it-compares.md", *(ROOT / "skills").rglob("*.md")]
+                 ROOT / "docs/how-it-compares.md", *(ROOT / "docs/rules").glob("*.md"), *(ROOT / "skills").rglob("*.md")]
         self.assertEqual([str(path.relative_to(ROOT)) for path in paths if stale.search(path.read_text())], [])
 
     def test_repository_rules_hold_the_approved_text(self):
-        rules = (ROOT / "CLAUDE.md").read_text()
+        rules = "".join((ROOT / "docs/rules" / name).read_text() for name in ("exceptions.md", "reviews.md"))
         for text in (
             "The same yes covers auto-merge into the default branch, review posting, the same-family security fallback and "
             "the afk permissions when the screen lists them, each with what it allows and how to turn it off (owner decision, "

@@ -53,7 +53,7 @@ agent that reads credential **files** it can reach (see rule 2, residual risk).
    currently carries its own scrub of `TYPESAFE_API_KEY` and `GIT_*` and moves to it) builds the allowlisted
    environment for `delegate_env.py` and `verify_claim.py`. A test greps the plugin's scripts and fails when a script
    starts a delegate or a test command without it. Two commands keep their own scoped allowlists under their
-   `CLAUDE.md` exceptions: the quota probe and the `ps` snapshot.
+   exceptions ([docs/rules/exceptions.md](../rules/exceptions.md)): the quota probe and the `ps` snapshot.
 4. **A finished run's log is scanned.** `log_scan.py scan <log>...` looks for secret-shaped values in
    both raw text and ANSI-normalized text, unions their spans and reports line numbers from the raw input.
    Thresholds, fixed in `secret_patterns.py`: prefixes `sk-`, `sk-ant-`, `sk_live_`, `sk_test_`, `ghp_`,

@@ -84,7 +84,7 @@ A matrix that pins no model for a review gives the same rows as before, with one
 
 ### Original rule text for `CLAUDE.md` (owner-approved 04/12/2026)
 
-The owner decision of 18/12/2026 supersedes the routing order below. See [CLAUDE.md](../../CLAUDE.md) “Reviews” for the current rule.
+The owner decision of 18/12/2026 supersedes the routing order below. See [Routing follows the review roles](../rules/reviews.md#routing-follows-the-review-roles) for the current rule.
 
 In the Independence paragraph, "Routing keeps preferring another family: such a review is run when the owner asks for it." becomes:
 

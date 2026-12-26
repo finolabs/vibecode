@@ -1,6 +1,6 @@
 # Release 0.4.4
 
-Status: in progress; the release documents cover every pull request on the release branch. The diagram update, the full suite, the reviews and owner approval are open.
+Status: in progress; the release documents and diagrams cover every pull request on the release branch. The full suite and the reviews are open. The owner approved the merge and the tag on 26/12/2026 for when both pass.
 
 ## Why 0.4.4
 
@@ -54,13 +54,15 @@ Delegated runs also start on more macOS and Codex setups, and the release gate, 
 | #732 | `5d0e5a01` | Light tests can start beside another repository's heavy job, and a run that asks for more than 15 minutes counts as heavy. |
 | #733 | `1cbb64db` | The sandbox cleanup removes locked leftovers and waits before it removes fresh Antigravity files. |
 | #734 | `d9e41163` | The version check of a development build no longer waits as a heavy job. |
+| #735 | `4c56d1be` | `CLAUDE.md` is short, and the full rules live in `docs/rules/`. |
+| #736 | `e9bec331` | Two diagram descriptions say that the Default setup lists review posting. |
 
 ## Release gate
 
-- [ ] Merge the last implementation pull request into the version branch.
+- [x] Merge the last implementation pull request into the version branch.
 - [x] Prepare the dated changelog, README, upgrade guidance, release record and three manifests.
 - [ ] Merge the release preparation pull request into the version branch.
-- [ ] Resolve the diagram rows through the diagrams pull request. Its UI review is part of the version's reviews.
+- [x] Resolve the diagram rows through the diagrams pull request. Its UI review is part of the version's reviews.
 - [ ] Pass the drift check and confirm the README and manifests at the final release head.
 - [ ] Record full-suite evidence and all required independent reviews at the release head.
 - [ ] Record the backlog completeness assessment and obtain owner approval to merge and tag `v0.4.4`.
@@ -72,7 +74,7 @@ The rows compare the version branch with `v0.4.3`. Diagram rows cover both theme
 | Place | Result |
 | --- | --- |
 | `CLAUDE.md: ## Agent skills` | checked: the section is the same as at `v0.4.3`; it still names the router, the four review kinds and `merge_check.py --kinds`, which the diff keeps. |
-| `PRIVACY.md` | changed in #728 |
+| `PRIVACY.md` | changed in #735 |
 | `README.md` | changed in #737 |
 | `docs/diagrams/afk-mechanism.html` | checked: the text on the lease, the decision ladder, the quota grant threshold and review routing matches the code; input screening and the Default grant change none of it. |
 | `docs/diagrams/assignment-matrix.html` | checked: the example shows tiers and no default models, and its skip rules for quota, login and sandbox blocks still hold. |

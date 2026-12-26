@@ -121,7 +121,7 @@ Under a live away lease the afk merge gate applies instead and needs no auto-mer
 
 | Part | Files |
 | --- | --- |
-| Rule | the "Reviews" section of `CLAUDE.md` (the draft below, after the owner's yes) |
+| Rule | [docs/rules/reviews.md](../rules/reviews.md) "Auto-merge" (the draft below, after the owner's yes) |
 | Reader and record | `skills/review-gate/scripts/auto_merge.py`; `merge_check.py --auto-merge`; `review_config.auto_merge` (copies in `delegate` kept equal) |
 | Project key | `project_store.py` `SETTING_KEYS` and `valid_setting` (all copies), `project_progress.py` `--set`/`--clear` (all copies) |
 | Setup | `skills/setup/references/features/auto-merge.md`, asked only through `/setup auto-merge` (never offered from the menu, which keeps the beginner step inside its size budget and makes the grant an explicit request); `setup_features.py`; `delegate/references/host-template.md` |
