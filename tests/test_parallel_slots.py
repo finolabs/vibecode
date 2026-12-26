@@ -224,6 +224,30 @@ class ParallelSlotsTest(unittest.TestCase):
         self.write('ledger.jsonl', ''.join(json.dumps(r) + '\n' for r in rows + [dict(event='finish', id='a')]))
         self.assertEqual(self.command('check', '--family', 'antigravity'), (0, 'Parallel slots: available\n'))
 
+    def test_gateway_summary_is_machine_wide_and_family_check_is_unchanged(self):
+        from datetime import datetime, timedelta, timezone
+        from tests.decision_matrix_fixture import machine
+        self.host(6, None)
+        self.write('host.md', machine(present=('claude', 'codex')))
+        self.write('decision-matrix.json', json.dumps({'schema': 1, 'consent': '2026-12-07', 'installs': {
+            'claudegw': {'levels': [1, 5], 'gateway': ['vendor-test']},
+            'claudealt': {'levels': [1, 5], 'gateway': ['vendor-test']},
+            'clauderegular': {'levels': [1, 5]},
+        }, 'rows': {}}))
+        stale = (datetime.now(timezone.utc) - timedelta(hours=2)).isoformat()
+        rows = [dict(event='start', id='a', agent='claude', install='claudegw', project='elsewhere'),
+                dict(event='start', id='b', agent='claude', install='clauderegular', project='elsewhere'),
+                dict(event='start', id='c', agent='claude', install='claudealt', project='elsewhere', ts=stale, budget_min=30),
+                dict(event='keep', head='a' * 40)]
+        self.write('ledger.jsonl', ''.join(json.dumps(row) + '\n' for row in rows))
+        summary = slots.summary()
+        self.assertIn('gateway claudegw machine slot in use', summary)
+        self.assertNotIn('clauderegular', summary)
+        self.assertNotIn('claudealt', summary)
+        self.assertEqual(self.command('check', '--family', 'claude'), (0, 'Parallel slots: available\n'))
+        self.write('ledger.jsonl', ''.join(json.dumps(row) + '\n' for row in rows + [dict(event='finish', id='a')]))
+        self.assertNotIn('claudegw', slots.summary())
+
     def test_missing_and_invalid_totals_default_with_source(self):
         self.assertEqual(slots.status()['limit'], 3)
         for text in ('', '# Host\n', '## Other\n- Parallel dispatches: at most 8 at one time.\n',

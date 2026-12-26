@@ -564,6 +564,27 @@ class Expansion(unittest.TestCase):
                         self.assertEqual([install for install, _, _ in runnable(retry)], ["claudegw"])
                 self.assertEqual([install for install, _, _ in result], expected)
 
+    def test_route_pick_skips_a_gateway_used_by_another_project(self):
+        import route_pick
+        data = base()
+        data['installs']['claudegw'] = {'levels': [1, 5], 'gateway': ['vendor-test']}
+        data['rows']['implement.fix']['1-4'].insert(0, C('claudegw', 'vendor-test', 'medium'))
+        source = source_of(data)
+        start = {'event': 'start', 'id': 'fixture-1', 'agent': 'claude', 'install': 'claudegw',
+                 'project': 'another-project', 'budget_min': 30}
+
+        def pick(*rows):
+            counts = dm.open_counts('\n'.join(json.dumps(row) for row in rows))
+            return route_pick.pick(BARE, None, 2, shape='fix', source=source, open_runs=lambda: counts)
+
+        self.assertEqual(pick().survivors[0][0], 'claudegw')
+        occupied = pick(start)
+        self.assertEqual(occupied.survivors[0][0], 'claude')
+        self.assertIn(('claudegw', 'gateway machine slot is in use'), occupied.drops)
+        self.assertEqual(pick(start, {'event': 'finish', 'id': 'fixture-1'}).survivors[0][0], 'claudegw')
+        stale = dict(start, ts=(datetime.now(timezone.utc) - timedelta(hours=2)).isoformat())
+        self.assertEqual(pick(stale).survivors[0][0], 'claudegw')
+
     def test_no_limits_ordinary_claude_install_keeps_the_row_order(self):
         data = base()
         data["rows"]["implement.fix"]["1-4"] = [C("codex", "gpt-6.2-sol", "medium"),

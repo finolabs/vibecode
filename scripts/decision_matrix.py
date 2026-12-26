@@ -1733,6 +1733,8 @@ def member_drop(ctx, row, cand, member, first_explicit, quota=False, authors=Tru
     author rule: `run_choice.runs` sets quota drops before `route_pick` applies the author rule to the runs left, so an
     install both out of quota and of an author family is dropped for quota (J1, J3). `authors=False` leaves the author
     rule to the caller (a `then` slot applies it to the option its quota picked)."""
+    if quota and gateway(ctx.data, member) and ctx.counts().get(member, 0):
+        return "gateway machine slot is in use"
     # An advisor the user names is kept through a recent login or sandbox block, as `quota_drop(named=True)` does.
     if quota and not (row in ADVICE and "named" in cand.why) and (blocked := recent_block_drop(ctx.lines, member)):
         return blocked
