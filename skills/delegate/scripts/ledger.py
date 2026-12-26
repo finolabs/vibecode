@@ -682,6 +682,31 @@ def check_gateway_slot(install, starts, finishes):
             sys.exit(f"ledger: refused: gateway install {install} has an open dispatch {dispatch}")
 
 
+USUAL_RUNS, USUAL_DAYS = 20, 30
+
+
+def usual_time(starts, finishes, ended, kind, level, budget):
+    """The line that sets a budget beside the measured time of accepted runs of this kind and level, from start to
+    `ended` in the last 30 days, or None with fewer than 20 of them. It never changes or refuses the budget."""
+    oldest = datetime.now(timezone.utc) - timedelta(days=USUAL_DAYS)
+    times = []
+    for ident, end in ended.items():
+        start, done = starts.get(ident), finishes.get(ident)
+        if (start is None or done is None or done.get("outcome") != "accepted" or start.get("kind") != kind
+                or start.get("level") != level):
+            continue
+        begun, stopped = utc_time(start.get("ts")), utc_time(end.get("ts"))
+        if begun is not None and stopped is not None and oldest <= begun <= stopped:
+            times.append((stopped - begun).total_seconds() / 60)
+    if len(times) < USUAL_RUNS:
+        return None
+    median, high = statistics.median(times), statistics.quantiles(times, n=10, method="inclusive")[-1]
+    note = ("; the budget is below the median" if budget < median else
+            "; the budget is more than twice the 90% time" if budget > 2 * high else "")
+    return (f"usual time for {kind} level {level}: median {median:.0f} min, 90% within {high:.0f} min "
+            f"({len(times)} accepted runs, {USUAL_DAYS} days){note}")
+
+
 def start_dispatch(args, *, quota_exception=None):
     if args.checkout is None:
         args.checkout = default_checkout(args)
@@ -732,7 +757,8 @@ def start_dispatch(args, *, quota_exception=None):
                 sys.exit("ledger: refused: this checkout is being removed because its branch merged; "
                          "cut a new worktree for new work")
             instance = checkout_instance(top) if top else None
-        starts, finishes = load()
+        ended = {}
+        starts, finishes = load(ended)
         if picked.get("gateway") is True:
             check_gateway_slot(picked["install"], starts, finishes)
         dispatch_id = new_id(starts)
@@ -797,6 +823,9 @@ def start_dispatch(args, *, quota_exception=None):
                                 gateway=record.get("gateway") is True), file=sys.stderr)
     for warning in warnings:
         print(warning, file=sys.stderr)
+    usual = usual_time(starts, finishes, ended, args.kind, args.level, args.budget)
+    if usual:
+        print(usual, file=sys.stderr)
     coordinator = args.coordinator or "claude"
     if low_coordinator_quota(coordinator):
         from shlex import quote

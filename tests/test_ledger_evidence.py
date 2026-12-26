@@ -1,12 +1,15 @@
 """docs/specs/ledger-evidence.md: why a run failed or was accepted without a receipt, the model that ran, old runs."""
+import importlib.util
 import json
 import os
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from unittest import mock
 
 from tests.data_root_fixture import account
 
@@ -287,6 +290,49 @@ class ModelFromLogTest(Fixture):
                 self.assertEqual(record["actual_model"], self.OPUS)
         _, record = self.finish(self.claude_log(), "--actual-model", self.OPUS)
         self.assertEqual(record["actual_model"], self.OPUS)
+
+
+class UsualTimeTest(Fixture):
+    def history(self, count, minutes=lambda index: index + 1, **fields):
+        return [row for index in range(count) for row in self.run_rows(f"h{index}", minutes=minutes(index), **fields)]
+
+    def line(self, budget="40"):
+        done = self.run_ledger(*START[:-1], budget, "--agent", "codex", "--model", "m1")
+        self.assertRegex(done.stdout, r"\Ad[0-9]{8}-[0-9]{6}-[0-9a-f]{4}\n\Z")
+        return next((line for line in done.stderr.splitlines() if line.startswith("usual time")), None)
+
+    def test_the_line_needs_twenty_accepted_measured_recent_runs_of_the_same_kind_and_level(self):
+        self.write(self.history(19))
+        self.assertIsNone(self.line())
+        for fields in (dict(outcome="rejected"), dict(ended=False), dict(level=3), dict(kind="advise"),
+                       dict(begun=self.now - timedelta(days=31))):
+            with self.subTest(fields=fields):
+                self.write(self.history(19) + self.run_rows("extra", **fields))
+                self.assertIsNone(self.line())
+        self.write(self.history(20))
+        self.assertEqual(self.line("20"), "usual time for implement level 2: median 10 min, 90% within 18 min "
+                                          "(20 accepted runs, 30 days)")
+
+    def test_the_line_says_when_the_budget_is_far_from_the_usual_time_and_keeps_it(self):
+        self.write(self.history(21, minutes=lambda index: 10 + index))  # median 20, 90th percentile 28
+        for budget, tail in (("19", "; the budget is below the median"), ("20", ")"), ("56", ")"),
+                             ("57", "; the budget is more than twice the 90% time")):
+            with self.subTest(budget=budget):
+                self.assertTrue(self.line(budget).endswith(tail))
+                self.assertEqual(self.records()[-1]["budget_min"], int(budget))
+
+    def test_the_reading_is_fast_on_a_long_ledger(self):
+        spec = importlib.util.spec_from_file_location("evidence_ledger", LEDGER)
+        ledger = importlib.util.module_from_spec(spec)
+        with mock.patch.object(sys, "path", [str(SCRIPTS), *sys.path]):
+            spec.loader.exec_module(ledger)
+        self.write(self.history(7000, minutes=lambda index: index % 60 + 1))
+        self.assertEqual(len(self.path.read_text().splitlines()), 21000)
+        ended = {}
+        starts, finishes = ledger.load(ended)
+        begun = time.process_time()
+        self.assertIsNotNone(ledger.usual_time(starts, finishes, ended, "implement", 2, 40))
+        self.assertLess(time.process_time() - begun, 0.3)
 
 
 if __name__ == "__main__":
