@@ -203,8 +203,18 @@ SKIPPED_EVENTS = ('ended', 'bind', 'keep', 'decision', 'question_denied', 'decis
 GATEWAY_INSTALL = re.compile(r'claude[a-z0-9]{1,24}')
 
 
-def open_counts(raw, now=None, stale=None, scope=None, other=None, installs=None, *, desktop_only=False):
-    """Count open dispatches by family, optionally restricted to Antigravity desktop runs."""
+def _day_old(record, now):
+    """Open for more than a day, whatever its budget; an unreadable time is never old."""
+    try:
+        return (now - datetime.fromisoformat(record.get('ts'))).total_seconds() > 86400
+    except (TypeError, ValueError):
+        return False
+
+
+def open_counts(raw, now=None, stale=None, scope=None, other=None, installs=None, old=None, *,
+                desktop_only=False):
+    """Count open dispatches by family, optionally restricted to Antigravity desktop runs, and optionally collect named
+    gateway candidates across all projects. `old` collects the ids in scope that are open for more than a day."""
     now = now or datetime.now(timezone.utc)
     starts, finishes, records = {}, set(), {}
     # ledger.py writes ensure_ascii=False, so split on "\n" only: a label may hold U+2028 or U+0085.
@@ -238,6 +248,8 @@ def open_counts(raw, now=None, stale=None, scope=None, other=None, installs=None
     for identity in starts.keys() - finishes:
         record = records[identity]
         matches = scope is None or (scope['project'] is not None and record.get('project') == scope['project'])
+        if old is not None and matches and _day_old(record, now):
+            old.append(identity)
         if _stale(record, now):
             if stale is not None and matches:
                 stale[starts[identity]] = stale.get(starts[identity], 0) + 1
@@ -262,8 +274,9 @@ def status(repo=None, *, installs=None):
         raw = dr.read_data('ledger.jsonl', LEDGER_LIMIT)
     except FileNotFoundError:
         raw = b''
-    stale, other = {}, {}
-    counts = open_counts(raw, stale=stale, scope=settings['scope'] or {'project': None}, other=other, installs=installs)
+    stale, other, old = {}, {}, []
+    counts = open_counts(raw, stale=stale, scope=settings['scope'] or {'project': None}, other=other, installs=installs,
+                         old=old)
     opened = sum(counts.values())
     families = {family: dict(open=counts[family], cap=settings['caps'][family],
                     free=None if settings['caps'][family] is None else max(0, settings['caps'][family] - counts[family]))
@@ -271,7 +284,7 @@ def status(repo=None, *, installs=None):
     machine = open_counts(raw, desktop_only=True)['antigravity']
     families['antigravity']['machine'] = dict(open=machine, cap=ANTIGRAVITY_MACHINE_SLOTS,
                                               free=max(0, ANTIGRAVITY_MACHINE_SLOTS - machine))
-    return dict(limit=settings['limit'], open=opened, stale=sum(stale.values()),
+    return dict(limit=settings['limit'], open=opened, stale=sum(stale.values()), day_old=len(old),
                 free=max(0, settings['limit'] - opened), families=families, source=settings['source'],
                 scope=settings['scope'], other_projects=other.get('open', 0))
 

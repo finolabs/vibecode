@@ -89,7 +89,7 @@ SCENARIOS = {
     ]),
     # Combined 5-hour routing, handover, and host-role guidance.
     # Measured with the release scale, light-unit merge authority and host Markdown guidance.
-    "delegated code review through delegate, then review-gate": (44375.25, [
+    "delegated code review through delegate, then review-gate": (44413.25, [
         "delegate/SKILL.md",
         "delegate/references/entry.md",
         "delegate/references/delegation-mode.md",
@@ -116,7 +116,7 @@ SCENARIOS = {
         "review-gate/references/rework.md",
         "verify/SKILL.md",
     ]),
-    "release pass through versioning": (17248.5, [  # Includes the three 0.4.4 upgrade notes.
+    "release pass through versioning": (17391.75, [  # Includes the 0.4.4 upgrade notes.
         "versioning/SKILL.md",
         "plugin-packaging/references/readme.md",
         "update/references/upgrades.json",

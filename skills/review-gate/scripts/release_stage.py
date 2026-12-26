@@ -263,7 +263,8 @@ def inspect(root, repo, settings, report, over=None):
         return "version-security", missing_part, None if pr["isDraft"] else "Request the remaining security review."
     with gate.release_objects(root) as git:
         uncovered, _ = gate.version_coverage(git, root, repo, pr, can_write, history=history)
-        file_kinds, _ = gate.local_floor(git, files)
+        static_diagrams = gate.changes_diagrams(files) and gate.diagram_policy_at(pr["baseRefOid"], git=git)
+        file_kinds, _ = gate.local_floor(git, files, static_diagrams=static_diagrams)
     report["counts"]["uncovered"] = len(uncovered)
     kinds = gate.review_kinds(pr, gate.version_floor(file_kinds, uncovered), True, version=True)
     missing_kinds = [kind for kind in gate.KIND_ORDER if kind in kinds and not gate.evaluate_reviews(

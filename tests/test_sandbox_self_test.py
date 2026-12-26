@@ -80,6 +80,12 @@ class SelfTestTest(shared.SandboxFixture):
         self.assertEqual(self.start(*replies), (125, sp.refusal(cause) + '\n', calls))
         self.assertEqual([row for row in self.new if row['kind'] == 'run'], [])
         self.assert_clean()
+        # The refusal ends the dispatch with its cause (docs/specs/ledger-evidence.md part B); the next try is a new start.
+        *before, last = self.ledger.read_text().splitlines()
+        ended = json.loads(last)
+        self.assertEqual((ended['event'], ended['exit'], ended['cause']),
+                         ('ended', 125, 'login' if cause == st.LOGIN else 'sandbox'))
+        self.ledger.write_text(''.join(line + '\n' for line in before))
 
     def record(self):
         path, = self.state.glob('*.json')
@@ -99,7 +105,6 @@ class SelfTestTest(shared.SandboxFixture):
 
     def test_a_login_error_that_stays_refuses_the_run(self):
         self.assert_refuses(st.LOGIN, [True, False, True], LOGIN, LOGIN, LOGIN)
-        self.assertEqual(len(self.ledger.read_text().splitlines()), 1)  # no `ended` line for a run that never started
         self.assertIs(json.loads(self.record().read_text())['passed'], False)
         self.assert_starts([True], OK)
 

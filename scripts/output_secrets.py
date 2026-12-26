@@ -7,6 +7,7 @@ RANDOM = re.compile(r"(?<![A-Za-z0-9+/_-])[A-Za-z0-9+/_-]{24,}")
 HEX = re.compile(r"[a-fA-F0-9]{7,128}")
 GROUPED_HEX = re.compile(r"[a-fA-F0-9]+(?:[_-][a-fA-F0-9]+)+")
 RECORD_ID = re.compile(r"(?:toolu|msg)_[A-Za-z0-9]+")
+SESSION_ID = re.compile(r"local_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 ALNUM = re.compile(r"[A-Za-z0-9]+")
 DIGIT = re.compile(r"[0-9]")
 CLASS_CHANGE = re.compile(r"(?<=[a-z])[A-Z0-9]|(?<=[A-Z])[a-z0-9]|(?<=[0-9])[A-Za-z]")
@@ -31,7 +32,8 @@ def random_spans(text):
     for match in RANDOM.finditer(text):
         value = match[0]
         if (not DIGIT.search(value) or digest(text, *match.span())
-                or GROUPED_HEX.fullmatch(value) or RECORD_ID.fullmatch(value)):
+                or GROUPED_HEX.fullmatch(value) or RECORD_ID.fullmatch(value)
+                or SESSION_ID.fullmatch(value)):
             continue
         pairs = sum(len(run[0]) - 1 for run in ALNUM.finditer(value))
         if pairs >= 18 and sum(1 for _ in CLASS_CHANGE.finditer(value)) * 10 >= pairs * 3:
@@ -65,8 +67,10 @@ def scan(text, fragments=()):
         for hit in findings(part, allow_format=True):
             if hit["kind"] == "match_limit":
                 raise ValueError("output scan match limit")
-            if (hit["kind"] == "named_token" and hit["name"]
-                    and digest(part, hit["start"], hit["end"], hit["name"])):
+            if (hit["kind"] == "named_token"
+                    and (SESSION_ID.fullmatch(part[hit["start"]:hit["end"]])
+                         or (hit["name"]
+                             and digest(part, hit["start"], hit["end"], hit["name"])))):
                 continue
             hits.append(dict(start=start + hit["start"], end=start + hit["end"]))
         for left, right in located_random_spans(part):

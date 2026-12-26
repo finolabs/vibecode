@@ -545,7 +545,7 @@ class VerificationTest(unittest.TestCase):
         for gates, cause in (('h.read_load = lambda: 999.0', 'load'),
                              ('h.memory_gates_available = lambda: True; h.read_free_gb = lambda: 0.1; '
                               'h.read_pressure = lambda: "normal"; h.read_swapout_bytes = lambda: 0', 'memory'),
-                             ('h.take_slot = h.take_lock = lambda *_: ("another heavy job holds the lock", "lock", None)',
+                             ('h.take_slot = h.take_heavy = lambda *_: ("another heavy job holds the lock", "lock", None)',
                               'the heavy-job lock')):
             with self.subTest(cause=cause):
                 passed, output, elapsed = self.limited(gates)

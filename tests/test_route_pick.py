@@ -579,18 +579,18 @@ class ModelsTest(unittest.TestCase):
         self.assertEqual(c("claudealt", "claude-opus-5-5", "implement", 2),
                          ("claude-opus-5-5", "medium", "matrix-model,level-2", True))
         self.assertEqual(c("claude", None, "implement", 5)[:2], ("claude-opus-5-6", "high"))
-        self.assertEqual(c("codex", None, "implement", 2), ("gpt-6.2-sol", "low", "matrix-implement-2,level-2", False))
+        self.assertEqual(c("codex", None, "implement", 2), ("gpt-6.1-terra", "medium", "matrix-implement-2,level-2", False))
         self.assertEqual(c("codex", None, "code-review", 4)[:2], ("gpt-6.2-sol", "high"))
         # Astra runs at medium wherever the defaults pick it (spec decision 41, owner decision 09/12/2026).
         self.assertEqual(c("codex", None, "implement", 5)[:2], ("gpt-6.3-astra", "medium"))
         self.assertEqual(c("codex", None, "implement", 2, "transcription")[:2], ("gpt-6.1-terra", "low"))
         self.assertEqual(c("codex", "gpt-6-luna", "code-review", 2)[:3],
                          ("gpt-6.1-terra", "medium", "excluded-pin,matrix-code-review-2,level-2"))
-        self.assertEqual(c("codex", None, "mechanical", 1)[:2], ("gpt-6-luna", "low"))
+        self.assertEqual(c("codex", None, "mechanical", 1)[:2], ("gpt-6-luna", "medium"))
         self.assertEqual(c("antigravity", None, "implement", 3), ("gemini-helium-medium", "medium", "matrix-implement-3,level-3", False))
         self.assertEqual(c("antigravity", None, "implement", 4)[:2], ("gemini-pro-orchestrator-neon", "planner"))
         self.assertEqual(c("antigravity", None, "security-review", 4)[:2], ("gemini-4-carbon-medium", "medium"))
-        self.assertEqual(c("antigravity", "gemini-4-argon-high", "docs-review", 1)[:2], ("gemini-helium-low", "low"))
+        self.assertEqual(c("antigravity", "gemini-4-argon-high", "docs-review", 1)[:2], ("gemini-helium-medium", "medium"))
         self.assertEqual(c("antigravity", "gemini-4-hydrogen-medium", "implement", 5),
                          ("gemini-4-hydrogen-medium", "medium", "matrix-model,model-suffix", False))
         self.assertEqual(c("antigravity", "app", "implement", 3), ("app", "app", "matrix-model,app-effort", False))
@@ -613,7 +613,7 @@ class ModelsTest(unittest.TestCase):
         self.assertEqual(c("codex", None, "code-review", 3, retry=True)[:2], ("gpt-6.2-sol", "high"))
         self.assertEqual(c("antigravity", None, "code-review", 5, retry=True)[:2], ("gemini-4-carbon-high", "high"))
         self.assertEqual(c("antigravity", None, "code-review", 4, retry=True)[:2], ("gemini-4-neon-xhigh", "xhigh"))
-        self.assertEqual(c("codex", None, "mechanical", 2, retry=True)[:2], ("gpt-6-luna", "low"))
+        self.assertEqual(c("codex", None, "mechanical", 2, retry=True)[:2], ("gpt-6-luna", "medium"))
         # A pinned suffix above the ceiling is printed at the ceiling.
         self.assertEqual(c("antigravity", "gemini-4-neon-xhigh", "code-review", 4),
                          ("gemini-4-neon-high", "high", "matrix-model,model-suffix,capped", True))
@@ -725,8 +725,8 @@ class ModelsTest(unittest.TestCase):
             with contextlib.redirect_stdout(output):
                 code = self.rp.main(["pick", "--kind", "mechanical", "--level", "1"])
         self.assertEqual(code, 0)
-        self.assertEqual(output.getvalue(), "codex gpt-codex-9 effort=low why=matrix-model,level-1\n"
-                         "antigravity gemini-helium-low effort=low why=matrix-mechanical-1,level-1\n")
+        self.assertEqual(output.getvalue(), "codex gpt-codex-9 effort=medium why=matrix-model,level-1\n"
+                         "antigravity gemini-helium-medium effort=medium why=matrix-mechanical-1,level-1\n")
 
     def test_invalid_rule_means_no_route(self):
         broken = OWNER.replace("for code-review", "for reviewing")

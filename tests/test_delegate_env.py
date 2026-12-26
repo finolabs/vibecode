@@ -206,7 +206,43 @@ class EndedLineTest(unittest.TestCase):
             self.assertEqual(self.run_wrapper('raise SystemExit(9)', options=('--save-log',)), 125)
         self.assertEqual(err.getvalue(), '')
         self.assertEqual((self.logs / f'{DISPATCH}-synthetic-task.err').read_text(), 'delegate_env: refused\n')
-        self.assertFalse(any(json.loads(line)['event'] == 'ended' for line in self.ledger.read_text().splitlines()))
+        ended = json.loads(self.ledger.read_text().splitlines()[-1])
+        self.assertEqual((ended['event'], ended['id'], ended['exit'], ended['cause']), ('ended', DISPATCH, 125, 'launch'))
+
+    def test_a_refusal_that_ends_the_run_records_its_cause_and_one_that_can_start_again_does_not(self):
+        unavailable = delegate_env.sandbox_policy.Unavailable
+        self.starts['codex'].update(slug='synthetic-task', log_stem=log_scan.run_log_folder_key(self.logs))
+        for error, options, cause in (
+            (unavailable('login blocked in the sandbox'), (), 'login'),
+            (unavailable('self-test failed in the sandbox'), (), 'sandbox'),
+            (unavailable('policy refused'), ('--save-log',), 'sandbox'),
+            (unavailable('another checkout'), ('--save-log',), 'launch'),
+            (OSError('synthetic'), ('--save-log',), 'launch'),
+            (unavailable('policy refused'), (), None),
+            (unavailable('another checkout'), (), None),
+            (OSError('synthetic'), (), None),
+        ):
+            with self.subTest(error=str(error), options=options):
+                self.write_starts()
+                shutil.rmtree(self.logs, ignore_errors=True)
+                with mock.patch.object(delegate_env.sandbox_policy, 'prepare', side_effect=error), \
+                        mock.patch.object(log_scan, 'main_run_log_folder', return_value=self.logs), \
+                        contextlib.redirect_stderr(io.StringIO()):
+                    self.assertEqual(self.run_wrapper('raise SystemExit(9)', options=options), 125)
+                found = [line for line in self.lines() if line['event'] == 'ended']
+                self.assertEqual([(line['exit'], line['cause']) for line in found], [] if cause is None else [(125, cause)])
+                self.start_drain.assert_not_called()
+                if cause is None:
+                    self.assertEqual(self.run_wrapper('raise SystemExit(0)'), 0)
+                    self.start_drain.reset_mock()
+
+    def test_a_failure_after_the_child_started_never_reads_as_a_refusal(self):
+        self.starts['codex'].update(slug='synthetic-task', log_stem=log_scan.run_log_folder_key(self.logs))
+        self.write_starts()
+        with mock.patch.object(delegate_env, 'watch_load', side_effect=OSError('synthetic')), \
+                mock.patch.object(log_scan, 'main_run_log_folder', return_value=self.logs):
+            self.assertEqual(self.run_wrapper('pass', options=('--hard-cap-minutes', '5', '--save-log')), 125)
+        self.assertEqual([line for line in self.lines() if line['event'] == 'ended'], [])
 
     def test_save_log_refuses_an_existing_file_and_keeps_the_dispatch_open(self):
         self.starts['antigravity'].update(slug='synthetic-task', log_stem=log_scan.run_log_folder_key(self.logs))

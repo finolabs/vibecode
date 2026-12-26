@@ -41,7 +41,7 @@ The coordinator's own sandbox decides which delegates it can reach. Each delegat
 
 A delegate outside the coordinator's reach is **unavailable** for routing. Record it in host config to avoid per-task retries.
 
-**Claude Code auto mode denial.** Finish the dispatch with `ledger.py finish --outcome needs-permission`. Do not retry in another form, through a script, another session or another family. Ask the owner once in this session: “May I launch <agent> with <flag> through `delegate_env.py` for the remaining tasks in this session?” Use the actual agent and flag and state any narrower duration. Approval elsewhere does not carry over. Point to the dispatch rules in `/setup delegation` as the lasting fix. Advisory (agent judgment); the host enforces the denial.
+**Claude Code auto mode denial.** Finish the dispatch with `ledger.py finish <id> --outcome needs-permission --cause permission`. Do not retry in another form, through a script, another session or another family. Ask the owner once in this session: “May I launch <agent> with <flag> through `delegate_env.py` for the remaining tasks in this session?” Use the actual agent and flag and state any narrower duration. Approval elsewhere does not carry over. Point to the dispatch rules in `/setup delegation` as the lasting fix. Advisory (agent judgment); the host enforces the denial.
 
 ## In-session subagents
 

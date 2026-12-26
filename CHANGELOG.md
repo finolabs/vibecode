@@ -15,17 +15,23 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 ### Fixed
 
+- Token saver no longer masks desktop session ids (`local_` and a UUID).
 - Diagram HTML requires code, security and UI reviews by default. Repositories with static diagrams can keep docs and UI reviews and the release diagram advisory by declaring `Diagram sources: static` in `CLAUDE.md` or `AGENTS.md` at the pull request's base commit. Shared release guidance follows each repository's documented checks.
 
 ## [0.4.4] - 2026-12-26
 
 ### Changed
 
+- Codex implementation at level 2 defaults to Terra at medium. Codex security review at level 5 defaults to Sol at high, and the Astra review pin applies only to code review.
+- Codex mechanical work at levels 1–2 defaults to Luna at medium. Antigravity defaults to Helium at medium for level-1 implementation and levels 1–2 of docs review and mechanical work. Updates preserve saved matrices and their explicit choices.
 - The hosted `merge-check` status can count an owner exception. Add `.github/merge-check-owner` to the default branch with one GitHub user ID; exceptions by that account then count there, and into that branch the local tools ask for the same ID beside your `gh` login. The status says that it cannot see the local ledger, and you still merge by hand. Without the file nothing changes. [Hosted exceptions](docs/specs/hosted-exceptions.md)
 - `merge_check.py --ci-context` exits 4 when a review counts on an owner exception. The workflow then runs `--recheck` right before it posts success.
 - This repository's `Merge check` workflow has no manual start. A comment on the pull request starts a new check.
 - Delegated run names start with a model shape and the task, followed by the install and project. Plain background commands start with their role, such as `test: PR 7 deep JSON`.
 - The Default setup gives agents the most autonomy that can work on the machine. Its one yes now also covers auto-merge into the default branch, review posting, the same-family security fallback and the afk permissions with their native deny rules and decision excerpts. The screen names each one, what it allows, its condition and how to turn it off. Auto-merge and the fallback need a second model family that can review. An upgrade turns nothing on; run `/setup` and choose Default. Usage metrics keep their own question, and work without you still starts only with `/afk start`. [Default means fast, cheap and autonomous](docs/specs/default-autonomy.md)
+- `ledger.py finish` asks why. Accepting without a receipt needs `--unverified-cause` beside `--reason`, and `blocked`, `error`, `rejected` and `needs-permission` need `--cause`, each with a word from a closed list that a refusal prints. `--blocked-by` still works and fills the same word. When `delegate_env.py` refuses a run that cannot start again, it closes the dispatch id with the cause and `finish` uses it. `ledger.py summary` and the status report show each project's share of implementations accepted without a receipt. [Ledger evidence](docs/specs/ledger-evidence.md)
+- `ledger.py finish --log-path` records the model that ran when a Claude Code result log names exactly one, and refuses a different `--actual-model`.
+- `ledger.py start` prints the usual time of accepted runs of the same kind and level once 20 were measured in 30 days, and says when the budget is far from it. The session-start line counts this project's runs open for more than a day.
 - A second heavy job can run for a different repository once the first has run for 60 seconds and at least 12 GB is free, or the configured minimum if higher. Light jobs still wait for either heavy job. Each gateway install allows one open dispatch across projects, and routing skips a busy install.
 - Codex quota readings use the install's recent session files first and start `codex app-server` only without a fresh one there. `FNL_QUOTA_FEED=off` stops this. [Quota sources](docs/specs/quota-sources.md)
 - `quota_probe.py status` marks the last value as unknown after a failed reading.
