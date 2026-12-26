@@ -162,7 +162,7 @@ class LedgerStartDetailsTest(unittest.TestCase):
         self.assertEqual(record["log_stem"], log_scan.run_log_folder_key(stem.parent))
         self.assertNotIn(str(self.base), json.dumps(record))
         # The printed id is the id every caller reads: finish closes it.
-        done = subprocess.run([sys.executable, "-I", str(LEDGER), "finish", ident, "--outcome", "error"],
+        done = subprocess.run([sys.executable, "-I", str(LEDGER), "finish", ident, "--outcome", "error", "--cause", "other"],
                               capture_output=True, text=True, env=self.env, cwd=self.linked)
         self.assertEqual(done.returncode, 0, done.stderr)
         # Scanner round trip: the stem is a folder the finish scan accepts from the linked worktree.
