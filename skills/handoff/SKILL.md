@@ -51,7 +51,7 @@ For Antigravity outside the shared sandbox, read [references/antigravity.md](ref
 1. Save the brief where `delegate` "Where files go" puts it, as `<slug>.md` (`tidy` titles): a local handoff brief in `.finolabs/briefs/`, a brief worth keeping as project documentation in the project's documentation folder.
 2. Record the dispatch: `ledger.py start ...` (see `delegate`), keeping the id.
 3. Launch the agent with the host config's command, under the hard cap, in the host's background mode (never `( … ) &` or `nohup`), with its log and final output in `.finolabs/logs/`.
-4. Tell the user in one line: the run's name (`<runner>: <project> <scope> <activity>`, `tidy` "Titles"), agent, model, worktree, budget, check deadline, ledger id.
+4. Tell the user in one line: the run's name (`<shape> <model>: <task> · <install> · <project>`, `tidy` "Titles"), agent, model, worktree, budget, check deadline, ledger id.
 
 The completion notice brings you back. At the check deadline, judge liveness from artifacts as `delegate` describes, then accept and record the outcome there.
 
