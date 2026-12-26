@@ -67,13 +67,13 @@ Delegated runs also start on more macOS and Codex setups, and the release gate, 
 
 ## Drift review
 
-The rows compare the version branch with `v0.4.3`. Diagram rows cover both themes and their published descriptions. Release preparation is #708 and #PREP.
+The rows compare the version branch with `v0.4.3`. Diagram rows cover both themes and their published descriptions. Release preparation is #708 and #737.
 
 | Place | Result |
 | --- | --- |
 | `CLAUDE.md: ## Agent skills` | checked: the section is the same as at `v0.4.3`; it still names the router, the four review kinds and `merge_check.py --kinds`, which the diff keeps. |
 | `PRIVACY.md` | changed in #728 |
-| `README.md` | changed in #PREP |
+| `README.md` | changed in #737 |
 | `docs/diagrams/afk-mechanism.html` | checked: the text on the lease, the decision ladder, the quota grant threshold and review routing matches the code; input screening and the Default grant change none of it. |
 | `docs/diagrams/assignment-matrix.html` | checked: the example shows tiers and no default models, and its skip rules for quota, login and sandbox blocks still hold. |
 | `docs/diagrams/away-decision-sequence.html` | checked: the ladder, the one-time permission replay and the quota grant are unchanged since `v0.4.3`. |
@@ -81,18 +81,18 @@ The rows compare the version branch with `v0.4.3`. Diagram rows cover both theme
 | `docs/diagrams/host-vs-vibecode.html` | checked: it names review kinds through the gate and owner approval for the release pull request, as the code does. |
 | `docs/diagrams/request-to-merge.html` | checked: its release steps name the gate's kinds, earlier qualifying code approvals and your go. |
 | `docs/diagrams/session-health.html` | checked: the title format, the handover, compaction and takeover steps are unchanged by the diff. |
-| `docs/diagrams/settings-scopes.html` | changed in #DIAGRAMS |
-| `docs/diagrams/skills-architecture.html` | changed in #DIAGRAMS |
+| `docs/diagrams/settings-scopes.html` | changed in #736 |
+| `docs/diagrams/skills-architecture.html` | changed in #736 |
 | `docs/diagrams/task-lifecycle.html` | checked: the depth, gate, review stop, rework limit and release states match the head. |
 | `docs/how-it-compares.md` | changed in #731 |
 | `rules/AGENTS.md` | changed in #726 |
 | `skills/delegate/references/host-template.md` | changed in #727 |
-| `skills/help/references/map.md` | changed in #PREP |
+| `skills/help/references/map.md` | changed in #737 |
 | `skills/help/references/skills/advisor.md` | checked: an advisor you name is still the advisor after a recent block, and otherwise the first candidate the resolver prints, as the page says. |
-| `skills/help/references/skills/afk.md` | changed in #PREP |
+| `skills/help/references/skills/afk.md` | changed in #737 |
 | `skills/help/references/skills/brief-review.md` | checked: the only skill change removes a decision date; the automatic advisor cases on the page are unchanged. |
 | `skills/help/references/skills/coding-router.md` | changed in #722 |
-| `skills/help/references/skills/delegate.md` | changed in #PREP |
+| `skills/help/references/skills/delegate.md` | changed in #737 |
 | `skills/help/references/skills/handoff.md` | checked: the skill text changes only the run name format in the dispatch report line, and the page names no format. |
 | `skills/help/references/skills/help.md` | checked: `skills/help/SKILL.md` is unchanged since `v0.4.3`. |
 | `skills/help/references/skills/plugin-packaging.md` | checked: the only skill change rewords two checklist items about your approval of names, which the page does not list. |
@@ -102,11 +102,11 @@ The rows compare the version branch with `v0.4.3`. Diagram rows cover both theme
 | `skills/help/references/skills/tidy.md` | changed in #724 |
 | `skills/help/references/skills/ui-review-gate.md` | changed in #722 |
 | `skills/help/references/skills/update.md` | checked: `skills/update` changes only its upgrade notes and shared scripts; the page's checklist, arguments and tips still match. |
-| `skills/help/references/skills/verify.md` | changed in #PREP |
+| `skills/help/references/skills/verify.md` | changed in #737 |
 | `skills/help/references/skills/versioning.md` | changed in #722 |
 | `skills/help/references/tips.md` | changed in #732 |
-| `skills/help/references/troubleshooting.md` | changed in #PREP |
+| `skills/help/references/troubleshooting.md` | changed in #737 |
 | `skills/setup/references/check.md` | changed in #728 |
 | `skills/setup/references/instructions/contract-template.md` | changed in #726 |
 | `skills/setup/references/instructions/work-tracking-block.md` | checked: the file is unchanged since `v0.4.3`, and its block states repository facts that no 0.4.4 change touches. |
-| `skills/update/references/upgrades.json` | changed in #PREP |
+| `skills/update/references/upgrades.json` | changed in #737 |
