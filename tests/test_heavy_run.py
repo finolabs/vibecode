@@ -1334,7 +1334,7 @@ class HeavyMemorySlotsTest(SlotProcesses):
         self.finish(loser)
         self.finish(first)
 
-    def test_light_waits_for_a_remaining_second_job_and_starts_beside_a_remaining_first(self):
+    def test_light_starts_beside_whichever_heavy_job_remains(self):
         one, two, three = (self.repo(name) for name in ('one', 'two', 'three'))
         for ended in (0, 1):
             with self.subTest(ended=ended):
@@ -1344,15 +1344,11 @@ class HeavyMemorySlotsTest(SlotProcesses):
                 self.running(second, 'heavy-2.lock')
                 jobs = (first, second)
                 self.finish(jobs[ended])
-                # An admitted wrapper can still have a pending mark. Exercise the lock check without that shortcut.
-                light = self.start('light-%d' % ended, three, light=True, setup='h.heavy_pending = lambda *a: False; ')
-                if ended == 0:
-                    self.waiting(light, 'a second heavy job holds the lock')
-                    self.finish(second)
+                light = self.start('light-%d' % ended, three, light=True)
                 self.running(light, 'light-1.lock')
+                self.assertIsNone(jobs[1 - ended][0].poll())
                 self.finish(light)
-                if ended == 1:
-                    self.finish(first)
+                self.finish(jobs[1 - ended])
 
     def test_primary_ending_before_the_shared_probe_retries_the_primary(self):
         one, two = self.repo('one'), self.repo('two')
@@ -1472,7 +1468,7 @@ class HeavyMemorySlotsTest(SlotProcesses):
                     self.assertEqual(heavy.lock_state(name), 'free' if drop else 'held')
                     light = self.start(tag + '-light', three, light=True)
                     reasons = {(False, False): 'waiting on lock;', (False, True): 'waiting on orphan;',
-                               (True, False): 'a second heavy job holds the lock',
+                               (True, False): 'light run beside a heavy job needs a valid heavy holder record',
                                (True, True): 'a second heavy job started by a stopped wrapper is still running'}
                     self.waiting(light, reasons[is_second, drop])
                     release.touch()

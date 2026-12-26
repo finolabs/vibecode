@@ -124,7 +124,7 @@ and its admission rules are specified in [Heavy memory slots](heavy-memory-slots
   pause),
   so every waiting heavy run is represented at once, then checks for exclusive admission under the heavy locks.
   A light run takes the intent file exclusively without blocking and holds it across its
-  whole admission (a shared `flock` on the main lock, a check that the second heavy lock is free, then an exclusive one on one of `Light slots` slot files, all
+  whole admission (a shared `flock` on the main lock, a check that the second heavy lock is free or that its job meets part C of [Heavy memory slots](heavy-memory-slots.md), then an exclusive one on one of `Light slots` slot files, all
   non-blocking; a slot above a lowered `Light slots` that is still in use counts against the new limit), then
   releases it; holding the intent file, it refuses while a current mark is there, so no light run passes a heavy
   run during the pause between its tries (a mark counts, whatever other records hold, while its pid lives and its wait cap has not passed, so a

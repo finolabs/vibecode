@@ -1812,7 +1812,7 @@ def run_batch(args, config, modules, unit_test, extra, wait, held, entry, last_w
         if why:
             return why
         if intent is not None and (intent_lock_state(intent) == 'held' or heavy_pending(intent)
-                                   and heavy_pending(intent, explained_marks(running_peer(lock)))):
+                                   and heavy_pending(intent, explained_marks(running_peer(lock) or second_job()))):
             return YIELD_TO_HEAVY
         return None
 
@@ -2611,7 +2611,7 @@ def stand_aside(intent, lock, until):
     runs can start beside that job. The mark stops them again as soon as the job ends."""
     if intent is None:
         return False
-    who = running_peer(lock)
+    who = running_peer(lock) or second_job()
     if who is None or not who.get('repo') or who['repo'] != repository()[0] or not mark_pending(intent, until):
         return False
     fcntl.flock(intent, fcntl.LOCK_UN)
@@ -2738,6 +2738,23 @@ def running_peer(peer):
     return who
 
 
+def second_job():
+    """The valid record of the heavy job that holds the second lock, else None."""
+    try:
+        peer = open_record(SECOND_NAME)
+    except Refused:
+        return None
+    if peer is None:
+        return None
+    try:
+        who = running_peer(peer)
+        return who if who is not None and held_exclusively(peer) else None
+    except OSError:
+        return None
+    finally:
+        os.close(peer)
+
+
 def peer_wait(peer, subject=SECOND_JOB):
     """(record, reason, kind) from the peer's published record alone; the reason is None when `subject`, a second job
     or a light run, may try."""
@@ -2767,12 +2784,14 @@ def second_job_wait(peer, config, watch, subject=SECOND_JOB):
     return None, None
 
 
-def check_second_lock(config=None, watch=None):
-    """Check the second lock while holding the main lock. A reader can see a running job even if writes are denied."""
+def check_second_lock(config=None, watch=None, subject=SECOND_JOB):
+    """Check the second lock while holding the main lock: alone for a heavy job, shared for a light run (`BESIDE`).
+    With a `config`, `subject` may start beside the job that holds the second lock when it meets the conditions.
+    A reader can see a running job even if writes are denied."""
     try:
         peer = open_record(SECOND_NAME)
     except Refused:
-        return (SECOND_REFUSED, 'lock') if config is None else (None, None)
+        return (SECOND_REFUSED, 'lock') if config is None or subject == BESIDE else (None, None)
     if peer is None:
         return None, None
     try:
@@ -2784,7 +2803,7 @@ def check_second_lock(config=None, watch=None):
             writable = optional_lock(SECOND_NAME)
             if writable is not None:
                 os.close(writable)
-                return second_job_wait(peer, config, watch)
+                return second_job_wait(peer, config, watch, subject)
         return 'a second heavy job holds the lock', 'lock'
     except OSError:
         return SECOND_REFUSED, 'lock'
@@ -2792,10 +2811,10 @@ def check_second_lock(config=None, watch=None):
         os.close(peer)
 
 
-def lights_beside():
-    """True while light runs hold the second lock shared. The probe takes that lock alone for a moment."""
+def lights_beside(name=SECOND_NAME):
+    """True while light runs hold the lock shared. The probe takes that lock alone for a moment."""
     try:
-        fd = open_record(SECOND_NAME)
+        fd = open_record(name)
     except Refused:
         return False
     if fd is None:
@@ -2806,6 +2825,12 @@ def lights_beside():
         return False
     finally:
         os.close(fd)
+
+
+def shared_beside(name):
+    """True while light runs that started beside a heavy job hold this lock shared. On the main lock, which every light
+    run shares, that is so while a heavy job holds the second lock: it started when the main lock was held alone."""
+    return (name == SECOND_NAME or lock_state(SECOND_NAME) == 'held') and lights_beside(name)
 
 
 def primary_wait(fd, config, watch, allow_second):
@@ -2890,11 +2915,19 @@ def take_slot(fd, intent, config, watch):
     if not try_exclusive(intent):
         return YIELD_TO_HEAVY, 'lock', None
     try:
-        if heavy_pending(intent) or not try_lock(fd, fcntl.LOCK_SH):
+        # Marks come first, so a light run that must give way never takes the main lock.
+        marked = heavy_pending(intent)
+        if (marked and unexplained_marks(intent)) or not try_lock(fd, fcntl.LOCK_SH):
             return admit_beside(fd, intent, config, watch)
-        return admit_light(fd, config)
+        return admit_light(fd, intent if marked else None, config, watch)
     finally:
         fcntl.flock(intent, fcntl.LOCK_UN)
+
+
+def unexplained_marks(intent):
+    """True when a heavy waiter's mark stops a light run, with the job that holds the second lock, if any, taken as the
+    only heavy job."""
+    return heavy_pending(intent, explained_marks(second_job()))
 
 
 def admit_beside(fd, intent, config, watch):
@@ -2956,13 +2989,17 @@ def try_admission(config, watch, lock, intent, light, *, deadline=None, second=F
         PROBE_DEADLINE = None
 
 
-def admit_light(fd, config):
-    """Admit a light run under the main lock `fd`, which the caller holds shared."""
+def admit_light(fd, intent, config, watch):
+    """Admit a light run under the main lock `fd`, which the caller holds shared, also beside a heavy job that holds the
+    second lock. No heavy job can start while the main lock is shared, so that job stays the only one. `intent` is
+    given when that job explained the marks there; it can have ended since, so they are read again."""
+    slot = None
     if previous_group_running(fd):
-        reason, kind, slot = HEAVY_ORPHAN, 'orphan', None
+        reason, kind = HEAVY_ORPHAN, 'orphan'
     else:
-        reason, kind = check_second_lock()
-        slot = None
+        reason, kind = check_second_lock(config, watch, BESIDE)
+    if reason is None and intent is not None and unexplained_marks(intent):
+        reason, kind = YIELD_TO_HEAVY, 'lock'
     if reason is None:
         reason, kind, slot = free_slot(config)
     if reason is not None:
@@ -3039,7 +3076,7 @@ def print_heavy_status(name, title):
                 if previous_group_running(fd):
                     print(title + ': free, but a job from a stopped wrapper is still running')
                     return 'orphan'
-                if name == SECOND_NAME and lights_beside():
+                if shared_beside(name):
                     print(title + SHARED_BY_LIGHTS)
                     return 'shared'
             finally:

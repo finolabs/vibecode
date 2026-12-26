@@ -4,6 +4,10 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 ## [Unreleased]
 
+### Changed
+
+- Light runs can start beside the last running heavy job of another repository, whichever of the two heavy locks it holds. Before, they waited for a job on the second lock even when the first lock was free. The conditions are unchanged, and no new heavy job starts until these light runs end. A heavy job that only waits for the running job of its own repository does not stop them on either lock. `heavy_run.py status` and `pause.py status` show them. [Heavy memory slots](docs/specs/heavy-memory-slots.md)
+
 ## [0.4.4] - 2026-12-26
 
 ### Changed

@@ -177,7 +177,7 @@ def heavy_facts():
             if orphan:
                 blocked.append('a job from a stopped wrapper is still running')
                 lines.append(f'{title}: free, but a job from a stopped wrapper is still running')
-            elif name == heavy_run.SECOND_NAME and heavy_run.lights_beside():
+            elif heavy_run.shared_beside(name):
                 lines.append(title + heavy_run.SHARED_BY_LIGHTS)
             else:
                 lines.append(f'{title}: free')
