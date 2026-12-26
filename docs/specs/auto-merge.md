@@ -1,6 +1,6 @@
 # Auto-merge: a standing merge authority the owner records in setup
 
-Status: implemented; in 0.3.5; owner decisions 30/11/2026; the `CLAUDE.md` rule below approved by the owner as written on 30/11/2026 ("Duyệt"), including the same-family fallback consequence; the pull request that creates the setting merges only on the owner's go.
+Status: implemented; in 0.3.5; owner decisions 30/11/2026; the `CLAUDE.md` rule below approved by the owner as written on 30/11/2026 ("Duyệt"), including the same-family fallback consequence; the pull request that creates the setting merges only on the owner's go. Since 0.4.4 the one yes of the Default setup can also turn it on at user scope ([Default means fast, cheap and autonomous](default-autonomy.md); owner decision, 26/12/2026).
 
 ## Why
 
