@@ -2,6 +2,8 @@
 
 Needs: nothing; saves standing choices in the account’s machine settings and, for one repository, its project settings; starts no lease, installs no hook, sends nothing.
 
+[Default setup](../default.md) saves these permissions, the native rules and the excerpt consent with its one yes; its screen names each. The questions below are for Advanced and `/setup afk`.
+
 The agent passes preview tokens and digests between commands. Never ask the user to type one. If the host denies the approved write, give the user one complete command to copy, with all paths and values filled in.
 
 Every question follows [interview.md](../interview.md): native question tool; each permission gets its own question (advisory, agent judgment). Silence is not consent. Keep unanswered settings open; never infer an answer from the owner's examples or from starting a lease.

@@ -27,7 +27,7 @@ This standard covers repositories, API and tool contracts, and versioned governa
 - Before proposing a release, review what describes the product against what ships: diagrams, README, docs, in-product help and its feature map. Update drift or say in the proposal why not (advisory).
 - **With `Diagram sources: static`**, group diagram changes (advisory).
   1. A feature pull request that changes what a diagram shows leaves the diagram's source and published renders (such as README images) unchanged and adds one row to the release record's drift review: the diagram and what no longer matches.
-  2. Before the release tag, one pull request redesigns every diagram the drift review lists, against the repository at that time, and changes only those diagrams, their published renders, and the alt text and links that describe them.
+  2. Before the release tag, one pull request redesigns every diagram the drift review lists, against the repository then, and changes only those diagrams, their published renders, and the alt text and links that describe them.
   3. One UI review pass covers every redesigned diagram and its renders.
   4. An open diagram row blocks the release until that pull request merges or the owner defers the row.
 - For a plugin or skill repository, run the `plugin-packaging` README checklist (`references/readme.md` and `readme_check.py`) on the release branch and again at the commit to tag. Fix failures or record why and list the remaining owner decisions in the proposal (advisory, agent judgment).

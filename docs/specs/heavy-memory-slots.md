@@ -32,7 +32,7 @@ When one of them fails, the job waits as it does today, and the waiting line nam
 One more lock file, `heavy-2.lock`, beside `heavy.lock`, with the same rules for its location, ownership, twin descriptors, holder record and inheritance.
 
 1. A heavy job first tries `heavy.lock` exclusively, as today. If it gets it and `heavy-2.lock` is free, it is the only heavy job. If `heavy-2.lock` is held, it is the second job and must meet the table above; otherwise it releases `heavy.lock` and waits.
-2. If `heavy.lock` is taken, it takes `heavy-2.lock` exclusively and only then checks that `heavy.lock` is held exclusively (a shared, non-blocking try fails). If that try succeeds, light runs hold it or it has just become free: the job releases both and tries again from step 1. If it fails, the job must meet the table above; otherwise it releases `heavy-2.lock` and waits.
+2. If `heavy.lock` is taken, it first checks the other job's holder record (valid heavy holder, live child group, both repository codes, a different repository, 60 seconds) and, when that fails, waits without locking `heavy-2.lock` exclusively. When it passes, it takes `heavy-2.lock` exclusively, repeats those checks there and checks that `heavy.lock` is held exclusively (a shared, non-blocking try fails). If that try succeeds, light runs hold it or it has just become free: the job releases both and tries again from step 1. If it fails, the job must meet the table above; otherwise it releases `heavy-2.lock` and waits.
 3. A light admission, after its shared lock on `heavy.lock`, also needs `heavy-2.lock` to be free, else it releases and waits.
 4. A process group left by a stopped wrapper counts as a running job for either lock file.
 
