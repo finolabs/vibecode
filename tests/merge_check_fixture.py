@@ -212,7 +212,8 @@ class VersionRepository:
         test.enterContext(patch.dict(os.environ, self.env, clear=True))
         self.git("init", "-q", "-b", "main")
         self.git("remote", "add", "origin", f"https://github.com/{self.slug}.git")
-        self.base = self.commit({"code.py": "base\n", "tests/test_sample.py": "# test fixture\n"})
+        self.base = self.commit({"code.py": "base\n", "tests/test_sample.py": "# test fixture\n",
+                                 "CLAUDE.md": "Diagram sources: static\n"})
         self.git("switch", "-q", "-c", self.branch)
         self.pulls = {}
         self.batches = 0
