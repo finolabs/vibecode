@@ -1265,19 +1265,22 @@ class FunctionDispatchEnvironmentTest(unittest.TestCase):
         line = next(l for l in text.splitlines() if 'Declared Claude Code commands' in l)
         self.assertIn('shell function keeps its inherited-id wrapper and its own permission flow', line)
 
-    def test_documented_gateway_function_uses_the_recognized_argv(self):
-        text = (ROOT / 'skills/delegate/references/agents/claude-code.md').read_text()
-        recipes = re.findall(r'`(/bin/zsh -ic [^`]+)`', text)
-        self.assertEqual(len(recipes), 1, 'document one absolute zsh launch command')
-        argv = shlex.split(recipes[0])
-        assignments = '## Assignment matrix\n\n- claudealt: levels 1-5\n'
-        with mock.patch('review_limits.routing_host_text', return_value=assignments):
-            start = delegate_env.claude_arguments_start(argv)
-        self.assertEqual(start, 4)
-        self.assertEqual(argv[start:], ['--model', 'MODEL', '--effort', 'EFFORT', '-p', '{brief}'])
-
     def test_an_approved_name_reaches_the_function(self):
         self.assertEqual(self.run_function('## Delegate environment\n- claude: LEVELS_SYNTH_NAME\n'), ['state:set'])
+
+
+class GatewayDispatchDocumentationTest(unittest.TestCase):
+    def test_documented_gateway_argv_passes_the_wrapper_program_check(self):
+        text = (ROOT / 'skills/delegate/references/agents/claude-code.md').read_text()
+        gateway = next(line for line in text.splitlines() if line.startswith('- **Gateway'))
+        recipe, = re.findall(r'`([^`]+ --model MODEL [^`]+)`', gateway)
+        argv = shlex.split(recipe)
+        program = '/synthetic/bin/claude'
+        with mock.patch.object(quota_probe, 'checked_program', return_value=(program, [program])) as lookup:
+            self.assertEqual(delegate_env.check_dispatch_program('claude', argv), (program, [program]))
+        lookup.assert_called_once_with('claude')
+        self.assertIn('`--claude-config-dir <folder>`', gateway)
+        self.assertEqual(argv, ['claude', '--model', 'MODEL', '--effort', 'EFFORT', '-p', '{brief}'])
 
 
 if __name__ == '__main__':

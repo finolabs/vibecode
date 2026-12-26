@@ -7,7 +7,7 @@ model, effort, requested level, selected level and effective pick kind. Exit 0 m
 pull request, a review stop, the round cap or security-trigger same-family), 2 is unavailable or invalid input. With
 --pr, a draft routes nothing (`draft: ...`), and a counted owner exception at the head (docs/specs/review-scope.md D)
 takes its kind to the family it names where no independent reviewer with quota exists (reason
-`owner-exception-<comment id>`), an author family included (Q7, owner decision 10/12/2026). With --pr, a due stop at the current head (`stop: ...`) or the round cap (`round cap: ...`) routes
+`owner-exception-<comment id>`), an author family included. With --pr, a due stop at the current head (`stop: ...`) or the round cap (`round cap: ...`) routes
 nothing until an --owner-scope continuation names its checkpoint; --rounds only reads (docs/specs/review-rounds.md). Quota uses quota_probe's status implementation only, in process.
 The coordinator starts any due quota reading before invoking this script.
 
