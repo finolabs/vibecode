@@ -253,7 +253,8 @@ def inspect(root, repo, settings, report, over=None):
             with data_root.data_folder(f"{test_summary.BATCHES}/{test_summary.checkout_code(str(root))}", private=True):
                 pass
         except FileNotFoundError:
-            return "unknown", "the batch receipt folder is missing", None
+            return ("unknown", "the batch receipt folder is missing",
+                    "Run `heavy_run.py run --batch` with the full test module list at this head.")
         return "version-test", "a clean full test run at this head", None
     if release is None:
         return "version-security", "a release pull request", "Open the release pull request and request security."
