@@ -1823,6 +1823,26 @@ class LocalEvidenceTest(unittest.TestCase):
             self.assertEqual(route.main(["--base", self.first]), 2)
         self.assertEqual(output.getvalue(), "")
 
+    def test_each_refused_argument_is_named_on_standard_error(self):
+        pr, repo = ["--pr", "7"], ["--repo", "owner/demo"]
+        for args, line in (
+                (["--lane", "--security-trigger"], "--lane cannot be combined with --security-trigger"),
+                (pr, "--pr needs --repo <owner/name>"),
+                ([*pr, "--repo", "demo"], "--repo needs the form <owner/name>"),
+                (["--pr", "x7", *repo], "--pr needs a pull request number"),
+                (repo, "--repo needs --pr <number>"),
+                (["--owner-scope", "bar"], "--owner-scope needs --pr <number>"),
+                (["--rounds"], "--rounds needs --pr <number>"),
+                (["--checkpoint", "code:101"], "--checkpoint needs --owner-scope <delta|bar>"),
+                ([*pr, *repo, "--diff"], "--diff needs --rounds"),
+                ([*pr, *repo, "--rounds", "--owner-scope", "bar"], "--rounds cannot be combined with --owner-scope"),
+                ([*pr, *repo, "--rounds", "--owner-scope", "bar", "--checkpoint", "code:101"],
+                 "--rounds cannot be combined with --owner-scope")):
+            with self.subTest(args=args), contextlib.redirect_stdout(io.StringIO()) as out, \
+                    contextlib.redirect_stderr(io.StringIO()) as err:
+                self.assertEqual(route.main(args), 2)
+                self.assertEqual((out.getvalue(), err.getvalue()), ("", f"cannot route: {line}\n"))
+
     def test_security_same_family_requires_decision(self):
         dr.write_data("host.md", host(("codex",)).encode())
         output = io.StringIO()
@@ -2251,6 +2271,13 @@ class ReviewRoundsTest(unittest.TestCase):
             self.assertGreater(len(blocked.encode()), 4096)
             self.assertEqual([line for line in blocked.splitlines() if line.startswith("open ")],
                              [f"open code: 1234567890#B{i + 1} none" for i in range(160)])
+
+    def test_rounds_reports_its_default_kinds(self):
+        with contextlib.redirect_stderr(io.StringIO()) as notice:
+            code, out = self.rounds(self.h0, [])
+        self.assertEqual(code, 0)
+        self.assertEqual([line.split(":", 1)[0] for line in out.splitlines()], ["round code", "round security"])
+        self.assertEqual(notice.getvalue(), "--rounds uses code and security by default. Use --kind to select kinds.\n")
 
     def test_rounds_prints_each_kind_and_its_open_findings_and_routes_nothing(self):
         h1 = self.amend()

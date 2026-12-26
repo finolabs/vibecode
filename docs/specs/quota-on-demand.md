@@ -2,6 +2,8 @@
 
 Status: implemented; release 0.2.0 on-demand reads and rate-limit markers have local fixture tests; live StopFailure payload and provider readings remain unverified.
 
+For Codex, a reading can come from the install's own session files before the program runs, since 0.4.4: see [Codex quota from its own session files](quota-sources.md).
+
 ## Why
 
 The quota probe of release 0.1.8 (`release-0.1.8.md` package 13) reads each agent's usage limits through a detached

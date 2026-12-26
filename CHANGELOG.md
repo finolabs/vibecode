@@ -4,15 +4,25 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 ## [Unreleased]
 
+### Fixed
+
+- Diagram HTML requires code, security and UI reviews by default. Repositories with static diagrams can keep docs and UI reviews and the release diagram advisory by declaring `Diagram sources: static` in `CLAUDE.md` or `AGENTS.md` at the pull request's base commit. Shared release guidance follows each repository's documented checks.
+
 ## [0.4.4] - 2026-12-26
 
 ### Changed
 
 - The Default setup gives agents the most autonomy that can work on the machine. Its one yes now also covers auto-merge into the default branch, review posting, the same-family security fallback and the afk permissions with their native deny rules and decision excerpts. The screen names each one, what it allows, its condition and how to turn it off. Auto-merge and the fallback need a second model family that can review. An upgrade turns nothing on; run `/setup` and choose Default. Usage metrics keep their own question, and work without you still starts only with `/afk start`. [Default means fast, cheap and autonomous](docs/specs/default-autonomy.md)
 - A second heavy job can run for a different repository once the first has run for 60 seconds and at least 12 GB is free, or the configured minimum if higher. Light jobs still wait for either heavy job. Each gateway install allows one open dispatch across projects, and routing skips a busy install.
+- Codex quota readings use the install's recent session files first and start `codex app-server` only without a fresh one there. `FNL_QUOTA_FEED=off` stops this. [Quota sources](docs/specs/quota-sources.md)
+- `quota_probe.py status` marks the last value as unknown after a failed reading.
 
 ### Fixed
 
+- Log scans, brief checks and the output hook no longer take plain hyphenated names, such as a file name that starts with `task-`, for a key.
+- `review_route.py` names the argument it refuses and what that argument needs. Before, it could exit with status 2 and print nothing.
+- The shared sandbox accepts only the two macOS Cryptexes folders as protected although open by mode. Any other folder under `/System` that others can write by mode, such as one below `/System/Volumes/Data`, is refused on the search path.
+- Log scans and the output hook also mask secrets split by the invisible Khmer vowels U+17B4 and U+17B5. Away-mode inputs refuse every invisible character those scans know, variation selectors after an emoji included.
 - The release gate, review router and briefs agree on the whole version’s review kinds, including UI changes and router additions. A qualifying earlier code approval lets the next round review the fix alone. Long release histories reuse commit evidence within the gate’s lookup budget, and old ledger entries outside the pull request no longer consume its route evidence limit.
 - The shared sandbox accepts the protected macOS Cryptex search path and lets Codex read a linked `config.toml` from another recorded install. The sandbox check names config links it cannot read.
 - Antigravity CLI 1.6.4 can run commands again in the shared sandbox. Previously every command failed when the CLI tried to write its helper.

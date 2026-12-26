@@ -13,7 +13,7 @@ Typed by the user, or loaded by the agent when the task matches.
 - An agent never cuts a release on its own: it proposes one when a spec is merged and you decide.
 - In phase 0, compatible changes bump the last digit; MINOR only when something breaks.
 - When you start preparing a version, the agent first checks everything planned for it (`/advisor goal`) and shows you each item as met, not met or deferred.
-- Diagrams are redesigned once per release, in one pull request; feature pull requests record the drift instead, and the release waits for the diagram pull request or your deferral of each row.
+- If the repository declares `Diagram sources: static`, feature pull requests record diagram drift and one pull request updates the diagrams before release. The release waits for that pull request or your deferral of the open rows.
 - Between releases, builds report the next version with `-dev` (`0.4.0-dev`).
 - Published tags are never moved, deleted or reused; a bad release is superseded by a new version.
 - When a release is done, the agent runs `tidy`: handover, the release's decisions written back, then a fresh session.
