@@ -1,6 +1,6 @@
 # Release 0.4.4
 
-Status: in progress; release documents and diagrams merged; the last unit, suite, reviews and owner approval are open.
+Status: in progress; release documents and diagrams merged; the full suite, reviews and owner approval are open.
 
 ## Why 0.4.4
 
@@ -26,7 +26,7 @@ The release also includes [Heavy memory slots](heavy-memory-slots.md) for heavy-
 | #711 | `4822f9cd` | Tests only: the gate check tests no longer depend on the machine's Python or on the first run of a new executable. |
 | #712 | `67851db6` | Antigravity CLI 1.6.4 can run commands in the shared sandbox again. |
 | #713 | `bc8a16eb` | An advisor the user named stays available after a recent login or sandbox block, whichever routing source is in use. |
-| #714 | pending | A second heavy job can run when memory allows. Each gateway install has one machine-wide dispatch slot. |
+| #714 | `d75b9ada` | A second heavy job can run when memory allows. Each gateway install has one machine-wide dispatch slot. |
 
 ## Release gate
 
