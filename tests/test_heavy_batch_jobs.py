@@ -32,6 +32,7 @@ class ParallelBatchTest(HeavyRunBase):
                'pwd.getpwuid = lambda uid: types.SimpleNamespace(pw_dir=%r); import heavy_run as h; '
                'h.read_load = lambda: 1.0; h.read_free_gb = lambda: 8.0; h.read_pressure = lambda: "normal"; '
                'h.read_swapout_bytes = lambda: 0; h.memory_gates_available = lambda: True; '
+               'h.os.cpu_count = lambda: None; '
                'h.heavy_command = lambda argv: False; sys.exit(h.main(sys.argv[1:]))' % (str(SCRIPTS), str(self.home)))
         self.launched = []
 
