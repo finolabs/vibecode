@@ -2272,6 +2272,13 @@ class ReviewRoundsTest(unittest.TestCase):
             self.assertEqual([line for line in blocked.splitlines() if line.startswith("open ")],
                              [f"open code: 1234567890#B{i + 1} none" for i in range(160)])
 
+    def test_rounds_reports_its_default_kinds(self):
+        with contextlib.redirect_stderr(io.StringIO()) as notice:
+            code, out = self.rounds(self.h0, [])
+        self.assertEqual(code, 0)
+        self.assertEqual([line.split(":", 1)[0] for line in out.splitlines()], ["round code", "round security"])
+        self.assertEqual(notice.getvalue(), "--rounds uses code and security by default. Use --kind to select kinds.\n")
+
     def test_rounds_prints_each_kind_and_its_open_findings_and_routes_nothing(self):
         h1 = self.amend()
         dr.write_data("ledger.jsonl", self.ledger().encode())

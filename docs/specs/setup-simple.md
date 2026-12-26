@@ -2,7 +2,7 @@
 
 Status: implemented; for 0.4.1. Owner decision, 15/12/2026: the two example tables, O1 to O5 as recommended, and the removal of the beginner path and of Quick and Advanced.
 
-The owner added Default and restored Advanced on 16/12/2026. [Default and Advanced](setup-default.md) describes the current entry choice. The flow below is Advanced.
+The owner added Default and restored Advanced on 16/12/2026. [Default and Advanced](setup-default.md) describes the current entry choice. The flow below is Advanced. Since 0.4.4 the Default screen also lists auto-merge, review posting, the same-family security fallback and the afk permissions ([owner decision, 26/12/2026](default-autonomy.md)); "never offered" below holds for Advanced.
 
 This document narrows [setup-restructure.md](setup-restructure.md) and [setup-defaults.md](setup-defaults.md). Where they disagree, this document wins. It never weakens a consent rule of `CLAUDE.md`: where they conflict, the `CLAUDE.md` rule wins.
 

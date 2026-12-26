@@ -1890,7 +1890,8 @@ def pull_request_route(gate, repo, context, pr, requested):
             if pr.get("isDraft") is True:
                 return "version-security: mark the release pull request ready before requesting review.", [], kinds
             uncovered, _ = gate.version_coverage(git, root, repo, pr, can_write, history=history)
-            file_kinds, _ = gate.local_floor(git, files)
+            static_diagrams = gate.changes_diagrams(files) and gate.diagram_policy_at(pr["baseRefOid"], git=git)
+            file_kinds, _ = gate.local_floor(git, files, static_diagrams=static_diagrams)
         required = gate.review_kinds(pr, gate.version_floor(file_kinds, uncovered), True, version=True)
         not_due = set(requested or ()) - required
         if not_due:
@@ -1969,6 +1970,8 @@ def main(argv=None):
     requested = ("docs",) if args.lane else args.kind
     kinds = requested or ("code", "security")
     if args.rounds:
+        if requested is None:
+            print("--rounds uses code and security by default. Use --kind to select kinds.", file=sys.stderr)
         return show_rounds(args, kinds)
     if args.base is not None and not (OID.fullmatch(args.base) or
                                       (args.pr is None and re.fullmatch(r"refs/[A-Za-z0-9_/.-]+", args.base))):

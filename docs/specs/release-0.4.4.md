@@ -8,6 +8,8 @@ Delegated runs start on more supported macOS and Codex setups and give a reason 
 
 The release also includes [Heavy memory slots](heavy-memory-slots.md) for heavy-job admission and gateway dispatches across projects.
 
+[Default means fast, cheap and autonomous](default-autonomy.md) (owner decision, 26/12/2026) lets the one yes of the Default setup also cover auto-merge into the default branch, review posting, the same-family security fallback and the afk permissions. Setup keeps two modes. An upgrade turns nothing on.
+
 ## Implementation pull requests
 
 | PR | Merge | What users see |
