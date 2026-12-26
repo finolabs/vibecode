@@ -190,6 +190,20 @@ class StatusReportTest(unittest.TestCase):
         self.assertEqual((report["source"], report["reason"]), ("none", "progress off"))
         self.assertNotIn("features", report)
 
+    def test_the_report_names_this_projects_acceptances_without_a_receipt(self):
+        def finish(number, **fields):
+            return {"event": "finish", "id": f"abc-{number}", "ts": "2020-01-01T00:20:00+00:00", "outcome": "accepted",
+                    "rework_rounds": 0, **fields}
+        rows = [self.dispatch(1), self.dispatch(2), self.dispatch(3, project="other"),
+                finish(1, accept_unverified=True, unverified_cause="cannot-run-here"), finish(2, accept_unverified=False),
+                finish(3, accept_unverified=True)]
+        self.ledger(*rows)
+        line = "accepted without a receipt in sample: 1 of 2 implementations (50%), most often cannot-run-here"
+        self.assertEqual(json.loads(self.run_report())["unverified"], line)
+        self.assertIn(line + "\n", self.run_report("--table"))
+        self.ledger(self.dispatch(2), rows[4])
+        self.assertNotIn("unverified", json.loads(self.run_report()))
+
     def test_total_row_cap_and_safe_names(self):
         self.write("specs/001-<tag>\x01" + "x" * 65 + "/tasks.md", "- [ ] T001 Example\n")
         for number in range(2, 43):

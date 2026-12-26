@@ -11,7 +11,7 @@ The template counts the four numbers at the top from the cards, so never type a 
 - `todo`: the rest, in working order, each with what it waits on. A later step of the user's own goes here with the owner `you`.
 - `done`: finished tasks. `broken`: one entry per failure known from evidence.
 - `lists`: plain names for work after this release. They are not counted.
-- `notes`: date, source, open pull requests, omitted rows and missing sources. Include the `delegation` line and any `output_saving` block from `status_report.py` here and in Markdown. With metrics off, the delegation line reads "Delegation, last 7 days: 2 dispatched. Kept count needs usage metrics on." with the observed count.
+- `notes`: date, source, open pull requests, omitted rows and missing sources. Include the `delegation` line, any `unverified` line and any `output_saving` block from `status_report.py` here and in Markdown. With metrics off, the delegation line reads "Delegation, last 7 days: 2 dispatched. Kept count needs usage metrics on." with the observed count.
 
 A card is `[icon, title, description, owner, fact icon, fact, fact tooltip, share, failed]`. A done card needs only the first three. `owner` is `[icon, name, tooltip]`. Use `you` itself for the user's tasks, because the template counts them by that value. Leave `share` out unless something is countable: tasks, test groups, or minutes against a budget, and then the tooltip says what the bar counts. Set `failed` only for a real failure. For unfinished work without evidence, say that the wait is unknown.
 

@@ -236,7 +236,7 @@ class LedgerCli(unittest.TestCase):
         self.assertEqual((record["id"], record["row"], record["shape"], record["quota"], record["family"]),
                          (dispatch, "implement.fix", "fix", "codex", "unknown"))
         self.assertIs(type(record["row_rank"]), int)
-        self.run_ledger("finish", dispatch, "--outcome", "error")
+        self.run_ledger("finish", dispatch, "--outcome", "error", "--cause", "other")
         cards = json.loads(self.run_ledger("summary", "--scorecard", "--json").stdout)
         self.assertEqual(sorted((c["row"], c["family"]) for c in cards), [("-", "-"), ("implement.fix", "unknown")])
         self.assertIn("implement.fix", self.run_ledger("summary", "--scorecard").stdout)
@@ -246,8 +246,8 @@ class LedgerCli(unittest.TestCase):
         self.write(self.start("d-gw", agent="claude", model="gw-claudegw-000000000000", kind="review",
                               install="claudegw", gateway=True),
                    self.start("d-agy", agent="antigravity", model="claude-opus-5-5", kind="review"))
-        self.run_ledger("finish", "d-gw", "--outcome", "error", "--actual-model", GATEWAY_ID)
-        self.run_ledger("finish", "d-agy", "--outcome", "error", "--actual-model", "claude-opus-5-5")
+        self.run_ledger("finish", "d-gw", "--outcome", "error", "--cause", "other", "--actual-model", GATEWAY_ID)
+        self.run_ledger("finish", "d-agy", "--outcome", "error", "--cause", "other", "--actual-model", "claude-opus-5-5")
         gw, agy = self.records()[-2:]
         self.assertEqual(gw["evidence_family"], "unknown")
         self.assertTrue(gw["actual_model"].startswith("gw-claudegw-"))

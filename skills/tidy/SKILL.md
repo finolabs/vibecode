@@ -44,7 +44,9 @@ Sessions you start: a session you open for other work (on the Claude Code deskto
 
 Whose: rename only this session and sessions you started; a session someone else started keeps its name unless the user asks.
 
-**Background runs and agents.** Name delegated runs at launch with the ledger label `<shape> <model>: <task> · <install> · <project>`. Use it in the host's name or description and in the dispatch report. Take the log stem from the separate `log:` line. Use task words you write yourself, never copied from an issue or pull request title. Pass the label only as a quoted argument, never through shell expansion. See `references/titles.md` for plain background commands. On Claude Code the run-name gate checks a dispatch's description and log name, `delegate_env.py` refuses a different `-n` for a covered `claude -p` run, and everything else stays agent judgment, advisory.
+**Background runs and agents.** Name delegated runs at launch with the ledger label `<shape> <model>: <task> · <install> · <project>`. Use it in the host's name or description and in the dispatch report.
+
+Take the log stem from the separate `log:` line. Use task words you write yourself, never copied from an issue or pull request title. Pass the label only as a quoted argument, never through shell expansion. See `references/titles.md` for plain background commands. On Claude Code the run-name gate checks a dispatch's description and log name, `delegate_env.py` refuses a different `-n` for a covered `claude -p` run, and everything else stays agent judgment, advisory.
 
 Titles carry no secrets, customer data or private history. Use the host's supported mechanism ([references/titles.md](references/titles.md)); where a host offers none, say so in one line and carry the name in the handover and log file names instead. Pin the active session and unpin retired ones only where the host supports it and the user allows it. Session stores and app databases are never edited by hand.
 
