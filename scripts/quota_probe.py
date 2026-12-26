@@ -1586,7 +1586,7 @@ def short_window_state(lines, family, labels, pool=None):
 
 def routing_fresh(entry, agent, label, backoffs, current, changed):
     try:
-        record = ({"error": ""} if entry["source"] == SESSION  # its proof is its own time, not a program run
+        record = ({"error": ""} if entry.get("source") == SESSION  # its proof is its own time, not a program run
                   else backoff_record(label, backoffs.get(agent, {}).get(label)))
         return fresh_evidence(entry, record, current, changed)
     except (AttributeError, ValueError, TypeError):
