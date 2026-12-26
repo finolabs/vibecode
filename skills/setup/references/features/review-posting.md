@@ -4,7 +4,7 @@ Needs: the agent scan (`scan.md`), saved under the one approval; declining it en
 
 The agent passes preview tokens and digests between commands. Never ask the user to type one. If the host denies the approved write, give the user one complete command to copy, with all paths and values filled in.
 
-Follow [interview.md](../interview.md) for each approval.
+Follow [interview.md](../interview.md) for each approval in Advanced. The [Default setup](../default.md) covers the steps its screen shows with one yes, without a token.
 
 Asked in `/setup project` (G11). Explain pull requests as proposals to add code changes. Per family, one at a time, show the exact setup step before any write.
 The Agent skills posting clause is the review gate's standing authority to post. If absent, the first G11 approval adds it: its review sentence gains "; reviewers may post code, security, docs and UI reviews", previewed with `instructions_write.py preview --target <file> --content-file <draft> --block "Agent skills"`, applied after the yes with `apply --digest <full digest> --yes`. Ask: "Set up this AI helper to post its own review comments on this repository’s pull requests?"

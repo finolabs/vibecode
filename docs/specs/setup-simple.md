@@ -2,7 +2,7 @@
 
 Status: implemented; for 0.4.1. Owner decision, 15/12/2026: the two example tables, O1 to O5 as recommended, and the removal of the beginner path and of Quick and Advanced.
 
-The owner added Default and restored Advanced on 16/12/2026. [Default and Advanced](setup-default.md) describes the current entry choice. The flow below is Advanced.
+The owner added Default and restored Advanced on 16/12/2026. [Default and Advanced](setup-default.md) describes the current entry choice. The flow below is Advanced. Since 0.4.4 the Default screen also lists auto-merge, review posting, the same-family security fallback and the afk permissions ([owner decision, 26/12/2026](default-autonomy.md)); "never offered" below holds for Advanced.
 
 This document narrows [setup-restructure.md](setup-restructure.md) and [setup-defaults.md](setup-defaults.md). Where they disagree, this document wins. It never weakens a consent rule of `CLAUDE.md`: where they conflict, the `CLAUDE.md` rule wins.
 
@@ -195,24 +195,24 @@ New place: **D** detected, **A** the one approval, **G** own question (rule in "
 | # | Question | Why it stays on its own |
 | --- | --- | --- |
 | G1 | Move data root and copy records | moves the user's records; copy approval bound to a digest |
-| G2, G3 | Auto mode; auto gate | `CLAUDE.md` auto gate exception: opt-in in setup |
+| G2, G3 | Auto mode; auto gate | [Auto gate](../rules/exceptions.md#auto-gate): opt-in in setup |
 | G4 | Pass a new variable's value | hands a possibly credential-bearing value to a helper; the writer treats each new name as a consent key |
 | G5 | Antigravity test command | writes a permission into Antigravity's settings |
-| G6 | Load guard | `CLAUDE.md` thirteenth exception: own consent question and preview |
-| G7 | Heavy-job gate | `CLAUDE.md` fifth exception |
-| G8, G9 | Shared sandbox; dispatch permissions | `CLAUDE.md` fourteenth exception; host permission write |
+| G6 | Load guard | [Load guard](../rules/exceptions.md#load-guard): own consent question and preview |
+| G7 | Heavy-job gate | [Heavy-job gate](../rules/exceptions.md#heavy-job-gate) |
+| G8, G9 | Shared sandbox; dispatch permissions | [Shared sandbox](../rules/exceptions.md#shared-sandbox); host permission write |
 | G10 | Instruction check | sends instruction lines to the provider |
 | G11 | Review posting | token or allow-rules; posts to GitHub |
-| G12 | Same-family security fallback | the `CLAUDE.md` same-family security fallback rule: own neutral question and preview |
-| G13 | Quota probe | `CLAUDE.md` quota exception: opt-in, user-confirmed executable paths |
-| G14, G15 | Usage metrics; Antigravity hook | `CLAUDE.md`: metrics off until consent |
+| G12 | Same-family security fallback | [Same-family security fallback](../rules/reviews.md#same-family-security-fallback): own neutral question and preview |
+| G13 | Quota probe | [Quota probe](../rules/exceptions.md#quota-probe): opt-in, user-confirmed executable paths |
+| G14, G15 | Usage metrics; Antigravity hook | [General hook rule](../rules/exceptions.md#general-hook-rule): metrics off until consent |
 | G16 | Context reading | writes the host's status line; runs the context probe |
-| G17 | Compaction stop | `CLAUDE.md` second exception |
-| G18 to G21 | afk permissions, guards, native rules, excerpts, overlay | widen or limit what agents do while away; excerpts leave the machine; overlay under the ninth exception |
+| G17 | Compaction stop | [Compaction stop](../rules/exceptions.md#compaction-stop) |
+| G18 to G21 | afk permissions, guards, native rules, excerpts, overlay | widen or limit what agents do while away; excerpts leave the machine; overlay under [afk overlay](../rules/exceptions.md#afk-overlay) |
 | G22 | Instruction file write | user-authored content, per-file backup and digest |
 | G23 to G26 | Pre-push hook; cloud workflow; hosted CI runner; dev build | write git hooks or shared CI files, or run commands |
-| G27 | Auto-merge | the `CLAUDE.md` auto-merge rule: own consent question; never offered |
-| G28 | Output cutting; its Antigravity hook | `CLAUDE.md` sixteenth exception: stores tool output on the machine; writes the user's Antigravity hooks file |
+| G27 | Auto-merge | [Auto-merge](../rules/reviews.md#auto-merge): own consent question; never offered |
+| G28 | Output cutting; its Antigravity hook | [Output hook](../rules/exceptions.md#output-hook): stores tool output on the machine; writes the user's Antigravity hooks file |
 
 ## Before and after
 
@@ -242,7 +242,7 @@ The owner confirmed these replacements on 15/12/2026.
 | Ask "Use the recommended assignment?" first | 0.3.5 | `setup-defaults.md` 2 | rows of the table |
 | Work types asked as a normal question | 01/12/2026 | `setup-defaults.md` 3 | a table row edited by sentence |
 
-Kept: auto-merge never offered (30/11/2026); every `CLAUDE.md` consent exception. `CLAUDE.md` names `/setup compaction` for the nudge bands (08/12/2026); the word still works, the bands are a table row the user approves or edits, and the defaults are those the rule sets. A later pull request may update that wording; the rule's text is not changed here.
+Kept: auto-merge never offered (30/11/2026); every consent exception of [docs/rules/exceptions.md](../rules/exceptions.md), which names `/setup compaction` for the nudge bands (08/12/2026); the word still works, the bands are a table row the user approves or edits, and the defaults are those the rule sets. A later pull request may update that wording; the rule's text is not changed here.
 
 ## Acceptance
 

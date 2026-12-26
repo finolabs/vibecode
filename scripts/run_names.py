@@ -2,13 +2,28 @@
 run-name gate."""
 import re
 
+SHAPES = {
+    "claude": {"haiku": "○", "sonnet": "◔", "opus": "◑", "fable": "◕", "mythos": "●", None: "◌"},
+    "codex": {"luna": "□", "terra": "▤", "sol": "▣", "astra": "■", None: "▢"},
+    "agy": {"hydrogen": "△", "helium": "◬", "neon": "◮", "carbon": "▲", None: "▽"},
+    "zcode": {"default": "◆", None: "◇"},
+}
+SEPARATOR = " · "
+MODEL_QUALIFIERS = {"claude", "gpt", "gemini", "default", "app", "low", "medium", "high", "xhigh", "max", "ultra"}
 
-def run_label(agent, model, project, task):
-    """`<runner>: <project> <task>` for the host's name field; the runner is the family plus a short model name."""
+
+def run_label(agent, model, project, task, install=None, *, gateway=False):
+    """Build the host label, leaving the install segment out of older records."""
     family = {"claude-session": "claude", "subagent": "claude", "antigravity": "agy"}.get(agent, agent)
-    words = [w for w in (model or "").split("-") if w and not any(c.isdigit() for c in w) and w not in ("claude", "gpt", "gemini", "default", "low", "medium", "high", "xhigh", "max", "ultra")]
-    runner = f"{family} {words[-1]}" if words else family
-    return " ".join(f"{runner}: {project} {task}".split())
+    words = [word for word in (model or "").split("-")
+             if word and word not in MODEL_QUALIFIERS and not any(char.isdigit() for char in word)]
+    short = words[-1] if words and not gateway else None
+    shapes = SHAPES.get(family, {None: "◇"})
+    key = "default" if family == "zcode" and model == "default" and not gateway else short
+    shape = shapes.get(key, shapes[None])
+    title = " ".join(f"{shape} {short or family}: {task}".split())
+    suffix = (" ".join(part.split()) for part in (install, project) if part)
+    return SEPARATOR.join((title, *suffix))
 
 
 def run_slug(task):

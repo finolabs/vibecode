@@ -115,12 +115,13 @@ def changes(repo, base, head):
     return files, merge_base, commits if isinstance(commits, list) else None
 
 
-def kinds_by_entry(files, read, mode):
+def kinds_by_entry(files, read, mode, *, static_diagrams=False):
     """[(path, kinds)] as `merge_check.file_kinds` classifies each compare entry."""
     found = []
     for entry in files:
         name = entry.get("filename") if isinstance(entry, dict) else None
-        found.append((name if isinstance(name, str) and name else "?", mc.file_kinds(entry, read, mode)[1]))
+        _, kinds = mc.file_kinds(entry, read, mode, static_diagrams=static_diagrams)
+        found.append((name if isinstance(name, str) and name else "?", kinds))
     return found
 
 
@@ -129,6 +130,7 @@ def version_changes(root, pr):
     with mc.release_objects(root) as git:
         files, base = mc.local_compare(git, pr)
         by_path = {entry["filename"]: entry for entry in files}
+        static_diagrams = mc.changes_diagrams(files) and mc.diagram_policy_at(pr["baseRefOid"], git=git)
 
         def read(path, side):
             try:
@@ -136,7 +138,7 @@ def version_changes(root, pr):
             except UnicodeError:
                 return None
 
-        entries = kinds_by_entry(files, read, lambda path, side: by_path[path][side][0])
+        entries = kinds_by_entry(files, read, lambda path, side: by_path[path][side][0], static_diagrams=static_diagrams)
         raw = git.run("log", "--reverse", f"--max-count={COMMITS_CAP}", "--format=%H%x00%s",
                       f"{base}..{pr['headRefOid']}")[1].decode("utf-8", "replace")
     commits = []
@@ -519,6 +521,7 @@ def main(argv=None):
         else:
             files, merge_base, commits = changes(args.repo, pr.get("baseRefOid"), args.head)
             refs, modes = {"base": merge_base, "head": args.head}, {}
+            static_diagrams = mc.changes_diagrams(files) and mc.diagram_policy_at(pr.get("baseRefOid"), repo=args.repo)
 
             def file_mode(path, side):
                 if side not in modes:
@@ -527,8 +530,8 @@ def main(argv=None):
 
             def read(path, side):
                 return mc.file_at(args.repo, path, refs[side])
-            required, reasons = mc.required_kinds(files, read, file_mode)
-            entries = kinds_by_entry(files, read, file_mode)
+            required, reasons = mc.required_kinds(files, read, file_mode, static_diagrams=static_diagrams)
+            entries = kinds_by_entry(files, read, file_mode, static_diagrams=static_diagrams)
             if mode == "unit":
                 required.discard("security")
         if part and not set(args.paths) <= {name for name, _ in entries}:

@@ -4,7 +4,7 @@ One fixed prompt on the family's fast model shows whether an install can work in
 error the same call runs once outside, where the program can renew its own login, then once more inside. Each run
 gets a fresh check. Only the verdict is read from the output, and no output, prompt or path is stored or printed.
 """
-from contextlib import ExitStack, suppress
+from contextlib import ExitStack, closing, suppress
 try:
     import fcntl
 except ImportError:
@@ -14,9 +14,11 @@ import json
 import os
 from pathlib import Path
 import re
+import select
 import selectors
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import time
@@ -56,6 +58,22 @@ def launch_words(argv):
     raise ValueError('unknown command')
 
 
+def exited(pid, deadline):
+    """Whether this child ends before the deadline. It stays unreaped, so its id cannot pass to another process."""
+    if hasattr(select, 'kqueue'):  # macOS, where `os.waitid` needs Python 3.13
+        with closing(select.kqueue()) as queue:
+            watch = select.kevent(pid, select.KQ_FILTER_PROC, select.KQ_EV_ADD, select.KQ_NOTE_EXIT)
+            try:
+                return bool(queue.control([watch], 1, max(0, deadline - time.monotonic())))
+            except ProcessLookupError:  # it has already ended
+                return True
+    while os.waitid(os.P_PID, pid, os.WEXITED | os.WNOHANG | os.WNOWAIT) is None:
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(0.02)
+    return True
+
+
 def output(argv, env, cwd):
     """What one bounded call prints, or None when it does not start or finish or prints over the limit; its process
     group ends with it, also when only the group's leader has exited."""
@@ -71,15 +89,13 @@ def output(argv, env, cwd):
             while ready.select(max(0, deadline - time.monotonic())):
                 chunk = os.read(child.stdout.fileno(), LIMIT + 1 - len(found))
                 if not chunk:
-                    child.wait(max(0, deadline - time.monotonic()))
-                    return bytes(found)
+                    return bytes(found) if exited(child.pid, deadline) else None
                 found += chunk
                 if len(found) > LIMIT:
                     return None
         return None
-    except subprocess.TimeoutExpired:
-        return None
     finally:
+        # Before the leader is reaped: afterwards its id may belong to another process.
         with suppress(OSError):
             os.killpg(child.pid, signal.SIGKILL)
         child.wait()
@@ -87,8 +103,14 @@ def output(argv, env, cwd):
 
 
 def own_temporary(env):
-    """TMPDIR, else the folder macOS keeps for this account; never the shared /tmp, where another user can add files."""
-    folder = env.get('TMPDIR') or (os.confstr(65537) if sys.platform == 'darwin' else None)  # _CS_DARWIN_USER_TEMP_DIR
+    """An account-owned TMPDIR that other users cannot write, or the account's macOS temporary folder."""
+    if folder := env.get('TMPDIR'):
+        with suppress(OSError, RuntimeError, ValueError):
+            path = Path(folder).resolve(strict=True)
+            info = path.stat()
+            if stat.S_ISDIR(info.st_mode) and info.st_uid == os.getuid() and not info.st_mode & 0o022:
+                return path
+    folder = os.confstr(65537) if sys.platform == 'darwin' else None  # _CS_DARWIN_USER_TEMP_DIR
     if not folder:
         raise ValueError('no temporary folder of its own')
     return Path(folder).resolve()

@@ -39,6 +39,9 @@ SUBTOTAL_CEILINGS = {
     "Antigravity session start": 2093.025,  # 1,902.75
 }
 
+# The root instruction file loads in every session of this repository. Long rule text belongs in docs/rules/.
+ROOT_INSTRUCTIONS_CEILING = 15000  # characters
+
 # The startup hooks each row runs: (script, arguments, whether it must print text), and the rows each host's
 # manifest runs at session start. A manifest whose startup handlers differ from these fails the manifest test.
 STARTUP_HOOKS = {
@@ -89,7 +92,7 @@ SCENARIOS = {
     ]),
     # Combined 5-hour routing, handover, and host-role guidance.
     # Measured with the release scale, light-unit merge authority and host Markdown guidance.
-    "delegated code review through delegate, then review-gate": (44375.25, [
+    "delegated code review through delegate, then review-gate": (44413.25, [
         "delegate/SKILL.md",
         "delegate/references/entry.md",
         "delegate/references/delegation-mode.md",
@@ -116,7 +119,7 @@ SCENARIOS = {
         "review-gate/references/rework.md",
         "verify/SKILL.md",
     ]),
-    "release pass through versioning": (17219.5, [  # Includes both 0.4.4 upgrade notes.
+    "release pass through versioning": (17391.75, [  # Includes the 0.4.4 upgrade notes.
         "versioning/SKILL.md",
         "plugin-packaging/references/readme.md",
         "update/references/upgrades.json",
@@ -367,6 +370,10 @@ class TokenBudgetTest(unittest.TestCase):
                 self.assertIn(f"{command_path} find --session {event['session_id']}", text)
                 rows = next(line for line in text.splitlines() if line.startswith("Stored outputs:"))
                 self.assertEqual(rows.count("git-log 6800 B"), row_count)
+
+    def test_root_instructions_stay_under_their_ceiling(self):
+        text = (ROOT / "CLAUDE.md").read_text(encoding="utf-8")
+        self.assertLess(len(text), ROOT_INSTRUCTIONS_CEILING, "move long rule text to docs/rules/ and point to it")
 
     def test_startup_handlers_match_the_host_manifests(self):
         for folder, rows in HOST_STARTUP.items():

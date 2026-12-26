@@ -196,6 +196,12 @@ With the Git setup upgrade note shortened, the release scenario measures 16,852.
 
 The 0.4.2 compaction upgrade notes bring the release scenario measurement and ceiling to 16,995.25 tokens.
 
+The 0.4.4 note on the Default setup raises the release scenario ceiling from 17,219.5 to 17,248.5.
+
+The 0.4.4 note on ledger cause words raises it from 17,248.5 to 17,284.25, after the note on additional installs was shortened. The combined delegated code review scenario measures 44,413.25 tokens, and its ceiling matches that measurement.
+
+With the 0.4.4 matrix default upgrade notes in the same release entry, the combined release scenario measures 17,391.75 tokens. Its ceiling matches that measurement.
+
 ## CI follow-up
 
 Done: `tests/test_token_budget.py` states each ceiling as a literal number next to its baseline. It covers the session-start rows and per-host subtotals, the hook messages in the table above, the three scenario totals and each conditional scenario file. It does not assert the unverified or not measurable surfaces listed above, Codex's silent tool events or the ten largest files. It measures the per-prompt and per-tool hook messages from their source constants, not at the sites that print them, so text a hook adds where it prints is not counted. The original follow-up: add `tests/test_token_budget.py`, reusing the character-count method of `tests/test_manifests.py`, where the character-count method already lives. Compare the scoped per-host startup, hook message and scenario counts against the ceilings using pinned synthetic fixtures and explicit conditional paths. Failure output should name the surface, measured count and limit. Do not turn an unverified host surface into a numeric assertion or use a live account to get a passing number.

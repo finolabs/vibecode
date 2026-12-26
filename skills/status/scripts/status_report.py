@@ -31,23 +31,26 @@ def clean_name(value, limit):
 
 def read_ledger(cwd):
     if not LEDGER.is_file():
-        return {}, {}, None, "delegate skill is unavailable"
+        return {}, {}, None, "delegate skill is unavailable", None
     try:
         spec = importlib.util.spec_from_file_location("status_ledger", LEDGER)
         ledger = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(ledger)
         project = ledger.this_project(cwd)
         if project is None:
-            return {}, {}, None, "repository ledger project is unknown"
+            return {}, {}, None, "repository ledger project is unknown", None
         # The ledger reader treats an absent file as empty. Check its presence to distinguish the two.
         with ledger.dr.data_folder() as folder:
             os.stat("ledger.jsonl", dir_fd=folder, follow_symlinks=False)
         starts, finishes = ledger.load()
-        return {ident: run for ident, run in starts.items() if run["project"] == project}, finishes, project, None
+        starts = {ident: run for ident, run in starts.items() if run["project"] == project}
+        # An older `delegate` skill beside this one has no such line.
+        unverified = ledger.unverified_lines(starts, finishes) if hasattr(ledger, "unverified_lines") else []
+        return starts, finishes, project, None, unverified[0] if unverified else None
     except FileNotFoundError:
-        return {}, {}, None, "ledger file is missing"
+        return {}, {}, None, "ledger file is missing", None
     except (ImportError, OSError, ValueError, TypeError):
-        return {}, {}, None, "ledger could not be read"
+        return {}, {}, None, "ledger could not be read", None
 
 
 def kept_tasks(cwd, since, until):
@@ -219,7 +222,7 @@ def report(cwd, session=None):
     if build != 'none':
         result['build'] = build
     missing, totals, dispatches, features = {}, {}, [], []
-    starts, finishes, project, reason = read_ledger(cwd)
+    starts, finishes, project, reason, unverified = read_ledger(cwd)
     if reason:
         missing["ledger"] = reason
     else:
@@ -265,11 +268,13 @@ def report(cwd, session=None):
     if project and "settings need setup" in progress["skipped"]:
         # Settings changed between the ledger and task reads. Drop the earlier association.
         dispatches = []
-        starts = {}
+        starts, unverified = {}, None
         totals.pop("open", None)
         missing["ledger"] = "repository settings need setup"
     if root is not None:
         result["delegation"] = delegation_line(root, starts, "ledger" not in missing, now)
+    if unverified:
+        result["unverified"] = unverified
     if dispatches:
         result["dispatches"] = dispatches[:ROW_LIMIT]
     visible = features[:max(0, ROW_LIMIT - len(dispatches))]
@@ -293,6 +298,8 @@ def table(data):
         lines.append(f'Development build: {data["build"]}')
     if "delegation" in data:
         lines.append(data["delegation"])
+    if "unverified" in data:
+        lines.append(data["unverified"])
     if "output_saving" in data:
         lines += ["", data["output_saving"], ""]
     if "reason" in data:

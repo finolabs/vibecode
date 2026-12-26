@@ -82,7 +82,7 @@ class CodexThreadTest(unittest.TestCase):
         return path
 
     def finish(self, ident, log):
-        return self.call("finish", ident, "--outcome", "rejected", "--log-path", str(log))
+        return self.call("finish", ident, "--outcome", "rejected", "--cause", "other", "--log-path", str(log))
 
     def session_file(self, day, session, suffix=".jsonl"):
         folder = self.codex / "sessions" / day
@@ -128,7 +128,7 @@ class CodexThreadTest(unittest.TestCase):
                 self.assertEqual(code, 0, err)
                 self.assertNotIn("codex_thread", self.records()[-1])
         self.write([self.start("bare")])
-        self.assertEqual(self.call("finish", "bare", "--outcome", "rejected")[0], 0)
+        self.assertEqual(self.call("finish", "bare", "--outcome", "rejected", "--cause", "other")[0], 0)
         self.assertNotIn("codex_thread", self.records()[-1])
 
     def test_only_a_thread_started_line_or_the_header_names_the_session(self):

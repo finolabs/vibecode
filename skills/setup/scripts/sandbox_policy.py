@@ -98,6 +98,7 @@ SYSTEM_ROOTS = Path('/etc/ssl/cert.pem')
 # same content again. Other sessions read it, so it is put back when a run leaves anything else there.
 KEPT_FILE = {'codex': 'installation_id', 'antigravity': 'antigravity-cli/bin/agentapi'}
 AGY_TEMPORARY = '.agentapi.?*.tmp'  # one name with a nonempty random part, never a subtree
+AGY_TEMPORARY_AGE = 10  # give a session outside the sandbox time to rename its temporary file
 # Every shell of a run reads this first. macOS `mktemp` takes the account's shared folder, not TMPDIR, unless told.
 SHELL = ('mktemp() { case " $* " in *XXX*) command mktemp "$@";; *) command mktemp -p "$TMPDIR" "$@";; esac; }\n'
          if sys.platform == 'darwin' else '')
@@ -637,6 +638,10 @@ def check_file(path, package, writable):
     return first, info
 
 
+# The folders of macOS's own programs that its default search path goes through.
+CRYPTEXES = ('/System/Cryptexes', '/System/Volumes/Preboot/Cryptexes')
+
+
 def open_to_others(info):
     """Whether another ordinary user can change this file or folder. On macOS the groups of root and of the admins may:
     Homebrew's folders, `/Applications` and `/var/run` belong to them, and their members can act as root."""
@@ -655,9 +660,9 @@ def steps(path):
         return stat.S_ISDIR(info.st_mode) and info.st_uid == 0 and bool(info.st_mode & stat.S_ISVTX)
 
     def system(folder, info):
-        # macOS's Cryptexes folders under /System are open to all by mode, yet SIP refuses every write to them.
+        # These two folders are open to all by mode, yet SIP refuses every write to them.
         return (sys.platform == 'darwin' and stat.S_ISDIR(info.st_mode) and info.st_uid == 0
-                and folder.startswith('/System/') and not os.access(folder, os.W_OK))
+                and folder in CRYPTEXES and not os.access(folder, os.W_OK))
 
     rest, current, passed, links = list(Path(path).parts[1:]), '/', [], 0
     while rest:
@@ -789,6 +794,43 @@ def file_state(path):
     return [stat.S_IMODE(info.st_mode), data.hex()]
 
 
+def chmod_directory(path, mode, *, dir_fd=None):
+    """Change a directory's mode without following a link, even when the directory has mode 0."""
+    if os.chmod in os.supports_follow_symlinks:
+        os.chmod(path, mode, dir_fd=dir_fd, follow_symlinks=False)
+    else:
+        # Linux can pin an inaccessible directory with O_PATH, but fchmod cannot use that descriptor.
+        fd = os.open(path, os.O_PATH | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=dir_fd)
+        try:
+            os.chmod(f'/proc/self/fd/{fd}', mode)
+        finally:
+            os.close(fd)
+
+
+def restore_owner_access(path, *, dir_fd=None):
+    """Restore owner access to directories before descending into them."""
+    info = os.stat(path, dir_fd=dir_fd, follow_symlinks=False)
+    if not stat.S_ISDIR(info.st_mode):
+        return
+    mode = stat.S_IMODE(info.st_mode)
+    if mode & stat.S_IRWXU != stat.S_IRWXU:
+        chmod_directory(path, mode | stat.S_IRWXU, dir_fd=dir_fd)
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=dir_fd)
+    try:
+        for name in os.listdir(fd):
+            with contextlib.suppress(OSError):
+                restore_owner_access(name, dir_fd=fd)
+    finally:
+        os.close(fd)
+
+
+def remove_tree(path):
+    """Try to remove a set-aside directory even when some directories have mode 0."""
+    with contextlib.suppress(OSError, RecursionError):
+        restore_owner_access(path)
+        shutil.rmtree(path, ignore_errors=True)
+
+
 def unlock(path):
     """Take away what keeps even its owner from replacing a path: file flags, an access list and a folder's mode."""
     info = os.lstat(path)
@@ -798,7 +840,7 @@ def unlock(path):
         subprocess.run(['/bin/chmod', '-h', '-N', str(path)], env={}, stdin=subprocess.DEVNULL,
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=PROBE_SECONDS)
     if stat.S_ISDIR(info.st_mode):
-        os.chmod(path, 0o700, follow_symlinks=os.chmod not in os.supports_follow_symlinks)
+        chmod_directory(path, 0o700)
 
 
 def put_back(path, kept):
@@ -813,7 +855,7 @@ def put_back(path, kept):
     if os.path.lexists(path) and stat.S_ISDIR(os.lstat(path).st_mode):
         aside = path.with_name(path.name + '.' + secrets.token_hex(8))
         os.rename(path, aside)  # a folder inside it may refuse to be deleted; its name is free in any case
-        shutil.rmtree(aside, ignore_errors=True)
+        remove_tree(aside)
     if kept is None:
         path.unlink(missing_ok=True)  # the program writes it again in its next session
         return
@@ -845,19 +887,16 @@ class KeptFile:
             raise ValueError('refused writable path')
         self.name = 'kept-' + hashlib.sha256(str(path).encode()).hexdigest()[:16] + '.json'
         with self.folder() as folder:
-            recovering = True
             try:
                 self.shared = os.open(self.name, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=folder)
             except FileNotFoundError:
-                recovering = False
                 dr.atomic_write(folder, self.name, json.dumps(file_state(path)).encode())
                 self.shared = os.open(self.name, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=folder)
             try:
                 self.state = json.loads(os.read(self.shared, 16384))
                 if self.alone():
                     put_back(path, self.state)
-                    if recovering:
-                        self.clean_temporary()
+                    self.clean_temporary()
                 fcntl.flock(self.shared, fcntl.LOCK_SH | fcntl.LOCK_NB)
             except BaseException:
                 os.close(self.shared)
@@ -885,15 +924,24 @@ class KeptFile:
         if self.temporary_pattern is None:
             return
         folder = self.path.parent
-        if os.path.realpath(folder) != str(folder):
-            raise ValueError('refused writable path')
         try:
+            if os.path.realpath(folder) != str(folder):
+                return
             names = os.listdir(folder)
-        except FileNotFoundError:
+        except OSError:
             return
+        cutoff = time.time() - AGY_TEMPORARY_AGE
         for name in names:
-            if fnmatchcase(name, self.temporary_pattern):
-                put_back(folder / name, None)
+            path = folder / name
+            with contextlib.suppress(OSError, ValueError, subprocess.SubprocessError):
+                if fnmatchcase(name, self.temporary_pattern):
+                    if path.lstat().st_mtime <= cutoff:
+                        put_back(path, None)
+                else:
+                    original, _, suffix = name.rpartition('.')
+                    if re.fullmatch(r'[0-9a-f]{16}', suffix) and (
+                            original == self.path.name or fnmatchcase(original, self.temporary_pattern)):
+                        remove_tree(path)
 
     def close(self):
         try:

@@ -534,8 +534,9 @@ class SharedSandboxTest(SandboxFixture):
                 self.assertCountEqual([os.path.relpath(path, folder) for path in writes
                                        if path.is_relative_to(folder) or path in folder.parents], expected)
                 self.assertEqual(str(folder / '.agentapi.?*.tmp/*') in files['denyWrite'], family == 'antigravity')
-        self.config(f'- Extra writable: {folder / ".agentapi.09eac61c169147b5.tmp"}\n')
-        self.assert_refused(*command, family='antigravity')
+        for name in ('.agentapi.random.tmp', 'agentapi.0123456789abcdef', '.agentapi.random.tmp.0123456789abcdef'):
+            self.config(f'- Extra writable: {folder / name}\n')
+            self.assert_refused(*command, family='antigravity')
         self.config()
         config = self.home / '.gemini[other]'
         config.mkdir()
@@ -570,6 +571,8 @@ class SharedSandboxTest(SandboxFixture):
             (directory / 'child').touch()
             directory.chmod(0)
             self.addCleanup(lambda: directory.chmod(0o700) if directory.exists() else None)
+            for path in (leftover, link, directory):
+                os.utime(path, (1, 1), follow_symlinks=False)
             second = start()
             first.close()
             self.assertTrue(leftover.exists() and link.is_symlink() and directory.is_dir())
@@ -580,6 +583,7 @@ class SharedSandboxTest(SandboxFixture):
             killed = sp.KeptFile(helper)
             try:
                 leftover.write_text('left by a killed run')
+                os.utime(leftover, (1, 1))
                 helper.write_text('replaced by a killed run')
             finally:
                 os.close(killed.shared)
@@ -588,6 +592,75 @@ class SharedSandboxTest(SandboxFixture):
             after.close()
             self.assertEqual((other.read_text(), stat.S_IMODE(other.stat().st_mode)), ('other', 0o640))
             self.assert_clean()
+
+    def test_a_fresh_antigravity_temporary_file_survives_close_and_an_aged_one_is_removed_on_start(self):
+        helper = self.agy_helper()
+        temporary = helper.with_name('.agentapi.fresh.tmp')
+        now = int(time.time())
+        with mock.patch.dict(os.environ, self.source, clear=True):
+            first = sp.KeptFile(helper, temporary_pattern=sp.AGY_TEMPORARY)
+            try:
+                temporary.write_text('pending rename')
+                os.utime(temporary, (now - 9, now - 9))
+            finally:
+                with mock.patch.object(sp.time, 'time', return_value=now):
+                    first.close()
+            self.assertEqual(temporary.read_text(), 'pending rename')
+            os.utime(temporary, (now - 10, now - 10))
+            with mock.patch.object(sp.time, 'time', return_value=now):
+                second = sp.KeptFile(helper, temporary_pattern=sp.AGY_TEMPORARY)
+                try:
+                    self.assertFalse(temporary.exists())
+                finally:
+                    second.close()
+        self.assert_clean()
+
+    def test_antigravity_removes_set_aside_trees_without_touching_their_links_targets(self):
+        helper = self.agy_helper()
+        target = self.base / 'target'
+        target.mkdir()
+        (target / 'child').write_text('keep')
+        target.chmod(0o550)
+        suffix = '0123456789abcdef'
+        trees = [helper.with_name(f'{name}.{suffix}') for name in ('agentapi', '.agentapi.random.tmp')]
+        for tree in trees:
+            blocked = tree / 'blocked'
+            blocked.mkdir(parents=True)
+            (blocked / 'link').symlink_to(target, target_is_directory=True)
+            (blocked / 'child').touch()
+            blocked.chmod(0)
+            tree.chmod(0)
+        neighbours = [f'agentapi.{suffix}0', 'agentapi.FEDCBA9876543210', f'.agentapi..tmp.{suffix}',
+                      f'.other.random.tmp.{suffix}']
+        for name in neighbours:
+            helper.with_name(name).mkdir()
+        helper.write_text('keep helper')
+        with mock.patch.dict(os.environ, self.source, clear=True):
+            run = sp.KeptFile(helper, temporary_pattern=sp.AGY_TEMPORARY)
+            run.close()
+        self.assertCountEqual([path.name for path in helper.parent.iterdir()], [*neighbours, 'agentapi', 'other'])
+        self.assertEqual(helper.read_text(), 'keep helper')
+        self.assertEqual((target / 'child').read_text(), 'keep')
+        self.assertEqual(stat.S_IMODE(target.stat().st_mode), 0o550)
+        self.assert_clean()
+
+    def test_a_temporary_cleanup_error_does_not_prevent_start_or_close(self):
+        helper = self.agy_helper()
+        temporary = helper.with_name('.agentapi.busy.tmp')
+        temporary.touch()
+        os.utime(temporary, (1, 1))
+        put_back = sp.put_back
+
+        def blocked(path, kept):
+            if path == temporary:
+                raise PermissionError
+            put_back(path, kept)
+
+        with mock.patch.dict(os.environ, self.source, clear=True), mock.patch.object(sp, 'put_back', blocked):
+            run = sp.KeptFile(helper, temporary_pattern=sp.AGY_TEMPORARY)
+            run.close()
+        self.assertTrue(temporary.exists())
+        self.assert_clean()
 
     def test_a_helper_the_run_changed_is_put_back(self):
         helper = self.agy_helper()
@@ -1618,6 +1691,16 @@ class SystemFolderOnPathTest(unittest.TestCase):
     def test_the_cryptexes_folder_on_the_search_path_is_accepted(self):
         folder = '/System/Volumes/Preboot/Cryptexes'
         self.assertEqual(self.lookup(f'{folder}/App/usr/bin', folder)[-1], f'{folder}/App/usr/bin')
+
+    def test_the_short_cryptexes_folder_is_accepted_too(self):
+        folder = '/System/Cryptexes'
+        self.assertEqual(self.lookup(f'{folder}/App/usr/bin', folder)[-1], f'{folder}/App/usr/bin')
+
+    def test_the_same_mode_is_refused_elsewhere_under_system(self):
+        for folder in ('/System/Volumes/Data/tools', '/System/Volumes/Data/System/Cryptexes', '/System/Library/Tools',
+                       '/System/Volumes/Preboot/Cryptexes/Incoming', '/System/CryptexesOther'):
+            with self.subTest(folder=folder), self.assertRaisesRegex(ValueError, 'another user can write it'):
+                self.lookup(f'{folder}/usr/bin', folder)
 
     def test_the_same_mode_is_refused_outside_system(self):
         with self.assertRaisesRegex(ValueError, 'another user can write it'):

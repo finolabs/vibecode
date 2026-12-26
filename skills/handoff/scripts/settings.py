@@ -978,6 +978,7 @@ def _legacy_unreachable(text, own=None):
 HEAVY_DEFAULTS = {"load": 25.0, "memory_gb": 4.0, "wait_minutes": 40.0, "max_minutes": 90.0,
                   "memory_window_seconds": 60.0, "swapout_mb_per_second": 5.0,
                   "unit_test_memory_gb": 1.5, "unit_test_ceiling_gb": 2.0, "light_slots": 3, "light_load": 15.0}
+CORE_LIMITS = ("load", "light_load", "light_slots")
 HEAVY_KEYS = {"Load limit": "load", "Memory minimum GB": "memory_gb", "Wait cap minutes": "wait_minutes",
               "Max job minutes": "max_minutes", "Memory window seconds": "memory_window_seconds",
               "Swap-out limit MB per second": "swapout_mb_per_second",
@@ -988,8 +989,8 @@ SHORT_VALUE = re.compile(r"\d{1,6}(?:\.\d{1,3})?")
 
 
 def _legacy_heavy_limits(text):
-    """host_limits.py `heavy_limits` (quirk kept: it reads a section inside a code fence)."""
-    values, lines = dict(HEAVY_DEFAULTS), {}
+    """Saved limits and line numbers, including sections inside a code fence."""
+    values, lines = {}, {}
     in_section = False
     for number, line in enumerate(text.splitlines(), 1):
         if line.startswith("## "):
@@ -1793,18 +1794,45 @@ def reach(snap=None, own=None):
     return own, {name for name, cell in row.items() if re.match(r"no\b", cell.lower())}
 
 
-def heavy_limits(snap=None):
-    """host_limits.py `heavy_limits` over the host text: (values, line numbers)."""
+def heavy_limit_details(snap=None):
+    """Limit values, legacy line numbers and a source for each limit."""
     snap = _snap(snap)
     current, area = _area(snap, "heavy_jobs")
+    values = dict(HEAVY_DEFAULTS)
+    sources = dict.fromkeys(values, "built-in default")
+    try:
+        cores = os.cpu_count()
+    except (OSError, NotImplementedError):
+        cores = None
+    if cores is not None and cores > 0:
+        values.update(load=cores * 5 / 3, light_load=float(cores), light_slots=max(2, min(6, cores // 3)))
+        source = f"{cores} logical cores" if cores != 1 else "1 logical core"
+    else:
+        source = "built-in default, logical core count unavailable"
+    sources.update(dict.fromkeys(CORE_LIMITS, source))
+    lines = {}
     if current == "settings":
-        values = dict(HEAVY_DEFAULTS)
-        values.update({key: int(value) if key == "light_slots" else float(value)
-                       for key, value in area.get("limits", {}).items()})
-        return values, {}
-    if current in ("missing", "invalid", "unsupported"):
-        return dict(HEAVY_DEFAULTS), {}
-    return _legacy_heavy_limits(snap.host())
+        for key, value in area.get("limits", {}).items():
+            values[key] = int(value) if key == "light_slots" else float(value)
+            sources[key] = "machine settings"
+    elif current in ("legacy", "none"):
+        saved, lines = _legacy_heavy_limits(snap.host())
+        values.update(saved)
+        sources.update({key: f"host config line {line}" for key, line in lines.items()})
+    return values, lines, sources
+
+
+def heavy_limits(snap=None):
+    """Limit values and the line numbers of saved legacy settings."""
+    values, lines, _ = heavy_limit_details(snap)
+    return values, lines
+
+
+def light_load_limit(values, sources):
+    """The admission limit for light commands and its source."""
+    if values["load"] < values["light_load"]:
+        return values["load"], f'{sources["load"]}, capped by load limit'
+    return values["light_load"], sources["light_load"]
 
 
 def heavy_gate(snap=None):
@@ -1974,8 +2002,10 @@ def doctor_headings(text, snap):
 
 
 def provenance(area, key, snap=None):
-    """Doctor's `effective_limits` companion: `host config line N`, `built-in default` or `machine settings`."""
+    """Doctor's `effective_limits` companion."""
     snap = _snap(snap)
+    if area == "heavy_jobs" and key in HEAVY_DEFAULTS:
+        return heavy_limit_details(snap)[2][key]
     current = snap.state(area)
     if current == "settings":
         if area == "heavy_jobs" and key == "Load guard" and os.environ.get("FNL_LOAD_GUARD", "").lower() == "off":
@@ -1992,8 +2022,6 @@ def provenance(area, key, snap=None):
         line = review_settings(snap)[1].get(key)
     elif area == "heavy_jobs" and key == "Load guard":
         line = load_guard_reading(snap)[1]
-    elif area == "heavy_jobs":
-        line = heavy_limits(snap)[1].get(key)
     else:
         raise ValueError("area")
     return f"host config line {line}" if line else "built-in default"

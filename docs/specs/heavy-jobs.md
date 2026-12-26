@@ -1,6 +1,6 @@
 # Heavy-job guard and test scope (release 0.2.1)
 
-Status: implemented; `heavy_run.py` shipped first, and the gate (`scripts/heavy_gate_hook.py`), its installer (`skills/setup/scripts/heavy_gate_setup.py`) and the setup question follow part D. Owner decisions settled 2026-11-08; the CLAUDE.md exception for the gate lands with this spec before any code.
+Status: implemented; `heavy_run.py` shipped first, and the gate (`scripts/heavy_gate_hook.py`), its installer (`skills/setup/scripts/heavy_gate_setup.py`) and the setup question follow part D. Owner decisions settled 2026-11-08; the exception [Heavy-job gate](../rules/exceptions.md#heavy-job-gate) lands with this spec before any code.
 
 ## Why
 
@@ -32,10 +32,10 @@ Two gaps caused it:
   serialisation of light runs changes. A command is heavy when the part B patterns mark it heavy (the gate's own
   matcher in `heavy_gate_hook.py`, copied unchanged into the `delegate` and `verify` script folders; with no host config or no `Heavy command:`
   line it uses the built-in list, and a `Heavy command:` line that is empty or that `shlex` cannot split makes every
-  command heavy, so an unreadable user list fails closed); every other command is light. Heavy runs keep the exclusive lock and every gate.
-  Up to `Light slots` light runs (default 3, accepted 1 to 6) share the machine; each starts only at a one-minute load
-  at or below `Light load` (default 15, any positive number), never above `Load limit`, with the memory gates of its tier, and never while a heavy
-  job holds a lock or waits for one. A waiting heavy job blocks every new light start and waits for the running light
+  command heavy, so an unreadable user list fails closed), or when the run asks for more than 15 minutes ([Heavy memory slots](heavy-memory-slots.md) part C); every other command is light. Heavy runs keep the exclusive lock and every gate.
+  Up to `Light slots` light runs (accepts a saved value from 1 to 6) share the machine. Each starts only at a one-minute load
+  at or below the lower of `Light load` (accepts any positive number) and `Load limit`, with the memory gates of its tier, and never while a heavy
+  job holds a lock or waits for one, except beside one heavy job of another repository ([Heavy memory slots](heavy-memory-slots.md) part C). A waiting heavy job blocks every new light start and waits for the running light
   runs to drain. Both values are optional lines under `## Heavy jobs`; an invalid or
   out-of-range value uses the default. The artificial-load refusal stays first for both classes.
 - **Batch mode (owner, 2026-12-10):** measured, 61 test modules run as one wrapper call each took 7,698 s of wall
@@ -44,12 +44,14 @@ Two gaps caused it:
   (part A, "Batch"). The limit of two modules per command applies to the plain form; the batch form runs one
   module per child, so it is the way to run a longer list.
 - **Enforcement (owner, 2026-11-08):** script and rules, plus the opt-in `PreToolUse` gate on Claude Code (part D). The
-  gate is the fifth scoped exception in `CLAUDE.md`, recorded in the same pull request as this spec, and no gate code
+  gate is the scoped exception [Heavy-job gate](../rules/exceptions.md#heavy-job-gate), recorded in the same pull request as this spec, and no gate code
   lands before that rule is merged. It never covers Codex or Antigravity.
 - **Default thresholds (owner, 2026-11-08):** one-minute load average below 12 and at least 3 GB of free plus inactive
   memory; wait cap 40 minutes.
-- **Default load limit (owner, 2026-11-23, replacing the 12 of 2026-11-08):** 25, matching the owner's user-scope rule
-  of 2026-11-13. The 2026-12-08 decision admits equality and waits above `Load limit` or when load is unreadable.
+- **Machine defaults:** A machine with `n` logical cores uses `n × 5/3` for `Load limit`, `n` for `Light load` and
+  `n / 3` rounded down and clamped to 2–6 for `Light slots`. The built-in fallback is 25, 15 and 3 when the core
+  count is unreadable. Each saved setting overrides its own default. The load gate admits equality and waits above
+  the effective limit or when the current load is unreadable.
 - **Memory gates (2026-11-11, brief from the owner's coordinator after a read-only review; starting heuristics, not
   measured safe limits):** the load gate passed while the machine paged hard (about 52 MB/s of swap-out at a load below
   12). On macOS a start also needs the kernel's pressure state (`kern.memorystatus_vm_pressure_level`) normal at every
@@ -95,10 +97,10 @@ and its admission rules are specified in [Heavy memory slots](heavy-memory-slots
   with SIGTERM then SIGKILL and the wrapper exits 124.
 - Usage: `heavy_run.py run -- <command> [args...]` and `status` (which heavy locks are held, the holders' labels and ages
   only when they are known to belong to the current holder, load, free memory; also the light slots in use with
-  the same record fields, and whether a heavy job is waiting).
+  the same record fields, the effective load limits and light-slot count with their sources, and whether a heavy job is waiting).
 - Exclusion: at most two heavy jobs from different repositories run on the machine. The second needs a known heavy holder
   aged at least 60 seconds and at least 12 GB free or the configured minimum, whichever is higher. Light runs exclude
-  heavy jobs, and at most `Light slots` light runs run together. A waiter that gives up never disturbs a holder. A holder that dies leaves no state that a later run
+  heavy jobs, except under [Heavy memory slots](heavy-memory-slots.md) part C, and at most `Light slots` light runs run together. A waiter that gives up never disturbs a holder. A holder that dies leaves no state that a later run
   must repair by guesswork, and no cleanup step may race with an acquisition.
 - Lifetime: protection lasts until the protected job's whole foreground lifecycle ends, including descendants that the
   command started and left running. Work the script cannot see (a container owned by the Docker daemon) is outside it,
@@ -113,6 +115,7 @@ and its admission rules are specified in [Heavy memory slots](heavy-memory-slots
   memory gates above add `sysctl -n kern.memorystatus_vm_pressure_level` and the `vm_stat` Swapouts count to each poll.
   A light run checks the lower of `Light load` and `Load limit` instead of `Load limit` alone, and waits while a heavy job holds or waits for the lock or
   every light slot is taken; at the cap it exits 75 the same way, naming the gate that held it.
+  Part C of [Heavy memory slots](heavy-memory-slots.md) is the one exception.
 - Light slots (mechanism, 2026-12-09; kernel locks only, so a killed process leaves nothing to clean up): a heavy run
   holds a shared `flock` on a separate intent file from its first poll until it starts or gives up (a try that
   collides with a light admission is retried at once, in short pauses, until held or the wait cap ends; before each
@@ -188,7 +191,7 @@ and its admission rules are specified in [Heavy memory slots](heavy-memory-slots
   without `--batch` exits 2. Every module runs as `<the wrapper's own interpreter> -m unittest <module>`, so a
   look-alike program is never run. The batch is classified as its modules would be one by one, in both the form
   `python3 -m unittest <module>` and the argv it launches, so a host rule for the wrapper's own interpreter applies:
-  heavy when any of them is heavy, else light, and the unit test memory tier and RSS
+  heavy when any of them is heavy or the batch asks for more than 15 minutes (its limit per module, when given), else light, and the unit test memory tier and RSS
   ceiling apply when every one is the plain unit test form. It goes through the same entry checks and admission
   (wait, lock or light slot, second pause check), then runs the modules in order, one child each. Heavy batches keep
   the exclusive lock. Light workers keep their slot and shared lock between modules unless a heavy job is waiting
@@ -276,8 +279,9 @@ mechanism, its relocation behavior and the tests for both.
 
 ## B. Which commands are heavy
 
-`## Heavy jobs` in the canonical host config lists patterns, the load limit, the memory minimum and the wait cap. A
-missing section uses the defaults settled above and this built-in default list. A pattern is a command-token sequence
+`heavy_jobs` in machine settings configures patterns, load limits, the memory minimum and the wait cap. An
+unconverted install reads `## Heavy jobs` in its host config. Unset limits use the defaults above and unset patterns
+use the built-in list. A pattern is a command-token sequence
 matched after splitting the command with `shlex` and skipping leading `NAME=value` words. The owner writes one
 pattern per line as `- Heavy command: <words>` (for example `- Heavy command: pnpm test:e2e`); a command is heavy when
 its words start with those words, the first compared by its base name. Any such line replaces the built-in list:
@@ -378,7 +382,7 @@ Limits: shares are dealt out in turn, not by duration, so one long module can ou
 11. The test module finishes in seconds and starts no Docker or other heavy work.
 12. Light runs start beside each other up to `Light slots`; the next one waits and exits 75 at the cap naming the
     slot gate. A light run waits while load is above `Light load`, memory pressure is not normal, or a heavy job holds
-    or waits for the lock.
+    or waits for the lock, outside part C of [Heavy memory slots](heavy-memory-slots.md).
 13. Heavy runs wait while any light slot is held. A second heavy run needs its own eligible slot.
 14. `Light slots` and `Light load` come from the canonical host config; invalid values use 3 and 15.
 15. `status` shows both heavy locks, the light slots in use and a waiting heavy job.

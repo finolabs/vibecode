@@ -48,7 +48,7 @@ The 17/12/2026 owner decision supersedes the security threshold below. See the [
 
    This replaces "CRITICAL, HIGH and MEDIUM block".
 2. **Round cap.** When a pull request's REWORK rounds reach the recorded `Rework limit` (default 2), `review_route.py` refuses to route another review of that pull request unless the owner settles scope with `--owner-scope delta` or `--owner-scope bar`. Under an away lease the decision goes through afk "Decide".
-3. **Load guard.** The load guard ships in 0.3.5 as a new scoped exception in `CLAUDE.md` (part D). It is opt-in; the owner approved its text on 02/12/2026.
+3. **Load guard.** The load guard ships in 0.3.5 as the scoped exception [Load guard](../rules/exceptions.md#load-guard) (part D). It is opt-in; the owner approved its text on 02/12/2026.
 4. **Scope of 0.3.5.** The rest of this spec ships in 0.3.5, together with the small follow-ups in part F. The tag waits.
 
 ## A. Rules (text in skills; advisory unless part B or C enforces them)
@@ -137,7 +137,7 @@ The new text goes in `references/proportion.md`; `SKILL.md` is at its size limit
 
 `heavy_run.py` is the authority for these refusals and reads the argv it receives, after shell expansion. The detectable forms are: an interpreter's `-e`, `-c` or `--eval` argument containing a busy loop; a stress tool as the program; and a `bash -c`, `sh -c` or `zsh -c` script that wraps a test command in `seq N` with N above 10 or in a `while` loop. Other spellings are not detected and stay advisory.
 
-The heavy-job gate's built-in list gains the same detectable forms only where its plain-word parser can classify the command (no command substitution or unquoted parentheses). When the owner configured `- Heavy command:` patterns, they replace the built-in list as today, and the new forms are not added. `heavy_run.py`'s refusal applies either way. On Claude Code a matched command is denied unless it runs through `heavy_run.py`, which then refuses it. Fixtures cover each detectable form at both entry points. This changes only what the fifth exception already lets the gate match.
+The heavy-job gate's built-in list gains the same detectable forms only where its plain-word parser can classify the command (no command substitution or unquoted parentheses). When the owner configured `- Heavy command:` patterns, they replace the built-in list as today, and the new forms are not added. `heavy_run.py`'s refusal applies either way. On Claude Code a matched command is denied unless it runs through `heavy_run.py`, which then refuses it. Fixtures cover each detectable form at both entry points. This changes only what the exception [Heavy-job gate](../rules/exceptions.md#heavy-job-gate) already lets the gate match.
 
 ### B4. Script fixes
 

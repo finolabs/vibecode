@@ -662,8 +662,9 @@ def instruction_scan(home, codex, root, cwd, git, common_git=None, claude=None):
     files, cache, results, visited = {}, {}, [], set()
     limited = directory_limited = backup_limited = False
     result_keys = set()
-    from host_limits import heavy_limits
-    load_limit = heavy_limits()[0]["load"]
+    from host_limits import heavy_limit_details
+    limits, _, limit_sources = heavy_limit_details()
+    load_limit = limits["load"]
 
     def label(path):
         if path is None:
@@ -944,7 +945,8 @@ def instruction_scan(home, codex, root, cwd, git, common_git=None, claude=None):
                 r"(?![ \t-]*(?:ms|s|sec(?:ond)?s?|mins?|minutes?|hrs?|hours?|days?)\b)",
                 visible, re.I)
             if stated and abs(float(stated.group(1)) - load_limit) >= 0.5:
-                add("I21", "warn", path, number, "load-limit", "differs from the host config's limit, which scripts enforce")
+                add("I21", "warn", path, number, "load-limit",
+                    f"differs from the effective load limit {load_limit:g} ({limit_sources['load']})")
             for name in renamed_in(line):
                 add("I14", "warn", path, number, "old-skill-name", name + (": " if successor(name) == GONE else ": use ") + successor(name))
         try:
@@ -1253,7 +1255,8 @@ def effective_limits(root, snap=None):
 
     if snap is None:
         snap = settings.load(canonical_only=True)
-    heavy, _ = settings.heavy_limits(snap)
+    heavy, _, heavy_sources = settings.heavy_limit_details(snap)
+    heavy["light_load"], heavy_sources["light_load"] = settings.light_load_limit(heavy, heavy_sources)
     reviews, _ = settings.review_settings(snap)
     guard, _ = settings.load_guard_reading(snap)
     values = {}
@@ -1270,7 +1273,8 @@ def effective_limits(root, snap=None):
             ("Review test modules", "Review test modules", "reviews", reviews),
             ("PR size limit", "PR size limit", "reviews", reviews),
             ("Load guard", "Load guard", "heavy_jobs", {"Load guard": "off" if guard is None else "on"})):
-        values[label] = {"value": readings[key], "source": settings.provenance(area, key, snap)}
+        source = heavy_sources[key] if readings is heavy else settings.provenance(area, key, snap)
+        values[label] = {"value": readings[key], "source": source}
     try:
         parallel = slots.config(root)
         project_file = Path(*slots.store.PROJECT_FOLDERS, slots.store.SETTINGS_FILE).as_posix()

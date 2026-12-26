@@ -414,9 +414,26 @@ class OutputCutTest(unittest.TestCase):
             source = "Value: " + token.decode()
             self.assertEqual(mask(source, scan(source)), ("Value: [REDACTED]", 1))
 
+    def test_session_ids_stay_readable_but_other_session_values_mask(self):
+        from output_secrets import mask, scan
+
+        ids = ("local_7f3a9c1e-4b2d-4e8f-a1c6-9d0e5b7f2a34",
+               "local_0c9e1f7a-6d3b-4a5e-8f2c-1b7d4e9a0c63")
+        for session_id in ids:
+            for text in (f"Session {session_id} started", f'{{"sessionId": "{session_id}"}}'):
+                self.assertEqual(mask(text, scan(text)), (text, 0))
+        alphabet = "abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+        random_value = "".join(random.Random(120).sample(alphabet, 40))
+        for value in (random_value, "local_" + random_value):
+            text = f'{{"sessionId": "{value}"}}'
+            masked, count = mask(text, scan(text))
+            self.assertEqual(count, 1)
+            self.assertNotIn(value, masked)
+            self.assertIn("[REDACTED]", masked)
+
     # Shown as nothing: two of category Cf, then the ones outside it.
     FORMAT = "\u200b\u2060"
-    INVISIBLE = "\u034f\u115f\u1160\u3164\uffa0\u180b\ufe00\ufe0f\U000e0100\U000e01ef"
+    INVISIBLE = "\u034f\u115f\u1160\u3164\uffa0\u17b4\u17b5\u180b\ufe00\ufe0f\U000e0100\U000e01ef"
 
     def assert_split_tokens_masked(self, characters):
         from output_secrets import mask, scan

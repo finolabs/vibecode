@@ -20,7 +20,8 @@ import review_route as route
 import quota_probe as qp
 import data_root as dr
 from tests.data_root_fixture import account
-from tests.merge_check_fixture import VersionRepository, comment as gate_comment, mc as gate, report as gate_report
+from tests.merge_check_fixture import (VersionRepository, comment as gate_comment, github, mc as gate, owner_answer,
+                                       report as gate_report)
 
 HEAD = "a" * 40
 MATRIX = ("## Assignment matrix\n\n- Consent: yes (2026-11-09)\n- Judge: jev\n"
@@ -651,22 +652,21 @@ class HigherModelRouteTest(unittest.TestCase):
         self.assertEqual(self.pick(self.work(), spent, ranks={"claude": (0, False)}), [row, row])
 
     def test_an_owner_marked_default_is_the_codex_review_pin(self):
-        # Spec decision 37 (owner decision 10/12/2026): the level-5 Codex default of the code and security rows counts
-        # as `pin=explicit`; an unmarked default (level 4, Sol over a Terra author) still supplies no pin.
+        # Decision 46 leaves the level-5 code-review default as the only marked pin. Use a Terra author
+        # so both Astra and Sol qualify by rank.
         from datetime import date
         data = {"schema": 1, "consent": "2026-12-07", "source": {"legacy_digest": None, "converted": None},
                 "installs": {name: {"levels": [1, 5]} for name in ("claude", "codex")}, "rows": {}}
         text = host(("claude", "codex"))
         confirmed = route.dm.source_state(text, json.dumps(data).encode(), date(2026, 12, 9))
         self.assertEqual(confirmed.state, "matrix")
-        sol = {"codex": (route.model_rank("codex", "gpt-6.2-sol"), True)}
+        terra = {"codex": (route.model_rank("codex", "gpt-6.1-terra"), True)}
         row = ("codex", "headless", "assigned-higher-model", "codex", "gpt-6.3-astra", "effort=medium")
         for kind in ("code", "security"):
             with self.subTest(kind=kind):
                 self.assertEqual(self.pick(text, [self.quota("claude", "default", 0)],
-                                           author="codex", ranks=sol, level=5, kinds=(kind,), source=confirmed),
-                                 [row])
-        terra = {"codex": (route.model_rank("codex", "gpt-6.1-terra"), True)}
+                                           author="codex", ranks=terra, level=5, kinds=(kind,), source=confirmed),
+                                 [row] if kind == "code" else [("codex", "headless", "same-family")])
         rows = self.pick(text, author="codex", ranks=terra, level=4, kinds=("code",), source=confirmed)
         self.assertEqual(rows[0][:3], ("claude", "agent", "assigned"))
 
@@ -676,21 +676,20 @@ class HigherModelRouteTest(unittest.TestCase):
         text = host(("claude", "codex"))
         none = route.dm.source_state(text, None)
         self.assertEqual(none.state, "none")
-        sol = {"codex": (route.model_rank("codex", "gpt-6.2-sol"), True)}
+        terra = {"codex": (route.model_rank("codex", "gpt-6.1-terra"), True)}
         row = ("codex", "headless", "assigned-higher-model", "codex", "gpt-6.3-astra", "effort=medium")
         for kind in ("code", "security"):
             with self.subTest(kind=kind):
                 self.assertEqual(self.pick(text, [self.quota("claude", "default", 0)],
-                                           author="codex", ranks=sol, level=5, kinds=(kind,), source=none),
-                                 [row])
-                self.assertEqual(self.pick(text, author="codex", ranks=sol, level=5, kinds=(kind,), source=none),
+                                           author="codex", ranks=terra, level=5, kinds=(kind,), source=none),
+                                 [row] if kind == "code" else [("codex", "headless", "same-family")])
+                self.assertEqual(self.pick(text, author="codex", ranks=terra, level=5, kinds=(kind,), source=none),
                                  [("claude", "agent", "capability")])
-        terra = {"codex": (route.model_rank("codex", "gpt-6.1-terra"), True)}
         rows = self.pick(text, author="codex", ranks=terra, level=4, kinds=("code",), source=none)
         self.assertEqual(rows[0][:3], ("claude", "agent", "capability"))
         # A Codex reading out of quota leaves the pin unusable.
         out = [self.quota("codex", "default", 0, pool="week-all")]
-        rows = self.pick(text, out, author="codex", ranks=sol, level=5, kinds=("code",), source=none)
+        rows = self.pick(text, out, author="codex", ranks=terra, level=5, kinds=("code",), source=none)
         self.assertNotEqual(rows[0][0], "codex")
 
     @staticmethod
@@ -1823,6 +1822,26 @@ class LocalEvidenceTest(unittest.TestCase):
             self.assertEqual(route.main(["--base", self.first]), 2)
         self.assertEqual(output.getvalue(), "")
 
+    def test_each_refused_argument_is_named_on_standard_error(self):
+        pr, repo = ["--pr", "7"], ["--repo", "owner/demo"]
+        for args, line in (
+                (["--lane", "--security-trigger"], "--lane cannot be combined with --security-trigger"),
+                (pr, "--pr needs --repo <owner/name>"),
+                ([*pr, "--repo", "demo"], "--repo needs the form <owner/name>"),
+                (["--pr", "x7", *repo], "--pr needs a pull request number"),
+                (repo, "--repo needs --pr <number>"),
+                (["--owner-scope", "bar"], "--owner-scope needs --pr <number>"),
+                (["--rounds"], "--rounds needs --pr <number>"),
+                (["--checkpoint", "code:101"], "--checkpoint needs --owner-scope <delta|bar>"),
+                ([*pr, *repo, "--diff"], "--diff needs --rounds"),
+                ([*pr, *repo, "--rounds", "--owner-scope", "bar"], "--rounds cannot be combined with --owner-scope"),
+                ([*pr, *repo, "--rounds", "--owner-scope", "bar", "--checkpoint", "code:101"],
+                 "--rounds cannot be combined with --owner-scope")):
+            with self.subTest(args=args), contextlib.redirect_stdout(io.StringIO()) as out, \
+                    contextlib.redirect_stderr(io.StringIO()) as err:
+                self.assertEqual(route.main(args), 2)
+                self.assertEqual((out.getvalue(), err.getvalue()), ("", f"cannot route: {line}\n"))
+
     def test_security_same_family_requires_decision(self):
         dr.write_data("host.md", host(("codex",)).encode())
         output = io.StringIO()
@@ -2251,6 +2270,13 @@ class ReviewRoundsTest(unittest.TestCase):
             self.assertGreater(len(blocked.encode()), 4096)
             self.assertEqual([line for line in blocked.splitlines() if line.startswith("open ")],
                              [f"open code: 1234567890#B{i + 1} none" for i in range(160)])
+
+    def test_rounds_reports_its_default_kinds(self):
+        with contextlib.redirect_stderr(io.StringIO()) as notice:
+            code, out = self.rounds(self.h0, [])
+        self.assertEqual(code, 0)
+        self.assertEqual([line.split(":", 1)[0] for line in out.splitlines()], ["round code", "round security"])
+        self.assertEqual(notice.getvalue(), "--rounds uses code and security by default. Use --kind to select kinds.\n")
 
     def test_rounds_prints_each_kind_and_its_open_findings_and_routes_nothing(self):
         h1 = self.amend()
@@ -2699,9 +2725,9 @@ class OwnerExceptionRouteTest(unittest.TestCase):
         self.addCleanup(authors.stop)
         dr.write_data("host.md", host(("codex",)).encode())  # no other family present: only the same-family route
 
-    def run_route(self, comments, login="owner", kinds="code,security"):
-        pr = {"comments": comments, "headRefOid": HEAD, "isDraft": False}
-        with mock.patch.object(route.review_pr, "read_pull_request", return_value=pr), \
+    def run_route(self, comments, login="owner", kinds="code,security", owner_file=None):
+        pr = {"comments": comments, "headRefOid": HEAD, "isDraft": False, "state": "OPEN"}
+        with mock.patch.object(route.review_pr, "gh", github(pr, owner_answer(pr, owner_file))), \
                 mock.patch.object(route.review_pr, "writer_check", return_value=lambda who: True), \
                 mock.patch.object(route.review_pr, "host_login", return_value=login) as who, \
                 contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()) as err:
@@ -2728,6 +2754,13 @@ class OwnerExceptionRouteTest(unittest.TestCase):
         # On an organization-owned repository the logged-in account is accepted, whatever its role.
         self.assertEqual(self.run_route([exception(301, HEAD, login="org-admin")], "org-admin")[1][0],
                          "claude agent owner-exception-301")
+
+    def test_the_owner_file_on_the_default_branch_must_name_the_account(self):
+        # docs/specs/hosted-exceptions.md rule 6; the fixture's `owner` has the ID 1001.
+        for owner_file, routed in (("1001\n", True), ("1002\n", False), ("owner\n", False)):
+            with self.subTest(owner_file=owner_file):
+                lines = self.run_route([exception(301, HEAD)], owner_file=owner_file)[1]
+                self.assertEqual(lines[0] == "claude agent owner-exception-301", routed, lines)
 
     def test_an_exception_may_name_an_author_family(self):
         # Q7, owner decision 10/12/2026: the owner may let the author's own family review under an exception.

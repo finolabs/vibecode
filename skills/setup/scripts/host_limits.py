@@ -1,7 +1,7 @@
 """Canonical heavy-job limits shared by the launchers and setup doctor.
 
 `review_limits.py` is the one reader of the Reviews limits and `load_guard_config.py` of the load guard."""
-from settings import HEAVY_DEFAULTS, Snapshot, heavy_limits as _heavy_limits
+from settings import HEAVY_DEFAULTS, Snapshot, heavy_limit_details, heavy_limits as _heavy_limits, light_load_limit
 
 
 def heavy_limits(text=None):

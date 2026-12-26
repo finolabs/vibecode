@@ -154,6 +154,26 @@ class Defaults(unittest.TestCase):
             self.assertEqual(rr.named_rank("codex", "Codex (sol)"), 9)
             self.assertTrue(rr.higher_model("codex", "gpt-6.2-sol", {"codex": (4, True)}))
 
+    def test_owner_approved_defaults(self):
+        cases = (
+            ("implement.feature", "codex", 2, "gpt-6.1-terra", "medium"),
+            ("review.security", "codex", 5, "gpt-6.2-sol", "high"),
+            ("mechanical", "codex", 1, "gpt-6-luna", "medium"),
+            ("mechanical", "codex", 2, "gpt-6-luna", "medium"),
+            ("implement.feature", "antigravity", 1, "gemini-helium-medium", "medium"),
+            ("review.docs", "antigravity", 1, "gemini-helium-medium", "medium"),
+            ("review.docs", "antigravity", 2, "gemini-helium-medium", "medium"),
+            ("mechanical", "antigravity", 1, "gemini-helium-medium", "medium"),
+            ("mechanical", "antigravity", 2, "gemini-helium-medium", "medium"),
+        )
+        for row, family, level, model, effort in cases:
+            with self.subTest(row=row, family=family, level=level):
+                source = dm.source_state(BARE, None, TODAY)
+                ctx = dm.Context(BARE, source.data, source.state)
+                candidates = {install: (picked, value) for install, picked, value
+                              in tuples(dm.resolve_lines(ctx, source, row, level))}
+                self.assertEqual(candidates.get(family), (model, effort))
+
     def test_codex_effort_words_have_no_light(self):
         self.assertNotIn("light", dm.FAM["codex"]["words"])
         self.assertIn("ultra", dm.FAM["codex"]["never"])
@@ -326,6 +346,22 @@ class SchemaRefusals(unittest.TestCase):
         self.assertEqual(self.refused(data), "model not served")
         data["rows"]["implement.fix"]["1-4"][-1]["model"] = "vendor-large-1"
         dm.check(raw(data), BARE, TODAY)
+
+    def test_local_is_an_optional_boolean_on_gateways_only(self):
+        data = base()
+        entry = data["installs"]["claudegw"] = {"levels": [1, 5], "gateway": ["vendor-large-1"]}
+        for value in (True, False):
+            with self.subTest(value=value):
+                entry["local"] = value
+                checked, _ = dm.check(raw(data), BARE, TODAY)
+                self.assertIs(checked["installs"]["claudegw"]["local"], value)
+        for value in (1, "true", None):
+            with self.subTest(value=value):
+                entry["local"] = value
+                self.assertEqual(self.refused(data), "bad install")
+        del entry["gateway"]
+        entry["local"] = True
+        self.assertEqual(self.refused(data), "bad install")
 
     def test_example_of_part_k2_passes_check(self):
         data, thin = dm.check(EXAMPLE.read_bytes(), BARE, TODAY)
@@ -564,23 +600,24 @@ class Expansion(unittest.TestCase):
                         self.assertEqual([install for install, _, _ in runnable(retry)], ["claudegw"])
                 self.assertEqual([install for install, _, _ in result], expected)
 
-    def test_route_pick_skips_a_gateway_used_by_another_project(self):
+    def test_route_pick_skips_only_a_local_gateway_used_by_another_project(self):
         import route_pick
         data = base()
         data['installs']['claudegw'] = {'levels': [1, 5], 'gateway': ['vendor-test']}
         data['rows']['implement.fix']['1-4'].insert(0, C('claudegw', 'vendor-test', 'medium'))
-        source = source_of(data)
         start = {'event': 'start', 'id': 'fixture-1', 'agent': 'claude', 'install': 'claudegw',
                  'project': 'another-project', 'budget_min': 30}
 
         def pick(*rows):
             counts = dm.open_counts('\n'.join(json.dumps(row) for row in rows))
-            return route_pick.pick(BARE, None, 2, shape='fix', source=source, open_runs=lambda: counts)
+            return route_pick.pick(BARE, None, 2, shape='fix', source=source_of(data), open_runs=lambda: counts)
 
+        self.assertEqual(pick(start).survivors[0][0], 'claudegw')
+        data['installs']['claudegw']['local'] = True
         self.assertEqual(pick().survivors[0][0], 'claudegw')
         occupied = pick(start)
         self.assertEqual(occupied.survivors[0][0], 'claude')
-        self.assertIn(('claudegw', 'gateway machine slot is in use'), occupied.drops)
+        self.assertIn(('claudegw', 'local gateway machine slot is in use'), occupied.drops)
         self.assertEqual(pick(start, {'event': 'finish', 'id': 'fixture-1'}).survivors[0][0], 'claudegw')
         stale = dict(start, ts=(datetime.now(timezone.utc) - timedelta(hours=2)).isoformat())
         self.assertEqual(pick(stale).survivors[0][0], 'claudegw')
@@ -990,10 +1027,8 @@ class Families(unittest.TestCase):
         self.assertIn("drop codex: author family", unknown)
 
     def test_an_owner_marked_default_is_the_only_default_pin(self):
-        # Spec decision 37 (owner decision 10/12/2026): only the marked level-5 Codex default of `review.code` and
-        # `review.security` prints `pin=explicit`; every other default cell stays `pin=default`.
-        self.assertEqual(dm.D["review_pins"], {"code-review": {"codex": {"5": "gpt-6.3-astra"}},
-                                               "security-review": {"codex": {"5": "gpt-6.3-astra"}}})
+        # Decision 46 keeps only the level-5 Codex code-review default marked as an explicit pin.
+        self.assertEqual(dm.D["review_pins"], {"code-review": {"codex": {"5": "gpt-6.3-astra"}}})
         for kind, families in dm.D["review_pins"].items():
             for family, levels in families.items():
                 for level, model in levels.items():
@@ -1003,7 +1038,7 @@ class Families(unittest.TestCase):
             for level in (4, 5):
                 with self.subTest(row=row, level=level):
                     pins = {i: f["pin"] for i, _, f in runnable(answer(data, row, level))}
-                    marked = level == 5 and row in ("review.code", "review.security")
+                    marked = level == 5 and row == "review.code"
                     self.assertEqual(pins.get("codex", pins.get("codex-accounts")), "explicit" if marked else "default")
                     self.assertEqual({i: p for i, p in pins.items() if not i.startswith("codex")},
                                      {"claude": "default", "antigravity": "default"})

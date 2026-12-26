@@ -1,6 +1,7 @@
 """The shell steps of the hosted merge check, run with a stand-in `gh` over synthetic pull requests."""
 import json
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -74,20 +75,36 @@ class HostedMergeCheck(unittest.TestCase):
             with self.subTest(other=other):
                 self.assertEqual(self.finished([other]), "numbers=[]\n")
 
-    def test_a_comment_or_a_manual_run_names_an_open_pull_request_into_the_default_branch(self):
+    def test_a_comment_names_an_open_pull_request_into_the_default_branch(self):
         pulls = [pull(1), pull(2, base="release"), pull(3, state="closed")]
         for number, expected in (("1", "[1]"), ("2", "[]"), ("3", "[]")):
             with self.subTest(number=number):
                 self.assertEqual(self.selected(pulls, EVENT="issue_comment", NUMBER=number), f"numbers={expected}\n")
-        self.assertEqual(self.run_step(0, pulls, EVENT="workflow_dispatch", NUMBER="1/files").returncode, 1)
+        self.assertEqual(self.run_step(0, pulls, EVENT="issue_comment", NUMBER="1/files").returncode, 1)
 
-    def posted(self, pulls, code=0, later=None):
+    def test_only_the_default_branch_starts_and_supplies_the_check(self):
+        # docs/specs/hosted-exceptions.md rules 2 and 8.
+        text = WORKFLOW.read_text()
+        triggers = text.split("\non:\n")[1].split("\npermissions:")[0]
+        self.assertEqual(re.findall(r"^  (\w+):", triggers, re.M), ["issue_comment", "workflow_run"])
+        self.assertEqual(re.findall(r"^          ref: (.*)$", text, re.M), ["${{ github.event.repository.default_branch }}"])
+        self.assertEqual(text.count("actions/checkout@"), 1)
+        self.assertNotIn("git checkout", text)
+        self.assertNotIn("inputs", text)
+        self.assertEqual(re.findall(r"^ +([a-z-]+): (read|write)$", text, re.M),
+                         [("pull-requests", "read"), ("contents", "read"), ("pull-requests", "read"), ("statuses", "write")])
+
+    def posted(self, pulls, code=0, later=None, evidence="", recheck=0):
         """The status posted for pull request 1; `later` is what GitHub holds once the check has read it."""
         (self.base / "posted").unlink(missing_ok=True)
         (self.base / "later.json").write_text(json.dumps(later or pulls))
         self.tool("git", "#!/bin/sh\n")
         real = shutil.which("python3")
+        (self.base / "rechecked").unlink(missing_ok=True)
         self.tool("python3", f'#!/bin/sh\ncase "$2" in -c) exec {real} "$@";; esac\n'
+                             f'case "$*" in *--recheck*) for last; do :; done; printf %s "$last" > {self.base}/rechecked; '
+                             f'[ ! -e {self.base}/posted ] || exit 9; exit {recheck};; esac\n'
+                             f"printf '%s' '{evidence}'\n"
                              f"cp {self.base}/later.json {self.base}/pulls.json; printf 'head {A}\\n::error::from a file name\\n'; exit {code}\n")
         result = self.run_step(1, pulls, number="1")
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -100,6 +117,30 @@ class HostedMergeCheck(unittest.TestCase):
                 text = self.posted([pull(1), pull(2, sha=B), pull(3, base="release")], code)
                 self.assertIn(f"repos/owner/project/statuses/{A}\n", text)
                 self.assertIn(f"state={state}\n", text)
+
+    EVIDENCE = "exception evidence 301,1201:" + "c" * 64 + "\n"
+
+    def test_an_owner_exception_is_read_again_before_success(self):
+        text = self.posted([pull(1)], 4, evidence=self.EVIDENCE)
+        self.assertIn("state=success\n", text)
+        self.assertIn("description=Owner exception counted; owner merges by hand\n", text)
+        self.assertEqual((self.base / "rechecked").read_text(), "301,1201:" + "c" * 64)
+
+    def test_a_changed_or_unread_exception_is_pending(self):
+        for code in (1, 2, 3, 9):
+            with self.subTest(recheck=code):
+                self.assertIn("state=pending\n", self.posted([pull(1)], 4, evidence=self.EVIDENCE, recheck=code))
+
+    def test_missing_or_repeated_evidence_is_never_a_success(self):
+        for evidence in ("", self.EVIDENCE + self.EVIDENCE.replace("301", "302")):
+            with self.subTest(evidence=evidence):
+                self.assertIn("state=pending\n", self.posted([pull(1)], 4, evidence=evidence))
+
+    def test_an_exception_never_turns_another_state_into_success(self):
+        self.assertIn("state=error\n", self.posted([pull(1), pull(2)], 4, evidence=self.EVIDENCE))
+        self.assertIn("state=pending\n", self.posted([pull(1)], 4, later=[pull(1, body="new")], evidence=self.EVIDENCE))
+        self.assertIn("state=success\n", self.posted([pull(1)], 0))
+        self.assertFalse((self.base / "rechecked").exists())
 
     def test_a_head_shared_by_two_pull_requests_is_never_a_success(self):
         self.assertIn("state=error\n", self.posted([pull(1), pull(2, repo="someone/project")]))

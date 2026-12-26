@@ -2170,7 +2170,7 @@ raise SystemExit(0)
         self.assertEqual(self.bash("printf example > " + shlex.quote(str(one)), **agent), {})
         self.deny(self.file(two, **agent))
         self.deny(self.file(one))
-        failed = self.run_script("ledger.py", "finish", ident, "--outcome", "error")
+        failed = self.run_script("ledger.py", "finish", ident, "--outcome", "error", "--cause", "other")
         self.assertEqual(failed.returncode, 0, failed.stderr)
         self.deny(self.file(one, **agent))
         ident = self.historical_subagent_handoff()
@@ -2695,11 +2695,14 @@ auto_gate_bash.git = fail'''):
             self.assertEqual(self.file(target, turn="invalid"), {})
 
     def test_approved_bullet_and_shared_copies(self):
-        bullet, = [line for line in (ROOT / "CLAUDE.md").read_bytes().splitlines()
+        bullet, = [line for line in (ROOT / "docs/rules/exceptions.md").read_bytes().splitlines()
                    if line.startswith(b"- One scoped exception to that hook rule")]
         setup = b" `.gitignore`, only when `setup`'s own script removes lines the user approved in its preview;"
         self.assertEqual(bullet.count(setup), 1)
-        bullet = bullet.replace(setup, b"", 1)
+        # The approved text ended with this sentence until the code shipped; CLAUDE.md keeps its general form.
+        shipped = b" No code for this change lands before this rule is merged."
+        self.assertNotIn(shipped, bullet)
+        bullet = bullet.replace(setup, b"", 1) + shipped
         self.assertEqual(hashlib.sha256(bullet).hexdigest(), "5275c603d063eeb39745ae2d80081d9ae355adf16ff1c192c58035e6fdfc87f8")
         for file, skills in (("auto_gate.py", ("delegate",)), ("delegate_env.py", ("delegate",)),
                              ("record.py", ("coding-router", "delegate", "review-gate", "verify"))):

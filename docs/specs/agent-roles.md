@@ -120,7 +120,7 @@ Enforcers: the script for the choice; `review-gate` text and agent judgment (adv
   folder, `--web`, `--edit-last`, a missing or malformed marker and an oversized body are refused.
 - The wrapper searches for `gh` only in `/opt/homebrew/bin`, `/usr/local/bin` and `/usr/bin`, never relative or
   workspace PATH entries or temporary folders. Its executable check mirrors the quota-probe **Execution** exception
-  in `CLAUDE.md`: under `/opt/homebrew`, only the git work tree rooted at exactly that prefix is allowed; nested
+  in [Quota probe](../rules/exceptions.md#quota-probe): under `/opt/homebrew`, only the git work tree rooted at exactly that prefix is allowed; nested
   repositories (including taps and clones) are refused. The resolved target and every component from the prefix to
   the file must stay inside that prefix, with no symlink leaving it, be owned by root or the current user, and not be
   world-writable; group write is allowed only for numeric gid 80 (`admin`, without a name lookup). Outside that
@@ -246,8 +246,8 @@ below (0.3.4). Why: in the two measurements below the host
 model matched or beat Jev (10 agree and 0 wrong against 9 agree and 1 wrong) on the same 12 cases; in the 19 days after
 07/11/2026 the owner's sessions made about 25 Jev calls, none of which settled a choice by design; and the call carried the
 plugin's only outbound path for task data and a credential, with its own scoped exception, privacy section and
-security review on every change. What changed, in order (pull requests 395 to 397): this record and `CLAUDE.md` (the fourth scoped exception
-became a removal note); then `judge.py` (all copies) dropped `ask --judge jev`, the endpoint, the key read and the
+security review on every change. What changed, in order (pull requests 395 to 397): this record and `CLAUDE.md` (the judge exception
+became a removal note, now in [Judge calls](../rules/exceptions.md#judge-calls)); then `judge.py` (all copies) dropped `ask --judge jev`, the endpoint, the key read and the
 `away-evaluation` outbound call, kept the payload screening, `check-host`, `check-table` and `validate --judge host`,
 and reads a `Judge: jev` matrix line as `host` and says so once, while `PRIVACY.md` dropped its "Judge" section and every
 mention of a judge call in the same pull request; then `setup` stopped asking for the judge, and the skills that name
@@ -258,8 +258,8 @@ Jev under the user's own instructions through the user's `typesafe-ai` skill; th
 All semantic judgments of this spec (parts E, F and G) use one interface: a narrow question and its evidence in, one of
 `yes`, `no`, `insufficient` out. Two implementations:
 
-- **Jev**, with its probability kept, called by the plugin's `judge.py` (owner decision 07/11/2026: the fourth scoped
-  exception in `CLAUDE.md` governs the call; the user's `typesafe-ai` skill remains the place to read the cookbooks and
+- **Jev**, with its probability kept, called by the plugin's `judge.py` (owner decision 07/11/2026: the scoped
+  exception, now in [Judge calls](../rules/exceptions.md#judge-calls), governs the call; the user's `typesafe-ai` skill remains the place to read the cookbooks and
   is not on the call path). One HTTPS POST per judgment to the fixed endpoint, the key only from `TYPESAFE_API_KEY`,
   a closed per-site payload schema with size caps and a refusal on a secret or path hit, no redirect or proxy, TLS
   verified, a loopback base URL only through a user-typed flag for tests, at most 24 outbound attempts in one process, including failed attempts (`MAX_CALLS` in `judge.py`), and `FNL_JUDGE=off`.

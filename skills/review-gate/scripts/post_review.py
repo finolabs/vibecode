@@ -311,7 +311,7 @@ def trusted_gh():
 
 
 def gh_call(executable, args, body=None, not_found=None):
-    """Only the four fixed call sites in this file supply argv; never a shell. With `not_found`, a 404 returns it."""
+    """Only the fixed call sites in this file supply argv; never a shell. With `not_found`, a 404 returns it."""
     try:
         result = subprocess.run([executable, *args], input=body, text=True,
                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE,
@@ -426,9 +426,10 @@ def history_eligibility(checkout, base, head):
         return None
 
 
-def check_exception(executable, body, comments):
+def check_exception(executable, body, comments, pr, repo):
     """A second line naming `exception=<comment id>` posts only when that comment is a counted owner exception for this
-    kind, head and reviewer family, written by the login the host CLI reports (docs/specs/review-scope.md D1 rule 4)."""
+    kind, head and reviewer family, written by the login the host CLI reports (docs/specs/review-scope.md D1 rule 4) and,
+    into a default branch that holds the owner file, by the account it names (docs/specs/hosted-exceptions.md)."""
     second = (body.split("\n") + ["", ""])[1]
     cid, problem = review_pr.exception_field(second)
     if problem:
@@ -442,6 +443,13 @@ def check_exception(executable, body, comments):
         except CannotPost:
             return None
         return answer if LOGIN.fullmatch(answer) and not answer.endswith("[bot]") else None
+
+    def read(*args):
+        try:
+            return gh_call(executable, list(args))
+        except CannotPost:
+            raise review_pr.Unknown("GitHub could not be read") from None
+    review_pr.mark_exceptions({"comments": comments}, pr, repo, read)
     marker = MARKER.fullmatch(marker_line(body))
     reviewer = re.match(r"Reviewer: (claude|codex|antigravity|zcode)(?=$|[ ;,(])", second)
     granted = review_pr.counted_exceptions(comments, read_login).get(cid)
@@ -618,7 +626,7 @@ def post_locked(pr, path, repo, sections, several, checkout=None):
         problem = review_pr.report_problem(section, comments, can_write, walk)
         if problem:
             raise Refused(problem)
-        check_exception(executable, section, comments)
+        check_exception(executable, section, comments, pr, repo)
     for section in pending:  # every comment is checked before the first write
         validate(section, current["comments"])
 

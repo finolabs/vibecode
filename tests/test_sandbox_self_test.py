@@ -80,6 +80,12 @@ class SelfTestTest(shared.SandboxFixture):
         self.assertEqual(self.start(*replies), (125, sp.refusal(cause) + '\n', calls))
         self.assertEqual([row for row in self.new if row['kind'] == 'run'], [])
         self.assert_clean()
+        # The refusal ends the dispatch with its cause (docs/specs/ledger-evidence.md part B); the next try is a new start.
+        *before, last = self.ledger.read_text().splitlines()
+        ended = json.loads(last)
+        self.assertEqual((ended['event'], ended['exit'], ended['cause']),
+                         ('ended', 125, 'login' if cause == st.LOGIN else 'sandbox'))
+        self.ledger.write_text(''.join(line + '\n' for line in before))
 
     def record(self):
         path, = self.state.glob('*.json')
@@ -99,7 +105,6 @@ class SelfTestTest(shared.SandboxFixture):
 
     def test_a_login_error_that_stays_refuses_the_run(self):
         self.assert_refuses(st.LOGIN, [True, False, True], LOGIN, LOGIN, LOGIN)
-        self.assertEqual(len(self.ledger.read_text().splitlines()), 1)  # no `ended` line for a run that never started
         self.assertIs(json.loads(self.record().read_text())['passed'], False)
         self.assert_starts([True], OK)
 
@@ -233,6 +238,34 @@ class SelfTestTest(shared.SandboxFixture):
                     time.sleep(0.05)
                 self.assertFalse(self.alive(pid), 'a process of the group still runs')
 
+    def test_the_group_is_signalled_while_its_leader_is_unreaped(self):
+        # A reaped leader's id may already belong to another process.
+        started, states = [], []
+        popen, killpg = st.subprocess.Popen, st.os.killpg
+
+        def spawn(*args, **kwargs):
+            started.append(popen(*args, **kwargs))
+            return started[-1]
+
+        def signalled(pid, number):
+            states.append((pid == started[-1].pid, started[-1].returncode))
+            return killpg(pid, number)
+        with mock.patch.object(st.subprocess, 'Popen', side_effect=spawn), \
+                mock.patch.object(st.os, 'killpg', side_effect=signalled):
+            for code in ('print("done")', 'import os, time; os.close(1); time.sleep(0.3)', 'import time; time.sleep(30)'):
+                with self.subTest(code=code):
+                    self.call(code, seconds=1)
+                    self.assertEqual(states.pop(), (True, None))
+                    self.assertEqual(states, [])
+                    self.assertIsNotNone(started[-1].returncode)  # reaped afterwards
+
+    def test_a_leader_that_closed_its_output_may_finish_its_work(self):
+        note = self.base / 'finished'
+        late = f'import os, time; os.write(1, b"x"); os.close(1); time.sleep(0.5); open({str(note)!r}, "w").close()'
+        self.assertEqual(self.call(late), b'x')
+        self.assertTrue(note.exists())
+        self.assertIsNone(self.call('import os, time; os.close(1); time.sleep(30)', seconds=0.5))
+
     @staticmethod
     def alive(pid):
         try:
@@ -255,8 +288,16 @@ class SelfTestTest(shared.SandboxFixture):
         sandbox = mock.Mock(prefix=[], writable=[])
         own = self.base / 'own'
         own.mkdir(mode=0o700)
+        shared = self.base / 'shared'
+        shared.mkdir()
+        shared.chmod(0o1777)
+        link = self.base / 'link'
+        link.symlink_to(shared, target_is_directory=True)
         for outside, platform, parent in (({'TMPDIR': str(self.base)}, 'darwin', self.base), ({}, 'darwin', own),
-                                          ({'TMPDIR': ''}, 'darwin', own), ({}, 'linux', None)):
+                                          ({'TMPDIR': ''}, 'darwin', own), ({}, 'linux', None),
+                                          ({'TMPDIR': str(shared)}, 'darwin', own),
+                                          ({'TMPDIR': str(link)}, 'darwin', own),
+                                          ({'TMPDIR': str(shared)}, 'linux', None)):
             with self.subTest(names=sorted(outside), platform=platform), \
                     mock.patch.object(st, 'output', side_effect=output), \
                     mock.patch.object(st.sandbox_policy, 'check_programs'), \
@@ -267,6 +308,15 @@ class SelfTestTest(shared.SandboxFixture):
                 self.assertEqual(st.attempt(sandbox, ['claude'], {}, outside, self.base, can_renew=True), st.LOGIN)
                 self.assertEqual([call.args[0].parent for call in made.call_args_list], [parent] if parent else [])
                 self.assertEqual(len(folders), 3 if parent else 1)
+
+    def test_temporary_folder_must_be_owned_by_the_user_and_not_group_writable(self):
+        folder = self.base / 'temporary'
+        folder.mkdir(mode=0o700)
+        with mock.patch.object(os, 'confstr', return_value=str(self.base)), mock.patch.object(sys, 'platform', 'darwin'):
+            with mock.patch.object(os, 'getuid', return_value=folder.stat().st_uid + 1):
+                self.assertEqual(st.own_temporary({'TMPDIR': str(folder)}), self.base)
+            folder.chmod(0o720)
+            self.assertEqual(st.own_temporary({'TMPDIR': str(folder)}), self.base)
 
 
 if __name__ == '__main__':

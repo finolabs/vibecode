@@ -5,6 +5,7 @@ import io
 import os
 import hashlib
 import json
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import shlex
 import shutil
@@ -89,6 +90,18 @@ class SessionStartTest(SyntheticStateTest):
         self.assertEqual(code, 0)
         return out.getvalue().encode(), snapshot
 
+    def test_release_flow_names_dev_build_only_when_on(self):
+        import project_store
+
+        repo = self.root / "repo"
+        (repo / ".git").mkdir(parents=True)
+        project_store.write_setting(repo, "release-branch", "on")
+        for build, suffix in (("on", ", dev build on"), ("off", "")):
+            with self.subTest(build=build):
+                project_store.write_setting(repo, "dev-build", build)
+                self.assertEqual(hook.release_flow_line(str(repo)),
+                                 "Release flow: release branch on" + suffix + "\n")
+
     def test_saved_release_stage_at_start_and_after_compaction(self):
         import project_store
         from tests.test_token_budget import size
@@ -123,7 +136,7 @@ class SessionStartTest(SyntheticStateTest):
                 ref.unlink()
                 (git / "packed-refs").write_text("b" * 40 + " refs/heads/dev/v1.2.3\n")
                 self.assertIn("0m old", hook.release_flow_line())
-                baseline = "Release flow: release branch on, dev build off\n"
+                baseline = "Release flow: release branch on\n"
                 for invalid in (b"{}", b"[", b"x" * 4097, json.dumps(dict(stage, stage="bad\nline")).encode()):
                     self.dr.atomic_write(folder, name, invalid)
                     self.assertEqual(hook.release_flow_line(), baseline)
@@ -370,7 +383,7 @@ class SessionStartTest(SyntheticStateTest):
         self.assertTrue(heading)
         excerpt, notice = rest.split("\n", 1)[1].rsplit("\nHandover incomplete: ", 1)
         shown = len(excerpt.encode())
-        self.assertEqual(shown, 4436)  # Measured at 5627b4cd with this read command.
+        self.assertEqual(shown, 4652)  # The excerpt gets the room that the session-start rules leave.
         self.assertTrue(body.startswith(excerpt))
         self.assertEqual(notice, f"{shown} of 7020 bytes shown. Read all: {command}\n")
 
@@ -869,9 +882,15 @@ class StateBlockTest(SyntheticStateTest):
                  + [start(n, "other") for n in range(10, 15)]
                  + [start(20, ts=old, budget_min=20), start(21, "other", ts=old, budget_min=20)])
         self.write("ledger.jsonl", "\n".join(json.dumps(line) for line in lines) + "\n")
-        hint = "; ledger.py stale previews old ones to close"
+        hint = ", 1 open for more than a day; ledger.py stale previews old ones to close"
         with mock.patch("os.getcwd", return_value=str(repo)):
             self.assertIn("Open ledger dispatches: 2 open in this project, 1 past budget" + hint + "\n", self.state())
+            # A day-old run without a budget is still counted open; one past its budget today is not a day old.
+            recent = (datetime.now(timezone.utc) - timedelta(hours=2)).isoformat()
+            for row, words in ((start(30, ts=old), "1 open in this project, 1 open for more than a day" + hint[hint.index(";"):]),
+                               (start(31, ts=recent, budget_min=20), "0 open in this project, 1 past budget" + hint[hint.index(";"):])):
+                self.write("ledger.jsonl", json.dumps(row) + "\n")
+                self.assertIn(f"Open ledger dispatches: {words}\n", self.state())
             self.write("ledger.jsonl", "\n".join(json.dumps(start(n)) for n in range(150)))
             self.assertIn("Open ledger dispatches: 99+ open in this project\n", self.state())
             self.write("ledger.jsonl", b"\xff\xfe")

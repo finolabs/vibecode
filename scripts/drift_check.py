@@ -48,13 +48,12 @@ def commit(ref):
 
 
 def release_tip(head, record):
-    """A published tag may point to the release PR's merge into main."""
+    """Follow a release PR's merge into main to the release branch tip."""
     version = re.fullmatch(r'release-(\d+\.\d+\.\d+)\.md', record.name)
     if version:
         parents, subject = read_git('show', '-s', '--format=%P%x09%s', head).rstrip('\n').split('\t', 1)
         if (len(parents.split()) == 2 and MERGE_SUBJECT.fullmatch(subject)
-                and subject.endswith(f'/dev/v{version[1]}')
-                and git_text('.', 'rev-parse', '--verify', f'refs/tags/v{version[1]}^{{commit}}') == head + '\n'):
+                and subject.endswith(f'/dev/v{version[1]}')):
             return parents.split()[1]
     return head
 

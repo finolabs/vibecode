@@ -823,3 +823,19 @@ class SettingsTransactions(E2aRoot):
         update = writer.feature_preview(self.root, 'compaction_stop', compact_stop_setup.area_edit(50000))
         self.assertEqual(update.after['compaction_stop'], {'enabled': True, 'limit_bytes': 50000,
                                                          'nudge_bands': [75, 90]})
+
+    def test_default_yes_saves_auto_merge_and_fallback_in_one_approved_write(self):
+        self.host('# Personal instructions\n')
+        self.save('convert')
+        grants = ['reviews.auto_merge', 'reviews.same_family_security_fallback']
+        value = {'rework_limit': 3, 'auto_merge': {'value': 'on', 'date': '2026-11-30'},
+                 'same_family_security_fallback': {'value': 'yes', 'date': '2026-11-30'}}
+        before = self.path.read_bytes()
+        plan = self.plan('set', area='reviews', value=value)
+        self.assertEqual(sorted(plan.consent), grants)
+        for approvals in ((), grants[:1], grants[1:]):  # a preview, a no or a partial yes saves nothing
+            with self.subTest(approvals=approvals), self.assertRaisesRegex(ValueError, 'separate consent required'):
+                self.plan('set', token=plan.token, approvals=approvals, area='reviews', value=value)
+            self.assertEqual(self.path.read_bytes(), before)
+        self.save('set', approvals=grants, area='reviews', value=value)
+        self.assertEqual(json.loads(self.path.read_bytes())['reviews'], value)

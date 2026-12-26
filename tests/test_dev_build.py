@@ -86,7 +86,7 @@ class ReleaseFlowSettingsTest(ReleaseFlowFixture):
     def test_start_line_uses_effective_fixed_words_and_is_absent_for_workers(self):
         self.install(document(release_flow={'release_branch': True, 'dev_build': False}))
         hook = module('release_session_test', ROOT / 'scripts/session_start.py')
-        line = 'Release flow: release branch on, dev build off'
+        line = 'Release flow: release branch on'
         self.assertEqual(hook.state_block().splitlines().count(line), 1)
         with mock.patch.dict(os.environ, {'FNL_DISPATCH_ID': 'd20261204-020002-ad87', 'FNL_RUN_ROLE': 'worker'}):
             with redirect_stdout(io.StringIO()) as out:
@@ -256,13 +256,17 @@ class DevBuildTest(ReleaseFlowFixture):
                 mock.patch.object(self.build.subprocess, 'run') as run:
             run.return_value = self.build.subprocess.CompletedProcess([], 0, b'current')
             self.assertEqual(self.build.run_command('current', argv, self.repo), (0, b'current'))
-        command = run.call_args.args[0]
-        self.assertEqual(Path(command[2]).name, 'heavy_run.py')
-        self.assertEqual(command[command.index('--max-minutes') + 1], '30')
-        self.assertEqual(command[command.index('--') + 1:], argv)
-        self.assertEqual(run.call_args.kwargs['env'], {'PATH': os.defpath})
-        self.assertEqual(run.call_args.kwargs['cwd'], self.repo)
-        self.assertFalse(run.call_args.kwargs.get('shell', False))
+            command = run.call_args.args[0]
+            self.assertEqual(Path(command[2]).name, 'heavy_run.py')
+            self.assertEqual(command[command.index('--max-minutes') + 1], '15')
+            self.assertEqual(command[command.index('--') + 1:], argv)
+            self.assertEqual(run.call_args.kwargs['env'], {'PATH': os.defpath})
+            self.assertEqual(run.call_args.kwargs['cwd'], self.repo)
+            self.assertFalse(run.call_args.kwargs.get('shell', False))
+            run.return_value = self.build.subprocess.CompletedProcess([], 0, b'')
+            self.assertEqual(self.build.run_command('apply', argv, self.repo), (0, b''))
+            command = run.call_args.args[0]
+            self.assertEqual(command[command.index('--max-minutes') + 1], '30')
 
     def test_status_counts_moves_of_the_recorded_branch_and_report_uses_it(self):
         self.approve(self.preview()[0])

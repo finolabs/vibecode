@@ -2,6 +2,8 @@
 
 Status: implemented; release 0.2.0 on-demand reads and rate-limit markers have local fixture tests; live StopFailure payload and provider readings remain unverified.
 
+For Codex, a reading can come from the install's own session files before the program runs, since 0.4.4: see [Codex quota from its own session files](quota-sources.md).
+
 ## Why
 
 The quota probe of release 0.1.8 (`release-0.1.8.md` package 13) reads each agent's usage limits through a detached
@@ -57,7 +59,7 @@ On due Antigravity quota probes, `agy models` uses the same runner when its list
 
 ## C. The Homebrew exception to the executable check
 
-The quota probe finds each agent by its command name on PATH at each run. It checks the executable and refuses programs inside a git work tree. The narrow exception, now in `CLAUDE.md`: the walk from the file up to the root may meet a `.git` only at exactly `/opt/homebrew`; a `.git` at any other level (a tap under `Library/Taps`, a clone) still refuses. The resolved target and any interpreter (for example `node`) must lie inside `/opt/homebrew`, with no symlink leaving it. Every component from the prefix to the file is owned by the user and not world-writable; a component may be group-writable only when its group is `admin` (the stock Homebrew layout is `drwxrwxr-x user admin`, and members of `admin` already hold `sudo`). All other checks stay (owner, no temporary or downloads folder, interpreter rules). The Intel prefix needs no exception (its repository is `/usr/local/Homebrew`, not an ancestor of `bin` or `Cellar`; its modes are unverified).
+The quota probe finds each agent by its command name on PATH at each run. It checks the executable and refuses programs inside a git work tree. The narrow exception, now in [Quota probe](../rules/exceptions.md#quota-probe): the walk from the file up to the root may meet a `.git` only at exactly `/opt/homebrew`; a `.git` at any other level (a tap under `Library/Taps`, a clone) still refuses. The resolved target and any interpreter (for example `node`) must lie inside `/opt/homebrew`, with no symlink leaving it. Every component from the prefix to the file is owned by the user and not world-writable; a component may be group-writable only when its group is `admin` (the stock Homebrew layout is `drwxrwxr-x user admin`, and members of `admin` already hold `sudo`). All other checks stay (owner, no temporary or downloads folder, interpreter rules). The Intel prefix needs no exception (its repository is `/usr/local/Homebrew`, not an ancestor of `bin` or `Cellar`; its modes are unverified).
 
 ## D. Not in scope
 
@@ -81,7 +83,7 @@ start; any new network call by the plugin; changing which commands are run.
 - Homebrew: tests for the stock layout (group `admin`, group-writable, allowed), a group-writable component of another group, a world-writable component, a symlink leaving the prefix, a tap or nested repository under the prefix, an interpreter outside the prefix, and an executable in another repository (all refused).
 - Every consumer of the 4-hour cadence or the hook-started worker is updated: `tests/test_quota_probe.py` (the cadence sentence and nonce tests), `tests/test_session_start.py`, `tests/test_metrics_hook.py`, README, `setup` `SKILL.md`, `check.md` and `host-template.md`, the `FRESH` constant in the script copies (CI compares them), `dashboard-freshness.md`, `autopilot.md`, and `PRIVACY.md` (which keeps the line about the family and time of a rate-limit marker).
 - `PRIVACY.md`, `delegate` text and references, `setup` Check/preview text, `docs/specs/release-0.1.8.md`
-  (a note that its cadence and its "no new hook entry" premise are superseded here) and `CHANGELOG.md` updated; the rule in `CLAUDE.md` is this spec's source
+  (a note that its cadence and its "no new hook entry" premise are superseded here) and `CHANGELOG.md` updated; the rule [Quota probe](../rules/exceptions.md#quota-probe) is this spec's source
   and was merged first.
 - The implementation pull request gets its own security review.
 

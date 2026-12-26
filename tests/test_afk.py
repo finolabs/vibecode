@@ -552,6 +552,16 @@ class AwayDecisionTest(AfkBase):
                 self.assertTrue(afk.screened(char + 'ordinary text'))
         self.assertFalse(afk.screened('ordinary\ttext\r\nsecond line\n'))  # the layout of an ordinary text file
 
+    def test_screened_refuses_every_invisible_character(self):
+        afk = self.load()
+        invisible = afk.secret_patterns.INVISIBLE
+        self.assertLessEqual({'\u034f', '\u17b4', '\u17b5', '\u3164', '\ufe0f'}, invisible)
+        self.assertEqual([ascii(char) for char in sorted(invisible) if not afk.screened(f'ordinary{char} text')], [])
+        khmer = '\u1797\u17b6\u179f\u17b6\u1781\u17d2\u1798\u17c2\u179a'
+        for text in ('Ti\u1ebfng Vi\u1ec7t c\u00f3 d\u1ea5u', 'Tie\u0302\u0301ng Vie\u0323\u0302t', khmer):
+            with self.subTest(text=ascii(text)):
+                self.assertFalse(afk.screened(text))
+
     def test_packet_check_caps_drops_and_counts(self):
         self.setup_config(SETUP + '- Excerpts leave the machine: yes\n')
         status, output = self.invoke('packet-check', '--file', str(self.packet([self.excerpt(n) for n in range(8)])))

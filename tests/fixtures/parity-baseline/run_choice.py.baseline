@@ -33,8 +33,8 @@ H, S, O, F = CLAUDE["haiku"], CLAUDE["sonnet"], CLAUDE["opus"], "claude-fable-5-
 MATRIX = {
     "implement": {
         "claude": _row((H, "low"), (S, "medium"), (S, "medium"), (O, "medium"), (O, "high")),
-        "codex": _row((TERRA, "low"), (SOL, "low"), (SOL, "medium"), (SOL, "high"), (ASTRA, "medium")),
-        "antigravity": _row((HELIUM, "low"), (HELIUM, "medium"), (HELIUM, "medium"),
+        "codex": _row((TERRA, "low"), (TERRA, "medium"), (SOL, "medium"), (SOL, "high"), (ASTRA, "medium")),
+        "antigravity": _row((HELIUM, "medium"), (HELIUM, "medium"), (HELIUM, "medium"),
                             (ORCHESTRATOR_NEON, None), (ORCHESTRATOR_CARBON, None)),
     },
     "code-review": {
@@ -45,13 +45,13 @@ MATRIX = {
     },
     "security-review": {
         "claude": _row((S, "medium"), (S, "medium"), (S, "medium"), (F, "medium"), (F, "medium")),
-        "codex": _row((SOL, "medium"), (SOL, "medium"), (SOL, "medium"), (SOL, "high"), (ASTRA, "medium")),
+        "codex": _row((SOL, "medium"), (SOL, "medium"), (SOL, "medium"), (SOL, "high"), (SOL, "high")),
         "antigravity": _row((NEON, "medium"), (NEON, "medium"), (NEON, "medium"), (CARBON, "medium"), (CARBON, "high")),
     },
     "docs-review": {
         "claude": _row((H, "low"), (H, "low"), (S, "medium"), (S, "medium"), (S, "high")),
         "codex": _row((TERRA, "low"), (TERRA, "low"), (SOL, "medium"), (SOL, "medium"), (SOL, "high")),
-        "antigravity": _row((HELIUM, "low"), (HELIUM, "low"), (HELIUM, "medium"), (HELIUM, "high"),
+        "antigravity": _row((HELIUM, "medium"), (HELIUM, "medium"), (HELIUM, "medium"), (HELIUM, "high"),
                             (NEON, "high")),
     },
     "ui-review": {
@@ -77,8 +77,8 @@ MATRIX = {
     # Re-posts and mechanical chores; never escalated past these rows (level 5 reads as 4).
     "mechanical": {
         "claude": _row((H, "low"), (H, "low"), (S, "low"), (S, "low"), (S, "low")),
-        "codex": _row((LUNA, "low"), (LUNA, "low"), (TERRA, "low"), (TERRA, "low"), (TERRA, "low")),
-        "antigravity": _row((HELIUM, "low"), (HELIUM, "low"), (HELIUM, "medium"), (HELIUM, "medium"),
+        "codex": _row((LUNA, "medium"), (LUNA, "medium"), (TERRA, "low"), (TERRA, "low"), (TERRA, "low")),
+        "antigravity": _row((HELIUM, "medium"), (HELIUM, "medium"), (HELIUM, "medium"), (HELIUM, "medium"),
                             (HELIUM, "medium")),
     },
 }

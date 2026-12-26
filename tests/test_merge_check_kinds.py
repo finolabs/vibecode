@@ -4,7 +4,10 @@ import json
 import unittest
 
 from tests.merge_check_fixture import (
-    ADOPTED, OLD, ROUTED, WRITERS, comment, files, kinds_of, marker, mc, no_read, pr, regular, run_cli)
+    ADOPTED, OLD, ROUTED, WRITERS, VersionRepository, comment, files, kinds_of, marker, mc, no_read, pr, regular,
+    run_cli)
+
+STATIC_DIAGRAMS = "\nDiagram sources: static\n"
 
 
 class ReviewKindsTest(unittest.TestCase):
@@ -92,17 +95,52 @@ class ReviewKindsTest(unittest.TestCase):
             with self.subTest(entries=entries):
                 self.assertEqual(self.floor(entries), {"code", "security"})
 
-    def test_diagram_sources_are_docs_and_ui(self):
-        """Owner decision 30/11/2026: `docs/diagrams/*.html` are illustrations that do not run."""
-        for name in ("docs/diagrams/x.html", "docs/diagrams/request-to-merge-dark.html"):
-            self.assertEqual(self.floor(files(name)), {"docs", "ui"})
-        self.assertEqual(self.floor(files("docs/diagrams/x.html", "README.md")), {"docs", "ui"})
-        self.assertEqual(self.floor(files("docs/diagrams/x.js")), {"code", "security"})
-        self.assertEqual(self.floor(files("docs/diagrams/sub/x.html")), {"code", "security", "ui"})
-        self.assertEqual(self.floor(files("docs/diagrams/x.html", "scripts/a.py")), {"code", "security", "ui"})
-        both = [comment(marker("docs", "APPROVE")), comment(marker("ui", "APPROVE"))]
-        self.assertTrue(self.check({"docs", "ui"}, both)[0])
-        self.assertFalse(self.check({"docs", "ui"}, both[:1])[0])
+    def test_diagram_sources_are_ui_unless_the_base_declares_them_static(self):
+        for base_files, head_files, expected in (
+                ({}, {}, "code security ui"),
+                ({}, {"CLAUDE.md": STATIC_DIAGRAMS}, "code security ui"),
+                ({"CLAUDE.md": STATIC_DIAGRAMS}, {"CLAUDE.md": "Diagram sources: executable"}, "docs ui"),
+                ({"AGENTS.md": STATIC_DIAGRAMS}, {}, "docs ui"),
+                ({"AGENTS.md": "Diagram sources: Static"}, {}, "code security ui"),
+                ({"AGENTS.md": STATIC_DIAGRAMS + "Diagram sources: executable"}, {}, "code security ui"),
+                ({"CLAUDE.md": STATIC_DIAGRAMS, "AGENTS.md": STATIC_DIAGRAMS}, {}, "code security ui"),
+                ({"AGENTS.md": "```md\n" + STATIC_DIAGRAMS + "```\n"}, {}, "code security ui"),
+                ({"AGENTS.md": "<!--\n" + STATIC_DIAGRAMS + "-->\n"}, {}, "code security ui"),
+                ({"CLAUDE.md": STATIC_DIAGRAMS, "AGENTS.md": b"\xff"}, {}, "code security ui"),
+                ({"AGENTS.md": {"error": "HTTP 502: Bad Gateway"}}, {}, "code security ui")):
+            with self.subTest(base=base_files, head=head_files):
+                result = run_cli(pr(), "--kinds", files="docs/diagrams/x.html,docs/diagrams/y.htm,README.md",
+                                 base_files=base_files, head_files=head_files)
+                self.assertEqual(result.returncode, 0, result.stdout)
+                self.assertIn(f"kinds: {expected} (", result.stdout)
+
+    def test_diagram_policy_still_requires_regular_files_and_direct_paths(self):
+        for changed, modes, expected in (
+                ("docs/diagrams/x.js", "", "code security"),
+                ("docs/diagrams/sub/x.html", "", "code security ui"),
+                ("docs/diagrams/x.html,scripts/a.py", "", "code security ui"),
+                ("docs/diagrams/x.html", "docs/diagrams/x.html=120000", "code security ui")):
+            with self.subTest(changed=changed, modes=modes):
+                result = run_cli(pr(), "--kinds", files=changed, modes=modes,
+                                 base_files={"CLAUDE.md": STATIC_DIAGRAMS})
+                self.assertEqual(result.returncode, 0, result.stdout)
+                self.assertIn(f"kinds: {expected} (", result.stdout)
+
+    def test_local_release_floor_uses_the_base_commit(self):
+        from review_brief import version_changes
+
+        repo = VersionRepository(self)
+        name = "docs/diagrams/x.html"
+        unit = repo.unit(2, {name: "<p>Example</p>\n", "CLAUDE.md": STATIC_DIAGRAMS})
+        repo.git("switch", "-q", "main")
+        base = repo.commit({"AGENTS.md": STATIC_DIAGRAMS})
+        repo.git("switch", "-q", repo.branch)
+        release = dict(repo.release(), headRefOid=unit["headRefOid"])
+        for ref, expected in ((repo.base, {"code", "security", "ui"}), (base, {"docs", "ui"})):
+            with self.subTest(base=ref):
+                release["baseRefOid"] = ref
+                _, entries, _ = version_changes(repo.root, release)
+                self.assertEqual(dict(entries)[name], expected)
 
     def test_mixed_takes_the_union_and_drops_docs(self):
         self.assertEqual(self.floor(files("README.md", "scripts/a.py")), {"code", "security"})
@@ -225,28 +263,21 @@ class ReviewKindsTest(unittest.TestCase):
     def test_a_diagram_change_outside_the_release_diagram_pull_request_prints_a_note(self):
         # docs/specs/review-scope.md Q5: a note, never a gate, in --kinds and in the deciding modes.
         note = "note  this pull request changes docs/diagrams/"
-        for names, noted in (("docs/diagrams/flow.html,skills/demo/SKILL.md", True),
-                             ("docs/diagrams/flow.html,assets/flow-dark.png,README.md,docs/specs/release-0.4.0.md", False),
-                             ("skills/demo/SKILL.md", False)):
-            with self.subTest(names=names):
-                result = run_cli(pr(), "--kinds", files=names)
-                self.assertEqual(result.returncode, 0, result.stdout)
-                self.assertEqual(note in result.stdout, noted, result.stdout)
-                self.assertEqual(mc.diagram_note(files(*names.split(","))) is not None, noted)
-        # The same pull request with and without the note: same exit status and verdict line.
-        from unittest.mock import patch
-        from tests.test_merge_check_auto import AutoMergeFlagTest
-        changed = files("docs/diagrams/flow.html", "skills/demo/SKILL.md")
-        compare = lambda repo, base, head: (changed, OLD)  # noqa: E731
-        noted = AutoMergeFlagTest.main(self, pr(), compare=compare)
-        with patch.object(mc, "diagram_note", return_value=None):
-            plain = AutoMergeFlagTest.main(self, pr(), compare=compare)
-        self.assertIn(note, noted[1])
-        self.assertNotIn(note, plain[1])
-        self.assertEqual(noted[0], plain[0])
-        self.assertEqual(noted[1].splitlines()[-1], plain[1].splitlines()[-1])
+        for flags in ((), ("--kinds",)):
+            for names, base_files, head_files, noted in (
+                    ("docs/diagrams/flow.html,scripts/a.py", {"CLAUDE.md": STATIC_DIAGRAMS}, {}, True),
+                    ("docs/diagrams/flow.html,scripts/a.py", {}, {"CLAUDE.md": STATIC_DIAGRAMS}, False),
+                    ("docs/diagrams/flow.html,assets/flow-dark.png,README.md,docs/specs/release-0.4.0.md",
+                     {"CLAUDE.md": STATIC_DIAGRAMS}, {}, False),
+                    ("scripts/a.py", {"CLAUDE.md": STATIC_DIAGRAMS}, {}, False)):
+                with self.subTest(flags=flags, names=names, base=base_files):
+                    result = run_cli(pr(), *flags, files=names, base_files=base_files, head_files=head_files)
+                    self.assertEqual(note in result.stdout, noted, result.stdout)
+                    self.assertEqual(result.returncode, int(not flags and names.startswith("docs/diagrams/")),
+                                     result.stdout)
         renamed = [{"filename": "docs/old.md", "previous_filename": "docs/diagrams/flow.html", "status": "renamed"}]
-        self.assertIsNotNone(mc.diagram_note(renamed))
+        self.assertIsNone(mc.diagram_note(renamed))
+        self.assertIn(note, mc.diagram_note(renamed, static_diagrams=True))
 
     def test_one_pr_per_unit_note_preserves_merge_result(self):
         note = "note: one unit takes one pull request"
@@ -313,6 +344,12 @@ class ReviewKindsTest(unittest.TestCase):
         result = run_cli(pr(), files="web/app.tsx")
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertIn("BLOCK ui review", result.stdout)
+        with_ui = pr(comments=[comment(marker("docs", "APPROVE")), comment(marker("ui", "APPROVE"))])
+        result = run_cli(with_ui, files="docs/diagrams/x.html")
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("BLOCK security review", result.stdout)
+        result = run_cli(with_ui, files="docs/diagrams/x.html", base_files={"CLAUDE.md": STATIC_DIAGRAMS})
+        self.assertEqual(result.returncode, 0, result.stdout)
 
 
 if __name__ == "__main__":

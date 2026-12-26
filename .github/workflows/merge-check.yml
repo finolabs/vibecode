@@ -15,6 +15,10 @@ name: Merge check
 # its check gets `pending`, and the change starts the next one. A second pull request at a head that
 # already passed shows that status until its own check ends, so `merge_check.py` run right before the
 # merge stays the gate.
+#
+# An owner exception counts here only by the account .github/merge-check-owner on the default branch names
+# (docs/specs/hosted-exceptions.md). It is read again as the last step before success. There is no manual start, which
+# could pick another branch's workflow: a writer's comment on the pull request starts a new check.
 
 on:
   issue_comment:
@@ -22,11 +26,6 @@ on:
   workflow_run:
     workflows: [Validate, Pull request text]
     types: [completed]
-  workflow_dispatch:
-    inputs:
-      pr:
-        description: Pull request number
-        required: true
 
 permissions: {}
 
@@ -50,7 +49,7 @@ jobs:
           REPO: ${{ github.repository }}
           BASE: ${{ github.event.repository.default_branch }}
           EVENT: ${{ github.event_name }}
-          NUMBER: ${{ github.event.issue.number || github.event.inputs.pr }}
+          NUMBER: ${{ github.event.issue.number }}
           HEAD_REPO: ${{ github.event.workflow_run.head_repository.full_name }}
           HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
           HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
@@ -124,6 +123,7 @@ jobs:
           case "$code" in
             0) state=success; description="Reviews, checks and marker pass at this head" ;;
             3) state=pending; description="Waiting for hosted checks" ;;
+            4) state=success; description="Owner exception counted; owner merges by hand" ;;
             1) state=failure; description="Blocked: see the merge-check run" ;;
             *) state=error; description="Could not tell: see the merge-check run" ;;
           esac
@@ -139,6 +139,16 @@ jobs:
           fi
           if [ "$after" != "$before" ] || [ "$(printf '%s' "$after" | jq -r '.[2]')" != "$head" ]; then
             state=pending; description="The pull request changed during its check"
+          fi
+          # The last read before the status: the exception and its review must be as they were when they counted. The
+          # line must be the only one of its form, because the output can hold a pull request's file names.
+          if [ "$code" -eq 4 ] && [ "$state" = success ]; then
+            evidence=$(printf '%s\n' "$output" | sed -n 's/^exception evidence \([0-9,]*:[0-9a-f]*\)$/\1/p')
+            if [ -z "$evidence" ] || [ "$(printf '%s\n' "$evidence" | wc -l)" -ne 1 ] ||
+                ! python3 -I skills/review-gate/scripts/merge_check.py "$number" --repo "$REPO" \
+                  --ci-context merge-check --recheck "$evidence"; then
+              state=pending; description="The owner exception or its review changed during the check"
+            fi
           fi
           gh api "repos/$REPO/statuses/$head" -f state="$state" -f context=merge-check \
             -f description="$description" -f target_url="$GITHUB_SERVER_URL/$REPO/actions/runs/$GITHUB_RUN_ID" >/dev/null

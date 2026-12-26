@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Bounded evidence judge; host answers are supplied, never generated here. It makes no network call.
 
-The Jev judge was retired by owner decision of 26/11/2026: the small host model is the only judge.
+The Jev judge was retired. The small host model is the only judge.
 """
 import argparse
 import hashlib
@@ -32,7 +32,7 @@ CHOICE_SITES = {
     "away-evaluation": {"question": 2048, "options": (2, 6, 512), "evidence": 16384},
 }
 TABLE_SOURCES = ("host-small",)
-RETIRED = "judge: Jev is retired (owner decision, 26/11/2026); the small host model judges"
+RETIRED = "judge: Jev is retired. The small host model judges."
 TABLE_LIMIT = 4096
 
 

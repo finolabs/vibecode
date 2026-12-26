@@ -500,9 +500,14 @@ class CheckupTest(unittest.TestCase):
         store.write_setting(self.repo, 'ledger', name)
 
     def test_limits_report_effective_values_and_sources(self):
-        defaults = self.data()["limits"]["values"]
+        # In process: a patched core count does not reach the child process that `run_check` starts.
+        def limits():
+            with mock.patch.object(os, "cpu_count", return_value=15), mock.patch.dict(os.environ, self.env, clear=True):
+                return checkup.effective_limits(self.repo)
+
+        defaults = limits()["values"]
         self.assertEqual(defaults, {
-            "Load limit": {"value": 25, "source": "built-in default"},
+            "Load limit": {"value": 25, "source": "15 logical cores"},
             "Memory minimum GB": {"value": 4, "source": "built-in default"},
             "Unit test memory minimum GB": {"value": 1.5, "source": "built-in default"},
             "Unit test memory ceiling GB": {"value": 2, "source": "built-in default"},
@@ -511,8 +516,8 @@ class CheckupTest(unittest.TestCase):
             "Fix-now cap": {"value": 5, "source": "built-in default"},
             "Parallel limit": {"value": 3, "source": "built-in default"},
             "Load guard": {"value": "off", "source": "built-in default"},
-            "Light slots": {"value": 3, "source": "built-in default"},
-            "Light load": {"value": 15, "source": "built-in default"},
+            "Light slots": {"value": 5, "source": "15 logical cores"},
+            "Light load": {"value": 15, "source": "15 logical cores"},
             "Review test modules": {"value": 4, "source": "built-in default"},
             "PR size limit": {"value": 1500, "source": "built-in default"},
         })
@@ -524,7 +529,8 @@ class CheckupTest(unittest.TestCase):
         self.env["ORCHESTRATION_HOST_CONFIG"] = str(override)
         import project_store as store
         store.write_setting(self.repo, "parallel", "6")
-        configured = self.data()["limits"]["values"]
+        block = limits()
+        configured = block["values"]
         self.assertEqual(configured, {
             "Load limit": {"value": 12, "source": "host config line 2"},
             "Memory minimum GB": {"value": 6.5, "source": "host config line 3"},
@@ -535,17 +541,25 @@ class CheckupTest(unittest.TestCase):
             "Fix-now cap": {"value": 4, "source": "host config line 10"},
             "Parallel limit": {"value": 6, "source": "project settings (.finolabs/vibecode/settings.json)"},
             "Load guard": {"value": "on", "source": "host config line 6"},
-            "Light slots": {"value": 3, "source": "built-in default"},
-            "Light load": {"value": 15, "source": "built-in default"},
+            "Light slots": {"value": 5, "source": "15 logical cores"},
+            "Light load": {"value": 12, "source": "host config line 2, capped by load limit"},
             "Review test modules": {"value": 4, "source": "built-in default"},
             "PR size limit": {"value": 1500, "source": "built-in default"},
         })
-        text = self.run_check()
-        self.assertIn("\nlimits: ", text)
+        text = "\n".join(checkup.limit_lines(block))
         for name, reading in configured.items():
             value = reading["value"]
             rendered = format(value, "g") if isinstance(value, (int, float)) else value
             self.assertIn(f"{name}={rendered} ({reading['source']})", text)
+        # The printed report carries the same block; only the core count is this machine's own.
+        printed = self.run_check()
+        self.assertIn("\nlimits: ", printed)
+        for name, reading in self.data()["limits"]["values"].items():
+            if "logical core" not in reading["source"]:
+                self.assertEqual(reading, configured[name])
+            value = reading["value"]
+            rendered = format(value, "g") if isinstance(value, (int, float)) else value
+            self.assertIn(f"{name}={rendered} ({reading['source']})", printed)
 
     def test_settings_limits_report_machine_provenance_and_defaults(self):
         import settings
@@ -555,14 +569,17 @@ class CheckupTest(unittest.TestCase):
                    "## Heavy jobs\n- Load limit: 12\n")
         path = self.write(data_root / "settings.json", json.dumps({
             "schema": 1, "converted": "2026-12-01", "reviews": {"rework_limit": 3},
-            "heavy_jobs": {"limits": {"load": 18}, "load_guard": {"enabled": True}},
+            "heavy_jobs": {"limits": {"load": 18, "light_slots": 1}, "load_guard": {"enabled": True}},
         }))
         path.chmod(0o600)
-        with mock.patch.object(settings, "_TEST_JSON_PATH", True), mock.patch.dict(os.environ, self.env, clear=True):
+        with mock.patch.object(settings, "_TEST_JSON_PATH", True), mock.patch.object(os, "cpu_count", return_value=8), \
+                mock.patch.dict(os.environ, self.env, clear=True):
             values = checkup.effective_limits(self.repo)["values"]
         self.assertEqual(values["Rework limit"], {"value": 3, "source": "machine settings"})
         self.assertEqual(values["Fix-now cap"], {"value": 5, "source": "built-in default"})
         self.assertEqual(values["Load limit"], {"value": 18, "source": "machine settings"})
+        self.assertEqual(values["Light slots"], {"value": 1, "source": "machine settings"})
+        self.assertEqual(values["Light load"], {"value": 8, "source": "8 logical cores"})
         self.assertEqual(values["Load guard"], {"value": "on", "source": "machine settings"})
 
     def test_duplicate_heavy_sections_keep_last_valid_floor_and_disable_load_guard(self):

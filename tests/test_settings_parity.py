@@ -16,6 +16,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = ROOT / "tests" / "fixtures" / "settings"
 BASELINE = FIXTURES / "baseline"
+CORE_DEFAULTS = {"load": 25.0, "light_load": 15.0, "light_slots": 5}
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(ROOT / "scripts"))
 sys.path.insert(0, str(BASELINE))
@@ -41,6 +42,12 @@ def outcome(call):
         return "raises", type(error)
 
 
+def expected_heavy_limits(text):
+    values, lines = BASE["host_limits"].heavy_limits(text)
+    values.update({key: value for key, value in CORE_DEFAULTS.items() if key not in lines})
+    return values, lines
+
+
 class TemporaryRoot(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -49,6 +56,9 @@ class TemporaryRoot(unittest.TestCase):
         patcher = mock.patch.object(pwd, "getpwuid", lambda uid: SimpleNamespace(pw_dir=str(self.home)))
         patcher.start()
         self.addCleanup(patcher.stop)
+        cores = mock.patch.object(os, "cpu_count", return_value=15)
+        cores.start()
+        self.addCleanup(cores.stop)
         env = mock.patch.dict(os.environ, {})
         env.start()
         self.addCleanup(env.stop)
@@ -104,7 +114,7 @@ class LegacyParity(TemporaryRoot):
             ("coordinator", lambda: b["run_choice"].coordinator(text), lambda: settings.coordinator(snap)),
             ("reach", lambda: b["run_choice"].unreachable(text), lambda: settings.reach(snap)),
             ("reach own", lambda: b["run_choice"].unreachable(text, "claude"), lambda: settings.reach(snap, "claude")),
-            ("heavy limits", lambda: b["host_limits"].heavy_limits(text), lambda: settings.heavy_limits(snap)),
+            ("heavy limits", lambda: expected_heavy_limits(text), lambda: settings.heavy_limits(snap)),
             ("heavy gate", lambda: b["heavy_gate_hook"].gate_on(), lambda: settings.heavy_gate(snap)),
             ("load guard reading", lambda: b["load_guard_config"].reading(text), lambda: settings.load_guard_reading(snap)),
             ("load guard", lambda: b["load_guard_config"].configuration(), lambda: settings.load_guard(snap)),
@@ -166,7 +176,7 @@ class LegacyParity(TemporaryRoot):
             elif name == "heavy limits":
                 values, lines = b["e5_host_limits"].heavy_limits(text)
                 # The unit-test tier and shared light slots added four keys after e5cec10.
-                refreshed_values, refreshed_lines = b["host_limits"].heavy_limits(text)
+                refreshed_values, refreshed_lines = expected_heavy_limits(text)
                 for key in ("unit_test_memory_gb", "unit_test_ceiling_gb", "light_slots", "light_load"):
                     values[key] = refreshed_values[key]
                     if key in refreshed_lines:
@@ -182,7 +192,11 @@ class LegacyParity(TemporaryRoot):
         expected = {("reviews", key): lines.get(key) for key in values}
         expected.update({("heavy_jobs", key): heavy_lines.get(key) for key in heavy})
         expected[("heavy_jobs", "Load guard")] = BASE["load_guard_config"].reading(text)[1]
-        return {key: f"host config line {line}" if line else "built-in default" for key, line in expected.items()}
+        result = {key: f"host config line {line}" if line else "built-in default" for key, line in expected.items()}
+        for key in CORE_DEFAULTS:
+            if key not in heavy_lines:
+                result[("heavy_jobs", key)] = "15 logical cores"
+        return result
 
     def compare(self, label):
         today = datetime.date.today()
