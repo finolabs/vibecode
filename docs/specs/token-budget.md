@@ -196,7 +196,9 @@ With the Git setup upgrade note shortened, the release scenario measures 16,852.
 
 The 0.4.2 compaction upgrade notes bring the release scenario measurement and ceiling to 16,995.25 tokens.
 
-The 0.4.5 matrix default upgrade notes bring the release scenario measurement and ceiling to 17,349.75 tokens.
+The 0.4.4 note on the Default setup raises the release scenario ceiling from 17,219.5 to 17,248.5.
+
+With the 0.4.4 matrix default upgrade notes in the same release entry, the combined release scenario measures 17,355 tokens. Its ceiling matches that measurement.
 
 ## CI follow-up
 

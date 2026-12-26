@@ -11,12 +11,15 @@ NAME = re.compile(r'^[A-Z][A-Z0-9_]{0,63}$')
 SENSITIVE = re.compile(r'KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL|SESSIONID|SESSID|(?:^|_)(?:PASS|PASSWD|PASSPHRASE|AUTH|COOKIE|COOKIES|SESSION|PRIVATE)(?:_|$)', re.I)
 ANSI = re.compile(r'\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\))')
 NON_ASCII = re.compile(r'[^\x00-\x7f]')
-# Shown as nothing, yet outside category Cf: the combining grapheme joiner, the Hangul fillers and variation selectors.
-INVISIBLE = frozenset(map(chr, (0x034f, 0x115f, 0x1160, 0x3164, 0xffa0, 0x180b, 0x180c, 0x180d, 0x180f,
+# Shown as nothing, yet outside category Cf: the combining grapheme joiner, the Hangul fillers, two Khmer vowels
+# and variation selectors.
+INVISIBLE = frozenset(map(chr, (0x034f, 0x115f, 0x1160, 0x3164, 0xffa0, 0x17b4, 0x17b5, 0x180b, 0x180c, 0x180d, 0x180f,
                                 *range(0xfe00, 0xfe10), *range(0xe0100, 0xe01f0))))
 NEWLINE = re.compile(r'\n')
 TOKEN = r'[A-Za-z0-9+/_=.-]'
 PREFIX = re.compile(r'(?:sk-ant-|sk-|sk_live_|sk_test_|ghp_|gho_|ghu_|ghs_|github_pat_|glpat-|xoxb-|xoxp-|npm_|AKIA|ASIA|AIza)' + TOKEN + r'{16,}')
+# A name, not a key: a letter comes before `sk-` and only words of at most 15 letters, with no digit but in a file ending, follow.
+WORDS = re.compile(r'sk-[A-Z]?[a-z]{1,15}(?:[-._/]+[A-Z]?[a-z]{1,15})*(?:\.[a-z]{1,5}[0-9])?[-._/]*')
 BEARER = re.compile(r'Authorization[ \t]*:[ \t]*Bearer[ \t]+' + TOKEN + r'{16,}', re.I)
 SECRET_NAME = re.compile(r'(?:[A-F0-9]{20,}|[A-Z2-7]{20,})')
 MAX_MATCHES = 1000
@@ -83,6 +86,11 @@ def safe_name(name):
     return name if NAME.fullmatch(name) and not PREFIX.search(name) and not SECRET_NAME.fullmatch(name) else None
 
 
+def plain_words(text, match):
+    before = text[match.start() - 1:match.start()]
+    return before.isascii() and before.isalpha() and WORDS.fullmatch(match[0]) is not None
+
+
 class MatchLimit(Exception):
     pass
 
@@ -114,6 +122,8 @@ def findings(text, *, allow_format=False, log_metadata=False):
 
         def matches(pattern):
             for match in pattern.finditer(clean):
+                if pattern is PREFIX and plain_words(clean, match):
+                    continue
                 candidate()
                 yield match
 

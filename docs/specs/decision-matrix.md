@@ -80,9 +80,9 @@ Review routing defaults learned from the owner's ledger (25/11/2026 to 09/12/202
 43. **GPT-6.3 Astra is the Codex frontier model** (owner decision, 12/12/2026). `gpt-6.3-astra`, released 11/12/2026, replaces `gpt-6.2-astra` in every product default cell, the level-5 review pins of decision 37 and the ladder, at the same `medium` effort (decision 41). `gpt-6.2-astra` stays in the catalog, so a matrix that names it keeps working. The earlier decisions and examples here keep the id they were written with. No benchmark row is added: BenchLM had no coding score for the new model when read on 12/12/2026. A Codex install that does not list the model yet needs a Codex CLI update, or a cell that names `gpt-6.2-astra`.
 44. **Gemini Helium is the Antigravity strong model** (owner decision, 19/12/2026). `gemini-helium`, released 18/12/2026 as the faster, cheaper successor that matches Hydrogen's top score, replaces `gemini-4-hydrogen` in the family's `strong` default and in every product default cell that names it, at the same effort: the `implement` cells at levels 1-3 (`low`, `medium`, `medium`), `code-review` and `plan` and `advisor` at levels 1-2 (`medium`, `medium` each), `docs-review` at levels 1-4 (`low`, `low`, `medium`, `high`) and `mechanical` at every level (`low`, `low`, `medium`, `medium`, `medium`). It is ranked level with Hydrogen on the ladder (rank 1, tied), below Neon and Carbon. `gemini-4-hydrogen` stays in the catalog and served (`agy` 1.6.1 still offers it), so a matrix that names it keeps working; a pinned Hydrogen cell keeps its tier. The earlier decisions and examples here keep the id they were written with. The owner's yes breaks parity for exactly these cells: the pinned baseline (part J3) is re-pinned for them (`tests/decision_matrix_fixture.py` `REPINNED`, checked by reversing each edit to the pinned blob), and every other cell keeps exact parity. **Replaced in part by decision 46.**
 45. **Claude Opus and Sonnet 5.6 become the Claude defaults** (owner decision, 23/12/2026). The new models replace their 5.5 counterparts at the same effort in the Claude family defaults, the `visual` and built-in `ui` rules, and 31 product cells (`implement` at levels 2-5, `code-review` and `security-review` at levels 1-3, `docs-review` and `mechanical` at levels 3-5, and every level of `ui-review`, `advisor`, and `plan`). The advice rows inherit the same defaults. Each 5.6 model ties its 5.5 counterpart on the ladder. Saved pins and saved UI rules can continue to name 5.5. The owner approved the parity break for these defaults only. The pinned baseline (part J3) records the changes in `REPINNED`, which the parity test reverses to verify the pinned blob.
-46. **Product default cells for 0.4.5** (owner decision, 26/12/2026). The owner approved these model and effort changes.
+46. **Product default cells for 0.4.4** (owner decision, 26/12/2026). The owner approved these model and effort changes.
 
-    | Kind | Family | Levels | Before | From 0.4.5 |
+    | Kind | Family | Levels | Before | From 0.4.4 |
     | --- | --- | --- | --- | --- |
     | `implement` (all shapes) | Codex | 2 | `gpt-6.2-sol` low | `gpt-6.1-terra` medium |
     | `security-review` | Codex | 5 | `gpt-6.3-astra` medium | `gpt-6.2-sol` high |
@@ -280,7 +280,7 @@ A repository's approved project settings file (`.finolabs/vibecode/settings.json
 ```json
 "installs": {
   "claude":      { "levels": [1, 5], "works_on": ["frontend"] },
-  "claudegw":    { "levels": [1, 5], "gateway": ["vendor-large-1", "vendor-small-1"] },
+  "claudegw":    { "levels": [1, 5], "gateway": ["vendor-large-1", "vendor-small-1"], "local": true },
   "codex":       { "levels": [1, 5] },
   "codexwork":   { "levels": [1, 5] },
   "antigravity": { "levels": [1, 5], "works_on": ["image-generation"] }
@@ -290,6 +290,7 @@ A repository's approved project settings file (`.finolabs/vibecode/settings.json
 - `levels`: the install's default level range, used only for rows the file does not state and for `{ "default": true }` ranges (part E6); never for review rows (decision B14).
 - `works_on`: domain work types (today's closed list), at most four.
 - `gateway` (only on a `claude<suffix>` install): the model ids the gateway serves, 1 to 8. A gateway install takes no default cell: it is a candidate only where a row names it. Ids follow part E9.
+- `local`: optional boolean allowed only with `gateway`. Set it to `true` when the install serves a model on this machine. Routing skips an occupied local gateway and the ledger enforces one open dispatch per local gateway across projects. With the key absent or `false`, the gateway uses regular project and family slots. Setup previews name the local gateways, and conversion preserves the key on retained installs.
 
 A **candidate** is one object:
 
@@ -775,7 +776,7 @@ Each pull request carries its tests, runs the test modules `select_tests.py` lis
 - [ ] AC2 In state `legacy`, every answer equals the pinned baseline's over the J3 generated set and named cases.
 - [ ] AC3 After conversion, answers differ only in the classes J2 lists (the five structural changes, plus the conditional `image` row default change in force only after a recorded live `agy` image run, which is the one intended parity difference), a `when: "then"` slot switches with quota as legacy `then` does, including when neither option is eligible, and the `advisor` role holder keeps its place and its fallthrough, in choose mode by the choose-mode order and choose tuple of part J2 (a low-level Codex contrast dispatches Sol at `medium`, a named install absent from the row gets its choose tuple, and a level-5 holder pinned to Codex Sol dispatches Sol at `medium`, never `high`); the choose-mode eligibility rule of part J2 holds on every final choose-mode tuple, and a confirmed matrix that omits `advisor.choose` dispatches `codex gpt-6.2-sol medium` for a level-1 Codex default candidate; a choose-mode retry after Codex Sol at `medium` failed advances to the next distinct eligible tuple, never Sol at `high` or Sol at `medium` again, and reports `retry exhausted` when none remains.
 - [ ] AC4 A review-role holder whose implementation levels are 3-5 reviews level 1-2 work.
-- [ ] AC5 A gateway install is offered only the ids its entry lists; a review by one never counts as a higher model or as independent, and its id never appears on an evidence surface.
+- [ ] AC5 A gateway install is offered only the ids its entry lists; a review by one never counts as a higher model or as independent, and its id never appears on an evidence surface. Only a gateway marked `"local": true` has a machine-wide slot.
 - [ ] AC6 Every source state and refusal class of E7 has a test; an invalid or newer file never routes through the strength table, and doctor shows the class.
 - [ ] AC7 The G5 end-to-end test passes: one cell changed, every consumer reflects it.
 - [ ] AC8 `models.md`'s generated block equals `render-models`; no hand copy of the table remains.

@@ -1619,6 +1619,16 @@ class SystemFolderOnPathTest(unittest.TestCase):
         folder = '/System/Volumes/Preboot/Cryptexes'
         self.assertEqual(self.lookup(f'{folder}/App/usr/bin', folder)[-1], f'{folder}/App/usr/bin')
 
+    def test_the_short_cryptexes_folder_is_accepted_too(self):
+        folder = '/System/Cryptexes'
+        self.assertEqual(self.lookup(f'{folder}/App/usr/bin', folder)[-1], f'{folder}/App/usr/bin')
+
+    def test_the_same_mode_is_refused_elsewhere_under_system(self):
+        for folder in ('/System/Volumes/Data/tools', '/System/Volumes/Data/System/Cryptexes', '/System/Library/Tools',
+                       '/System/Volumes/Preboot/Cryptexes/Incoming', '/System/CryptexesOther'):
+            with self.subTest(folder=folder), self.assertRaisesRegex(ValueError, 'another user can write it'):
+                self.lookup(f'{folder}/usr/bin', folder)
+
     def test_the_same_mode_is_refused_outside_system(self):
         with self.assertRaisesRegex(ValueError, 'another user can write it'):
             self.lookup('/opt/cryptexes/App/usr/bin', '/opt/cryptexes')

@@ -34,7 +34,7 @@ Undo: Cancel now, or later approve removal of the stop.
 Choices: "Yes, prepare the session stop" / "No, leave the stop off".
 
 A No leaves it off. Explain that transcript bytes are a rough proxy, exclude the system prompt and are not tokens; recommend no default. Report "set up", not "enforced": live user-level delivery and TUI behavior remain unverified; the workspace hook was observed in Antigravity 1.5.1 `agy -p` on 06/11/2026 (advisory, agent judgment).
-Antigravity [hooks docs](https://antigravity.google/docs/hooks), through installed 1.5.3 (07/11/2026), confirm `~/.gemini/config/hooks.json`; `~/.gemini/antigravity-cli/settings.json` is not loaded for hooks. The fixed script message still asks for `/compact`, which may not exist; explain `/new` or `/fork` instead (advisory, agent judgment). Changing that string needs an owner decision.
+Antigravity [hooks docs](https://antigravity.google/docs/hooks), through installed 1.5.3 (07/11/2026), confirm `~/.gemini/config/hooks.json`; `~/.gemini/antigravity-cli/settings.json` is not loaded for hooks. The fixed script message still asks for `/compact`, which may not exist; explain `/new` or `/fork` instead (advisory, agent judgment). Changing that string requires approval from the plugin maintainers.
 
 After its preparation yes, follow the stop preview procedure in [compaction-details.md](../compaction-details.md), then ask:
 "Save the shown Antigravity session stop and its size limit?"

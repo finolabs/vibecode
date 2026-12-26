@@ -39,7 +39,7 @@ class ReleaseStageTest(unittest.TestCase):
             return self.hosted_head + "\n"
         return self.repo.gh(*args)
 
-    def assert_stage(self, expected, missing=None):
+    def assert_stage(self, expected, missing=None, next_action=None):
         out = io.StringIO()
         with redirect_stdout(out):
             result = stage.main([])
@@ -47,6 +47,8 @@ class ReleaseStageTest(unittest.TestCase):
         self.assertEqual(len(lines), 3, lines)
         self.assertEqual(lines[0], f"stage: {expected}", lines)
         self.assertTrue(lines[1].startswith("next: "), lines)
+        if next_action:
+            self.assertEqual(lines[1], f"next: {next_action}", lines)
         if missing:
             self.assertEqual(lines[2], f"missing: {missing}", lines)
         self.assertEqual(result, 2 if expected == "unknown" else 0, lines)
@@ -298,7 +300,8 @@ class ReleaseStageTest(unittest.TestCase):
         self.assert_stage("unit-merge")
         head = self.repo.land(unit)
         release = self.repo.release([])
-        self.assert_stage("unknown", "the batch receipt folder is missing")
+        self.assert_stage("unknown", "the batch receipt folder is missing",
+                          "Run `heavy_run.py run --batch` with the full test module list at this head.")
         self.repo.receipt(unit["headRefOid"])
         self.assert_stage("version-test")
         self.repo.receipt(failed=True)
@@ -332,6 +335,22 @@ class ReleaseStageTest(unittest.TestCase):
         self.repo.git("branch", "-D", "dev/v1.2.4")
         self.repo.pulls[1]["headRefOid"] = "f" * 40
         self.assert_stage("unknown")
+
+    def test_version_requires_docs_and_ui_for_a_covered_diagram(self):
+        unit = self.repo.unit(2, {"docs/diagrams/sample.html": "<p>Example</p>\n"})
+        unit_head = unit["headRefOid"]
+        unit["comments"] = [comment(report(kind, "APPROVE", unit_head), cid=cid)
+                            for cid, kind in enumerate(("docs", "ui"), 101)]
+        head = self.repo.land(unit)
+        release = self.repo.release([])
+        self.repo.receipt()
+        self.assert_stage("version-security", "counted approvals for security, docs, ui")
+        release["comments"].append(comment(report("security", "APPROVE", head), cid=201))
+        self.assert_stage("version-security", "counted approvals for docs, ui")
+        release["comments"].append(comment(report("docs", "APPROVE", head), cid=202))
+        self.assert_stage("version-security", "counted approvals for ui")
+        release["comments"].append(comment(report("ui", "APPROVE", head), cid=203))
+        self.assert_stage("release", "none")
 
     def test_security_fix_waits_for_every_part_at_the_current_head(self):
         head = self.repo.land(self.repo.unit(2, {"code.py": "unit\n"}))

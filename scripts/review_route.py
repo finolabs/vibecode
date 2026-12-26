@@ -7,7 +7,7 @@ model, effort, requested level, selected level and effective pick kind. Exit 0 m
 pull request, a review stop, the round cap or security-trigger same-family), 2 is unavailable or invalid input. With
 --pr, a draft routes nothing (`draft: ...`), and a counted owner exception at the head (docs/specs/review-scope.md D)
 takes its kind to the family it names where no independent reviewer with quota exists (reason
-`owner-exception-<comment id>`), an author family included (Q7, owner decision 10/12/2026). With --pr, a due stop at the current head (`stop: ...`) or the round cap (`round cap: ...`) routes
+`owner-exception-<comment id>`), an author family included. With --pr, a due stop at the current head (`stop: ...`) or the round cap (`round cap: ...`) routes
 nothing until an --owner-scope continuation names its checkpoint; --rounds only reads (docs/specs/review-rounds.md). Quota uses quota_probe's status implementation only, in process.
 The coordinator starts any due quota reading before invoking this script.
 
@@ -1890,7 +1890,8 @@ def pull_request_route(gate, repo, context, pr, requested):
             if pr.get("isDraft") is True:
                 return "version-security: mark the release pull request ready before requesting review.", [], kinds
             uncovered, _ = gate.version_coverage(git, root, repo, pr, can_write, history=history)
-            file_kinds, _ = gate.local_floor(git, files)
+            static_diagrams = gate.changes_diagrams(files) and gate.diagram_policy_at(pr["baseRefOid"], git=git)
+            file_kinds, _ = gate.local_floor(git, files, static_diagrams=static_diagrams)
         required = gate.review_kinds(pr, gate.version_floor(file_kinds, uncovered), True, version=True)
         not_due = set(requested or ()) - required
         if not_due:
@@ -1908,6 +1909,31 @@ def base_refusal(with_pr):
     accepted = "a full commit SHA" if with_pr else "a full commit SHA or a full ref name"
     print(f"cannot route: --base needs {accepted}. Run `git rev-parse <reviewed-base-ref>` and "
           "rerun with the resulting SHA as --base.", file=sys.stderr)
+
+
+def argument_refusal(args):
+    """The first argument that does not fit the others and what it needs, or None."""
+    if args.lane and args.security_trigger:
+        return "--lane cannot be combined with --security-trigger"
+    if args.pr is not None:
+        if not re.fullmatch(r"[1-9][0-9]*", args.pr):
+            return "--pr needs a pull request number"
+        if args.repo is None:
+            return "--pr needs --repo <owner/name>"
+        if not re.fullmatch(r"[\w.-]+/[\w.-]+", args.repo):
+            return "--repo needs the form <owner/name>"
+    else:
+        for name, given in (("--repo", args.repo is not None), ("--owner-scope", args.owner_scope is not None),
+                            ("--rounds", args.rounds)):
+            if given:
+                return f"{name} needs --pr <number>"
+    if args.checkpoint and args.owner_scope is None:
+        return "--checkpoint needs --owner-scope <delta|bar>"
+    if args.diff and not args.rounds:
+        return "--diff needs --rounds"
+    if args.rounds and args.owner_scope is not None:
+        return "--rounds cannot be combined with --owner-scope"
+    return None
 
 
 def main(argv=None):
@@ -1937,20 +1963,15 @@ def main(argv=None):
     parser.add_argument("--diff", action="store_true", help="with --rounds: print the delta of each narrowed kind")
     parser.add_argument("--full", action="store_true", help="print the complete review delta with --rounds --diff")
     args = parser.parse_args(argv)
-    if args.lane and args.security_trigger:
-        return 2
-    if args.pr is not None:
-        if not re.fullmatch(r"[1-9][0-9]*", args.pr) or not re.fullmatch(r"[\w.-]+/[\w.-]+", args.repo or ""):
-            return 2
-    elif args.repo is not None or args.owner_scope is not None or args.rounds:
-        return 2
-    if (args.checkpoint and args.owner_scope is None) or (args.diff and not args.rounds):
-        return 2
-    if args.rounds and (args.owner_scope is not None or args.checkpoint):
+    refusal = argument_refusal(args)
+    if refusal:
+        print(f"cannot route: {refusal}", file=sys.stderr)
         return 2
     requested = ("docs",) if args.lane else args.kind
     kinds = requested or ("code", "security")
     if args.rounds:
+        if requested is None:
+            print("--rounds uses code and security by default. Use --kind to select kinds.", file=sys.stderr)
         return show_rounds(args, kinds)
     if args.base is not None and not (OID.fullmatch(args.base) or
                                       (args.pr is None and re.fullmatch(r"refs/[A-Za-z0-9_/.-]+", args.base))):

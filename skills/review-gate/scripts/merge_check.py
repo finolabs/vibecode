@@ -175,11 +175,16 @@ at <head12>`, never counts as independent (with --independent its dispatch must 
 family may be an author family, Q7), never carries to a later head, and is manual-only: with --independent or
 --auto-merge it prints `MERGE OWNER ONLY` instead of MERGE OK (exit 1, no away receipt), and --auto-merge adds
 AUTO-MERGE NO.
-With --independent a marker that names no exception, whose dispatch recorded one, counts for nothing. The hosted
-status (--ci-context) cannot read the owner's login, so there no exception counts and a `note` says so. Every
-deciding mode and --kinds print a `note` when the pull request changes `docs/diagrams/` and is
-not the release's diagram pull request (every changed file under `docs/diagrams/`, `assets/*.png`, `README.md` or
-`docs/specs/release-*.md`; Q5).
+With --independent a marker that names no exception, whose dispatch recorded one, counts for nothing.
+Owner file (docs/specs/hosted-exceptions.md): for a pull request into a default branch that holds
+`.github/merge-check-owner` (one GitHub user ID), the comment's author must also have that ID; a malformed file or a
+failed read counts none. The hosted status (--ci-context) reads no login and counts by that ID alone: it notes that the
+dispatch is unverified, prints one `exception evidence <ids>:<digest>` line and exits 4, and the workflow posts success
+only after `--recheck <ids>:<digest>` reads the same facts again (exit 0; 3 for any change or failed read). Without the
+file it counts none and a `note` says so. With
+`Diagram sources: static` at the base, every deciding mode and --kinds print a `note` when the pull request changes
+`docs/diagrams/` outside the release's diagram pull request (every changed file under `docs/diagrams/`,
+`assets/*.png`, `README.md` or `docs/specs/release-*.md`; Q5).
 """
 
 import argparse
@@ -203,9 +208,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from report_output import LIMIT as REPORT_LIMIT, bounded_lines
 from review_limits import host_text, rework_limit
 from review_pr import (CODE, PAGE, TIMEOUT, Unknown, candidates, carry_path_is_docs, check_review_pages, comment_id,
-                       comment_marker, counted_exceptions, decide, due_stops, exception_field, gh, instruction_path,
-                       latest, login, path_class, permission, raw_marker, read_pull_request, relayed,
-                       review_part, rework_rounds, routed_for, run_gh, stop_line, writer_check)
+                       comment_marker, counted_exceptions, decide, due_stops, exception_evidence, exception_field,
+                       exception_refusal, exception_unchanged, gh, hosted_exceptions, instruction_path, latest, login,
+                       path_class, permission, raw_marker, read_pull_request, relayed, review_part, rework_rounds,
+                       routed_for, run_gh, same_comment, stop_line, writer_check)
 
 KIND_ORDER = ("code", "security", "docs", "ui")
 REVIEW_STATES = {"APPROVED", "CHANGES_REQUESTED", "DISMISSED"}
@@ -370,7 +376,7 @@ def regular_file(entry, name, mode):
         return False
 
 
-def file_kinds(entry, read, mode=None):
+def file_kinds(entry, read, mode=None, *, static_diagrams=False):
     """(class, kinds) for one compare entry; a renamed file is classified under both names, and anything uncertain is
     code + security. Manifests and catalogs are docs only under the former lane's strict conditions, and a docs or
     diagram file only as a regular file: `mode(path, side)` gives its git mode, and without it nothing is docs."""
@@ -381,7 +387,7 @@ def file_kinds(entry, read, mode=None):
         names.append(entry.get("previous_filename"))
     found, kinds = [], set()
     for name in names:
-        label, more = path_class(name)
+        label, more = path_class(name, static_diagrams=static_diagrams)
         if label in ("manifest", "catalog"):
             check = version_only if label == "manifest" else catalog_pin_only
             try:
@@ -397,7 +403,7 @@ def file_kinds(entry, read, mode=None):
     return label, frozenset(kinds)
 
 
-def required_kinds(files, read, mode=None):
+def required_kinds(files, read, mode=None, *, static_diagrams=False):
     """(kinds, reasons): the floor of review kinds for a changed-file list (docs/specs/review-kinds.md). `read(path,
     side)` returns a manifest's or catalog's text at "base" or "head", `mode(path, side)` a file's git mode there.
     The docs kind stands only without code."""
@@ -405,7 +411,7 @@ def required_kinds(files, read, mode=None):
         return set(CODE), ["unknown: no changed files listed"]
     kinds, by_class = set(), {}
     for entry in files:
-        label, more = file_kinds(entry, read, mode)
+        label, more = file_kinds(entry, read, mode, static_diagrams=static_diagrams)
         kinds |= more
         if label != "docs":
             name = entry.get("filename") if isinstance(entry, dict) else None
@@ -1232,7 +1238,19 @@ def carry_heads(pr, root=None):
     """The heads a review of `pr` may name, from the clone in the working folder (`review_carry.carried_heads`)."""
     try:
         import review_carry
-        return review_carry.carried_heads(root or Path.cwd(), pr["headRefOid"], pr.get("baseRefOid"), carry_path_is_docs)
+        root = root or Path.cwd()
+        base = pr.get("baseRefOid")
+        policy = []
+
+        def is_docs(name):
+            if path_class(name, static_diagrams=True)[0] != "diagram":
+                return carry_path_is_docs(name)
+            if not policy:
+                with release_objects(root) as git:
+                    policy.append(diagram_policy_at(base, git=git))
+            return policy[0]
+
+        return review_carry.carried_heads(root, pr["headRefOid"], base, is_docs)
     except Exception:  # noqa: BLE001 - a broken install or a removed working folder carries nothing
         return [pr["headRefOid"]], f"{pr['headRefOid'][:12]}: the local clone or review_carry.py could not be read"
 
@@ -1428,7 +1446,8 @@ def security_fix_unit(pr, branch):
 
 
 def evaluate_reviews(pr, can_write, kinds, *, independent=False, families=None, fallback_family=None,
-                     changed_files=None, repo=None, carry=None, owner_exceptions=None, history=None, version_root=None):
+                     changed_files=None, repo=None, carry=None, owner_exceptions=None, history=None, version_root=None,
+                     hosted=False):
     """Apply the review rules and return the reviewed heads of the counted approvals."""
     head = pr["headRefOid"]
     ok, lines = True, []
@@ -1459,7 +1478,8 @@ def evaluate_reviews(pr, can_write, kinds, *, independent=False, families=None, 
 
     def granted():
         if not granted_cache:
-            granted_cache.append((owner_exceptions or (lambda: counted_exceptions(pr["comments"])))())
+            granted_cache.append((owner_exceptions or (lambda: (hosted_exceptions if hosted else counted_exceptions)(
+                pr["comments"])))())
         return granted_cache[0]
     for kind, part, verdict in selections:
         label = f"{kind} part {part[0]}/{part[1]}" if part else kind
@@ -1489,6 +1509,8 @@ def evaluate_reviews(pr, can_write, kinds, *, independent=False, families=None, 
             exc, problem = exception_field(verdict[3])
             found_exception = granted().get(exc) if exc is not None else None
             reviewer = reviewer_family(verdict[3])
+            accepted = {kind, "code"} if kind == "docs" else {kind}
+            by_login = "" if hosted else " by the host CLI's login"
             if problem:
                 ok = False
                 lines.append(f"BLOCK {label} review: {problem}")
@@ -1497,10 +1519,11 @@ def evaluate_reviews(pr, can_write, kinds, *, independent=False, families=None, 
                 lines.append(f"BLOCK {label} review: a review under owner exception {exc} at {heads[verdict[5]][:12]} "
                              "does not carry to this head")
             elif (found_exception is None or found_exception[1] != head or found_exception[2] != reviewer
-                  or found_exception[0] not in ({kind, "code"} if kind == "docs" else {kind})):
+                  or found_exception[0] not in accepted):
                 ok = False
                 lines.append(f"BLOCK {label} review: comment {exc} is no owner exception for this kind, head and "
-                             "reviewer by the host CLI's login")
+                             f"reviewer{by_login}: "
+                             + exception_refusal(pr["comments"], exc, accepted, head, reviewer, hosted))
             else:
                 excepted[kind, part] = exc
                 lines.append(f"ok    {label} review: owner exception {exc} at {head[:12]}")
@@ -1642,6 +1665,22 @@ def owner_exception_approval(lines):
     return any(line.startswith("ok    ") and " review: owner exception " in line for line in lines)
 
 
+def hosted_evidence(pr, can_write, lines):
+    """What the workflow reads again right before it posts success (docs/specs/hosted-exceptions.md rule 4): the
+    counted exception comments and every counted marker at the head that names one. None when any of them changed
+    since the pull request was read."""
+    counted = {int(found[1]) for line in lines
+               if (found := re.match(r"ok    [a-z]+(?: part \d+/\d+)? review: owner exception (\d+) at ", line))}
+    comments = [comment for comment in pr["comments"] if comment_id(comment) in counted
+                or ((found := comment_marker(comment)) and found[2] == pr["headRefOid"] and can_write(login(comment))
+                    and exception_field((comment["body"].split("\n") + [""])[1])[0] in counted)]
+    snapshot = pr.get("exceptionSnapshot")
+    if not snapshot or not all(same_comment(snapshot["comments"].get(comment_id(comment)), comment)
+                               for comment in comments):
+        return None
+    return exception_evidence(snapshot, [comment_id(comment) for comment in comments])
+
+
 def light_review_problem(pr, can_write, kinds):
     if not kinds:
         return None
@@ -1659,7 +1698,7 @@ def evaluate(pr, can_write, lane_ok=None, *, adopted, independent=False, familie
              repo=None, fallback_family=None, changed_files=None, blocked_ok=False, ui_adopted=False,
              required=None, reasons=None, need_success=False, carry=None, merge_tree=None,
              owner_exceptions=None, deferred=None, history=None, mode=None, full_run=None, version_root=None,
-             light_check=None):
+             light_check=None, hosted=False):
     """Return (ok, lines). `can_write(login)` answers write access; `lane_ok` and `ui_adopted` are read no
     more (the low-risk lane and the UI opt-in became review kinds, docs/specs/review-kinds.md).
     `required` is the floor of review kinds from `required_kinds` (code + security when None, the floor
@@ -1672,7 +1711,8 @@ def evaluate(pr, can_write, lane_ok=None, *, adopted, independent=False, familie
     `carry()` gives (the heads a review may name, why the walk stopped); it is asked only when the head lacks a
     verdict the pull request needs (docs/specs/review-carry.md).
     `owner_exceptions()` gives the counted owner exceptions, {comment id: (kind, head, family)}; by default it reads
-    them with the host CLI's login, only when a counted marker names one (docs/specs/review-scope.md D).
+    them with the host CLI's login, only when a counted marker names one (docs/specs/review-scope.md D); `hosted`
+    counts those of the account the owner file names instead (docs/specs/hosted-exceptions.md).
     `deferred(pr)` is `deferred_receipt` bound to the changed files: None leaves the hosted rule, else its answer
     decides the checks line (`deferred_checks`; docs/specs/review-scope.md I2).
     `history` is the history walk filter of the plain check (`ledger_walk`), used when no independence records are
@@ -1693,7 +1733,7 @@ def evaluate(pr, can_write, lane_ok=None, *, adopted, independent=False, familie
     ok, reviews, carried, _ = evaluate_reviews(
         pr, can_write, kinds, independent=independent, families=families, fallback_family=fallback_family,
         changed_files=changed_files, repo=repo, carry=carry, owner_exceptions=owner_exceptions, history=history,
-        version_root=version_root)
+        version_root=version_root, hosted=hosted)
     lines.extend(reviews)
     if mode == "unit":
         lines.append("security: at the version")
@@ -1782,10 +1822,16 @@ def entry_names(entry):
     return [name for name in names if isinstance(name, str) and name]
 
 
-def diagram_note(files):
-    """One `note` line when the pull request changes `docs/diagrams/` and is not the release's diagram pull request,
-    else None. Advisory only."""
-    names = [name for entry in files for name in entry_names(entry)] if isinstance(files, list) else []
+def changes_diagrams(files):
+    return isinstance(files, list) and any(name.casefold().startswith("docs/diagrams/")
+                                           for entry in files for name in entry_names(entry))
+
+
+def diagram_note(files, *, static_diagrams=False):
+    """Advisory for a static-diagram change outside the release's diagram pull request."""
+    if not static_diagrams or not isinstance(files, list):
+        return None
+    names = [name for entry in files for name in entry_names(entry)]
     if any(name.startswith("docs/diagrams/") for name in names) and not all(DIAGRAM_PR.fullmatch(n) for n in names):
         return ("note  this pull request changes docs/diagrams/; diagrams change only in the release's diagram pull "
                 "request, so record the drift in the release record (docs/specs/review-scope.md part B)")
@@ -1830,7 +1876,7 @@ def unit_note(pr, repo, number):
     return None
 
 
-def merge_order_notes(repo, number, files, can_write, base):
+def merge_order_notes(repo, number, files, can_write, base, *, static_diagrams=False):
     """`note` lines for the other open pull requests into the same base branch `base` (at most MERGE_ORDER_CAP read)
     holding a counted approval that may carry over a base merge, when both change the same code or instruction file,
     so that after this merge that approval may no longer carry (review carry). An approval under an owner exception
@@ -1845,7 +1891,8 @@ def merge_order_notes(repo, number, files, can_write, base):
         others = [item["number"] for item in listed if item["number"] != int(number)]
         if any(type(other) is not int or other < 1 for other in others):
             return failed
-        mine = {name for entry in files for name in entry_names(entry) if not carry_path_is_docs(name)}
+        mine = {name for entry in files for name in entry_names(entry)
+                if not carry_path_is_docs(name, static_diagrams=static_diagrams)}
         notes = []
         for other in others[:MERGE_ORDER_CAP]:
             data = json.loads(gh("pr", "view", str(other), "--repo", repo, "--json",
@@ -1939,17 +1986,20 @@ def unit_merge_base(git, pr):
 UNIT_POLICY = re.compile(r"^(?:Unit reviews|Unit review level|Sensitive unit path|Test policy):")
 
 
-def unit_context(git, tree):
-    """Policy lines by root instruction file, preserving duplicates for the removal check."""
-    context = {}
+def local_context(git, tree):
+    """Root instruction text by file, from the local Git object database."""
     for mode, name, blob in git.root(tree):
-        if name not in (b"CLAUDE.md", b"AGENTS.md"):
+        if os.fsdecode(name) not in ADOPTION_FILES:
             continue
         if mode not in (b"100644", b"100755") or int(git.words("cat-file", "-s", blob)[0]) > ADOPTION_CAP:
             raise Unknown("the root unit instructions could not be read")
-        lines = git.run("cat-file", "blob", blob)[1].decode("utf-8").splitlines()
-        context[name] = Counter(line for line in lines if UNIT_POLICY.match(line))
-    return context
+        yield name, git.run("cat-file", "blob", blob)[1].decode("utf-8")
+
+
+def unit_context(git, tree):
+    """Policy lines by root instruction file, preserving duplicates for the removal check."""
+    return {name: Counter(line for line in text.splitlines() if UNIT_POLICY.match(line))
+            for name, text in local_context(git, tree)}
 
 
 def unit_level(git, pr):
@@ -1979,7 +2029,7 @@ def unit_level(git, pr):
     return "Large" if raised else "Tiny"
 
 
-def local_floor(git, files):
+def local_floor(git, files, *, static_diagrams=False):
     by_path = {entry["filename"]: entry for entry in files}
 
     def read(path, side):
@@ -1988,7 +2038,7 @@ def local_floor(git, files):
         except UnicodeError:
             return None
 
-    return required_kinds(files, read, lambda path, side: by_path[path][side][0])
+    return required_kinds(files, read, lambda path, side: by_path[path][side][0], static_diagrams=static_diagrams)
 
 
 def version_floor(file_kinds, uncovered):
@@ -2032,7 +2082,8 @@ def unit_reviews(pr, repo, root, git, can_write, *, independent=False, history=N
     floor = set()
     if level in (None, "Large"):
         files, _ = local_compare(git, pr)
-        floor, _ = local_floor(git, files)
+        static_diagrams = changes_diagrams(files) and diagram_policy_at(pr["baseRefOid"], git=git)
+        floor, _ = local_floor(git, files, static_diagrams=static_diagrams)
     kinds = review_kinds(pr, floor - {"security"}, True, light=level is not None)
     cached = []
 
@@ -2163,14 +2214,13 @@ def adopted_at(repo, base):
     return adoption_at(repo, base)[0]
 
 
-def adoption_at(repo, base):
-    """(review gate adopted, UI marker adopted) at the base commit, read through GitHub (never the head
-    or a local branch). A clean 404 means absent; every other read failure is Unknown.
-    Only exact links to the other adoption file are allowed; it is read on its own turn.
+def hosted_context(repo, base):
+    """Root instruction text at the base SHA. A clean 404 means absent; other failures are Unknown.
+
+    An exact link to the other instruction file is read on that file's own turn.
     """
     if not isinstance(base, str) or not SHA.fullmatch(base):
         raise Unknown("the pull request has no base commit")
-    adopted = ui = False
     for path in ADOPTION_FILES:
         result = run_gh("api", f"repos/{repo}/contents/{path}?ref={base}")
         if result.returncode != 0:
@@ -2196,12 +2246,54 @@ def adoption_at(repo, base):
         if len(blob) != size:
             raise Unknown(f"{path} at the base commit could not be read")
         try:
-            text = blob.decode("utf-8")
+            yield path, blob.decode("utf-8")
         except UnicodeDecodeError:
             raise Unknown(f"{path} at the base commit is not UTF-8")
+
+
+def adoption_at(repo, base):
+    """(review gate adopted, UI marker adopted) in the hosted base context."""
+    adopted = ui = False
+    for _, text in hosted_context(repo, base):
         adopted = adopted or adopts(text)
         ui = ui or adopts(text, UI_ADOPTION_TOKEN)
     return adopted, adopted and ui
+
+
+DIAGRAM_POLICY = "Diagram sources: static"
+DIAGRAM_DECLARATION = re.compile(r"^ {0,3}Diagram sources[ \t]*:", re.IGNORECASE)
+CONTEXT_FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
+
+
+def diagram_declarations(text):
+    """Standalone declarations outside Markdown examples and comments."""
+    fence = None
+    in_comment = False
+    for line in text.splitlines():
+        mark = CONTEXT_FENCE.fullmatch(line)
+        if fence is not None:
+            if mark and mark[1].startswith(fence) and not mark[2].strip():
+                fence = None
+        elif not in_comment and mark:
+            fence = mark[1]
+        else:
+            if not in_comment and DIAGRAM_DECLARATION.match(line):
+                yield line
+            for token in re.findall(r"<!--|-->", line):
+                in_comment = token == "<!--"
+
+
+def diagram_policy_at(base, *, repo=None, git=None):
+    """Enable static diagrams only with one exact declaration in the pull request's base context."""
+    from review_carry import Unreadable
+
+    if not isinstance(base, str) or not SHA.fullmatch(base):
+        return False
+    try:
+        context = hosted_context(repo, base) if git is None else local_context(git, base)
+        return [line for _, text in context for line in diagram_declarations(text)] == [DIAGRAM_POLICY]
+    except (Unknown, Unreadable, OSError, ValueError, IndexError):
+        return False
 
 
 def main(argv=None):
@@ -2221,10 +2313,12 @@ def main(argv=None):
                         help="after MERGE OK, say whether the recorded auto-merge setting lets the host merge without asking")
     parser.add_argument("--ci-context", metavar="NAME",
                         help="run as the hosted status NAME: ignore that status, accept merge state BLOCKED, exit 3 while checks run")
+    parser.add_argument("--recheck", metavar="EVIDENCE",
+                        help="with --ci-context: read an owner exception's evidence again; exit 0 unchanged, 3 otherwise")
     parser.add_argument("--full", action="store_true", help="print every report line")
     args = parser.parse_args(argv)
     # The hosted workflow reads the original head line and uses the original exit code.
-    if args.full or args.ci_context is not None or args.kinds or args.lane:
+    if args.full or args.ci_context is not None or args.recheck is not None or args.kinds or args.lane:
         return run_gate(args)
     output = io.StringIO()
     with redirect_stdout(output):
@@ -2270,6 +2364,13 @@ def run_gate(args):
     if not args.number.isdigit() or not re.fullmatch(r"[\w.-]+/[\w.-]+", args.repo):
         print("UNKNOWN expected a pull request number and --repo owner/name")
         return 2
+    if args.recheck is not None:
+        if args.ci_context is None:
+            print("UNKNOWN --recheck needs --ci-context")
+            return 2
+        same = exception_unchanged(args.recheck, args.number, args.repo, gh)
+        print("owner exception: unchanged" if same else "owner exception: it or its review changed or could not be read")
+        return 0 if same else 3
     print(f"repo {args.repo} pull request #{args.number}")
     gate_mode = "auto-merge" if args.auto_merge else "independent" if args.independent else "plain"
     pr = None
@@ -2294,15 +2395,18 @@ def run_gate(args):
         full_run = None
         light_level = None
         light_check = None
+        static_diagrams = False
         history = None if args.ci_context is not None else ledger_walk(args.repo) if mode else None
         if mode == "version":
             root, hosted = context
             can_write = writer_check(args.repo, permission)
             with release_objects(root) as git:
                 files_cache.append(local_compare(git, pr))
+                static_diagrams = (changes_diagrams(files_cache[0][0])
+                                   and diagram_policy_at(pr["baseRefOid"], git=git))
                 uncovered, coverage_lines = version_coverage(git, root, args.repo, pr, can_write,
                                                              independent=args.independent, history=history)
-                file_kinds, file_reasons = local_floor(git, files_cache[0][0])
+                file_kinds, file_reasons = local_floor(git, files_cache[0][0], static_diagrams=static_diagrams)
             coverage_lines.extend(f"note  uncovered commit: {oid[:12]}" for oid in uncovered)
             if not (args.lane or args.kinds):
                 units = open_pulls(args.repo, pr["headRefName"])
@@ -2318,7 +2422,10 @@ def run_gate(args):
                     light_level = unit_level(git, pr)
                     if light_level:
                         files_cache.append(local_compare(git, pr))
-                        light_floor = local_floor(git, files_cache[0][0]) if light_level == "Large" else (set(), [])
+                        static_diagrams = (changes_diagrams(files_cache[0][0])
+                                           and diagram_policy_at(pr["baseRefOid"], git=git))
+                        light_floor = (local_floor(git, files_cache[0][0], static_diagrams=static_diagrams)
+                                       if light_level == "Large" else (set(), []))
             if light_level:
                 def light_check():
                     return light_unit_checks(pr, args.repo, root, light_level, *files_cache[0], local_receipt,
@@ -2332,6 +2439,7 @@ def run_gate(args):
         def floor():
             """The review kinds the changed files need; a list that cannot be read is code + security (decision 1),
             except under --auto-merge, where an incomplete inventory is unknown (docs/specs/auto-merge.md)."""
+            nonlocal static_diagrams
             if mode == "version":
                 return version_floor(file_kinds, uncovered), ["version coverage", *file_reasons]
             if light_level:
@@ -2347,12 +2455,14 @@ def run_gate(args):
                 return set(CODE), ["unknown: the changed files could not be listed"]
             refs = {"base": files_cache[0][1], "head": pr["headRefOid"]}
             modes = {}
+            static_diagrams = changes_diagrams(files) and diagram_policy_at(pr.get("baseRefOid"), repo=args.repo)
 
             def file_mode(path, side):
                 if side not in modes:
                     modes[side] = tree_modes(args.repo, refs[side])
                 return modes[side].get(path)
-            kinds, reasons = required_kinds(files, lambda path, side: file_at(args.repo, path, refs[side]), file_mode)
+            kinds, reasons = required_kinds(files, lambda path, side: file_at(args.repo, path, refs[side]), file_mode,
+                                            static_diagrams=static_diagrams)
             return kinds - {"security"} if mode == "unit" else kinds, reasons
 
         if args.lane or args.kinds:
@@ -2365,7 +2475,7 @@ def run_gate(args):
                 print("security: at the version")
             for line in coverage_lines:
                 print(line)
-            note = diagram_note(files_cache[0][0]) if files_cache else None
+            note = diagram_note(files_cache[0][0], static_diagrams=static_diagrams) if files_cache else None
             if note:
                 print(note)
             if args.kinds:
@@ -2413,7 +2523,8 @@ def run_gate(args):
                              deferred=None if mode or args.ci_context is not None else deferred,
                              history=None if args.independent or args.ci_context is not None else
                              history if mode else ledger_walk(args.repo), mode=mode, full_run=full_run,
-                             version_root=root if mode == "version" else None, light_check=light_check)
+                             version_root=root if mode == "version" else None, light_check=light_check,
+                             hosted=args.ci_context is not None)
         if coverage_lines:
             lines[2:2] = coverage_lines
             ok = ok and not any(line.startswith("BLOCK ") for line in coverage_lines)
@@ -2427,19 +2538,27 @@ def run_gate(args):
             if problem:
                 lines.append(f"note  light unit: {problem}. The merge needs the owner's go.")
                 light_merge = False
-        note = diagram_note(files_cache[0][0]) if files_cache else None
+        note = diagram_note(files_cache[0][0], static_diagrams=static_diagrams) if files_cache else None
         if note:
             lines.append(note)
         if args.ci_context is None:  # the hosted status has no local ledger
             note = route_evidence_note(pr)
             if note:
                 lines.append(note)
-        if args.ci_context is not None and any(line.startswith("BLOCK ") and " owner exception " in line
-                                               for line in lines):
-            # The hosted status runs under the workflow's token, which names no owner, so it never counts an owner
-            # exception; such a pull request is merged by the owner by hand (docs/specs/review-scope.md D2).
-            lines.append("note  the hosted status cannot read the owner's login, so it counts no owner exception; "
-                         "the owner merges by hand after the local merge check")
+        evidence = None
+        if args.ci_context is not None:
+            snapshot = pr.get("exceptionSnapshot")
+            if ok and owner_exception_approval(lines):
+                evidence = hosted_evidence(pr, can_write, lines)
+                lines.append("note  the hosted status cannot see the local ledger, so the review's dispatch is unverified; "
+                             "the owner runs the local merge check right before merging by hand")
+                lines.append(f"exception evidence {evidence}" if evidence else
+                             "BLOCK owner exception: it or its review changed during the check")
+            elif (snapshot and snapshot["owner"] is None
+                  and any(line.startswith("BLOCK ") and " owner exception " in line for line in lines)):
+                # The workflow's token names no owner, so without the owner file it counts no exception.
+                lines.append("note  the hosted status cannot read the owner's login, so it counts no owner exception; "
+                             "the owner merges by hand after the local merge check")
         pending = not ok and args.ci_context is not None and checks_pending(pr)
         if not ok and not pending:
             count = rework_rounds(pr["comments"], can_write)
@@ -2455,6 +2574,13 @@ def run_gate(args):
     if pending:
         print("MERGE PENDING: hosted checks are still running")
         return 3
+    if args.ci_context is not None and ok and owner_exception_approval(lines):
+        if evidence is None:
+            print("MERGE PENDING: the owner exception or its review changed during the check")
+            return 3
+        # Its own exit code: the workflow posts success only after `--recheck` (docs/specs/hosted-exceptions.md).
+        print("MERGE OWNER ONLY: a review counts only as an owner exception; the owner merges by hand")
+        return 4
     # A review that counts only as an owner exception is manual-only evidence: under --independent (the away merge
     # gate) and --auto-merge it is never MERGE OK and records no away receipt (docs/specs/review-scope.md D1 rule 4).
     owner_only = ok and args.independent and owner_exception_approval(lines)
@@ -2481,7 +2607,8 @@ def run_gate(args):
         if value != "on":
             print("AUTO-MERGE NO: ask the owner")
             return 1
-        for note in merge_order_notes(args.repo, args.number, changed_files(), can_write, pr.get("baseRefName")):
+        for note in merge_order_notes(args.repo, args.number, changed_files(), can_write, pr.get("baseRefName"),
+                                      static_diagrams=static_diagrams):
             print(note)
         print("AUTO-MERGE OK: merge pinned to the head above without asking")
     if light_merge:

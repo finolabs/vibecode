@@ -864,6 +864,36 @@ from tests import test_matrix_writer as matrix_fixtures
 
 
 class MachineSettingsDiscovery(matrix_fixtures.Base):
+    def test_preview_and_apply_show_and_keep_local_gateway(self):
+        self.set_host(matrix_fixtures.BARE)
+        install = {'levels': [1, 5], 'gateway': ['vendor-test'], 'local': True}
+        payload = {'installs': {'codex': {'levels': [1, 5]}, 'claudegw': install}, 'rows': {}}
+        out, token = self.preview(payload)
+        self.assertIn('local gateways: claudegw\n', out)
+        code, _, err = self.cli('apply', '--cells', self.cells(payload), '--yes', token)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(json.loads(self.matrix.read_bytes())['installs']['claudegw'], install)
+        out, token = self.preview({'rows': {}})
+        self.assertIn('local gateways: claudegw\n', out)
+        code, _, err = self.cli('apply', '--cells', self.cells({'rows': {}}), '--yes', token)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(json.loads(self.matrix.read_bytes())['installs']['claudegw'], install)
+
+    def test_conversion_keeps_a_filed_local_gateway(self):
+        from tests.decision_matrix_fixture import host
+
+        self.set_host(host(['claude: levels 1-5', 'codex: levels 1-5', 'claudegw: levels 1-5']))
+        install = {'levels': [1, 5], 'gateway': ['vendor-test'], 'local': True}
+        self.matrix.write_text(json.dumps({'schema': 1, 'consent': matrix_fixtures.TODAY,
+                                          'installs': {'claudegw': install}, 'rows': {}}))
+        self.matrix.chmod(0o600)
+        code, out, err = self.cli('convert')
+        self.assertEqual(code, 0, err)
+        self.assertIn('local gateways: claudegw\n', out)
+        code, _, err = self.cli('convert', '--yes', self.token(out))
+        self.assertEqual(code, 0, err)
+        self.assertEqual(json.loads(self.matrix.read_bytes())['installs']['claudegw'], install)
+
     def convert_settings_fixture(self):
         from datetime import date
         transaction = self.writer.writer.transact

@@ -1269,6 +1269,20 @@ class FunctionDispatchEnvironmentTest(unittest.TestCase):
         self.assertEqual(self.run_function('## Delegate environment\n- claude: LEVELS_SYNTH_NAME\n'), ['state:set'])
 
 
+class GatewayDispatchDocumentationTest(unittest.TestCase):
+    def test_documented_gateway_argv_passes_the_wrapper_program_check(self):
+        text = (ROOT / 'skills/delegate/references/agents/claude-code.md').read_text()
+        gateway = next(line for line in text.splitlines() if line.startswith('- **Gateway'))
+        recipe, = re.findall(r'`([^`]+ --model MODEL [^`]+)`', gateway)
+        argv = shlex.split(recipe)
+        program = '/synthetic/bin/claude'
+        with mock.patch.object(quota_probe, 'checked_program', return_value=(program, [program])) as lookup:
+            self.assertEqual(delegate_env.check_dispatch_program('claude', argv), (program, [program]))
+        lookup.assert_called_once_with('claude')
+        self.assertIn('`--claude-config-dir <folder>`', gateway)
+        self.assertEqual(argv, ['claude', '--model', 'MODEL', '--effort', 'EFFORT', '-p', '{brief}'])
+
+
 if __name__ == '__main__':
     unittest.main()
 

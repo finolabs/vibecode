@@ -61,6 +61,12 @@ ON_VIEWS = {
 
 
 class SettingsStatesE2a(E2aRoot):
+    def setUp(self):
+        super().setUp()
+        cores = mock.patch.object(os, "cpu_count", return_value=15)
+        cores.start()
+        self.addCleanup(cores.stop)
+
     def assert_states(self, snap, state, expected):
         actual = views(snap)
         for area, value in expected.items():

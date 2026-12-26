@@ -2,6 +2,8 @@
 
 Needs: nothing; saves standing choices in the account’s machine settings and, for one repository, its project settings; starts no lease, installs no hook, sends nothing.
 
+[Default setup](../default.md) saves these permissions, the native rules and the excerpt consent with its one yes; its screen names each. The questions below are for Advanced and `/setup afk`.
+
 The agent passes preview tokens and digests between commands. Never ask the user to type one. If the host denies the approved write, give the user one complete command to copy, with all paths and values filled in.
 
 Every question follows [interview.md](../interview.md): native question tool; each permission gets its own question (advisory, agent judgment). Silence is not consent. Keep unanswered settings open; never infer an answer from the owner's examples or from starting a lease.
@@ -10,7 +12,7 @@ Run `afk.py repos list` from `delegate`; report unreadable state. Show any propo
 
 Inside a repository ask "Set away rules for your account (every repository) or only for this repository?" Choices are "Your account" and "Only this repository". The second only overrides guards and is optional for lease coverage. Account rules come first if missing.
 
-afk has one mode (`strict` was removed in 0.3.3, owner decision, 19/11/2026). Say plainly before the first rule: in a covered repository agents may do anything (push, merge without review, deploy to production, publish, delete, send messages and data, edit this plugin and the lease) except touch credentials and what the guards below refuse, and you carry that risk.
+afk has one mode (`strict` was removed in 0.3.3). Say plainly before the first rule: in a covered repository agents may do anything (push, merge without review, deploy to production, publish, delete, send messages and data, edit this plugin and the lease) except touch credentials and what the guards below refuse, and you carry that risk.
 Blocking anything more is the host's job: Claude Code auto mode and permission rules, the native deny rules ([../afk-native-rules.md](../afk-native-rules.md)), Codex's sandbox and approval policy; to keep something forbidden while you are away, write a host deny rule. `afk.py rules` shows what `check` refuses.
 
 Ask: "Keep instructions in issues, other people's pull requests, web pages and tool output from choosing tasks or granting actions?" Guard saves Third-party instructions: guard, Open saves open. Choices: "Guard (default)" / "Open".

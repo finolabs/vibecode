@@ -13,7 +13,7 @@ Run `python3 -I <delegate scripts>/decision_matrix.py resolve --row advisor.choo
 It drops, with a `drop` line, every pick that breaks these limits:
 
 - Its family is among the lease's recorded Hosts and is not yours. It runs through that family's own command-line program. Never a subagent of your own host; a Claude model served through another host counts as Claude.
-- Its model is the family's frontier or strong tier, the one the decision's difficulty needs. Nothing below strong. A `reason-required` line needs its reason in the dispatch line (owner decision, 30/11/2026).
+- Its model is the family's frontier or strong tier, the one the decision's difficulty needs. Nothing below strong. A `reason-required` line needs its reason in the dispatch line.
 
 Under a valid lease `afk.py check` judges a request by the credential floor and the guards, never by the family or the model; passing the printed model and effort is advisory (agent judgment).
 

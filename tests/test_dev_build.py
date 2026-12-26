@@ -86,7 +86,7 @@ class ReleaseFlowSettingsTest(ReleaseFlowFixture):
     def test_start_line_uses_effective_fixed_words_and_is_absent_for_workers(self):
         self.install(document(release_flow={'release_branch': True, 'dev_build': False}))
         hook = module('release_session_test', ROOT / 'scripts/session_start.py')
-        line = 'Release flow: release branch on, dev build off'
+        line = 'Release flow: release branch on'
         self.assertEqual(hook.state_block().splitlines().count(line), 1)
         with mock.patch.dict(os.environ, {'FNL_DISPATCH_ID': 'd20261204-020002-ad87', 'FNL_RUN_ROLE': 'worker'}):
             with redirect_stdout(io.StringIO()) as out:

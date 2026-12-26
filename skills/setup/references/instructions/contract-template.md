@@ -49,8 +49,8 @@ Each rule line says who enforces it: a host setting, a hook, the review gate, or
 
 ## 6. Knowledge base (optional)
 
-- Where durable notes live (a knowledge base such as Orrery, an Obsidian vault, a docs repository) and the only approved way to access them.
-- Which single knowledge base agents use (Orrery where available, or an Obsidian vault), and that any other store is retired from agent use.
+- Where durable notes live in the knowledge base you already use, and the only approved way to access them.
+- Which single store agents use for shared knowledge. Retire any other knowledge base from agent use.
 - What gets written back, and where decisions and lessons go. `tidy` "Remember or recall" covers the practice; the contract holds only the user's stores and access rules.
 
 ## 7. Evaluators and external services (optional)

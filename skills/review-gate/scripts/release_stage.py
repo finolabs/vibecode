@@ -253,7 +253,8 @@ def inspect(root, repo, settings, report, over=None):
             with data_root.data_folder(f"{test_summary.BATCHES}/{test_summary.checkout_code(str(root))}", private=True):
                 pass
         except FileNotFoundError:
-            return "unknown", "the batch receipt folder is missing", None
+            return ("unknown", "the batch receipt folder is missing",
+                    "Run `heavy_run.py run --batch` with the full test module list at this head.")
         return "version-test", "a clean full test run at this head", None
     if release is None:
         return "version-security", "a release pull request", "Open the release pull request and request security."
@@ -262,16 +263,18 @@ def inspect(root, repo, settings, report, over=None):
         return "version-security", missing_part, None if pr["isDraft"] else "Request the remaining security review."
     with gate.release_objects(root) as git:
         uncovered, _ = gate.version_coverage(git, root, repo, pr, can_write, history=history)
+        file_kinds, _ = gate.local_floor(git, files)
     report["counts"]["uncovered"] = len(uncovered)
-    security, _, _, _ = gate.evaluate_reviews(pr, can_write, {"security"}, history=history, version_root=root)
-    if not security and rework:
+    kinds = gate.review_kinds(pr, gate.version_floor(file_kinds, uncovered), True, version=True)
+    missing_kinds = [kind for kind in gate.KIND_ORDER if kind in kinds and not gate.evaluate_reviews(
+        pr, can_write, {kind}, history=history, version_root=root)[0]]
+    if "security" in missing_kinds and rework:
         return "security-fix", "rulings on the open security findings", None
-    if uncovered:
-        code, _, _, _ = gate.evaluate_reviews(pr, can_write, {"code"}, history=history)
-        if not code:
-            return "version-security", "code review of uncovered commits", "Request code review for the uncovered commits."
-    if not security or pr["isDraft"]:
-        return "version-security", "a counted security approval" if not security else "a ready release pull request", None
+    if missing_kinds:
+        action = None if pr["isDraft"] else "Request the remaining reviews at this head."
+        return "version-security", f"counted approvals for {', '.join(missing_kinds)}", action
+    if pr["isDraft"]:
+        return "version-security", "a ready release pull request", None
     return "release", "none", None
 
 

@@ -65,9 +65,10 @@ class Base(unittest.TestCase):
     def heavy(self, state='free', orphan=False, waiting=0):
         fd = os.open(os.devnull, os.O_RDONLY)
         self.addCleanup(os.close, fd)
-        for name, value in (('lock_state', lambda: state), ('open_lock', lambda: os.dup(fd)),
+        for name, value in (('lock_state', lambda name=heavy.LOCK_NAME: state if name == heavy.LOCK_NAME else 'free'),
+                            ('open_record', lambda name: os.dup(fd) if name == heavy.LOCK_NAME else None),
                             ('previous_group_running', lambda _fd: orphan), ('waiting_count', lambda: waiting),
-                            ('holder', lambda: None)):
+                            ('holder', lambda name: None)):
             patcher = mock.patch.object(heavy, name, value)
             patcher.start()
             self.addCleanup(patcher.stop)
@@ -235,10 +236,27 @@ class StatusTest(Base):
         self.heavy(state='held')
         self.assertIn('owner unknown', self.status())
         record = {'label': 'build', 'pid': 123, 'started': int(time.time()) - 60, 'deadline': int(time.time()) + 600}
-        with mock.patch.object(heavy, 'holder', lambda: record):
+        with mock.patch.object(heavy, 'holder', lambda name: record):
             out = self.status()
         self.assertIn('label: build', out)
         self.assertIn('pid: 123', out)
+
+    def test_second_heavy_lock_reports_its_owner_and_blocks(self):
+        record = {'label': 'second build', 'pid': 456, 'started': int(time.time()) - 60,
+                  'deadline': int(time.time()) + 600}
+        for primary in ('free', 'held'):
+            with self.subTest(primary=primary):
+                self.heavy(state=primary, waiting=1 + (primary == 'held'))
+                with mock.patch.object(heavy, 'lock_state',
+                                       lambda name=heavy.LOCK_NAME: primary if name == heavy.LOCK_NAME else 'held'), \
+                        mock.patch.object(heavy, 'holder',
+                                          lambda name=heavy.LOCK_NAME: record if name == heavy.SECOND_NAME else None):
+                    out = self.status()
+                self.assertIn('second heavy lock: held', out)
+                self.assertIn('label: second build', out)
+                self.assertIn('pid: 456', out)
+                self.assertIn('waiting: about 0', out)
+                self.assertIn('verdict: blocked:', out)
 
     def test_each_run_reports_how_many_checkpoints_it_checked(self):
         self.cli('start')

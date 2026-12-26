@@ -233,6 +233,34 @@ class SelfTestTest(shared.SandboxFixture):
                     time.sleep(0.05)
                 self.assertFalse(self.alive(pid), 'a process of the group still runs')
 
+    def test_the_group_is_signalled_while_its_leader_is_unreaped(self):
+        # A reaped leader's id may already belong to another process.
+        started, states = [], []
+        popen, killpg = st.subprocess.Popen, st.os.killpg
+
+        def spawn(*args, **kwargs):
+            started.append(popen(*args, **kwargs))
+            return started[-1]
+
+        def signalled(pid, number):
+            states.append((pid == started[-1].pid, started[-1].returncode))
+            return killpg(pid, number)
+        with mock.patch.object(st.subprocess, 'Popen', side_effect=spawn), \
+                mock.patch.object(st.os, 'killpg', side_effect=signalled):
+            for code in ('print("done")', 'import os, time; os.close(1); time.sleep(0.3)', 'import time; time.sleep(30)'):
+                with self.subTest(code=code):
+                    self.call(code, seconds=1)
+                    self.assertEqual(states.pop(), (True, None))
+                    self.assertEqual(states, [])
+                    self.assertIsNotNone(started[-1].returncode)  # reaped afterwards
+
+    def test_a_leader_that_closed_its_output_may_finish_its_work(self):
+        note = self.base / 'finished'
+        late = f'import os, time; os.write(1, b"x"); os.close(1); time.sleep(0.5); open({str(note)!r}, "w").close()'
+        self.assertEqual(self.call(late), b'x')
+        self.assertTrue(note.exists())
+        self.assertIsNone(self.call('import os, time; os.close(1); time.sleep(30)', seconds=0.5))
+
     @staticmethod
     def alive(pid):
         try:

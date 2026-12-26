@@ -170,6 +170,17 @@ class DriftCheckTest(unittest.TestCase):
         outcome = self.run_check('--head', 'v1.2.4')
         self.assertEqual((outcome.returncode, outcome.stdout), (0, 'drift ok (2, 15)\n'), outcome.stderr)
 
+    def test_release_merge_matches_release_head_before_tagging(self):
+        self.record()
+        release = self.run_check('--head', 'dev/v1.2.4')
+        self.assertEqual((release.returncode, release.stdout), (0, 'drift ok (2, 15)\n'))
+        self.git('checkout', '-qb', 'main', 'v1.2.3')
+        self.git('merge', '-q', '--no-ff', '-m',
+                 'Merge pull request #12 from example/dev/v1.2.4', 'dev/v1.2.4')
+        merged = self.run_check()
+        self.assertEqual((merged.returncode, merged.stdout, merged.stderr),
+                         (release.returncode, release.stdout, release.stderr))
+
     def test_workflow_identifies_release_pr_and_propagates_failure(self):
         workflow = WORKFLOW.read_text(encoding='utf-8')
         classify = re.search(r'id: release-base\n.*?run: \|\n((?: {10}[^\n]*\n)+)', workflow, re.S)[1]

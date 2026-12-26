@@ -5,18 +5,18 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from tests.merge_check_fixture import HEAD, OLD, comment, fam, marker, mc, pr, reviewed
+from tests.merge_check_fixture import HEAD, OLD, comment, fam, github, marker, mc, owner_answer, pr, reviewed
 
 
 class AutoMergeFlagTest(unittest.TestCase):
     """--auto-merge: AUTO-MERGE OK only on MERGE OK with the setting on; blocked keeps its own answer."""
 
     def main(self, data, *extra, setting=("on", "project"), receipt=None,
-             families=fam("claude", posted={"codex"}),
+             families=fam("claude", posted={"codex"}), graph=None,
              compare=lambda repo, base, head: ([{"filename": "x.py", "status": "modified"}], OLD)):
         data = dict(data, baseRefOid=OLD)
         out = __import__("io").StringIO()
-        with patch.object(mc, "gh", return_value=json.dumps(data)), \
+        with patch.object(mc, "gh", github(data, graph)), \
                 patch.object(mc, "adoption_at", return_value=(False, False)), \
                 patch.object(mc, "permission", return_value=True), \
                 patch.object(mc, "local_receipt", lambda head, repo: receipt), \
@@ -185,7 +185,7 @@ class OwnerExceptionMergeTest(unittest.TestCase):
                     comment(marker("security", "APPROVE") + "\nReviewer: antigravity model=synthetic\nreport")]
         with self.login(), patch.object(mc, "away_receipt", return_value=True) as away:
             out = __import__("io").StringIO()
-            with patch.object(mc, "gh", return_value=json.dumps(dict(pr(comments=comments), baseRefOid=OLD))), \
+            with patch.object(mc, "gh", github(dict(pr(comments=comments), baseRefOid=OLD))), \
                     patch.object(mc, "adoption_at", return_value=(False, False)), \
                     patch.object(mc, "permission", return_value=True), \
                     patch.object(mc, "compare", return_value=([{"filename": "x.py", "status": "modified"}], OLD)), \
@@ -251,6 +251,50 @@ class OwnerExceptionMergeTest(unittest.TestCase):
         self.assertIn("BLOCK code review: comment 301 is no owner exception", out)
         self.assertIn("note  the hosted status cannot read the owner's login, so it counts no owner exception; the "
                       "owner merges by hand after the local merge check", out)
+
+    def test_a_default_branch_with_the_owner_file_needs_the_login_and_the_id(self):
+        # docs/specs/hosted-exceptions.md rule 6.
+        data = pr(comments=[exception_note(301), excepted(301), self.security()])
+        refused = "BLOCK code review: comment 301 is no owner exception for this kind, head and reviewer by the host CLI's login"
+        named = "its author is not the account .github/merge-check-owner names"
+        for login, graph, reason in (
+                ("owner", owner_answer(data, "1001\n"), None),
+                ("owner", owner_answer(data, "1002\n"), named),
+                ("bot-reviewer", owner_answer(data, "1001\n"), "its author is not that login"),
+                (None, owner_answer(data, "1001\n"), "the login could not be read"),
+                ("owner", owner_answer(data, "owner\n"), "does not hold one GitHub user ID"),
+                ("owner", mc.Unknown("gh api failed: HTTP 502"), "gh api failed"),
+                ("owner", owner_answer(data, "1002\n", base="release"), None),  # another base: nothing changes
+                ("owner", owner_answer(data), None)):  # no file: nothing changes
+            with self.subTest(login=login, reason=reason), self.login(login):
+                code, out, _ = self.main(data, "--independent", families=exception_families(), graph=graph)
+                self.assertEqual(code, 1, out)
+                if reason:
+                    self.assertIn(refused, out)
+                    self.assertIn(reason, out)
+                else:
+                    self.assertTrue(out.rstrip().endswith(self.OWNER_ONLY), out)
+
+    def test_auto_merge_and_the_away_gate_refuse_where_the_hosted_check_counts_the_exception(self):
+        # docs/specs/hosted-exceptions.md rule 7; the local check still needs the dispatch that recorded it.
+        data = pr(comments=[exception_note(301), excepted(301), self.security()])
+        graph = owner_answer(data, "1001\n")
+        self.assertEqual(self.main(data, "--ci-context", "merge-check", graph=graph)[0], 4)
+        with self.login():
+            for flag in ("--independent", "--auto-merge"):
+                with self.subTest(flag=flag):
+                    code, out, effective = self.main(data, flag, families=exception_families(), graph=graph)
+                    self.assertEqual(code, 1, out)
+                    self.assertIn(self.OWNER_ONLY, out)
+                    self.assertNotIn("MERGE OK", out)
+                    self.away.assert_not_called()
+                    effective.assert_not_called()
+                    code, out, _ = self.main(data, flag, families=exception_families(recorded=None), graph=graph)
+                    self.assertIn("its review dispatch recorded no owner exception 301", out)
+            with patch.object(mc, "ledger_walk", return_value=lambda *_: False):  # the plain check: no such dispatch
+                code, out, _ = self.main(data, graph=graph)
+        self.assertEqual(code, 1, out)
+        self.assertIn("is not recorded by a review dispatch in the local ledger", out)
 
     def test_a_clean_base_merge_never_carries_an_exception_review(self):
         # The approval under exception 301 named OLD; a base merge review carry accepts made HEAD.

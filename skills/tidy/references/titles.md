@@ -51,8 +51,14 @@ A title starts with one emoji for the kind of work the session is doing now. Pic
 | 🧠 | knowledge, memory, decisions |
 | 🧹 | cleanup, wrap-up, handover |
 
-Use only these, so a user learns the set. Hosts without titles skip the emoji: the ledger label and log file names stay plain text, and a slug is ASCII only (below).
+Use only these, so a user learns the set. For hosts without session titles, use the ledger label and log file names, and a slug is ASCII only.
 
-Where a run's label goes (the `label:` line that `ledger.py start --details` prints; its `log:` line is the stem of the run's log files): Claude Code's Agent tool takes it in `description`, and a background Bash command in its `description`; a headless `claude -p` run takes `-n "<label>"`, which `delegate_env.py` adds itself for the forms it covers; `codex exec` takes no name, so the label is the Bash `description` and the log file names; Antigravity runs group with `--project <name>` and carry the label in the same two places. The ledger `--task` holds only the scope and activity, because `ledger.py start` adds the runner and project itself.
+## Background names
 
-Log and output files for a delegated run are named `<ledger id>-<slug>`; its brief, written before the ledger records the dispatch, is `<slug>.md`. The slug is a short form of the task label the agent writes itself: lowercase `a-z`, `0-9` and `-`, at most 40 characters, never copied from an issue or pull request title. The same name works on every host, with or without titles.
+Delegated runs use `<shape> <model>: <task> · <install> · <project>`, for example `▣ sol: PR 7 code review · primary · demo`. The shape marks the family and model. Omit the install segment if absent. Keep the activity in `--task`.
+
+Copy the label and log stem from `ledger.py start --details` verbatim. Claude Code takes the label in the Bash or Agent `description`. The wrapper adds `-n "<label>"` to covered `claude -p` runs. On other hosts use their background description field.
+
+Plain background commands use an English role verb and the distinguishing words first in the user's language: `test: PR 7 deep JSON`, `wait: quota block ends 15:10`, `build: docs preview`, `merge: PR 7`. Skip the shape. This is advisory.
+
+Log and output files for a delegated run are named `<ledger id>-<slug>`; its brief, written before the ledger records the dispatch, is `<slug>.md`. The slug is a short form of the task label the agent writes itself: lowercase `a-z`, `0-9` and `-`, at most 40 characters, never copied from an issue or pull request title.

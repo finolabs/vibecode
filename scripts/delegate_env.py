@@ -518,7 +518,8 @@ def run_name_argv(family, argv, ident):
         start = starts[0]
         if not all(isinstance(start.get(key), str) for key in ('agent', 'model', 'project', 'task')):
             return argv
-        label = run_label(start['agent'], start['model'], start['project'], start['task'])
+        label = run_label(start['agent'], start['model'], start['project'], start['task'], start.get('install'),
+                          gateway=start.get('gateway') is True)
         begin = claude_arguments_start(argv)
         if begin is None:
             return argv

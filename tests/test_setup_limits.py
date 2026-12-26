@@ -280,7 +280,7 @@ class ConsentInventoryTests(unittest.TestCase):
         self.assertIn("(../afk-decisions.md)", feature)
         self.assertNotRegex(text, r"(?m)^\| ")  # the categories table went with `strict`
         self.assertNotIn("--non-production-target", text)
-        self.assertIn("Ask separately, never combined with another question", text)
+        self.assertIn("In Advanced, ask separately, never combined with another question", text)
 
     def test_every_consent_sentence_appears_once_in_its_home(self):
         texts = {path: path.read_text() for path in MARKDOWN}
@@ -333,7 +333,7 @@ class ConsentInventoryTests(unittest.TestCase):
             self.assertTrue((REFS / home).is_file(), home)
         self.assertIn("only when it can work here and no answer is recorded", grants)
         self.assertIn("a recorded decline counts", grants)
-        self.assertIn("request only; never offered", grants)
+        self.assertIn("in Default; else request only", grants)
         project = grants.split("`/setup project` asks:", 1)[1]
         for number in ("G5", "G11"):
             self.assertIn(number, project)
@@ -696,9 +696,9 @@ class SimpleSetupContractTests(unittest.TestCase):
         self.assertIn("G24 on GitHub with checks and no workflow (`features/verify.md`)", project)
         self.assertIn("G24, asked in `/setup project` on GitHub with checks and no workflow, else on request",
                       (REFS / "features/verify.md").read_text())
-        # Code B6: an explicit request, the word or a sentence, opens G27 at either scope; it is never offered.
+        # Code B6: an explicit request, the word or a sentence, opens G27 at either scope; Advanced never offers it.
         self.assertIn("G27", project)
-        self.assertIn("Asked only on an explicit request, `/setup auto-merge` or a sentence asking for auto-merge, at either scope",
+        self.assertIn("In Advanced, asked only on an explicit request, `/setup auto-merge` or a sentence asking for auto-merge, at either scope",
                       (REFS / "features/auto-merge.md").read_text())
 
     def test_table_block_holds_no_posting_authority(self):
@@ -973,12 +973,90 @@ class DefaultSetupTest(unittest.TestCase):
             "Fix rounds", "Model choice", "Parallel runs", "Planning", "Delegation and auto gate",
             "Quota probe", "Load guard", "Heavy-job gate", "Instruction check", "Project progress",
             "Shared sandbox", "Compaction stop", "Token saver",
+            "Auto-merge into the default branch", "Review posting", "Same-family security fallback", "afk permissions",
         ])
-        for name in ("Usage metrics", "Shorten tool output", "Same-family security fallback",
-                     "Review posting", "afk", "Auto-merge into the default branch"):
+        for name in ("Usage metrics", "Shorten tool output"):
             self.assertNotIn(name, show)
         self.assertIn("usable second agent and an eligible reviewer", guide)
         self.assertIn("Default or Advanced", (SKILL / "SKILL.md").read_text())
+
+    def default_parts(self):
+        guide = (REFS / "default.md").read_text()
+        rows = {}
+        for line in section(guide, "## One screen", "## Save the approved screen").splitlines():
+            if line.startswith("| "):
+                name, *cells = [cell.strip() for cell in line.strip("|").split("|")]
+                rows[name] = cells
+        return guide, rows, guide.split("## Save the approved screen", 1)[1]
+
+    def test_setup_offers_exactly_default_and_advanced(self):
+        skill = (SKILL / "SKILL.md").read_text()
+        self.assertIn("Ask “Default or Advanced?” for `/setup` and `/setup project`.", skill)
+        offer = next(line for line in skill.splitlines() if line.startswith("Ask “Default or Advanced?”"))
+        self.assertEqual(re.findall(r"“(Default \(recommended\)|Advanced)”", offer), ["Default (recommended)", "Advanced"])
+
+    def test_default_grants_name_what_they_allow_their_condition_and_undo(self):
+        guide, rows, _ = self.default_parts()
+        wanted = {
+            "Auto-merge into the default branch": (("without asking you", "`AUTO-MERGE OK`", "second model family that can review",
+                                                    "required reviews, tests and hosted checks at that exact head"), "/setup auto-merge"),
+            "Review posting": (("post its own reviews", "each family", "`/setup project`"), "posting"),
+            "Same-family security fallback": (("Needs auto-merge on", "every other family is shown out of quota"), "/setup"),
+            "afk permissions": (("only when you type `/afk start`", "deny rules", "excerpts", "deploy", "delete"), "/setup afk"),
+        }
+        for name, (phrases, undo) in wanted.items():
+            with self.subTest(grant=name):
+                for phrase in phrases:
+                    self.assertIn(phrase, rows[name][0])
+                self.assertIn(undo, rows[name][1])
+        self.assertIn("Auto-merge and the same-family security fallback stay off: "
+                      "no second model family that can review is set up here.", guide)
+
+    def test_default_lists_what_always_asks(self):
+        guide, _, _ = self.default_parts()
+        self.assertIn("These always ask the user, in both modes: entering or changing secrets, spending money, publishing a "
+                      "release, a version tag, making a repository public, deleting what cannot be recovered, and what the "
+                      "product should do. Usage metrics stay a question of their own.", guide)
+        self.assertIn("A repository keeps its own stricter rules, and a host's own permission prompts stay in force.", guide)
+
+    def test_default_grants_are_saved_by_the_existing_writers_after_the_one_yes(self):
+        _, _, save = self.default_parts()
+        for words in ("settings_setup.py set reviews", "--approve reviews.auto_merge",
+                      "--approve reviews.same_family_security_fallback", "agy_rules_setup.py", "instructions_write.py",
+                      "settings_setup.py set review_posting", "`unverified`", "afk_setup.py preview",
+                      "--excerpts-leave-the-machine yes", "afk_native_rules.py preview", "No makes no changes"):
+            self.assertIn(words, save)
+        # A project's own answer outlives a user-scope yes, and an earlier no yields only to a yes that shows it.
+        self.assertIn("Leave an existing project `auto-merge` key as it is", save)
+        self.assertIn("earlier no", save)
+
+    def test_no_shipped_text_says_default_leaves_the_grants_out(self):
+        stale = re.compile(r"Default grants no usage metrics, same-family|Never set auto-merge here|"
+                           r"[Aa]uto-merge is never offered|request only; never offered|never offered in a setup table|"
+                           r"nor usage metrics, the same-family security fallback, review posting|"
+                           r"separate auto-merge permission are outside the Default approval")
+        paths = [ROOT / "README.md", ROOT / "PRIVACY.md", ROOT / "CLAUDE.md", ROOT / "docs/specs/setup-default.md",
+                 ROOT / "docs/how-it-compares.md", *(ROOT / "skills").rglob("*.md")]
+        self.assertEqual([str(path.relative_to(ROOT)) for path in paths if stale.search(path.read_text())], [])
+
+    def test_repository_rules_hold_the_approved_text(self):
+        rules = (ROOT / "CLAUDE.md").read_text()
+        for text in (
+            "The same yes covers auto-merge into the default branch, review posting, the same-family security fallback and "
+            "the afk permissions when the screen lists them, each with what it allows and how to turn it off (owner decision, "
+            "26/12/2026). The yes never covers what the screen does not list, nor usage metrics. An afk lease still starts "
+            "only when the user types it.",
+            "with its own consent question and a shown preview or with the one yes of the Default setup",
+            "asked in `setup` with its own neutral question and a preview or with the one yes of the Default setup",
+        ):
+            self.assertEqual(rules.count(text), 1, text)
+
+    def test_upgrade_note_names_setup_and_changes_nothing(self):
+        notes = json.loads((ROOT / "skills/update/references/upgrades.json").read_text())
+        items = next(entry["items"] for entry in notes["versions"] if entry["version"] == "0.4.4")
+        note = [item for item in items if item["id"] == "0.4.4/default-autonomy"]
+        self.assertEqual([item["kind"] for item in note], ["info"])
+        self.assertIn("Nothing turned on: run /setup.", note[0]["text"])
 
     def test_default_screen_lists_token_saver_and_apply_writes_output_cut(self):
         guide = (REFS / "default.md").read_text()

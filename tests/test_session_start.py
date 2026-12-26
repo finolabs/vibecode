@@ -89,6 +89,18 @@ class SessionStartTest(SyntheticStateTest):
         self.assertEqual(code, 0)
         return out.getvalue().encode(), snapshot
 
+    def test_release_flow_names_dev_build_only_when_on(self):
+        import project_store
+
+        repo = self.root / "repo"
+        (repo / ".git").mkdir(parents=True)
+        project_store.write_setting(repo, "release-branch", "on")
+        for build, suffix in (("on", ", dev build on"), ("off", "")):
+            with self.subTest(build=build):
+                project_store.write_setting(repo, "dev-build", build)
+                self.assertEqual(hook.release_flow_line(str(repo)),
+                                 "Release flow: release branch on" + suffix + "\n")
+
     def test_saved_release_stage_at_start_and_after_compaction(self):
         import project_store
         from tests.test_token_budget import size
@@ -123,7 +135,7 @@ class SessionStartTest(SyntheticStateTest):
                 ref.unlink()
                 (git / "packed-refs").write_text("b" * 40 + " refs/heads/dev/v1.2.3\n")
                 self.assertIn("0m old", hook.release_flow_line())
-                baseline = "Release flow: release branch on, dev build off\n"
+                baseline = "Release flow: release branch on\n"
                 for invalid in (b"{}", b"[", b"x" * 4097, json.dumps(dict(stage, stage="bad\nline")).encode()):
                     self.dr.atomic_write(folder, name, invalid)
                     self.assertEqual(hook.release_flow_line(), baseline)
@@ -370,7 +382,7 @@ class SessionStartTest(SyntheticStateTest):
         self.assertTrue(heading)
         excerpt, notice = rest.split("\n", 1)[1].rsplit("\nHandover incomplete: ", 1)
         shown = len(excerpt.encode())
-        self.assertEqual(shown, 4436)  # Measured at 5627b4cd with this read command.
+        self.assertEqual(shown, 4814)  # The shorter session-title rule leaves more room for the excerpt.
         self.assertTrue(body.startswith(excerpt))
         self.assertEqual(notice, f"{shown} of 7020 bytes shown. Read all: {command}\n")
 

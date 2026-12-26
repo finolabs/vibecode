@@ -13,7 +13,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from tests.merge_check_fixture import FAKE_GH, HEAD, OLD, Posted, comment, marker, pr, report
+from tests.merge_check_fixture import FAKE_GH, HEAD, OLD, Posted, comment, marker, owner_answer, pr, report
 
 SCRIPT = Path(__file__).resolve().parent.parent / "skills/review-gate/scripts/review_brief.py"
 spec = importlib.util.spec_from_file_location("review_brief", SCRIPT)
@@ -46,12 +46,14 @@ def approved(*kinds, family="codex", head=HEAD):
 
 class BriefTest(unittest.TestCase):
     def run_brief(self, names, kinds, comments=(), fams=None, host="", carry=None, changes=10, data=None, head=HEAD,
-                  rounds=None, extra=()):
+                  rounds=None, extra=(), base_context=None):
         data = data or dict(pr(comments=list(comments)), baseRefOid=OLD)
         answers = {"pr": json.dumps(data), "api": json.dumps(compare(names, changes))}
+        graph = json.dumps(owner_answer(data))  # no owner file (docs/specs/hosted-exceptions.md)
         out = io.StringIO()
-        with patch.object(mc, "gh", side_effect=lambda *args: answers[args[0]]), \
+        with patch.object(mc, "gh", side_effect=lambda *args: graph if args[1] == "graphql" else answers[args[0]]), \
              patch.object(mc, "adoption_at", return_value=(False, False)), \
+             patch.object(mc, "hosted_context", side_effect=lambda repo, ref: (base_context or {}).get(ref, ())), \
              patch.object(mc, "permission", return_value=True), \
              patch.object(mc, "tree_modes", return_value={name: "100644" for name in names}), \
              patch.object(mc, "independent_families", return_value=fams if fams is not None else families()), \
@@ -323,7 +325,13 @@ class BriefTest(unittest.TestCase):
         self.assertEqual(self.lint(text), [])
 
     def test_version_review_stage_allows_docs_and_ui_sections(self):
-        code, text = self.run_brief(["docs/diagrams/overview.html"], "docs,ui")
+        name = "docs/diagrams/overview.html"
+        code, text = self.run_brief([name], "code,security",
+                                    base_context={HEAD: [("CLAUDE.md", "Diagram sources: static")]})
+        self.assertEqual(code, 0, text)
+        self.assertIn(f'- `"{name}"`', text)
+        code, text = self.run_brief([name], "docs,ui",
+                                    base_context={OLD: [("CLAUDE.md", "Diagram sources: static")]})
         self.assertEqual(code, 0, text)
         self.assertEqual(self.lint(text.replace("\n\n## Need", "\nStage: version-security\n\n## Need", 1)), [])
 

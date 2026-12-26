@@ -15,7 +15,7 @@ Enforcer: agent judgment (advisory), with script pointers below.
 
 ## Test levels
 
-Owner decision, 04/12/2026. A level covers every way to verify: automated tests, paid evals, real runs, a trial by the user. Take the lowest one that fits.
+A level covers every way to verify: automated tests, paid evals, real runs, a trial by the user. Take the lowest one that fits.
 
 | Level | What runs | When |
 | --- | --- | --- |

@@ -416,7 +416,7 @@ class OutputCutTest(unittest.TestCase):
 
     # Shown as nothing: two of category Cf, then the ones outside it.
     FORMAT = "\u200b\u2060"
-    INVISIBLE = "\u034f\u115f\u1160\u3164\uffa0\u180b\ufe00\ufe0f\U000e0100\U000e01ef"
+    INVISIBLE = "\u034f\u115f\u1160\u3164\uffa0\u17b4\u17b5\u180b\ufe00\ufe0f\U000e0100\U000e01ef"
 
     def assert_split_tokens_masked(self, characters):
         from output_secrets import mask, scan

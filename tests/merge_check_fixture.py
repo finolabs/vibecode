@@ -152,6 +152,38 @@ def recorded(data):
     return reviews
 
 
+# Synthetic GitHub user IDs of the fixture accounts (docs/specs/hosted-exceptions.md).
+USER_IDS = {"owner": 1001, "bot-reviewer": 1002, "org-admin": 1003}
+
+
+def owner_answer(data, owner_file=None, default="main", base="main", **changes):
+    """GitHub's GraphQL answer about the owner file (its text, or None for no file) and the comments of `data`.
+    `changes` maps a comment id to the fields that differ from what `gh pr view` returned; None removes it."""
+    nodes = []
+    for item in data["comments"]:
+        change = changes.get(f"c{mc.comment_id(item)}", {})
+        if change is not None:
+            who = item["author"]["login"]
+            nodes.append({"url": item["url"], "body": item["body"], "includesCreatedEdit": item["includesCreatedEdit"],
+                          "lastEditedAt": None, "author": {"__typename": "User", "login": who,
+                                                           "databaseId": USER_IDS.get(who, 1999)}, **change})
+    blob = None if owner_file is None else {"__typename": "Blob", "byteSize": len(owner_file), "text": owner_file}
+    return {"data": {"repository": {"defaultBranchRef": {"name": default}, "object": blob, "pullRequest": {
+        "state": data["state"], "baseRefName": base, "headRefOid": data["headRefOid"], "comments": {"nodes": nodes}}}}}
+
+
+def github(data, graph=None):
+    """A stand-in for `merge_check.gh`: the pull request's JSON, and `graph` (default: no owner file) for GraphQL.
+    An exception in `graph` is raised, as a failed read."""
+    def gh(*args):
+        if args[:2] != ("api", "graphql"):
+            return json.dumps(data)
+        if isinstance(graph, Exception):
+            raise graph
+        return json.dumps(owner_answer(data) if graph is None else graph)
+    return gh
+
+
 def run(data):
     return mc.evaluate(data, lambda who: who in WRITERS, adopted=False)
 
