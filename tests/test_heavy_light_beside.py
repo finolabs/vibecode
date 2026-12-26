@@ -13,7 +13,9 @@ import pause
 
 BESIDE = 'light run beside a heavy job'
 SHARED = 'second heavy lock: shared by light runs that started beside a heavy job'
+MAIN_SHARED = 'heavy lock: shared by light runs that started beside a heavy job'
 WAITING = 'a heavy job is waiting for the lock'
+NO_MARKS = 'h.announce_waiting = lambda *a, **k: None\n'  # a heavy start that reaches the locks themselves
 
 
 class LightBesideTest(SlotProcesses):
@@ -25,6 +27,13 @@ class LightBesideTest(SlotProcesses):
         job = self.start(name, repo or self.one, **options)
         self.running(job, lock)
         return job
+
+    def left_job(self, name='left', **options):
+        """A heavy job of repository three that holds the second lock after the job on the main lock ended."""
+        first = self.heavy_job(name + '-first')
+        left = self.heavy_job(name, self.three, 'heavy-2.lock', **options)
+        self.finish(first)
+        return left
 
     def light_job(self, name='light', repo=None, slot=1, **options):
         job = self.start(name, repo or self.two, light=True, **options)
@@ -86,13 +95,17 @@ class LightBesideTest(SlotProcesses):
         self.finish(first)
 
     def test_each_missing_condition_keeps_the_light_run_waiting_with_its_reason(self):
-        first = self.heavy_job()
+        for start, repo in ((self.heavy_job, self.one), (self.left_job, self.three)):
+            with self.subTest(job=start.__name__):
+                self.check_each_condition(start(), repo, start.__name__)
+
+    def check_each_condition(self, first, repo, tag):
         # The ordinary gate sees a good reading; the one taken again at the start is worse.
         lower = ('actual = h.second_job_wait\ndef check(*a, **k):\n    kept = h.read_free_gb, h.read_load\n    h.%s\n'
                  '    try: return actual(*a, **k)\n    finally: h.read_free_gb, h.read_load = kept\n'
                  'h.second_job_wait = check\n')
         cases = {
-            'must be from a different repository': {'repo': self.one},
+            'must be from a different repository': {'repo': repo},
             'needs both repository codes': {'repo': self.home},
             'needs 12.0 GB free memory (11.0 GB free)': {'setup': lower % 'read_free_gb = lambda: 11'},
             'needs a free memory reading': {'setup': 'h.memory_gates_available = lambda: False\n'
@@ -101,28 +114,33 @@ class LightBesideTest(SlotProcesses):
         }
         for index, (reason, options) in enumerate(cases.items()):
             with self.subTest(reason=reason):
-                text = self.refused(BESIDE, name='refused-%d' % index, **options)
+                text = self.refused(BESIDE, name='%s-%d' % (tag, index), **options)
                 self.assertIn(reason, text.splitlines()[-1])
                 self.assertIn(reason, ''.join(text.splitlines()[:-1]))  # the waiting lines name it too
         (self.root / 'host.md').write_text('## Heavy jobs\n- Memory minimum GB: 14\n')
-        text = self.refused(BESIDE, name='configured', free=13, setup='h.plain_unit_test = lambda argv: True\n')
+        text = self.refused(BESIDE, name=tag + '-configured', free=13, setup='h.plain_unit_test = lambda argv: True\n')
         self.assertIn('needs 14.0 GB free memory (13.0 GB free)', text)
         (self.root / 'host.md').unlink()
-        self.finish(self.light_job())  # with every condition met it starts
+        self.finish(self.light_job(tag + '-light'))  # with every condition met it starts
         self.finish(first)
 
     def test_a_young_heavy_job_and_a_doubtful_holder_record_keep_light_runs_waiting(self):
-        first = self.heavy_job(age=False)
-        self.assertIn('waits until the other job has run for 60 s', self.refused(BESIDE, name='young'))
+        for start, path in ((self.heavy_job, self.lock_path()), (self.left_job, self.root / 'heavy-2.lock')):
+            with self.subTest(job=start.__name__):
+                self.check_doubtful_jobs(start, path, start.__name__)
+
+    def check_doubtful_jobs(self, start, path, tag):
+        first = start(tag + '-young', age=False)
+        self.assertIn('waits until the other job has run for 60 s', self.refused(BESIDE, name=tag + '-refused'))
         self.finish(first)
-        first = self.heavy_job('again')
-        record = json.loads(self.lock_path().read_text())
+        first = start(tag + '-again')
+        record = json.loads(path.read_text())
         for index, text in enumerate(('', '{"v":1,', json.dumps({**record, 'heavy': False}),
                                       json.dumps({**record, 'child': None}))):
             with self.subTest(record=index):
-                self.lock_path().write_text(text)
-                self.refused(heavy.HEAVY_HELD, name='doubt-%d' % index, setup='h.heavy_pending = lambda *a: False\n')
-                self.refused(WAITING, name='marked-%d' % index)  # the holder's own mark is unexplained without its record
+                path.write_text(text)
+                self.refused(heavy.HEAVY_HELD, name='%s-doubt-%d' % (tag, index), setup='h.heavy_pending = lambda *a: False\n')
+                self.refused(WAITING, name='%s-marked-%d' % (tag, index))  # the holder's own mark is unexplained without its record
         self.finish(first)
 
     def test_two_heavy_jobs_keep_light_runs_waiting(self):
@@ -212,6 +230,134 @@ class LightBesideTest(SlotProcesses):
         self.assertFalse(self.exclusive('heavy.lock'))  # it started as an ordinary light run
         self.assertTrue(self.exclusive('heavy-2.lock'))
         self.finish(light)
+
+    # Beside the job left on the second lock
+
+    def test_a_light_run_starts_beside_the_job_left_on_the_second_lock(self):
+        left, report = self.left_job(), self.root / 'report.json'
+        lights = [self.light_job('light-a', free=12), self.light_job('light-b', slot=2)]
+        self.assertIsNone(left[0].poll())
+        self.assertFalse(self.exclusive('heavy.lock'))  # so a heavy job of an older version, which knows this lock alone, waits
+        self.assertEqual(heavy.lock_state('heavy.lock'), 'free')  # shared, not held by a heavy job
+        for job in lights:
+            self.finish(job)
+        self.assertTrue(self.exclusive('heavy.lock'))
+        probe = ('import fcntl, json, os\nroot, seen = %r, []\n'
+                 'files = {os.stat(os.path.join(root, n)).st_ino: n for n in os.listdir(root) if n.endswith(".lock")}\n'
+                 'for fd in range(256):\n    try: info = os.fstat(fd)\n    except OSError: continue\n'
+                 '    if info.st_ino in files:\n'
+                 '        seen.append([files[info.st_ino], fcntl.fcntl(fd, fcntl.F_GETFL) & os.O_ACCMODE])\n'
+                 'open(%r, "w").write(json.dumps(sorted(seen)))\n' % (str(self.root), str(report)))
+        light = self.start('probe', self.two, light=True, command=probe)
+        self.assertEqual(light[0].wait(timeout=20), 0, light[3].read_text())
+        self.assertEqual(json.loads(report.read_text()), [['heavy.lock', os.O_RDONLY], ['light-1.lock', os.O_RDONLY]])
+        self.finish(left)
+
+    def test_no_heavy_job_starts_while_light_runs_share_the_main_lock(self):
+        left, light = self.left_job(), self.light_job()
+        fd = heavy.open_lock()
+        self.addCleanup(os.close, fd)
+        self.assertEqual(heavy.take_heavy(fd, heavy.limits(), None, True), (heavy.LIGHT_HELD, 'lock', None))
+        third = self.start('third', self.one)
+        self.waiting(third, 'waiting on lock;')
+        self.refused(WAITING, name='later')  # the waiter stops new light runs
+        self.finish(left)  # now neither lock is held by a heavy job, and the light run still shares the main one
+        self.assertEqual(heavy.take_heavy(fd, heavy.limits(), None, True), (heavy.LIGHT_HELD, 'lock', None))
+        self.assertFalse(third[1].exists())
+        self.finish(light)
+        self.running(third, 'heavy.lock')
+        self.finish(third)
+
+    def test_a_light_admission_beside_the_job_left_keeps_a_heavy_start_out(self):
+        for ends in (False, True):
+            with self.subTest(job_ends_during_the_admission=ends):
+                left = self.left_job('left-%d' % ends)
+                hold, reached, proceed = self.hold_at('h.second_job_wait', 'admitting-%d' % ends, after=True)
+                light = self.start('light-%d' % ends, self.two, light=True, setup=hold)
+                self.wait_for(reached.exists, lambda: light[3].read_text())
+                if ends:
+                    self.finish(left)
+                other = self.start('other-%d' % ends, self.one, setup=NO_MARKS)
+                self.waiting(other, 'waiting on lock;')
+                proceed.touch()
+                self.running(light, 'light-1.lock')
+                self.assertFalse(other[1].exists())
+                self.finish(light)
+                self.running(other, 'heavy.lock')
+                self.finish(other)
+                if not ends:
+                    self.finish(left)
+
+    def test_a_heavy_admission_beside_the_job_left_keeps_light_runs_out(self):
+        left = self.left_job()
+        hold, reached, proceed = self.hold_at('h.primary_wait', 'heavy')
+        third = self.start('third', self.one, setup=NO_MARKS + hold)
+        self.wait_for(reached.exists, lambda: third[3].read_text())
+        no_pending = 'h.heavy_pending = lambda *a: False\n'
+        self.refused(heavy.HEAVY_HELD, name='during', setup=no_pending)
+        proceed.touch()
+        self.running(third, 'heavy.lock')
+        self.refused('the first and second heavy slots are in use', name='after', setup=no_pending)
+        self.finish(third)
+        self.finish(self.light_job())  # the job on the second lock is the only one again
+        self.finish(left)
+
+    def test_a_waiter_behind_the_job_left_stops_light_runs_only_once_that_job_ends(self):
+        left = self.left_job()
+        shard = self.start('shard', self.three)
+        self.waiting(shard, 'second heavy job must be from a different repository')
+        light = self.light_job()
+        self.finish(left)
+        self.refused(WAITING, name='later')
+        self.assertFalse(shard[1].exists())
+        self.finish(light)
+        self.running(shard, 'heavy.lock')
+        self.finish(shard)
+
+    def test_a_light_run_gives_way_when_the_job_that_explained_a_waiter_ends_during_its_admission(self):
+        left = self.left_job()
+        shard = self.start('shard', self.three)
+        self.waiting(shard, 'second heavy job must be from a different repository')
+        hold, reached, proceed = self.hold_at('h.second_job_wait', 'late', after=True)
+        light = self.start('light', self.two, light=True, setup=hold)
+        self.wait_for(reached.exists, lambda: light[3].read_text())
+        self.finish(left)
+        proceed.touch()
+        self.running(shard, 'heavy.lock')
+        self.assertFalse(light[1].exists())
+        self.finish(shard)
+        self.running(light, 'light-1.lock')
+        self.finish(light)
+
+    def test_a_waiter_of_another_repository_stops_light_runs_beside_the_job_left(self):
+        left = self.left_job()
+        third = self.start('third', self.one, free=11)
+        self.waiting(third, 'needs 12.0 GB free memory')
+        self.refused(WAITING)
+        third[0].kill()
+        third[0].wait()
+        self.finish(self.light_job())
+        self.finish(left)
+
+    def test_a_group_left_by_a_killed_light_wrapper_keeps_heavy_jobs_out(self):
+        for closed in (False, True):
+            with self.subTest(descriptors_closed=closed):
+                tag = 'killed-%d' % closed
+                left, release = self.left_job(tag), self.root / (tag + '-end')
+                self.addCleanup(release.touch)
+                command = ('import os, time\nfrom pathlib import Path\n' + ('os.closerange(3, 256)\n' if closed else '')
+                           + 'Path(%r).touch()\nwhile not Path(%r).exists(): time.sleep(0.01)\n'
+                           % (str(self.root / (tag + '-light.ready')), str(release)))
+                light = self.light_job(tag + '-light', command=command)
+                light[0].kill()
+                light[0].wait()
+                self.assertEqual(self.exclusive('heavy.lock'), closed)
+                third = self.start(tag + '-third', self.one)
+                self.waiting(third, 'waiting on orphan;' if closed else 'waiting on lock;')
+                release.touch()
+                self.running(third, 'heavy.lock')
+                self.finish(third)
+                self.finish(left)
 
     # Rule 3
 
@@ -385,6 +531,24 @@ class LightBesideTest(SlotProcesses):
         self.running(shard, 'heavy.lock')
         self.finish(shard)
 
+    def test_a_batch_beside_the_job_left_keeps_its_place_for_a_shard_until_that_job_ends(self):
+        left = self.left_job()
+        shard = self.start('shard', self.three, wait=60)
+        self.waiting(shard, 'second heavy job must be from a different repository')
+        wrapper, stderr = self.batch('batch', 'left_a', 'left_b', 'left_c')
+        self.reach('left_a', stderr)
+        (self.root / 'left_a.release').touch()
+        self.reach('left_b', stderr)
+        self.assertFalse(shard[1].exists())
+        self.finish(left)
+        (self.root / 'left_b.release').touch()
+        self.running(shard, 'heavy.lock')
+        self.assertFalse((self.root / 'left_c.ready').exists())
+        self.finish(shard)
+        self.reach('left_c', stderr)
+        (self.root / 'left_c.release').touch()
+        self.assertEqual(wrapper.wait(timeout=20), 0, stderr.read_text())
+
     def test_a_batch_beside_a_heavy_job_shows_a_held_slot_between_modules(self):
         first = self.heavy_job()
         hold, reached, proceed = self.hold_at('h.batch_wait', 'between')
@@ -423,6 +587,23 @@ class LightBesideTest(SlotProcesses):
             self.finish(light)
             self.assertIn('second heavy lock: free', pause.heavy_facts()[0])
         self.assertIn('second heavy lock: free\n', self.run_cli('status')[1])
+
+    def test_status_and_pause_show_light_runs_beside_the_job_left(self):
+        left, light = self.left_job(), self.light_job('beta')
+        with mock.patch.object(heavy, 'process_age', return_value=120), mock.patch.object(heavy, 'waiting_count', lambda: 2):
+            text = self.run_cli('status')[1]
+            lines, blocked, unknown = pause.heavy_facts()
+            self.assertIn(MAIN_SHARED + '\nsecond heavy lock: held\n  label: left\n', text)
+            self.assertIn('light slot 1:\n  label: beta\n', text)
+            self.assertIn('heavy job waiting: no\nwaiting: about 0\n', text)
+            self.assertIn(MAIN_SHARED, lines)
+            self.assertIn('waiting: about 0', lines)
+            self.assertIn('a heavy job holds the second heavy lock', blocked)
+            self.assertIn('1 light run is still running', blocked)
+            self.assertEqual(unknown, [])
+            self.finish(left)
+            self.assertIn('heavy lock: free\nsecond heavy lock: free\n', self.run_cli('status')[1])
+            self.finish(light)
 
 
 del SlotProcesses  # its own cases run in tests.test_heavy_run

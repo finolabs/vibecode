@@ -1,4 +1,4 @@
-"""The opt-in shared sandbox of delegated runs (docs/specs/shared-sandbox.md, the fourteenth scoped exception).
+"""The opt-in shared sandbox of delegated runs (docs/rules/exceptions.md, "Shared sandbox").
 
 Reads `## Sandbox` in canonical host.md, builds one `srt` policy per run from it and the run's checkout (never from a
 repository file), checks the recorded `srt`, and returns the launch prefix. While it is on, a covered run starts inside

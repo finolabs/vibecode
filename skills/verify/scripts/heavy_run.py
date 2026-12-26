@@ -5,8 +5,9 @@
 allow a start, then runs the command and returns its exit status. A command the heavy-job gate's patterns mark heavy
 holds one of the heavy locks, and so does a run that asks for more than 15 minutes. Any other command holds the main
 lock shared plus one of `Light slots` slot files, starts at or below the lower of `Light load` and `Load limit`, and waits while a heavy job holds or waits for a lock.
-Beside one heavy job of another repository it can hold the second heavy lock shared instead of the main lock
-(docs/specs/heavy-memory-slots.md part C).
+Beside one heavy job of another repository it can start too: it holds the second heavy lock shared when that job has the
+main lock, and the main lock shared when that job has the second one (docs/specs/heavy-memory-slots.md part C). A light
+run that gives no time stops after 15 minutes, or after the saved `max_minutes` when that is lower.
 On macOS the whole window before the start needs acceptable pressure (normal, or warning without low free memory) and swap-outs averaging at most the limit.
 An unreadable swap-out reading waits. When pressure is unreadable, light commands can use a free-memory estimate of
 at least 4 GB and the configured minimum, even with the exclusive lock. Plain targeted unittests use their own
@@ -90,7 +91,7 @@ SECOND_MIN_AGE = 60
 INTENT_NAME = 'heavy-intent.lock'
 SLOT_NAME = 'light-%d.lock'
 SLOT_MAX = 6
-LIGHT_MINUTES = 15  # a run that asks for more is a heavy job, whatever its command
+LIGHT_MINUTES = 15  # a run that asks for more is a heavy job; a light run that gives no time stops after this long
 LABEL = re.compile(r'[A-Za-z0-9 ._-]{1,40}')
 CODE = re.compile(r'[A-Za-z0-9_-]{1,40}')
 DISPATCH = re.compile(r'[A-Za-z0-9-]{1,40}')
@@ -1655,7 +1656,7 @@ class Share:
 
     def __init__(self, args, modules, positions, commit, end):
         self.positions = positions
-        self.pass_write_failed = False
+        self.pass_write_failed = self.module_limit = False
         reader, writer = os.pipe()
         self.file = os.fdopen(reader, 'rb')
         options = ['--poll', str(min(args.poll, SHARE_WAIT_SECONDS / 5)), 'run', '--batch', '--jobs', '1',
@@ -1701,14 +1702,14 @@ class Share:
         if not raw:
             return {}, None if code == 75 else 'a parallel worker ended without its results'
         data = json.loads(raw)
-        self.pass_write_failed = data['pass_write_failed']
+        self.pass_write_failed, self.module_limit = data['pass_write_failed'], data['module_limit']
         rows = {}
         for position, (result, report, kept) in zip(self.positions, data['rows']):
             rows[position] = (tuple(result), report, None if kept is None else tuple(map(base64.b64decode, kept)))
         return rows, data['stopped']
 
 
-def send_share(number, results, reports, outputs, stop_reason, pass_write_failed):
+def send_share(number, results, reports, outputs, stop_reason, pass_write_failed, module_limit):
     """Hand a worker's results to the batch that started it."""
     rows = [(result, report, None if index not in outputs else
              [base64.b64encode(part).decode('ascii') for part in outputs[index]])
@@ -1716,7 +1717,8 @@ def send_share(number, results, reports, outputs, stop_reason, pass_write_failed
     # A wait that ended only leaves modules for the batch to run itself; any other stop ends the whole batch.
     stopped = stop_reason if stop_reason and not stop_reason.startswith('the wait cap ended') else None
     with os.fdopen(number, 'w', encoding='utf-8') as stream:
-        json.dump({'rows': rows, 'stopped': stopped, 'pass_write_failed': pass_write_failed}, stream)
+        json.dump({'rows': rows, 'stopped': stopped, 'pass_write_failed': pass_write_failed,
+                   'module_limit': module_limit}, stream)
 
 
 def batch_readmit(args, config, lock, intent, began, deadline, stopped, out, *, unit_test):
@@ -1754,6 +1756,7 @@ def batch_readmit(args, config, lock, intent, began, deadline, stopped, out, *, 
 
 
 YIELD_TO_HEAVY = 'a heavy job is waiting for the lock'
+BATCH_ENDED = 'the batch reached its maximum run time'
 PASS_WRITE_WARNING = 'heavy_run: could not keep the test pass record'
 
 
@@ -1801,7 +1804,7 @@ def run_batch(args, config, modules, unit_test, extra, wait, held, entry, last_w
         if state['signal']:
             return 'a signal stopped the batch'
         if end is not None and time.monotonic() >= end:
-            return 'the batch reached its maximum run time'
+            return BATCH_ENDED
         return None
 
     def cannot_start():
@@ -1812,7 +1815,7 @@ def run_batch(args, config, modules, unit_test, extra, wait, held, entry, last_w
         if why:
             return why
         if intent is not None and (intent_lock_state(intent) == 'held' or heavy_pending(intent)
-                                   and heavy_pending(intent, explained_marks(running_peer(lock)))):
+                                   and heavy_pending(intent, explained_marks(running_peer(lock) or second_job()))):
             return YIELD_TO_HEAVY
         return None
 
@@ -1850,6 +1853,7 @@ def run_batch(args, config, modules, unit_test, extra, wait, held, entry, last_w
     previous = {}
     results, stop_reason, out, receipts = [], None, None, []
     passes_to_keep, override = {}, None
+    module_limit = batch_limit = False  # which deadline stopped a module: its own limit, or the batch's end
     built, worktree, before, outputs, reports, baseline_note = {}, None, None, {}, [], None
     try:
         for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
@@ -1934,7 +1938,8 @@ def run_batch(args, config, modules, unit_test, extra, wait, held, entry, last_w
             if stop_reason:
                 break
             begin, begin_wall = time.monotonic(), time.time()
-            limit = begin + each if end is None else min(begin + each, end)
+            own_limit = end is None or begin + each <= end  # else the batch's end governs this module
+            limit = begin + each if own_limit else end
             inherited = inherited_locks(lock, slot)
             own = fd if slot is None else slot[0]
             try:
@@ -1998,6 +2003,8 @@ def run_batch(args, config, modules, unit_test, extra, wait, held, entry, last_w
             complete = len(finished) == 2 and all(finished) and not any(reader.is_alive() for reader in readers)
             output = bytes(display)  # stdout and stderr together, kept for test_summary.py's diagnostics only
             evidence = bytes(stderr)  # failure ids and the baseline decision come from stderr alone (code B4)
+            if words == 'TIMEOUT':
+                module_limit, batch_limit = module_limit or own_limit, batch_limit or not own_limit
             if phase == 'baseline':
                 out.put('=== baseline %s rc=%d %.1fs %s' % (module, rc, seconds, words))
                 report = test_summary.module_report(module, rc, result_word(words), evidence, str(worktree), set())
@@ -2047,7 +2054,7 @@ def run_batch(args, config, modules, unit_test, extra, wait, held, entry, last_w
                     os.ftruncate(own, 0)
             except OSError:
                 pass
-        stop_reason = stop_reason or (stops[0] if stops else None)
+        stop_reason = stop_reason or (stops[0] if stops else BATCH_ENDED if batch_limit else None)
         if not stop_reason and len(results) + len(shared) < len(modules):
             stop_reason = stopped()
     finally:
@@ -2080,7 +2087,7 @@ def run_batch(args, config, modules, unit_test, extra, wait, held, entry, last_w
     if sharing:
         kept = pass_records.keep_passes(passes_to_keep)
         out.close(BATCH_OUTPUT_GRACE)
-        send_share(args.share_fd, results, reports, outputs, stop_reason, not kept)
+        send_share(args.share_fd, results, reports, outputs, stop_reason, not kept, module_limit)
         return 128 + state['signal'] if state['signal'] else 0
     for index, (result, report) in enumerate(zip(results, reports)):
         shared[order[index]] = (result, report, outputs.get(index))
@@ -2109,6 +2116,9 @@ def run_batch(args, config, modules, unit_test, extra, wait, held, entry, last_w
                sum(result[4] for result in results), sum(result[5] for result in results), time.monotonic() - started,
                ('; %d SKIPPED' % len(skipped) if skipped else '')
                + ('; stopped: %s' % stop_reason if stop_reason else '')))
+    if light and args.max_minutes_each is None and args.max_seconds_each is None and (
+            module_limit or any(share.module_limit for share in shares)):
+        out.put(light_stop(each, '--max-minutes-each'), err=True)
     if commit:
         known_count = len({test for report in reports for test in report['known_ids']})
         out.put('=== baseline %s %s: %d known failure%s' % (commit[:12], 'built' if missing else 'cached', known_count,
@@ -2140,6 +2150,11 @@ def run_batch(args, config, modules, unit_test, extra, wait, held, entry, last_w
     if state['signal']:
         return 128 + state['signal']
     return 0 if successful else 1
+
+
+def light_stop(seconds, option):
+    return ('heavy_run: stopped after %g minutes, the limit of a light run that gives no time; %s sets another one, and '
+            'above %g minutes the run counts as a heavy job' % (seconds / 60, option, LIGHT_MINUTES))
 
 
 def run(args):
@@ -2226,6 +2241,7 @@ def run(args):
     if light:
         # A light command never starts above the lower limit, even when it falls back to the exclusive lock below.
         config['load'], sources['load'] = light_load_limit(config, sources)
+        config['max_minutes'] = min(config['max_minutes'], LIGHT_MINUTES)  # for a run, or a batch module, without a time
     elif args.batch and args.jobs not in ('auto', '1'):
         print('heavy_run: a heavy batch runs one module at a time; --jobs does not apply', file=sys.stderr)
     # A command the heavy list names keeps the heavy memory tier even when its argv is a plain unit test run.
@@ -2337,8 +2353,9 @@ def run(args):
     # One start instant, taken before the launch, sets both the enforced maximum run time and the recorded deadline.
     started, started_wall = time.monotonic(), time.time()
     waited = started - entry
-    if args.total_seconds is not None:
-        max_seconds = max(0, min(max_seconds, args.total_seconds - waited))
+    default_stop = light_stop(max_seconds, '--max-minutes') if light and asked is None else None
+    if args.total_seconds is not None and args.total_seconds - waited < max_seconds:
+        max_seconds, default_stop = max(0, args.total_seconds - waited), None
     try:
         # Only the read-only descriptions that hold the kernel locks reach the command, so a killed wrapper leaves
         # them held by the command's group. A light run inherits both the shared lock and its light slot.
@@ -2368,6 +2385,8 @@ def run(args):
     ceiling = config['unit_test_ceiling_gb'] * 2 ** 30 if unit_test else None
     try:
         status, stop_message, stop_code = supervise(child, started, limit, ceiling, args.poll)
+        if stop_message and stop_code == 124:
+            stop_message = default_stop or stop_message
         passed = status == 0 and not stop_message and pass_state and pass_records.pass_checkout('.') == pass_state
         passed_at = int(time.time()) if passed else None
         # Keep the record while any member of the group is still alive, so the next start keeps waiting.
@@ -2611,7 +2630,7 @@ def stand_aside(intent, lock, until):
     runs can start beside that job. The mark stops them again as soon as the job ends."""
     if intent is None:
         return False
-    who = running_peer(lock)
+    who = running_peer(lock) or second_job()
     if who is None or not who.get('repo') or who['repo'] != repository()[0] or not mark_pending(intent, until):
         return False
     fcntl.flock(intent, fcntl.LOCK_UN)
@@ -2738,6 +2757,23 @@ def running_peer(peer):
     return who
 
 
+def second_job():
+    """The valid record of the heavy job that holds the second lock, else None."""
+    try:
+        peer = open_record(SECOND_NAME)
+    except Refused:
+        return None
+    if peer is None:
+        return None
+    try:
+        who = running_peer(peer)
+        return who if who is not None and held_exclusively(peer) else None
+    except OSError:
+        return None
+    finally:
+        os.close(peer)
+
+
 def peer_wait(peer, subject=SECOND_JOB):
     """(record, reason, kind) from the peer's published record alone; the reason is None when `subject`, a second job
     or a light run, may try."""
@@ -2767,12 +2803,14 @@ def second_job_wait(peer, config, watch, subject=SECOND_JOB):
     return None, None
 
 
-def check_second_lock(config=None, watch=None):
-    """Check the second lock while holding the main lock. A reader can see a running job even if writes are denied."""
+def check_second_lock(config=None, watch=None, subject=SECOND_JOB):
+    """Check the second lock while holding the main lock: alone for a heavy job, shared for a light run (`BESIDE`).
+    With a `config`, `subject` may start beside the job that holds the second lock when it meets the conditions.
+    A reader can see a running job even if writes are denied."""
     try:
         peer = open_record(SECOND_NAME)
     except Refused:
-        return (SECOND_REFUSED, 'lock') if config is None else (None, None)
+        return (SECOND_REFUSED, 'lock') if config is None or subject == BESIDE else (None, None)
     if peer is None:
         return None, None
     try:
@@ -2784,7 +2822,7 @@ def check_second_lock(config=None, watch=None):
             writable = optional_lock(SECOND_NAME)
             if writable is not None:
                 os.close(writable)
-                return second_job_wait(peer, config, watch)
+                return second_job_wait(peer, config, watch, subject)
         return 'a second heavy job holds the lock', 'lock'
     except OSError:
         return SECOND_REFUSED, 'lock'
@@ -2792,10 +2830,10 @@ def check_second_lock(config=None, watch=None):
         os.close(peer)
 
 
-def lights_beside():
-    """True while light runs hold the second lock shared. The probe takes that lock alone for a moment."""
+def lights_beside(name=SECOND_NAME):
+    """True while light runs hold the lock shared. The probe takes that lock alone for a moment."""
     try:
-        fd = open_record(SECOND_NAME)
+        fd = open_record(name)
     except Refused:
         return False
     if fd is None:
@@ -2806,6 +2844,12 @@ def lights_beside():
         return False
     finally:
         os.close(fd)
+
+
+def shared_beside(name):
+    """True while light runs that started beside a heavy job hold this lock shared. On the main lock, which every light
+    run shares, that is so while a heavy job holds the second lock: it started when the main lock was held alone."""
+    return (name == SECOND_NAME or lock_state(SECOND_NAME) == 'held') and lights_beside(name)
 
 
 def primary_wait(fd, config, watch, allow_second):
@@ -2890,11 +2934,19 @@ def take_slot(fd, intent, config, watch):
     if not try_exclusive(intent):
         return YIELD_TO_HEAVY, 'lock', None
     try:
-        if heavy_pending(intent) or not try_lock(fd, fcntl.LOCK_SH):
+        # Marks come first, so a light run that must give way never takes the main lock.
+        marked = heavy_pending(intent)
+        if (marked and unexplained_marks(intent)) or not try_lock(fd, fcntl.LOCK_SH):
             return admit_beside(fd, intent, config, watch)
-        return admit_light(fd, config)
+        return admit_light(fd, intent if marked else None, config, watch)
     finally:
         fcntl.flock(intent, fcntl.LOCK_UN)
+
+
+def unexplained_marks(intent):
+    """True when a heavy waiter's mark stops a light run, with the job that holds the second lock, if any, taken as the
+    only heavy job."""
+    return heavy_pending(intent, explained_marks(second_job()))
 
 
 def admit_beside(fd, intent, config, watch):
@@ -2956,13 +3008,17 @@ def try_admission(config, watch, lock, intent, light, *, deadline=None, second=F
         PROBE_DEADLINE = None
 
 
-def admit_light(fd, config):
-    """Admit a light run under the main lock `fd`, which the caller holds shared."""
+def admit_light(fd, intent, config, watch):
+    """Admit a light run under the main lock `fd`, which the caller holds shared, also beside a heavy job that holds the
+    second lock. No heavy job can start while the main lock is shared, so that job stays the only one. `intent` is
+    given when that job explained the marks there; it can have ended since, so they are read again."""
+    slot = None
     if previous_group_running(fd):
-        reason, kind, slot = HEAVY_ORPHAN, 'orphan', None
+        reason, kind = HEAVY_ORPHAN, 'orphan'
     else:
-        reason, kind = check_second_lock()
-        slot = None
+        reason, kind = check_second_lock(config, watch, BESIDE)
+    if reason is None and intent is not None and unexplained_marks(intent):
+        reason, kind = YIELD_TO_HEAVY, 'lock'
     if reason is None:
         reason, kind, slot = free_slot(config)
     if reason is not None:
@@ -3039,7 +3095,7 @@ def print_heavy_status(name, title):
                 if previous_group_running(fd):
                     print(title + ': free, but a job from a stopped wrapper is still running')
                     return 'orphan'
-                if name == SECOND_NAME and lights_beside():
+                if shared_beside(name):
                     print(title + SHARED_BY_LIGHTS)
                     return 'shared'
             finally:
@@ -3091,8 +3147,8 @@ def main(argv=None):
     runner.add_argument('--again', metavar='REASON', help='run despite a previous pass at this head')
     runner.add_argument('--pass-env', action='append', default=[], metavar='NAME')
     runner.add_argument('--max-minutes', type=float, default=None,
-                        help='stop the command after this long (default 90); above %d the run counts as a heavy job'
-                             % LIGHT_MINUTES)
+                        help='stop the command after this long (default 90, a light run %d); above %d the run '
+                             'counts as a heavy job' % (LIGHT_MINUTES, LIGHT_MINUTES))
     runner.add_argument('--wait-seconds', type=float, default=None, help=argparse.SUPPRESS)
     runner.add_argument('--max-seconds', type=float, default=None, help=argparse.SUPPRESS)
     # The caller's limit for the wait and the command together (verify_claim.py); it only shortens the two limits above.
@@ -3100,8 +3156,8 @@ def main(argv=None):
     runner.add_argument('--batch', action='store_true',
                         help='run each unittest module as its own child; light workers yield to waiting heavy jobs')
     runner.add_argument('--max-minutes-each', type=float, default=None,
-                        help='with --batch: stop one module after this long (default 90); above %d the run counts as a '
-                             'heavy job' % LIGHT_MINUTES)
+                        help='with --batch: stop one module after this long (default 90, a light run %d); above %d '
+                             'the run counts as a heavy job' % (LIGHT_MINUTES, LIGHT_MINUTES))
     runner.add_argument('--max-seconds-each', type=float, default=None, help=argparse.SUPPRESS)
     runner.add_argument('--baseline', default=None, metavar='REF',
                         help='with --batch: report only failures not already failing at the merge base with REF')

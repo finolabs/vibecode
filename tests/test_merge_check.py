@@ -98,6 +98,45 @@ class VersionFlowTest(unittest.TestCase):
         unit["statusCheckRollup"] = [{"name": "build", "conclusion": "SUCCESS"}]
         self.assert_gate(0, "LIGHT UNIT MERGE OK", 2)
 
+    def linked_context(self, files, **options):
+        """`local_context` of a commit whose root holds `files`; a `Path` value is a link."""
+        for name in mc.ADOPTION_FILES:
+            (self.repo.root / name).unlink(missing_ok=True)
+        for name, body in files.items():
+            if isinstance(body, Path):
+                (self.repo.root / name).symlink_to(body)
+        tree = self.repo.commit({"note.txt": repr((files, options)),
+                                 **{name: body for name, body in files.items() if isinstance(body, str)}})
+        with mc.release_objects(self.repo.root) as git:
+            return {mc.os.fsdecode(name): text for name, text in mc.local_context(git, tree, **options)}
+
+    def test_a_link_to_the_other_instruction_file_reads_its_text(self):
+        policy = "Unit reviews: light\n"
+        for name, target in (("AGENTS.md", "CLAUDE.md"), ("CLAUDE.md", "AGENTS.md")):
+            with self.subTest(name=name):
+                files = {name: Path(target), target: policy}
+                self.assertEqual(self.linked_context(files), {name: policy, target: policy})
+                self.assertEqual(self.linked_context(files, linked=False), {target: policy})
+
+    def test_any_other_instruction_link_is_unknown(self):
+        for files in ({"AGENTS.md": Path("docs/CLAUDE.md"), "CLAUDE.md": "x\n"}, {"AGENTS.md": Path("CLAUDE.md")},
+                      {"AGENTS.md": Path("NOTES.md"), "CLAUDE.md": "x\n"}, {"AGENTS.md": Path("AGENTS.md"), "CLAUDE.md": "x\n"},
+                      {"AGENTS.md": Path("CLAUDE.md"), "CLAUDE.md": Path("AGENTS.md")},
+                      {"AGENTS.md": Path("CLAUDE.md"), "CLAUDE.md": "x" * (mc.ADOPTION_CAP + 1)}):
+            with self.subTest(files=str(files)[:80]), self.assertRaises(mc.Unknown):
+                self.linked_context(files)
+
+    def test_a_linked_instruction_file_keeps_the_light_unit_and_one_diagram_policy(self):
+        self.light_settings()
+        (self.repo.root / "AGENTS.md").unlink()
+        (self.repo.root / "AGENTS.md").symlink_to("CLAUDE.md")
+        base = self.repo.commit({"CLAUDE.md": "Diagram sources: static\n"})
+        unit = self.repo.unit(2, {"code.py": "unit\n"})
+        unit["statusCheckRollup"] = [{"name": "build", "conclusion": "SUCCESS"}]
+        self.assert_gate(0, "LIGHT UNIT MERGE OK", 2)
+        with mc.release_objects(self.repo.root) as git:
+            self.assertTrue(mc.diagram_policy_at(base, git=git))
+
     def test_draft_unit_cannot_get_a_light_merge_verdict(self):
         self.light_settings()
         unit = self.repo.unit(2, {"code.py": "unit\n"})
@@ -597,6 +636,45 @@ class VersionFlowTest(unittest.TestCase):
         release["comments"].append(comment(report("docs", "APPROVE", head)))
         self.repo.receipt()
         self.assert_gate(0, "MERGE OK")
+
+    def unread_default(self, answer):
+        """The fixture's host, whose default branch lookup fails or answers without a usable name."""
+        def gh(*args):
+            if args[:2] == ("repo", "view"):
+                if answer is None:
+                    raise mc.Unknown("gh repo failed: synthetic")
+                return answer
+            return self.repo.gh(*args)
+        return patch.object(mc, "gh", gh)
+
+    def test_an_unread_default_branch_stops_a_release_pull_request(self):
+        self.repo.settings(hosted=True)
+        head = self.repo.land(self.repo.unit(2, {"CHANGELOG.md": "## [1.2.3]\n"}))
+        self.repo.release([comment(report("docs", "APPROVE", head))], [{"name": "suite", "conclusion": "SUCCESS"}])
+        changed = ([{"filename": "CHANGELOG.md", "status": "modified"}], self.repo.base)
+        with patch.multiple(mc, compare=lambda *_: changed, tree_modes=lambda *_: {"CHANGELOG.md": mc.REGULAR},
+                            auto_merge_setting=lambda *_: ("on", "project"),
+                            independent_families=lambda *_, **__: fam("claude", posted={"codex"}),
+                            merge_order_notes=lambda *_, **__: []):
+            for answer in (None, "\n", "two words\n"):
+                for options in ((), ("--independent",), ("--auto-merge",), ("--preflight",), ("--kinds",)):
+                    with self.subTest(answer=answer, options=options), self.unread_default(answer):
+                        status, out = self.gate(1, *options)
+                        self.assertEqual(status, 2, out)
+                        self.assertIn("UNKNOWN the default branch could not be read", out)
+                        self.assertNotIn("MERGE OK", out)
+
+    def test_an_unread_default_branch_gives_a_unit_no_permission(self):
+        self.light_settings()
+        unit = self.repo.unit(2, {"CHANGELOG.md": "- Unit.\n"})
+        unit["comments"] = [comment(report("docs", "APPROVE", unit["headRefOid"]))]
+        unit["statusCheckRollup"] = [{"name": "suite", "conclusion": "FAILURE"}]
+        changed = ([{"filename": "CHANGELOG.md", "status": "modified"}], unit["baseRefOid"])
+        with patch.multiple(mc, compare=lambda *_: changed, tree_modes=lambda *_: {"CHANGELOG.md": mc.REGULAR},
+                            local_receipt=lambda *_: (True, "match")):
+            self.assert_gate(1, "BLOCK checks", 2)  # a failing hosted check blocks a unit whatever receipt it has
+            with self.unread_default(None):
+                self.assert_gate(2, "UNKNOWN the default branch could not be read", 2)
 
     def test_open_units_and_the_gate_status_cannot_prove_the_full_run(self):
         self.repo.settings(hosted=True)

@@ -4,6 +4,23 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 ## [Unreleased]
 
+## [0.4.5] - 2026-12-27
+
+### Changed
+
+- Light runs can start beside the last running heavy job of another repository, whichever of the two heavy locks it holds. Before, they waited for a job on the second lock even when the first lock was free. The conditions are unchanged, and no new heavy job starts until these light runs end. A heavy job that only waits for the running job of its own repository does not stop them on either lock. `heavy_run.py status` and `pause.py status` show them. [Heavy memory slots](docs/specs/heavy-memory-slots.md)
+- A light run that gives `heavy_run.py` no time stops after 15 minutes instead of 90, or after the saved `max_minutes` when that is lower. In a batch the limit is per module. The message names `--max-minutes`, or `--max-minutes-each` for a batch. A run that asks for more than 15 minutes counts as a heavy job. A heavy job that gives no time keeps the saved limit, 90 minutes by default.
+- Auto-merge covers the release pull request. Where the owner turned it on, that pull request merges without a separate go once the merge check passes. The tag and the publication still wait for the owner.
+- `brief_check.py` prints `warning rule_1_location` for a brief inside a Git checkout but outside `.finolabs/briefs/` of the main checkout or of the worktree. The exit code stays the same.
+
+### Fixed
+
+- While the ledger holds an open dispatch of a Codex install, or is damaged or cannot be read, the quota probe takes no reading from that install's session files and asks the program instead. A delegated run can write those files, so the probe checks the ledger before and after it reads them. A run that starts in between also drops the reading, even when it has already finished.
+- `merge_check.py` answers `UNKNOWN` for a pull request from or into a release branch when the default branch cannot be read. Before, it used the ordinary checks, which could allow an automatic merge without the release checks.
+- Shortened output masks a `local_<uuid>` value under a sensitive name such as `SESSION_TOKEN`. Session ids alone, or under an ordinary or session name, stay visible.
+- The local merge check reads `AGENTS.md` or `CLAUDE.md` when one is a symlink to the other, as the hosted read does. Before, such a repository never got light unit reviews or static diagram reviews from the local read.
+- The hosted merge status guide says that a counted owner exception turns the status green, so GitHub auto-merge must stay off for that pull request.
+
 ## [0.4.4] - 2026-12-26
 
 ### Changed
@@ -1256,7 +1273,8 @@ First public release.
 - Privacy notice, terms of use, issue and pull request templates, Dependabot and a validate workflow.
 - MIT license, contributing guide, security policy, Contributor Covenant 2.1 code of conduct, and contributor agent context in `CLAUDE.md`.
 
-[Unreleased]: https://github.com/finolabs/vibecode/compare/v0.4.4...HEAD
+[Unreleased]: https://github.com/finolabs/vibecode/compare/v0.4.5...HEAD
+[0.4.5]: https://github.com/finolabs/vibecode/compare/v0.4.4...v0.4.5
 [0.4.4]: https://github.com/finolabs/vibecode/compare/v0.4.3...v0.4.4
 [0.4.3]: https://github.com/finolabs/vibecode/compare/v0.4.2...v0.4.3
 [0.4.2]: https://github.com/finolabs/vibecode/compare/v0.4.1...v0.4.2

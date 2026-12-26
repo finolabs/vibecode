@@ -312,6 +312,163 @@ class ProbeAgreementTest(SessionFixture):
             self.assertEqual(self.read()[1], 1)
 
 
+class OpenDispatchTest(SessionFixture):
+    """A delegated run can write its install's session folder, so an open dispatch stops that source."""
+
+    def ledger(self, *records):
+        path = self.root / "ledger.jsonl"
+        path.write_text("".join((r if isinstance(r, str) else json.dumps(r)) + "\n" for r in records))
+        path.chmod(0o600)
+
+    def start(self, ident="d1", age=60, **fields):
+        return {"event": "start", "id": ident, "ts": (self.now - qp.timedelta(seconds=age)).isoformat(),
+                "agent": "codex", "budget_min": 30, **fields}
+
+    def test_an_open_dispatch_stops_only_its_own_installs_session_reading(self):
+        homes = self.homes(1)
+        self.entry["configs"].update(homes)
+        self.configure({"codex": self.entry})
+        self.session(self.line(primary=self.bucket(20.0)))
+        self.session(self.line(primary=self.bucket(70.0)), home=Path(homes["alt0"]))
+        for record, sources in ((self.start(), {"default": "codex-rate-limits", "alt0": "session"}),
+                                (self.start(install="codexalt0"), {"default": "session", "alt0": "codex-rate-limits"}),
+                                (self.start(agent="claude"), {"default": "session", "alt0": "session"})):
+            with self.subTest(record=record):
+                (self.root / "state/quota/quota.json").unlink(missing_ok=True)
+                self.ready()
+                self.ledger(record)
+                self.read()
+                self.assertEqual({label: self.saved(label)["source"] for label in sources}, sources)
+
+    def test_status_takes_no_session_reading_during_an_open_dispatch(self):
+        self.session(self.line())
+        self.ledger(self.start())
+        self.assertIn("no reading", self.cli("status"))
+
+    def test_finished_and_stale_dispatches_do_not_count(self):
+        sys.path.insert(0, str(tq.ROOT / "skills/delegate/scripts"))
+        import parallel_slots
+        finish = {"event": "finish", "id": "d1"}
+        zone = qp.timezone(qp.timedelta(hours=7))
+        local = (self.now - qp.timedelta(minutes=41)).astimezone(zone).isoformat()
+        for records, started in (([self.start(), finish], 0), ([self.start(), finish, self.start("d2")], 1),
+                                 ([self.start(age=41 * 60)], 0), ([self.start(age=39 * 60)], 1),
+                                 ([self.start(ts=local)], 0), ([self.start(ts=local[:19])], 1),
+                                 ([self.start(age=90000, budget_min=None)], 1), ([self.start(ts=None)], 1)):
+            with self.subTest(records=records):
+                (self.root / "state/quota/quota.json").unlink(missing_ok=True)
+                self.ready()
+                self.session(self.line())
+                self.ledger(*records)
+                self.assertEqual(self.read()[1], started)
+                for record in records:
+                    self.assertEqual(qp.stale_start(record, self.now), parallel_slots._stale(record, self.now))
+
+    def test_a_damaged_start_or_an_unknown_event_makes_the_ledger_unknown(self):
+        for record in (self.start(install=7), self.start(install=False), self.start(install=["codex"]),
+                       self.start(agent=7), self.start(agent=None), self.start(agent=["codex"]), self.start(ident=7),
+                       self.start(ident=None), self.start(agent="claude", install=7), self.start(budget_min=10 ** 400),
+                       {**self.start(agent="claude"), "event": "launch"}, {**self.start(), "event": ["start"]},
+                       {"event": None}):
+            with self.subTest(record=str(record)[:120]):
+                (self.root / "state/quota/quota.json").unlink(missing_ok=True)
+                self.ready()
+                self.session(self.line())
+                self.ledger(record, {"event": "finish", "id": "d1"})
+                self.assertIsNone(qp.codex_dispatches(self.now))
+                self.assertEqual(self.read()[1], 1)
+
+    def test_every_event_the_ledger_writes_is_known(self):
+        sys.path.insert(0, str(tq.ROOT / "skills/delegate/scripts"))
+        import ledger
+        events = {*ledger.REQUIRED, *ledger.AWAY_EVENTS, "ended", "bind", "keep"}
+        self.assertEqual(qp.LEDGER_EVENTS, events)
+        others = [{"event": event} for event in sorted(events - {"start", "finish"})]
+        self.ledger(*others, self.start(install="codexgone"), self.start("d2", agent="other"))
+        self.assertEqual(qp.codex_dispatches(self.now), ({"codexgone": {"d1"}}, {"codexgone"}))
+
+    def test_a_dispatch_that_opens_during_the_pass_stops_its_installs_reading(self):
+        homes = self.homes(1)
+        self.entry["configs"].update(homes)
+        self.configure({"codex": self.entry})
+        self.session(self.line(primary=self.bucket(20.0)))
+        self.session(self.line(primary=self.bucket(70.0)), home=Path(homes["alt0"]))
+        real, late = qp.session_reading, self.start(install="codexalt0")
+        program, session = "codex-rate-limits", "session"
+        for during, after_read, record, alt, reads in (
+                ("default", True, late, program, ["default"]),  # opened while the first install was read
+                ("alt0", False, late, program, ["default", "alt0"]),  # opened right before the second read
+                ("alt0", True, late, program, ["default", "alt0"]),  # opened before the second check
+                ("alt0", True, "{", program, ["default", "alt0"]),  # unknown at the second check
+                ("alt0", True, self.start(agent="claude"), session, ["default", "alt0"])):
+            with self.subTest(during=during, after_read=after_read, record=record):
+                (self.root / "state/quota/quota.json").unlink(missing_ok=True)
+                self.ready()
+                self.ledger()
+                seen = []
+
+                def reading(entry, label):
+                    seen.append(label)
+                    if label == during and not after_read:
+                        self.ledger(record)
+                    found = real(entry, label)
+                    if label == during and after_read:
+                        self.ledger(record)
+                    return found
+                with mock.patch.object(qp, "session_reading", reading):
+                    self.read()
+                self.assertEqual(seen, reads)
+                self.assertEqual([self.saved(label)["source"] for label in ("default", "alt0")], [session, alt])
+
+    def test_a_dispatch_that_starts_and_finishes_during_the_read_drops_its_installs_reading(self):
+        homes = self.homes(1)
+        self.entry["configs"].update(homes)
+        self.configure({"codex": self.entry})
+        self.session(self.line(primary=self.bucket(20.0)))
+        self.session(self.line(primary=self.bucket(70.0)), home=Path(homes["alt0"]))
+        real, finish = qp.session_reading, {"event": "finish", "id": "d2"}
+        earlier = [self.start(age=600), self.start("a1", age=600, install="codexalt0"),
+                   {"event": "finish", "id": "d1"}, {"event": "finish", "id": "a1"}]
+        program, session = "codex-rate-limits", "session"
+        for during, start, source in (("default", self.start("d2"), program),
+                                      ("default", self.start("d2", age=41 * 60), program),  # stale at once
+                                      ("alt0", self.start("d2", install="codexalt0"), program),
+                                      ("default", self.start("d2", install="codexalt0"), session),
+                                      ("alt0", self.start("d2"), session),
+                                      ("alt0", self.start("d2", agent="claude"), session)):
+            for after_read in (False, True):
+                with self.subTest(during=during, start=start, after_read=after_read):
+                    (self.root / "state/quota/quota.json").unlink(missing_ok=True)
+                    self.ready()
+                    self.ledger(*earlier)
+
+                    def reading(entry, label):
+                        found = real(entry, label) if after_read else None
+                        if label == during:
+                            self.ledger(*earlier, start, finish)
+                        return found or real(entry, label)
+                    with mock.patch.object(qp, "session_reading", reading):
+                        self.read()
+                    other = "alt0" if during == "default" else "default"
+                    self.assertEqual({label: self.saved(label)["source"] for label in (during, other)},
+                                     {during: source, other: session})
+
+    def test_an_unreadable_ledger_counts_as_an_open_dispatch(self):
+        for text in ("{", "[]", '{"event": "start", "id": 7, "agent": "codex"}', '{"event": "start", "event": "keep"}',
+                     json.dumps(self.start(install=["codex"])), "[" * 100_000):
+            with self.subTest(text=text[:40]):
+                (self.root / "state/quota/quota.json").unlink(missing_ok=True)
+                self.ready()
+                self.session(self.line())
+                self.ledger(text)
+                self.assertEqual(self.read()[1], 1)
+        (self.root / "ledger.jsonl").unlink()
+        (self.root / "ledger.jsonl").symlink_to(self.base / "elsewhere.jsonl")
+        (self.root / "state/quota/quota.json").unlink(missing_ok=True)
+        self.ready()
+        self.assertEqual(self.read()[1], 1)
+
+
 class RoutingAndEvidenceTest(SessionFixture):
     def test_routing_and_dispatch_refresh_read_the_session_files(self):
         sys.path.insert(0, str(tq.ROOT / "skills/delegate/scripts"))

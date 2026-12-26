@@ -30,7 +30,8 @@ DISPOSITION = re.compile(r'^(?:#{3,6}[ \t]+)?(?:\*\*)?(fix[ -]now|defer|reject):
 # Reported, never refused: a brief written before 0.4.0 has no level line (docs/specs/review-convergence.md), and one
 # from an older coordinator has no round line (docs/specs/review-rounds.md 5.4); a review brief without the generated
 # brief's Need section or a test-module count in its budget warns (docs/specs/review-scope.md E2).
-WARNINGS = {'rule_7_test_level', 'rule_8_round', 'rule_9_need', 'rule_9_budget', 'rule_8_verify_options'}
+WARNINGS = {'rule_7_test_level', 'rule_8_round', 'rule_9_need', 'rule_9_budget', 'rule_8_verify_options',
+            'rule_1_location'}
 MODULE_COUNT = re.compile(r'\b[0-9]+ test modules?\b', re.I)
 LIST_ITEM = re.compile(r'^( {0,3})(?:[-+*]|[0-9]+[.)])[ \t]+\S')
 
@@ -299,6 +300,32 @@ def lint(text, filename=''):
     return sorted(set(errors), key=lambda e: (e[1], e[0]))
 
 
+def git_file(path):
+    with path.open('rb') as stream:
+        return stream.read(4096).decode('utf-8').strip()
+
+
+def misplaced(path):
+    """Whether the brief is inside a Git checkout but outside the briefs folder of that checkout and of the main one
+    (`delegate` "Where files go"). It reads only Git's own files; a checkout it cannot read counts as none."""
+    try:
+        path = path.resolve()
+        root = next((folder for folder in path.parents if (folder / '.git').exists()), None)
+        if root is None:
+            return False
+        roots, link = [root], root / '.git'
+        if link.is_file():
+            admin = root / git_file(link).removeprefix('gitdir:').strip()
+            if (admin / 'commondir').is_file():
+                roots.append((admin / git_file(admin / 'commondir')).resolve().parent)
+        # A repository that still has only the older `.orchestration/` folder keeps using it.
+        return not any(path.is_relative_to(base / ('.finolabs' if (base / '.finolabs').is_dir()
+                                                   or not (base / '.orchestration').is_dir() else '.orchestration')
+                                           / 'briefs') for base in roots)
+    except (OSError, ValueError, RuntimeError):
+        return False
+
+
 def main():
     try:
         if len(sys.argv) != 2:
@@ -309,6 +336,8 @@ def main():
         if len(raw) > sp.MAX_BYTES or b'\0' in raw:
             raise ValueError()
         errors = lint(raw.decode('utf-8'), path.name)
+        if misplaced(path):
+            errors.append(('rule_1_location', 1))
     except (OSError, ValueError, UnicodeError):
         errors = [('rule_1_unreadable', 1)]
     for rule, line in errors:

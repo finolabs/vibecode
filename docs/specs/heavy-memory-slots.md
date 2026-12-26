@@ -1,6 +1,6 @@
 # A second heavy job by free memory, light runs beside a heavy job, and one machine-wide run per local gateway install
 
-Status: accepted; in 0.4.4 (owner decision, 26/12/2026: a second heavy job may run when free memory allows it, and a gateway install that serves a local model runs once per machine; light runs may start beside one heavy job, part C).
+Status: accepted; in 0.4.4 (owner decision, 26/12/2026: a second heavy job may run when free memory allows it, and a gateway install that serves a local model runs once per machine; light runs may start beside one heavy job, part C). In 0.4.5 (owner decision, 26/12/2026): light runs may also start beside the job that holds `heavy-2.lock`, and a light run that gives no time stops after 15 minutes.
 
 ## Why
 
@@ -33,7 +33,7 @@ One more lock file, `heavy-2.lock`, beside `heavy.lock`, with the same rules for
 
 1. A heavy job first tries `heavy.lock` exclusively, as today. If it gets it and `heavy-2.lock` is free, it is the only heavy job. If `heavy-2.lock` is held, it is the second job and must meet the table above; otherwise it releases `heavy.lock` and waits.
 2. If `heavy.lock` is taken, it first checks the other job's holder record (valid heavy holder, live child group, both repository codes, a different repository, 60 seconds) and, when that fails, waits without locking `heavy-2.lock` exclusively. When it passes, it takes `heavy-2.lock` exclusively, repeats those checks there and checks that `heavy.lock` is held exclusively (a shared, non-blocking try fails). If that try succeeds, light runs hold it or it has just become free: the job releases both and tries again from step 1. If it fails, the job must meet the table above; otherwise it releases `heavy-2.lock` and waits.
-3. A light admission, after its shared lock on `heavy.lock`, also needs `heavy-2.lock` free of a heavy job, else it releases and waits. When `heavy.lock` is taken, part C applies.
+3. A light admission, after its shared lock on `heavy.lock`, also needs `heavy-2.lock` free of a heavy job or the conditions of part C, else it releases and waits. When `heavy.lock` is taken, part C applies.
 4. A process group left by a stopped wrapper counts as a running job for either lock file.
 
 When `heavy-2.lock` cannot be opened safely, heavy jobs run one at a time as today, and light runs keep starting only if `heavy-2.lock` is missing or free. An older plugin version knows only `heavy.lock`; beside a new one there can still be at most two heavy jobs.
@@ -56,7 +56,7 @@ A run started without `ledger.py start` is invisible to the slot check. Matrix f
 
 Unit tests are light runs. Before this part they waited for every heavy job on the machine, so the test receipts of one repository could wait behind back-to-back heavy test shards of another while the load was low and most of the memory was free.
 
-Light runs may start beside exactly one heavy job, the one that holds `heavy.lock`, when all of these hold:
+Light runs may start beside the only running heavy job, whichever of the two locks it holds, when all of these hold:
 
 | Condition | Value |
 | --- | --- |
@@ -71,7 +71,7 @@ The holder record counts only when its process started before the record was wri
 
 Load, memory and pressure are read once more during the admission, with the second lock held. When a condition fails, the light run waits and its waiting line names the condition.
 
-These light runs hold `heavy-2.lock` shared and one light slot each, up to `Light slots` counted over every light run on the machine. A heavy job needs `heavy-2.lock` alone, so a second heavy job and these light runs never run together. With two heavy jobs running, or with one left that holds `heavy-2.lock`, light runs wait.
+Beside the job that holds `heavy.lock`, these light runs hold `heavy-2.lock` shared and one light slot each, up to `Light slots` counted over every light run on the machine. A heavy job needs `heavy-2.lock` alone, so a second heavy job and these light runs never run together. With two heavy jobs running, light runs wait. When the job left holds `heavy-2.lock`, a light run keeps its shared lock on `heavy.lock`, checks that job's holder record and takes a slot. A new heavy job needs `heavy.lock` alone, so it waits for these light runs and stops new ones.
 
 ### A run that asks for more than 15 minutes
 
@@ -81,12 +81,12 @@ While a heavy job waits, no new light run starts, so one long light run can hold
 
 - The time asked for is `--max-minutes`, or `--max-minutes-each` for a batch. A batch that gives only `--max-minutes` is judged by that. A batch that gives both is judged by the limit per module, because a light batch gives way to heavy jobs between modules.
 - Exactly 15 minutes is still light.
-- A run that gives no time keeps the class of its command. The default and the saved `max_minutes` ask for nothing.
+- A run that gives no time keeps the class of its command. A light run that gives no time stops after 15 minutes, or after the saved `max_minutes` when that is lower; in a batch the limit is per module. A run that needs longer gives `--max-minutes` and then counts as a heavy job. A heavy job that gives no time keeps 90 minutes.
 - The plugin's own callers: `dev_build.py` asks for 30 minutes, so each approved build command is a heavy job, except `current`, which asks for 15 and stays light. `verify_claim.py` asks for 5 minutes and `checks.py` for none, so their classes do not change.
 
 ### Fairness
 
-A waiting heavy job stops new light runs, so it waits for no more than the light runs already started. One kind of waiter does not stop them: a heavy job whose own repository runs the first heavy job. It cannot start before that job ends, so it gives up its shared lock on `heavy-intent.lock` and keeps its mark there, with its repository code in a second table behind the marks. A light run ignores that mark only while the job of the same repository runs. Once the job ends, the mark stops new light runs again. A mark without a repository code, such as one from an older version, always stops them.
+A waiting heavy job stops new light runs, so it waits for no more than the light runs already started. One kind of waiter does not stop them: a heavy job whose own repository runs the only heavy job. It cannot start before that job ends, so it gives up its shared lock on `heavy-intent.lock` and keeps its mark there, with its repository code in a second table behind the marks. A light run ignores that mark only while the job of the same repository runs. Once the job ends, the mark stops new light runs again. A mark without a repository code, such as one from an older version, always stops them.
 
 A light batch beside a heavy job follows the same rule between its modules: it yields to a waiter that stops light runs and keeps its place otherwise.
 
@@ -100,6 +100,7 @@ Every try is non-blocking. A run that fails a try or a check releases what the a
 | Heavy, second | `heavy.lock` exclusive fails, then `heavy-2.lock` exclusive, then the checks |
 | Light, no heavy job | `heavy-intent.lock` exclusive, `heavy.lock` shared, a look at `heavy-2.lock`, a slot |
 | Light, beside a heavy job | `heavy-intent.lock` exclusive, `heavy.lock` shared fails, `heavy-2.lock` shared, the checks, a slot, then one more look at `heavy.lock` |
+| Light, beside the job that holds `heavy-2.lock` | `heavy-intent.lock` exclusive, `heavy.lock` shared, `heavy-2.lock` held, the checks, a slot |
 
 - **No deadlock.** No run blocks on a lock during an admission. A waiting run holds none of the two heavy locks and no slot. The one lock a heavy job keeps while it waits is `heavy-intent.lock`, shared, and a light run that meets it gives way.
 - **Never two kinds on `heavy-2.lock`.** The kernel grants it either exclusively to one heavy job or shared to light runs, and each keeps it until its command's process group ends.
@@ -124,7 +125,7 @@ For `n` logical cores, the default load limit is `n × 5/3`, the light load is `
 
 1. Two heavy jobs of different repositories run together when free memory is enough; with less, the second waits and says why.
 2. Two heavy jobs of one repository, from two worktrees, never overlap.
-3. A third heavy job waits. A light run waits while both jobs run, and while the job that holds `heavy-2.lock` is the one left.
+3. A third heavy job waits. A light run waits while two heavy jobs run, and may start beside the one that is left.
 4. A killed wrapper whose command still runs keeps its place, for both lock files.
 5. A missing, unsafe or refused `heavy-2.lock` gives today's behaviour.
 6. A second start of a local gateway install is refused from another project and allowed after the first finishes. A remote gateway can have two open runs.
