@@ -489,7 +489,12 @@ Release 0.4.4 ([release record](docs/specs/release-0.4.4.md)):
 - **Sandbox and setup.** The shared sandbox accepts the protected macOS search path and a Codex configuration shared with another recorded install. Setup can update instructions for more recorded installs, and the doctor checks whether the auto gate loads on the hook launcher's Python.
 - **Delegation and verification.** Dispatch refusals name the cause. Routing respects quota exhaustion even when a run can be accepted. Verification reports waits and tests that hit its time limit.
 - **Machine-wide slots.** A second heavy job can run from another repository after 60 seconds if at least 12 GB is free, or the configured minimum if higher. Light test runs can start beside one heavy job on the same conditions. A run that asks for more than 15 minutes counts as a heavy job. A local gateway install has one open dispatch across projects. See [machine-wide slots](docs/specs/heavy-memory-slots.md) for the current rules.
+- **Machine limits.** Heavy-job load limits and light slots default to values based on the logical CPU count. Saved limits still take precedence.
 - **Default setup.** One yes also covers auto-merge, review posting, the same-family security fallback and the afk permissions, each listed with its condition and how to turn it off. An upgrade turns none of them on.
+- **Run names and reasons.** Delegated run names start with a shape for the model. Closing a run as failed, or accepting it without a receipt, records why.
+- **Owner exceptions in the hosted check.** With `.github/merge-check-owner` on the default branch, the hosted `merge-check` status can count an exception from that account. You still merge by hand.
+- **Models and quota.** The default decision matrix follows the current Codex and Antigravity models, and saved choices stay. Codex quota is read from its recent session files first.
+- **Diagram reviews.** Diagram HTML needs code, security and UI reviews unless the repository declares `Diagram sources: static`.
 
 Release 0.4.3 ([release record](docs/specs/release-0.4.3.md)):
 

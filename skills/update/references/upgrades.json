@@ -949,10 +949,10 @@
         {"id": "0.4.4/recorded-instructions", "kind": "setup", "text": "Record an extra Claude Code or Codex install, in a real folder you own directly under your home, with /setup quota and probing on. Then run /setup instructions.", "setup": "/setup quota"},
         {"id": "0.4.4/moved-worktree", "kind": "info", "text": "For a missing Git folder after a move, run git worktree repair <worktree path> from the main checkout."},
         {"id": "0.4.4/default-autonomy", "kind": "info", "text": "Default setup now gives agents more autonomy. Nothing turned on: run /setup."},
-        {"id": "0.4.4/codex-matrix-defaults", "kind": "info", "text": "Codex defaults to Terra medium for implementation level 2, Sol high for security review level 5, and Luna medium for mechanical levels 1-2. The level-5 Astra pin applies to code review."},
-        {"id": "0.4.4/antigravity-matrix-defaults", "kind": "info", "text": "Your saved matrix is unchanged. Antigravity defaults to Helium medium for implementation level 1 and docs review and mechanical work at levels 1-2."}
-,
-        {"id": "0.4.4/ledger-causes", "kind": "info", "text": "ledger.py finish needs --cause for a failed run, --unverified-cause without a receipt."}
+        {"id": "0.4.4/matrix-defaults", "kind": "info", "text": "New Codex and Antigravity matrix defaults; saved choices stay. The Astra pin is for code review only."},
+        {"id": "0.4.4/ledger-causes", "kind": "info", "text": "ledger.py finish needs --cause for a failed run, --unverified-cause without a receipt."},
+        {"id": "0.4.4/diagram-policy", "kind": "info", "text": "Static diagrams: declare `Diagram sources: static` in CLAUDE.md or AGENTS.md, or they need code review."},
+        {"id": "0.4.4/local-gateway", "kind": "info", "text": "Gateway serving a local model: set \"local\": true in the decision matrix."}
       ]
     }
   ]

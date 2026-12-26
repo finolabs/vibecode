@@ -82,7 +82,7 @@ While a heavy job waits, no new light run starts, so one long light run can hold
 - The time asked for is `--max-minutes`, or `--max-minutes-each` for a batch. A batch that gives only `--max-minutes` is judged by that. A batch that gives both is judged by the limit per module, because a light batch gives way to heavy jobs between modules.
 - Exactly 15 minutes is still light.
 - A run that gives no time keeps the class of its command. The default and the saved `max_minutes` ask for nothing.
-- The plugin's own callers: `dev_build.py` asks for 30 minutes, so each approved build command is a heavy job. `verify_claim.py` asks for 5 minutes and `checks.py` for none, so their classes do not change.
+- The plugin's own callers: `dev_build.py` asks for 30 minutes, so each approved build command is a heavy job, except `current`, which asks for 15 and stays light. `verify_claim.py` asks for 5 minutes and `checks.py` for none, so their classes do not change.
 
 ### Fairness
 

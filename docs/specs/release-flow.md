@@ -49,7 +49,7 @@ The release scale and stance share a separate approved project setting. Confirm 
 
 `apply` refuses unless all hold: the effective `dev-build` is on, the command file is approved, the checkout is on a branch named `dev/vX.Y.Z`, the tree is clean, and the run is not in worker mode (a delegated run never installs a build; `return` refuses there too). A failed `backup` stops before `apply`. A failed `apply` is reported as failed, is recorded as failed, keeps the previous good commit in the record and names the `return` command. When `current` prints text that contains the commit's first 7 characters, the result says `confirmed`; otherwise `unconfirmed`, never a failure.
 
-Execution follows `checks.py`: no shell, its allowlisted environment, the top level of the checkout as working folder, launched through `heavy_run.py`, a 30-minute limit for each command. Nothing runs from a hook, a timer or a session start.
+Execution follows `checks.py`: no shell, its allowlisted environment, the top level of the checkout as working folder, launched through `heavy_run.py`, a 30-minute limit for each command, 15 for `current`. Nothing runs from a hook, a timer or a session start.
 
 The record is `state/dev-build/<repository code>.json` in the data root, private and written atomically: the commit, the branch name, the time, the outcome word and the previous good commit. No command, output or path.
 
