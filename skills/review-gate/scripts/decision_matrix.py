@@ -2299,7 +2299,7 @@ def legacy_advice(ctx, row, level, retry=False, reach=True):
             elif family == coordinator and how != "named":  # `SKILL.md`: an agent the user names wins
                 drop = "coordinator family"
             else:
-                drop = quota_drop(ctx.lines, install, model, named=how == "named")
+                drop = quota_drop(ctx.lines, install, model, named=row in ADVICE and how == "named")
         if drop:
             drops.append((install, drop))
             continue

@@ -1969,6 +1969,8 @@ def main(argv=None):
     requested = ("docs",) if args.lane else args.kind
     kinds = requested or ("code", "security")
     if args.rounds:
+        if requested is None:
+            print("--rounds uses code and security by default. Use --kind to select kinds.", file=sys.stderr)
         return show_rounds(args, kinds)
     if args.base is not None and not (OID.fullmatch(args.base) or
                                       (args.pr is None and re.fullmatch(r"refs/[A-Za-z0-9_/.-]+", args.base))):
