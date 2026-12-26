@@ -1,6 +1,6 @@
 # Review scope: one pull request per spec, diagrams per release, owner exceptions, a generated review brief, and a release integration branch with deferred tests
 
-Status: in progress; for 0.4.0; the spec and its code land in one pull request (part C0). Owner decision 09/12/2026 settles part B; owner decisions 09/12/2026 also settle parts C and D; owner decisions 09/12/2026 settle Q3 to Q6 in section G as recommended; owner decision 10/12/2026 settles Q7 as recommended: an exception may name the author's own family. The `CLAUDE.md` text of section F was approved on 09/12/2026 by a Codex advisor under the owner's delegation, with the changes recorded in `CLAUDE.md`, which governs where the two differ. Part I (a release integration branch and deferred tests at three test points) is settled by owner decision 10/12/2026; its code lands in later pull requests.
+Status: in progress; for 0.4.0; the spec and its code land in one pull request (part C0). Owner decision 09/12/2026 settles part B; owner decisions 09/12/2026 also settle parts C and D; owner decisions 09/12/2026 settle Q3 to Q6 in section G as recommended; owner decision 10/12/2026 settles Q7 as recommended: an exception may name the author's own family. The `CLAUDE.md` text of section F was approved on 09/12/2026 by a Codex advisor under the owner's delegation, with the changes recorded in `CLAUDE.md`, now `docs/rules/`, which governs where the two differ. Part I (a release integration branch and deferred tests at three test points) is settled by owner decision 10/12/2026; its code lands in later pull requests.
 
 ## A. Why
 
@@ -64,7 +64,7 @@ Owner decision, 09/12/2026: the unit of one branch and one pull request comes fr
 2. **Tasks on sub-branches.** Each parallel task runs in its own worktree on a sub-branch cut from the integration branch, because two agents cannot share one working tree. When a task passes its own tests and `checks`, its sub-branch is merged into the integration branch locally. No pull request and no review per task. The ledger still binds each task's commits to the family that wrote them.
 3. **One review, when ready.** The pull request is marked ready only when every task of the spec has landed on the integration branch. Reviews run on ready pull requests only, never on drafts. Fixes are new commits on the same branch; later rounds follow [review rounds](review-rounds.md).
    Inside a draft, each user story passes only its own `checks` and tests before the next story starts; there is no per-story review, posted or internal (owner decision, 09/12/2026). For work under part C this supersedes the per-story review gate in [review-gate](../../skills/review-gate/SKILL.md) and [coordinator-sessions.md](../../skills/delegate/references/coordinator-sessions.md); and the direct path of [speckit.md](../../skills/coding-router/references/workflows/speckit.md), whose story acceptance then takes `checks` and fresh targeted tests, with the posted reviews at the pull request's ready point; the code pull request for part C updates all three.
-4. **One writing family per branch.** Every task of one integration branch is written by one model family, so another family can review it independently. A branch that two families wrote needs a third family or a higher model to review it (the "Independence" rule in `CLAUDE.md`).
+4. **One writing family per branch.** Every task of one integration branch is written by one model family, so another family can review it independently. A branch that two families wrote needs a third family or a higher model to review it ([docs/rules/reviews.md](../rules/reviews.md) "Independence").
 4a. **Who integrates and binds.** The draft seed and every local integration merge, conflict resolutions included, are made by the writing family: by the coordinator when it is of that family, else by a run of that family. Each integration head is bound with `ledger.py bind-head` to that family, so a merge commit never adds another author family.
 5. **Few base merges.** The writing family, as in rule 4a, merges `main` into the integration branch once, right before the pull request is marked ready, and again only when a merge conflict or a failing check needs it. A base merge that the review carry walk accepts counts toward no author family and needs no binding; any other base merge, such as one resolving a conflict outside `CHANGELOG.md`, is made and bound like rule 4a.
 6. **Follow-ups join the open pull request.** A deferred finding or follow-up in the same area goes into the open integration branch of that area, not a new pull request.
@@ -175,7 +175,7 @@ For one part of a code or security review, add `--part <i>/<n> --paths <path>...
 
 ## F. Rule text for `CLAUDE.md` (approved 09/12/2026)
 
-The drafts below were approved with editorial changes (an advisor of another model family, under the owner's delegation, 09/12/2026); the approved paragraphs, on diagrams, one pull request per spec and owner exceptions, are in [CLAUDE.md](../../CLAUDE.md) and govern.
+The drafts below were approved with editorial changes (an advisor of another model family, under the owner's delegation, 09/12/2026); the approved paragraphs, on diagrams, one pull request per spec and owner exceptions, are in [docs/rules/reviews.md](../rules/reviews.md) and [docs/rules/conventions.md](../rules/conventions.md) and govern.
 
 Three additions. In "Docs that describe the product", the list loses "and the `docs/diagrams/` sources", and this sentence follows the list:
 
@@ -247,9 +247,9 @@ Each row changes a rule only while deferred testing is on; with it off, the rule
 | `skills/review-gate/SKILL.md:48-49` | Each runtime fix gets a regression test; verify the fix | The test is written and reviewed; it runs at the ready point and must fail at the base (I5.3) |
 | `merge_check.py:475` `checks()`, call at `:1138-1155`; `skills/review-gate/references/merge-check.md:23,35` | Every hosted check on the head must pass | The checks line accepts the ready point's batch receipt at the head (I4.4), and hosted checks only where hosted CI is on. A unit PR into a release branch is checked the same way A present hosted check that fails still blocks whatever `hosted-ci` says; `hosted-ci` decides only whether hosted checks may stand in for the receipt |
 | `merge_check.py:864` `local_receipt()`; `:892` `merge_tree_receipt()` | Local-receipt and merge-tree gates where on | Unchanged where the repository turned them on; the batch receipt is one more local receipt they accept |
-| [CLAUDE.md](../../CLAUDE.md) "Reviews", review carry paragraph | Carry needs hosted checks passed on the final head | Carry needs the test point's receipt, or hosted checks where hosted CI is on, at the final head |
+| [docs/rules/reviews.md](../rules/reviews.md) "Review carry" | Carry needs hosted checks passed on the final head | Carry needs the test point's receipt, or hosted checks where hosted CI is on, at the final head |
 | `scripts/proof_nudge.py:1-20`; `.claude-plugin/hooks.json:135-157` | One line at the end of a turn that committed a head with no receipt | Silent on a unit's integration or sub-branch while deferred testing is on; it reads the project settings key, recorded in `docs/specs/proof-nudge.md` |
-| [CLAUDE.md](../../CLAUDE.md) "Reviews", review kinds paragraph | "One review pass no longer posts both markers" | One diff read per reviewer family may post several kinds (code, security, docs) as separate markers (I6) |
+| [docs/rules/reviews.md](../rules/reviews.md) "Review kinds" | "One review pass no longer posts both markers" | One diff read per reviewer family may post several kinds (code, security, docs) as separate markers (I6) |
 
 Unchanged everywhere: the review-kind floor (`merge_check.py --kinds`), independence and the higher-model exception, the same-family fallback, owner exceptions (part D), review rounds and their stop rule, auto-merge's own check, and the `versioning` release gate (`skills/versioning/SKILL.md:45`). Part C's unit rules not named above (one draft per unit before the first task, sub-branches merged and bound by the writing family, one writing family per branch, review only when ready, follow-ups join the open unit) stay as written. A reviewer that commits a fix becomes a second writing family, and C1 rule 4 then routes the review to a third family or a higher model.
 
@@ -294,7 +294,7 @@ A reviewer family reads the diff once and may post each kind it is routed for (c
 
 Code changes, landing later: `review_route.py` emits one dispatch per family with the list of kinds; `post_review.py` posts several markers from one report, one comment each; `ledger.py finish --review-url` needs no change (it already takes up to 8 URLs for one accepted review dispatch, `ledger.py:729`); `merge_check.py` counts each marker as today.
 
-Rule text replacing the sentence in [CLAUDE.md](../../CLAUDE.md) "Reviews", review kinds paragraph (owner decision, 10/12/2026; applied in this pull request):
+Rule text replacing the sentence in [docs/rules/reviews.md](../rules/reviews.md) "Review kinds" (owner decision, 10/12/2026; applied in this pull request):
 
 > One review pass may post several kinds (owner decision, 10/12/2026, replacing the rule that one review pass no longer posts both markers): a reviewer family reads the diff once and posts each kind it was routed for as its own marker and comment, each recorded by its dispatch; each marker counts only for its kind (enforcer: `post_review.py`, `merge_check.py`).
 
@@ -340,7 +340,7 @@ Part I's code is larger than `PR size limit`, so it lands as units split by user
 
 | Unit | Ships | Depends on |
 | --- | --- | --- |
-| `heavy_run.py run --batch` (separate branch) | I3, and the heavy-job gate grammar for the `run --batch ... --` form (`docs/specs/heavy-jobs.md` part D and the fifth exception in [CLAUDE.md](../../CLAUDE.md); code review D4) | none |
+| `heavy_run.py run --batch` (separate branch) | I3, and the heavy-job gate grammar for the `run --batch ... --` form (`docs/specs/heavy-jobs.md` part D and the exception [Heavy-job gate](../rules/exceptions.md#heavy-job-gate); code review D4) | none |
 | S1, `/setup release` | `features/release.md`, the menu row, the `deferred-tests` and `hosted-ci` keys in `project_progress.py` (every copy), the `check.md` report, the setup help (its auto-merge line no longer says hosted checks only; code review D3), the `map.md` row and the `upgrades.json` note | none; runs beside S2 |
 | S2, one pass and several kinds | I6 in `review_route.py`, `post_review.py` and `merge_check.py`, the `merge-check.md` lane wording ("with ` lane=yes`"; code review D5) and the review-gate help line | none; runs beside S1 |
 | S3, failure summary and baseline | I4: `test_summary.py`, the cached baseline (`--baseline`), and the retention, `purge` and `PRIVACY.md` lines for `state/test-batches/` | `heavy_run.py run --batch` |

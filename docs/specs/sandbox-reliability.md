@@ -44,7 +44,7 @@ Each wrapped Claude Code run costs one fast-model call, up to three calls when t
 
 ### Rule text
 
-Approved new bullet at the end of the fourteenth scoped exception ("shared sandbox") in `CLAUDE.md`:
+Approved new bullet at the end of the scoped exception [Shared sandbox](../rules/exceptions.md#shared-sandbox):
 
 > - **Self-test** (owner decision, 23/12/2026; design in `docs/specs/sandbox-reliability.md`). Before it starts a wrapped Claude Code run, `delegate_env.py` may run the same install's `claude -p` with one fixed prompt on the family's fast model inside the sandbox, and, only when that reports a login error, once outside the sandbox so that the program can renew its own login, then once more inside. No tools, no session kept, a 60-second limit for each call; the check runs before every wrapped Claude Code run and no result is reused. It also runs `claude --version` inside the sandbox before each wrapped run, with no model call, to read the program version. It reads only whether the result is an error and whether that error is a login error, stores only the install label, versions, a policy digest, the time and pass or fail in the data root's private state folder, and never reads or copies a login file. When it fails, the run is refused with one fixed line that names the cause.
 

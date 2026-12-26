@@ -1,6 +1,6 @@
 # Shared sandbox for delegated runs (0.3.6)
 
-Status: accepted; owner decisions 02/12/2026, 03/12/2026 and 04/12/2026 (part B, decision 11). Part B records the settled decisions, and the owner approved the rule text in part G. Step 1 of part K, the rule pull request, records that text as the fourteenth scoped exception in `CLAUDE.md` and adds the `PRIVACY.md` section "Shared sandbox"; that pull request merged on 03/12/2026. Step 2 added the policy builder and the wrapper (part E6); step 3 adds the `setup` question, Check and the confirmed Antigravity desktop command (part I); step 4 adds each family's launch form and its recorded real run (part E7). Step 5 lets a run push when the user lists `github.com` (decision B7); its rule merged first, in a pull request of its own. Linux stays unverified.
+Status: accepted; owner decisions 02/12/2026, 03/12/2026 and 04/12/2026 (part B, decision 11). Part B records the settled decisions, and the owner approved the rule text in part G. Step 1 of part K, the rule pull request, records that text as the scoped exception [Shared sandbox](../rules/exceptions.md#shared-sandbox) and adds the `PRIVACY.md` section "Shared sandbox"; that pull request merged on 03/12/2026. Step 2 added the policy builder and the wrapper (part E6); step 3 adds the `setup` question, Check and the confirmed Antigravity desktop command (part I); step 4 adds each family's launch form and its recorded real run (part E7). Step 5 lets a run push when the user lists `github.com` (decision B7); its rule merged first, in a pull request of its own. Linux stays unverified.
 
 ## A. Why
 
@@ -221,9 +221,9 @@ Known limits:
 
 ## G. `CLAUDE.md` text (approved by the owner, 02/12/2026; lands in the rule pull request)
 
-On 03/12/2026 the owner approved one change to the Policy line: it names the family's session, log and cache folders, as decision B8 does, where it first named only session folders. The same day the owner approved the Failure and Coverage lines as they stand below (decisions B4 and B10); they land with step 2. On 04/12/2026 the owner decided B11; its text is the last sentence of the Policy line. The same day the owner allowed `github.com` for a user who lists it (decision B7); that text is in the Rules it touches line of `CLAUDE.md`.
+On 03/12/2026 the owner approved one change to the Policy line: it names the family's session, log and cache folders, as decision B8 does, where it first named only session folders. The same day the owner approved the Failure and Coverage lines as they stand below (decisions B4 and B10); they land with step 2. On 04/12/2026 the owner decided B11; its text is the last sentence of the Policy line. The same day the owner allowed `github.com` for a user who lists it (decision B7); that text is in the Rules it touches line of [Shared sandbox](../rules/exceptions.md#shared-sandbox).
 
-The quotation below is historical. For the 07/12/2026 Antigravity permission rule, see the current **Host sandboxes** line in [CLAUDE.md](../../CLAUDE.md).
+The quotation below is historical. For the 07/12/2026 Antigravity permission rule, see the current **Host sandboxes** line in [Shared sandbox](../rules/exceptions.md#shared-sandbox).
 
 > - Fourteenth scoped exception (owner decision, 02/12/2026; design in `docs/specs/shared-sandbox.md`): the opt-in shared sandbox in `delegate_env.py`.
 >   - **Opt-in.** It is off unless the user turned it on in `setup`, with a consent question of its own and a shown preview, recorded as `Shared sandbox: on` in `## Sandbox` of the canonical host config. If that cannot be resolved, it is off.

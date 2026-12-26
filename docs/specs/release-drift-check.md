@@ -8,9 +8,9 @@ A release cannot reach `main` while a place that describes the product still des
 
 ## Evidence
 
-- `skills/delegate/references/host-template.md` last changed on 18/12/2026. It had no place for several installs of one family, for which build each install runs, or for the offered-model check of 0.4.2. No drift table named it, because it is not on the list in `CLAUDE.md` "Docs that describe the product". A machine's `host.md` built from it drifted for seven weeks (fixed by hand on 23/12/2026; template fixed in #678).
+- `skills/delegate/references/host-template.md` last changed on 18/12/2026. It had no place for several installs of one family, for which build each install runs, or for the offered-model check of 0.4.2. No drift table named it, because it is not on the list in [docs/rules/conventions.md](../rules/conventions.md) "Docs that describe the product". A machine's `host.md` built from it drifted for seven weeks (fixed by hand on 23/12/2026; template fixed in #678).
 - The 0.4.2 drift review (`docs/specs/release-0.4.2.md`) has 13 rows per merged pull request, most of them `—`. A dash records no reason, so a missed place and a place checked and found unaffected look the same.
-- The diagram rule (`CLAUDE.md` "Diagrams that describe the product") is advisory. The 0.4.2 diagrams needed a pull request of their own (#675) and a UI review at the last step, found only when the hosted merge check asked for it.
+- The diagram rule ([docs/rules/conventions.md](../rules/conventions.md) "Diagrams that describe the product") is advisory. The 0.4.2 diagrams needed a pull request of their own (#675) and a UI review at the last step, found only when the hosted merge check asked for it.
 - `scripts/related_places.py` already derives, for one change, the places that name a changed skill, script or rule and were not touched. It runs only when someone remembers to run it before a pull request is ready.
 
 ## Places
@@ -50,7 +50,7 @@ Not in scope: a gate in `release_stage.py` for other repositories. The list of p
 
 ## Rule text
 
-Replacement for the last sentence of `CLAUDE.md` "Docs that describe the product":
+Replacement for the last sentence of [docs/rules/conventions.md](../rules/conventions.md) "Docs that describe the product":
 
 > Before a release, `scripts/drift_check.py` lists the places on this list, the host config template, the instruction templates setup writes, `rules/AGENTS.md`, the `## Agent skills` block and the diagrams, once for the whole version. The release record's drift review holds one row for each, marked changed with its pull request, checked with a reason, or deferred by the owner; a bare dash does not count (enforcer: `drift_check.py` in the `checks` job of a release pull request into `main`). Related places that `related_places.py` finds stay with each pull request, as "Checks before committing" says.
 

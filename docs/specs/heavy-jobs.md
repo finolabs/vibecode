@@ -1,6 +1,6 @@
 # Heavy-job guard and test scope (release 0.2.1)
 
-Status: implemented; `heavy_run.py` shipped first, and the gate (`scripts/heavy_gate_hook.py`), its installer (`skills/setup/scripts/heavy_gate_setup.py`) and the setup question follow part D. Owner decisions settled 2026-11-08; the CLAUDE.md exception for the gate lands with this spec before any code.
+Status: implemented; `heavy_run.py` shipped first, and the gate (`scripts/heavy_gate_hook.py`), its installer (`skills/setup/scripts/heavy_gate_setup.py`) and the setup question follow part D. Owner decisions settled 2026-11-08; the exception [Heavy-job gate](../rules/exceptions.md#heavy-job-gate) lands with this spec before any code.
 
 ## Why
 
@@ -44,7 +44,7 @@ Two gaps caused it:
   (part A, "Batch"). The limit of two modules per command applies to the plain form; the batch form runs one
   module per child, so it is the way to run a longer list.
 - **Enforcement (owner, 2026-11-08):** script and rules, plus the opt-in `PreToolUse` gate on Claude Code (part D). The
-  gate is the fifth scoped exception in `CLAUDE.md`, recorded in the same pull request as this spec, and no gate code
+  gate is the scoped exception [Heavy-job gate](../rules/exceptions.md#heavy-job-gate), recorded in the same pull request as this spec, and no gate code
   lands before that rule is merged. It never covers Codex or Antigravity.
 - **Default thresholds (owner, 2026-11-08):** one-minute load average below 12 and at least 3 GB of free plus inactive
   memory; wait cap 40 minutes.

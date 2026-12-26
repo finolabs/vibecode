@@ -1,6 +1,6 @@
 # afk overlay: repository rules that yield during an away lease
 
-Status: implemented; rule recorded as the ninth scoped exception in `CLAUDE.md` (owner decisions 2026-11-16, merged in pull request 319); code in `scripts/afk_overlay.py` (copies in `skills/setup/scripts/` and `skills/delegate/scripts/`), `instructions_write.py`, `session_start.py` and `afk.py`, tests in `tests/test_afk_overlay.py`. Live delivery through the hosts' session start remains unverified.
+Status: implemented; rule recorded as the scoped exception [afk overlay](../rules/exceptions.md#afk-overlay) (owner decisions 2026-11-16, merged in pull request 319); code in `scripts/afk_overlay.py` (copies in `skills/setup/scripts/` and `skills/delegate/scripts/`), `instructions_write.py`, `session_start.py` and `afk.py`, tests in `tests/test_afk_overlay.py`. Live delivery through the hosts' session start remains unverified.
 
 Since 0.3.3 afk has one mode, and [afk-one-mode.md](afk-one-mode.md) (owner decisions, 19/11/2026) wins where this document disagrees: it removes `strict` and with it the overlay's strict-only protections (the write refusal during a strict lease and `check`'s protection of `AGENTS.afk.md*` and the constitution).
 

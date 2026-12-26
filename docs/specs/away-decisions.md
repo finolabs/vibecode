@@ -107,7 +107,7 @@ grants no authority: an option the check denies is parked. The rungs choose amon
   (`references/decide.md`), advisory (agent judgment).
 - The record is script-enforced; see "Record for analysis".
 - `judge.py` enforces the new site's closed schema and byte caps, as for the other sites. The new site changes the closed
-  list in the fourth scoped exception of `CLAUDE.md` and the Judge text of `PRIVACY.md`; those amendments merge before its code.
+  list in the exception [Judge calls](../rules/exceptions.md#judge-calls) and the Judge text of `PRIVACY.md`; those amendments merge before its code.
 - `assignments.py` adds `advisor` to its roles, one agent at most. The role is optional, so the away mandate works with no
   extra setup: without it the advisor is picked by contrast as `advisor` does today, limited to the lease's Hosts. A name
   the user gives by hand wins over the role, and the role wins over the contrast rule.
@@ -187,7 +187,7 @@ What the script can enforce: tags, releases, publishing, deploys and forced push
 
 ## The question gate (Claude Code)
 
-One `PreToolUse` hook for the `AskUserQuestion` tool, in its own group, under the sixth scoped exception in `CLAUDE.md`. While a live
+One `PreToolUse` hook for the `AskUserQuestion` tool, in its own group, under the scoped exception [Away question gate](../rules/exceptions.md#away-question-gate). While a live
 lease exists it denies that one call with one fixed message: the user is away, do not ask or wait for the user in any form, settle the choice with afk "Decide" and park only stop work. It reads only whether
 a valid, unexpired lease exists, through the same safe reader as `autopilot.py`; no lease, an expired, stopped or unreadable one, or any
 error allows. It never reads the question, never denies another tool, a prompt, a session start or the user's own stop.
