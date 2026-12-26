@@ -42,6 +42,12 @@ MAX_INSTALLS = 4
 # At most four sequential commands per family, plus bounded parsing and publication.
 MARKER_AGE = MAX_INSTALLS * TIMEOUT + 30
 SOURCES = {"agy": "agy-usage", "claude": "claude-usage", "codex": "codex-rate-limits"}
+SESSION = "session"  # the source of a Codex reading taken from session files (docs/specs/quota-sources.md)
+SESSION_FILE = re.compile(r"rollout-.*\.jsonl", re.S)
+SESSION_FILES = 3
+SESSION_CHANGED = 5 * 3600
+SESSION_TAIL = 256 * 1024
+RESET_DRIFT = timedelta(minutes=10)
 NAMES = {"agy": {"gemini", "argon", "claude-gpt", "other"},
          "claude": {"session", "week-all", "week-model", "other"}, "codex": {"codex"}}
 LABEL = re.compile(r"[a-z0-9-]{1,20}")
@@ -223,6 +229,157 @@ def parse_codex(data, measured=None):
     if repeated_window([item["window"] for item in result]):
         raise ShapeError("repeated window")
     return bounded_resets(result, measured)
+
+
+def feed_on():
+    return os.environ.get("FNL_QUOTA_FEED", "").lower() != "off"
+
+
+def session_folder(name, parent=None):
+    """An open descriptor of a folder that the user owns and nobody else can write."""
+    fd = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
+    info = os.fstat(fd)
+    if info.st_uid != os.getuid() or info.st_mode & 0o022:
+        os.close(fd)
+        raise ValueError("unsafe session folder")
+    return fd
+
+
+def session_tail(folder, name):
+    """The complete lines in the last SESSION_TAIL bytes of one checked session file."""
+    fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=folder)
+    try:
+        info = os.fstat(fd)
+        if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_nlink != 1
+                or info.st_mode & 0o022):
+            raise ValueError("unsafe session file")
+        start, data = max(0, info.st_size - SESSION_TAIL), bytearray()
+        while len(data) < SESSION_TAIL:
+            chunk = os.pread(fd, SESSION_TAIL - len(data), start + len(data))
+            if not chunk:
+                break
+            data.extend(chunk)
+    finally:
+        os.close(fd)
+    lines = bytes(data).split(b"\n")[:-1]  # the last piece is empty or still being written
+    return lines[1:] if start else lines
+
+
+def session_tails(home, current):
+    """The tails of the newest session files of one Codex home; any failed check raises."""
+    checked_path(home, directory=True)
+    folders = [session_folder(home)]
+    try:
+        folders.append(session_folder("sessions", folders[0]))
+        root, found = folders[1], []
+        for day in {moment.astimezone(zone).strftime("%Y/%m/%d") for zone in (None, timezone.utc)
+                    for moment in (current, current - timedelta(days=1))}:
+            folder = root
+            try:
+                for part in day.split("/"):
+                    folder = session_folder(part, folder)
+                    folders.append(folder)
+            except FileNotFoundError:
+                continue
+            for name in os.listdir(folder):
+                if SESSION_FILE.fullmatch(name):
+                    changed = os.stat(name, dir_fd=folder, follow_symlinks=False).st_mtime
+                    if changed >= current.timestamp() - SESSION_CHANGED:
+                        found.append((changed, name, folder))
+        return [session_tail(folder, name) for _, name, folder in sorted(found, reverse=True)[:SESSION_FILES]]
+    finally:
+        for fd in folders:
+            os.close(fd)
+
+
+def session_limits(lines):
+    """(time, reply in the program's shape) of the newest `token_count` line with limits, or None without one."""
+    for line in reversed(lines):
+        if b'"token_count"' not in line:
+            continue
+        if len(line) > LIMIT:
+            raise ShapeError("line")
+        data = json.loads(line, object_pairs_hook=unique_keys)
+        payload = data["payload"]
+        if data["type"] != "event_msg" or payload["type"] != "token_count" or payload.get("rate_limits") is None:
+            continue
+        limits = payload["rate_limits"]
+        if limits["limit_id"] != "codex":  # another limit's numbers never stand for the plan's
+            raise ShapeError("limit")
+        buckets = {name: bucket and {"usedPercent": bucket["used_percent"], "windowDurationMins": bucket["window_minutes"],
+                                     "resetsAt": bucket["resets_at"]}
+                   for name in ("primary", "secondary") for bucket in (limits.get(name),)}
+        return timestamp(data["timestamp"]), {"result": {"rateLimits": buckets}}
+    return None
+
+
+def session_reading(entry, label):
+    """One Codex install's reading from its own session files, or None: any failed check gives no reading."""
+    try:
+        home = install_folder("codex", entry, label) or str(dr.account_home() / ".codex")
+        found = [limits for lines in session_tails(home, now()) if (limits := session_limits(lines))]
+        if not found:
+            return None
+        measured, reply = max(found, key=lambda item: item[0])
+        reading = {"measured": stamp(measured), "source": SESSION, "groups": parse_codex(reply, measured)}
+        return reading if fresh(reading, now()) else None  # a future time or a passed reset is no reading
+    except (OSError, ValueError, TypeError, KeyError, AttributeError, OverflowError, RecursionError):
+        return None
+
+
+def program_reading(entry):
+    """The last reading that the program itself gave: the only kind that is fallback evidence."""
+    return entry.get("probe") if entry and entry.get("source") == SESSION else entry
+
+
+def resets_differ(reading, probe, current):
+    """Whether a live group of the last program reading has no group in `reading` with nearly the same reset."""
+    return any(not any((g["name"], g["window"]) == (live["name"], live["window"])
+                       and abs(timestamp(g["reset_time"]) - timestamp(live["reset_time"])) <= RESET_DRIFT
+                       for g in reading["groups"])
+               for live in probe["groups"] if timestamp(live["reset_time"]) > current)
+
+
+def use_sessions(folder, configs, cache, max_age=MIN_AGE):
+    """Fill overdue Codex readings from session files and return the labels served. The caller holds the state lock."""
+    served = set()
+    entry = configs.get("codex")
+    if entry is None or not feed_on():
+        return served
+    for label in entry["configs"]:
+        saved = cache.get("codex", {}).get(label)
+        if saved and not overdue(saved, now(), max_age):
+            continue
+        reading = session_reading(entry, label)
+        if (reading is None or overdue(reading, now(), max_age)
+                or saved and timestamp(reading["measured"]) <= timestamp(saved["measured"])):
+            continue
+        probe = program_reading(saved)
+        if probe:
+            if resets_differ(reading, probe, now()):
+                continue
+            reading["probe"] = probe
+        cache.setdefault("codex", {})[label] = reading
+        served.add(label)
+    if served:
+        # A cache without backoff records makes the next program run wait, so both files are written.
+        write_json(folder, "backoff.json", backoff(folder, configs, now()))
+        write_json(folder, "quota.json", cache)
+    return served
+
+
+def refresh_status():
+    """`status` looks at the session files too. It starts no program and fails silently."""
+    from run_env import worker_mode
+    try:
+        if worker_mode() or not feed_on() or "codex" not in config():
+            return
+        with state_folder(create=True, writer=True) as folder:
+            configs = {"codex": config()["codex"]}
+            cache = prune(read_cache(folder, repair=True), "codex", configs["codex"]["configs"])
+            use_sessions(folder, configs, cache)
+    except (OSError, ValueError, TypeError, KeyError):
+        pass
 
 
 def parse(agent, raw, measured=None):
@@ -553,6 +710,34 @@ def offered_models(folder=None, current=None):
     return None
 
 
+def check_entry(agent, entry):
+    """Raise unless one cached reading has the exact stored shape. A `session` reading may keep, under `probe`, the
+    last reading the program gave."""
+    from_session = agent == "codex" and entry["source"] == SESSION
+    if set(entry) - ({"probe"} if from_session else set()) != {"measured", "source", "groups"} \
+            or not from_session and entry["source"] != SOURCES[agent]:
+        raise ValueError("entry")
+    if "probe" in entry:
+        if entry["probe"]["source"] == SESSION:
+            raise ValueError("probe")
+        check_entry(agent, entry["probe"])
+    timestamp(entry["measured"])
+    if not isinstance(entry["groups"], list) or not 1 <= len(entry["groups"]) <= 64:
+        raise ValueError("groups")
+    for item in entry["groups"]:
+        if set(item) != {"name", "window", "remaining_fraction", "reset_time"} or item["name"] not in NAMES[agent]:
+            raise ValueError("group")
+        group(item["name"], item["window"], item["remaining_fraction"], item["reset_time"])
+    # What each parser guarantees, so a cache that breaks it is contradictory evidence: Claude has one
+    # `session` and one `week-all` pool (`week-model` may repeat); Codex has one pool per known window
+    # (`repeated_window`). Antigravity repeats a pool name across its buckets by design.
+    names = [item["name"] for item in entry["groups"]]
+    windows = [item["window"] for item in entry["groups"]]
+    if (agent == "claude" and (names.count("session") > 1 or names.count("week-all") > 1)) \
+            or (agent == "codex" and (len(windows) > 2 or repeated_window(windows))):
+        raise ValueError("repeated group")
+
+
 def read_cache(folder, repair=False, strict=False):
     # Status reads raise on an unsafe, capped or unparsable file. On-demand readings
     # pass repair=True: nothing here trusts the content, cadence comes from backoff.json,
@@ -575,23 +760,10 @@ def read_cache(folder, repair=False, strict=False):
             for label, entry in labels.items():
                 if not LABEL.fullmatch(label) or (agent not in ("claude", "codex") and label != "default"):
                     raise ValueError("label")
-                if set(entry) != {"measured", "source", "groups"} or entry["source"] != SOURCES[agent]:
-                    raise ValueError("entry")
-                timestamp(entry["measured"])
-                if not isinstance(entry["groups"], list) or not 1 <= len(entry["groups"]) <= 64:
-                    raise ValueError("groups")
-                for item in entry["groups"]:
-                    if set(item) != {"name", "window", "remaining_fraction", "reset_time"} or item["name"] not in NAMES[agent]:
-                        raise ValueError("group")
-                    group(item["name"], item["window"], item["remaining_fraction"], item["reset_time"])
-                # What each parser guarantees, so a cache that breaks it is contradictory evidence: Claude has one
-                # `session` and one `week-all` pool (`week-model` may repeat); Codex has one pool per known window
-                # (`repeated_window`). Antigravity repeats a pool name across its buckets by design.
-                names = [item["name"] for item in entry["groups"]]
-                windows = [item["window"] for item in entry["groups"]]
-                if (agent == "claude" and (names.count("session") > 1 or names.count("week-all") > 1)) \
-                        or (agent == "codex" and (len(windows) > 2 or repeated_window(windows))):
-                    raise ValueError("repeated group")
+                check_entry(agent, entry)
+        if "codex" in data and not feed_on():  # switched off: only what the program gave remains
+            kept = {label: probe for label, entry in data["codex"].items() if (probe := program_reading(entry))}
+            data = {**data, "codex": kept} if kept else {agent: data[agent] for agent in data if agent != "codex"}
         return data
     except (ValueError, TypeError, KeyError, AttributeError) as error:
         if strict:
@@ -681,6 +853,10 @@ def prune(data, family, labels):
     return data
 
 
+def overdue(entry, current, max_age=MIN_AGE):
+    return not 0 <= (current - timestamp(entry["measured"])).total_seconds() < max(MIN_AGE, max_age)
+
+
 def due(configs, cache, delays, current, max_age=MIN_AGE):
     result = []
     for agent, entry in configs.items():
@@ -689,7 +865,7 @@ def due(configs, cache, delays, current, max_age=MIN_AGE):
             retry = delays.get(agent, {}).get(label)
             if retry and timestamp(retry["retry_after"]) > current:
                 continue
-            if saved and 0 <= (current - timestamp(saved["measured"])).total_seconds() < max(MIN_AGE, max_age):
+            if saved and not overdue(saved, current, max_age):
                 continue
             result.append((agent, label))
     return result
@@ -863,16 +1039,24 @@ def read_family(family, max_age_minutes=15):
         with state_folder(create=True) as folder:
             if not same_binding():
                 return read_lines(family, labels, {label: "off" for label in labels}, {})
-            current = now()
             cache = prune(read_cache(folder, repair=True), family, labels)
+            max_age = max(15, max_age_minutes) * 60
+            served = use_sessions(folder, configs, cache, max_age)
+            current = now()
             if marker(folder, current):
-                states = {label: "busy" for label in labels}
+                states = {label: "read" if label in served else "busy" for label in labels}
             else:
                 delays = prune(backoff(folder, configs, current), family, labels)
-                jobs = due(configs, cache, delays, current, max(15, max_age_minutes) * 60)
+                jobs = due(configs, cache, delays, current, max_age)
                 for label in labels:
                     saved = cache.get(family, {}).get(label)
                     retry = delays.get(family, {}).get(label)
+                    if label in served:
+                        states[label] = "read"
+                        continue
+                    if saved and saved["source"] == SESSION and not overdue(saved, current, max_age):
+                        states[label] = "fresh"  # whatever wait the program's last run left
+                        continue
                     states[label] = ("backoff" if retry and timestamp(retry["retry_after"]) > current
                                      and retry["error"] else "fresh" if saved else "unverified")
                 if jobs:
@@ -1321,7 +1505,8 @@ def live_out(evidence, family, pool=None, installs=()):
     if any(not any(label in labels for label in names) for names in installs):
         return False  # a matrix install the config does not record has no reading that could show it out
     for label in labels:
-        entry = evidence["cache"].get(agent, {}).get(label)
+        # A delegated run can write its own session folder, so only the program's own reading is evidence.
+        entry = program_reading(evidence["cache"].get(agent, {}).get(label))
         record = evidence["backoffs"].get(agent, {}).get(label)
         if not fresh_evidence(entry, record, current, changed):
             return False
@@ -1401,23 +1586,35 @@ def short_window_state(lines, family, labels, pool=None):
 
 def routing_fresh(entry, agent, label, backoffs, current, changed):
     try:
-        record = backoff_record(label, backoffs.get(agent, {}).get(label))
+        record = ({"error": ""} if entry["source"] == SESSION  # its proof is its own time, not a program run
+                  else backoff_record(label, backoffs.get(agent, {}).get(label)))
         return fresh_evidence(entry, record, current, changed)
     except (AttributeError, ValueError, TypeError):
         return False
 
 
-def status_lines(strict=False, *, snap=None, environment=True, include_expired=False, routing=False):
+def reading_failed(entry, agent, label, backoffs, current):
+    """Whether the program failed after this value was read. A session reading that is not overdue came later."""
+    try:
+        return (backoff_record(label, backoffs[agent][label])["error"] not in ("", "unfinished")  # may still run
+                and not (entry["source"] == SESSION and not overdue(entry, current)))
+    except (KeyError, TypeError, ValueError):
+        return False
+
+
+def status_lines(strict=False, *, snap=None, environment=True, include_expired=False, routing=False,
+                 display=False):
     """The status lines every quota consumer reads. `strict` (the merge check's fallback evidence) raises ValueError
     on unreadable or malformed state, so it never reads as no reading; a missing state folder is still no reading.
-    Routing can corroborate timestamps with backoff records from the same locked cache snapshot."""
+    Routing can corroborate timestamps with backoff records from the same locked cache snapshot. `display` (the
+    `status` command) marks a value as unknown when the reading after it failed."""
     try:
         with state_folder(read_only=not routing, shared=routing) as folder:
             cache = read_cache(folder, strict=strict)
             limits = limit_markers(folder)
             unlimited = no_limits(folder, snap)
             try:
-                backoffs = read_json(folder, "backoff.json") if limits or routing else {}
+                backoffs = read_json(folder, "backoff.json") if limits or routing or display else {}
             except FileNotFoundError:
                 backoffs = {}
             except (OSError, ValueError, OverflowError):
@@ -1447,7 +1644,9 @@ def status_lines(strict=False, *, snap=None, environment=True, include_expired=F
                 lines.append(f"Quota {agent}/{label}: measured {entry['measured']}; {pools}" +
                              (f"; weekly floor {floor}%" if floor else "") +
                              (f"; threshold {threshold}%" if threshold != DEFAULT_THRESHOLD else "") +
-                             (" (unverified: reset passed or future measurement)" if not fresh(entry, current) else ""))
+                             (" (unverified: reset passed or future measurement)" if not fresh(entry, current) else "") +
+                             (" (unknown: the last reading failed)" if display and reading_failed(
+                                 entry, agent, label, backoffs, current) else ""))
                 if changed is not None and routing_fresh(entry, agent, label, backoffs, current, changed):
                     lines.append(f"Fresh cached quota {agent}/{label}: {entry['measured']}")
             lines.extend(workspace_warnings(agent, labels))
@@ -1498,7 +1697,9 @@ def main():
         from run_env import refuse_in_worker_mode  # docs/specs/worker-mode.md B1
         refuse_in_worker_mode()
     try:
-        lines = status_lines() if args.action == "status" else read_family(args.family, args.max_age_minutes)
+        if args.action == "status":
+            refresh_status()
+        lines = status_lines(display=True) if args.action == "status" else read_family(args.family, args.max_age_minutes)
         print("\n".join(lines))
     except Exception:
         if args.action == "read":
