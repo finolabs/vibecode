@@ -22,7 +22,8 @@ Delegated runs start on more supported macOS and Codex setups and give a reason 
 | #708 | `670a6e64` | Release documents and drift review. The hygiene test knows the doctor's gate probe. |
 | #709 | `5b1e39b8` | Five diagram pairs say that the gate names the review kinds. |
 | #711 | `4822f9cd` | Tests only: the gate check tests no longer depend on the machine's Python or on the first run of a new executable. |
-| #712 | pending | Antigravity CLI 1.6.4 can run commands in the shared sandbox again. |
+| #712 | `67851db6` | Antigravity CLI 1.6.4 can run commands in the shared sandbox again. |
+| #713 | pending | An advisor the user named stays available after a recent login or sandbox block, whichever routing source is in use. |
 
 ## Release gate
 
