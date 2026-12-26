@@ -1206,14 +1206,15 @@ class SlotProcesses(HeavyRunBase):
                 self.fail(description() if callable(description) else description)
             time.sleep(0.01)
 
-    def start(self, name, repo, *, free=16, light=False, setup='', command=None, age=True, wait=25):
+    def start(self, name, repo, *, free=16, light=False, setup='', command=None, age=True, wait=25,
+              limit=('--max-seconds', '30')):
         ready, release = self.root / (name + '.ready'), self.root / (name + '.release')
         if command is None:
             command = ('import time; from pathlib import Path; Path(%r).touch(); '
                        'exec("while not Path(%r).exists(): time.sleep(0.01)")' % (str(ready), str(release)))
         stderr = self.root / (name + '.stderr')
         with stderr.open('w') as stream:
-            wrapper = self.spawn('run', '--label', name, '--wait-seconds', str(wait), '--max-seconds', '30', '--',
+            wrapper = self.spawn('run', '--label', name, '--wait-seconds', str(wait), *limit, '--',
                                  sys.executable, '-c', command, cwd=repo, wait_held=False, light=light, stderr=stream,
                                  setup=('h.read_free_gb = lambda: %r; h.REPORT_SECONDS = 0.05; '
                                         'h.process_age = lambda pid: 120; ' % free)
@@ -1574,6 +1575,58 @@ class LightSlotTest(HeavyRunBase):
 
     def light(self, wait='0.1'):
         return self.run_cli('run', '--wait-seconds', wait, '--', sys.executable, '-c', 'pass')
+
+    def classes(self, *options, batch=False):
+        """(the class in each holder record, stderr) of a run of a light command with `options`."""
+        seen, real = [], heavy.source
+        # A wrapper exits after its run; here the test process lives on, and so would a heavy run's waiting mark.
+        (self.root / 'heavy-intent.lock').unlink(missing_ok=True)
+
+        def source(*args, **kwargs):
+            seen.append('heavy' if kwargs['heavy'] else 'light')
+            return real(*args, **kwargs)
+        command = (['--batch', *options, '--', 'python3', '-m', 'unittest', 'tests.test_missing'] if batch
+                   else [*options, '--', sys.executable, '-c', 'pass'])
+        with mock.patch.object(heavy, 'source', source):
+            code, _, err = self.run_cli('run', '--wait-seconds', '5', *command)
+        self.assertEqual(code, 1 if batch else 0, err)
+        return seen, err
+
+    def test_a_light_command_that_asks_for_more_than_15_minutes_is_heavy(self):
+        saved = '## Heavy jobs\n- Max job minutes: %d\n'
+        each, total = '--max-minutes-each', '--max-minutes'
+        cases = (  # saved limit, batch, options, the minutes named when the run is heavy
+            (None, False, (), None), (None, False, (total, '15'), None), (None, False, (total, '15.01'), '15.01'),
+            (None, False, (total, '80'), '80'), (None, True, (), None), (None, True, (each, '15'), None),
+            (None, True, (each, '15.01'), '15.01'), (None, True, (total, '15'), None),
+            (None, True, (total, '15.01'), '15.01'),
+            (None, True, (total, '80', each, '15'), None),  # a light batch gives way between modules
+            (80, False, (), None), (80, True, (), None),  # a saved limit asks for nothing
+            (80, False, (total, '15'), None), (80, True, (each, '15'), None),
+            (10, False, (total, '15.01'), '15.01'), (10, True, (each, '15.01'), '15.01'))
+        for limit, batch, options, minutes in cases:
+            with self.subTest(saved=limit, batch=batch, options=options):
+                (self.root / 'host.md').write_text(saved % limit if limit else '')
+                seen, err = self.classes(*options, batch=batch)
+                self.assertEqual(seen, ['heavy' if minutes else 'light'])
+                line = ('heavy_run: this run asks for %s minutes, above the 15 minute limit of a light run, so it '
+                        'counts as a heavy job\n' % minutes)
+                self.assertEqual(err.count('counts as a heavy job'), 1 if minutes else 0)
+                self.assertIn(line if minutes else '', err)
+
+    def test_a_command_the_list_marks_heavy_stays_heavy_without_the_line(self):
+        self.classify = lambda argv: True
+        for options in ((), ('--max-minutes', '15'), ('--max-minutes', '80')):
+            with self.subTest(options=options):
+                seen, err = self.classes(*options)
+                self.assertEqual(seen, ['heavy'])
+                self.assertNotIn('counts as a heavy job', err)
+
+    def test_the_help_names_the_limit_of_a_light_run(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), self.assertRaises(SystemExit):
+            heavy.main(['run', '--help'])
+        self.assertEqual(' '.join(out.getvalue().split()).count('above 15 the run counts as a heavy job'), 2)
 
     def test_a_light_child_inherits_only_read_only_lock_and_slot_descriptors(self):
         # Code B2: no writable descriptor of a lock or slot file and no intent descriptor reach the command.

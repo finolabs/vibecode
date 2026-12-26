@@ -3,8 +3,8 @@
 
 `run [--label L] [--pass-env NAME]... -- <command...>` waits for the machine-wide lock and for load and memory to
 allow a start, then runs the command and returns its exit status. A command the heavy-job gate's patterns mark heavy
-holds one of the heavy locks. Any other command holds the main lock shared plus one of `Light slots` slot files,
-starts at or below the lower of `Light load` and `Load limit`, and waits while a heavy job holds or waits for a lock.
+holds one of the heavy locks, and so does a run that asks for more than 15 minutes. Any other command holds the main
+lock shared plus one of `Light slots` slot files, starts at or below the lower of `Light load` and `Load limit`, and waits while a heavy job holds or waits for a lock.
 Beside one heavy job of another repository it can hold the second heavy lock shared instead of the main lock
 (docs/specs/heavy-memory-slots.md part C).
 On macOS the whole window before the start needs acceptable pressure (normal, or warning without low free memory) and swap-outs averaging at most the limit.
@@ -90,6 +90,7 @@ SECOND_MIN_AGE = 60
 INTENT_NAME = 'heavy-intent.lock'
 SLOT_NAME = 'light-%d.lock'
 SLOT_MAX = 6
+LIGHT_MINUTES = 15  # a run that asks for more is a heavy job, whatever its command
 LABEL = re.compile(r'[A-Za-z0-9 ._-]{1,40}')
 CODE = re.compile(r'[A-Za-z0-9_-]{1,40}')
 DISPATCH = re.compile(r'[A-Za-z0-9-]{1,40}')
@@ -1623,6 +1624,18 @@ def batch_units(modules, together):
     return units
 
 
+def asked_seconds(args):
+    """The run time the caller asked for, None when it gave none: a batch's limit per module, else the whole run's. A
+    saved `max_minutes` asks for nothing."""
+    pairs = [(args.max_seconds, args.max_minutes)]
+    if args.batch:  # a light batch gives way to heavy jobs between modules, so one module is its longest hold
+        pairs.insert(0, (args.max_seconds_each, args.max_minutes_each))
+    for seconds, minutes in pairs:
+        if seconds is not None or minutes is not None:
+            return seconds if seconds is not None else minutes * 60
+    return None
+
+
 def batch_jobs(args, config, light):
     """How many workers a batch may use: one in the heavy tier, else `--jobs` up to the machine's light slots."""
     if not light:
@@ -2205,6 +2218,11 @@ def run(args):
     config, _, sources = heavy_limit_details()
     config['sources'] = sources
     light = not any(heavy_command(command) for command in commands + launches)
+    asked = asked_seconds(args)
+    if light and asked is not None and asked > LIGHT_MINUTES * 60:
+        light = False
+        print('heavy_run: this run asks for %g minutes, above the %d minute limit of a light run, so it counts as a '
+              'heavy job' % (asked / 60, LIGHT_MINUTES), file=sys.stderr)
     if light:
         # A light command never starts above the lower limit, even when it falls back to the exclusive lock below.
         config['load'], sources['load'] = light_load_limit(config, sources)
@@ -3069,7 +3087,9 @@ def main(argv=None):
     runner.add_argument('--label', default='heavy job')
     runner.add_argument('--again', metavar='REASON', help='run despite a previous pass at this head')
     runner.add_argument('--pass-env', action='append', default=[], metavar='NAME')
-    runner.add_argument('--max-minutes', type=float, default=None, help='stop the command after this long (default 90)')
+    runner.add_argument('--max-minutes', type=float, default=None,
+                        help='stop the command after this long (default 90); above %d the run counts as a heavy job'
+                             % LIGHT_MINUTES)
     runner.add_argument('--wait-seconds', type=float, default=None, help=argparse.SUPPRESS)
     runner.add_argument('--max-seconds', type=float, default=None, help=argparse.SUPPRESS)
     # The caller's limit for the wait and the command together (verify_claim.py); it only shortens the two limits above.
@@ -3077,7 +3097,8 @@ def main(argv=None):
     runner.add_argument('--batch', action='store_true',
                         help='run each unittest module as its own child; light workers yield to waiting heavy jobs')
     runner.add_argument('--max-minutes-each', type=float, default=None,
-                        help='with --batch: stop one module after this long (default 90)')
+                        help='with --batch: stop one module after this long (default 90); above %d the run counts as a '
+                             'heavy job' % LIGHT_MINUTES)
     runner.add_argument('--max-seconds-each', type=float, default=None, help=argparse.SUPPRESS)
     runner.add_argument('--baseline', default=None, metavar='REF',
                         help='with --batch: report only failures not already failing at the merge base with REF')

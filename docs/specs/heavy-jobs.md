@@ -32,7 +32,7 @@ Two gaps caused it:
   serialisation of light runs changes. A command is heavy when the part B patterns mark it heavy (the gate's own
   matcher in `heavy_gate_hook.py`, copied unchanged into the `delegate` and `verify` script folders; with no host config or no `Heavy command:`
   line it uses the built-in list, and a `Heavy command:` line that is empty or that `shlex` cannot split makes every
-  command heavy, so an unreadable user list fails closed); every other command is light. Heavy runs keep the exclusive lock and every gate.
+  command heavy, so an unreadable user list fails closed), or when the run asks for more than 15 minutes ([Heavy memory slots](heavy-memory-slots.md) part C); every other command is light. Heavy runs keep the exclusive lock and every gate.
   Up to `Light slots` light runs (accepts a saved value from 1 to 6) share the machine. Each starts only at a one-minute load
   at or below the lower of `Light load` (accepts any positive number) and `Load limit`, with the memory gates of its tier, and never while a heavy
   job holds a lock or waits for one, except beside one heavy job of another repository ([Heavy memory slots](heavy-memory-slots.md) part C). A waiting heavy job blocks every new light start and waits for the running light
@@ -191,7 +191,7 @@ and its admission rules are specified in [Heavy memory slots](heavy-memory-slots
   without `--batch` exits 2. Every module runs as `<the wrapper's own interpreter> -m unittest <module>`, so a
   look-alike program is never run. The batch is classified as its modules would be one by one, in both the form
   `python3 -m unittest <module>` and the argv it launches, so a host rule for the wrapper's own interpreter applies:
-  heavy when any of them is heavy, else light, and the unit test memory tier and RSS
+  heavy when any of them is heavy or the batch asks for more than 15 minutes (its limit per module, when given), else light, and the unit test memory tier and RSS
   ceiling apply when every one is the plain unit test form. It goes through the same entry checks and admission
   (wait, lock or light slot, second pause check), then runs the modules in order, one child each. Heavy batches keep
   the exclusive lock. Light workers keep their slot and shared lock between modules unless a heavy job is waiting

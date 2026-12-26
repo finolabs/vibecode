@@ -274,6 +274,17 @@ class LightBesideTest(SlotProcesses):
         shard[0].wait()
         self.finish(first)
 
+    # Rule 6
+
+    def test_a_light_run_of_another_repository_starts_beside_a_light_command_that_asks_for_long(self):
+        long = self.start('long', self.one, light=True, limit=('--max-minutes', '80'))
+        self.running(long, 'heavy.lock')
+        self.assertIn('asks for 80 minutes, above the 15 minute limit', long[3].read_text())
+        light = self.light_job(limit=('--max-minutes', '15'))
+        self.assertFalse(self.exclusive('heavy-2.lock'))
+        self.finish(light)
+        self.finish(long)
+
     # A crash, and an older version
 
     def test_a_light_wrapper_killed_beside_a_heavy_job_leaves_nothing_that_blocks_a_later_run(self):

@@ -73,6 +73,17 @@ Load, memory and pressure are read once more during the admission, with the seco
 
 These light runs hold `heavy-2.lock` shared and one light slot each, up to `Light slots` counted over every light run on the machine. A heavy job needs `heavy-2.lock` alone, so a second heavy job and these light runs never run together. With two heavy jobs running, or with one left that holds `heavy-2.lock`, light runs wait.
 
+### A run that asks for more than 15 minutes
+
+While a heavy job waits, no new light run starts, so one long light run can hold up the whole machine. A run that asks for more than 15 minutes is therefore a heavy job, whatever its command (owner decision, 26/12/2026). It takes a heavy lock with the gates of a heavy job, light runs of other repositories can start beside it, and one line says why:
+
+`heavy_run: this run asks for 80 minutes, above the 15 minute limit of a light run, so it counts as a heavy job`
+
+- The time asked for is `--max-minutes`, or `--max-minutes-each` for a batch. A batch that gives only `--max-minutes` is judged by that. A batch that gives both is judged by the limit per module, because a light batch gives way to heavy jobs between modules.
+- Exactly 15 minutes is still light.
+- A run that gives no time keeps the class of its command. The default and the saved `max_minutes` ask for nothing.
+- The plugin's own callers: `dev_build.py` asks for 30 minutes, so each approved build command is a heavy job. `verify_claim.py` asks for 5 minutes and `checks.py` for none, so their classes do not change.
+
 ### Fairness
 
 A waiting heavy job stops new light runs, so it waits for no more than the light runs already started. One kind of waiter does not stop them: a heavy job whose own repository runs the first heavy job. It cannot start before that job ends, so it gives up its shared lock on `heavy-intent.lock` and keeps its mark there, with its repository code in a second table behind the marks. A light run ignores that mark only while the job of the same repository runs. Once the job ends, the mark stops new light runs again. A mark without a repository code, such as one from an older version, always stops them.
@@ -122,3 +133,4 @@ For `n` logical cores, the default load limit is `n × 5/3`, the light load is `
 9. A heavy job of a third repository starts after the light runs that already run, not after later ones.
 10. `status` and `pause.py` show light runs beside a heavy job.
 11. A light wrapper killed beside a heavy job, before or after the launch, leaves nothing that blocks a later run.
+12. A light command that asks for 15 minutes is light and one that asks for more is heavy, single or batch and whatever limit is saved. A light run of another repository starts beside the long one.
