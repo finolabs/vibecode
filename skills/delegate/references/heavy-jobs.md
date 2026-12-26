@@ -1,6 +1,6 @@
 ## Heavy jobs
 
-Use `scripts/heavy_run.py` ([dispatch.md](dispatch.md), "Heavy-job lock"). A second heavy job needs a different repository, a holder aged 60 seconds and 12 GB free or the higher configured minimum. Light slots (default 3, load at most 15) wait for running or queued heavy work. See [admission and status](heavy-job-lock.md).
+Use `scripts/heavy_run.py` ([dispatch.md](dispatch.md), "Heavy-job lock"). See [admission and status](heavy-job-lock.md) for core-based defaults, saved overrides and the second heavy slot.
 
 At the same clean checkout and head, matching argv with a recorded pass exits 76. Use `run --again 'reason' -- <command>` with up to 200 characters. `FNL_NO_RERUN=off` allows repeats and keeps recording. Exit 75 is the wait cap (9 minutes in `verify_claim.py`). Exit 77 is a pause.
 

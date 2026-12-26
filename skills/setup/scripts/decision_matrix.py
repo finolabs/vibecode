@@ -965,8 +965,10 @@ class Checker:
                 raise Refused("bad install")
             if not isinstance(entry, dict):
                 raise Refused("bad install")
-            if not set(entry) <= {"levels", "works_on", "gateway"}:
+            if not set(entry) <= {"levels", "works_on", "gateway", "local"}:
                 raise Refused("unknown key")
+            if "local" in entry and ("gateway" not in entry or type(entry["local"]) is not bool):
+                raise Refused("bad install")
             levels = entry.get("levels")
             if (not isinstance(levels, list) or len(levels) != 2 or any(type(n) is not int for n in levels)
                     or not 1 <= levels[0] <= levels[1] <= 5):
@@ -1356,6 +1358,11 @@ def gateway(data, install):
     return "gateway" in (data or {}).get("installs", {}).get(install, {})
 
 
+def local_gateway(data, install):
+    entry = (data or {}).get("installs", {}).get(install, {})
+    return "gateway" in entry and entry.get("local") is True
+
+
 def pool_of(data, install):
     for name, members in (data or {}).get("pools", {}).items():
         if install in members:
@@ -1733,8 +1740,8 @@ def member_drop(ctx, row, cand, member, first_explicit, quota=False, authors=Tru
     author rule: `run_choice.runs` sets quota drops before `route_pick` applies the author rule to the runs left, so an
     install both out of quota and of an author family is dropped for quota (J1, J3). `authors=False` leaves the author
     rule to the caller (a `then` slot applies it to the option its quota picked)."""
-    if quota and gateway(ctx.data, member) and ctx.counts().get(member, 0):
-        return "gateway machine slot is in use"
+    if quota and local_gateway(ctx.data, member) and ctx.counts().get(member, 0):
+        return "local gateway machine slot is in use"
     # An advisor the user names is kept through a recent login or sandbox block, as `quota_drop(named=True)` does.
     if quota and not (row in ADVICE and "named" in cand.why) and (blocked := recent_block_drop(ctx.lines, member)):
         return blocked
@@ -3108,8 +3115,8 @@ def convert_legacy(text, today=None, *, filed_installs=None):
         installs[name] = {"levels": list(entry["levels"])}
         if entry["works"]:
             installs[name]["works_on"] = list(entry["works"])
-        if "gateway" in filed_installs.get(name, {}):
-            installs[name]["gateway"] = filed_installs[name]["gateway"]
+        filed = filed_installs.get(name, {})
+        installs[name].update({key: filed[key] for key in ("gateway", "local") if key in filed})
     # Part E2: a pool only where today's picker spreads installs, which it does nowhere since the owner decision of
     # 08/12/2026 (first eligible install per family), so conversion writes no pool (coordinator decision 09/12/2026
     # under B11; the owner may override).

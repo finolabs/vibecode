@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Run one heavy command at a time on this machine, and light commands in a few shared slots.
+"""Admit heavy commands or light commands in shared slots on this machine.
 
 `run [--label L] [--pass-env NAME]... -- <command...>` waits for the machine-wide lock and for load and memory to
 allow a start, then runs the command and returns its exit status. A command the heavy-job gate's patterns mark heavy
-holds the lock alone; any other command holds it shared plus one of `Light slots` slot files, starts only at or below
-`Light load` (never above `Load limit`), and never while a heavy job holds the lock or waits for it (a waiting heavy job holds an intent lock).
+holds one of the heavy locks. Any other command holds the main lock shared plus one of `Light slots` slot files,
+starts at or below the lower of `Light load` and `Load limit`, and waits while a heavy job holds or waits for a lock.
 On macOS the whole window before the start needs acceptable pressure (normal, or warning without low free memory) and swap-outs averaging at most the limit.
 An unreadable swap-out reading waits. When pressure is unreadable, light commands can use a free-memory estimate of
 at least 4 GB and the configured minimum, even with the exclusive lock. Plain targeted unittests use their own
@@ -12,7 +12,8 @@ minimum. Admission by estimate keeps the full swap-out window. Three consecutive
 end admission with exit 75 for heavy commands and for other light commands when the estimate is also unreadable.
 Only a plain targeted unittest can start on the first normal poll. After admission its process group
 must stay within the sampled RSS ceiling (exit 125 on an over-limit or unreadable sample). `status` reports whether the lock is
-held, the light slots in use and whether a heavy job is waiting. Exit 64: detached work refused; 75: admission ended
+held, the light slots in use, the load limits and light-slot count with their sources, and whether a heavy job is
+waiting. Exit 64: detached work refused; 75: admission ended
 without a start; 76: command already passed at this head; 77: a pause is active (`pause.py`, checked at entry and
 again with the lock held; a missing, invalid or expired marker or any error means not paused); 78: the lock location
 is unsafe; 124: stopped after the maximum run time; 2: bad usage. Exit 75 means no command ran;
@@ -76,7 +77,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))  # support python -I
 from artificial_load import artificial_load
 import data_root
 import record as pass_records
-from host_limits import HEAVY_DEFAULTS as DEFAULTS, heavy_limits
+from host_limits import HEAVY_DEFAULTS as DEFAULTS, heavy_limit_details, heavy_limits, light_load_limit
 import parallel_slots as slots
 import run_env
 
@@ -109,9 +110,8 @@ class Refused(Exception):
 
 
 def limits():
-    """Defaults, overridden by valid entries under `## Heavy jobs` in the canonical host config."""
-    values, _ = heavy_limits()
-    return {key: values[key] for key in DEFAULTS}
+    """Machine defaults with saved overrides."""
+    return heavy_limits()[0]
 
 
 def read_load():
@@ -774,15 +774,25 @@ def resource_wait(config, watch=None):
     return resource_wait_kind(config, watch)[0]
 
 
+def load_wait(config):
+    load = read_load()
+    if load is None:
+        return 'load is unreadable'
+    limit = float(config['load'])
+    if load > limit:
+        source = config.get('sources', {}).get('load')
+        reason = f'load {load:.1f} is above {limit}'
+        return f'{reason} ({source})' if source else reason
+    return None
+
+
 def resource_wait_kind(config, watch=None, *, second=False):
     """(reason, kind) to keep waiting, kind `load` or `memory`; (None, None) when the resources allow a start."""
     free = read_free_gb()
     memory = watch.reason(config, free=free) if watch is not None else None
-    load = read_load()
-    if load is None:
-        return 'load is unreadable', 'load'
-    if load > config['load']:
-        return 'load %.1f is above %.1f' % (load, config['load']), 'load'
+    reason = load_wait(config)
+    if reason is not None:
+        return reason, 'load'
     if memory in ('memory pressure is warning', 'memory pressure is critical'):
         return memory, 'memory'
     if free is None and memory_gates_available():
@@ -1260,11 +1270,9 @@ def batch_recheck(config, deadline=None, *, unit_test=False, watch=None):
     keep the cheap estimate check and other light commands need the full window. With a `deadline` (monotonic),
     no probe starts at or after it and each probe's timeout ends at it."""
     global PROBE_DEADLINE
-    load = read_load()
-    if load is None:
-        return 'load is unreadable', 'load'
-    if load > config['load']:
-        return 'load %.1f is above %.1f' % (load, config['load']), 'load'
+    reason = load_wait(config)
+    if reason is not None:
+        return reason, 'load'
     if not memory_gates_available():
         return None, None
     PROBE_DEADLINE = deadline
@@ -2164,11 +2172,12 @@ def run(args):
         return refuse_paused()
     if modules is None and refuse_repeat(args, pass_records.pass_checkout('.'), extra):
         return ALREADY_PASSED
-    config = limits()
+    config, _, sources = heavy_limit_details()
+    config['sources'] = sources
     light = not any(heavy_command(command) for command in commands + launches)
     if light:
         # A light command never starts above the lower limit, even when it falls back to the exclusive lock below.
-        config['load'] = min(config['light_load'], config['load'])
+        config['load'], sources['load'] = light_load_limit(config, sources)
     elif args.batch and args.jobs not in ('auto', '1'):
         print('heavy_run: a heavy batch runs one module at a time; --jobs does not apply', file=sys.stderr)
     # A command the heavy list names keeps the heavy memory tier even when its argv is a plain unit test run.
@@ -2710,7 +2719,7 @@ def take_heavy(lock, config, watch, allow_second):
             os.close(fd)
 
 
-def take_slot(fd, intent, count):
+def take_slot(fd, intent, count, source=None):
     """(None, None, slot) with the lock shared and one light slot held, else (reason, wait kind, None); the slot is
     (writable descriptor, read-only descriptor that holds the slot's kernel lock).
 
@@ -2723,7 +2732,7 @@ def take_slot(fd, intent, count):
     try:
         if heavy_pending(intent):
             return 'a heavy job is waiting for the lock', 'lock', None
-        return admit_light(fd, count)
+        return admit_light(fd, count, source)
     finally:
         fcntl.flock(intent, fcntl.LOCK_UN)
 
@@ -2738,12 +2747,14 @@ def try_admission(config, watch, lock, intent, light, *, deadline=None, second=F
             return reason, kind, None
         if deadline is not None and time.monotonic() >= deadline:
             return 'the last reading ended past the cap', 'cap', None
-        return take_slot(lock, intent, config['light_slots']) if light else take_heavy(lock, config, watch, second)
+        if light:
+            return take_slot(lock, intent, config['light_slots'], config.get('sources', {}).get('light_slots'))
+        return take_heavy(lock, config, watch, second)
     finally:
         PROBE_DEADLINE = None
 
 
-def admit_light(fd, count):
+def admit_light(fd, count, source):
     try:
         fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
     except BlockingIOError:
@@ -2757,9 +2768,12 @@ def admit_light(fd, count):
         return reason, kind, None
     # Slots above a lowered limit may still be held; they count against it. Every light admission holds the intent
     # lock exclusively, so no slot is taken between this count and the take below.
+    full = f'all {count} light slots are in use'
+    if source:
+        full += f' ({source})'
     if sum(slot_busy(index) for index in range(1, SLOT_MAX + 1)) >= count:
         fcntl.flock(fd, fcntl.LOCK_UN)
-        return 'all %d light slots are in use' % count, 'lock', None
+        return full, 'lock', None
     for index in range(1, count + 1):
         try:
             slot = open_lock(SLOT_NAME % index)
@@ -2783,7 +2797,7 @@ def admit_light(fd, count):
         os.ftruncate(slot, 0)
         return None, None, (slot, held)
     fcntl.flock(fd, fcntl.LOCK_UN)
-    return 'all %d light slots are in use' % count, 'lock', None
+    return full, 'lock', None
 
 
 def print_heavy_status(name, title):
@@ -2814,7 +2828,8 @@ def status():
     second = print_heavy_status(SECOND_NAME, 'second heavy lock')
     in_use = [index for index in range(1, SLOT_MAX + 1) if slot_held(index)]
     stopped = [index for index in range(1, SLOT_MAX + 1) if index not in in_use and slot_orphaned(index)]
-    print('light slots: %d of %d in use' % (len(in_use) + len(stopped), limits()['light_slots']))
+    config, _, sources = heavy_limit_details()
+    print(f"light slots: {len(in_use) + len(stopped)} of {config['light_slots']} in use ({sources['light_slots']})")
     for index in sorted(in_use + stopped):
         if index in stopped:
             print("light slot %d: held by a stopped wrapper's live group" % index)
@@ -2827,6 +2842,9 @@ def status():
     waiting = None if processes is None else max(0, processes - running)
     print('waiting: %s' % ('unknown' if waiting is None else 'about %d' % waiting))
     load, free = read_load(), read_free_gb()
+    light_load, light_source = light_load_limit(config, sources)
+    print(f"load limit: {config['load']:g} ({sources['load']})")
+    print(f"light load limit: {light_load:g} ({light_source})")
     print('load: %s' % ('unknown' if load is None else '%.1f' % load))
     print('memory: %s' % ('unknown' if free is None else '%.1f GB free' % free))
     if memory_gates_available():

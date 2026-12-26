@@ -23,7 +23,7 @@ These five are advisory (agent judgment) except where a script is named. Naming,
 
 ## Heavy-job lock
 
-Run every local test and heavy command through the wrapper. It checks load and memory and admits either up to two heavy jobs from different repositories or up to `Light slots` light commands (default 3). The second heavy job has extra memory and runtime checks. A review or delegated run by itself does not block tests. Hosted CI uses its own commands.
+Run every local test and heavy command through the wrapper. It checks load and memory and admits either up to two heavy jobs from different repositories or up to the effective `Light slots` limit for light commands. The second heavy job has extra memory and runtime checks. A review or delegated run by itself does not block tests. Hosted CI uses its own commands.
 
 The form:
 

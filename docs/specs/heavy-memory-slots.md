@@ -1,4 +1,4 @@
-# A second heavy job by free memory, and one machine-wide run per gateway install
+# A second heavy job by free memory, and one machine-wide run per local gateway install
 
 Status: accepted; in 0.4.4 (owner decision, 26/12/2026: a second heavy job may run when free memory allows it, and a gateway install that serves a local model runs once per machine).
 
@@ -42,19 +42,19 @@ The shared sandbox adds `heavy-2.lock` to the lock files a run may write, one fi
 
 There is no new setting. `heavy_jobs.limits` is unchanged, because an older version of the plugin refuses a settings file with a key it does not know.
 
-## Part B: one run per gateway install on a machine
+## Part B: one run per local gateway install on a machine
 
-An install whose entry in `decision-matrix.json` has `gateway` has one run at a time on the machine, counted over every project.
+An install whose entry in `decision-matrix.json` has `"local": true` alongside `gateway` has one run at a time on the machine, counted over every project. Use this marker for an install that serves a model on this machine. Remote gateways use regular project and family slots.
 
 - `ledger.py start` refuses a second start with one fixed line that names the install and the open dispatch. An open dispatch that the ledger already treats as stale does not count.
 - `route_pick.py` drops the install with a reason that says its machine slot is in use, and goes on to the next candidate.
 - `parallel_slots.py check` keeps its output for families. Its summary names the gateway install when its slot is in use.
 
-A run started without `ledger.py start` is not seen. No key is added to `decision-matrix.json`, for the same reason as above. A gateway that only serves remote models gets the same limit; raising it waits for a real need.
+A run started without `ledger.py start` is invisible to the slot check. Matrix files without the optional key stay valid.
 
-## What does not change
+## Machine defaults
 
-The auto gate, the heavy-job gate, the load guard, the heavy command list, light slots, the wait and run caps, exit codes, and which command is heavy.
+For `n` logical cores, the default load limit is `n × 5/3`, the light load is `n`, and the light-slot count is `n / 3` rounded down and clamped to 2–6. An unreadable core count uses 25, 15 and 3 respectively. An explicit setting wins for its key. Light jobs admit at the lower of the two load limits. `heavy_run.py status` and `/setup doctor` report the effective values and their sources. Default project parallel capacity continues to use physical memory.
 
 ## Acceptance
 
@@ -63,4 +63,4 @@ The auto gate, the heavy-job gate, the load guard, the heavy command list, light
 3. A third heavy job waits. A light run waits while either job runs, whichever of the two ends first.
 4. A killed wrapper whose command still runs keeps its place, for both lock files.
 5. A missing, unsafe or refused `heavy-2.lock` gives today's behaviour.
-6. A second start of a gateway install is refused from another project, allowed after the first finishes, and other installs are not affected.
+6. A second start of a local gateway install is refused from another project and allowed after the first finishes. A remote gateway can have two open runs.
