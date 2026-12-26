@@ -564,6 +564,27 @@ class Expansion(unittest.TestCase):
                         self.assertEqual([install for install, _, _ in runnable(retry)], ["claudegw"])
                 self.assertEqual([install for install, _, _ in result], expected)
 
+    def test_route_pick_skips_a_gateway_used_by_another_project(self):
+        import route_pick
+        data = base()
+        data['installs']['claudegw'] = {'levels': [1, 5], 'gateway': ['vendor-test']}
+        data['rows']['implement.fix']['1-4'].insert(0, C('claudegw', 'vendor-test', 'medium'))
+        source = source_of(data)
+        start = {'event': 'start', 'id': 'fixture-1', 'agent': 'claude', 'install': 'claudegw',
+                 'project': 'another-project', 'budget_min': 30}
+
+        def pick(*rows):
+            counts = dm.open_counts('\n'.join(json.dumps(row) for row in rows))
+            return route_pick.pick(BARE, None, 2, shape='fix', source=source, open_runs=lambda: counts)
+
+        self.assertEqual(pick().survivors[0][0], 'claudegw')
+        occupied = pick(start)
+        self.assertEqual(occupied.survivors[0][0], 'claude')
+        self.assertIn(('claudegw', 'gateway machine slot is in use'), occupied.drops)
+        self.assertEqual(pick(start, {'event': 'finish', 'id': 'fixture-1'}).survivors[0][0], 'claudegw')
+        stale = dict(start, ts=(datetime.now(timezone.utc) - timedelta(hours=2)).isoformat())
+        self.assertEqual(pick(stale).survivors[0][0], 'claudegw')
+
     def test_no_limits_ordinary_claude_install_keeps_the_row_order(self):
         data = base()
         data["rows"]["implement.fix"]["1-4"] = [C("codex", "gpt-6.2-sol", "medium"),
@@ -2044,21 +2065,51 @@ class AdvisorParity(unittest.TestCase):
         self.assertIn(["antigravity", "not in lease hosts"], lease["drops"])
 
     def test_a_recent_block_skips_advice_and_committee_seats_but_not_a_named_agent(self):
-        def seats(row, install, cause="login", **kwargs):
-            entries, drops, _ = resolver_advice(ADVICE_HOST, row, 3, quota=[f"{dm.RECORDED_BLOCK} {install} {cause}"],
-                                                **kwargs)
+        listed = self.converted(ADVICE_HOST)
+        for row in ("advisor", "advisor.choose"):  # a row with its own cells instead of a holder
+            listed["rows"][row] = {"1-5": [C("codex", "gpt-6.2-sol", "medium"),
+                                           C("antigravity", "gemini-4-neon", "medium")]}
+        sources = {"legacy": (ADVICE_HOST, {}),
+                   "none": (ADVICE_HOST.split("## Assignment matrix")[0], {}),
+                   "matrix": (ADVICE_HOST, dict(data=self.converted(ADVICE_HOST), today=TODAY)),
+                   "matrix cells": (ADVICE_HOST, dict(data=listed, today=TODAY))}
+
+        def seats(source, row, install, cause="login", quota=(), **kwargs):
+            text, state = sources[source]
+            entries, drops, lines = resolver_advice(
+                text, row, 3, quota=[*quota, f"{dm.RECORDED_BLOCK} {install} {cause}"], **state, **kwargs)
+            self.assertIn(f"source={source.split()[0]} ", lines[0])
             return [entry[0] for entry in entries], drops
-        for cause in dm.BLOCK_CAUSES:
-            for row in ("advisor", "advisor.choose", "committee"):
-                for install in ("codex", "antigravity"):
-                    with self.subTest(row=row, install=install, cause=cause):
-                        found, drops = seats(row, install, cause)
-                        self.assertNotIn(install, found)
-                        self.assertIn(f"{install}: recent run blocked ({cause})", str(drops).replace("', '", ": "))
-        self.assertNotIn("antigravity", seats("committee", "antigravity", third=True)[0])
-        for row in ("advisor", "advisor.choose"):
-            with self.subTest(named=row):
-                self.assertEqual(seats(row, "antigravity", named="antigravity")[0][0], "antigravity")
+        for source in sources:
+            for cause in dm.BLOCK_CAUSES:
+                blocked = f"recent run blocked ({cause})"
+                for row in ("advisor", "advisor.goal", "advisor.choose", "committee"):
+                    for install in ("codex", "antigravity"):
+                        with self.subTest(source=source, row=row, install=install, cause=cause):
+                            found, drops = seats(source, row, install, cause)
+                            self.assertNotIn(install, found)
+                            self.assertIn([install, blocked], drops)
+                for row in ("advisor", "advisor.goal", "advisor.choose"):
+                    with self.subTest(source=source, named=row, cause=cause):
+                        self.assertEqual(seats(source, row, "antigravity", cause, named="antigravity")[0][:1],
+                                         ["antigravity"])
+                        # Naming one agent does not keep another.
+                        found, drops = seats(source, row, "codex", cause, named="antigravity")
+                        self.assertNotIn("codex", found)
+                        self.assertIn(["codex", blocked], drops)
+            with self.subTest(source=source, named="other reasons"):
+                self.assertNotIn("antigravity", seats(source, "committee", "antigravity", third=True)[0])
+                if source != "legacy":
+                    found, drops = seats(source, "committee", "antigravity", named="antigravity")
+                    self.assertNotIn("antigravity", found)
+                    self.assertIn(["antigravity", "recent run blocked (login)"], drops)
+                out = [reading("antigravity", "default", five=0)]
+                self.assertNotIn("antigravity", seats(source, "advisor", "antigravity", quota=out,
+                                                      named="antigravity")[0])
+                self.assertIn(["antigravity", "not in lease hosts"],
+                              seats(source, "advisor.choose", "antigravity", named="antigravity", lease={"codex"})[1])
+                self.assertIn(["claude", "coordinator family"],
+                              seats(source, "advisor.choose", "claude", named="claude")[1])
 
     def test_matrix_committee_third_skips_a_recent_block(self):
         data = base()

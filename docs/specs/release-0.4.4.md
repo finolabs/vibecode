@@ -1,12 +1,14 @@
 # Release 0.4.4
 
-Status: in progress; units, release documents and diagrams merged; suite, reviews and owner approval open.
+Status: in progress; release documents and diagrams merged; the full suite, reviews and owner approval are open.
 
 ## Why 0.4.4
 
 Delegated runs start on more supported macOS and Codex setups and give a reason when they cannot start. Routing preserves quota blocks, verification bounds its wait, and the release gate, review router and briefs agree about what the whole version still needs reviewed.
 
-## Already merged
+The release also includes [Heavy memory slots](heavy-memory-slots.md) for heavy-job admission and gateway dispatches across projects.
+
+## Implementation pull requests
 
 | PR | Merge | What users see |
 | --- | --- | --- |
@@ -22,11 +24,13 @@ Delegated runs start on more supported macOS and Codex setups and give a reason 
 | #708 | `670a6e64` | Release documents and drift review. The hygiene test knows the doctor's gate probe. |
 | #709 | `5b1e39b8` | Five diagram pairs say that the gate names the review kinds. |
 | #711 | `4822f9cd` | Tests only: the gate check tests no longer depend on the machine's Python or on the first run of a new executable. |
-| #712 | pending | Antigravity CLI 1.6.4 can run commands in the shared sandbox again. |
+| #712 | `67851db6` | Antigravity CLI 1.6.4 can run commands in the shared sandbox again. |
+| #713 | `bc8a16eb` | An advisor the user named stays available after a recent login or sandbox block, whichever routing source is in use. |
+| #714 | `d75b9ada` | A second heavy job can run when memory allows. Each gateway install has one machine-wide dispatch slot. |
 
 ## Release gate
 
-- [x] Merge the implementation pull requests into the version branch.
+- [ ] Merge the last implementation pull request into the version branch.
 - [x] Prepare the dated changelog, README, upgrade guidance, release record and three manifests.
 - [x] Merge the release preparation pull request into the version branch.
 - [x] Resolve the diagram rows through the diagrams pull request. Its UI review is part of the version's reviews.
@@ -42,8 +46,8 @@ The rows compare the version branch with `v0.4.3`. Diagram rows cover both theme
 | Place | Result |
 | --- | --- |
 | `CLAUDE.md: ## Agent skills` | checked: the block still points to the router and `merge_check.py --kinds` for the review floor. The Grouped units paragraph elsewhere still describes a fixed code-and-security pass over every commit. |
-| `PRIVACY.md` | changed in #712 |
-| `README.md` | changed in #708 |
+| `PRIVACY.md` | changed in #714 |
+| `README.md` | changed in #714 |
 | `docs/diagrams/afk-mechanism.html` | checked: screening input characters leaves coordinator intake, the decision ladder and the one-run quota grant intact. |
 | `docs/diagrams/assignment-matrix.html` | checked: install and pool skips still apply to recorded quota exhaustion, and the later-finish text describes the login and sandbox block. |
 | `docs/diagrams/away-decision-sequence.html` | checked: input screening leaves the ladder, permission replay and quota grant consumption intact. |
@@ -56,18 +60,18 @@ The rows compare the version branch with `v0.4.3`. Diagram rows cover both theme
 | `docs/diagrams/task-lifecycle.html` | changed in #709 |
 | `docs/how-it-compares.md` | changed in #708 |
 | `rules/AGENTS.md` | checked: the release-flow pointer, headless-worker rule and matching receipt requirement still apply. |
-| `skills/delegate/references/host-template.md` | checked: recorded install and quota labels still feed the same launch forms, including the shared sandbox form for Codex. |
-| `skills/help/references/map.md` | changed in #708 |
+| `skills/delegate/references/host-template.md` | changed in #714 |
+| `skills/help/references/map.md` | changed in #714 |
 | `skills/help/references/skills/coding-router.md` | changed in #708 |
-| `skills/help/references/skills/delegate.md` | changed in #703 |
+| `skills/help/references/skills/delegate.md` | changed in #714 |
 | `skills/help/references/skills/handoff.md` | checked: release briefs still name the stage and use the review round's scope and prior findings, including the new qualifying code baseline. |
 | `skills/help/references/skills/help.md` | checked: Start, Contents, Explain and Route still lead to the same help entry points. |
 | `skills/help/references/skills/review-gate.md` | changed in #708 |
-| `skills/help/references/skills/setup.md` | changed in #708 |
+| `skills/help/references/skills/setup.md` | changed in #714 |
 | `skills/help/references/skills/update.md` | checked: `git diff v0.4.3..HEAD -- skills/update` changes only the 0.4.4 entries in `references/upgrades.json`; the page's checklist, arguments and tips still match. |
 | `skills/help/references/skills/verify.md` | changed in #703 |
-| `skills/help/references/tips.md` | checked: the doctor still reports findings before changes, and eligible unchanged base merges still carry reviews. |
-| `skills/help/references/troubleshooting.md` | changed in #705 |
+| `skills/help/references/tips.md` | changed in #714 |
+| `skills/help/references/troubleshooting.md` | changed in #714 |
 | `skills/setup/references/check.md` | changed in #705 |
 | `skills/setup/references/instructions/contract-template.md` | changed in #708 |
 | `skills/setup/references/instructions/work-tracking-block.md` | checked: extending the list of eligible instruction files leaves project block content and per-file approval intact. |

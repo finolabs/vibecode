@@ -342,11 +342,9 @@ def review_kind_arg(value):
     return value
 
 
-def review_pick(args, family, runner, text, source, repo=None):
+def review_pick(args, family, runner, text, source, repo, open_runs):
     """Resolve the requested review first, then rank the install for its effective kind, every step on the one
     resolver source the standalone router reads (`text`, `source`)."""
-    from functools import cache
-    import decision_matrix as dm
     import review_route
     import route_pick
     import review_pr
@@ -357,7 +355,6 @@ def review_pick(args, family, runner, text, source, repo=None):
     # --author-model ranks the author family whose model id it is; another author family's rank stays unknown.
     ranks = {author: (rank, True) for author in authors
              if (rank := review_route.model_rank(author, args.author_model))}
-    open_runs = cache(dm.ledger_counts)  # One pool-load snapshot for the route and the pick.
     if args.exception is not None:
         # An owner exception replaces the route for its kind, head and family only (docs/specs/review-scope.md D1).
         exception_check(args, family, requested)
@@ -522,6 +519,7 @@ def pick_fields(args):
         sys.exit("ledger: refused: --seat applies to committee starts only")
     first = selected = None
     try:
+        from functools import cache
         import decision_matrix as dm
         import route_pick
         # One resolver snapshot for the routing answer, the review route and the recorded rank (part G2).
@@ -534,13 +532,24 @@ def pick_fields(args):
                 sys.exit(f"ledger: refused: quota unread; run quota_probe.py read --family {unread[runner]}")
         source = dm.load_source(text)
         repo = route_pick.repository(args.checkout)
+        gateway = dm.gateway(source.data, runner)
+
+        @cache
+        def open_runs():
+            counts = dm.ledger_counts()
+            # Check this install's slot under the writer lock, with the same ledger read used for the append.
+            if gateway:
+                counts.pop(runner, None)
+            return counts
+
         if args.kind == "review":
-            result, assignment = review_pick(args, family, runner, text, source, repo)
+            result, assignment = review_pick(args, family, runner, text, source, repo, open_runs)
             if args.agent == "subagent":
                 query.update(kind=assignment.effective + "-review", review_kind=args.review_kind,
                              requested_level=args.level, selected_level=assignment.selected, nearest_level=False,
                              route_reason=assignment.reason, selected_effort=assignment.run.effort)
-                return {**fields, "pick_query": query, "install": runner, "quota": family, "family": family}, None
+                return {**fields, "pick_query": query, "install": runner, "quota": family, "family": family,
+                        **({"gateway": True} if gateway else {})}, None
             query.update(kind=result.kind, review_kind=args.review_kind)
             if assignment is not None:
                 selected = assignment.selected
@@ -555,7 +564,7 @@ def pick_fields(args):
                                      quota_lines=lines, configured=configured, dispatcher=args.coordinator, kind=routed,
                                      retry=bool(args.retry), author_model=args.author_model,
                                      shape=args.shape if kind == "implement" else None, source=source,
-                                     open_runs=dm.ledger_counts, repo=repo, retry_from=args.retry_from,
+                                     open_runs=open_runs, repo=repo, retry_from=args.retry_from,
                                      lease_hosts=None if args.lease_hosts is None else
                                      {h for h in args.lease_hosts.split(",") if h}, named=args.named, third=args.third,
                                      quota_exception=quota_exception)
@@ -658,6 +667,15 @@ def default_checkout(args):
     return "."
 
 
+def check_gateway_slot(install, starts, finishes):
+    from parallel_slots import _stale
+    current = datetime.now(timezone.utc)
+    for ident, start in starts.items():
+        if start.get("install") == install and ident not in finishes and not _stale(start, current):
+            dispatch = ident if isinstance(ident, str) and SAFE_ID.fullmatch(ident) else "unknown"
+            sys.exit(f"ledger: refused: gateway install {install} has an open dispatch {dispatch}")
+
+
 def start_dispatch(args, *, quota_exception=None):
     if args.checkout is None:
         args.checkout = default_checkout(args)
@@ -708,7 +726,9 @@ def start_dispatch(args, *, quota_exception=None):
                 sys.exit("ledger: refused: this checkout is being removed because its branch merged; "
                          "cut a new worktree for new work")
             instance = checkout_instance(top) if top else None
-        starts, _ = load()
+        starts, finishes = load()
+        if picked.get("gateway") is True:
+            check_gateway_slot(picked["install"], starts, finishes)
         dispatch_id = new_id(starts)
         slug = run_slug(args.task)
         stem = run_log_stem(args.checkout, dispatch_id, slug)

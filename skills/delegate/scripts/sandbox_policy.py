@@ -43,7 +43,7 @@ FIX = {'another checkout': 'start the run from inside the checkout it works on',
        'self-test failed in the sandbox': 'finish the run with --outcome blocked --blocked-by sandbox, then route again'}
 REPORT = 'do not turn the sandbox off: report this line to the user, who can run /setup doctor'
 # The heavy-job lock files `heavy_run.py` opens in the plugin's fixed folder: each one writable, never the folder.
-LOCK_FILES = ('heavy.lock', 'heavy-intent.lock', *(f'light-{index}.lock' for index in range(1, 7)))
+LOCK_FILES = ('heavy.lock', 'heavy-2.lock', 'heavy-intent.lock', *(f'light-{index}.lock' for index in range(1, 7)))
 # Linux joins when a recorded run proves the policy there: `srt` expands a `**` deny once, at launch, so a project
 # settings folder created later in a nested folder would stay writable.
 PLATFORMS = ('darwin',)

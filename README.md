@@ -488,6 +488,7 @@ Release 0.4.4 ([release record](docs/specs/release-0.4.4.md)):
 - **Version reviews.** The gate, router and brief use the whole version to determine review kinds. A qualifying earlier code approval can cover reviewed commits and leave only the fix for the next code review.
 - **Sandbox and setup.** The shared sandbox accepts the protected macOS search path and a Codex configuration shared with another recorded install. Setup can update instructions for more recorded installs, and the doctor checks whether the auto gate loads on the hook launcher's Python.
 - **Delegation and verification.** Dispatch refusals name the cause. Routing respects quota exhaustion even when a run can be accepted. Verification reports waits and tests that hit its time limit.
+- **Machine-wide slots.** A second heavy job can run from another repository after 60 seconds if at least 12 GB is free, or the configured minimum if higher. Each gateway install allows one open dispatch across projects.
 
 Release 0.4.3 ([release record](docs/specs/release-0.4.3.md)):
 
