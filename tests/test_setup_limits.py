@@ -1043,8 +1043,9 @@ class DefaultSetupTest(unittest.TestCase):
         rules = "".join((ROOT / "docs/rules" / name).read_text() for name in ("exceptions.md", "reviews.md"))
         for text in (
             "The same yes covers auto-merge into the default branch, review posting, the same-family security fallback and "
-            "the afk permissions when the screen lists them, each with what it allows and how to turn it off (owner decision, "
-            "26/12/2026). The yes never covers what the screen does not list, nor usage metrics. An afk lease still starts "
+            "the afk permissions, with their Claude Code deny rules and the consent to send short screened excerpts of past "
+            "decisions to the host's or advisor's AI provider, when the screen lists them, each with what it allows and how to "
+            "turn it off (owner decision, 26/12/2026). The yes never covers what the screen does not list, nor usage metrics. An afk lease still starts "
             "only when the user types it.",
             "with its own consent question and a shown preview or with the one yes of the Default setup",
             "asked in `setup` with its own neutral question and a preview or with the one yes of the Default setup",
