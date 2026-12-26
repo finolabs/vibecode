@@ -15,7 +15,7 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 ### Fixed
 
-- While the ledger holds an open dispatch of a Codex install, or is damaged or cannot be read, the quota probe takes no reading from that install's session files and asks the program instead. A delegated run can write those files, so the probe checks the ledger before and after it reads them.
+- While the ledger holds an open dispatch of a Codex install, or is damaged or cannot be read, the quota probe takes no reading from that install's session files and asks the program instead. A delegated run can write those files, so the probe checks the ledger before and after it reads them. A run that starts in between also drops the reading, even when it has already finished.
 - `merge_check.py` answers `UNKNOWN` for a pull request from or into a release branch when the default branch cannot be read. Before, it used the ordinary checks, which could allow an automatic merge without the release checks.
 - Shortened output masks a `local_<uuid>` value under a sensitive name such as `SESSION_TOKEN`. Session ids alone, or under an ordinary or session name, stay visible.
 - The local merge check reads `AGENTS.md` or `CLAUDE.md` when one is a symlink to the other, as the hosted read does. Before, such a repository never got light unit reviews or static diagram reviews from the local read.

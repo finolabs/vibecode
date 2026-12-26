@@ -358,17 +358,18 @@ def stale_start(record, current):
 LEDGER_EVENTS = {"start", "finish", "ended", "bind", "keep", "decision", "question_denied", "decision_review"}
 
 
-def open_codex_installs(current):
-    """The Codex installs with an open dispatch in the ledger, or None when it cannot be read or one of its lines is
-    damaged: an unknown event, or a start with an unusable id, agent, install or budget. No ledger, no dispatch."""
+def codex_dispatches(current):
+    """One read of the ledger: ({Codex install: ids of all its starts}, the installs with an open dispatch). None when
+    it cannot be read or one of its lines is damaged: an unknown event, or a start with an unusable id, agent, install
+    or budget. No ledger, no dispatch."""
     try:
         raw = dr.read_data("ledger.jsonl", LEDGER_LIMIT)
     except FileNotFoundError:
-        return set()
+        return {}, set()
     except (OSError, ValueError):
         return None
     try:
-        starts, finished = [], set()
+        starts, live, finished = {}, [], set()
         for line in raw.decode("utf-8").split("\n"):
             if not line.strip():
                 continue
@@ -382,25 +383,30 @@ def open_codex_installs(current):
                 agent, install = record["agent"], record.get("install")
                 if not isinstance(agent, str) or not (install is None or isinstance(install, str)):
                     return None
-                if not stale_start(record, current) and agent == "codex":
-                    starts.append((record["id"], install or "codex"))
-        return {install for ident, install in starts if ident not in finished}
+                stale = stale_start(record, current)
+                if agent == "codex":
+                    starts.setdefault(install or "codex", set()).add(record["id"])
+                    if not stale:
+                        live.append((record["id"], install or "codex"))
+        return starts, {install for ident, install in live if ident not in finished}
     except (ValueError, TypeError, KeyError, AttributeError, OverflowError, RecursionError):
         return None
 
 
-def codex_idle(label):
-    """Whether the ledger, read now, is known and holds no open dispatch of this Codex install."""
-    busy = open_codex_installs(now())
-    return busy is not None and ("codex" if label == "default" else "codex" + label) not in busy
+def idle_starts(label):
+    """The ids of all dispatches of this Codex install, finished and stale ones too, in the ledger read now. None when
+    one is open or the ledger is unknown."""
+    found, install = codex_dispatches(now()), "codex" if label == "default" else "codex" + label
+    return None if found is None or install in found[1] else found[0].get(install, set())
 
 
 def use_sessions(folder, configs, cache, max_age=MIN_AGE):
     """Fill overdue Codex readings from session files and return the labels served. The caller holds the state lock.
 
     A delegated run can write its install's session folder, so an install with an open dispatch gives no reading. The
-    ledger is read before and after each install's files: `ledger.py start` records a dispatch before its run launches,
-    so a reading that passes the second check was taken before that run could write."""
+    ledger is read before and after each install's files, and both reads must show the same starts: `ledger.py start`
+    records a dispatch before its run launches and the ledger only grows, so a run that started in between shows even
+    when it has finished."""
     served = set()
     entry = configs.get("codex")
     if entry is None or not feed_on():
@@ -409,10 +415,11 @@ def use_sessions(folder, configs, cache, max_age=MIN_AGE):
         saved = cache.get("codex", {}).get(label)
         if saved and not overdue(saved, now(), max_age):
             continue
-        if not codex_idle(label):
+        starts = idle_starts(label)
+        if starts is None:
             continue
         reading = session_reading(entry, label)
-        if (reading is None or not codex_idle(label) or overdue(reading, now(), max_age)
+        if (reading is None or idle_starts(label) != starts or overdue(reading, now(), max_age)
                 or saved and timestamp(reading["measured"]) <= timestamp(saved["measured"])):
             continue
         probe = program_reading(saved)
