@@ -3,7 +3,9 @@ import fcntl
 import json
 import os
 import signal
+import subprocess
 import sys
+import unittest
 from unittest import mock
 
 from tests.test_heavy_run import SlotProcesses, heavy
@@ -129,6 +131,24 @@ class LightBesideTest(SlotProcesses):
         self.finish(second)
         self.finish(self.light_job())
         self.finish(first)
+
+    @unittest.skipUnless(sys.platform == 'darwin', 'the reading exists on macOS only')
+    def test_a_holder_is_read_where_the_sandbox_refuses_ps(self):
+        # A delegated run cannot start the set-user-ID `ps`; without the holder's age no light run starts beside it.
+        child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(30)'], start_new_session=True)
+        self.addCleanup(self.stop, child)
+        gone = subprocess.Popen(['true'])
+        gone.wait()
+        fd = heavy.open_lock()
+        self.addCleanup(os.close, fd)
+        with mock.patch.dict(heavy.TOOLS, {'ps': str(self.root / 'refused')}):
+            self.assertIn(heavy.process_age(child.pid), range(10))
+            self.assertIsNone(heavy.process_age(gone.pid))
+            record = {**heavy.source('job', ['sleep'], 60, child=child.pid, heavy=True), 'pid': child.pid}
+            heavy.record(fd, record)
+            self.assertEqual(heavy.running_peer(fd), record)
+            heavy.record(fd, {**record, 'started': record['started'] - 60})  # a recycled pid: started after the record
+            self.assertIsNone(heavy.running_peer(fd))
 
     # Rule 2, the race for the second lock
 

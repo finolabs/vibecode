@@ -67,6 +67,8 @@ Light runs may start beside exactly one heavy job, the one that holds `heavy.loc
 | Load | at most the light load limit |
 | Every gate a light run has today | unchanged |
 
+The holder record counts only when its process started before the record was written. That start time comes from `ps`, or on macOS from the kernel's `kern.proc.pid` reading where the shared sandbox refuses `ps`, so delegated runs can start beside a heavy job too.
+
 Load, memory and pressure are read once more during the admission, with the second lock held. When a condition fails, the light run waits and its waiting line names the condition.
 
 These light runs hold `heavy-2.lock` shared and one light slot each, up to `Light slots` counted over every light run on the machine. A heavy job needs `heavy-2.lock` alone, so a second heavy job and these light runs never run together. With two heavy jobs running, or with one left that holds `heavy-2.lock`, light runs wait.

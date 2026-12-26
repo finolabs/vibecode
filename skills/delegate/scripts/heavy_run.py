@@ -622,11 +622,30 @@ def heavy_command(argv):
     return gate.heavy(argv, patterns)
 
 
-def process_age(pid):
-    """Seconds since the process started, from `ps`; None when it is gone or unreadable."""
+def mac_process_age(pid):
+    """Whole seconds since the process started, from `sysctl` kern.proc.pid; None when it is gone or unreadable."""
+    import ctypes
+    import struct
+    name, raw = (ctypes.c_int * 4)(1, 14, 1, pid), ctypes.create_string_buffer(648)  # one struct kinfo_proc
+    size = ctypes.c_size_t(len(raw))
     try:
-        done = subprocess.run([TOOLS['ps'], '-o', 'etime=', '-p', str(pid)], env=run_env.environment(),
-                              capture_output=True, timeout=5, text=True)
+        failed = ctypes.CDLL(None).sysctl(name, 4, raw, ctypes.byref(size), None, ctypes.c_size_t(0))
+    except (OSError, AttributeError):
+        return None
+    if failed or size.value != len(raw) or struct.unpack_from('i', raw, 40)[0] != pid:  # p_pid
+        return None
+    return max(0, int(time.time() - struct.unpack_from('q', raw, 0)[0]))  # p_starttime.tv_sec
+
+
+def process_age(pid):
+    """Seconds since the process started, from `ps`; None when it is gone or unreadable. The macOS shared sandbox
+    refuses `ps`, so a run inside it reads the kernel's own start time."""
+    try:
+        try:
+            done = subprocess.run([TOOLS['ps'], '-o', 'etime=', '-p', str(pid)], env=run_env.environment(),
+                                  capture_output=True, timeout=5, text=True)
+        except OSError:
+            return mac_process_age(pid) if sys.platform == 'darwin' else None
         match = re.fullmatch(r'\s*(?:(?:(\d+)-)?(\d+):)?(\d+):(\d+)\s*', done.stdout)
         days, hours, minutes, seconds = (int(part or 0) for part in match.groups())
         return ((days * 24 + hours) * 60 + minutes) * 60 + seconds
