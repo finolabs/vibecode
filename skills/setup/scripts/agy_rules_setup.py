@@ -5,7 +5,8 @@
 removes, never another rule; `apply --digest <hex> --yes` writes it after a backup. The rules are prefix rules of
 read-only git commands and this install's `post_review.py`; adding `posting` also removes the `post_review.py` rules
 that point to no script of this install. Owner decision, 28/11/2026: setup offers them when it sets Antigravity up as
-a reviewer, with this preview, a backup and a yes per item."""
+a reviewer, with this preview, a backup and a yes per item in Advanced, or the
+one yes of the Default setup (owner decision, 26/12/2026)."""
 from contextlib import ExitStack
 try:
     import fcntl
