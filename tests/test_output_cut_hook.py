@@ -414,6 +414,18 @@ class OutputCutTest(unittest.TestCase):
             source = "Value: " + token.decode()
             self.assertEqual(mask(source, scan(source)), ("Value: [REDACTED]", 1))
 
+    def test_a_session_id_under_a_sensitive_name_masks(self):
+        from output_secrets import mask, scan
+
+        value = "local_7f3a9c1e-4b2d-4e8f-a1c6-9d0e5b7f2a34"
+        for name, masked in (("SESSION_TOKEN", 1), ("api_token", 1), ("clientSecret", 1), ("DEMO_KEY", 1),
+                             ("AUTH_SESSION", 1), ("TOK\u200bEN", 1), ("x" * 300 + "_token", 1),
+                             ("SESSION_ID", 0), ("CLAUDE_CODE_HOST_SESSION_ID", 0), ("title", 0)):
+            for text in (f"{name}={value}", f'{{"{name}": "{value}"}}', f"\x1b[1m{name}\x1b[0m: '{value}'"):
+                with self.subTest(text=text[:40]):
+                    result, count = mask(text, scan(text))
+                    self.assertEqual((count, value in result), (masked, not masked))
+
     def test_session_ids_stay_readable_but_other_session_values_mask(self):
         from output_secrets import mask, scan
 

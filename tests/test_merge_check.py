@@ -98,6 +98,45 @@ class VersionFlowTest(unittest.TestCase):
         unit["statusCheckRollup"] = [{"name": "build", "conclusion": "SUCCESS"}]
         self.assert_gate(0, "LIGHT UNIT MERGE OK", 2)
 
+    def linked_context(self, files, **options):
+        """`local_context` of a commit whose root holds `files`; a `Path` value is a link."""
+        for name in mc.ADOPTION_FILES:
+            (self.repo.root / name).unlink(missing_ok=True)
+        for name, body in files.items():
+            if isinstance(body, Path):
+                (self.repo.root / name).symlink_to(body)
+        tree = self.repo.commit({"note.txt": repr((files, options)),
+                                 **{name: body for name, body in files.items() if isinstance(body, str)}})
+        with mc.release_objects(self.repo.root) as git:
+            return {mc.os.fsdecode(name): text for name, text in mc.local_context(git, tree, **options)}
+
+    def test_a_link_to_the_other_instruction_file_reads_its_text(self):
+        policy = "Unit reviews: light\n"
+        for name, target in (("AGENTS.md", "CLAUDE.md"), ("CLAUDE.md", "AGENTS.md")):
+            with self.subTest(name=name):
+                files = {name: Path(target), target: policy}
+                self.assertEqual(self.linked_context(files), {name: policy, target: policy})
+                self.assertEqual(self.linked_context(files, linked=False), {target: policy})
+
+    def test_any_other_instruction_link_is_unknown(self):
+        for files in ({"AGENTS.md": Path("docs/CLAUDE.md"), "CLAUDE.md": "x\n"}, {"AGENTS.md": Path("CLAUDE.md")},
+                      {"AGENTS.md": Path("NOTES.md"), "CLAUDE.md": "x\n"}, {"AGENTS.md": Path("AGENTS.md"), "CLAUDE.md": "x\n"},
+                      {"AGENTS.md": Path("CLAUDE.md"), "CLAUDE.md": Path("AGENTS.md")},
+                      {"AGENTS.md": Path("CLAUDE.md"), "CLAUDE.md": "x" * (mc.ADOPTION_CAP + 1)}):
+            with self.subTest(files=str(files)[:80]), self.assertRaises(mc.Unknown):
+                self.linked_context(files)
+
+    def test_a_linked_instruction_file_keeps_the_light_unit_and_one_diagram_policy(self):
+        self.light_settings()
+        (self.repo.root / "AGENTS.md").unlink()
+        (self.repo.root / "AGENTS.md").symlink_to("CLAUDE.md")
+        base = self.repo.commit({"CLAUDE.md": "Diagram sources: static\n"})
+        unit = self.repo.unit(2, {"code.py": "unit\n"})
+        unit["statusCheckRollup"] = [{"name": "build", "conclusion": "SUCCESS"}]
+        self.assert_gate(0, "LIGHT UNIT MERGE OK", 2)
+        with mc.release_objects(self.repo.root) as git:
+            self.assertTrue(mc.diagram_policy_at(base, git=git))
+
     def test_draft_unit_cannot_get_a_light_merge_verdict(self):
         self.light_settings()
         unit = self.repo.unit(2, {"code.py": "unit\n"})

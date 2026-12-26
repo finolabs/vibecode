@@ -1986,13 +1986,27 @@ def unit_merge_base(git, pr):
 UNIT_POLICY = re.compile(r"^(?:Unit reviews|Unit review level|Sensitive unit path|Test policy):")
 
 
-def local_context(git, tree):
-    """Root instruction text by file, from the local Git object database."""
-    for mode, name, blob in git.root(tree):
-        if os.fsdecode(name) not in ADOPTION_FILES:
-            continue
-        if mode not in (b"100644", b"100755") or int(git.words("cat-file", "-s", blob)[0]) > ADOPTION_CAP:
+def local_context(git, tree, *, linked=True):
+    """Root instruction text by file, from the local Git object database.
+
+    An exact link to the other instruction file gives that file's text under its own name too; `linked=False` leaves
+    the link out, so each text comes once, as in `hosted_context`."""
+    def size(blob):
+        return int(git.words("cat-file", "-s", blob)[0])
+
+    entries = [entry for entry in git.root(tree) if os.fsdecode(entry[1]) in ADOPTION_FILES]
+    for mode, name, blob in entries:
+        link = mode == b"120000"
+        if link:
+            targets = [entry for entry in entries if entry[1] != name]
+            if (len(targets) != 1 or size(blob) != len(targets[0][1])
+                    or git.run("cat-file", "blob", blob)[1] != targets[0][1]):
+                raise Unknown("a root unit instruction file links elsewhere")
+            mode, _, blob = targets[0]
+        if mode not in (b"100644", b"100755") or size(blob) > ADOPTION_CAP:
             raise Unknown("the root unit instructions could not be read")
+        if link and not linked:
+            continue
         yield name, git.run("cat-file", "blob", blob)[1].decode("utf-8")
 
 
@@ -2290,7 +2304,7 @@ def diagram_policy_at(base, *, repo=None, git=None):
     if not isinstance(base, str) or not SHA.fullmatch(base):
         return False
     try:
-        context = hosted_context(repo, base) if git is None else local_context(git, base)
+        context = hosted_context(repo, base) if git is None else local_context(git, base, linked=False)
         return [line for _, text in context for line in diagram_declarations(text)] == [DIAGRAM_POLICY]
     except (Unknown, Unreadable, OSError, ValueError, IndexError):
         return False

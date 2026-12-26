@@ -1,13 +1,16 @@
 """One scan for saved output, its excerpt and the output reader."""
 import re
 
-from secret_patterns import MAX_BYTES, MAX_MATCHES, findings, normalized, redacted, redaction_spans, without_format
+from secret_patterns import MAX_BYTES, MAX_MATCHES, SENSITIVE, findings, normalized, redacted, redaction_spans, without_format
 
 RANDOM = re.compile(r"(?<![A-Za-z0-9+/_-])[A-Za-z0-9+/_-]{24,}")
 HEX = re.compile(r"[a-fA-F0-9]{7,128}")
 GROUPED_HEX = re.compile(r"[a-fA-F0-9]+(?:[_-][a-fA-F0-9]+)+")
 RECORD_ID = re.compile(r"(?:toolu|msg)_[A-Za-z0-9]+")
 SESSION_ID = re.compile(r"local_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+NAME_BEFORE = re.compile(r"""([^\s=:,'"{}\[\]]+)['"]?[ \t]*[=:][ \t]*['"]?\Z""")
+NAME_WINDOW = 256
+SESSION_WORD = re.compile(r"SESSION", re.I)
 ALNUM = re.compile(r"[A-Za-z0-9]+")
 DIGIT = re.compile(r"[0-9]")
 CLASS_CHANGE = re.compile(r"(?<=[a-z])[A-Z0-9]|(?<=[A-Z])[a-z0-9]|(?<=[0-9])[A-Za-z]")
@@ -26,6 +29,15 @@ def digest(text, start, end, name=""):
             or (tagged is not None and len(tagged[2]) == HEX_LENGTH[tagged[1]])
             or (len(value) == 43 and text[max(0, start - 3):start] == "h1:")
             or (HEX.fullmatch(value) and (not name or HASH_NAME.search(name))))
+
+
+def names_a_session(text, start):
+    """Whether the name before the value at `start` is sensitive only for its word "session". An unread name is not."""
+    left = max(0, start - NAME_WINDOW)
+    view, offsets = normalized(text[left:start])
+    match = NAME_BEFORE.search(without_format(view, offsets)[0])
+    return (match is not None and (match.start() > 0 or left == 0)
+            and SENSITIVE.search(SESSION_WORD.sub("", match[1])) is None)
 
 
 def random_spans(text):
@@ -68,7 +80,8 @@ def scan(text, fragments=()):
             if hit["kind"] == "match_limit":
                 raise ValueError("output scan match limit")
             if (hit["kind"] == "named_token"
-                    and (SESSION_ID.fullmatch(part[hit["start"]:hit["end"]])
+                    and ((SESSION_ID.fullmatch(part[hit["start"]:hit["end"]])
+                          and names_a_session(part, hit["start"]))
                          or (hit["name"]
                              and digest(part, hit["start"], hit["end"], hit["name"])))):
                 continue

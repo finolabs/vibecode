@@ -121,6 +121,34 @@ class BriefCheckTest(unittest.TestCase):
                 code = brief_check.main()
         return code, [line.split()[0] for line in output.getvalue().splitlines()]
 
+    def test_a_brief_outside_the_briefs_folders_warns(self):
+        with tempfile.TemporaryDirectory() as folder:
+            base = Path(folder).resolve()
+            main, tree, old = base / 'main', base / 'main/.finolabs/worktrees/unit', base / 'old'
+            admin = main / '.git/worktrees/unit'
+            for made in (admin, tree, old / '.git', old / '.orchestration'):
+                made.mkdir(parents=True)
+            (admin / 'commondir').write_text('../..\n')
+            (tree / '.git').write_text(f'gitdir: {admin}\n')
+            for path, warned in ((main / '.finolabs/briefs/a.md', False), (tree / '.finolabs/briefs/deep/a.md', False),
+                                 (old / '.orchestration/briefs/a.md', False), (base / 'outside/a.md', False),
+                                 (main / 'a.md', True), (main / '.finolabs/a.md', True), (tree / 'docs/a.md', True),
+                                 (main / '.orchestration/briefs/a.md', True), (old / 'briefs/a.md', True)):
+                with self.subTest(path=str(path.relative_to(base))):
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    for text, code in ((self.brief(), 0), (self.brief().replace('## Task', 'Task'), 1)):
+                        path.write_text(text)
+                        output = io.StringIO()
+                        with mock.patch.object(sys, 'argv', ['brief_check.py', str(path)]), \
+                                contextlib.redirect_stdout(output):
+                            self.assertEqual(brief_check.main(), code)
+                        self.assertEqual('warning rule_1_location line=1' in output.getvalue(), warned)
+                        self.assertNotIn(folder, output.getvalue())
+            (tree / 'docs/a.md').write_text(self.brief())
+            linked = main / '.finolabs/briefs/link.md'
+            linked.symlink_to(tree / 'docs/a.md')
+            self.assertTrue(brief_check.misplaced(linked))
+
     def test_review_and_rework_require_their_sections(self):
         round_fields = 'Round: 1\nScope: whole (first-round)\n## Earlier findings\nnone\n'
         for name, title, sections, rules in (
