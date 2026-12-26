@@ -4,6 +4,8 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 ## [Unreleased]
 
+## [0.4.5] - 2026-12-27
+
 ### Changed
 
 - Light runs can start beside the last running heavy job of another repository, whichever of the two heavy locks it holds. Before, they waited for a job on the second lock even when the first lock was free. The conditions are unchanged, and no new heavy job starts until these light runs end. A heavy job that only waits for the running job of its own repository does not stop them on either lock. `heavy_run.py status` and `pause.py status` show them. [Heavy memory slots](docs/specs/heavy-memory-slots.md)
@@ -1270,7 +1272,8 @@ First public release.
 - Privacy notice, terms of use, issue and pull request templates, Dependabot and a validate workflow.
 - MIT license, contributing guide, security policy, Contributor Covenant 2.1 code of conduct, and contributor agent context in `CLAUDE.md`.
 
-[Unreleased]: https://github.com/finolabs/vibecode/compare/v0.4.4...HEAD
+[Unreleased]: https://github.com/finolabs/vibecode/compare/v0.4.5...HEAD
+[0.4.5]: https://github.com/finolabs/vibecode/compare/v0.4.4...v0.4.5
 [0.4.4]: https://github.com/finolabs/vibecode/compare/v0.4.3...v0.4.4
 [0.4.3]: https://github.com/finolabs/vibecode/compare/v0.4.2...v0.4.3
 [0.4.2]: https://github.com/finolabs/vibecode/compare/v0.4.1...v0.4.2

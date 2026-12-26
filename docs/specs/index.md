@@ -36,6 +36,7 @@
 | [Release 0.3.6: scope](release-0.3.6.md) | released; tagged v0.3.6 on 2026-12-04; a real upgrade from 0.3.5 on a user's machine remains unverified. |
 | [Release 0.3.7: scope](release-0.3.7.md) | released; tagged v0.3.7 on 2026-12-04; a real upgrade from 0.3.6 on a user's machine remains unverified. |
 | [Release 0.4.0: scope](release-0.4.0.md) | released; tagged on 13/12/2026; see post-tag evidence. |
+| [Release 0.4.5](release-0.4.5.md) | in progress; units merged, release documents and diagrams prepared; suite, reviews and the owner approval for the tag are open. |
 | [Release 0.4.4](release-0.4.4.md) | in progress; release documents and diagrams merged; the last unit, suite, reviews and owner approval are open. |
 | [Release 0.4.3](release-0.4.3.md) | released |
 | [Release 0.4.2](release-0.4.2.md) | in progress; units merged, release documents prepared. |
