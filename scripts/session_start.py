@@ -301,7 +301,9 @@ def release_flow_line(cwd=None):
         flow = release_flow(find_root(cwd))
         release, build = flow['release-branch'][0], flow['dev-build'][0]
         if 'on' in (release, build):
-            line = f"Release flow: release branch {release}, dev build {build}"
+            line = f"Release flow: release branch {release}"
+            if build == 'on':
+                line += ", dev build on"
             if release == 'on':
                 saved, age = saved_release_stage(cwd, flow)
                 if saved is not None:

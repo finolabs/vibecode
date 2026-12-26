@@ -4,6 +4,13 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 ## [Unreleased]
 
+### Changed
+
+- Heavy-job load limits and light slots now default to values based on logical CPU count. Saved limits still take precedence. Status and doctor show the effective limits with their sources.
+- Only gateway installs marked `"local": true` in the decision matrix have one machine-wide dispatch slot. Remote gateways use the regular project and family slots.
+- Before a unit's first dispatch, coordinators are advised to list the tasks that can run together and start them up to the free-slot count.
+- Only desktop Antigravity dispatches take the machine-wide slot. The `agy -p` path follows the repository and family caps.
+
 ### Fixed
 
 - Diagram HTML requires code, security and UI reviews by default. Repositories with static diagrams can keep docs and UI reviews and the release diagram advisory by declaring `Diagram sources: static` in `CLAUDE.md` or `AGENTS.md` at the pull request's base commit. Shared release guidance follows each repository's documented checks.
@@ -12,6 +19,9 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 ### Changed
 
+- The hosted `merge-check` status can count an owner exception. Add `.github/merge-check-owner` to the default branch with one GitHub user ID; exceptions by that account then count there, and into that branch the local tools ask for the same ID beside your `gh` login. The status says that it cannot see the local ledger, and you still merge by hand. Without the file nothing changes. [Hosted exceptions](docs/specs/hosted-exceptions.md)
+- `merge_check.py --ci-context` exits 4 when a review counts on an owner exception. The workflow then runs `--recheck` right before it posts success.
+- This repository's `Merge check` workflow has no manual start. A comment on the pull request starts a new check.
 - Delegated run names start with a model shape and the task, followed by the install and project. Plain background commands start with their role, such as `test: PR 7 deep JSON`.
 - The Default setup gives agents the most autonomy that can work on the machine. Its one yes now also covers auto-merge into the default branch, review posting, the same-family security fallback and the afk permissions with their native deny rules and decision excerpts. The screen names each one, what it allows, its condition and how to turn it off. Auto-merge and the fallback need a second model family that can review. An upgrade turns nothing on; run `/setup` and choose Default. Usage metrics keep their own question, and work without you still starts only with `/afk start`. [Default means fast, cheap and autonomous](docs/specs/default-autonomy.md)
 - `ledger.py finish` asks why. Accepting without a receipt needs `--unverified-cause` beside `--reason`, and `blocked`, `error`, `rejected` and `needs-permission` need `--cause`, each with a word from a closed list that a refusal prints. `--blocked-by` still works and fills the same word. When `delegate_env.py` refuses a run that cannot start again, it closes the dispatch id with the cause and `finish` uses it. `ledger.py summary` and the status report show each project's share of implementations accepted without a receipt. [Ledger evidence](docs/specs/ledger-evidence.md)
@@ -23,6 +33,7 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 ### Fixed
 
+- Startup mentions the dev build only when it is on. Shipped instructions use generic guidance and show how to launch a Claude Code gateway with its own config folder.
 - Log scans, brief checks and the output hook no longer take plain hyphenated names, such as a file name that starts with `task-`, for a key.
 - `review_route.py` names the argument it refuses and what that argument needs. Before, it could exit with status 2 and print nothing.
 - The shared sandbox accepts only the two macOS Cryptexes folders as protected although open by mode. Any other folder under `/System` that others can write by mode, such as one below `/System/Volumes/Data`, is refused on the search path.

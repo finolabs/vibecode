@@ -25,6 +25,8 @@ Setup only prints these lines: no file changes, consent or installation follows;
 | `diagram-design` | Which software parts or steps would you like to see in a diagram? | drawing architecture or flow diagrams | Produces HTML/SVG/PNG in the host; Google Fonts requests and optional browser/export dependencies may access the network; no author telemetry declared. Fallback: host draws Mermaid or plain diagrams. |
 | `markmap` | What notes or outline would you turn into a mind map? | mind maps and outlines | Host processes source text and uses tokens; Node.js/npx rendering may download npm packages; offline HTML embeds libraries, alternative template loads jsDelivr. No bundled server/maintainer daemon. Fallback: host writes a Markdown outline. |
 
+Offer `vietnamizer` only to users who write Vietnamese.
+
 ## Review-instrument data (on request)
 
 | Instrument | Data note and fallback |

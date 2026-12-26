@@ -22,7 +22,7 @@ AGENTS = {'claude': 'claude', 'claude-session': 'claude', 'subagent': 'claude',
 HOST_LIMIT = 262144
 LEDGER_LIMIT = 16 * 1024 * 1024  # a coordinator's ledger passed 4 MiB within five weeks
 DEFAULT_LIMIT = 3
-# agybird 0.4.8 holds one desktop lock per machine, so Antigravity has one slot across every project
+# agybird 0.4.8 holds one lock per machine for Antigravity desktop runs across all projects
 # (docs/specs/antigravity-desktop.md, owner decision 4, 28/11/2026). Raise it in a release that follows
 # finolabs/agybird#59 and names the agybird version it follows.
 ANTIGRAVITY_MACHINE_SLOTS = 1
@@ -211,9 +211,10 @@ def _day_old(record, now):
         return False
 
 
-def open_counts(raw, now=None, stale=None, scope=None, other=None, installs=None, old=None):
-    """Count open dispatches by family and optionally collect named gateway candidates across all projects. `old`
-    collects the ids in scope that are open for more than a day."""
+def open_counts(raw, now=None, stale=None, scope=None, other=None, installs=None, old=None, *,
+                desktop_only=False):
+    """Count open dispatches by family, optionally restricted to Antigravity desktop runs, and optionally collect named
+    gateway candidates across all projects. `old` collects the ids in scope that are open for more than a day."""
     now = now or datetime.now(timezone.utc)
     starts, finishes, records = {}, set(), {}
     # ledger.py writes ensure_ascii=False, so split on "\n" only: a label may hold U+2028 or U+0085.
@@ -253,10 +254,13 @@ def open_counts(raw, now=None, stale=None, scope=None, other=None, installs=None
             if stale is not None and matches:
                 stale[starts[identity]] = stale.get(starts[identity], 0) + 1
             continue
+        if desktop_only and (record['agent'] != 'antigravity' or record.get('model') not in (None, 'app')):
+            continue
         if installs is not None:
             install = record.get('install')
             if isinstance(install, str) and GATEWAY_INSTALL.fullmatch(install):
-                installs[install] = installs.get(install, False) or record.get('gateway') is True
+                local = record.get('gateway') is True and record.get('local') is True
+                installs[install] = installs.get(install, False) or local
         if matches:
             counts[starts[identity]] += 1
         elif other is not None:
@@ -277,7 +281,7 @@ def status(repo=None, *, installs=None):
     families = {family: dict(open=counts[family], cap=settings['caps'][family],
                     free=None if settings['caps'][family] is None else max(0, settings['caps'][family] - counts[family]))
                 for family in FAMILIES}
-    machine = open_counts(raw)['antigravity']  # every project's open Antigravity runs, stale ones left out
+    machine = open_counts(raw, desktop_only=True)['antigravity']
     families['antigravity']['machine'] = dict(open=machine, cap=ANTIGRAVITY_MACHINE_SLOTS,
                                               free=max(0, ANTIGRAVITY_MACHINE_SLOTS - machine))
     return dict(limit=settings['limit'], open=opened, stale=sum(stale.values()), day_old=len(old),
@@ -285,9 +289,9 @@ def status(repo=None, *, installs=None):
                 scope=settings['scope'], other_projects=other.get('open', 0))
 
 
-def fits(state, family, count=1):
+def fits(state, family, count=1, *, transport='cli'):
     available = state['families'][family]['free']
-    machine = state['families'][family].get('machine')
+    machine = state['families'][family].get('machine') if transport == 'desktop' else None
     return (count <= state['free'] and (available is None or count <= available)
             and (machine is None or count <= machine['free']))
 
@@ -303,20 +307,20 @@ def ahead(kind, waited, waiting):
     return min(earlier, key=lambda item: _rank(*item)) if earlier else None
 
 
-def busy_gateways(installs):
-    """Named open installs classified by the active matrix, or by their start record in standalone bundles."""
+def busy_local_gateways(installs):
+    """Named open local gateways from the active matrix or standalone bundles' start records."""
     if not installs:
         return []
     try:
         import decision_matrix as dm
     except ImportError:
-        return sorted(install for install, gateway in installs.items() if gateway)
+        return sorted(install for install, local in installs.items() if local)
     source = dm.load_source(dm.host_text())
-    return sorted(install for install in installs if dm.gateway(source.data, install))
+    return sorted(install for install in installs if dm.local_gateway(source.data, install))
 
 
 def summary(repo=None, families=FAMILIES):
-    """Report the selected families, other open or capped families, and any occupied gateway slots."""
+    """Report the selected families, other open or capped families, and occupied local gateway slots."""
     installs = {}
     try:
         state = status(repo, installs=installs)
@@ -333,8 +337,8 @@ def summary(repo=None, families=FAMILIES):
             parts.append(f"{family} {row['open']} open" +
                          (f" of cap {row['cap']}" if row['cap'] is not None else ''))
         tail = f"; {state['stale']} stale not counted" if state['stale'] else ''
-        for install in busy_gateways(installs):
-            tail += '; gateway %s machine slot in use' % install
+        for install in busy_local_gateways(installs):
+            tail += '; local gateway %s machine slot in use' % install
         return f"{state['free']} free of {state['limit']} (" + ', '.join(parts) + f"; {state['source']}{tail})"
     except (OSError, ValueError, TypeError, KeyError, RecursionError):
         return 'unknown'
@@ -369,6 +373,8 @@ def main(argv=None):
             check = command
     check.add_argument('--family', choices=FAMILIES, required=True)
     check.add_argument('--count', type=positive_count, default=1)
+    check.add_argument('--transport', choices=('cli', 'desktop'), default='cli',
+                       help='use desktop for the Antigravity app slot (default: cli)')
     check.add_argument('--kind', choices=('review', 'implementation'))
     check.add_argument('--waited', type=minutes, default=0)
     check.add_argument('--waiting', type=waiting_item, action='append', default=[])
@@ -384,7 +390,7 @@ def main(argv=None):
         if args.command == 'status':
             print(json.dumps(state))
             return 0
-        available = fits(state, args.family, args.count)
+        available = fits(state, args.family, args.count, transport=args.transport)
         first = ahead(args.kind, args.waited, args.waiting) if available and args.kind else None
         if first:
             print(f'Parallel slots: wait (a ready {first[0]} that waited {first[1]} min goes first)')

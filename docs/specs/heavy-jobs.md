@@ -33,8 +33,8 @@ Two gaps caused it:
   matcher in `heavy_gate_hook.py`, copied unchanged into the `delegate` and `verify` script folders; with no host config or no `Heavy command:`
   line it uses the built-in list, and a `Heavy command:` line that is empty or that `shlex` cannot split makes every
   command heavy, so an unreadable user list fails closed); every other command is light. Heavy runs keep the exclusive lock and every gate.
-  Up to `Light slots` light runs (default 3, accepted 1 to 6) share the machine; each starts only at a one-minute load
-  at or below `Light load` (default 15, any positive number), never above `Load limit`, with the memory gates of its tier, and never while a heavy
+  Up to `Light slots` light runs (accepts a saved value from 1 to 6) share the machine. Each starts only at a one-minute load
+  at or below the lower of `Light load` (accepts any positive number) and `Load limit`, with the memory gates of its tier, and never while a heavy
   job holds a lock or waits for one. A waiting heavy job blocks every new light start and waits for the running light
   runs to drain. Both values are optional lines under `## Heavy jobs`; an invalid or
   out-of-range value uses the default. The artificial-load refusal stays first for both classes.
@@ -48,8 +48,10 @@ Two gaps caused it:
   lands before that rule is merged. It never covers Codex or Antigravity.
 - **Default thresholds (owner, 2026-11-08):** one-minute load average below 12 and at least 3 GB of free plus inactive
   memory; wait cap 40 minutes.
-- **Default load limit (owner, 2026-11-23, replacing the 12 of 2026-11-08):** 25, matching the owner's user-scope rule
-  of 2026-11-13. The 2026-12-08 decision admits equality and waits above `Load limit` or when load is unreadable.
+- **Machine defaults:** A machine with `n` logical cores uses `n × 5/3` for `Load limit`, `n` for `Light load` and
+  `n / 3` rounded down and clamped to 2–6 for `Light slots`. The built-in fallback is 25, 15 and 3 when the core
+  count is unreadable. Each saved setting overrides its own default. The load gate admits equality and waits above
+  the effective limit or when the current load is unreadable.
 - **Memory gates (2026-11-11, brief from the owner's coordinator after a read-only review; starting heuristics, not
   measured safe limits):** the load gate passed while the machine paged hard (about 52 MB/s of swap-out at a load below
   12). On macOS a start also needs the kernel's pressure state (`kern.memorystatus_vm_pressure_level`) normal at every
@@ -95,7 +97,7 @@ and its admission rules are specified in [Heavy memory slots](heavy-memory-slots
   with SIGTERM then SIGKILL and the wrapper exits 124.
 - Usage: `heavy_run.py run -- <command> [args...]` and `status` (which heavy locks are held, the holders' labels and ages
   only when they are known to belong to the current holder, load, free memory; also the light slots in use with
-  the same record fields, and whether a heavy job is waiting).
+  the same record fields, the effective load limits and light-slot count with their sources, and whether a heavy job is waiting).
 - Exclusion: at most two heavy jobs from different repositories run on the machine. The second needs a known heavy holder
   aged at least 60 seconds and at least 12 GB free or the configured minimum, whichever is higher. Light runs exclude
   heavy jobs, and at most `Light slots` light runs run together. A waiter that gives up never disturbs a holder. A holder that dies leaves no state that a later run
@@ -276,8 +278,9 @@ mechanism, its relocation behavior and the tests for both.
 
 ## B. Which commands are heavy
 
-`## Heavy jobs` in the canonical host config lists patterns, the load limit, the memory minimum and the wait cap. A
-missing section uses the defaults settled above and this built-in default list. A pattern is a command-token sequence
+`heavy_jobs` in machine settings configures patterns, load limits, the memory minimum and the wait cap. An
+unconverted install reads `## Heavy jobs` in its host config. Unset limits use the defaults above and unset patterns
+use the built-in list. A pattern is a command-token sequence
 matched after splitting the command with `shlex` and skipping leading `NAME=value` words. The owner writes one
 pattern per line as `- Heavy command: <words>` (for example `- Heavy command: pnpm test:e2e`); a command is heavy when
 its words start with those words, the first compared by its base name. Any such line replaces the built-in list:

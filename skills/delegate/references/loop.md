@@ -19,4 +19,4 @@ and that provider/model copies cannot be undone. Redact local logs with `log_sca
 apply with `log_scan.py redact <log> --yes --digest <preview digest>` after the run closes and 60 seconds pass. Report transcript
 stores for the owner to clean; never touch them or look for a credential's source. Rotation belongs to the owner.
 Report: protection is environment-only; HOME credential files remain reachable, and interactive, desktop-app
-sessions and in-session subagents are not covered. Private HOME remains an open owner decision.
+sessions and in-session subagents are not covered. Support for a private HOME is still undecided.

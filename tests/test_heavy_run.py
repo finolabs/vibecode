@@ -44,6 +44,9 @@ class HeavyRunBase(unittest.TestCase):
         patch = mock.patch.dict(os.environ, {'PATH': os.environ.get('PATH', '')}, clear=True)
         patch.start()
         self.addCleanup(patch.stop)
+        cores = mock.patch.object(heavy.os, 'cpu_count', return_value=None)
+        cores.start()
+        self.addCleanup(cores.stop)
         # Lock and resource fixtures exercise child launches, often with a patched Popen.
         # PassRecordTest exercises the real Git probes in its own temporary checkout.
         if not self.track_passes:
@@ -92,7 +95,8 @@ class HeavyRunBase(unittest.TestCase):
         pre = ('import sys, pwd, types; sys.path.insert(0, %r); '
                'pwd.getpwuid = lambda uid: types.SimpleNamespace(pw_dir=%r); import heavy_run as h; '
                'h.read_load = lambda: 1.0; h.read_free_gb = lambda: 8.0; h.read_pressure = lambda: "normal"; '
-               'h.read_swapout_bytes = lambda: 0; h.DEFAULTS["memory_window_seconds"] = 0.01; '
+               'h.read_swapout_bytes = lambda: 0; h.os.cpu_count = lambda: None; '
+               'h.DEFAULTS["memory_window_seconds"] = 0.01; '
                'h.heavy_command = lambda argv: %r; '
                % (str(SCRIPTS), str(self.home), not light))
         code = pre + setup + 'sys.exit(h.main(%r))' % (['--poll', '0.02', *cli],)
@@ -264,6 +268,33 @@ class PassRecordTest(HeavyRunBase):
 
 
 class HeavyRunTest(HeavyRunBase):
+    def test_default_limits_follow_logical_cores(self):
+        for cores, load, light_load, slots in (
+                (4, 20 / 3, 4, 2), (8, 40 / 3, 8, 2), (15, 25, 15, 5), (64, 320 / 3, 64, 6),
+                (None, 25, 15, 3), (0, 25, 15, 3)):
+            with self.subTest(cores=cores), mock.patch.object(heavy.os, 'cpu_count', return_value=cores):
+                values = heavy.limits()
+                self.assertEqual((values['load'], values['light_load'], values['light_slots']),
+                                 (load, light_load, slots))
+        with mock.patch.object(heavy.os, 'cpu_count', side_effect=OSError):
+            values = heavy.limits()
+        self.assertEqual((values['load'], values['light_load'], values['light_slots']), (25, 15, 3))
+
+    def test_each_saved_limit_overrides_only_its_default(self):
+        from tests.settings_e2a_fixture import stored_settings
+
+        for key, label, value in (('load', 'Load limit', 12), ('light_load', 'Light load', 6),
+                                  ('light_slots', 'Light slots', 1)):
+            expected = {'load': 40 / 3, 'light_load': 8, 'light_slots': 2, key: value}
+            with self.subTest(key=key), mock.patch.object(heavy.os, 'cpu_count', return_value=8):
+                (self.root / 'settings.json').unlink(missing_ok=True)
+                (self.root / 'host.md').write_text(f'## Heavy jobs\n- {label}: {value}\n')
+                legacy = heavy.limits()
+                self.assertEqual({name: legacy[name] for name in expected}, expected)
+                with stored_settings(self.root, heavy_jobs={'limits': {key: value}}):
+                    converted = heavy.limits()
+                    self.assertEqual({name: converted[name] for name in expected}, expected)
+
     def test_runs_the_command_and_returns_its_exit_status(self):
         self.assertEqual(self.run_cli('run', '--', sys.executable, '-c', 'raise SystemExit(7)')[0], 7)
         self.assertEqual(heavy.lock_state(), 'free')
@@ -1242,14 +1273,15 @@ class HeavyMemorySlotsTest(HeavyRunBase):
         one, two = self.repo('one'), self.repo('two')
         for free, floor in ((11, 12), (13, 14)):
             with self.subTest(free=free, floor=floor):
+                configured = floor if floor > 12 else 3
+                (self.root / 'host.md').write_text(f'## Heavy jobs\n- Memory minimum GB: {configured}\n')
                 first = self.start('first-%d' % free, one)
                 self.running(first, 'heavy.lock')
                 # Let the ordinary gate see the earlier reading, then lower it at the second admission check.
-                setup = ('actual_limits = h.limits; h.limits = lambda: dict(actual_limits(), memory_gb=%d)\n'
-                         'actual_check = h.second_job_wait\n'
+                setup = ('actual_check = h.second_job_wait\n'
                          'def check(*a):\n    read = h.read_free_gb\n    h.read_free_gb = lambda: %d\n'
                          '    try: return actual_check(*a)\n    finally: h.read_free_gb = read\n'
-                         'h.second_job_wait = check\n' % (floor if floor > 12 else 3, free))
+                         'h.second_job_wait = check\n' % free)
                 second = self.start('second-%d' % free, two, setup=setup)
                 reason = 'needs 12.0 GB free memory' if floor == 12 else 'memory minimum 14.0 GB exceeds free memory'
                 self.waiting(second, 'second heavy admission: ' + reason)
@@ -1478,7 +1510,8 @@ class LightPressureFallbackTest(HeavyRunBase):
         self.pressure = None
         clock = [0]
         config = dict(heavy.DEFAULTS, memory_gb=minimum, memory_window_seconds=4)
-        with mock.patch.object(heavy, 'limits', return_value=config), \
+        sources = dict.fromkeys(config, 'built-in default')
+        with mock.patch.object(heavy, 'heavy_limit_details', return_value=(config, {}, sources)), \
                 mock.patch.object(heavy, 'slots_usable', return_value=slots), \
                 mock.patch.object(heavy, 'read_free_gb', lambda: free(clock[0])), \
                 mock.patch.object(heavy, 'read_swapout_bytes', lambda: swapped(clock[0])), \
@@ -1969,9 +2002,10 @@ class LightSlotTest(HeavyRunBase):
         config.write_text('## Heavy jobs\n- Light slots: 1\n- Light load: 5\n')
         import fcntl
         self.take('light-1.lock', fcntl.LOCK_EX)
-        self.assertTrue(quiet(self.light()[2]).startswith('no test ran: all 1 light slots are in use'))
+        self.assertTrue(quiet(self.light()[2]).startswith(
+            'no test ran: all 1 light slots are in use (host config line 2)'))
         self.load = 6.0
-        self.assertTrue(quiet(self.light()[2]).startswith('no test ran: load 6.0 is above 5.0'))
+        self.assertTrue(quiet(self.light()[2]).startswith('no test ran: load 6.0 is above 5.0 (host config line 3)'))
 
     def test_light_load_never_exceeds_the_load_limit(self):
         config = self.root / 'host.md'
@@ -1980,7 +2014,7 @@ class LightSlotTest(HeavyRunBase):
         self.load = 12.0
         code, _, err = self.light()
         self.assertEqual(code, 75)
-        self.assertIn('no test ran: load 12.0 is above 10.0', err)
+        self.assertIn('no test ran: load 12.0 is above 10.0 (host config line 2, capped by load limit)', err)
         self.load = 10.0
         self.assertEqual(self.light()[0], 0)
 
@@ -2071,17 +2105,23 @@ class LightSlotTest(HeavyRunBase):
     def test_status_shows_light_slots_and_a_waiting_heavy_job(self):
         import fcntl
         text = self.run_cli('status')[1]
-        self.assertIn('heavy lock: free\nsecond heavy lock: free\nlight slots: 0 of 3 in use\nheavy job waiting: no\n', text)
+        self.assertIn('heavy lock: free\nsecond heavy lock: free\n', text)
+        self.assertIn('light slots: 0 of 3 in use (built-in default, logical core count unavailable)\n', text)
+        self.assertIn('heavy job waiting: no\n', text)
         self.take('heavy.lock', fcntl.LOCK_SH)
         slot = self.take('light-2.lock', fcntl.LOCK_EX)
         now = int(time.time())
         os.pwrite(slot, (json.dumps({'v': 1, 'pid': os.getpid(), 'child': None, 'started': now, 'deadline': now + 60,
                                      'label': 'beta', 'repo_name': 'demo', 'dispatch': 'd-1', 'exe': 'python3'}) + '\n').encode(), 0)
         self.take('heavy-intent.lock', fcntl.LOCK_SH)  # heavy waiters hold the intent lock shared
-        with mock.patch.object(heavy, 'process_age', return_value=0):
+        (self.root / 'host.md').write_text('## Heavy jobs\n- Load limit: 6\n')
+        with mock.patch.object(heavy, 'process_age', return_value=0), \
+                mock.patch.object(heavy.os, 'cpu_count', return_value=8):
             text = self.run_cli('status')[1]
-        self.assertIn('heavy lock: free\nsecond heavy lock: free\nlight slots: 1 of 3 in use\nlight slot 2:\n  label: beta\n', text)
-        for part in ('repo: demo', 'dispatch: d-1', 'command: python3', 'heavy job waiting: yes'):
+        self.assertIn('light slots: 1 of 2 in use (8 logical cores)\nlight slot 2:\n  label: beta\n', text)
+        for part in ('repo: demo', 'dispatch: d-1', 'command: python3', 'heavy job waiting: yes',
+                     'load limit: 6 (host config line 2)',
+                     'light load limit: 6 (host config line 2, capped by load limit)'):
             self.assertIn(part, text)
         self.assertNotIn(str(self.home), text)
 
@@ -2104,10 +2144,12 @@ class LightSlotTest(HeavyRunBase):
                                     'deadline': now + 60, 'label': 'orphan'}) + '\n')
         slot.chmod(0o600)
         text = self.run_cli('status')[1]
-        self.assertIn("light slots: 1 of 3 in use\nlight slot 3: held by a stopped wrapper's live group\n", text)
+        self.assertIn('light slots: 1 of 3 in use (built-in default, logical core count unavailable)\n', text)
+        self.assertIn("light slot 3: held by a stopped wrapper's live group\n", text)
         self.assertNotIn('orphan', text)
         self.stop(worker)
-        self.assertIn('light slots: 0 of 3 in use\n', self.run_cli('status')[1])
+        self.assertIn('light slots: 0 of 3 in use (built-in default, logical core count unavailable)\n',
+                      self.run_cli('status')[1])
 
 
 

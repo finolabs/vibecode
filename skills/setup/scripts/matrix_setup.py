@@ -999,7 +999,10 @@ def entries_of(text, data, state, row, level, work_type=None):
 
 
 def grid(text, data):
-    return dm.show_lines(dm.Context(text, data, 'matrix'), dm.Source('matrix', data))
+    local = [install for install in data['installs'] if dm.local_gateway(data, install)]
+    lines = dm.show_lines(dm.Context(text, data, 'matrix'), dm.Source('matrix', data))
+    lines.insert(1, 'local gateways: ' + (', '.join(local) or 'none'))
+    return lines
 
 
 def candidate_changes(text, source, data, rows):
@@ -1654,8 +1657,8 @@ def discover():
     for helper in picked['helpers']:
         entry = {'name': helper['name'], 'family': helper['family'], 'present': helper['present'],
                  'allowed': allowed.get(helper['family']), 'in_matrix': helper['name'] in filed}
-        if 'gateway' in filed.get(helper['name'], {}):
-            entry['gateway'] = filed[helper['name']]['gateway']
+        record = filed.get(helper['name'], {})
+        entry.update({key: record[key] for key in ('gateway', 'local') if key in record})
         installs.append(entry)
     result = {'inventory': picked['inventory'], 'coordinator': picked['coordinator'], 'source': source.state,
                'installs': installs, 'quota': quota,

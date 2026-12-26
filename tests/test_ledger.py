@@ -14,6 +14,7 @@ import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from tests.data_root_fixture import account
+from tests.merge_check_fixture import owner_answer
 from unittest import mock
 
 LEDGER = Path(__file__).resolve().parent.parent / "skills/delegate/scripts/ledger.py"
@@ -908,7 +909,7 @@ class LedgerTest(unittest.TestCase):
         self.assertIn("no eligible", result.stderr)
         self.assertFalse(self.path.exists())
 
-    def gateway_matrix(self):
+    def gateway_matrix(self, *, local=False):
         from tests.decision_matrix_fixture import machine
         (self.path.parent / 'host.md').write_text(machine(present=('claude', 'codex')))
         path = self.path.parent / 'decision-matrix.json'
@@ -918,7 +919,7 @@ class LedgerTest(unittest.TestCase):
             {'install': 'codex', 'model': 'gpt-6.2-sol', 'effort': 'medium'},
         ]
         path.write_text(json.dumps({'schema': 1, 'consent': '2026-12-07', 'installs': {
-            'claudegw': {'levels': [1, 5], 'gateway': ['vendor-test']},
+            'claudegw': {'levels': [1, 5], 'gateway': ['vendor-test'], **({'local': True} if local else {})},
             'claudealt': {'levels': [1, 5], 'gateway': ['vendor-test']},
             'codex': {'levels': [1, 5]},
         }, 'rows': {'implement.feature': {'1-4': candidates, '5': {'plan': True, 'run': candidates}}}}))
@@ -929,14 +930,25 @@ class LedgerTest(unittest.TestCase):
         return self.run_ledger(*START, '--project', project, '--agent', family, '--install', install,
                                '--model', model, '--effort', 'medium', check=check)
 
-    def test_gateway_start_is_machine_wide_until_finish_or_staleness(self):
+    def test_remote_gateway_allows_two_open_dispatches(self):
         self.gateway_matrix()
+        first = self.gateway_start('first').stdout.strip()
+        second = self.gateway_start('first', check=False)
+        self.assertEqual(second.returncode, 0, second.stderr)
+        records = self.records()
+        self.assertEqual([row['id'] for row in records], [first, second.stdout.strip()])
+        self.assertTrue(all(row['gateway'] is True and row['family'] == 'unknown' and 'local' not in row
+                            for row in records))
+
+    def test_local_gateway_start_is_machine_wide_until_finish_or_staleness(self):
+        self.gateway_matrix(local=True)
         first = self.gateway_start('first').stdout.strip()
         refused = self.gateway_start('second', check=False)
         self.assertEqual(refused.returncode, 1)
         self.assertEqual(refused.stdout, '')
-        self.assertEqual(refused.stderr, f'ledger: refused: gateway install claudegw has an open dispatch {first}\n')
+        self.assertEqual(refused.stderr, f'ledger: refused: local gateway install claudegw has an open dispatch {first}\n')
         self.assertEqual(len(self.records()), 1)
+        self.assertIs(self.records()[0]['local'], True)
         self.gateway_start('second', 'claudealt')
         self.gateway_start('first', 'codex')
         self.gateway_start('second', 'codex')
@@ -948,15 +960,15 @@ class LedgerTest(unittest.TestCase):
         self.path.write_text(''.join(json.dumps(row) + '\n' for row in rows))
         self.gateway_start('third')
 
-    def test_concurrent_starts_of_one_gateway_append_only_one_dispatch(self):
+    def test_concurrent_starts_of_one_local_gateway_append_only_one_dispatch(self):
         from concurrent.futures import ThreadPoolExecutor
-        self.gateway_matrix()
+        self.gateway_matrix(local=True)
         with ThreadPoolExecutor(max_workers=2) as workers:
             starts = [workers.submit(self.gateway_start, project, check=False) for project in ('first', 'second')]
             winner, refused = sorted((start.result() for start in starts), key=lambda result: result.returncode)
         self.assertEqual((winner.returncode, refused.returncode), (0, 1))
         ident = winner.stdout.strip()
-        self.assertEqual(refused.stderr, f'ledger: refused: gateway install claudegw has an open dispatch {ident}\n')
+        self.assertEqual(refused.stderr, f'ledger: refused: local gateway install claudegw has an open dispatch {ident}\n')
         self.assertEqual([row['id'] for row in self.records()], [ident])
 
     def borrowed_review_matrix(self, selected=3, security_effort="high"):
@@ -1106,12 +1118,14 @@ class LedgerTest(unittest.TestCase):
                 self.assertIn("assigned this review to codex" if authors else "requires --author", result.stderr)
                 self.assertFalse(self.path.exists())
 
-    def exception_gh(self, comments, login="owner", head="a" * 40):
+    def exception_gh(self, comments, login="owner", head="a" * 40, owner_file=None):
         """A fake gh on a synthetic PATH: the pull request view and the host CLI's login (docs/specs/review-scope.md D)."""
         folder = Path(self.dir.name) / "bin"
         folder.mkdir(exist_ok=True)
         state = Path(self.dir.name) / "gh.json"
-        state.write_text(json.dumps({"pr": {"headRefOid": head, "comments": comments}, "login": login}))
+        pr = {"headRefOid": head, "comments": comments}
+        state.write_text(json.dumps({"pr": pr, "login": login,
+                                     "graph": owner_answer({**pr, "state": "OPEN"}, owner_file)}))
         fake = folder / "gh"
         fake.write_text(f"#!{sys.executable}\n" + f"""import json, sys
 state = json.load(open({str(state)!r}))
@@ -1120,6 +1134,8 @@ if args[:2] == ["pr", "view"] and args[2] == "7" and args[3:5] == ["--repo", "ow
     print(json.dumps(state["pr"]))
 elif args == ["api", "user", "--jq", ".login"] and state["login"]:
     print(state["login"])
+elif args[:2] == ["api", "graphql"]:
+    print(json.dumps(state["graph"]))
 else:
     sys.exit(1)
 """)
@@ -1157,7 +1173,11 @@ else:
         result = self.run_ledger(*[a if a != "claude" else "antigravity" for a in argv[:-2]], "--model", "default",
                                  *exception, check=False)
         self.assertNotIn("names an author family", result.stderr)  # Q7, owner decision 10/12/2026
-        self.exception_gh([note(301)])
+        # docs/specs/hosted-exceptions.md rule 6: the owner file on the default branch names another ID, then this one.
+        self.exception_gh([note(301)], owner_file="1002\n")
+        result = self.run_ledger(*argv, *exception, check=False)
+        self.assertIn("comment 301 is no owner exception", result.stderr)
+        self.exception_gh([note(301)], owner_file="1001\n")
         self.run_ledger(*argv, *exception)
         record = self.records()[-1]
         self.assertEqual((record["exception"], record["pick_query"]["review_kind"]), (301, "code"))
