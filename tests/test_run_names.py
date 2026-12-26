@@ -12,6 +12,7 @@ from types import SimpleNamespace
 from unittest import mock
 
 from tests.data_root_fixture import account
+from tests.test_token_budget import STARTUP_CEILINGS, size
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
@@ -23,7 +24,8 @@ from run_names import run_label, run_slug  # noqa: E402
 LEDGER = ROOT / "skills/delegate/scripts/ledger.py"
 IDENT = "d20261207-101500-a1b2"
 OTHER = "d20261207-101500-ffff"
-FORMAT = "<runner>: <project> <scope> <activity>"
+MISSING = "d20261207-101500-0000"
+FORMAT = "<shape> <model>: <task> · <install> · <project>"
 
 
 def read(*parts):
@@ -31,6 +33,45 @@ def read(*parts):
 
 
 class RunNamesTest(unittest.TestCase):
+    def test_shapes_by_family_and_model(self):
+        cases = (
+            ("claude", "claude-haiku-5-5", "○ haiku"),
+            ("claude", "claude-sonnet-5-6", "◔ sonnet"),
+            ("claude-session", "claude-opus-5-6", "◑ opus"),
+            ("subagent", "claude-fable-5-2", "◕ fable"),
+            ("claude", "claude-mythos-5-2", "● mythos"),
+            ("claude", "claude-other-5-5", "◌ other"),
+            ("codex", "gpt-6-luna", "□ luna"),
+            ("codex", "gpt-6.1-terra", "▤ terra"),
+            ("codex", "gpt-6.2-sol-high", "▣ sol"),
+            ("codex", "gpt-6.3-astra", "■ astra"),
+            ("codex", "gpt-7-other", "▢ other"),
+            ("antigravity", "gemini-4-hydrogen", "△ hydrogen"),
+            ("antigravity", "gemini-helium", "◬ helium"),
+            ("antigravity", "gemini-4-neon", "◮ neon"),
+            ("antigravity", "gemini-4-carbon", "▲ carbon"),
+            ("antigravity", "gemini-4-other", "▽ other"),
+            ("zcode", "default", "◆ zcode"),
+            ("zcode", "other", "◇ other"),
+            ("codex", None, "▢ codex"),
+        )
+        for family, model, prefix in cases:
+            with self.subTest(family=family, model=model):
+                self.assertEqual(run_label(family, model, "demo", "Fix parser", install="runner"),
+                                 f"{prefix}: Fix parser · runner · demo")
+        self.assertEqual(run_label("codex", "gpt-6.2-sol", "demo", "Fix parser"), "▣ sol: Fix parser · demo")
+        self.assertEqual(run_label("codex", "gpt-6.2-sol", "demo", "Fix parser", "gateway", gateway=True),
+                         "▢ codex: Fix parser · gateway · demo")
+
+    def test_background_command_rule_is_one_sentence_within_the_startup_ceiling(self):
+        rule = ("Name plain background commands with one English role verb, then the distinguishing words "
+                "first in the user\x27s language, without a shape (advisory).")
+        rules = read("rules", "AGENTS.md")
+        self.assertEqual([line for line in rules.splitlines() if "plain background commands" in line], [rule])
+        self.assertLessEqual(size(rules), STARTUP_CEILINGS["rules/AGENTS.md (Antigravity)"])
+        for path in (ROOT / "skills/setup/references/instructions").rglob("*.md"):
+            self.assertNotIn("plain background commands", path.read_text(), path.name)
+
     def test_shared_hook_launcher_uses_the_run_name_interpreter_order(self):
         launcher = read("scripts", "launch_hook.sh")
         self.assertIn("for python in /opt/homebrew/bin/python3 /usr/local/bin/python3 /usr/bin/python3", launcher)
@@ -84,7 +125,7 @@ class LedgerStartDetailsTest(unittest.TestCase):
         self.home = account(self, self.base / "home")
         self.data = self.home / ".finolabs/vibecode"
         self.data.mkdir(parents=True)
-        self.env = {"HOME": str(self.home), "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+        self.env = {"HOME": str(self.home), "PATH": os.defpath,
                     "FNL_WORKTREE_CLEAN": "manual"}
         self.main = self.base / "repo"
         self.main.mkdir()
@@ -106,12 +147,12 @@ class LedgerStartDetailsTest(unittest.TestCase):
     def test_default_stdout_is_the_id_alone_and_stderr_keeps_the_label(self):
         result = self.start()
         self.assertRegex(result.stdout, r"^d[0-9]{8}-[0-9]{6}-[0-9a-f]{4}\n$")
-        self.assertIn("label: codex: demo PR 7 code review", result.stderr)
+        self.assertIn("label: ▢ codex: PR 7 code review · demo", result.stderr)
 
     def test_details_print_label_slug_and_main_checkout_log_stem(self):
         result = self.start("--details")
         ident, label, slug, log = result.stdout.splitlines()
-        self.assertEqual(label, "label: codex: demo PR 7 code review")
+        self.assertEqual(label, "label: ▢ codex: PR 7 code review · demo")
         self.assertEqual(slug, "slug: pr-7-code-review")
         stem = self.main.resolve() / ".finolabs/logs" / f"{ident}-pr-7-code-review"
         self.assertEqual(log, f"log: {stem}")
@@ -249,7 +290,7 @@ class NameFlagTest(unittest.TestCase):
         self.home.joinpath(".finolabs").chmod(0o700)
         self.record = {"event": "start", "id": IDENT, "agent": "claude", "model": "synthetic-model",
                        "project": "demo", "task": "add parser"}
-        self.label = run_label("claude", "synthetic-model", "demo", "add parser")
+        self.label = "◌ model: add parser · demo"
         self.bin = base / "bin"
         self.bin.mkdir()
         for name in ("claude", "claudealt", "claudeother", "codex", "codexalt"):
@@ -300,11 +341,15 @@ class NameFlagTest(unittest.TestCase):
         code, argv, _ = self.run_wrapper(self.claude("claude", *tail), wrapper=["--hard-cap-minutes", "90"])
         self.assertEqual((code, argv[-len(tail) - 2:]), (0, ["-n", self.label, *tail]))
         alt = dict(self.record, install="claudealt")
+        alt_label = "◌ model: add parser · claudealt · demo"
         code, argv, _ = self.run_wrapper(self.claude("claudealt", *tail), record=alt)
-        self.assertEqual((code, argv), (0, [str(self.bin / "claudealt"), "-n", self.label, *tail]))
+        self.assertEqual((code, argv), (0, [str(self.bin / "claudealt"), "-n", alt_label, *tail]))
         function = ["/bin/zsh", "-ic", 'claudealt "$@"', "claudealt"]
         code, argv, _ = self.run_wrapper([*function, *tail], record=alt)
-        self.assertEqual((code, argv), (0, [*function, "-n", self.label, *tail]))
+        self.assertEqual((code, argv), (0, [*function, "-n", alt_label, *tail]))
+        named = [*function, "--name", alt_label, *tail]
+        code, argv, _ = self.run_wrapper(named, record=alt)
+        self.assertEqual((code, argv), (0, named))
 
     def test_equal_names_are_kept_and_a_different_one_is_refused(self):
         for name in (["-n", self.label], ["--name", self.label], ["--name=" + self.label]):
@@ -375,7 +420,7 @@ class GateTest(unittest.TestCase):
         self.ledger.parent.mkdir(parents=True)
         self.record = {"event": "start", "id": IDENT, "agent": "codex", "model": "gpt-5-sol", "project": "demo",
                        "task": "PR 7 code review", "slug": "pr-7-code-review", "log": True}
-        self.label = run_label("codex", "gpt-5-sol", "demo", "PR 7 code review")
+        self.label = "▣ sol: PR 7 code review · demo"
         self.good = f'> "/r/.finolabs/logs/{IDENT}-pr-7-code-review.json" 2>&1'
         self.write()
 
@@ -444,6 +489,24 @@ class GateTest(unittest.TestCase):
                                          f" Expected log: .finolabs/logs/{IDENT}-pr-7-code-review.json or .log.")
                         self.assertNotIn("$B", reason)
                         self.assertNotIn("/r/", reason)
+
+    def test_old_label_is_denied_and_new_label_uses_the_install_from_the_open_start(self):
+        self.write(dict(self.record, install="runner"), dict(self.record, id=OTHER, install="other"))
+        expected = "▣ sol: PR 7 code review · runner · demo"
+        command = gate_command(redirect=self.good)
+        self.assertEqual(self.decide(command, "codex sol: demo PR 7 code review"), run_name_gate.MESSAGE +
+                         f" Expected description: {expected}."
+                         f" Expected log: .finolabs/logs/{IDENT}-pr-7-code-review.json or .log.")
+        self.assertIsNone(self.decide(command, expected))
+        self.assertIsNone(self.decide(gate_command(ident=MISSING), expected))
+        self.assertIsNone(self.decide("echo done", "test: parser"))
+
+    def test_gate_uses_the_route_for_gateway_and_subagent_labels(self):
+        command = gate_command(redirect=self.good)
+        self.write(dict(self.record, gateway=True, install="runner"))
+        self.assertIsNone(self.decide(command, "▢ codex: PR 7 code review · runner · demo"))
+        self.write(dict(self.record, agent="subagent", kind="review", coordinator="codex", install="runner"))
+        self.assertIsNone(self.decide(command, "▣ sol: PR 7 code review · runner · demo"))
 
     def test_a_variable_descriptor_leaves_only_the_description_check(self):
         good = f'"/r/.finolabs/logs/{IDENT}-pr-7-code-review.json"'
@@ -626,20 +689,21 @@ class GateTest(unittest.TestCase):
             self.assertIsNone(self.decide(gate_command(), "x"))
 
     def test_label_is_bounded_in_the_denial(self):
-        for task in ("t" * 130, "sửa lỗi"):
-            self.write(dict(self.record, task=task))
-            self.assertEqual(self.decide(gate_command(redirect=self.good), "x"), run_name_gate.MESSAGE +
-                             f" Expected log: .finolabs/logs/{IDENT}-pr-7-code-review.json or .log.")
+        cases = ({"task": "t" * 130}, {"task": "caf\u00e9"}, {"install": "caf\u00e9"},
+                 {"task": "parser · test"}, {"install": "run▣"}, {"task": "parser\u00a0test"})
+        for fields in cases:
+            with self.subTest(fields=fields):
+                self.write(dict(self.record, **fields))
+                self.assertEqual(self.decide(gate_command(redirect=self.good), "x"), run_name_gate.MESSAGE +
+                                 f" Expected log: .finolabs/logs/{IDENT}-pr-7-code-review.json or .log.")
 
     def run_main(self, stdin, environ=None):
         writes = []
-        with mock.patch.dict(os.environ, {"CLAUDE_PLUGIN_ROOT": str(ROOT), **(environ or {})}), \
+        with mock.patch.dict(os.environ, {"CLAUDE_PLUGIN_ROOT": str(ROOT), **(environ or {})}, clear=True), \
                 mock.patch.object(sys, "stdin", SimpleNamespace(buffer=io.BytesIO(stdin))), \
                 mock.patch.object(run_name_gate.signal, "setitimer"), \
                 mock.patch.object(run_name_gate.signal, "signal"), \
                 mock.patch.object(run_name_gate.os, "write", side_effect=lambda fd, data: writes.append((fd, data))):
-            if "CLAUDE_CODE_EXPERIMENTAL_CODE_MODE" not in (environ or {}):
-                os.environ.pop("CLAUDE_CODE_EXPERIMENTAL_CODE_MODE", None)
             self.assertEqual(run_name_gate.main(), 0)
         return writes
 

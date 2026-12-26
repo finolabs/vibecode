@@ -1,10 +1,10 @@
 # Run names: the label a delegated run carries, enforced
 
-Status: implemented; for 0.4.1. Owner decisions 07/12/2026 and 15/12/2026. The rule (the fifteenth scoped exception in `CLAUDE.md`, the eighth that may deny or stop work), this spec and the `PRIVACY.md` section "Run-name gate" landed first; parts A to C land with their tests in `tests/test_run_names.py`. The host facts under "Verify on the host before shipping" are still open. Part D, the migration of saved host configs, is dropped from 0.4.1 by owner decision of 15/12/2026 and moved to a later release.
+Status: implemented; introduced in 0.4.1, with the label and plain background command guidance updated for 0.4.4 (owner decision, 26/12/2026). The host checks under "Verify on the host before shipping" remain open. Migration of saved host configs was deferred on 15/12/2026 (part D).
 
 ## Why
 
-A delegated run must carry the label `ledger.py start` builds (`<runner>: <project> <scope> <activity>`, for example `codex sol: demo PR 7 code review`) in three places: the host's name field, the run's own name flag and its log file names (`tidy` `references/titles.md`; `delegate` `references/loop.md` step 4). Without it a task list, a process view or a log folder cannot tell which model runs what. The rule was advisory (agent judgment), and a coordinator skipped it: its background Bash calls carried free-form descriptions and its logs generic names. The owner decided on 07/12/2026 to enforce it in the scripts and with one new hook that may deny.
+A delegated run uses `<shape> <model>: <task> · <install> · <project>`, for example `▣ sol: PR 7 code review · primary · demo`, in the host's name field and the run's name flag where supported. The shape and task appear first so they fit in a short task list. Use the ASCII slug for log file names.
 
 ## Owner decision (07/12/2026)
 
@@ -19,17 +19,29 @@ Stdout stays the id alone by default: tests and callers take its whole value as 
 
 ```text
 d20261207-101500-a1b2
-label: codex sol: demo PR 7 code review
+label: ▣ sol: PR 7 code review · primary · demo
 slug: pr-7-code-review
 log: /abs/main-checkout/.finolabs/logs/d20261207-101500-a1b2-pr-7-code-review
 ```
 
-- Without `--details` stdout and stderr are unchanged; the existing stderr `label:` line stays in both modes.
-- `label:` is `run_label(agent, model, project, task)`, unchanged.
+- Without `--details` stdout contains only the id. Stderr includes `label:` in both modes.
+- `label:` is built from the start record, including its install when present. The task contains the work or role. When there is no short model name, the label uses the family word.
+
+| Family | Models in order of increasing fill | Unknown model or gateway |
+|---|---|---|
+| Claude | ○ haiku, ◔ sonnet, ◑ opus, ◕ fable, ● mythos | ◌ |
+| Codex | □ luna, ▤ terra, ▣ sol, ■ astra | ▢ |
+| Antigravity | △ hydrogen, ◬ helium, ◮ neon, ▲ carbon | ▽ |
+| ZCode | ◆ for the default route | ◇ |
+
+`run_names.py` fixes the single-color text shapes. A new model uses the unknown shape for its family.
+
 - `slug:` is derived from `--task`: lowercased, every run of characters outside `a-z0-9` replaced by one `-`, leading and trailing `-` removed, cut to 40 characters and stripped of a trailing `-` again; an empty result becomes `run`. It is ASCII only, as `tidy` "Titles" requires.
 - `log:` is the stem of the run's files. The stdout file is `<stem>.json` for a Claude Code, Antigravity or ZCode run with JSON output and `<stem>.log` for any other run; stderr goes to `<stem>.err` or follows stdout with `2>&1`. The folder is the main checkout's `.finolabs/logs/` (resolved from `--checkout`, else the working folder, through git's common dir), one of the folders `log_scan.run_log_folders` accepts. When no main checkout resolves, or that folder cannot be created or fails the private folder checks `delegate_env.py` applies, `start --details` prints no `log:` line and records `log: false`. `delegate_env.py` checks the folder that holds its stdout file when it is one of these run-log folders, else this checkout's, as before.
-- The start record gains two fields: `slug`, and `log`, a boolean that is true only for a `start --details` whose log stem passed the folder check, so a `log:` line was printed, and when the canonical host config records the readiness line of part D. A start without `--details` records `log: false` and keeps its output unchanged. No path is stored in the ledger.
+- The start record gains two fields: `slug`, and `log`, a boolean that is true only for a `start --details` whose log stem passed the folder check, so a `log:` line was printed, and when the canonical host config records the readiness line of part D. A start without `--details` records `log: false`. No path is stored in the ledger.
 - Docs and templates: `references/loop.md` step 4, `host-template.md` and `agents/claude-code.md` change from "copy the stderr label" to "run `start --details` and copy the `label:` and `log:` lines", and every headless form writes the printed stem literally in its stdout redirect (`> "<log stem>.json"`), never through a shell variable, so the gate can compare it.
+
+Plain background commands start with a single English role verb, then the distinguishing words first in the user's language, without a shape. See the examples in `tidy` `references/titles.md`. The session-start rules carry this advisory guidance.
 
 ## B. `delegate_env.py` name flag
 
@@ -62,7 +74,7 @@ It may deny one Bash call only when all of these hold:
 2. The dispatch carries one well-formed literal id under the grammar below.
 3. The ledger holds an open start record for that id (as in part B).
 4. `tool_input.description` is present and is a string.
-5. Either the description is not exactly the label rebuilt from that record (`run_label` of its `agent`, `model`, `project` and `task`); or the record has `slug` and `log: true`, and the dispatch's effective stdout fails the log check below.
+5. Either the description is not exactly the label rebuilt from that record (part A); or the record has `slug` and `log: true`, and the dispatch's effective stdout fails the log check below.
 
 ### The command grammar
 
@@ -97,13 +109,13 @@ One structured `PreToolUse` response with `permissionDecision: "deny"`, written 
 Run-name gate: a delegated run must carry its ledger label as the Bash description and write its log under the ledger log stem (delegate references/loop.md step 4). Expected description: <label>. Expected log: .finolabs/logs/<id>-<slug>.json or .log.
 ```
 
-The label is caller-supplied ledger data, so it is shown only when it is at most 120 characters of printable ASCII; otherwise the reason ends after the fixed sentence. When the record has no `slug` or `log: false`, the last sentence is left out. The host shows the reason to the agent as model context, which the host may keep in its transcript; the plugin controls neither.
+The label is caller-supplied ledger data, so it is shown only when it is at most 120 characters of printable ASCII apart from its fixed opening shape and `·` separators. A source field containing non-ASCII text suppresses the expected label. When the record has no `slug` or `log: false`, the last sentence is left out. The host shows the reason to the agent as model context, which the host may keep in its transcript; the plugin controls neither.
 
 ### What it reads and stores
 
 - From the hook input (stdin, at most 64 KiB, else no decision): only `tool_name`, `tool_input.command` and `tool_input.description`.
 - The canonical data root, resolved as `data_root.py` does (which may read the data root's pointer and identity file on a relocated install).
-- The ledger, `<data root>/ledger.jsonl`: opened relative to the owner-checked data root descriptor, no-follow and nonblocking, and read only when the opened file is a regular file owned by the user, not group- or world-writable, with one link. Only its last 4 MiB are read, from the first whole line (owner decision, 15/12/2026, replacing the rule that a larger ledger is no decision: a coordinator's ledger passed that size, so the gate had stopped deciding). A line counts as whole when the newline before it is in that part, so a line that starts exactly at its edge is left out too: telling the two apart would need a byte from before the last 4 MiB. An id whose start record lies before that part, or on the line left out, is no decision. The scan reads every line's bytes to find the records of that one id and keeps only those; from the start record it keeps only `agent`, `model`, `project`, `task`, `slug` and `log`. It decodes that snapshot once as strict UTF-8 and then parses each line; a snapshot that is not strict UTF-8, a malformed line, one that repeats a key or one that holds `NaN`, `Infinity` or `-Infinity` is no decision. The read asks for no more bytes than that part of the descriptor's size, and a size or modification time that changed during the read is no decision.
+- The ledger, `<data root>/ledger.jsonl`: opened relative to the owner-checked data root descriptor, no-follow and nonblocking, and read only when the opened file is a regular file owned by the user, not group- or world-writable, with one link. Only its last 4 MiB are read, from the first whole line (owner decision, 15/12/2026, replacing the rule that a larger ledger is no decision: a coordinator's ledger passed that size, so the gate had stopped deciding). A line counts as whole when the newline before it is in that part, so a line that starts exactly at its edge is left out too: telling the two apart would need a byte from before the last 4 MiB. An id whose start record lies before that part, or on the line left out, is no decision. The scan reads every line's bytes to find the records of that one id and keeps only those; from the start record it keeps only `agent`, `model`, `project`, `task`, `install`, `gateway`, `kind`, `coordinator`, `slug` and `log`. It decodes that snapshot once as strict UTF-8 and then parses each line; a snapshot that is not strict UTF-8, a malformed line, one that repeats a key or one that holds `NaN`, `Infinity` or `-Infinity` is no decision. The read asks for no more bytes than that part of the descriptor's size, and a size or modification time that changed during the read is no decision.
 - No repository file, no git metadata, no host config and no redirect target is read.
 - It stores nothing and writes no file. Its whole decision runs within 1 second, inside the manifest's 5-second limit; when that bound passes it exits with no decision.
 
@@ -130,7 +142,7 @@ Claude Code coordinators only, outside Code Mode. It does not cover Codex or Ant
 - Scanner round trip: the printed `log:` stem from a linked worktree, with each suffix, is accepted by `log_scan.log_root` with that worktree as the checkout; a correctly named log under an unrelated root's `.finolabs/logs` passes the gate's naming check and is refused by `log_root`.
 - `delegate_env.py`: `-n "<label>"` inserted for the direct form, a capped form (`--hard-cap-minutes 90 --family claude -- <claude path> ...`), a declared program (`claudealt`) and the declared shell-function form (after the repeated name); an equal `-n`, `--name` or `--name=` kept; a different one refused with the fixed line and exit 64; a prompt word that contains `-n x` after `-p` is not read as a flag; a prompt that starts with `-`, an unknown option in any form (`--unknown`, `--unknown=value`, `--unknown=value with spaces`), an undeclared `claude<suffix>` and a function form that differs by one word change nothing; no change for Codex (`codex`, `codexalt`), Antigravity, a missing or malformed id, a closed record, an unreadable ledger or host config.
 - Gate grammar fixtures: setup statements before the dispatch and an epilogue with its own redirect after it (`; echo "$T=$?" > other.txt`); a `brief_check.py ... &&` chain; a quoted executable path with spaces; `> f 2>&1`, `2>&1 > f`, `&> f`, `2> e >&2` and `>&2` with stderr not redirected; a dispatch piped to `tee`; a dispatch in a subshell, brace group, `if`, `eval` and `sh -c` text; the part B shell-function form as an argument; two dispatches.
-- Gate decisions, synthetic payloads in-process with a synthetic ledger: denied for a wrong description, a wrong slug, a longer slug, another suffix, a log outside a `.finolabs/logs` folder and no redirect (record with `log: true`); no decision for the matching description and target, a target with `$`, a record with `log: false` or no `slug` and the right description, a missing or non-string description, a closed or unknown id, two ids, an unclosed quote, a command without a dispatch, another tool, `FNL_RUN_NAME_GATE=off`, a missing, symlinked, FIFO, group-writable, hard-linked or truncated ledger, an id only before the last 4 MiB, any malformed record, oversized stdin, a timeout and malformed input. The denial is the structured deny response with the fixed text, a bounded label and the log name and nothing from the command; a label over 120 characters or with non-ASCII characters is left out; no path prints `allow`; the hook writes no file and exits 0 on every path.
+- Gate decisions, synthetic payloads in-process with a synthetic ledger: denied for a wrong description, a wrong slug, a longer slug, another suffix, a log outside a `.finolabs/logs` folder and no redirect (record with `log: true`); no decision for the matching description and target, a target with `$`, a record with `log: false` or no `slug` and the right description, a missing or non-string description, a closed or unknown id, two ids, an unclosed quote, a command without a dispatch, another tool, `FNL_RUN_NAME_GATE=off`, a missing, symlinked, FIFO, group-writable, hard-linked or truncated ledger, an id only before the last 4 MiB, any malformed record, oversized stdin, a timeout and malformed input. The denial is the structured deny response with the fixed text, a bounded label and the log name and nothing from the command; a label over 120 characters or with non-ASCII source text is left out; no path prints `allow`; the hook writes no file and exits 0 on every path.
 - Run both id forms through the same description and redirect cases, with and without the cap. Include matching and conflicting ids, a repeated option and a child argument that resembles a wrapper option.
 - Manifest and launcher: the hook sits in its own group, not in the metrics group, Claude Code manifest only; its command names the script under `${CLAUDE_PLUGIN_ROOT}` and an absolute interpreter, never `PATH`. Run through the manifest command with the working folder in a temporary repository that holds its own `scripts/run_name_gate.py` and a `python3` in a `PATH` entry, each writing a marker: neither runs, and the plugin's script makes the decision. A script copy outside the plugin root makes no decision. Startup failure, timeout and malformed output of the hook leave the host's normal permission flow.
 - Setup: no migration test, since part D's migration is dropped from 0.4.1.

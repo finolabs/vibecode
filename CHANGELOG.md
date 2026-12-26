@@ -8,6 +8,7 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 ### Changed
 
+- Delegated run names start with a model shape and the task, followed by the install and project. Plain background commands start with their role, such as `test: PR 7 deep JSON`.
 - A second heavy job can run for a different repository once the first has run for 60 seconds and at least 12 GB is free, or the configured minimum if higher. Light jobs still wait for either heavy job. Each gateway install allows one open dispatch across projects, and routing skips a busy install.
 
 ### Fixed
