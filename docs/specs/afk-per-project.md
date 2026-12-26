@@ -74,13 +74,13 @@ Then the host carries out the chosen option through `check` like any action. A d
 - `afk.py check` allows `judge.py ask --site away-evaluation` (replacing `away-decision`) and `judge.py check-table`.
 - `afk.py log --kind decision` replaces rung `jev` with rung `table`: `--rung table --settled yes` with `--by jev|host-small --of <k> --probability <top p>`, or `--settled unavailable --by jev|host-small`; it never takes `--option` and has no threshold. `ledger.py` `away_rows` reads the probability of rung `table`.
 - Enforcer: the record, the site schema and `check-table` (script); the order of the rungs is advisory (agent judgment).
-- [CLAUDE.md](../../CLAUDE.md) (fourth scoped exception) and [PRIVACY.md](../../PRIVACY.md) (sections "Judge (TypeSafe), only if you choose it" and "Away decisions, only during a lease you start") describe the evaluation from pull request 1, before any code.
+- [Judge calls](../rules/exceptions.md#judge-calls) and [PRIVACY.md](../../PRIVACY.md) (sections "Judge (TypeSafe), only if you choose it" and "Away decisions, only during a lease you start") describe the evaluation from pull request 1, before any code.
 
 ### D. Same-family review fallback (pull request 5)
 
 `merge_check.py --independent --fallback-family <family>` accepts current-head markers posted by `<family>` only when all of these hold:
 
-1. A live, valid away lease exists (`away_lease.live_lease`). Outside a lease, since the owner decision of 17/11/2026 ([CLAUDE.md](../../CLAUDE.md) "Reviews", "Same-family security fallback"), a recorded `- Same-family security fallback: yes (<date>)` under `## Reviews` of the canonical host config stands in for it, condition 4 is dropped because the merge still waits for the owner, and conditions 2, 3, 5 and 6 still hold; a live lease keeps condition 4 even with that line.
+1. A live, valid away lease exists (`away_lease.live_lease`). Outside a lease, since the owner decision of 17/11/2026 ([docs/rules/reviews.md](../rules/reviews.md) "Same-family security fallback"), a recorded `- Same-family security fallback: yes (<date>)` under `## Reviews` of the canonical host config stands in for it, condition 4 is dropped because the merge still waits for the owner, and conditions 2, 3, 5 and 6 still hold; a live lease keeps condition 4 even with that line.
 2. `<family>` is the pull request author's family (`review_route.author_family`).
 3. Every other family that `review_config.present_families` reports for this machine has positive evidence of being out: a fresh reading in `state/quota/quota.json` (measured no later than now, every group reset still ahead) with every pool below the routing floor, or a live rate-limit marker in `limits.json`. A missing, stale, failed or backed-off reading is not evidence; the family counts as reachable and the fallback is refused.
 4. The pull request's `fnl-router` trigger is not `security`, `permission` or `privacy`; those park for the user.

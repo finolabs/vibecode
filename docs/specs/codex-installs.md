@@ -21,11 +21,11 @@ One install per family (owner decision, 08/12/2026, replacing quota-based spread
 - AC4: `quota_setup.py preview --agents codex --codex-home 'alt:/abs/path'` applies the same checks as `--claude-config` (absolute, owned by the user, not a symlink, not group- or world-writable, outside every git work tree, a label of 1 to 20 lowercase letters, digits or dashes, at most four Codex installs in all, the default `~/.codex` added as `default` when not listed and counted, apart from the four Claude installs) and records one `- Codex home: <label>: <path>` line per home.
 - AC5: `quota_probe.py read --family codex` runs `codex app-server` (same three messages) once per recorded home, with `CODEX_HOME` set to that folder and left unset for the default home, caching each reading under its label; `Quota codex/<label>:` status lines follow, and route picking reads `codex<suffix>`'s own label as it does for `claude<suffix>`.
 - AC6: `/setup` asks about extra Codex commands where it asks about extra Claude Code commands (delegation agents and quota).
-- AC7: the product docs listed under "Docs that describe the product" in [CLAUDE.md](../../CLAUDE.md) "Versions" describe the above.
+- AC7: the product docs listed in [docs/rules/conventions.md](../rules/conventions.md) "Docs that describe the product" describe the above.
 
 ## Rule change (gate)
 
-The quota probe's scoped exception in `CLAUDE.md` listed `codex app-server` for the default install only. The owner approved the amendment below on 01/12/2026, with four installs per family; it lands in the same pull request as the code.
+The quota probe's scoped exception ([Quota probe](../rules/exceptions.md#quota-probe)) listed `codex app-server` for the default install only. The owner approved the amendment below on 01/12/2026, with four installs per family; it lands in the same pull request as the code.
 
 Amended "Commands" bullet, Codex clause (the rest unchanged):
 
@@ -60,7 +60,7 @@ The Codex code and security reviews of PR 420 asked for these, now part of the a
 - Names: a Codex suffix is 1 to 20 characters, the length of a quota label, so every Codex helper has its own quota key.
 - The session-start quota word is per recorded install: the family is `out` only when every recorded install is out.
 - Legacy rows: the `- codex: CODEX_HOME` migration acts only on an active row of the parsed `## Delegate environment` section (never a comment or another section), and a repeated or conflicting Codex row makes the section invalid.
-- `CLAUDE.md` already states the default-install exception ("left unset for the default install, whose folder and login the program resolves itself"); `PRIVACY.md` now spells out that a section with no `Codex home` lines checks no folder, and how setup withdrawal differs from `FNL_QUOTA_PROBE=off`.
+- [Quota probe](../rules/exceptions.md#quota-probe) already states the default-install exception ("left unset for the default install, whose folder and login the program resolves itself"); `PRIVACY.md` now spells out that a section with no `Codex home` lines checks no folder, and how setup withdrawal differs from `FNL_QUOTA_PROBE=off`.
 
 ## Review round 3 and the routing resolver (01/12/2026)
 

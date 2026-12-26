@@ -123,7 +123,7 @@ Installing a companion is the user's own step; the gate never installs one.
 
 ## Docs and surfaces
 
-The implementing pull request updates, per the product-docs rule of [CLAUDE.md](../../CLAUDE.md): the README skill table and companions, `skills/help/references/skills/ui-review-gate.md`, `skills/help/references/map.md`, `tips.md` where relevant, `skills/coding-router/SKILL.md` step 4 and `skills/review-gate/SKILL.md` (the call), `skills/update/references/upgrades.json` (an info note), the CHANGELOG, and this spec's status. No hook, no metrics field, no setup question and no network call of the plugin's own is added (a companion or reference that reaches the network runs only when the user asks for it), so `PRIVACY.md` and `skills/setup/references/check.md` change only if the implementation finds a reason.
+The implementing pull request updates, per [docs/rules/conventions.md](../rules/conventions.md) "Docs that describe the product": the README skill table and companions, `skills/help/references/skills/ui-review-gate.md`, `skills/help/references/map.md`, `tips.md` where relevant, `skills/coding-router/SKILL.md` step 4 and `skills/review-gate/SKILL.md` (the call), `skills/update/references/upgrades.json` (an info note), the CHANGELOG, and this spec's status. No hook, no metrics field, no setup question and no network call of the plugin's own is added (a companion or reference that reaches the network runs only when the user asks for it), so `PRIVACY.md` and `skills/setup/references/check.md` change only if the implementation finds a reason.
 
 ## Verification
 

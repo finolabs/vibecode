@@ -83,7 +83,7 @@ answer and makes deviation visible, without turning a preference into a block.
 - Consent is not inherited. The `Consent:` line is the matrix's own: `matrix_setup.py migrate` shows the preview and asks
   for a new yes, and a matrix without a valid `Consent:` line is treated as absent for writing and as invalid for roles
   and judge. The judge call that `Judge: jev` with its own consent opts into is retired (owner decision, 26/11/2026;
-  `CLAUDE.md`, fourth scoped exception, now a removal note): no procedure runs it, and its code in `judge.py` is removed
+  [Judge calls](../rules/exceptions.md#judge-calls), now a removal note): no procedure runs it, and its code in `judge.py` is removed
   in the pull request that follows, after which no matrix state makes the plugin call a judge endpoint.
 - `## Agent levels` is no longer read from 0.3.1 (it stayed readable without a matrix until then; the old global ledger
   lines were removed in 0.2.5), and `## Agent roles` is no longer read from 0.2.6; `/setup doctor` reports either one without a matrix as

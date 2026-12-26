@@ -2695,7 +2695,7 @@ auto_gate_bash.git = fail'''):
             self.assertEqual(self.file(target, turn="invalid"), {})
 
     def test_approved_bullet_and_shared_copies(self):
-        bullet, = [line for line in (ROOT / "CLAUDE.md").read_bytes().splitlines()
+        bullet, = [line for line in (ROOT / "docs/rules/exceptions.md").read_bytes().splitlines()
                    if line.startswith(b"- One scoped exception to that hook rule")]
         setup = b" `.gitignore`, only when `setup`'s own script removes lines the user approved in its preview;"
         self.assertEqual(bullet.count(setup), 1)
