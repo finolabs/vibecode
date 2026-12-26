@@ -499,9 +499,13 @@ class CheckupTest(unittest.TestCase):
         import project_store as store
         store.write_setting(self.repo, 'ledger', name)
 
-    @mock.patch.object(os, "cpu_count", return_value=15)
-    def test_limits_report_effective_values_and_sources(self, _cores):
-        defaults = self.data()["limits"]["values"]
+    def test_limits_report_effective_values_and_sources(self):
+        # In process: a patched core count does not reach the child process that `run_check` starts.
+        def limits():
+            with mock.patch.object(os, "cpu_count", return_value=15), mock.patch.dict(os.environ, self.env, clear=True):
+                return checkup.effective_limits(self.repo)
+
+        defaults = limits()["values"]
         self.assertEqual(defaults, {
             "Load limit": {"value": 25, "source": "15 logical cores"},
             "Memory minimum GB": {"value": 4, "source": "built-in default"},
@@ -525,7 +529,8 @@ class CheckupTest(unittest.TestCase):
         self.env["ORCHESTRATION_HOST_CONFIG"] = str(override)
         import project_store as store
         store.write_setting(self.repo, "parallel", "6")
-        configured = self.data()["limits"]["values"]
+        block = limits()
+        configured = block["values"]
         self.assertEqual(configured, {
             "Load limit": {"value": 12, "source": "host config line 2"},
             "Memory minimum GB": {"value": 6.5, "source": "host config line 3"},
@@ -541,12 +546,20 @@ class CheckupTest(unittest.TestCase):
             "Review test modules": {"value": 4, "source": "built-in default"},
             "PR size limit": {"value": 1500, "source": "built-in default"},
         })
-        text = self.run_check()
-        self.assertIn("\nlimits: ", text)
+        text = "\n".join(checkup.limit_lines(block))
         for name, reading in configured.items():
             value = reading["value"]
             rendered = format(value, "g") if isinstance(value, (int, float)) else value
             self.assertIn(f"{name}={rendered} ({reading['source']})", text)
+        # The printed report carries the same block; only the core count is this machine's own.
+        printed = self.run_check()
+        self.assertIn("\nlimits: ", printed)
+        for name, reading in self.data()["limits"]["values"].items():
+            if "logical core" not in reading["source"]:
+                self.assertEqual(reading, configured[name])
+            value = reading["value"]
+            rendered = format(value, "g") if isinstance(value, (int, float)) else value
+            self.assertIn(f"{name}={rendered} ({reading['source']})", printed)
 
     def test_settings_limits_report_machine_provenance_and_defaults(self):
         import settings

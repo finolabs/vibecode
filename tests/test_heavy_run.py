@@ -1479,6 +1479,37 @@ class HeavyMemorySlotsTest(SlotProcesses):
                     self.running(light, 'light-1.lock')
                     self.finish(light)
 
+    def test_a_light_run_never_starts_beside_a_job_whose_wrapper_is_gone_on_the_linux_path(self):
+        # The holder's age reads as valid, as it does when the wrapper dies just after that reading. The exit check
+        # must refuse then. On macOS the Linux branch finds no /proc entry, as Linux does for a pid that is gone.
+        one, two = self.repo('one'), self.repo('two')
+        linux = ('actual_exited = h.mark_process_exited\n'
+                 'def exited(pid):\n    kept, h.sys.platform = h.sys.platform, "linux"\n'
+                 '    try: return actual_exited(pid)\n    finally: h.sys.platform = kept\n'
+                 'h.mark_process_exited = exited\n')
+        ready, release = self.root / 'orphan.ready', self.root / 'orphan.release'
+        # No wrapper stops this command after a failure, so it also ends when the test's folder is removed.
+        orphan = self.start('orphan', one, command=(
+            'import time\nfrom pathlib import Path\nPath(%r).touch()\n'
+            'while Path(%r).exists() and not Path(%r).exists(): time.sleep(0.01)\n' % (str(ready), str(ready), str(release))))
+        self.running(orphan, 'heavy.lock')
+        orphan[0].kill()
+        self.assertEqual(orphan[0].wait(timeout=10), -signal.SIGKILL)
+        self.assertEqual(heavy.lock_state('heavy.lock'), 'held')
+        light = self.start('light', two, light=True, setup=linux)
+        self.waiting(light, 'light run beside a heavy job needs a valid heavy holder record')
+        release.touch()
+        self.running(light, 'light-1.lock')
+        self.finish(light)
+
+    def test_the_linux_exit_check_tells_a_gone_process_from_an_unreadable_proc(self):
+        gone = subprocess.Popen(['true'])
+        gone.wait()
+        with mock.patch.object(heavy.sys, 'platform', 'linux'):
+            self.assertTrue(heavy.mark_process_exited(gone.pid))
+            with mock.patch('builtins.open', side_effect=FileNotFoundError):  # /proc is not mounted
+                self.assertFalse(heavy.mark_process_exited(os.getpid()))
+
     def test_unavailable_second_lock_leaves_heavy_admission_on_the_main_lock(self):
         one, two = self.repo('one'), self.repo('two')
         path = self.root / 'heavy-2.lock'
