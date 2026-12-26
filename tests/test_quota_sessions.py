@@ -375,7 +375,7 @@ class OpenDispatchTest(SessionFixture):
                 self.ready()
                 self.session(self.line())
                 self.ledger(record, {"event": "finish", "id": "d1"})
-                self.assertIsNone(qp.open_codex_installs(self.now))
+                self.assertIsNone(qp.codex_dispatches(self.now))
                 self.assertEqual(self.read()[1], 1)
 
     def test_every_event_the_ledger_writes_is_known(self):
@@ -385,7 +385,7 @@ class OpenDispatchTest(SessionFixture):
         self.assertEqual(qp.LEDGER_EVENTS, events)
         others = [{"event": event} for event in sorted(events - {"start", "finish"})]
         self.ledger(*others, self.start(install="codexgone"), self.start("d2", agent="other"))
-        self.assertEqual(qp.open_codex_installs(self.now), {"codexgone"})
+        self.assertEqual(qp.codex_dispatches(self.now), ({"codexgone": {"d1"}}, {"codexgone"}))
 
     def test_a_dispatch_that_opens_during_the_pass_stops_its_installs_reading(self):
         homes = self.homes(1)
@@ -419,6 +419,39 @@ class OpenDispatchTest(SessionFixture):
                     self.read()
                 self.assertEqual(seen, reads)
                 self.assertEqual([self.saved(label)["source"] for label in ("default", "alt0")], [session, alt])
+
+    def test_a_dispatch_that_starts_and_finishes_during_the_read_drops_its_installs_reading(self):
+        homes = self.homes(1)
+        self.entry["configs"].update(homes)
+        self.configure({"codex": self.entry})
+        self.session(self.line(primary=self.bucket(20.0)))
+        self.session(self.line(primary=self.bucket(70.0)), home=Path(homes["alt0"]))
+        real, finish = qp.session_reading, {"event": "finish", "id": "d2"}
+        earlier = [self.start(age=600), self.start("a1", age=600, install="codexalt0"),
+                   {"event": "finish", "id": "d1"}, {"event": "finish", "id": "a1"}]
+        program, session = "codex-rate-limits", "session"
+        for during, start, source in (("default", self.start("d2"), program),
+                                      ("default", self.start("d2", age=41 * 60), program),  # stale at once
+                                      ("alt0", self.start("d2", install="codexalt0"), program),
+                                      ("default", self.start("d2", install="codexalt0"), session),
+                                      ("alt0", self.start("d2"), session),
+                                      ("alt0", self.start("d2", agent="claude"), session)):
+            for after_read in (False, True):
+                with self.subTest(during=during, start=start, after_read=after_read):
+                    (self.root / "state/quota/quota.json").unlink(missing_ok=True)
+                    self.ready()
+                    self.ledger(*earlier)
+
+                    def reading(entry, label):
+                        found = real(entry, label) if after_read else None
+                        if label == during:
+                            self.ledger(*earlier, start, finish)
+                        return found or real(entry, label)
+                    with mock.patch.object(qp, "session_reading", reading):
+                        self.read()
+                    other = "alt0" if during == "default" else "default"
+                    self.assertEqual({label: self.saved(label)["source"] for label in (during, other)},
+                                     {during: source, other: session})
 
     def test_an_unreadable_ledger_counts_as_an_open_dispatch(self):
         for text in ("{", "[]", '{"event": "start", "id": 7, "agent": "codex"}', '{"event": "start", "event": "keep"}',

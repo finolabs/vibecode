@@ -2003,6 +2003,8 @@ def run_batch(args, config, modules, unit_test, extra, wait, held, entry, last_w
             complete = len(finished) == 2 and all(finished) and not any(reader.is_alive() for reader in readers)
             output = bytes(display)  # stdout and stderr together, kept for test_summary.py's diagnostics only
             evidence = bytes(stderr)  # failure ids and the baseline decision come from stderr alone (code B4)
+            if words == 'TIMEOUT':
+                module_limit, batch_limit = module_limit or own_limit, batch_limit or not own_limit
             if phase == 'baseline':
                 out.put('=== baseline %s rc=%d %.1fs %s' % (module, rc, seconds, words))
                 report = test_summary.module_report(module, rc, result_word(words), evidence, str(worktree), set())
@@ -2027,8 +2029,6 @@ def run_batch(args, config, modules, unit_test, extra, wait, held, entry, last_w
                         after = (None, False)
                     receipts.append((dispatch, [module], module_before, status, bytearray(errors), extra, after))
                 results.append((module, rc, seconds, words, failures, failed_errors, ran))
-                if words == 'TIMEOUT':
-                    module_limit, batch_limit = module_limit or own_limit, batch_limit or not own_limit
                 out.put('=== %s rc=%d %.1fs %s' % (module, rc, seconds, words))
                 report = test_summary.module_report(module, rc, result_word(words), evidence, root,
                                                     set(known.get(module, ())))

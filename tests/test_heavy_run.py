@@ -3104,6 +3104,20 @@ class BatchKeepTest(HeavyRunBase):
         receipt = self.newest()
         self.assertEqual((receipt['baseline'], receipt['modules'][0]['known_ids']), (base, ['keep_mod.T.test_a']))
 
+    def test_a_baseline_module_stopped_by_the_default_names_the_option(self):
+        self.classify = lambda argv: False
+        self.git('switch', '-q', 'main')
+        self.commit('import time\ntime.sleep(60)\n', 'slow base')
+        self.git('switch', '-q', '-C', 'topic')
+        self.commit(self.FIXED, 'head')
+        with mock.patch.object(heavy, 'LIGHT_MINUTES', 0.05):
+            for options, named in (((), 1), (('--max-seconds-each', '3'), 0)):
+                with self.subTest(options=options):
+                    _, out, err = self.batch('--baseline', 'main', *options)
+                    self.assertRegex(out, r'(?m)^=== baseline keep_mod rc=124 [0-9.]+s TIMEOUT$')
+                    self.assertRegex(out, r'(?m)^=== keep_mod rc=1 ')
+                    self.assertEqual(err.count('a light run that gives no time; --max-minutes-each sets'), named)
+
     def test_the_baseline_runs_in_the_standard_environment_and_drops_older_cache_entries(self):
         # Security review of PR 557, round 2: a baseline built with --pass-env names could be reused by a later
         # standard-environment run and mask a failure. Baseline modules now run with the standard environment only, and
