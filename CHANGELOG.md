@@ -4,6 +4,17 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 ## [Unreleased]
 
+### Changed
+
+- `brief_check.py` prints `warning rule_1_location` for a brief inside a Git checkout but outside `.finolabs/briefs/` of the main checkout or of the worktree. The exit code stays the same.
+
+### Fixed
+
+- While the ledger holds an open dispatch of a Codex install, or cannot be read, the quota probe takes no reading from that install's session files and asks the program instead. A delegated run can write those files.
+- Shortened output masks a `local_<uuid>` value under a sensitive name such as `SESSION_TOKEN`. Session ids alone, or under an ordinary or session name, stay visible.
+- The local merge check reads `AGENTS.md` or `CLAUDE.md` when one is a symlink to the other, as the hosted read does. Before, such a repository never got light unit reviews or static diagram reviews from the local read.
+- The hosted merge status guide says that a counted owner exception turns the status green, so GitHub auto-merge must stay off for that pull request.
+
 ## [0.4.4] - 2026-12-26
 
 ### Changed
