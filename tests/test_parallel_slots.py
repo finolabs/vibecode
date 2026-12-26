@@ -224,29 +224,41 @@ class ParallelSlotsTest(unittest.TestCase):
         self.write('ledger.jsonl', ''.join(json.dumps(r) + '\n' for r in rows + [dict(event='finish', id='a')]))
         self.assertEqual(self.command('check', '--family', 'antigravity'), (0, 'Parallel slots: available\n'))
 
-    def test_gateway_summary_is_machine_wide_and_family_check_is_unchanged(self):
+    def test_local_gateway_summary_is_machine_wide_and_family_check_is_unchanged(self):
         from datetime import datetime, timedelta, timezone
         from tests.decision_matrix_fixture import machine
         self.host(6, None)
         self.write('host.md', machine(present=('claude', 'codex')))
         self.write('decision-matrix.json', json.dumps({'schema': 1, 'consent': '2026-12-07', 'installs': {
-            'claudegw': {'levels': [1, 5], 'gateway': ['vendor-test']},
+            'claudegw': {'levels': [1, 5], 'gateway': ['vendor-test'], 'local': True},
             'claudealt': {'levels': [1, 5], 'gateway': ['vendor-test']},
+            'claudestale': {'levels': [1, 5], 'gateway': ['vendor-test'], 'local': True},
             'clauderegular': {'levels': [1, 5]},
         }, 'rows': {}}))
         stale = (datetime.now(timezone.utc) - timedelta(hours=2)).isoformat()
         rows = [dict(event='start', id='a', agent='claude', install='claudegw', project='elsewhere'),
                 dict(event='start', id='b', agent='claude', install='clauderegular', project='elsewhere'),
-                dict(event='start', id='c', agent='claude', install='claudealt', project='elsewhere', ts=stale, budget_min=30),
+                dict(event='start', id='c', agent='claude', install='claudealt', project='elsewhere', gateway=True),
+                dict(event='start', id='d', agent='claude', install='claudestale', project='elsewhere',
+                     ts=stale, budget_min=30),
                 dict(event='keep', head='a' * 40)]
         self.write('ledger.jsonl', ''.join(json.dumps(row) + '\n' for row in rows))
         summary = slots.summary()
-        self.assertIn('gateway claudegw machine slot in use', summary)
+        self.assertIn('local gateway claudegw machine slot in use', summary)
         self.assertNotIn('clauderegular', summary)
         self.assertNotIn('claudealt', summary)
+        self.assertNotIn('claudestale', summary)
         self.assertEqual(self.command('check', '--family', 'claude'), (0, 'Parallel slots: available\n'))
         self.write('ledger.jsonl', ''.join(json.dumps(row) + '\n' for row in rows + [dict(event='finish', id='a')]))
         self.assertNotIn('claudegw', slots.summary())
+
+    def test_bundles_without_a_resolver_use_the_recorded_local_marker(self):
+        rows = [dict(event='start', id='a', agent='claude', install='claudegw', gateway=True, local=True),
+                dict(event='start', id='b', agent='claude', install='claudealt', gateway=True)]
+        installs = {}
+        slots.open_counts('\n'.join(json.dumps(row) for row in rows).encode(), installs=installs)
+        with mock.patch.dict(sys.modules, {'decision_matrix': None}):
+            self.assertEqual(slots.busy_local_gateways(installs), ['claudegw'])
 
     def test_missing_and_invalid_totals_default_with_source(self):
         self.assertEqual(slots.status()['limit'], 3)

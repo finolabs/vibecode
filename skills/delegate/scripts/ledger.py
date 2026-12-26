@@ -304,6 +304,8 @@ def resolver_fields(args, pick_kind, runner, text, source, repo=None, selected=N
     fields = {"quota": quota, "family": dm.model_family(quota, model, gateway)}
     if gateway:
         fields["gateway"] = True
+        if dm.local_gateway(source.data, runner):
+            fields["local"] = True
     if args.shape is not None and pick_kind != "implement":
         sys.exit("ledger: refused: --shape applies to implementation picks only")
     if pick_kind == "implement":
@@ -532,13 +534,13 @@ def pick_fields(args):
                 sys.exit(f"ledger: refused: quota unread; run quota_probe.py read --family {unread[runner]}")
         source = dm.load_source(text)
         repo = route_pick.repository(args.checkout)
-        gateway = dm.gateway(source.data, runner)
+        local = dm.local_gateway(source.data, runner)
 
         @cache
         def open_runs():
             counts = dm.ledger_counts()
             # Check this install's slot under the writer lock, with the same ledger read used for the append.
-            if gateway:
+            if local:
                 counts.pop(runner, None)
             return counts
 
@@ -549,7 +551,8 @@ def pick_fields(args):
                              requested_level=args.level, selected_level=assignment.selected, nearest_level=False,
                              route_reason=assignment.reason, selected_effort=assignment.run.effort)
                 return {**fields, "pick_query": query, "install": runner, "quota": family, "family": family,
-                        **({"gateway": True} if gateway else {})}, None
+                        **({"gateway": True} if dm.gateway(source.data, runner) else {}),
+                        **({"local": True} if local else {})}, None
             query.update(kind=result.kind, review_kind=args.review_kind)
             if assignment is not None:
                 selected = assignment.selected
@@ -667,13 +670,13 @@ def default_checkout(args):
     return "."
 
 
-def check_gateway_slot(install, starts, finishes):
+def check_local_gateway_slot(install, starts, finishes):
     from parallel_slots import _stale
     current = datetime.now(timezone.utc)
     for ident, start in starts.items():
         if start.get("install") == install and ident not in finishes and not _stale(start, current):
             dispatch = ident if isinstance(ident, str) and SAFE_ID.fullmatch(ident) else "unknown"
-            sys.exit(f"ledger: refused: gateway install {install} has an open dispatch {dispatch}")
+            sys.exit(f"ledger: refused: local gateway install {install} has an open dispatch {dispatch}")
 
 
 def start_dispatch(args, *, quota_exception=None):
@@ -727,8 +730,8 @@ def start_dispatch(args, *, quota_exception=None):
                          "cut a new worktree for new work")
             instance = checkout_instance(top) if top else None
         starts, finishes = load()
-        if picked.get("gateway") is True:
-            check_gateway_slot(picked["install"], starts, finishes)
+        if picked.get("local") is True:
+            check_local_gateway_slot(picked["install"], starts, finishes)
         dispatch_id = new_id(starts)
         slug = run_slug(args.task)
         stem = run_log_stem(args.checkout, dispatch_id, slug)

@@ -268,7 +268,7 @@ A repository's approved project settings file (`.finolabs/vibecode/settings.json
 ```json
 "installs": {
   "claude":      { "levels": [1, 5], "works_on": ["frontend"] },
-  "claudegw":    { "levels": [1, 5], "gateway": ["vendor-large-1", "vendor-small-1"] },
+  "claudegw":    { "levels": [1, 5], "gateway": ["vendor-large-1", "vendor-small-1"], "local": true },
   "codex":       { "levels": [1, 5] },
   "codexwork":   { "levels": [1, 5] },
   "antigravity": { "levels": [1, 5], "works_on": ["image-generation"] }
@@ -278,6 +278,7 @@ A repository's approved project settings file (`.finolabs/vibecode/settings.json
 - `levels`: the install's default level range, used only for rows the file does not state and for `{ "default": true }` ranges (part E6); never for review rows (decision B14).
 - `works_on`: domain work types (today's closed list), at most four.
 - `gateway` (only on a `claude<suffix>` install): the model ids the gateway serves, 1 to 8. A gateway install takes no default cell: it is a candidate only where a row names it. Ids follow part E9.
+- `local`: optional boolean allowed only with `gateway`. Set it to `true` when the install serves a model on this machine. Routing skips an occupied local gateway and the ledger enforces one open dispatch per local gateway across projects. With the key absent or `false`, the gateway uses regular project and family slots. Setup previews name the local gateways, and conversion preserves the key on retained installs.
 
 A **candidate** is one object:
 
@@ -759,7 +760,7 @@ Each pull request carries its tests, runs the test modules `select_tests.py` lis
 - [ ] AC2 In state `legacy`, every answer equals the pinned baseline's over the J3 generated set and named cases.
 - [ ] AC3 After conversion, answers differ only in the classes J2 lists (the five structural changes, plus the conditional `image` row default change in force only after a recorded live `agy` image run, which is the one intended parity difference), a `when: "then"` slot switches with quota as legacy `then` does, including when neither option is eligible, and the `advisor` role holder keeps its place and its fallthrough, in choose mode by the choose-mode order and choose tuple of part J2 (a low-level Codex contrast dispatches Sol at `medium`, a named install absent from the row gets its choose tuple, and a level-5 holder pinned to Codex Sol dispatches Sol at `medium`, never `high`); the choose-mode eligibility rule of part J2 holds on every final choose-mode tuple, and a confirmed matrix that omits `advisor.choose` dispatches `codex gpt-6.2-sol medium` for a level-1 Codex default candidate; a choose-mode retry after Codex Sol at `medium` failed advances to the next distinct eligible tuple, never Sol at `high` or Sol at `medium` again, and reports `retry exhausted` when none remains.
 - [ ] AC4 A review-role holder whose implementation levels are 3-5 reviews level 1-2 work.
-- [ ] AC5 A gateway install is offered only the ids its entry lists; a review by one never counts as a higher model or as independent, and its id never appears on an evidence surface.
+- [ ] AC5 A gateway install is offered only the ids its entry lists; a review by one never counts as a higher model or as independent, and its id never appears on an evidence surface. Only a gateway marked `"local": true` has a machine-wide slot.
 - [ ] AC6 Every source state and refusal class of E7 has a test; an invalid or newer file never routes through the strength table, and doctor shows the class.
 - [ ] AC7 The G5 end-to-end test passes: one cell changed, every consumer reflects it.
 - [ ] AC8 `models.md`'s generated block equals `render-models`; no hand copy of the table remains.

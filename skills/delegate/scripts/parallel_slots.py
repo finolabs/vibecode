@@ -245,7 +245,8 @@ def open_counts(raw, now=None, stale=None, scope=None, other=None, installs=None
         if installs is not None:
             install = record.get('install')
             if isinstance(install, str) and GATEWAY_INSTALL.fullmatch(install):
-                installs[install] = installs.get(install, False) or record.get('gateway') is True
+                local = record.get('gateway') is True and record.get('local') is True
+                installs[install] = installs.get(install, False) or local
         if matches:
             counts[starts[identity]] += 1
         elif other is not None:
@@ -291,20 +292,20 @@ def ahead(kind, waited, waiting):
     return min(earlier, key=lambda item: _rank(*item)) if earlier else None
 
 
-def busy_gateways(installs):
-    """Named open installs classified by the active matrix, or by their start record in standalone bundles."""
+def busy_local_gateways(installs):
+    """Named open local gateways from the active matrix or standalone bundles' start records."""
     if not installs:
         return []
     try:
         import decision_matrix as dm
     except ImportError:
-        return sorted(install for install, gateway in installs.items() if gateway)
+        return sorted(install for install, local in installs.items() if local)
     source = dm.load_source(dm.host_text())
-    return sorted(install for install in installs if dm.gateway(source.data, install))
+    return sorted(install for install in installs if dm.local_gateway(source.data, install))
 
 
 def summary(repo=None, families=FAMILIES):
-    """Report the selected families, other open or capped families, and any occupied gateway slots."""
+    """Report the selected families, other open or capped families, and occupied local gateway slots."""
     installs = {}
     try:
         state = status(repo, installs=installs)
@@ -321,8 +322,8 @@ def summary(repo=None, families=FAMILIES):
             parts.append(f"{family} {row['open']} open" +
                          (f" of cap {row['cap']}" if row['cap'] is not None else ''))
         tail = f"; {state['stale']} stale not counted" if state['stale'] else ''
-        for install in busy_gateways(installs):
-            tail += '; gateway %s machine slot in use' % install
+        for install in busy_local_gateways(installs):
+            tail += '; local gateway %s machine slot in use' % install
         return f"{state['free']} free of {state['limit']} (" + ', '.join(parts) + f"; {state['source']}{tail})"
     except (OSError, ValueError, TypeError, KeyError, RecursionError):
         return 'unknown'

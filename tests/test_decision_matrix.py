@@ -327,6 +327,22 @@ class SchemaRefusals(unittest.TestCase):
         data["rows"]["implement.fix"]["1-4"][-1]["model"] = "vendor-large-1"
         dm.check(raw(data), BARE, TODAY)
 
+    def test_local_is_an_optional_boolean_on_gateways_only(self):
+        data = base()
+        entry = data["installs"]["claudegw"] = {"levels": [1, 5], "gateway": ["vendor-large-1"]}
+        for value in (True, False):
+            with self.subTest(value=value):
+                entry["local"] = value
+                checked, _ = dm.check(raw(data), BARE, TODAY)
+                self.assertIs(checked["installs"]["claudegw"]["local"], value)
+        for value in (1, "true", None):
+            with self.subTest(value=value):
+                entry["local"] = value
+                self.assertEqual(self.refused(data), "bad install")
+        del entry["gateway"]
+        entry["local"] = True
+        self.assertEqual(self.refused(data), "bad install")
+
     def test_example_of_part_k2_passes_check(self):
         data, thin = dm.check(EXAMPLE.read_bytes(), BARE, TODAY)
         self.assertEqual(thin, [])
@@ -564,23 +580,24 @@ class Expansion(unittest.TestCase):
                         self.assertEqual([install for install, _, _ in runnable(retry)], ["claudegw"])
                 self.assertEqual([install for install, _, _ in result], expected)
 
-    def test_route_pick_skips_a_gateway_used_by_another_project(self):
+    def test_route_pick_skips_only_a_local_gateway_used_by_another_project(self):
         import route_pick
         data = base()
         data['installs']['claudegw'] = {'levels': [1, 5], 'gateway': ['vendor-test']}
         data['rows']['implement.fix']['1-4'].insert(0, C('claudegw', 'vendor-test', 'medium'))
-        source = source_of(data)
         start = {'event': 'start', 'id': 'fixture-1', 'agent': 'claude', 'install': 'claudegw',
                  'project': 'another-project', 'budget_min': 30}
 
         def pick(*rows):
             counts = dm.open_counts('\n'.join(json.dumps(row) for row in rows))
-            return route_pick.pick(BARE, None, 2, shape='fix', source=source, open_runs=lambda: counts)
+            return route_pick.pick(BARE, None, 2, shape='fix', source=source_of(data), open_runs=lambda: counts)
 
+        self.assertEqual(pick(start).survivors[0][0], 'claudegw')
+        data['installs']['claudegw']['local'] = True
         self.assertEqual(pick().survivors[0][0], 'claudegw')
         occupied = pick(start)
         self.assertEqual(occupied.survivors[0][0], 'claude')
-        self.assertIn(('claudegw', 'gateway machine slot is in use'), occupied.drops)
+        self.assertIn(('claudegw', 'local gateway machine slot is in use'), occupied.drops)
         self.assertEqual(pick(start, {'event': 'finish', 'id': 'fixture-1'}).survivors[0][0], 'claudegw')
         stale = dict(start, ts=(datetime.now(timezone.utc) - timedelta(hours=2)).isoformat())
         self.assertEqual(pick(stale).survivors[0][0], 'claudegw')
