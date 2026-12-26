@@ -9,6 +9,8 @@ All notable changes to this plugin are documented here. The format follows [Keep
 ### Changed
 
 - A second heavy job can run for a different repository once the first has run for 60 seconds and at least 12 GB is free, or the configured minimum if higher. Light jobs still wait for either heavy job. Each gateway install allows one open dispatch across projects, and routing skips a busy install.
+- Codex quota readings use the install's recent session files first and start `codex app-server` only without a fresh one there. `FNL_QUOTA_FEED=off` stops this. [Quota sources](docs/specs/quota-sources.md)
+- `quota_probe.py status` marks the last value as unknown after a failed reading.
 
 ### Fixed
 
