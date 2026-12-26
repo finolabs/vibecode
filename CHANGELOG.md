@@ -12,6 +12,9 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 ### Changed
 
+- The hosted `merge-check` status can count an owner exception. Add `.github/merge-check-owner` to the default branch with one GitHub user ID; exceptions by that account then count there, and into that branch the local tools ask for the same ID beside your `gh` login. The status says that it cannot see the local ledger, and you still merge by hand. Without the file nothing changes. [Hosted exceptions](docs/specs/hosted-exceptions.md)
+- `merge_check.py --ci-context` exits 4 when a review counts on an owner exception. The workflow then runs `--recheck` right before it posts success.
+- This repository's `Merge check` workflow has no manual start. A comment on the pull request starts a new check.
 - A second heavy job can run for a different repository once the first has run for 60 seconds and at least 12 GB is free, or the configured minimum if higher. Light jobs still wait for either heavy job. Each gateway install allows one open dispatch across projects, and routing skips a busy install.
 - Codex quota readings use the install's recent session files first and start `codex app-server` only without a fresh one there. `FNL_QUOTA_FEED=off` stops this. [Quota sources](docs/specs/quota-sources.md)
 - `quota_probe.py status` marks the last value as unknown after a failed reading.
