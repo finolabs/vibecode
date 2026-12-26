@@ -25,7 +25,7 @@ This standard covers repositories, API and tool contracts, and versioned governa
 - An agent never cuts a release on its own. Usually propose one when a spec merges. Summarize what accumulated and let the owner decide. In phase 0, bump PATCH for compatible changes and MINOR only when something breaks.
 - **Check the backlog first.** When preparing or proposing a version, run `/advisor goal` with its completeness question over everything planned for it, on the commit to release. Put the verdicts in the proposal; the user settles each item not met before the tag (advisory).
 - Before proposing a release, review what describes the product against what ships: diagrams, README, docs, in-product help and its feature map. Update drift or say in the proposal why not (advisory).
-- **Diagrams drift into one pull request per release** (advisory):
+- **With `Diagram sources: static`**, group diagram changes (advisory).
   1. A feature pull request that changes what a diagram shows leaves the diagram's source and published renders (such as README images) unchanged and adds one row to the release record's drift review: the diagram and what no longer matches.
   2. Before the release tag, one pull request redesigns every diagram the drift review lists, against the repository at that time, and changes only those diagrams, their published renders, and the alt text and links that describe them.
   3. One UI review pass covers every redesigned diagram and its renders.

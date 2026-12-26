@@ -16,7 +16,7 @@ Until this spec every pull request outside a narrow low-risk lane needed a poste
 | 4 | UI review | Required whenever the diff touches UI files (`.tsx`, `.jsx`, `.vue`, `.svelte`, `.astro`, `.html`, `.css`, `.scss`, `.less`, design tokens, Tailwind config), alongside the others. This replaces the per-repository opt-in (naming `ui-review-gate` in `## Agent skills`) and the router marker's `ui=yes` suffix. Old markers keep reading gracefully. |
 | 5 | `docs-review` role | A new matrix role (`assignments.py` `ROLES`, `matrix_setup.py` choices, the setup role questions, `review_route.py --kind docs`). With no owner it falls back to the code-review owner. |
 | 6 | The low-risk lane folds into docs | Changelog and root-document edits become docs. Manifest version bumps, the post-release record and catalog pins keep their strict conditions, but are reviewed as `kind=docs`. The one-pass-posts-both-markers mechanism goes away. |
-| 7 | Diagram sources | `docs/diagrams/*.html` are illustrations that do not run: docs + ui, not code + security (owner, 30/11/2026, approving the `CLAUDE.md` draft: "Duyệt, diagram = docs + ui"). |
+| 7 | Diagram sources | The repository's static illustrations keep docs + ui (owner, 30/11/2026). From 0.4.4 this requires a declaration at the pull request's base. Other diagram HTML follows the UI class. |
 
 ## The classifier
 
@@ -24,7 +24,7 @@ Until this spec every pull request outside a narrow low-risk lane needed a poste
 
 | Class | Paths | Kinds |
 | --- | --- | --- |
-| Diagram source | an `.html` or `.htm` file directly in `docs/diagrams/` | docs + ui |
+| Static diagram source | an `.html` or `.htm` file directly in `docs/diagrams/` with the base declaration below | docs + ui |
 | UI | extension `.tsx`, `.jsx`, `.vue`, `.svelte`, `.astro`, `.html`, `.htm`, `.css`, `.scss`, `.sass`, `.less`; a `tailwind.config.*` file; a design-token file (`tokens.*`, `design-tokens.*`, `*.tokens.json`, or any file in a `tokens/` or `design-tokens/` folder) | ui + code + security |
 | Instruction | a file named `SKILL.md`, `CLAUDE.md`, `AGENTS.md` or `GEMINI.md`, or `CLAUDE.*.md` / `AGENTS.*.md`; `copilot-instructions.md`, `*.instructions.md`, `*.prompt.md`, `*.agent.md`, `*.chatmode.md`; any file in a `rules/`, `agents/`, `commands/` or `prompts/` folder; any file under `.github/`, `.claude/`, `.codex/`, `.agents/`, `.specify/`, `.cursor/`, `.gemini/`; Markdown inside a `skills/` folder, except a `skills/help/references/` folder | code + security |
 | Tests and evals | any file in a `tests/`, `test/` or `evals/` folder | code + security |
@@ -42,7 +42,7 @@ Rules, in order, the first that matches wins: manifest, catalog, tests and evals
 - **An unknown file list** (the compare API fails, or lists 300 files or more) gives the floor code + security, with a line that says why. A manifest or catalog whose content cannot be read is code + security.
 - **The release record** (`docs/specs/release-X.Y.Z.md`) and the spec index are Markdown, so they are docs whatever they change; the strict post-release condition no longer decides the review kind, and `merge_check.py` drops the lane's release-record and index checks (decision 6).
 - **Docs inside skills.** A skill's Markdown is the instruction an agent follows, so it is code + security (decision 3). The `help` skill's references are user help (decision 2's "help"), so they are docs; its `SKILL.md` stays instruction.
-- **Diagram sources** (`docs/diagrams/*.html`) are docs + ui (decision 7): a docs review checks what they say and a UI review checks how they render. A diagram in a subfolder, or a script beside them, stays UI or code.
+- **Static diagram sources** require one exact standalone `Diagram sources: static` line in a root `CLAUDE.md` or `AGENTS.md` at the pull request's base commit. Fenced examples and comments are ignored. An absent, unreadable, malformed or repeated declaration leaves diagram HTML in the UI class. With the declaration, a docs review checks what static diagrams say and a UI review checks how they render. The exception applies only to regular `.html` and `.htm` files directly under `docs/diagrams/`. The base declaration also enables the advisory note for changes outside the release's diagram pull request.
 
 ### What the agent may add
 
@@ -90,7 +90,7 @@ The Reviews section of `CLAUDE.md` and `review-gate` "Pull requests" rule 4 stop
 | A7 | Plugin manifest version bump or catalog pin with `CHANGELOG.md` | floor `docs`; any other manifest change is `code security` |
 | A8 | `add=security` in the router marker of a docs-only pull request | floor `docs security` |
 | A9 | `review_route.py --kind docs` | the `docs-review` owner when available, else the code-review pick |
-| A10 | Only `docs/diagrams/x.html` (with or without `README.md`) changes | floor `docs ui`; a script beside it makes it `code security ui` |
+| A10 | Only `docs/diagrams/x.html` (with or without `README.md`) changes | floor `code security ui` by default or `docs ui` with a valid base declaration. A script beside it requires `code security ui` in either case. |
 | A11 | `.github/copilot-instructions.md`, `.github/pull_request_template.md`, `scripts/notes.md`, `hooks/x.md` or `docs/a.prompt.md` changes | floor `code security` |
 | A12 | `README.md` becomes a symlink or executable, or its mode cannot be read | floor `code security` |
 | A13 | `review_route.py` with any two kinds (`security,docs`, `code,docs`) | one row per kind; only `code,security` can share one run |

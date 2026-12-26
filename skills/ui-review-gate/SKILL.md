@@ -5,7 +5,7 @@ description: Review rendered web pages, app screens, slides, artifacts and chart
 
 # UI review gate
 
-Works beside `review-gate`, which holds the pull request protocol, reviewer independence and finding dispositions; install both (`npx skills add https://github.com/finolabs/vibecode/tree/<release tag> --skill review-gate`). This gate never replaces another review kind: a UI change still needs its code and security reviews, and a diagram source (`docs/diagrams/*.html`) its docs review (`review-gate` "Pull requests" rule 7).
+Works beside `review-gate`, which holds the pull request protocol, reviewer independence and finding dispositions; install both (`npx skills add https://github.com/finolabs/vibecode/tree/<release tag> --skill review-gate`). A UI change also needs code and security reviews by default. Static diagram sources need a docs review alongside UI when the base declares `Diagram sources: static` (`review-gate` "Pull requests" rule 7).
 
 Enforcer: agent judgment, advisory, for every rule below. The run's result on a pull request is posted through `post_review.py` as a `kind=ui` marker, and `merge_check.py` blocks a pull request that changes UI files (`review-gate` rule 7), or whose router marker adds `ui`, until that marker approves the head (script). Naming `ui-review-gate` in `## Agent skills` is no longer an opt-in; the changed files decide.
 

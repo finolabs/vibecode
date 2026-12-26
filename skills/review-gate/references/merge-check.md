@@ -62,7 +62,7 @@ When `review_route.py` finds neither an independent regular review route nor a h
 
 - **One pull request per unit.** When the same author has another open, non-draft pull request on the same base, the check prints one reminder to use one pull request per unit. A failed lookup stays silent.
 - **Merge order.** Before `AUTO-MERGE OK`, one `note  merge order: ...` line names each other open pull request into the same base branch (at most 20 read) holding a counted approval, not under an owner exception, that this merge may cost its carry, because both change the same code or instruction file. The note is advisory: that approval's own carry evidence (ledger ties, the carry walk) is not read. Merging the other one first keeps its approval when it carries. A list that cannot be read prints one note instead.
-- **Diagrams.** Every deciding mode and `--kinds` print a note when the pull request changes `docs/diagrams/` and is not the release's diagram pull request (whose files are all under `docs/diagrams/`, `assets/*.png`, `README.md` or `docs/specs/release-*.md`): record the drift in the release record instead.
+- **Diagrams.** For sources that do not run, put `Diagram sources: static` on its own line in root `CLAUDE.md` or `AGENTS.md`. A valid declaration at the base enables the note for changes outside the release's diagram pull request.
 
 ## Batching
 
@@ -85,7 +85,7 @@ Rule 7. `merge_check.py` lists the files changed from the merge base to the head
 | Tests and evals | any file in a `tests/`, `test/` or `evals/` folder | code + security |
 | Tool folders | any file in a `scripts/`, `hooks/` or `bin/` folder, whatever its extension | code + security |
 | Instruction | `SKILL.md`, `CLAUDE.md`, `AGENTS.md`, `GEMINI.md`, `CLAUDE.*.md`, `AGENTS.*.md`, `copilot-instructions.md`, `*.instructions.md`, `*.prompt.md`, `*.agent.md`, `*.chatmode.md`; any file in a `rules/`, `agents/`, `commands/` or `prompts/` folder, or under `.github/`, `.claude/`, `.codex/`, `.agents/`, `.specify/`, `.cursor/`, `.gemini/`; Markdown in a `skills/` folder except `skills/help/references/` | code + security |
-| Diagram source | an `.html` or `.htm` file directly in `docs/diagrams/` (illustrations that do not run) | docs + ui |
+| Static diagram source | `.html` or `.htm` directly in `docs/diagrams/`, with the base declaration | docs + ui |
 | UI | `.tsx`, `.jsx`, `.vue`, `.svelte`, `.astro`, `.html`, `.htm`, `.css`, `.scss`, `.sass`, `.less`; `tailwind.config.*`; design tokens (`tokens.*`, `design-tokens.*`, `*.tokens.json`, a `tokens/` or `design-tokens/` folder) | ui + code + security |
 | Docs | `.md`, `.mdx`, `.markdown`, `.rst`, `.adoc`, `.txt`; `.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`; a root `LICENSE`, `NOTICE` or `AUTHORS` | docs |
 | Everything else | scripts, hooks, workflows, configuration, `.svg`, unknown names, and any status other than added, modified, removed or renamed | code + security |
