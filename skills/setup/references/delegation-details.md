@@ -18,4 +18,5 @@ Use the assignment procedure in [matrix.md](matrix.md) to edit what each helper 
 ## Converted host configuration
 
 After conversion keep invocation instructions and the briefs folder in prose. Save reach with `settings_setup.py set reach` and heavy-job limits, the light-slot limits and the unit-test memory limits with `settings_setup.py set heavy_jobs.limits` (`load`, `memory_gb`, `unit_test_memory_gb`, `unit_test_ceiling_gb`, `memory_window_seconds`, `swapout_mb_per_second`, `wait_minutes`, `max_minutes`, `light_slots`, `light_load`), and the review brief's limits with `settings_setup.py set reviews` (`review_test_modules`, `pr_size_limit`, keeping the other review keys).
+The second heavy slot uses the existing memory minimum with a floor of 12 GB. The `gateway` marker in the matrix gives that install one machine-wide run. Both rules apply automatically.
 For each change use [Write converted settings](machine-settings.md#write-converted-settings). Preserve the scanned inventory.

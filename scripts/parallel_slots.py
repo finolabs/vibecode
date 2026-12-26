@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Read advisory parallel capacity from the repository's approved project settings and the ledger only."""
+"""Read advisory parallel capacity from approved project settings and the ledger."""
 
 import argparse
 from contextlib import contextmanager
@@ -199,11 +199,12 @@ def _unique_keys(pairs):
     return record
 
 
-SKIPPED_EVENTS = ('ended', 'bind', 'decision', 'question_denied', 'decision_review')
+SKIPPED_EVENTS = ('ended', 'bind', 'keep', 'decision', 'question_denied', 'decision_review')
+GATEWAY_INSTALL = re.compile(r'claude[a-z0-9]{1,24}')
 
 
-def open_counts(raw, now=None, stale=None, scope=None, other=None):
-    """Counts of open dispatches per family; `stale` (a dict) receives the per-family counts of stale ones left out."""
+def open_counts(raw, now=None, stale=None, scope=None, other=None, installs=None):
+    """Count open dispatches by family and optionally collect named gateway candidates across all projects."""
     now = now or datetime.now(timezone.utc)
     starts, finishes, records = {}, set(), {}
     # ledger.py writes ensure_ascii=False, so split on "\n" only: a label may hold U+2028 or U+0085.
@@ -212,7 +213,7 @@ def open_counts(raw, now=None, stale=None, scope=None, other=None):
             continue
         record = json.loads(line, object_pairs_hook=_unique_keys)
         if isinstance(record, dict) and record.get('event') in SKIPPED_EVENTS:
-            continue  # run-ended, head-binding and away lines carry no dispatch count
+            continue  # evidence and away lines carry no dispatch count
         if (not isinstance(record, dict) or not isinstance(record.get('id'), str)
                 or not record['id'] or record.get('event') not in ('start', 'finish')):
             raise ValueError('invalid ledger')
@@ -235,11 +236,16 @@ def open_counts(raw, now=None, stale=None, scope=None, other=None):
             records.setdefault(identity, record)
     counts = {family: 0 for family in FAMILIES}
     for identity in starts.keys() - finishes:
-        matches = scope is None or (scope['project'] is not None and records[identity].get('project') == scope['project'])
-        if _stale(records[identity], now):
+        record = records[identity]
+        matches = scope is None or (scope['project'] is not None and record.get('project') == scope['project'])
+        if _stale(record, now):
             if stale is not None and matches:
                 stale[starts[identity]] = stale.get(starts[identity], 0) + 1
             continue
+        if installs is not None:
+            install = record.get('install')
+            if isinstance(install, str) and GATEWAY_INSTALL.fullmatch(install):
+                installs[install] = installs.get(install, False) or record.get('gateway') is True
         if matches:
             counts[starts[identity]] += 1
         elif other is not None:
@@ -247,14 +253,14 @@ def open_counts(raw, now=None, stale=None, scope=None, other=None):
     return counts
 
 
-def status(repo=None):
+def status(repo=None, *, installs=None):
     settings = config(repo)
     try:
         raw = dr.read_data('ledger.jsonl', LEDGER_LIMIT)
     except FileNotFoundError:
         raw = b''
     stale, other = {}, {}
-    counts = open_counts(raw, stale=stale, scope=settings['scope'] or {'project': None}, other=other)
+    counts = open_counts(raw, stale=stale, scope=settings['scope'] or {'project': None}, other=other, installs=installs)
     opened = sum(counts.values())
     families = {family: dict(open=counts[family], cap=settings['caps'][family],
                     free=None if settings['caps'][family] is None else max(0, settings['caps'][family] - counts[family]))
@@ -285,12 +291,23 @@ def ahead(kind, waited, waiting):
     return min(earlier, key=lambda item: _rank(*item)) if earlier else None
 
 
-def summary(repo=None, families=FAMILIES):
-    """Fixed words and integers only, including the default source in hook output.
-
-    Lists the named families, plus any other family with an open dispatch or a cap, so nothing counted is hidden."""
+def busy_gateways(installs):
+    """Named open installs classified by the active matrix, or by their start record in standalone bundles."""
+    if not installs:
+        return []
     try:
-        state = status(repo)
+        import decision_matrix as dm
+    except ImportError:
+        return sorted(install for install, gateway in installs.items() if gateway)
+    source = dm.load_source(dm.host_text())
+    return sorted(install for install in installs if dm.gateway(source.data, install))
+
+
+def summary(repo=None, families=FAMILIES):
+    """Report the selected families, other open or capped families, and any occupied gateway slots."""
+    installs = {}
+    try:
+        state = status(repo, installs=installs)
     except store.SettingsNeedSetup:
         return 'unknown (project settings need setup again: run /setup delegation)'
     except (OSError, ValueError, TypeError, KeyError, RecursionError):
@@ -304,6 +321,8 @@ def summary(repo=None, families=FAMILIES):
             parts.append(f"{family} {row['open']} open" +
                          (f" of cap {row['cap']}" if row['cap'] is not None else ''))
         tail = f"; {state['stale']} stale not counted" if state['stale'] else ''
+        for install in busy_gateways(installs):
+            tail += '; gateway %s machine slot in use' % install
         return f"{state['free']} free of {state['limit']} (" + ', '.join(parts) + f"; {state['source']}{tail})"
     except (OSError, ValueError, TypeError, KeyError, RecursionError):
         return 'unknown'

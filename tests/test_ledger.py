@@ -904,6 +904,57 @@ class LedgerTest(unittest.TestCase):
         self.assertIn("no eligible", result.stderr)
         self.assertFalse(self.path.exists())
 
+    def gateway_matrix(self):
+        from tests.decision_matrix_fixture import machine
+        (self.path.parent / 'host.md').write_text(machine(present=('claude', 'codex')))
+        path = self.path.parent / 'decision-matrix.json'
+        candidates = [
+            {'install': 'claudegw', 'model': 'vendor-test', 'effort': 'medium'},
+            {'install': 'claudealt', 'model': 'vendor-test', 'effort': 'medium'},
+            {'install': 'codex', 'model': 'gpt-6.2-sol', 'effort': 'medium'},
+        ]
+        path.write_text(json.dumps({'schema': 1, 'consent': '2026-12-07', 'installs': {
+            'claudegw': {'levels': [1, 5], 'gateway': ['vendor-test']},
+            'claudealt': {'levels': [1, 5], 'gateway': ['vendor-test']},
+            'codex': {'levels': [1, 5]},
+        }, 'rows': {'implement.feature': {'1-4': candidates, '5': {'plan': True, 'run': candidates}}}}))
+        path.chmod(0o600)
+
+    def gateway_start(self, project, install='claudegw', *, check=True):
+        family, model = ('codex', 'gpt-6.2-sol') if install == 'codex' else ('claude', 'vendor-test')
+        return self.run_ledger(*START, '--project', project, '--agent', family, '--install', install,
+                               '--model', model, '--effort', 'medium', check=check)
+
+    def test_gateway_start_is_machine_wide_until_finish_or_staleness(self):
+        self.gateway_matrix()
+        first = self.gateway_start('first').stdout.strip()
+        refused = self.gateway_start('second', check=False)
+        self.assertEqual(refused.returncode, 1)
+        self.assertEqual(refused.stdout, '')
+        self.assertEqual(refused.stderr, f'ledger: refused: gateway install claudegw has an open dispatch {first}\n')
+        self.assertEqual(len(self.records()), 1)
+        self.gateway_start('second', 'claudealt')
+        self.gateway_start('first', 'codex')
+        self.gateway_start('second', 'codex')
+        self.run_ledger('finish', first, '--outcome', 'cancelled')
+        second = self.gateway_start('second').stdout.strip()
+        rows = self.records()
+        rows[-1]['ts'] = (datetime.now(timezone.utc) - timedelta(hours=2)).isoformat()
+        self.assertEqual(rows[-1]['id'], second)
+        self.path.write_text(''.join(json.dumps(row) + '\n' for row in rows))
+        self.gateway_start('third')
+
+    def test_concurrent_starts_of_one_gateway_append_only_one_dispatch(self):
+        from concurrent.futures import ThreadPoolExecutor
+        self.gateway_matrix()
+        with ThreadPoolExecutor(max_workers=2) as workers:
+            starts = [workers.submit(self.gateway_start, project, check=False) for project in ('first', 'second')]
+            winner, refused = sorted((start.result() for start in starts), key=lambda result: result.returncode)
+        self.assertEqual((winner.returncode, refused.returncode), (0, 1))
+        ident = winner.stdout.strip()
+        self.assertEqual(refused.stderr, f'ledger: refused: gateway install claudegw has an open dispatch {ident}\n')
+        self.assertEqual([row['id'] for row in self.records()], [ident])
+
     def borrowed_review_matrix(self, selected=3, security_effort="high"):
         from tests.decision_matrix_fixture import machine
         (self.path.parent / "host.md").write_text(machine(present=("claude", "codex")))
