@@ -2511,9 +2511,12 @@ def mark_process_exited(pid):
     """A wrapper can exit before its caller reaps it, while kill(pid, 0) still succeeds."""
     try:
         if sys.platform == 'linux':
-            with open('/proc/%d/stat' % pid, 'rb') as process:
-                # The command name can contain spaces and parentheses. The state follows its closing parenthesis.
-                return process.read(512).rpartition(b') ')[2][:1] in (b'Z', b'X')
+            try:
+                with open('/proc/%d/stat' % pid, 'rb') as process:
+                    # The command name can contain spaces and parentheses. The state follows its closing parenthesis.
+                    return process.read(512).rpartition(b') ')[2][:1] in (b'Z', b'X')
+            except FileNotFoundError:
+                os.kill(pid, 0)  # ESRCH if it is gone; otherwise /proc is unavailable
         if sys.platform == 'darwin':
             with closing(select.kqueue()) as queue:
                 watch = select.kevent(pid, filter=select.KQ_FILTER_PROC, flags=select.KQ_EV_ADD,
