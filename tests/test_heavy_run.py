@@ -2517,6 +2517,22 @@ class BatchTest(HeavyRunBase):
                     self.assertRegex(out, r'(?m)^=== batch_slow rc=124 [0-9.]+s TIMEOUT$')
                     self.assertEqual(err.count('a light run that gives no time; --max-minutes-each sets'), named)
 
+    def test_the_limit_that_was_set_names_the_stop_however_long_the_cleanup_takes(self):
+        self.classify = lambda argv: False
+        real = heavy.supervise
+
+        def slow_cleanup(*args):
+            result = real(*args)
+            time.sleep(1.5)  # past the module limit, as a slow termination and pipe cleanup can be
+            return result
+        with mock.patch.object(heavy, 'LIGHT_MINUTES', 0.02), mock.patch.object(heavy, 'supervise', slow_cleanup):
+            for options, named in ((('--max-seconds', '0.6'), 0), ((), 1)):
+                with self.subTest(options=options):
+                    _, out, err = self.batch('batch_slow', options=options)
+                    self.assertRegex(out, r'(?m)^=== batch_slow rc=124 [0-9.]+s TIMEOUT$')
+                    self.assertEqual(err.count('a light run that gives no time; --max-minutes-each sets'), named)
+                    self.assertEqual(out.count('; stopped: the batch reached its maximum run time'), 1 - named)
+
     def test_all_passing_exits_zero(self):
         code, out, _ = self.batch('batch_ok', 'batch_ok')
         self.assertEqual(code, 0)
