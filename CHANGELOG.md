@@ -13,6 +13,7 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 ### Fixed
 
+- Token saver no longer masks desktop session ids (`local_` and a UUID).
 - Diagram HTML requires code, security and UI reviews by default. Repositories with static diagrams can keep docs and UI reviews and the release diagram advisory by declaring `Diagram sources: static` in `CLAUDE.md` or `AGENTS.md` at the pull request's base commit. Shared release guidance follows each repository's documented checks.
 
 ## [0.4.4] - 2026-12-26
