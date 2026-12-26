@@ -946,9 +946,10 @@
     {
       "version": "0.4.4",
       "items": [
-        {"id": "0.4.4/recorded-instructions", "kind": "setup", "text": "Use /setup quota to enable probing and record a Claude Code or Codex install in a real folder you own directly under your home directory, then run /setup instructions.", "setup": "/setup quota"},
+        {"id": "0.4.4/recorded-instructions", "kind": "setup", "text": "Record an extra Claude Code or Codex install, in a real folder you own directly under your home, with /setup quota and probing on. Then run /setup instructions.", "setup": "/setup quota"},
         {"id": "0.4.4/moved-worktree", "kind": "info", "text": "For a missing Git folder after a move, run git worktree repair <worktree path> from the main checkout."},
-        {"id": "0.4.4/default-autonomy", "kind": "info", "text": "Default setup now gives agents more autonomy. Nothing turned on: run /setup."}
+        {"id": "0.4.4/default-autonomy", "kind": "info", "text": "Default setup now gives agents more autonomy. Nothing turned on: run /setup."},
+        {"id": "0.4.4/ledger-causes", "kind": "info", "text": "ledger.py finish needs --cause for a failed run, --unverified-cause without a receipt."}
       ]
     }
   ]
