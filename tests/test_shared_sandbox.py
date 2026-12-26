@@ -361,7 +361,7 @@ class SharedSandboxTest(SandboxFixture):
                          ([], False, True))
         common, codex = self.main / '.git', self.home / '.codex'
         temporary, = [path for path in files['allowWrite'] if Path(path).parent == self.base and Path(path).name.startswith('fnl-run-')]
-        locks = [self.root / name for name in ('heavy.lock', 'heavy-intent.lock', 'light-1.lock', 'light-2.lock',
+        locks = [self.root / name for name in ('heavy.lock', 'heavy-2.lock', 'heavy-intent.lock', 'light-1.lock', 'light-2.lock',
                                                'light-3.lock', 'light-4.lock', 'light-5.lock', 'light-6.lock')]
         # Each lock file is writable on its own; the fixed folder that holds them never is.
         self.assertEqual([path for path in files['allowWrite'] if Path(path).parent == self.root
