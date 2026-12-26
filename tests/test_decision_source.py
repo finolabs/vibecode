@@ -149,19 +149,8 @@ def _records(path, lines, number, unit, spans):
     return path.startswith(("docs/specs/", "docs/metrics/")) or path == "CHANGELOG.md"
 
 
-def _section(lines, number, heading):
-    """True when line `number` lies under the level-2 `heading`, before the next level-2 heading."""
-    current = None
-    for index, line in enumerate(lines, 1):
-        if line.startswith("## "):
-            current = line[3:].strip()
-        if index == number:
-            return current == heading
-    return False
-
-
 def _reviews(path, lines, number, unit, spans):
-    return path == "docs/rules/reviews.md" and _section(lines, number, "Higher-model exception")
+    return path == "docs/rules/reviews.md"
 
 
 def _in_fence(lines, number):
@@ -214,8 +203,7 @@ FENCE_LEDGER = ["# Ledger", "```bash", "ledger.py start --model gpt-6.1-sol", "`
                 "Reviews take `claude-opus-5-5`."]
 MODELS_LINES = ["# Capability map", dm.MODELS_BEGIN, "| strong | `claude-sonnet-5-5` |", dm.MODELS_END,
                 "Use `claude-sonnet-5-5` for reviews."]
-REVIEW_LINES = ["## Review kinds", "Prefer claude-opus-5-5.", "## Higher-model exception",
-                "Only claude-fable-5-2 at level 4."]
+REVIEW_LINES = ["## Higher-model exception", "Only claude-fable-5-2 at level 4."]
 
 # (name, reason, check, positive fixture, negative fixture); a fixture is (path, lines, line number).
 ALLOWLIST = (
@@ -228,7 +216,7 @@ ALLOWLIST = (
      ("docs/specs/decision-matrix.md", ["`claude-opus-5-5` medium at level 4"], 1),
      ("docs/how-it-compares.md", ["`claude-opus-5-5` medium at level 4"], 1)),
     ("review rules", "owner-approved rule text, checked against the catalog by its own test", _reviews,
-     ("docs/rules/reviews.md", REVIEW_LINES, 4), ("docs/rules/reviews.md", REVIEW_LINES, 2)),
+     ("docs/rules/reviews.md", REVIEW_LINES, 2), ("CLAUDE.md", REVIEW_LINES, 2)),
     ("command forms", "where each agent's command puts the model and effort, as placeholders and rechecks",
      _command_forms,
      ("skills/delegate/references/agents/codex.md", ["`codex exec -m <gpt-6.x model id> ...`"], 1),
@@ -416,6 +404,17 @@ class ReviewsLadder(unittest.TestCase):
                          {name for name, rank in FAM["antigravity"]["ranks"].items() if rank == 1})
         rest = {n.lower(): rank for rank, n in enumerate(third[3].split(", "), 2)}
         self.assertEqual(rest, {name: rank for name, rank in FAM["antigravity"]["ranks"].items() if rank > 1})
+
+    def test_the_marked_review_pin_equals_the_defaults(self):
+        text = read_tracked("docs/rules/reviews.md")
+        self.assertIn("the one case is Codex Astra for code review at level 5, and the security review default at "
+                      "level 5 is Codex Sol at high effort, which is no review pin", text)
+        self.assertEqual(list(D["review_pins"]), ["code-review"])
+        self.assertEqual(list(D["review_pins"]["code-review"]), ["codex"])
+        self.assertRegex(D["review_pins"]["code-review"]["codex"]["5"], "astra$")
+        out = subprocess.run([sys.executable, "-I", str(ROOT / "scripts/decision_matrix.py"), "defaults"],
+                             capture_output=True, text=True, check=True).stdout
+        self.assertRegex(out, r"(?m)^review\.security 5: .*\| codex gpt-[\d.]+-sol high \|")
 
     def test_level_floors(self):
         match = re.search(r"Fable runs only at levels (\d) and (\d) and Mythos only at level (\d)", self.reviews())
