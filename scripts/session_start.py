@@ -260,7 +260,7 @@ def away_line():
 def overlay_lines():
     """While a valid lease is live: the afk overlay in force for this repository, or its fixed not-in-force line.
 
-    For the ninth scoped exception (docs/specs/afk-overlay.md), use only the bytes of a
+    As docs/rules/exceptions.md "afk overlay" says, use only the bytes of a
     local, untracked `AGENTS.afk.md` whose SHA-256 equals the trust anchor the owner approved. Any error prints nothing.
     """
     try:
