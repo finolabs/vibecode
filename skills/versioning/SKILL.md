@@ -14,7 +14,7 @@ This standard covers repositories, API and tool contracts, and versioned governa
 - [SemVer 2.0.0](https://semver.org/) for every released artifact; no date-based or arbitrary numbers unless the ecosystem requires them.
 - **Phase 0, `0.y.z`**, until the owner declares the first public stable release: MINOR for breaking or incompatible changes; PATCH for every compatible change (features, additions, fixes, wording).
 - **Stable, `≥1.0.0`**: MAJOR for breaking changes; MINOR for backward-compatible features or additions; PATCH for backward-compatible fixes, clarifications and wording.
-- `1.0.0` and every later MAJOR need an explicit owner decision. Feature completeness, a template default or a skill's instruction never implies one.
+- `1.0.0` and every later MAJOR need the user's explicit approval. Feature completeness, a template default or a skill's instruction never implies approval.
 - **Breaking** is judged against the documented public surface: API and SDK signatures, CLI commands and flags, MCP tools and schemas, configuration keys, data and migration formats, wire protocols, and principles of a governance document. A change that needs consumers to act is breaking; deprecate first, remove at the next breaking bump.
 - Skills or templates with their own bump rules (for example Spec Kit's constitution command) map onto these: in phase 0, MAJOR becomes MINOR and MINOR becomes PATCH.
 
@@ -30,7 +30,7 @@ This standard covers repositories, API and tool contracts, and versioned governa
   2. Before the release tag, one pull request redesigns every diagram the drift review lists, against the repository then, and changes only those diagrams, their published renders, and the alt text and links that describe them.
   3. One UI review pass covers every redesigned diagram and its renders.
   4. An open diagram row blocks the release until that pull request merges or the owner defers the row.
-- For a plugin or skill repository, run the `plugin-packaging` README checklist (`references/readme.md` and `readme_check.py`) on the release branch and again at the commit to tag. Fix failures or record why and list the remaining owner decisions in the proposal (advisory, agent judgment).
+- For a plugin or skill repository, run the `plugin-packaging` README checklist (`references/readme.md` and `readme_check.py`) on the release branch and again at the commit to tag. Fix or explain failures and list open choices for the user in the proposal (advisory, agent judgment).
 - A product release is a tag. A governance document is released when it merges to the default branch. A release is two pull requests: the release (version and dated changelog), then the bump to the next `-dev`, so the default branch never carries a released version as its build.
 - Between releases, builds report the next expected version with `-dev` (`0.4.0-dev`); build metadata such as `+<short-sha>` may follow and never affects precedence.
 - Pre-releases use `-alpha.N`, `-beta.N`, `-rc.N`, N from 1. A release candidate is the final bytes except the version string; any other change makes a new candidate.
@@ -57,7 +57,7 @@ This standard covers repositories, API and tool contracts, and versioned governa
 - The forge release body comes from the same changelog section.
 - In a repository that ships upgrade notes (as `update` does in its `references/upgrades.json`), the release pull request writes or updates the entry for its version, as part of the documentation review; a test fails when a released manifest version has none.
 - **Advisory (agent judgment):** After the tag and GitHub release, and only with the owner's explicit go for that repository (name it, read from the user's marketplace entry, and the fields it changes first), open a pull request in the catalog repository that entry points to, moving `ref` to the new tag in every host catalog there that pins the plugin (an unpinned one installs the default branch, not the release `/update` reports) and syncing name, description and keywords with the default-branch manifests. The catalog's CI enforces the content against the raw default-branch files, which can lag a few minutes.
-- **Advisory (agent judgment):** When the release is done (tag, forge release, next `-dev` bump and any approved catalog pull request), invoke `tidy` before other work: handover, owner decisions and lessons, session title. Start the next release in a fresh session.
+- **Advisory (agent judgment):** When the release is done (tag, forge release, next `-dev` bump and any approved catalog pull request), invoke `tidy` before other work: handover, decisions and lessons, session title. Start the next release in a fresh session.
 
 ## Authority
 

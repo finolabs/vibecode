@@ -48,7 +48,7 @@ Headings match at level 2, or level 3 for Skills, Agents and Commands. Write the
 
 ## Checklist
 
-Run `python3 -I <this skill folder>/scripts/readme_check.py [repository root]`. It checks the items marked **script**, offline, and prints `FAIL <id> …` per finding and the external links for you to open; it is advisory (agent judgment decides what to fix) and exits 1 when anything failed. It reads only regular files inside the repository, each at most 1 MiB; a link out of it, a FIFO or device, or a larger file stops the check with exit 2. A local link target that fails those rules is reported as a K1 failure instead. Then walk the items marked **agent** yourself. Report every item as PASS, FAIL, PENDING (an owner decision) or N/A with its reason.
+Run `python3 -I <this skill folder>/scripts/readme_check.py [repository root]`. It checks the items marked **script**, offline, and prints `FAIL <id> …` per finding and the external links for you to open; it is advisory (agent judgment decides what to fix) and exits 1 when anything failed. It reads only regular files inside the repository, each at most 1 MiB; a link out of it, a FIFO or device, or a larger file stops the check with exit 2. A local link target that fails those rules is reported as a K1 failure instead. Then walk the items marked **agent** yourself. Report every item as PASS, FAIL, PENDING (awaiting the user’s decision) or N/A with its reason.
 
 ### Structure
 
@@ -95,7 +95,7 @@ Run `python3 -I <this skill folder>/scripts/readme_check.py [repository root]`. 
 
 - **P1** (script) No placeholder text outside code blocks: `TODO`, `TBD`, `FIXME`, `XXX`, `lorem ipsum`, `coming soon`, `{{…}}`, `<your-…>`.
 - **P2** (agent) Every number, date range and comparison claim has a source you can name, and is still true.
-- **P3** (agent) Every product, project or person named is public and reachable by its link, or the owner has approved naming it; an unpublished product is a PENDING owner decision, not a silent edit.
+- **P3** (agent) Names need a public link or the user's approval. Mark unpublished products PENDING until the user approves naming them.
 - **P4** (agent) Nothing in the README contradicts `PRIVACY.md`, `SECURITY.md` or the changelog's latest released entry.
 
 ## Repository-local override and house style
