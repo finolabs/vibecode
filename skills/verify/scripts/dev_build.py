@@ -24,7 +24,7 @@ import run_env
 def run_command(name, argv, root):
     """Run a previously approved array. Only `current` needs its stdout in memory."""
     try:
-        done = subprocess.run(checks.launch_argv('dev build ' + name, argv, max_minutes=30), cwd=root,
+        done = subprocess.run(checks.launch_argv('dev build ' + name, argv, max_minutes=15 if name == 'current' else 30), cwd=root,
                               env=run_env.environment(), stdout=subprocess.PIPE if name == 'current' else None,
                               stdin=subprocess.DEVNULL, check=False)
         return done.returncode, done.stdout or b''
