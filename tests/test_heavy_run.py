@@ -1385,6 +1385,30 @@ class HeavyMemorySlotsTest(HeavyRunBase):
         heavy.fcntl.flock(first, heavy.fcntl.LOCK_SH)
         self.assertEqual(heavy.take_heavy(other, config, None, True), (heavy.LIGHT_HELD, 'lock', None))
 
+    def test_a_too_deeply_nested_main_record_reads_as_no_record(self):
+        config, first, other = heavy.limits(), self.main_pair(), self.main_pair()
+        self.assertTrue(heavy.try_exclusive(first))
+        child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(30)'], start_new_session=True)
+        self.addCleanup(self.stop, child)
+        fd, twin = heavy.second_lock_pair()
+        self.addCleanup(os.close, fd)
+        self.addCleanup(os.close, twin)
+        heavy.record(fd, heavy.source('second', ['sleep'], 30, child=child.pid, heavy=True))
+        self.assertTrue(heavy.try_exclusive(twin))
+        nested = '[' * 1023
+        self.lock_path().write_text(nested)
+        decode = json.loads
+
+        def loads(text, *args, **kwargs):
+            # Python 3.9 raises this on its own; newer decoders allow more depth than a record can hold.
+            if text == nested:
+                raise RecursionError
+            return decode(text, *args, **kwargs)
+
+        with mock.patch.object(heavy.json, 'loads', loads):
+            self.assertEqual(heavy.take_heavy(other, config, None, True),
+                             ('the first and second heavy slots are in use', 'lock', None))
+
     def test_killed_wrappers_keep_either_slot_with_an_inherited_lock_or_live_group_record(self):
         one, two, three = (self.repo(name) for name in ('one', 'two', 'three'))
         for is_second in (False, True):

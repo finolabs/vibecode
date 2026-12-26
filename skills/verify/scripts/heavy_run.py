@@ -678,7 +678,7 @@ def read_record(fd):
 def parse_record(raw):
     try:
         data = json.loads(raw.decode('utf-8'))
-    except (UnicodeError, ValueError):
+    except (UnicodeError, ValueError, RecursionError):
         return None
     return data if valid_record(data) else None
 
