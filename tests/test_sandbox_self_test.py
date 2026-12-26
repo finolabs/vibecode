@@ -288,8 +288,16 @@ class SelfTestTest(shared.SandboxFixture):
         sandbox = mock.Mock(prefix=[], writable=[])
         own = self.base / 'own'
         own.mkdir(mode=0o700)
+        shared = self.base / 'shared'
+        shared.mkdir()
+        shared.chmod(0o1777)
+        link = self.base / 'link'
+        link.symlink_to(shared, target_is_directory=True)
         for outside, platform, parent in (({'TMPDIR': str(self.base)}, 'darwin', self.base), ({}, 'darwin', own),
-                                          ({'TMPDIR': ''}, 'darwin', own), ({}, 'linux', None)):
+                                          ({'TMPDIR': ''}, 'darwin', own), ({}, 'linux', None),
+                                          ({'TMPDIR': str(shared)}, 'darwin', own),
+                                          ({'TMPDIR': str(link)}, 'darwin', own),
+                                          ({'TMPDIR': str(shared)}, 'linux', None)):
             with self.subTest(names=sorted(outside), platform=platform), \
                     mock.patch.object(st, 'output', side_effect=output), \
                     mock.patch.object(st.sandbox_policy, 'check_programs'), \
@@ -300,6 +308,15 @@ class SelfTestTest(shared.SandboxFixture):
                 self.assertEqual(st.attempt(sandbox, ['claude'], {}, outside, self.base, can_renew=True), st.LOGIN)
                 self.assertEqual([call.args[0].parent for call in made.call_args_list], [parent] if parent else [])
                 self.assertEqual(len(folders), 3 if parent else 1)
+
+    def test_temporary_folder_must_be_owned_by_the_user_and_not_group_writable(self):
+        folder = self.base / 'temporary'
+        folder.mkdir(mode=0o700)
+        with mock.patch.object(os, 'confstr', return_value=str(self.base)), mock.patch.object(sys, 'platform', 'darwin'):
+            with mock.patch.object(os, 'getuid', return_value=folder.stat().st_uid + 1):
+                self.assertEqual(st.own_temporary({'TMPDIR': str(folder)}), self.base)
+            folder.chmod(0o720)
+            self.assertEqual(st.own_temporary({'TMPDIR': str(folder)}), self.base)
 
 
 if __name__ == '__main__':

@@ -15,6 +15,7 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 ### Fixed
 
+- The sandbox self-test uses a user-owned temporary folder, and Antigravity cleanup gives fresh files ten seconds to be renamed and removes leftover folders even when nested folders have no permissions.
 - Token saver no longer masks desktop session ids (`local_` and a UUID).
 - Diagram HTML requires code, security and UI reviews by default. Repositories with static diagrams can keep docs and UI reviews and the release diagram advisory by declaring `Diagram sources: static` in `CLAUDE.md` or `AGENTS.md` at the pull request's base commit. Shared release guidance follows each repository's documented checks.
 

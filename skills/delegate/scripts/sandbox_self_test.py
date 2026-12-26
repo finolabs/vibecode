@@ -18,6 +18,7 @@ import select
 import selectors
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import time
@@ -102,8 +103,14 @@ def output(argv, env, cwd):
 
 
 def own_temporary(env):
-    """TMPDIR, else the folder macOS keeps for this account; never the shared /tmp, where another user can add files."""
-    folder = env.get('TMPDIR') or (os.confstr(65537) if sys.platform == 'darwin' else None)  # _CS_DARWIN_USER_TEMP_DIR
+    """An account-owned TMPDIR that other users cannot write, or the account's macOS temporary folder."""
+    if folder := env.get('TMPDIR'):
+        with suppress(OSError, RuntimeError, ValueError):
+            path = Path(folder).resolve(strict=True)
+            info = path.stat()
+            if stat.S_ISDIR(info.st_mode) and info.st_uid == os.getuid() and not info.st_mode & 0o022:
+                return path
+    folder = os.confstr(65537) if sys.platform == 'darwin' else None  # _CS_DARWIN_USER_TEMP_DIR
     if not folder:
         raise ValueError('no temporary folder of its own')
     return Path(folder).resolve()
