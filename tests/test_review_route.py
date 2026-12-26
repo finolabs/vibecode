@@ -20,7 +20,8 @@ import review_route as route
 import quota_probe as qp
 import data_root as dr
 from tests.data_root_fixture import account
-from tests.merge_check_fixture import VersionRepository, comment as gate_comment, mc as gate, report as gate_report
+from tests.merge_check_fixture import (VersionRepository, comment as gate_comment, github, mc as gate, owner_answer,
+                                       report as gate_report)
 
 HEAD = "a" * 40
 MATRIX = ("## Assignment matrix\n\n- Consent: yes (2026-11-09)\n- Judge: jev\n"
@@ -2726,9 +2727,9 @@ class OwnerExceptionRouteTest(unittest.TestCase):
         self.addCleanup(authors.stop)
         dr.write_data("host.md", host(("codex",)).encode())  # no other family present: only the same-family route
 
-    def run_route(self, comments, login="owner", kinds="code,security"):
-        pr = {"comments": comments, "headRefOid": HEAD, "isDraft": False}
-        with mock.patch.object(route.review_pr, "read_pull_request", return_value=pr), \
+    def run_route(self, comments, login="owner", kinds="code,security", owner_file=None):
+        pr = {"comments": comments, "headRefOid": HEAD, "isDraft": False, "state": "OPEN"}
+        with mock.patch.object(route.review_pr, "gh", github(pr, owner_answer(pr, owner_file))), \
                 mock.patch.object(route.review_pr, "writer_check", return_value=lambda who: True), \
                 mock.patch.object(route.review_pr, "host_login", return_value=login) as who, \
                 contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()) as err:
@@ -2755,6 +2756,13 @@ class OwnerExceptionRouteTest(unittest.TestCase):
         # On an organization-owned repository the logged-in account is accepted, whatever its role.
         self.assertEqual(self.run_route([exception(301, HEAD, login="org-admin")], "org-admin")[1][0],
                          "claude agent owner-exception-301")
+
+    def test_the_owner_file_on_the_default_branch_must_name_the_account(self):
+        # docs/specs/hosted-exceptions.md rule 6; the fixture's `owner` has the ID 1001.
+        for owner_file, routed in (("1001\n", True), ("1002\n", False), ("owner\n", False)):
+            with self.subTest(owner_file=owner_file):
+                lines = self.run_route([exception(301, HEAD)], owner_file=owner_file)[1]
+                self.assertEqual(lines[0] == "claude agent owner-exception-301", routed, lines)
 
     def test_an_exception_may_name_an_author_family(self):
         # Q7, owner decision 10/12/2026: the owner may let the author's own family review under an exception.

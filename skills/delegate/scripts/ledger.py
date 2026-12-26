@@ -780,13 +780,15 @@ def start_dispatch(args, *, quota_exception=None):
                 pass  # the gate must not change the ledger command's output or exit
     print(dispatch_id)
     if args.details:
-        print("label: " + run_label(family, args.model, args.project, args.task))
+        print("label: " + run_label(family, args.model, args.project, args.task, record.get("install"),
+                                    gateway=record.get("gateway") is True))
         print("slug: " + slug)
         if stem is not None:
             print(f"log: {stem}")
     if notice:
         print(notice, file=sys.stderr)
-    print("label: " + run_label(family, args.model, args.project, args.task), file=sys.stderr)
+    print("label: " + run_label(family, args.model, args.project, args.task, record.get("install"),
+                                gateway=record.get("gateway") is True), file=sys.stderr)
     for warning in warnings:
         print(warning, file=sys.stderr)
     coordinator = args.coordinator or "claude"

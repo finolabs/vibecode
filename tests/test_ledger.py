@@ -14,6 +14,7 @@ import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from tests.data_root_fixture import account
+from tests.merge_check_fixture import owner_answer
 from unittest import mock
 
 LEDGER = Path(__file__).resolve().parent.parent / "skills/delegate/scripts/ledger.py"
@@ -364,13 +365,13 @@ class LedgerTest(unittest.TestCase):
 
     def test_start_prints_the_run_label_on_stderr_and_only_the_id_on_stdout(self):
         from tests.test_review_route import host
-        for agent, model, runner in (("codex", "gpt-6.1-sol", "codex sol"), ("claude", "claude-opus-5-5", "claude opus"),
-                                     ("antigravity", "gemini-3-flash", "agy flash"),
-                                     ("antigravity", "gemini-3.8-flash-high", "agy flash"),
-                                     ("antigravity", "gemini-4-argon-medium", "agy argon"),
-                                     ("antigravity", "claude-opus-5-5-low", "agy opus"),
-                                     ("claude", "claude-sonnet-5-5-xhigh", "claude sonnet"),
-                                     ("codex", None, "codex")):
+        for agent, model, prefix in (("codex", "gpt-6.1-sol", "▣ sol"), ("claude", "claude-opus-5-5", "◑ opus"),
+                                     ("antigravity", "gemini-3-flash", "▽ flash"),
+                                     ("antigravity", "gemini-3.8-flash-high", "▽ flash"),
+                                     ("antigravity", "gemini-4-argon-medium", "▽ argon"),
+                                     ("antigravity", "claude-opus-5-5-low", "▽ opus"),
+                                     ("claude", "claude-sonnet-5-5-xhigh", "◔ sonnet"),
+                                     ("codex", None, "▢ codex")):
             family = "claude" if agent == "subagent" else agent
             (self.path.parent / "host.md").write_text(host(present=(family,)))
             argv = ["start", "--project", "demo", "--task", "PR 7  code review", "--kind", "review", "--review-kind", "code",
@@ -379,7 +380,7 @@ class LedgerTest(unittest.TestCase):
                     "--budget", "5", "--level", "1"] + (["--model", model] if model else [])
             result = self.run_ledger(*argv)
             self.assertRegex(result.stdout, r"^d\d{8}-\d{6}-[0-9a-f]{4}\n$")
-            self.assertEqual(result.stderr, "label: %s: demo PR 7 code review\n" % runner)
+            self.assertEqual(result.stderr, f"label: {prefix}: PR 7 code review · demo\n")
 
     def test_start_hashes_session_environment(self):
         self.env["CLAUDE_CODE_SESSION_ID"] = "abc-123"
@@ -397,7 +398,7 @@ class LedgerTest(unittest.TestCase):
                 self.env["CLAUDE_CODE_SESSION_ID"] = value
             result = self.run_ledger(*START)
             self.assertIsNone(self.records()[-1]["coord_session"])
-            self.assertEqual(result.stderr, "label: codex: demo add parser\n")
+            self.assertEqual(result.stderr, "label: ▢ codex: add parser · demo\n")
 
     def test_start_accepts_session_boundaries(self):
         for value in ("A", "Z9_-" * 32):
@@ -1102,12 +1103,14 @@ class LedgerTest(unittest.TestCase):
                 self.assertIn("assigned this review to codex" if authors else "requires --author", result.stderr)
                 self.assertFalse(self.path.exists())
 
-    def exception_gh(self, comments, login="owner", head="a" * 40):
+    def exception_gh(self, comments, login="owner", head="a" * 40, owner_file=None):
         """A fake gh on a synthetic PATH: the pull request view and the host CLI's login (docs/specs/review-scope.md D)."""
         folder = Path(self.dir.name) / "bin"
         folder.mkdir(exist_ok=True)
         state = Path(self.dir.name) / "gh.json"
-        state.write_text(json.dumps({"pr": {"headRefOid": head, "comments": comments}, "login": login}))
+        pr = {"headRefOid": head, "comments": comments}
+        state.write_text(json.dumps({"pr": pr, "login": login,
+                                     "graph": owner_answer({**pr, "state": "OPEN"}, owner_file)}))
         fake = folder / "gh"
         fake.write_text(f"#!{sys.executable}\n" + f"""import json, sys
 state = json.load(open({str(state)!r}))
@@ -1116,6 +1119,8 @@ if args[:2] == ["pr", "view"] and args[2] == "7" and args[3:5] == ["--repo", "ow
     print(json.dumps(state["pr"]))
 elif args == ["api", "user", "--jq", ".login"] and state["login"]:
     print(state["login"])
+elif args[:2] == ["api", "graphql"]:
+    print(json.dumps(state["graph"]))
 else:
     sys.exit(1)
 """)
@@ -1153,7 +1158,11 @@ else:
         result = self.run_ledger(*[a if a != "claude" else "antigravity" for a in argv[:-2]], "--model", "default",
                                  *exception, check=False)
         self.assertNotIn("names an author family", result.stderr)  # Q7, owner decision 10/12/2026
-        self.exception_gh([note(301)])
+        # docs/specs/hosted-exceptions.md rule 6: the owner file on the default branch names another ID, then this one.
+        self.exception_gh([note(301)], owner_file="1002\n")
+        result = self.run_ledger(*argv, *exception, check=False)
+        self.assertIn("comment 301 is no owner exception", result.stderr)
+        self.exception_gh([note(301)], owner_file="1001\n")
         self.run_ledger(*argv, *exception)
         record = self.records()[-1]
         self.assertEqual((record["exception"], record["pick_query"]["review_kind"]), (301, "code"))
@@ -1321,7 +1330,7 @@ else:
         self.write_matrix_host()
         result = self.start_picked("claude", "claude-opus-5-6")
         self.assertRegex(result.stdout, r"^d\d{8}-\d{6}-[0-9a-f]{4}\n$")
-        self.assertEqual(result.stderr, "label: claude opus: demo add page\n")
+        self.assertEqual(result.stderr, "label: ◑ opus: add page · demo\n")
         rec = self.records()[-1]
         self.assertEqual((rec["work_type"], rec["level"], rec["pick_rank"]), ("frontend", 3, 1))
         self.assertNotIn("install", rec)
@@ -1330,7 +1339,8 @@ else:
         from tests.test_route_pick import MATRIX, host
         (self.path.parent / "host.md").write_text(host(MATRIX.replace("levels 1-5; works on frontend, design",
                                                                     "levels 1-5; works on design")))
-        self.start_picked("claude-session", "claude-opus-5-5", "--install", "claudealt")
+        result = self.start_picked("claude-session", "claude-opus-5-5", "--install", "claudealt")
+        self.assertIn("label: ◑ opus: add page · claudealt · demo\n", result.stderr)
         rec = self.records()[-1]
         self.assertEqual((rec["agent"], rec["install"], rec["pick_rank"]), ("claude-session", "claudealt", 1))
         other = self.start_picked("claude", "claude-sonnet-5-5", "--install", "claudealt", check=False)
