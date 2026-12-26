@@ -954,6 +954,13 @@
         {"id": "0.4.4/diagram-policy", "kind": "info", "text": "Static diagrams: declare `Diagram sources: static` in CLAUDE.md or AGENTS.md, or they need code review."},
         {"id": "0.4.4/local-gateway", "kind": "info", "text": "Gateway serving a local model: set \"local\": true in the decision matrix."}
       ]
+    },
+    {
+      "version": "0.4.5",
+      "items": [
+        {"id": "0.4.5/light-run-limit", "kind": "info", "text": "A light heavy_run.py run without --max-minutes now stops after 15 minutes. Above 15 it counts as a heavy job."},
+        {"id": "0.4.5/release-auto-merge", "kind": "info", "text": "Where auto-merge is on, it also merges a release pull request. Tags and publishing still ask you."}
+      ]
     }
   ]
 }
