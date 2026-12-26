@@ -978,6 +978,8 @@ def default_branch(repo):
 
 
 def version_mode(pr, repo, context):
+    """"version", "unit" or None for the ordinary gate. Raises Unknown when a release branch is involved and the default
+    branch cannot be read: the ordinary gate would skip the release checks and accept evidence a unit may not use."""
     if context is None:
         return None
     base, head = pr.get("baseRefName"), pr.get("headRefName")
@@ -986,8 +988,9 @@ def version_mode(pr, repo, context):
     if unit or version:
         try:
             default = default_branch(repo)
-        except Unknown:
-            return None  # Without a proven default branch, keep the ordinary gate.
+        except Unknown as error:
+            raise Unknown("the default branch could not be read, so the checks of a release branch cannot be "
+                          "chosen") from error
         if base == default:
             return "version" if version else None
         if unit:

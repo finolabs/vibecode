@@ -637,6 +637,45 @@ class VersionFlowTest(unittest.TestCase):
         self.repo.receipt()
         self.assert_gate(0, "MERGE OK")
 
+    def unread_default(self, answer):
+        """The fixture's host, whose default branch lookup fails or answers without a usable name."""
+        def gh(*args):
+            if args[:2] == ("repo", "view"):
+                if answer is None:
+                    raise mc.Unknown("gh repo failed: synthetic")
+                return answer
+            return self.repo.gh(*args)
+        return patch.object(mc, "gh", gh)
+
+    def test_an_unread_default_branch_stops_a_release_pull_request(self):
+        self.repo.settings(hosted=True)
+        head = self.repo.land(self.repo.unit(2, {"CHANGELOG.md": "## [1.2.3]\n"}))
+        self.repo.release([comment(report("docs", "APPROVE", head))], [{"name": "suite", "conclusion": "SUCCESS"}])
+        changed = ([{"filename": "CHANGELOG.md", "status": "modified"}], self.repo.base)
+        with patch.multiple(mc, compare=lambda *_: changed, tree_modes=lambda *_: {"CHANGELOG.md": mc.REGULAR},
+                            auto_merge_setting=lambda *_: ("on", "project"),
+                            independent_families=lambda *_, **__: fam("claude", posted={"codex"}),
+                            merge_order_notes=lambda *_, **__: []):
+            for answer in (None, "\n", "two words\n"):
+                for options in ((), ("--independent",), ("--auto-merge",), ("--preflight",), ("--kinds",)):
+                    with self.subTest(answer=answer, options=options), self.unread_default(answer):
+                        status, out = self.gate(1, *options)
+                        self.assertEqual(status, 2, out)
+                        self.assertIn("UNKNOWN the default branch could not be read", out)
+                        self.assertNotIn("MERGE OK", out)
+
+    def test_an_unread_default_branch_gives_a_unit_no_permission(self):
+        self.light_settings()
+        unit = self.repo.unit(2, {"CHANGELOG.md": "- Unit.\n"})
+        unit["comments"] = [comment(report("docs", "APPROVE", unit["headRefOid"]))]
+        unit["statusCheckRollup"] = [{"name": "suite", "conclusion": "FAILURE"}]
+        changed = ([{"filename": "CHANGELOG.md", "status": "modified"}], unit["baseRefOid"])
+        with patch.multiple(mc, compare=lambda *_: changed, tree_modes=lambda *_: {"CHANGELOG.md": mc.REGULAR},
+                            local_receipt=lambda *_: (True, "match")):
+            self.assert_gate(1, "BLOCK checks", 2)  # a failing hosted check blocks a unit whatever receipt it has
+            with self.unread_default(None):
+                self.assert_gate(2, "UNKNOWN the default branch could not be read", 2)
+
     def test_open_units_and_the_gate_status_cannot_prove_the_full_run(self):
         self.repo.settings(hosted=True)
         self.repo.land(self.repo.unit(2, {"code.py": "unit\n"}))

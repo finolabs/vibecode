@@ -213,7 +213,9 @@ and its admission rules are specified in [Heavy memory slots](heavy-memory-slots
   `=== <module> rc=<n> <seconds>s <OK|FAILED (failures=a, errors=b)|FAILED (no unittest summary)|FAILED (could not
   start)|TIMEOUT|STOPPED (memory ceiling)|STOPPED (setup failed)>`, a `=== <module> NOT RUN` line for each module
   never started, and one summary line `=== batch: <n> modules, <a> OK, <b> FAILED, <c> TIMEOUT, <d> NOT RUN; tests
-  ran <t>, failures <f>, errors <e>; <seconds>s[; stopped: <reason>]`.
+  ran <t>, failures <f>, errors <e>; <seconds>s[; stopped: <reason>]`. The deadline
+  that governs a module is recorded when it is set, in parallel workers too: only a stop by the default limit per
+  module prints the line that names `--max-minutes-each`, and a stop by the batch's end reads `stopped: the batch reached its maximum run time`, however long the cleanup took.
   The raw output is never printed (unit S3 of `docs/specs/review-scope.md` part I, I4, replacing the last 200 lines of
   a module that did not pass): at most the last 64 KiB of its stdout and stderr is kept in memory, and after the
   summary line come, when a module did not pass or a baseline was used, the failure summary of `test_summary.py` (a

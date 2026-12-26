@@ -1656,7 +1656,7 @@ class Share:
 
     def __init__(self, args, modules, positions, commit, end):
         self.positions = positions
-        self.pass_write_failed = False
+        self.pass_write_failed = self.module_limit = False
         reader, writer = os.pipe()
         self.file = os.fdopen(reader, 'rb')
         options = ['--poll', str(min(args.poll, SHARE_WAIT_SECONDS / 5)), 'run', '--batch', '--jobs', '1',
@@ -1702,14 +1702,14 @@ class Share:
         if not raw:
             return {}, None if code == 75 else 'a parallel worker ended without its results'
         data = json.loads(raw)
-        self.pass_write_failed = data['pass_write_failed']
+        self.pass_write_failed, self.module_limit = data['pass_write_failed'], data['module_limit']
         rows = {}
         for position, (result, report, kept) in zip(self.positions, data['rows']):
             rows[position] = (tuple(result), report, None if kept is None else tuple(map(base64.b64decode, kept)))
         return rows, data['stopped']
 
 
-def send_share(number, results, reports, outputs, stop_reason, pass_write_failed):
+def send_share(number, results, reports, outputs, stop_reason, pass_write_failed, module_limit):
     """Hand a worker's results to the batch that started it."""
     rows = [(result, report, None if index not in outputs else
              [base64.b64encode(part).decode('ascii') for part in outputs[index]])
@@ -1717,7 +1717,8 @@ def send_share(number, results, reports, outputs, stop_reason, pass_write_failed
     # A wait that ended only leaves modules for the batch to run itself; any other stop ends the whole batch.
     stopped = stop_reason if stop_reason and not stop_reason.startswith('the wait cap ended') else None
     with os.fdopen(number, 'w', encoding='utf-8') as stream:
-        json.dump({'rows': rows, 'stopped': stopped, 'pass_write_failed': pass_write_failed}, stream)
+        json.dump({'rows': rows, 'stopped': stopped, 'pass_write_failed': pass_write_failed,
+                   'module_limit': module_limit}, stream)
 
 
 def batch_readmit(args, config, lock, intent, began, deadline, stopped, out, *, unit_test):
@@ -1755,6 +1756,7 @@ def batch_readmit(args, config, lock, intent, began, deadline, stopped, out, *, 
 
 
 YIELD_TO_HEAVY = 'a heavy job is waiting for the lock'
+BATCH_ENDED = 'the batch reached its maximum run time'
 PASS_WRITE_WARNING = 'heavy_run: could not keep the test pass record'
 
 
@@ -1802,7 +1804,7 @@ def run_batch(args, config, modules, unit_test, extra, wait, held, entry, last_w
         if state['signal']:
             return 'a signal stopped the batch'
         if end is not None and time.monotonic() >= end:
-            return 'the batch reached its maximum run time'
+            return BATCH_ENDED
         return None
 
     def cannot_start():
@@ -1851,6 +1853,7 @@ def run_batch(args, config, modules, unit_test, extra, wait, held, entry, last_w
     previous = {}
     results, stop_reason, out, receipts = [], None, None, []
     passes_to_keep, override = {}, None
+    module_limit = batch_limit = False  # which deadline stopped a module: its own limit, or the batch's end
     built, worktree, before, outputs, reports, baseline_note = {}, None, None, {}, [], None
     try:
         for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
@@ -1935,7 +1938,8 @@ def run_batch(args, config, modules, unit_test, extra, wait, held, entry, last_w
             if stop_reason:
                 break
             begin, begin_wall = time.monotonic(), time.time()
-            limit = begin + each if end is None else min(begin + each, end)
+            own_limit = end is None or begin + each <= end  # else the batch's end governs this module
+            limit = begin + each if own_limit else end
             inherited = inherited_locks(lock, slot)
             own = fd if slot is None else slot[0]
             try:
@@ -2023,6 +2027,8 @@ def run_batch(args, config, modules, unit_test, extra, wait, held, entry, last_w
                         after = (None, False)
                     receipts.append((dispatch, [module], module_before, status, bytearray(errors), extra, after))
                 results.append((module, rc, seconds, words, failures, failed_errors, ran))
+                if words == 'TIMEOUT':
+                    module_limit, batch_limit = module_limit or own_limit, batch_limit or not own_limit
                 out.put('=== %s rc=%d %.1fs %s' % (module, rc, seconds, words))
                 report = test_summary.module_report(module, rc, result_word(words), evidence, root,
                                                     set(known.get(module, ())))
@@ -2048,7 +2054,7 @@ def run_batch(args, config, modules, unit_test, extra, wait, held, entry, last_w
                     os.ftruncate(own, 0)
             except OSError:
                 pass
-        stop_reason = stop_reason or (stops[0] if stops else None)
+        stop_reason = stop_reason or (stops[0] if stops else BATCH_ENDED if batch_limit else None)
         if not stop_reason and len(results) + len(shared) < len(modules):
             stop_reason = stopped()
     finally:
@@ -2081,7 +2087,7 @@ def run_batch(args, config, modules, unit_test, extra, wait, held, entry, last_w
     if sharing:
         kept = pass_records.keep_passes(passes_to_keep)
         out.close(BATCH_OUTPUT_GRACE)
-        send_share(args.share_fd, results, reports, outputs, stop_reason, not kept)
+        send_share(args.share_fd, results, reports, outputs, stop_reason, not kept, module_limit)
         return 128 + state['signal'] if state['signal'] else 0
     for index, (result, report) in enumerate(zip(results, reports)):
         shared[order[index]] = (result, report, outputs.get(index))
@@ -2110,9 +2116,8 @@ def run_batch(args, config, modules, unit_test, extra, wait, held, entry, last_w
                sum(result[4] for result in results), sum(result[5] for result in results), time.monotonic() - started,
                ('; %d SKIPPED' % len(skipped) if skipped else '')
                + ('; stopped: %s' % stop_reason if stop_reason else '')))
-    # A module cut short by the batch's own end ran for less than its limit.
-    if light and args.max_minutes_each is None and args.max_seconds_each is None and any(
-            result[3] == 'TIMEOUT' and result[2] >= each for result in results):
+    if light and args.max_minutes_each is None and args.max_seconds_each is None and (
+            module_limit or any(share.module_limit for share in shares)):
         out.put(light_stop(each, '--max-minutes-each'), err=True)
     if commit:
         known_count = len({test for report in reports for test in report['known_ids']})

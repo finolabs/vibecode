@@ -82,6 +82,26 @@ class ParallelBatchTest(HeavyRunBase):
         self.assertEqual(self.batch('par_one', 'par_two', options=('--jobs', '1'))[0], 0)
         self.assertEqual(self.launched, [])
 
+    def test_a_module_stopped_in_an_extra_worker_reports_the_limit_that_was_set(self):
+        self.module('par_quick', 'pass')
+        self.module('par_slow', 'time.sleep(60)')
+        launch = heavy.share_launch
+        slow = ('h.LIGHT_MINUTES = 0.02; real = h.supervise; '
+                'h.supervise = lambda *args: (real(*args), h.time.sleep(1.5))[0]; sys.exit(')
+
+        def slow_worker(options):
+            command = launch(options)
+            return [*command[:2], command[2].replace('sys.exit(', slow), *command[3:]]
+        with mock.patch.object(heavy, 'LIGHT_MINUTES', 0.02), mock.patch.object(heavy, 'share_launch', slow_worker):
+            for options, named in ((('--max-seconds', '0.6'), 0), ((), 1)):
+                with self.subTest(options=options):
+                    self.launched.clear()
+                    _, out, err = self.batch('par_quick', 'par_slow', options=('--jobs', '2', *options))
+                    self.assertEqual(len(self.launched), 1)
+                    self.assertIn('=== batch: 2 modules, 1 OK, 0 FAILED, 1 TIMEOUT, 0 NOT RUN', out)
+                    self.assertEqual(err.count('a light run that gives no time; --max-minutes-each sets'), named)
+                    self.assertEqual(out.count('; stopped: the batch reached its maximum run time'), 1 - named)
+
     def start_heavy_waiter(self):
         first = self.folder / 'first'
         waiting = self.folder / 'waiting'
