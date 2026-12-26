@@ -20,6 +20,7 @@ from unittest import mock
 LEDGER = Path(__file__).resolve().parent.parent / "skills/delegate/scripts/ledger.py"
 START = ["start", "--project", "demo", "--task", "add parser", "--kind", "implement",
          "--grade", "medium", "--agent", "codex", "--model", "m1", "--budget", "40", "--level", "2"]
+UNVERIFIED = ("--accept-unverified", "--unverified-cause", "nothing-to-test", "--reason", "Synthetic fixture")
 
 
 # FNL_WORKTREE_CLEAN=manual keeps start and finish from spawning a detached cleaner that writes into the
@@ -72,11 +73,11 @@ class LedgerTest(unittest.TestCase):
         refused = self.run_ledger("finish", dispatch, "--outcome", "quota", "--ended-on-quota", check=False)
         self.assertIn("--ended-on-quota goes only with --outcome accepted or rejected", refused.stderr)
         self.assertEqual(len(self.records()), 1)
-        self.run_ledger("finish", dispatch, "--outcome", "accepted", "--accept-unverified", "--reason", "posted",
+        self.run_ledger("finish", dispatch, "--outcome", "accepted", "--accept-unverified", "--unverified-cause", "nothing-to-test", "--reason", "posted",
                         "--ended-on-quota")
         self.assertIs(self.records()[-1]["ended_on_quota"], True)
         dispatch = self.run_ledger(*START).stdout.strip()
-        self.run_ledger("finish", dispatch, "--outcome", "rejected")
+        self.run_ledger("finish", dispatch, "--outcome", "rejected", "--cause", "other")
         self.assertNotIn("ended_on_quota", self.records()[-1])
 
     def test_branch_without_checkout_refuses_a_checkout_on_another_branch(self):
@@ -112,7 +113,7 @@ class LedgerTest(unittest.TestCase):
         spec = importlib.util.spec_from_file_location('fixture_ledger', LEDGER)
         ledger = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(ledger)
-        args = ledger.build_parser().parse_args(['finish', 'fixture', '--outcome', 'rejected', '--retro'])
+        args = ledger.build_parser().parse_args(['finish', 'fixture', '--outcome', 'rejected', '--cause', 'other', '--retro'])
         records = ({'fixture': {'agent': 'codex', 'kind': 'implement'}}, {})
         for error in (OSError('fixture failure'), None):
             warning = io.StringIO()
@@ -185,7 +186,7 @@ class LedgerTest(unittest.TestCase):
             path.write_bytes(raw)
             dispatch = self.run_ledger(*START).stdout.strip()
             args = ledger.build_parser().parse_args(['finish', dispatch, '--outcome', 'accepted',
-                '--head', 'a' * 40, '--log-path', str(path), '--accept-unverified', '--reason', 'Synthetic fixture'])
+                '--head', 'a' * 40, '--log-path', str(path), '--accept-unverified', '--unverified-cause', 'nothing-to-test', '--reason', 'Synthetic fixture'])
             output, warning = io.StringIO(), io.StringIO()
             with mock.patch.object(log_scan, 'run_log_folder', return_value=logs), \
                     mock.patch.dict(os.environ, self.env), contextlib.redirect_stdout(output), \
@@ -217,7 +218,7 @@ class LedgerTest(unittest.TestCase):
         ledger = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(ledger)
         import log_scan
-        args = ledger.build_parser().parse_args(['finish', 'missing', '--outcome', 'error', '--log-path', str(path)])
+        args = ledger.build_parser().parse_args(['finish', 'missing', '--outcome', 'error', '--cause', 'other', '--log-path', str(path)])
         with mock.patch.object(log_scan, 'run_log_folder', return_value=logs), \
                 mock.patch.object(ledger, 'load') as load, self.assertRaises(SystemExit) as stopped:
             args.func(args)
@@ -229,7 +230,7 @@ class LedgerTest(unittest.TestCase):
         logs.chmod(0o700)
         alias = logs / 'alias.log'
         alias.symlink_to(logs / 'gone.log')
-        args = ledger.build_parser().parse_args(['finish', 'missing', '--outcome', 'error', '--log-path', str(alias)])
+        args = ledger.build_parser().parse_args(['finish', 'missing', '--outcome', 'error', '--cause', 'other', '--log-path', str(alias)])
         with mock.patch.object(log_scan, 'run_log_folder', return_value=logs), self.assertRaises(SystemExit) as stopped:
             args.func(args)
         self.assertEqual(stopped.exception.code, ledger.LOG_REFUSED)
@@ -249,21 +250,21 @@ class LedgerTest(unittest.TestCase):
         spec.loader.exec_module(ledger)
         import log_scan
         for bad in (alias, outside):
-            args = ledger.build_parser().parse_args(['finish', 'missing', '--outcome', 'error', '--log-path', str(bad)])
+            args = ledger.build_parser().parse_args(['finish', 'missing', '--outcome', 'error', '--cause', 'other', '--log-path', str(bad)])
             with mock.patch.object(log_scan, 'run_log_folder', return_value=logs), \
                     mock.patch.object(ledger, 'load') as load, self.assertRaises(SystemExit):
                 args.func(args)
             load.assert_not_called()
         alias.unlink()
         os.link(path, alias)
-        args = ledger.build_parser().parse_args(['finish', 'missing', '--outcome', 'error', '--log-path', str(path)])
+        args = ledger.build_parser().parse_args(['finish', 'missing', '--outcome', 'error', '--cause', 'other', '--log-path', str(path)])
         with mock.patch.object(log_scan, 'run_log_folder', return_value=logs), self.assertRaises(SystemExit):
             args.func(args)
 
     def test_low_oversized_ledger_has_one_error_line(self):
         with self.path.open("wb") as stream:
             stream.truncate(16 * 1024 * 1024 + 1)
-        for args in (("summary",), ("finish", "missing", "--outcome", "accepted", "--accept-unverified", "--reason", "Synthetic fixture"), ("open",)):
+        for args in (("summary",), ("finish", "missing", "--outcome", "accepted", *UNVERIFIED), ("open",)):
             with self.subTest(command=args[0]):
                 result = self.run_ledger(*args, check=False)
                 self.assertEqual(result.returncode, 1)
@@ -332,7 +333,7 @@ class LedgerTest(unittest.TestCase):
             args = [a if a != "medium" else grade for a in START]
             ids[grade] = self.run_ledger(*args).stdout.strip()
         self.assertNotEqual(self.run_ledger(*[a if a != "medium" else "extreme" for a in START], check=False).returncode, 0)
-        result = self.run_ledger("finish", ids["ultra-hard"], "--outcome", "accepted", "--accept-unverified", "--reason", "Synthetic fixture")  # a summary counts finished runs only
+        result = self.run_ledger("finish", ids["ultra-hard"], "--outcome", "accepted", *UNVERIFIED)  # a summary counts finished runs only
         self.assertIn("ledger: warning: accepted without a verify receipt; run checks.py run --dispatch " + ids["ultra-hard"], result.stderr)
         rows = json.loads(self.run_ledger("summary", "--json").stdout)
         self.assertEqual([(r["grade"], r["n"]) for r in rows], [("ultra-hard", 1)])
@@ -423,7 +424,7 @@ class LedgerTest(unittest.TestCase):
         self.assertEqual(opened.stderr, "")
         for dispatch in (old, new):
             self.assertIn(dispatch, opened.stdout)
-            self.run_ledger("finish", dispatch, "--outcome", "error")
+            self.run_ledger("finish", dispatch, "--outcome", "error", "--cause", "other")
         summary = self.run_ledger("summary", "--json")
         self.assertEqual(summary.stderr, "")
         [row] = json.loads(summary.stdout)
@@ -436,7 +437,7 @@ class LedgerTest(unittest.TestCase):
         self.assertNotEqual(invalid.returncode, 0)
         self.assertEqual(len(self.records()), 1)
         self.run_ledger("finish", dispatch_id, "--outcome", "accepted", "--head", "a" * 40,
-                        "--accept-unverified", "--reason", "Head binding fixture")
+                        "--accept-unverified", "--unverified-cause", "nothing-to-test", "--reason", "Head binding fixture")
         finish = self.records()[-1]
         self.assertEqual((finish["head"], finish["agent"]), ("a" * 40, "codex"))
         self.assertEqual(finish["log_scan"], "not_scanned")
@@ -444,14 +445,14 @@ class LedgerTest(unittest.TestCase):
     def test_review_dispatch_cannot_claim_implementation_head(self):
         dispatch_id = self.start_kind("review")
         self.run_ledger("finish", dispatch_id, "--outcome", "accepted", "--head", "a" * 40,
-                        "--accept-unverified", "--reason", "Head binding fixture")
+                        "--accept-unverified", "--unverified-cause", "nothing-to-test", "--reason", "Head binding fixture")
         finish = self.records()[-1]
         # The reviewed head is kept apart: it never binds authorship for review routing.
         self.assertEqual(finish["reviewed_head"], "a" * 40)
         self.assertNotIn("head", finish)
         self.assertNotIn("agent", finish)
         advise = self.run_ledger(*["advise" if a == "implement" else a for a in START]).stdout.strip()
-        result = self.run_ledger("finish", advise, "--outcome", "rejected", "--head", "a" * 40, check=False)
+        result = self.run_ledger("finish", advise, "--outcome", "rejected", "--cause", "other", "--head", "a" * 40, check=False)
         self.assertIn("only implementation and review dispatches", result.stderr)
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(self.records()[-1]["event"], "start")
@@ -473,7 +474,7 @@ class LedgerTest(unittest.TestCase):
         args = list(START)
         args[args.index("--task") + 1] = "label\u2028with\u2029separators\u0085"
         dispatch = self.run_ledger(*args).stdout.strip()
-        self.run_ledger("finish", dispatch, "--outcome", "rejected", "--reason", "Synthetic fixture")
+        self.run_ledger("finish", dispatch, "--outcome", "rejected", "--cause", "other", "--reason", "Synthetic fixture")
         self.assertEqual([(r["event"], r["id"]) for r in self.records()][-2:], [("start", dispatch), ("finish", dispatch)])
 
     def test_review_accept_needs_no_receipt_and_records_a_given_url_as_a_flag(self):
@@ -540,14 +541,15 @@ class LedgerTest(unittest.TestCase):
         for kind, outcome in (("review", "rejected"), ("implement", "accepted")):
             with self.subTest(kind=kind, outcome=outcome):
                 dispatch = self.start_kind(kind)
-                args = ["--accept-unverified"] if outcome == "accepted" else []
+                args = (["--accept-unverified", "--unverified-cause", "nothing-to-test"] if outcome == "accepted"
+                        else ["--cause", "other"])
                 result = self.run_ledger("finish", dispatch, "--outcome", outcome, "--reason", "Synthetic fixture", *args)
                 self.assertNotIn("--actual-model", result.stderr)
 
     def test_an_unverified_review_accept_still_records_its_posted_review(self):
         # 0.3.6 follow-up folded into 0.3.5: --accept-unverified once dropped --review-url on a review dispatch.
         review = self.start_kind("review")
-        self.run_ledger("finish", review, "--outcome", "accepted", "--accept-unverified", "--reason", "Synthetic fixture",
+        self.run_ledger("finish", review, "--outcome", "accepted", *UNVERIFIED,
                         "--head", "b" * 40, "--review-url", self.REVIEW_URL)
         finish = self.records()[-1]
         self.assertIs(finish["accept_unverified"], True)
@@ -575,12 +577,12 @@ class LedgerTest(unittest.TestCase):
                                          check=False)
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn("invalid review URL", result.stderr)
-        rejected = self.run_ledger("finish", review, "--outcome", "rejected", "--head", "b" * 40, "--review-url", self.REVIEW_URL,
+        rejected = self.run_ledger("finish", review, "--outcome", "rejected", "--cause", "other", "--head", "b" * 40, "--review-url", self.REVIEW_URL,
                                    check=False)
         self.assertIn("only with an accepted review", rejected.stderr)
         implement = self.run_ledger(*START).stdout.strip()
         other = self.run_ledger("finish", implement, "--outcome", "accepted", "--head", "b" * 40, "--review-url", self.REVIEW_URL,
-                                "--accept-unverified", "--reason", "Synthetic fixture", check=False)
+                                *UNVERIFIED, check=False)
         self.assertIn("only with an accepted review", other.stderr)
         self.assertEqual([r["event"] for r in self.records()], ["start", "start"])
 
@@ -597,7 +599,8 @@ class LedgerTest(unittest.TestCase):
         for outcome in ("rejected", "error", "cancelled", "stalled"):
             with self.subTest(outcome=outcome):
                 dispatch = self.run_ledger(*START).stdout.strip()
-                self.run_ledger("finish", dispatch, "--outcome", outcome, "--reason", "Synthetic reason text")
+                cause = ("--cause", "other") if outcome in ("rejected", "error") else ()
+                self.run_ledger("finish", dispatch, "--outcome", outcome, *cause, "--reason", "Synthetic reason text")
                 finish = self.records()[-1]
                 self.assertEqual(finish["reason_id"], hashlib.sha256(b"Synthetic reason text").hexdigest())
                 self.assertNotIn("accept_unverified", finish)
@@ -607,7 +610,7 @@ class LedgerTest(unittest.TestCase):
         self.assertNotIn("Synthetic reason text", self.path.read_text())
         dispatch = self.run_ledger(*START).stdout.strip()
         for bad in (" ", "x" * 4097):
-            result = self.run_ledger("finish", dispatch, "--outcome", "rejected", "--reason", bad, check=False)
+            result = self.run_ledger("finish", dispatch, "--outcome", "rejected", "--cause", "other", "--reason", bad, check=False)
             self.assertNotEqual(result.returncode, 0)
         self.assertEqual(self.records()[-1]["event"], "start")
 
@@ -616,7 +619,7 @@ class LedgerTest(unittest.TestCase):
         out = self.run_ledger("open").stdout
         self.assertIn(dispatch_id, out)
         self.assertIn("/40 min", out)
-        self.run_ledger("finish", dispatch_id, "--outcome", "accepted", "--accept-unverified", "--reason", "Synthetic fixture")
+        self.run_ledger("finish", dispatch_id, "--outcome", "accepted", *UNVERIFIED)
         self.assertEqual(self.run_ledger("open").stdout, "")
 
     def test_open_can_be_limited_to_one_project(self):
@@ -631,12 +634,12 @@ class LedgerTest(unittest.TestCase):
         self.assertEqual(self.run_ledger("open", "--project", "nothing").stdout, "")
 
     def test_finish_needs_a_start_and_happens_once(self):
-        missing = self.run_ledger("finish", "d-missing", "--outcome", "accepted", "--accept-unverified", "--reason", "Synthetic fixture", check=False)
+        missing = self.run_ledger("finish", "d-missing", "--outcome", "accepted", *UNVERIFIED, check=False)
         self.assertNotEqual(missing.returncode, 0)
         self.assertIn("no start line", missing.stderr)
         dispatch_id = self.run_ledger(*START).stdout.strip()
-        self.run_ledger("finish", dispatch_id, "--outcome", "accepted", "--accept-unverified", "--reason", "Synthetic fixture", "--rework-rounds", "1")
-        again = self.run_ledger("finish", dispatch_id, "--outcome", "rejected", check=False)
+        self.run_ledger("finish", dispatch_id, "--outcome", "accepted", *UNVERIFIED, "--rework-rounds", "1")
+        again = self.run_ledger("finish", dispatch_id, "--outcome", "rejected", "--cause", "other", check=False)
         self.assertNotEqual(again.returncode, 0)
         self.assertIn("already has a finish line", again.stderr)
 
@@ -647,7 +650,7 @@ class LedgerTest(unittest.TestCase):
     def test_route_by_is_groupable_without_changing_default_summary(self):
         for route, rework in (("judge", 0), ("judge", 1), ("table", 0)):
             dispatch_id = self.run_ledger(*START, "--route-by", route).stdout.strip()
-            self.run_ledger("finish", dispatch_id, "--outcome", "accepted", "--accept-unverified", "--reason", "Synthetic fixture", "--rework-rounds", str(rework))
+            self.run_ledger("finish", dispatch_id, "--outcome", "accepted", *UNVERIFIED, "--rework-rounds", str(rework))
         spec = importlib.util.spec_from_file_location("judge_ledger", LEDGER)
         ledger = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(ledger)
@@ -665,17 +668,17 @@ class LedgerTest(unittest.TestCase):
     def test_summary_counts_first_pass_and_fallbacks(self):
         first = self.run_ledger(*START).stdout.strip()
         second = self.run_ledger(*START, "--reason", "fallback-quota").stdout.strip()
-        self.run_ledger("finish", first, "--outcome", "accepted", "--accept-unverified", "--reason", "Synthetic fixture")
-        self.run_ledger("finish", second, "--outcome", "accepted", "--accept-unverified", "--reason", "Synthetic fixture", "--rework-rounds", "2")
+        self.run_ledger("finish", first, "--outcome", "accepted", *UNVERIFIED)
+        self.run_ledger("finish", second, "--outcome", "accepted", *UNVERIFIED, "--rework-rounds", "2")
         row = self.run_ledger("summary").stdout.splitlines()[1].split()
         self.assertEqual(row[:5], ["codex", "m1", "implement", "medium", "2"])
         self.assertEqual(row[5:9], ["50%", "100%", "0", "1"])
 
     def test_summary_json_reports_the_same_counts_with_quota_and_error(self):
         ids = [self.run_ledger(*START).stdout.strip() for _ in range(3)]
-        self.run_ledger("finish", ids[0], "--outcome", "accepted", "--accept-unverified", "--reason", "Synthetic fixture")
+        self.run_ledger("finish", ids[0], "--outcome", "accepted", *UNVERIFIED)
         self.run_ledger("finish", ids[1], "--outcome", "quota")
-        self.run_ledger("finish", ids[2], "--outcome", "error")
+        self.run_ledger("finish", ids[2], "--outcome", "error", "--cause", "other")
         [row] = json.loads(self.run_ledger("summary", "--json").stdout)
         self.assertEqual((row["agent"], row["kind"], row["n"], row["quota"], row["error"]), ("codex", "implement", 3, 1, 1))
         self.assertAlmostEqual(row["first_pass"], 1 / 3)
@@ -683,7 +686,7 @@ class LedgerTest(unittest.TestCase):
     def test_deferred_runs_never_ran_and_stay_out_of_the_summary(self):
         """A desktop `blocked` envelope is not run yet: no quality, failure or quota data (owner, 28/11/2026)."""
         ids = [self.run_ledger(*START).stdout.strip() for _ in range(3)]
-        self.run_ledger("finish", ids[0], "--outcome", "accepted", "--accept-unverified", "--reason", "Synthetic fixture")
+        self.run_ledger("finish", ids[0], "--outcome", "accepted", *UNVERIFIED)
         self.run_ledger("finish", ids[1], "--outcome", "deferred")
         self.run_ledger("finish", ids[2], "--outcome", "deferred")
         [row] = json.loads(self.run_ledger("summary", "--json").stdout)
@@ -802,10 +805,10 @@ class LedgerTest(unittest.TestCase):
 
     def test_escape_requires_reason_and_is_private_and_counted(self):
         dispatch = self.run_ledger(*START).stdout.strip()
-        for args in [("--accept-unverified",), ("--accept-unverified", "--reason", " ")]:
+        for args in [("--accept-unverified",), ("--accept-unverified", "--unverified-cause", "nothing-to-test", "--reason", " ")]:
             done = self.run_ledger("finish", dispatch, "--outcome", "accepted", *args, check=False)
             self.assertNotEqual(done.returncode, 0)
-        self.run_ledger("finish", dispatch, "--outcome", "accepted", "--accept-unverified", "--reason", "No runnable checks")
+        self.run_ledger("finish", dispatch, "--outcome", "accepted", "--accept-unverified", "--unverified-cause", "nothing-to-test", "--reason", "No runnable checks")
         rec = self.records()[-1]
         self.assertTrue(rec["accept_unverified"])
         self.assertEqual(len(rec["reason_id"]), 64)
@@ -816,7 +819,8 @@ class LedgerTest(unittest.TestCase):
     def test_all_other_outcomes_need_no_verification(self):
         for outcome in ("rejected", "timeout", "stalled", "error", "blocked", "needs-permission", "quota", "cancelled"):
             dispatch = self.run_ledger(*START).stdout.strip()
-            self.run_ledger("finish", dispatch, "--outcome", outcome)
+            cause = ("--cause", "other") if outcome in ("rejected", "error", "blocked", "needs-permission") else ()
+            self.run_ledger("finish", dispatch, "--outcome", outcome, *cause)
             self.assertNotIn("accept_unverified", self.records()[-1])
 
     # The routing query's record: --install, --work-type, --level and pick_rank.
@@ -846,7 +850,7 @@ class LedgerTest(unittest.TestCase):
         self.assertEqual((start["pick_result"], start["pick_rank"]), (["codexalt"], 1))
         head = "a" * 40
         self.run_ledger("finish", dispatch, "--outcome", "accepted", "--head", head,
-                        "--accept-unverified", "--reason", "Synthetic fixture")
+                        *UNVERIFIED)
         finish = self.records()[-1]
         self.assertEqual((finish["agent"], finish["head"]), ("codex", head))
 
@@ -1609,7 +1613,7 @@ else:
     def test_summary_of_older_records_is_unchanged(self):
         self.write_starts([("codex", {}), ("codex", {"work_type": "frontend", "level": 3})])
         self.assertEqual(self.run_ledger("summary").stdout, "ledger: no finished dispatches match\n")
-        self.run_ledger("finish", "d0", "--outcome", "rejected")
+        self.run_ledger("finish", "d0", "--outcome", "rejected", "--cause", "other")
         output = self.run_ledger("summary").stdout
         self.assertNotIn("preferred order", output)
         self.assertEqual(len(output.splitlines()), 2)
@@ -2285,14 +2289,14 @@ class LedgerReviewFixesTest(unittest.TestCase):
         for extra in ([], ["--checkout", str(tree)]):
             with self.subTest(extra=extra):
                 ident = self.run_ledger(*START, cwd=tree).stdout.strip()
-                self.run_ledger("finish", ident, "--outcome", "rejected", "--log-path", str(log), *extra, cwd=tree)
+                self.run_ledger("finish", ident, "--outcome", "rejected", "--cause", "other", "--log-path", str(log), *extra, cwd=tree)
                 self.assertEqual(self.records()[-1]["log_scan"], "no_findings")
 
     def test_a_refused_log_gets_one_fixed_reason_line_without_the_path(self):
         ident = self.run_ledger(*START, cwd=self.base).stdout.strip()
         outside = self.base / "outside.log"
         outside.write_text("ordinary\n")
-        result = self.run_ledger("finish", ident, "--outcome", "rejected", "--log-path", str(outside), cwd=self.base,
+        result = self.run_ledger("finish", ident, "--outcome", "rejected", "--cause", "other", "--log-path", str(outside), cwd=self.base,
                                  check=False)
         self.assertEqual(result.returncode, 1)
         self.assertEqual(result.stderr, self.ledger.LOG_REFUSED + "\n")
@@ -2306,7 +2310,7 @@ class LedgerReviewFixesTest(unittest.TestCase):
         log.write_bytes(b"")
         log.chmod(0o600)
         ident = self.run_ledger(*START, cwd=self.base).stdout.strip()
-        result = self.run_ledger("finish", ident, "--outcome", "rejected", "--log-path", str(log), cwd=self.base)
+        result = self.run_ledger("finish", ident, "--outcome", "rejected", "--cause", "other", "--log-path", str(log), cwd=self.base)
         self.assertEqual(self.records()[-1]["log_scan"], "not_scanned")
         self.assertIn("ledger: recorded; log_scan: not_scanned", result.stderr)
 
@@ -2349,13 +2353,13 @@ class LedgerReviewFixesTest(unittest.TestCase):
     # 4. Field validation.
     def test_rework_rounds_above_the_limit_need_a_reason(self):
         ident = self.run_ledger(*START).stdout.strip()
-        refused = self.run_ledger("finish", ident, "--outcome", "rejected", "--rework-rounds", "6", check=False)
+        refused = self.run_ledger("finish", ident, "--outcome", "rejected", "--cause", "other", "--rework-rounds", "6", check=False)
         self.assertEqual(refused.returncode, 1)
         self.assertIn("--rework-rounds above 4 needs a --reason", refused.stderr)
-        negative = self.run_ledger("finish", ident, "--outcome", "rejected", "--rework-rounds", "-1", check=False)
+        negative = self.run_ledger("finish", ident, "--outcome", "rejected", "--cause", "other", "--rework-rounds", "-1", check=False)
         self.assertEqual(negative.returncode, 1)
         self.assertEqual(len(self.records()), 1)
-        self.run_ledger("finish", ident, "--outcome", "rejected", "--rework-rounds", "3", "--reason", "Synthetic loop")
+        self.run_ledger("finish", ident, "--outcome", "rejected", "--cause", "other", "--rework-rounds", "3", "--reason", "Synthetic loop")
         self.assertEqual(self.records()[-1]["rework_rounds"], 3)
 
     def test_rework_limit_comes_from_the_recorded_setting(self):
@@ -2368,11 +2372,11 @@ class LedgerReviewFixesTest(unittest.TestCase):
             with self.subTest(text=text):
                 host.write_text(text)
                 ident = self.run_ledger(*START).stdout.strip()
-                over = self.run_ledger("finish", ident, "--outcome", "rejected", "--rework-rounds", str(limit + 1),
+                over = self.run_ledger("finish", ident, "--outcome", "rejected", "--cause", "other", "--rework-rounds", str(limit + 1),
                                        check=False)
                 self.assertEqual(over.returncode, 1)
                 self.assertIn(f"--rework-rounds above {limit} needs a --reason", over.stderr)
-                self.run_ledger("finish", ident, "--outcome", "rejected", "--rework-rounds", str(limit))
+                self.run_ledger("finish", ident, "--outcome", "rejected", "--cause", "other", "--rework-rounds", str(limit))
                 self.assertEqual(self.records()[-1]["rework_rounds"], limit)
 
     def test_settings_rework_limit_controls_finish_validation(self):
@@ -2386,7 +2390,7 @@ class LedgerReviewFixesTest(unittest.TestCase):
             self.assertEqual(self.ledger.rework_limit(), 2)
             for rounds in (2, 3):
                 args = self.ledger.build_parser().parse_args(
-                    ["finish", "d20261110-010000-0000", "--outcome", "rejected", "--rework-rounds", str(rounds)])
+                    ["finish", "d20261110-010000-0000", "--outcome", "rejected", "--cause", "other", "--rework-rounds", str(rounds)])
                 if rounds == 2:
                     self.ledger.validate_finish(args)
                 else:
@@ -2396,7 +2400,7 @@ class LedgerReviewFixesTest(unittest.TestCase):
     def test_accepted_with_failed_tests_is_refused(self):
         ident = self.run_ledger(*START).stdout.strip()
         refused = self.run_ledger("finish", ident, "--outcome", "accepted", "--tests", "failed",
-                                  "--accept-unverified", "--reason", "Synthetic fixture", check=False)
+                                  *UNVERIFIED, check=False)
         self.assertEqual(refused.returncode, 1)
         self.assertIn("cannot have --tests failed", refused.stderr)
         self.assertEqual(len(self.records()), 1)
@@ -2439,7 +2443,7 @@ class LedgerReviewFixesTest(unittest.TestCase):
     # 6. Retroactive records.
     def test_retro_records_are_marked_and_left_out_of_medians(self):
         ident = self.run_ledger(*START).stdout.strip()
-        self.run_ledger("finish", ident, "--outcome", "rejected", "--retro")
+        self.run_ledger("finish", ident, "--outcome", "rejected", "--cause", "other", "--retro")
         self.assertIs(self.records()[-1]["retro"], True)
         self.write(self.pair("d1", 10) + self.pair("d2", 30) + self.pair("d3", 0, retro=True))
         [row] = self.ledger.summary_rows()
@@ -2670,7 +2674,7 @@ class DashboardMetricsLedgerTest(unittest.TestCase):
         first = self.run_ledger(*start).stdout.strip()
         self.assertEqual(self.records()[-1]["id"], first)
         self.assertNotIn("quota_start", self.records()[-1])
-        self.run_ledger("finish", first, "--outcome", "rejected")
+        self.run_ledger("finish", first, "--outcome", "rejected", "--cause", "other")
         self.assertEqual(self.records()[-1]["event"], "finish")
         self.assertNotIn("quota_finish", self.records()[-1])
         self.assertEqual(self.path.stat().st_mode & 0o777, 0o644)  # an existing layout is left as it is
@@ -2742,14 +2746,14 @@ class DashboardMetricsLedgerTest(unittest.TestCase):
                  "--author", "codex", "--grade", "easy", "--agent", "claude", "--budget", "10", "--level", "1"]
         first = self.run_ledger(*start).stdout.strip()
         self.assertEqual(self.records()[-1]["quota_start"]["pools"]["session/5h"]["remaining"], 0.62)
-        self.run_ledger("finish", first, "--outcome", "rejected")
+        self.run_ledger("finish", first, "--outcome", "rejected", "--cause", "other")
         self.assertIn("quota_finish", self.records()[-1])
         second = self.run_ledger(*start).stdout.strip()
-        self.run_ledger("finish", second, "--outcome", "rejected", "--retro")
+        self.run_ledger("finish", second, "--outcome", "rejected", "--cause", "other", "--retro")
         self.assertNotIn("quota_finish", self.records()[-1])
         third = self.run_ledger(*START).stdout.strip()  # codex has no cached reading here
         self.assertNotIn("quota_start", self.records()[-1])
-        self.run_ledger("finish", third, "--outcome", "rejected")
+        self.run_ledger("finish", third, "--outcome", "rejected", "--cause", "other")
         self.assertNotIn("quota_finish", self.records()[-1])
 
     def test_old_lines_load_and_summary_rows_is_unchanged_by_the_new_keys(self):

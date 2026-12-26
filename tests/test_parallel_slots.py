@@ -80,7 +80,7 @@ class ParallelSlotsTest(unittest.TestCase):
         rows.append(rows[-1])
         self.write('ledger.jsonl', '\n'.join(map(json.dumps, rows)))
         state = slots.status()
-        self.assertEqual(state, dict(limit=9, open=6, stale=0, free=3, source='project settings', scope=dict(code=self.code, project=self.repo.name), other_projects=0, families={
+        self.assertEqual(state, dict(limit=9, open=6, stale=0, day_old=0, free=3, source='project settings', scope=dict(code=self.code, project=self.repo.name), other_projects=0, families={
             'claude': dict(open=3, cap=4, free=1), 'codex': dict(open=1, cap=3, free=2),
             'antigravity': dict(open=1, cap=None, free=None, machine=dict(open=1, cap=1, free=0)),
             'zcode': dict(open=1, cap=None, free=None)}))

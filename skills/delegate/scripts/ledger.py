@@ -47,6 +47,12 @@ OUTCOMES = [
     "deferred",
 ]
 TESTS = ["passed", "failed", "not-run"]
+# Closed lists of docs/specs/ledger-evidence.md: why a run was accepted without a receipt, and why one failed.
+UNVERIFIED_CAUSES = ("nothing-to-test", "checks-elsewhere", "cannot-run-here", "receipt-refused")
+CAUSES = ("login", "sandbox", "permission", "launch", "brief", "wrong-result", "tests-failed", "out-of-scope",
+          "environment", "other")
+CAUSE_OUTCOMES = ("blocked", "error", "rejected", "needs-permission")
+BLOCKED_BY = ("login", "sandbox")  # the two causes that keep a blocked install out of routing for a while
 # Same closed lists as the assignment matrix (assignments.py); local ledger only.
 WORK_TYPES = ["frontend", "design", "video", "three-d", "image-generation", "transcription"]
 INSTALL = re.compile(r"claude|codex|antigravity|zcode|claude[a-z0-9]{1,24}|codex(?!default$)[a-z0-9]{1,20}|zcode[a-z0-9]{1,24}")
@@ -679,6 +685,31 @@ def check_local_gateway_slot(install, starts, finishes):
             sys.exit(f"ledger: refused: local gateway install {install} has an open dispatch {dispatch}")
 
 
+USUAL_RUNS, USUAL_DAYS = 20, 30
+
+
+def usual_time(starts, finishes, ended, kind, level, budget):
+    """The line that sets a budget beside the measured time of accepted runs of this kind and level, from start to
+    `ended` in the last 30 days, or None with fewer than 20 of them. It never changes or refuses the budget."""
+    oldest = datetime.now(timezone.utc) - timedelta(days=USUAL_DAYS)
+    times = []
+    for ident, end in ended.items():
+        start, done = starts.get(ident), finishes.get(ident)
+        if (start is None or done is None or done.get("outcome") != "accepted" or start.get("kind") != kind
+                or start.get("level") != level):
+            continue
+        begun, stopped = utc_time(start.get("ts")), utc_time(end.get("ts"))
+        if begun is not None and stopped is not None and oldest <= begun <= stopped:
+            times.append((stopped - begun).total_seconds() / 60)
+    if len(times) < USUAL_RUNS:
+        return None
+    median, high = statistics.median(times), statistics.quantiles(times, n=10, method="inclusive")[-1]
+    note = ("; the budget is below the median" if budget < median else
+            "; the budget is more than twice the 90% time" if budget > 2 * high else "")
+    return (f"usual time for {kind} level {level}: median {median:.0f} min, 90% within {high:.0f} min "
+            f"({len(times)} accepted runs, {USUAL_DAYS} days){note}")
+
+
 def start_dispatch(args, *, quota_exception=None):
     if args.checkout is None:
         args.checkout = default_checkout(args)
@@ -729,7 +760,8 @@ def start_dispatch(args, *, quota_exception=None):
                 sys.exit("ledger: refused: this checkout is being removed because its branch merged; "
                          "cut a new worktree for new work")
             instance = checkout_instance(top) if top else None
-        starts, finishes = load()
+        ended = {}
+        starts, finishes = load(ended)
         if picked.get("local") is True:
             check_local_gateway_slot(picked["install"], starts, finishes)
         dispatch_id = new_id(starts)
@@ -794,6 +826,9 @@ def start_dispatch(args, *, quota_exception=None):
                                 gateway=record.get("gateway") is True), file=sys.stderr)
     for warning in warnings:
         print(warning, file=sys.stderr)
+    usual = usual_time(starts, finishes, ended, args.kind, args.level, args.budget)
+    if usual:
+        print(usual, file=sys.stderr)
     coordinator = args.coordinator or "claude"
     if low_coordinator_quota(coordinator):
         from shlex import quote
@@ -933,15 +968,65 @@ def codex_thread(text):
     return thread_digest(found.pop()) if len(found) == 1 else None
 
 
+def log_models(start, text):
+    """[(raw id, model id)] of the models a Claude Code result log reports, or [] for any other log.
+
+    Only the proved form counts (docs/specs/ledger-evidence.md part D): the whole log is one JSON object whose
+    `modelUsage` maps each model id to an object, usually with a `canonicalModel`. Codex and Antigravity logs name no
+    model. The requested model, the command and the answer's text are never read for one."""
+    if not text or start.get("agent") != "claude":
+        return []
+    from parallel_slots import _unique_keys
+    try:
+        usage = json.loads(text, object_pairs_hook=_unique_keys).get("modelUsage")
+        named = [(key, value.get("canonicalModel")) for key, value in usage.items()]
+        return [(key, name if isinstance(name, str) and name else key) for key, name in named]
+    except (ValueError, AttributeError, RecursionError):
+        return []
+
+
+def observed_model(start, given, text):
+    """The model this finish records: `--actual-model`, which must not contradict the log, else the one model the log
+    reports, else None (`unknown`)."""
+    reported = log_models(start, text)
+    if given is not None:
+        if reported and not any(given in pair for pair in reported):
+            sys.exit("ledger: --actual-model differs from the model the log reports; nothing recorded")
+        return given
+    # A gateway's opaque key is made from the id the run was given, so its canonical name would never match.
+    names = {pair[0 if start.get("gateway") is True else 1] for pair in reported}
+    grammar = GATEWAY_ID if start.get("gateway") is True else EVIDENCE_ID
+    name = names.pop() if len(names) == 1 else None
+    return name if isinstance(name, str) and grammar.fullmatch(name) else None
+
+
+def failure_cause(args, ended):
+    """The word that says why a failed run failed, or None for an outcome that takes none: `--cause`, `--blocked-by`,
+    else the word `delegate_env.py` wrote on the `ended` line of a run it refused itself."""
+    given = args.cause or args.blocked_by
+    if args.outcome not in CAUSE_OUTCOMES:
+        if args.cause is not None:
+            sys.exit("ledger: --cause goes only with --outcome " + ", ".join(CAUSE_OUTCOMES))
+        return None
+    if args.blocked_by is not None and given != args.blocked_by:
+        sys.exit("ledger: --cause and --blocked-by name different causes")
+    recorded = (ended or {}).get("cause")
+    cause = given or (recorded if recorded in CAUSES else None)
+    if cause is None:
+        sys.exit(f"ledger: --outcome {args.outcome} needs --cause with one of: " + ", ".join(CAUSES))
+    return cause
+
+
 def cmd_finish(args):
     # Scan before ledger reads can warn or anything about the run is stored.
-    status, thread = "not_scanned", None
+    status, thread, text = "not_scanned", None, None
     validate_finish(args)
     if args.log_path is not None:
         try:
             import log_scan
             result = log_scan.scan(args.log_path, log_scan.log_root(args.log_path, args.checkout))
-            status, thread = result["status"], codex_thread(result.get("text"))
+            status, text = result["status"], result.get("text")
+            thread = codex_thread(text)
         except (ImportError, OSError, ValueError) as error:
             # Only fixed messages are shown, never a path.
             folder = getattr(sys.modules.get("log_scan"), "FolderRefused", None)
@@ -949,7 +1034,7 @@ def cmd_finish(args):
                 sys.exit("ledger: log refused; " + str(error))
             sys.exit(LOG_REFUSED)
     with finish_lock():
-        finish_locked(args, status, thread)
+        finish_locked(args, status, thread, text)
     spawn_cleanup(args.checkout)
 
 
@@ -974,8 +1059,9 @@ def verified_head(dispatch, checkout, start, head=None):
     return receipt["head"]
 
 
-def finish_locked(args, status, thread=None):
-    starts, finishes = load()
+def finish_locked(args, status, thread=None, text=None):
+    ended = {}
+    starts, finishes = load(ended)
     if args.id not in starts:
         sys.exit(f"ledger: no start line for {args.id}")
     if args.id in finishes:
@@ -991,21 +1077,29 @@ def finish_locked(args, status, thread=None):
         if len(args.review_url) > 8 or any(not REVIEW_URL.fullmatch(url) for url in args.review_url):
             sys.exit("ledger: invalid review URL")
     extra = {}
-    if args.blocked_by is not None:
-        if args.outcome != "blocked":
-            sys.exit("ledger: --blocked-by requires --outcome blocked")
-        extra["blocked_by"] = args.blocked_by
+    if args.blocked_by is not None and args.outcome != "blocked":
+        sys.exit("ledger: --blocked-by requires --outcome blocked")
+    cause = failure_cause(args, ended.get(args.id))
+    if cause is not None:
+        extra["cause"] = cause
+        if args.outcome == "blocked" and cause in BLOCKED_BY:
+            extra["blocked_by"] = cause
     if args.ended_on_quota and args.outcome not in ("accepted", "rejected"):
         sys.exit("ledger: --ended-on-quota goes only with --outcome accepted or rejected; else use --outcome quota")
     if args.accept_unverified and args.outcome != "accepted":
         sys.exit("ledger: --accept-unverified requires accepted")
+    if args.unverified_cause is not None and not args.accept_unverified:
+        sys.exit("ledger: --unverified-cause goes only with --accept-unverified")
     if args.reason is not None and (not args.reason.strip() or len(args.reason) > 4096):
         sys.exit("ledger: --reason must be nonempty and at most 4096 characters")
     if args.outcome == "accepted":
         if args.accept_unverified:
             if args.reason is None:
                 sys.exit("ledger: --accept-unverified requires a bounded nonempty --reason")
-            extra = {"accept_unverified": True}
+            if args.unverified_cause is None:
+                sys.exit("ledger: --accept-unverified needs --unverified-cause with one of: "
+                         + ", ".join(UNVERIFIED_CAUSES))
+            extra = {"accept_unverified": True, "unverified_cause": args.unverified_cause}
             if kind == "review" and args.review_url is not None:
                 # The posted review is recorded whatever the receipt path, so merge_check.py can count it.
                 extra.update({"review_posted": True, "review_comments": sorted(
@@ -1027,7 +1121,7 @@ def finish_locked(args, status, thread=None):
                          "accept_unverified": False}
             except (ImportError, OSError, ValueError, TypeError, subprocess.SubprocessError):
                 sys.exit("ledger: acceptance refused: current checkout head needs a passing verify receipt; "
-                         "or use --accept-unverified --reason")
+                         "or use --accept-unverified --unverified-cause <word> --reason <text>")
     if args.reason is not None:
         # Free text is never persisted. The digest identifies the coordinator's report.
         extra["reason_id"] = hashlib.sha256(args.reason.encode()).hexdigest()
@@ -1040,7 +1134,8 @@ def finish_locked(args, status, thread=None):
         bound = {"reviewed_head": args.head}
     # A --retro finish is written after the fact, so the cache says nothing about the run's end.
     start = starts[args.id]
-    evidence = finish_evidence(start, args.actual_model)
+    actual = observed_model(start, args.actual_model, text)
+    evidence = finish_evidence(start, actual)
     from review_route import dispatch_family
     snapshot = None if args.retro else quota_snapshot(dispatch_family(start), start.get("install"), start.get("model"))
     append({
@@ -1056,7 +1151,7 @@ def finish_locked(args, status, thread=None):
     })
     if status != "no_findings":
         print("ledger: recorded; log_scan: " + status, file=sys.stderr)
-    if args.actual_model is None and (args.review_url is not None or (kind == "review" and args.outcome == "accepted")):
+    if actual is None and (args.review_url is not None or (kind == "review" and args.outcome == "accepted")):
         print("ledger: warning: review accepted without --actual-model; merge_check.py will refuse "
               "a review marker that names a model", file=sys.stderr)
 
@@ -1412,8 +1507,10 @@ def stale_close(value, all_projects=False):
                         or (scope is not None and start.get("project") != scope)
                         or past_threshold(start, current, plan["older_than_hours"], item["id"] in ended) is None):
                     continue  # finished since the preview, or not past the preview's threshold: never closed here
+                cause = ended.get(item["id"], {}).get("cause")
                 append({"event": "finish", "id": item["id"], "ts": now(), "outcome": item["outcome"],
-                        "rework_rounds": 0, "tests": "not-run", "note": item["note"], "log_scan": "not_scanned"})
+                        "rework_rounds": 0, "tests": "not-run", "note": item["note"], "log_scan": "not_scanned",
+                        **({"cause": cause} if item["outcome"] == "error" and cause in CAUSES else {})})
                 closed += 1
         os.unlink("preview.json", dir_fd=state)
         os.fsync(state)
@@ -1565,6 +1662,26 @@ def summary_rows(keys=SUMMARY_KEYS, since=None, project=None):
             "rework": statistics.mean(f["rework_rounds"] for _, f in pairs),
         })
     return rows
+
+
+def unverified_lines(starts, finishes, since=None, project=None):
+    """One line per project that accepted an implementation without a receipt: its share, and the most common cause
+    (`unknown` before 0.4.4). Most such runs first. It only reports; nothing is blocked by the share."""
+    counts = defaultdict(lambda: [0, defaultdict(int)])
+    for ident, start in starts.items():
+        done = finishes.get(ident)
+        if (done is None or done.get("outcome") != "accepted" or start.get("kind") != "implement"
+                or (since and start["ts"][:10] < since) or (project and start["project"] != project)):
+            continue
+        row = counts[start["project"]]
+        row[0] += 1
+        if done.get("accept_unverified") is True:
+            cause = done.get("unverified_cause")
+            row[1][cause if cause in UNVERIFIED_CAUSES else "unknown"] += 1
+    rows = [(sum(causes.values()), name, total, max(causes, key=lambda word: (causes[word], word != "unknown")))
+            for name, (total, causes) in counts.items() if causes]
+    return [f"accepted without a receipt in {name}: {count} of {total} implementations ({count / total:.0%}), "
+            f"most often {cause}" for count, name, total, cause in sorted(rows, key=lambda row: (-row[0], str(row[1])))]
 
 
 def closed_late(finish):
@@ -2203,6 +2320,7 @@ def cmd_summary(args):
         picks = pick_rows(since=args.since, project=args.project)
         away = away_rows(since=args.since, project=args.project)
         late = late_count(since=args.since, project=args.project)
+        unverified = unverified_lines(*load(), since=args.since, project=args.project)
     verdict = f"ledger: {sum(row['n'] for row in rows)} finished dispatches"
     if not rows:
         emit("ledger: no finished dispatches match", required=True)
@@ -2227,6 +2345,8 @@ def cmd_summary(args):
     retro = sum(r["retro"] for r in rows)
     if retro:
         emit(f"retroactive records, left out of the medians: {retro}")
+    for index, line in enumerate(unverified):
+        emit(line, required=index < 5)
     findings = sum(r["accepted_findings"] for r in rows)
     if findings:
         emit(f"flag: {findings} accepted runs had log scan findings; check them for leaked secrets or false positives", required=True)
@@ -3109,19 +3229,25 @@ def build_parser(*, full_start_help=False):
                    help="each review comment an accepted review dispatch posted (repeat for a code and a security "
                         "comment); pattern-checked, never fetched; only the comment number is stored")
     f.add_argument("--outcome", required=True, choices=OUTCOMES)
-    f.add_argument("--blocked-by", choices=("login", "sandbox"), help="cause of a blocked run")
+    f.add_argument("--cause", choices=CAUSES,
+                   help="why the run failed; required for blocked, error, rejected and needs-permission unless "
+                        "delegate_env.py recorded why it refused the run")
+    f.add_argument("--blocked-by", choices=BLOCKED_BY,
+                   help="with --outcome blocked, the same as --cause; routing keeps the install out for a while")
     f.add_argument("--ended-on-quota", action="store_true",
                    help="the accepted or rejected run also hit its quota; routing keeps the install out")
     f.add_argument("--rework-rounds", type=int, default=0)
     f.add_argument("--tests", default="not-run", choices=TESTS)
     f.add_argument("--note", default="")
     f.add_argument("--checkout", default=".", help="the checkout named at dispatch")
-    f.add_argument("--accept-unverified", action="store_true")
+    f.add_argument("--accept-unverified", action="store_true",
+                   help="accept without a receipt; needs --unverified-cause and --reason")
+    f.add_argument("--unverified-cause", choices=UNVERIFIED_CAUSES, help="why the run has no receipt")
     f.add_argument("--reason", help="reason for any outcome, retained only as a digest; keep text in the "
                                     "coordinator report")
     f.add_argument("--actual-model", type=wide_model_id,
-                   help="the model the host reported as the one that answered (Claude Code's result JSON, Codex's "
-                        "session log); without it the evidence model is unknown")
+                   help="the model the host reported as the one that answered (Codex's session log); read from the "
+                        "--log-path of a Claude Code run that names exactly one; else the evidence model is unknown")
     f.add_argument("--retro", action="store_true", help="a record written after the fact; its duration is left "
                                                         "out of summary medians")
     f.set_defaults(func=cmd_finish)

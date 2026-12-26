@@ -211,16 +211,18 @@ def capped(count):
 
 
 def open_dispatches():
-    """This project's open ledger dispatches and those past their budget, as `parallel_slots` scopes them; else unknown."""
+    """This project's open ledger dispatches, those past their budget and those open for more than a day, as `parallel_slots` scopes them; else unknown."""
     try:
         from parallel_slots import status
         state = status(os.getcwd())
         if state["scope"] is None:
             return "unknown outside a repository"
-        opened, stale = state["open"], state["stale"]
-        if type(opened) is not int or type(stale) is not int or opened < 0 or stale < 0:
+        opened, stale, old = state["open"], state["stale"], state["day_old"]
+        if any(type(count) is not int or count < 0 for count in (opened, stale, old)):
             return "unknown"
-        hint = f", {capped(stale)} past budget; ledger.py stale previews old ones to close" if stale else ""
+        hint = ((f", {capped(stale)} past budget" if stale else "")
+                + (f", {capped(old)} open for more than a day" if old else ""))
+        hint += "; ledger.py stale previews old ones to close" if hint else ""
         return f"{capped(opened)} open in this project{hint}"
     except Exception:
         return "unknown"

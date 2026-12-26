@@ -5,6 +5,7 @@ import io
 import os
 import hashlib
 import json
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import shlex
 import shutil
@@ -881,9 +882,15 @@ class StateBlockTest(SyntheticStateTest):
                  + [start(n, "other") for n in range(10, 15)]
                  + [start(20, ts=old, budget_min=20), start(21, "other", ts=old, budget_min=20)])
         self.write("ledger.jsonl", "\n".join(json.dumps(line) for line in lines) + "\n")
-        hint = "; ledger.py stale previews old ones to close"
+        hint = ", 1 open for more than a day; ledger.py stale previews old ones to close"
         with mock.patch("os.getcwd", return_value=str(repo)):
             self.assertIn("Open ledger dispatches: 2 open in this project, 1 past budget" + hint + "\n", self.state())
+            # A day-old run without a budget is still counted open; one past its budget today is not a day old.
+            recent = (datetime.now(timezone.utc) - timedelta(hours=2)).isoformat()
+            for row, words in ((start(30, ts=old), "1 open in this project, 1 open for more than a day" + hint[hint.index(";"):]),
+                               (start(31, ts=recent, budget_min=20), "0 open in this project, 1 past budget" + hint[hint.index(";"):])):
+                self.write("ledger.jsonl", json.dumps(row) + "\n")
+                self.assertIn(f"Open ledger dispatches: {words}\n", self.state())
             self.write("ledger.jsonl", "\n".join(json.dumps(start(n)) for n in range(150)))
             self.assertIn("Open ledger dispatches: 99+ open in this project\n", self.state())
             self.write("ledger.jsonl", b"\xff\xfe")

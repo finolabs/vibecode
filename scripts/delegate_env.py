@@ -15,6 +15,10 @@ With the opt-in shared sandbox on (`sandbox_policy.py`), a covered child runs in
 Code run also when its self-test there fails (`sandbox_self_test.py`). An argument that turns a host's own sandbox off
 is refused for every run outside it. Inside it, a review run started without what it needs to post its own review is
 refused before its log files exist.
+
+A refusal after which the same id cannot start again (its log files exist, or the login or self-test check failed)
+also gets an `ended` line, with exit 125 and a cause word that `ledger.py finish` uses
+(docs/specs/ledger-evidence.md part B). Every other refusal leaves the id open for a corrected launch.
 """
 import argparse
 from contextlib import ExitStack, redirect_stderr, suppress
@@ -557,8 +561,24 @@ def run_name_argv(family, argv, ident):
         return argv
 
 
-def record_ended(code, ident):
-    """Append `{"event": "ended", "id", "ts", "exit"}` for the validated dispatch; silent on any failure.
+# The checks whose documented fix is to finish the run, and the sandbox refusals a corrected launch fixes: the latter
+# say nothing about the install, so they never read as a sandbox block.
+FINAL_CAUSES = {'login blocked in the sandbox': 'login', 'self-test failed in the sandbox': 'sandbox'}
+LAUNCH_CAUSES = ('another checkout', 'missing Git folder', 'missing command', 'output outside sandbox', 'nested sandbox')
+
+
+def refusal_cause(error):
+    """(the ledger's cause word for a refusal, whether it ends the run even before the log files exist)."""
+    if not isinstance(error, sandbox_policy.Unavailable):
+        return 'launch', False
+    if error.cause in FINAL_CAUSES:
+        return FINAL_CAUSES[error.cause], True
+    return ('launch' if error.cause in LAUNCH_CAUSES else 'sandbox'), False
+
+
+def record_ended(code, ident, cause=None):
+    """Append `{"event": "ended", "id", "ts", "exit"}` for the validated dispatch, with the cause word of a refusal
+    by this script; silent on any failure.
 
     Writes nothing for a missing or malformed id, an unresolved data root or a ledger that does not exist yet, and
     never records command text, output or paths."""
@@ -572,7 +592,8 @@ def record_ended(code, ident):
         from datetime import datetime, timezone
         import away_lease  # the plugin's safe ledger append: no-follow, owner-checked, one appended line
         away_lease.append_ledger({'event': 'ended', 'id': ident,
-                                  'ts': datetime.now(timezone.utc).isoformat(timespec='seconds'), 'exit': code})
+                                  'ts': datetime.now(timezone.utc).isoformat(timespec='seconds'), 'exit': code,
+                                  **({'cause': cause} if cause is not None else {})})
     except Exception:
         return False
     try:
@@ -673,6 +694,14 @@ def main():
     argv = args.command[1:] if args.command[:1] == ['--'] else args.command
     sandbox, copies, drain = None, [], None
     launch = ExitStack()
+    route, child_logs, launched = None, {}, False
+
+    def refused(error):
+        """Record why this script refused a validated run whose id cannot start again."""
+        word, final = refusal_cause(error)
+        if route is not None and not launched and (final or child_logs):
+            record_ended(REFUSED, ident, word)
+
     try:
         if not argv:
             raise Refused('no child command after --')
@@ -735,7 +764,6 @@ def main():
         route = validate_dispatch(args.family, argv, folder, launch, ident or '')
         if route[1].get('kind') == 'review' and (gap := review_posting_gap(args.family, posting)):
             raise ReviewRefused(gap)  # before the log files, so the same id can start again
-        child_logs = {}
         if args.save_log:
             child_logs = open_run_logs(args.family, ident, route[1], launch)
         argv = run_name_argv(args.family, argv, ident)
@@ -776,8 +804,10 @@ def main():
                   'shared sandbox.', file=sys.stderr, flush=True)
         if guard is None and cap is None:
             code = subprocess.call(argv, env=env, stdin=stdin, **child_logs)
+            launched = True
         else:
             child = subprocess.Popen(argv, env=env, stdin=stdin, start_new_session=True, **child_logs)
+            launched = True
             deadline = time.monotonic() + cap * 60 if cap is not None else None
             awake = None
             if cap is not None and sys.platform == 'darwin':
@@ -803,7 +833,8 @@ def main():
         if stopped:
             return 124 if stopped == 'hard_cap' else 1
         return code if 0 <= code <= 255 and code != REFUSED else 1
-    except NameRefused:
+    except NameRefused as error:
+        refused(error)
         print('delegate_env: refused: the run name differs from the ledger label', file=sys.stderr)
         return NAME_REFUSED
     except EffortRefused:
@@ -816,12 +847,15 @@ def main():
         print('delegate_env: refused: use an open dispatch id and its routed agent, install and model', file=sys.stderr)
         return REFUSED
     except sandbox_policy.Unavailable as error:
+        refused(error)
         print(sandbox_policy.refusal(error.cause), file=sys.stderr)
         return REFUSED
     except (Refused, ProgramRefused) as refusal:
+        refused(refusal)
         print(f'delegate_env: refused: {refusal}', file=sys.stderr)
         return REFUSED
-    except (OSError, ValueError, UnicodeError):
+    except (OSError, ValueError, UnicodeError) as error:
+        refused(error)
         print('delegate_env: refused', file=sys.stderr)
         return REFUSED
     finally:
