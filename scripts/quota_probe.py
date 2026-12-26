@@ -354,8 +354,13 @@ def stale_start(record, current):
     return minutes > max(budget * 4 / 3, budget + 10)
 
 
+# Every event `ledger.py` and the away hooks write. Another one could be a dispatch this version cannot read.
+LEDGER_EVENTS = {"start", "finish", "ended", "bind", "keep", "decision", "question_denied", "decision_review"}
+
+
 def open_codex_installs(current):
-    """The Codex installs with an open dispatch in the ledger, or None when it cannot be read. No ledger, no dispatch."""
+    """The Codex installs with an open dispatch in the ledger, or None when it cannot be read or one of its lines is
+    damaged: an unknown event, or a start with an unusable id, agent, install or budget. No ledger, no dispatch."""
     try:
         raw = dr.read_data("ledger.jsonl", LEDGER_LIMIT)
     except FileNotFoundError:
@@ -369,22 +374,34 @@ def open_codex_installs(current):
                 continue
             record = json.loads(line, object_pairs_hook=unique_keys)
             event = record["event"]
-            if event in ("start", "finish") and not isinstance(record["id"], str):
+            if event not in LEDGER_EVENTS or event in ("start", "finish") and not isinstance(record["id"], str):
                 return None
             if event == "finish":
                 finished.add(record["id"])
-            elif event == "start" and record["agent"] == "codex" and not stale_start(record, current):
-                starts.append((record["id"], record.get("install") or "codex"))
+            elif event == "start":
+                agent, install = record["agent"], record.get("install")
+                if not isinstance(agent, str) or not (install is None or isinstance(install, str)):
+                    return None
+                if not stale_start(record, current) and agent == "codex":
+                    starts.append((record["id"], install or "codex"))
         return {install for ident, install in starts if ident not in finished}
-    except (ValueError, TypeError, KeyError, AttributeError, RecursionError):
+    except (ValueError, TypeError, KeyError, AttributeError, OverflowError, RecursionError):
         return None
+
+
+def codex_idle(label):
+    """Whether the ledger, read now, is known and holds no open dispatch of this Codex install."""
+    busy = open_codex_installs(now())
+    return busy is not None and ("codex" if label == "default" else "codex" + label) not in busy
 
 
 def use_sessions(folder, configs, cache, max_age=MIN_AGE):
     """Fill overdue Codex readings from session files and return the labels served. The caller holds the state lock.
 
-    A delegated run can write its install's session folder, so an install with an open dispatch gives no reading."""
-    served, busy = set(), False  # False: the ledger is not read yet
+    A delegated run can write its install's session folder, so an install with an open dispatch gives no reading. The
+    ledger is read before and after each install's files: `ledger.py start` records a dispatch before its run launches,
+    so a reading that passes the second check was taken before that run could write."""
+    served = set()
     entry = configs.get("codex")
     if entry is None or not feed_on():
         return served
@@ -392,12 +409,10 @@ def use_sessions(folder, configs, cache, max_age=MIN_AGE):
         saved = cache.get("codex", {}).get(label)
         if saved and not overdue(saved, now(), max_age):
             continue
-        if busy is False:
-            busy = open_codex_installs(now())
-        if busy is None or ("codex" if label == "default" else "codex" + label) in busy:
+        if not codex_idle(label):
             continue
         reading = session_reading(entry, label)
-        if (reading is None or overdue(reading, now(), max_age)
+        if (reading is None or not codex_idle(label) or overdue(reading, now(), max_age)
                 or saved and timestamp(reading["measured"]) <= timestamp(saved["measured"])):
             continue
         probe = program_reading(saved)
