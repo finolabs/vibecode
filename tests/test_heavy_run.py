@@ -86,7 +86,7 @@ class HeavyRunBase(unittest.TestCase):
     def lock_path(self):
         return self.root / 'heavy.lock'
 
-    def spawn(self, *cli, wait_held=True, cwd=None, extra_env=None, light=False, setup=''):
+    def spawn(self, *cli, wait_held=True, cwd=None, extra_env=None, light=False, setup='', stderr=None):
         """A real second process running the wrapper, as another repository's agent would; `setup` is extra code
         run before it."""
         pre = ('import sys, pwd, types; sys.path.insert(0, %r); '
@@ -96,7 +96,8 @@ class HeavyRunBase(unittest.TestCase):
                'h.heavy_command = lambda argv: %r; '
                % (str(SCRIPTS), str(self.home), not light))
         code = pre + setup + 'sys.exit(h.main(%r))' % (['--poll', '0.02', *cli],)
-        child = subprocess.Popen([sys.executable, '-c', code], cwd=cwd, env={'PATH': os.environ['PATH'], **(extra_env or {})})
+        child = subprocess.Popen([sys.executable, '-c', code], cwd=cwd, stderr=stderr,
+                                 env={'PATH': os.defpath, **(extra_env or {})})
         self.addCleanup(self.stop, child)
         for _ in range(150 if wait_held else 0):
             if heavy.lock_state() == 'held':
@@ -312,7 +313,7 @@ class HeavyRunTest(HeavyRunBase):
         self.assertFalse(marker.exists())
         lines = err.splitlines()
         self.assertRegex(lines[0], r'^heavy_run: waiting on lock; holder synthetic-holder; waited \d+ s; \d+ s of the '
-                                   r'wait budget left$')
+                                   r'wait budget left; second heavy job (needs both repository codes|must be from a different repository)$')
         self.assertEqual(sum(line.startswith('heavy_run: waiting') for line in lines), 1)  # rate-limited
         self.assertTrue(lines[-1].startswith('no test ran: '), err)
         self.assertEqual(json.loads(self.lock_path().read_text())['deadline'], before['deadline'])
@@ -1150,6 +1151,250 @@ class HeavyRunTest(HeavyRunBase):
         self.assertNotIn('FNL_TEST_SECRET', ''.join(out[1:]))
 
 
+class HeavyMemorySlotsTest(HeavyRunBase):
+    aged = ('actual_source = h.source; '
+            'h.source = lambda *a, **k: dict((d := actual_source(*a, **k)), started=d["started"] - 90); ')
+
+    def repo(self, name, main=None):
+        path = self.home / name
+        command = ['git', '-c', 'user.name=Synthetic', '-c', 'user.email=synthetic@example.com']
+        if main is None:
+            commands = [(*command, 'init', '-q', str(path)),
+                        (*command, '-C', str(path), 'commit', '-qm', 'Create fixture', '--allow-empty')]
+        else:
+            commands = [(*command, '-C', str(main), 'worktree', 'add', '-q', '--detach', str(path))]
+        for argv in commands:
+            subprocess.run(argv, env={'PATH': os.defpath}, capture_output=True, check=True)
+        return path
+
+    def wait_for(self, condition, description):
+        deadline = time.monotonic() + 10
+        while not condition():
+            if time.monotonic() >= deadline:
+                self.fail(description() if callable(description) else description)
+            time.sleep(0.01)
+
+    def start(self, name, repo, *, free=16, light=False, setup='', command=None, age=True):
+        ready, release = self.root / (name + '.ready'), self.root / (name + '.release')
+        if command is None:
+            command = ('import time; from pathlib import Path; Path(%r).touch(); '
+                       'exec("while not Path(%r).exists(): time.sleep(0.01)")' % (str(ready), str(release)))
+        stderr = self.root / (name + '.stderr')
+        with stderr.open('w') as stream:
+            wrapper = self.spawn('run', '--label', name, '--wait-seconds', '25', '--max-seconds', '30', '--',
+                                 sys.executable, '-c', command, cwd=repo, wait_held=False, light=light, stderr=stream,
+                                 setup=('h.read_free_gb = lambda: %r; h.REPORT_SECONDS = 0.05; '
+                                        'h.process_age = lambda pid: 120; ' % free)
+                                 + (self.aged if age else '') + setup)
+
+        def release_command():
+            release.touch()
+            if wrapper.poll() is None:
+                try:
+                    wrapper.wait(timeout=2)
+                except subprocess.TimeoutExpired:
+                    wrapper.terminate()
+
+        self.addCleanup(release_command)
+        return wrapper, ready, release, stderr
+
+    def running(self, job, lock_name):
+        wrapper, ready, _, stderr = job
+        self.wait_for(lambda: ready.exists() or wrapper.poll() is not None, lambda: stderr.read_text().splitlines()[-3:])
+        self.assertTrue(ready.exists(), stderr.read_text())
+        lock = self.root / lock_name
+
+        def published():
+            try:
+                data = json.loads(lock.read_text())
+                return data['pid'] == wrapper.pid
+            except (FileNotFoundError, ValueError):
+                return False
+
+        self.wait_for(published, 'holder record not published for ' + lock_name)
+
+    def waiting(self, job, reason):
+        wrapper, ready, _, stderr = job
+        self.wait_for(lambda: reason in stderr.read_text() or wrapper.poll() is not None or ready.exists(), reason)
+        self.assertIn(reason, stderr.read_text())
+        self.assertFalse(ready.exists())
+
+    def finish(self, job):
+        job[2].touch()
+        self.assertEqual(job[0].wait(timeout=10), 0, job[3].read_text())
+
+    def test_different_repositories_overlap_at_the_memory_floor(self):
+        one, two = self.repo('one'), self.repo('two')
+        first = self.start('first', one)
+        self.running(first, 'heavy.lock')
+        second = self.start('second', two, free=12)
+        self.running(second, 'heavy-2.lock')
+        self.assertIsNone(first[0].poll())
+        with mock.patch.object(heavy, 'process_age', return_value=120):
+            code, out, _ = self.run_cli('status')
+        self.assertEqual(code, 0)
+        self.assertIn('heavy lock: held\n  label: first\n', out)
+        self.assertIn('second heavy lock: held\n  label: second\n', out)
+        self.finish(second)
+        self.finish(first)
+
+    def test_second_waits_for_the_memory_floor_and_for_the_higher_configured_minimum(self):
+        one, two = self.repo('one'), self.repo('two')
+        for free, floor in ((11, 12), (13, 14)):
+            with self.subTest(free=free, floor=floor):
+                first = self.start('first-%d' % free, one)
+                self.running(first, 'heavy.lock')
+                # Let the ordinary gate see the earlier reading, then lower it at the second admission check.
+                setup = ('actual_limits = h.limits; h.limits = lambda: dict(actual_limits(), memory_gb=%d)\n'
+                         'actual_check = h.second_job_wait\n'
+                         'def check(*a):\n    read = h.read_free_gb\n    h.read_free_gb = lambda: %d\n'
+                         '    try: return actual_check(*a)\n    finally: h.read_free_gb = read\n'
+                         'h.second_job_wait = check\n' % (floor if floor > 12 else 3, free))
+                second = self.start('second-%d' % free, two, setup=setup)
+                reason = 'needs 12.0 GB free memory' if floor == 12 else 'memory minimum 14.0 GB exceeds free memory'
+                self.waiting(second, 'second heavy admission: ' + reason)
+                self.finish(first)
+                self.running(second, 'heavy.lock')
+                self.finish(second)
+
+    def test_second_waits_for_the_first_jobs_memory_to_settle(self):
+        one, two = self.repo('one'), self.repo('two')
+        first = self.start('first', one, age=False)
+        self.running(first, 'heavy.lock')
+        second = self.start('second', two)
+        self.waiting(second, 'second heavy job waits until the other job has run for 60 s')
+        self.finish(first)
+        self.running(second, 'heavy.lock')
+        self.finish(second)
+
+    def test_another_worktree_of_the_same_repository_waits(self):
+        repo = self.repo('repo')
+        worktree = self.repo('worktree', main=repo)
+        first = self.start('first', repo)
+        self.running(first, 'heavy.lock')
+        second = self.start('second', worktree)
+        self.waiting(second, 'second heavy job must be from a different repository')
+        self.finish(first)
+        self.running(second, 'heavy.lock')
+        self.finish(second)
+
+    def test_two_waiters_compete_for_one_second_slot(self):
+        one, two, three = (self.repo(name) for name in ('one', 'two', 'three'))
+        first = self.start('first', one)
+        self.running(first, 'heavy.lock')
+        gate = self.root / 'gate'
+        start = ('import time; from pathlib import Path; '
+                 'exec("while not Path(%r).exists(): time.sleep(0.01)"); ' % str(gate))
+        self.addCleanup(gate.touch)
+        contenders = [self.start(name, repo, setup=start) for name, repo in (('second', two), ('third', three))]
+        gate.touch()
+        self.wait_for(lambda: any(job[1].exists() for job in contenders), 'neither waiter started')
+        winner = next(job for job in contenders if job[1].exists())
+        loser = next(job for job in contenders if job is not winner)
+        self.running(winner, 'heavy-2.lock')
+        self.waiting(loser, 'the first and second heavy slots are in use')
+        self.finish(winner)
+        self.running(loser, 'heavy-2.lock')
+        self.finish(loser)
+        self.finish(first)
+
+    def test_light_waits_for_either_remaining_heavy_job(self):
+        one, two, three = (self.repo(name) for name in ('one', 'two', 'three'))
+        for ended in (0, 1):
+            with self.subTest(ended=ended):
+                first = self.start('first-%d' % ended, one)
+                self.running(first, 'heavy.lock')
+                second = self.start('second-%d' % ended, two)
+                self.running(second, 'heavy-2.lock')
+                jobs = (first, second)
+                self.finish(jobs[ended])
+                # An admitted wrapper can still have a pending mark. Exercise the lock check without that shortcut.
+                light = self.start('light-%d' % ended, three, light=True, setup='h.heavy_pending = lambda fd: False; ')
+                self.waiting(light, 'a second heavy job holds the lock' if ended == 0 else 'waiting on lock;')
+                self.finish(jobs[1 - ended])
+                self.running(light, 'light-1.lock')
+                self.finish(light)
+
+    def test_primary_ending_before_the_shared_probe_retries_the_primary(self):
+        one, two = self.repo('one'), self.repo('two')
+        first = self.start('first', one)
+        self.running(first, 'heavy.lock')
+        reached, proceed = self.root / 'reached', self.root / 'proceed'
+        intercept = ('import time\nfrom pathlib import Path\nactual_probe = h.held_exclusively\n'
+                     'def probe(fd):\n    Path(%r).touch()\n'
+                     '    while not Path(%r).exists(): time.sleep(0.01)\n    return actual_probe(fd)\n'
+                     'h.held_exclusively = probe\n' % (str(reached), str(proceed)))
+        second = self.start('second', two, setup=intercept)
+        self.addCleanup(proceed.touch)
+        self.wait_for(reached.exists, 'second waiter did not take the second lock')
+        self.assertEqual(heavy.lock_state('heavy-2.lock'), 'held')
+        self.finish(first)
+        proceed.touch()
+        self.running(second, 'heavy.lock')
+        self.finish(second)
+
+    def test_killed_wrappers_keep_either_slot_with_an_inherited_lock_or_live_group_record(self):
+        one, two, three = (self.repo(name) for name in ('one', 'two', 'three'))
+        for is_second in (False, True):
+            for drop in (False, True):
+                with self.subTest(second=is_second, descriptors_closed=drop):
+                    tag = 'orphan-%d-%d' % (is_second, drop)
+                    first = self.start(tag + '-first', one) if is_second else None
+                    if first:
+                        self.running(first, 'heavy.lock')
+                    name = 'heavy-2.lock' if is_second else 'heavy.lock'
+                    ready, release = self.root / (tag + '.ready'), self.root / (tag + '.release')
+                    command = ('import os, time\nfrom pathlib import Path\n'
+                               + ('os.closerange(3, 256)\n' if drop else '')
+                               + ('Path(%r).touch()\nwhile not Path(%r).exists(): time.sleep(0.01)\n'
+                                  % (str(ready), str(release))))
+                    orphan = self.start(tag, two, command=command)
+                    self.running(orphan, name)
+                    orphan[0].kill()
+                    self.assertEqual(orphan[0].wait(timeout=10), -signal.SIGKILL)
+                    if first:
+                        self.finish(first)
+                    self.assertEqual(heavy.lock_state(name), 'free' if drop else 'held')
+                    light = self.start(tag + '-light', three, light=True)
+                    reasons = {(False, False): 'waiting on lock;', (False, True): 'waiting on orphan;',
+                               (True, False): 'a second heavy job holds the lock',
+                               (True, True): 'a second heavy job started by a stopped wrapper is still running'}
+                    self.waiting(light, reasons[is_second, drop])
+                    release.touch()
+                    self.running(light, 'light-1.lock')
+                    self.finish(light)
+
+    def test_unavailable_second_lock_leaves_heavy_admission_on_the_main_lock(self):
+        one, two = self.repo('one'), self.repo('two')
+        path = self.root / 'heavy-2.lock'
+        refuse_write = ('actual_open = h.open_lock\n'
+                        'def open_main(name=h.LOCK_NAME):\n'
+                        '    if name == h.SECOND_NAME: raise h.Refused("lock location refused")\n'
+                        '    return actual_open(name)\nh.open_lock = open_main\n')
+        for condition in ('missing', 'unsafe', 'refused'):
+            with self.subTest(lock=condition):
+                if path.exists():
+                    path.unlink()
+                if condition != 'missing':
+                    path.touch(mode=0o600)
+                    if condition == 'unsafe':
+                        path.chmod(0o644)
+                setup = refuse_write if condition != 'unsafe' else ''
+                first = self.start(condition + '-first', one, setup=setup)
+                self.running(first, 'heavy.lock')
+                second = self.start(condition + '-second', two, setup=setup)
+                self.waiting(second, 'waiting on lock;')
+                self.finish(first)
+                self.running(second, 'heavy.lock')
+                self.finish(second)
+                light = self.start(condition + '-light', one, light=True, setup=setup)
+                if condition == 'unsafe':
+                    self.waiting(light, 'the second heavy lock cannot be checked')
+                    path.chmod(0o600)
+                self.running(light, 'light-1.lock')
+                self.finish(light)
+
+
 class LightPressureFallbackTest(HeavyRunBase):
     def admission(self, free, *, light=True, slots=True, minimum=3, swapped=lambda now: 0,
                   command=('go', 'test', './pkg')):
@@ -1750,7 +1995,7 @@ class LightSlotTest(HeavyRunBase):
     def test_status_shows_light_slots_and_a_waiting_heavy_job(self):
         import fcntl
         text = self.run_cli('status')[1]
-        self.assertIn('heavy lock: free\nlight slots: 0 of 3 in use\nheavy job waiting: no\n', text)
+        self.assertIn('heavy lock: free\nsecond heavy lock: free\nlight slots: 0 of 3 in use\nheavy job waiting: no\n', text)
         self.take('heavy.lock', fcntl.LOCK_SH)
         slot = self.take('light-2.lock', fcntl.LOCK_EX)
         now = int(time.time())
@@ -1759,7 +2004,7 @@ class LightSlotTest(HeavyRunBase):
         self.take('heavy-intent.lock', fcntl.LOCK_SH)  # heavy waiters hold the intent lock shared
         with mock.patch.object(heavy, 'process_age', return_value=0):
             text = self.run_cli('status')[1]
-        self.assertIn('heavy lock: free\nlight slots: 1 of 3 in use\nlight slot 2:\n  label: beta\n', text)
+        self.assertIn('heavy lock: free\nsecond heavy lock: free\nlight slots: 1 of 3 in use\nlight slot 2:\n  label: beta\n', text)
         for part in ('repo: demo', 'dispatch: d-1', 'command: python3', 'heavy job waiting: yes'):
             self.assertIn(part, text)
         self.assertNotIn(str(self.home), text)

@@ -1163,7 +1163,7 @@ class SharedSandboxTest(SandboxFixture):
         # Security B4 (round 3): the runtime's subtree grant must never become a folder's, so a missing name is
         # created as a private regular file, and `<name>/*` keeps the file writable but denies replacing it.
         self.config()
-        names = ('heavy.lock', 'heavy-intent.lock', *('light-%d.lock' % index for index in range(1, 7)))
+        names = ('heavy.lock', 'heavy-2.lock', 'heavy-intent.lock', *('light-%d.lock' % index for index in range(1, 7)))
         for name in names:
             with contextlib.suppress(FileNotFoundError):
                 (self.root / name).unlink()
