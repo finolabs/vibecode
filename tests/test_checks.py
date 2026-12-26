@@ -995,7 +995,8 @@ class ChecksRunTest(unittest.TestCase):
         self.assertEqual(code, 1, err)
         self.assertEqual(self.marked(), [])  # the light check waited for the lock and never started
         self.assertNotIn('outside the heavy-job lock', out)
-        self.assertIn('another heavy job holds the lock (holder: other job', waited[0])
+        self.assertIn('no test ran: another heavy job holds the lock; light run beside a heavy job needs a valid heavy '
+                      'holder record (holder: other job', waited[0])
         self.assertIn('check unit failed with exit code 75', out)
         release()
         code, out, err = attempt()

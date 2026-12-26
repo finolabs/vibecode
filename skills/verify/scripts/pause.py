@@ -177,8 +177,15 @@ def heavy_facts():
             if orphan:
                 blocked.append('a job from a stopped wrapper is still running')
                 lines.append(f'{title}: free, but a job from a stopped wrapper is still running')
+            elif name == heavy_run.SECOND_NAME and heavy_run.lights_beside():
+                lines.append(title + heavy_run.SHARED_BY_LIGHTS)
             else:
                 lines.append(f'{title}: free')
+    lights = sum(heavy_run.slot_held(index) for index in range(1, heavy_run.SLOT_MAX + 1))
+    if lights:
+        held += lights
+        blocked.append('%d light run%s still running' % (lights, ' is' if lights == 1 else 's are'))
+        lines.append('light slots in use: %d' % lights)
     processes = heavy_run.waiting_count()
     if processes is None:
         unknown.append('waiting: unknown')

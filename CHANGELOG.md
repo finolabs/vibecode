@@ -6,6 +6,8 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 ### Changed
 
+- Light test runs can start beside one heavy job of a different repository once that job has run for 60 seconds, the load is at or below the light limit and at least 12 GB is free, or the configured minimum if higher. A waiting heavy job still stops new light runs, unless it only waits for the running job of its own repository. `heavy_run.py status` and `pause.py status` show these runs. [Heavy memory slots](docs/specs/heavy-memory-slots.md)
+- A run that asks `heavy_run.py` for more than 15 minutes (`--max-minutes`, or `--max-minutes-each` for a batch) counts as a heavy job, whatever its command, and one printed line says why. A run that gives no time keeps its class. Development build commands ask for 30 minutes, so they now run as heavy jobs. [Heavy memory slots](docs/specs/heavy-memory-slots.md)
 - Heavy-job load limits and light slots now default to values based on logical CPU count. Saved limits still take precedence. Status and doctor show the effective limits with their sources.
 - Only gateway installs marked `"local": true` in the decision matrix have one machine-wide dispatch slot. Remote gateways use the regular project and family slots.
 - Before a unit's first dispatch, coordinators are advised to list the tasks that can run together and start them up to the free-slot count.
