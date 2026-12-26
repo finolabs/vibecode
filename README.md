@@ -79,7 +79,7 @@ codex plugin add finolabs-vibecode@finolabs
 **Antigravity** (in a terminal):
 
 ```bash
-agy plugin install https://github.com/finolabs/vibecode/tree/v0.4.4
+agy plugin install https://github.com/finolabs/vibecode/tree/v0.4.5
 ```
 
 ## How a change flows
@@ -138,8 +138,8 @@ You were given this repository's link to install it for the user. Follow these s
    | --- | --- |
    | Claude Code | `claude plugin marketplace add finolabs/plugins`, then `claude plugin install finolabs-vibecode@finolabs` |
    | Codex | `codex plugin marketplace add finolabs/plugins`, then `codex plugin add finolabs-vibecode@finolabs` |
-   | Antigravity | `agy plugin install https://github.com/finolabs/vibecode/tree/v0.4.4` |
-   | Other agents | `npx skills add https://github.com/finolabs/vibecode/tree/v0.4.4 -a <agent>` |
+   | Antigravity | `agy plugin install https://github.com/finolabs/vibecode/tree/v0.4.5` |
+   | Other agents | `npx skills add https://github.com/finolabs/vibecode/tree/v0.4.5 -a <agent>` |
 
 5. **Verify** that `claude plugin list`, `codex plugin list` or `agy plugin list` shows `finolabs-vibecode`. Report the command output to the user, and report any failure as it is.
 6. **Hand over to the user.** Plugins load when a session starts. Tell the user, in one message and in this order: open a new session; type `/finolabs-vibecode:help` (`$help` on Codex); then `/setup` (`$setup` on Codex), and `/setup project` in a repository. Only the user can start these, because setup interviews them before it writes host config and instructions. Tell them `/setup instructions` (choose user scope for their working contract) comes after their first result, or right after setup on Codex.
@@ -266,7 +266,7 @@ Codex runs a plugin's hooks only after you trust them: open `/hooks` once in a n
 ### Antigravity
 
 ```bash
-agy plugin install https://github.com/finolabs/vibecode/tree/v0.4.4
+agy plugin install https://github.com/finolabs/vibecode/tree/v0.4.5
 ```
 
 The following distinguishes shipped support from live delivery; local tests do not prove a host ran a hook.
@@ -290,7 +290,7 @@ See [context snapshot](docs/specs/context-snapshot.md), [compaction delivery](do
 ### Single skills, any agent
 
 ```bash
-npx skills add https://github.com/finolabs/vibecode/tree/v0.4.4
+npx skills add https://github.com/finolabs/vibecode/tree/v0.4.5
 ```
 
 The installer lists the skills to choose from; `--skill <name>` takes one directly and `-a <agent>` picks the agent. It copies editable files into your project (or, with `-g`, for every project); to move to a newer release, run the command again with its tag. The plugin path also carries the agents, the session hook and the Antigravity rule, which single-skill installs leave out.
@@ -483,12 +483,18 @@ One engineering practice for AI coding agents, packaged as a single plugin with 
 
 The [0.2.0 changes](CHANGELOG.md#020---2026-11-08) include [review roles, the navigator and verification receipts](docs/specs/agent-roles.md), [setup modes and companions](docs/specs/setup-restructure.md), [run hygiene](docs/specs/run-hygiene.md), [work records](docs/specs/work-tracking.md), [quota on demand](docs/specs/quota-on-demand.md) and [parallel slots](docs/specs/parallel-instances.md). [`route_task.py`](scripts/route_task.py) prints the budget and run form for the tier and effort of the first candidate the resolver (`decision_matrix.py resolve` or `route_pick.py pick`) printed; the resolver alone decides models, efforts and order.
 
+Release 0.4.5 ([release record](docs/specs/release-0.4.5.md)):
+
+- **Light tests beside the last heavy job.** Light test runs can start beside the only running heavy job of another repository, whichever of the two heavy locks it holds. A light run that gives no time stops after 15 minutes. See [machine-wide slots](docs/specs/heavy-memory-slots.md).
+- **Auto-merge for the release pull request.** Where you turned auto-merge on, it also merges the release pull request once the merge check passes. The tag and the publication still wait for you.
+- **Smaller fixes.** Codex quota is not read from session files that a running delegated run could write. Shortened output masks a session id stored under a sensitive name. The local merge check follows a link between `AGENTS.md` and `CLAUDE.md`.
+
 Release 0.4.4 ([release record](docs/specs/release-0.4.4.md)):
 
 - **Version reviews.** The gate, router and brief use the whole version to determine review kinds. A qualifying earlier code approval can cover reviewed commits and leave only the fix for the next code review.
 - **Sandbox and setup.** The shared sandbox accepts the protected macOS search path and a Codex configuration shared with another recorded install. Setup can update instructions for more recorded installs, and the doctor checks whether the auto gate loads on the hook launcher's Python.
 - **Delegation and verification.** Dispatch refusals name the cause. Routing respects quota exhaustion even when a run can be accepted. Verification reports waits and tests that hit its time limit.
-- **Machine-wide slots.** A second heavy job can run from another repository after 60 seconds if at least 12 GB is free, or the configured minimum if higher. Light test runs can start beside one heavy job on the same conditions. A run that asks for more than 15 minutes counts as a heavy job, and a light run that gives no time stops after 15. A local gateway install has one open dispatch across projects. See [machine-wide slots](docs/specs/heavy-memory-slots.md) for the current rules.
+- **Machine-wide slots.** A second heavy job can run from another repository after 60 seconds if at least 12 GB is free, or the configured minimum if higher. Light test runs can start beside one heavy job on the same conditions. A run that asks for more than 15 minutes counts as a heavy job. A local gateway install has one open dispatch across projects. See [machine-wide slots](docs/specs/heavy-memory-slots.md) for the current rules.
 - **Machine limits.** Heavy-job load limits and light slots default to values based on the logical CPU count. Saved limits still take precedence.
 - **Default setup.** One yes also covers auto-merge, review posting, the same-family security fallback and the afk permissions, each listed with its condition and how to turn it off. An upgrade turns none of them on.
 - **Run names and reasons.** Delegated run names start with a shape for the model. Closing a run as failed, or accepting it without a receipt, records why.
@@ -774,7 +780,7 @@ Start any of them with `/setup` (on Codex, also `$setup instructions` right afte
 
 Published by [FINOLABS](https://github.com/finolabs) and listed in its plugin catalog, [finolabs/plugins](https://github.com/finolabs/plugins). Maintained by [Fioenix](https://github.com/fioenix).
 
-It targets Claude Code, Codex and Antigravity from one `skills/` folder, and can hand tasks to ZCode. Release documented here: **0.4.4** (phase 0, under the `versioning` rules). See the [release record](docs/specs/release-0.4.4.md) for release evidence and [GitHub](https://github.com/finolabs/vibecode/releases) for published releases.
+It targets Claude Code, Codex and Antigravity from one `skills/` folder, and can hand tasks to ZCode. Release documented here: **0.4.5** (phase 0, under the `versioning` rules). See the [release record](docs/specs/release-0.4.5.md) for release evidence and [GitHub](https://github.com/finolabs/vibecode/releases) for published releases.
 
 ## Contributing
 
