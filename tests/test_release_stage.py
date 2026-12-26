@@ -23,7 +23,7 @@ SCALE = {
 
 class ReleaseStageTest(unittest.TestCase):
     def setUp(self):
-        self.repo = VersionRepository(self)
+        self.repo = VersionRepository(self, {"CLAUDE.md": "Diagram sources: static\n"})
         self.repo.settings()
         self.hosted_head = self.repo.base
         self.enterContext(patch.object(Path, "cwd", return_value=self.repo.root))
