@@ -198,7 +198,9 @@ The 0.4.2 compaction upgrade notes bring the release scenario measurement and ce
 
 The 0.4.4 note on the Default setup raises the release scenario ceiling from 17,219.5 to 17,248.5.
 
-The 0.4.4 note on ledger cause words raises it from 17,248.5 to 17,284.25, after the note on additional installs was shortened. The delegated code review scenario stays under its ceiling because repeated ledger text was cut.
+The 0.4.4 note on ledger cause words raises it from 17,248.5 to 17,284.25, after the note on additional installs was shortened. The combined delegated code review scenario measures 44,413.25 tokens, and its ceiling matches that measurement.
+
+With the 0.4.4 matrix default upgrade notes in the same release entry, the combined release scenario measures 17,391.75 tokens. Its ceiling matches that measurement.
 
 ## CI follow-up
 

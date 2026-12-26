@@ -20,6 +20,8 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 ### Changed
 
+- Codex implementation at level 2 defaults to Terra at medium. Codex security review at level 5 defaults to Sol at high, and the Astra review pin applies only to code review.
+- Codex mechanical work at levels 1–2 defaults to Luna at medium. Antigravity defaults to Helium at medium for level-1 implementation and levels 1–2 of docs review and mechanical work. Updates preserve saved matrices and their explicit choices.
 - The hosted `merge-check` status can count an owner exception. Add `.github/merge-check-owner` to the default branch with one GitHub user ID; exceptions by that account then count there, and into that branch the local tools ask for the same ID beside your `gh` login. The status says that it cannot see the local ledger, and you still merge by hand. Without the file nothing changes. [Hosted exceptions](docs/specs/hosted-exceptions.md)
 - `merge_check.py --ci-context` exits 4 when a review counts on an owner exception. The workflow then runs `--recheck` right before it posts success.
 - This repository's `Merge check` workflow has no manual start. A comment on the pull request starts a new check.
