@@ -47,6 +47,7 @@ SESSION_FILE = re.compile(r"rollout-.*\.jsonl", re.S)
 SESSION_FILES = 3
 SESSION_CHANGED = 5 * 3600
 SESSION_TAIL = 256 * 1024
+LEDGER_LIMIT = 16 * 1024 * 1024  # as parallel_slots.py
 RESET_DRIFT = timedelta(minutes=10)
 NAMES = {"agy": {"gemini", "argon", "claude-gpt", "other"},
          "claude": {"session", "week-all", "week-model", "other"}, "codex": {"codex"}}
@@ -340,15 +341,60 @@ def resets_differ(reading, probe, current):
                for live in probe["groups"] if timestamp(live["reset_time"]) > current)
 
 
+def stale_start(record, current):
+    """The ledger's own rule (`parallel_slots._stale`): past its budget plus a third, at least 10 minutes. A start
+    without a usable budget or time is never stale."""
+    budget, started = record.get("budget_min"), record.get("ts")
+    if type(budget) is not int or budget <= 0:
+        return False
+    try:
+        minutes = (current - datetime.fromisoformat(started)).total_seconds() / 60
+    except (ValueError, TypeError):  # also a time without a zone
+        return False
+    return minutes > max(budget * 4 / 3, budget + 10)
+
+
+def open_codex_installs(current):
+    """The Codex installs with an open dispatch in the ledger, or None when it cannot be read. No ledger, no dispatch."""
+    try:
+        raw = dr.read_data("ledger.jsonl", LEDGER_LIMIT)
+    except FileNotFoundError:
+        return set()
+    except (OSError, ValueError):
+        return None
+    try:
+        starts, finished = [], set()
+        for line in raw.decode("utf-8").split("\n"):
+            if not line.strip():
+                continue
+            record = json.loads(line, object_pairs_hook=unique_keys)
+            event = record["event"]
+            if event in ("start", "finish") and not isinstance(record["id"], str):
+                return None
+            if event == "finish":
+                finished.add(record["id"])
+            elif event == "start" and record["agent"] == "codex" and not stale_start(record, current):
+                starts.append((record["id"], record.get("install") or "codex"))
+        return {install for ident, install in starts if ident not in finished}
+    except (ValueError, TypeError, KeyError, AttributeError, RecursionError):
+        return None
+
+
 def use_sessions(folder, configs, cache, max_age=MIN_AGE):
-    """Fill overdue Codex readings from session files and return the labels served. The caller holds the state lock."""
-    served = set()
+    """Fill overdue Codex readings from session files and return the labels served. The caller holds the state lock.
+
+    A delegated run can write its install's session folder, so an install with an open dispatch gives no reading."""
+    served, busy = set(), False  # False: the ledger is not read yet
     entry = configs.get("codex")
     if entry is None or not feed_on():
         return served
     for label in entry["configs"]:
         saved = cache.get("codex", {}).get(label)
         if saved and not overdue(saved, now(), max_age):
+            continue
+        if busy is False:
+            busy = open_codex_installs(now())
+        if busy is None or ("codex" if label == "default" else "codex" + label) in busy:
             continue
         reading = session_reading(entry, label)
         if (reading is None or overdue(reading, now(), max_age)

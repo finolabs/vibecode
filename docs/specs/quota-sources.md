@@ -44,4 +44,5 @@ The "Quota probe" section of `PRIVACY.md`, the help pages and `check.md` say the
 - A group of the last program reading that is still live and has no counterpart in the session line also starts the program.
 - A session line whose `limit_id` is not `codex` gives no reading, because another limit's numbers never stand for the plan's. A session file that others can write is refused, as its folders are.
 - A last line without its newline is still being written and is passed over, as is a `token_count` line whose `rate_limits` is null.
+- An install with an open dispatch in the ledger gives no session reading, because that run can write the install's session folder. An unreadable ledger counts as an open dispatch; a missing one, a finished dispatch and a stale one by the ledger's rule do not.
 - For fallback evidence on Codex, run the reading with `FNL_QUOTA_FEED=off`, so that the program answers.

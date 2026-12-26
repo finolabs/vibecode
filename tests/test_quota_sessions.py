@@ -312,6 +312,74 @@ class ProbeAgreementTest(SessionFixture):
             self.assertEqual(self.read()[1], 1)
 
 
+class OpenDispatchTest(SessionFixture):
+    """A delegated run can write its install's session folder, so an open dispatch stops that source."""
+
+    def ledger(self, *records):
+        path = self.root / "ledger.jsonl"
+        path.write_text("".join((r if isinstance(r, str) else json.dumps(r)) + "\n" for r in records))
+        path.chmod(0o600)
+
+    def start(self, ident="d1", age=60, **fields):
+        return {"event": "start", "id": ident, "ts": (self.now - qp.timedelta(seconds=age)).isoformat(),
+                "agent": "codex", "budget_min": 30, **fields}
+
+    def test_an_open_dispatch_stops_only_its_own_installs_session_reading(self):
+        homes = self.homes(1)
+        self.entry["configs"].update(homes)
+        self.configure({"codex": self.entry})
+        self.session(self.line(primary=self.bucket(20.0)))
+        self.session(self.line(primary=self.bucket(70.0)), home=Path(homes["alt0"]))
+        for record, sources in ((self.start(), {"default": "codex-rate-limits", "alt0": "session"}),
+                                (self.start(install="codexalt0"), {"default": "session", "alt0": "codex-rate-limits"}),
+                                (self.start(agent="claude"), {"default": "session", "alt0": "session"})):
+            with self.subTest(record=record):
+                (self.root / "state/quota/quota.json").unlink(missing_ok=True)
+                self.ready()
+                self.ledger(record)
+                self.read()
+                self.assertEqual({label: self.saved(label)["source"] for label in sources}, sources)
+
+    def test_status_takes_no_session_reading_during_an_open_dispatch(self):
+        self.session(self.line())
+        self.ledger(self.start())
+        self.assertIn("no reading", self.cli("status"))
+
+    def test_finished_and_stale_dispatches_do_not_count(self):
+        sys.path.insert(0, str(tq.ROOT / "skills/delegate/scripts"))
+        import parallel_slots
+        finish = {"event": "finish", "id": "d1"}
+        zone = qp.timezone(qp.timedelta(hours=7))
+        local = (self.now - qp.timedelta(minutes=41)).astimezone(zone).isoformat()
+        for records, started in (([self.start(), finish], 0), ([self.start(), finish, self.start("d2")], 1),
+                                 ([self.start(age=41 * 60)], 0), ([self.start(age=39 * 60)], 1),
+                                 ([self.start(ts=local)], 0), ([self.start(ts=local[:19])], 1),
+                                 ([self.start(age=90000, budget_min=None)], 1), ([self.start(ts=None)], 1)):
+            with self.subTest(records=records):
+                (self.root / "state/quota/quota.json").unlink(missing_ok=True)
+                self.ready()
+                self.session(self.line())
+                self.ledger(*records)
+                self.assertEqual(self.read()[1], started)
+                for record in records:
+                    self.assertEqual(qp.stale_start(record, self.now), parallel_slots._stale(record, self.now))
+
+    def test_an_unreadable_ledger_counts_as_an_open_dispatch(self):
+        for text in ("{", "[]", '{"event": "start", "id": 7, "agent": "codex"}', '{"event": "start", "event": "keep"}',
+                     json.dumps(self.start(install=["codex"])), "[" * 100_000):
+            with self.subTest(text=text[:40]):
+                (self.root / "state/quota/quota.json").unlink(missing_ok=True)
+                self.ready()
+                self.session(self.line())
+                self.ledger(text)
+                self.assertEqual(self.read()[1], 1)
+        (self.root / "ledger.jsonl").unlink()
+        (self.root / "ledger.jsonl").symlink_to(self.base / "elsewhere.jsonl")
+        (self.root / "state/quota/quota.json").unlink(missing_ok=True)
+        self.ready()
+        self.assertEqual(self.read()[1], 1)
+
+
 class RoutingAndEvidenceTest(SessionFixture):
     def test_routing_and_dispatch_refresh_read_the_session_files(self):
         sys.path.insert(0, str(tq.ROOT / "skills/delegate/scripts"))
