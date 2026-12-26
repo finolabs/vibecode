@@ -1333,6 +1333,58 @@ class HeavyMemorySlotsTest(HeavyRunBase):
         self.running(second, 'heavy.lock')
         self.finish(second)
 
+    def main_pair(self):
+        """One start's own descriptors of the main lock, as `run` opens them; returns the one that takes the lock."""
+        fd = heavy.open_lock()
+        self.addCleanup(os.close, fd)
+        twin = heavy.open_twin(fd, heavy.LOCK_NAME)
+        self.addCleanup(os.close, twin)
+        return twin
+
+    def test_a_start_refused_by_a_main_holder_without_a_record_leaves_the_second_lock_untouched(self):
+        # The main holder is still in admission. The other start runs inside that admission, and the holder looks at
+        # the second lock at the moment the other start tries to take it, or after its attempt when it never does.
+        config, first, other = heavy.limits(), self.main_pair(), self.main_pair()
+        actual_wait, actual_try = heavy.primary_wait, heavy.try_exclusive
+        looks, refused = [], []
+
+        def admission(*args):
+            def attempt(fd):
+                taken = actual_try(fd)
+                if os.path.samestat(os.fstat(fd), os.stat(self.root / 'heavy-2.lock')):
+                    looks.append(actual_wait(*args))
+                return taken
+
+            with mock.patch.object(heavy, 'try_exclusive', attempt):
+                refused.append(heavy.take_heavy(other, config, None, True))
+            return looks[0] if looks else actual_wait(*args)
+
+        (self.root / 'heavy-2.lock').touch(mode=0o600)
+        with mock.patch.object(heavy, 'primary_wait', admission):
+            admitted = heavy.take_heavy(first, config, None, True)
+        self.assertEqual(admitted, (None, None, None), 'the main holder gave way')
+        self.assertEqual(looks, [], 'the refused start tried the second lock')
+        self.assertEqual(refused, [(heavy.HEAVY_HELD + '; second heavy job needs a valid heavy holder record', 'lock', None)])
+
+    def test_a_start_that_cannot_be_second_still_names_the_state_of_the_second_lock(self):
+        config, first, other = heavy.limits(), self.main_pair(), self.main_pair()
+        self.assertTrue(heavy.try_exclusive(first))
+        child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(30)'], start_new_session=True)
+        self.addCleanup(self.stop, child)
+        fd, twin = heavy.second_lock_pair()
+        self.addCleanup(os.close, fd)
+        self.addCleanup(os.close, twin)
+        heavy.record(fd, heavy.source('second', ['sleep'], 30, child=child.pid, heavy=True))
+        orphan = 'a second heavy job started by a stopped wrapper is still running'
+        self.assertEqual(heavy.take_heavy(other, config, None, True), (orphan, 'orphan', None))
+        self.assertTrue(heavy.try_exclusive(twin))
+        self.assertEqual(heavy.take_heavy(other, config, None, True),
+                         ('the first and second heavy slots are in use', 'lock', None))
+        (self.root / 'heavy-2.lock').chmod(0o644)
+        self.assertEqual(heavy.take_heavy(other, config, None, True), (heavy.HEAVY_HELD, 'lock', None))
+        heavy.fcntl.flock(first, heavy.fcntl.LOCK_SH)
+        self.assertEqual(heavy.take_heavy(other, config, None, True), (heavy.LIGHT_HELD, 'lock', None))
+
     def test_killed_wrappers_keep_either_slot_with_an_inherited_lock_or_live_group_record(self):
         one, two, three = (self.repo(name) for name in ('one', 'two', 'three'))
         for is_second in (False, True):
