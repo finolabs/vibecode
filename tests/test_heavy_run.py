@@ -1641,6 +1641,40 @@ class LightSlotTest(HeavyRunBase):
                 self.assertEqual(err.count('counts as a heavy job'), 1 if minutes else 0)
                 self.assertIn(line if minutes else '', err)
 
+    def test_a_run_that_gives_no_time_gets_the_limit_of_its_class(self):
+        cases = (  # heavy command, saved limit, options, the minutes the run may take
+            (False, None, (), 15), (False, 80, (), 15), (False, 10, (), 10), (False, 10, ('--max-minutes', '12'), 12),
+            (True, None, (), 90), (True, 80, (), 80), (True, 10, (), 10), (True, None, ('--max-minutes', '12'), 12))
+        for marked, saved, options, minutes in cases:
+            for batch in (False, True):
+                with self.subTest(heavy=marked, saved=saved, options=options, batch=batch):
+                    self.classify = lambda argv: marked
+                    (self.root / 'host.md').write_text('## Heavy jobs\n- Max job minutes: %d\n' % saved if saved else '')
+                    spans, real = [], heavy.supervise
+
+                    def supervise(child, started, limit, *rest):
+                        spans.append(limit - started)
+                        return real(child, started, limit, *rest)
+                    with mock.patch.object(heavy, 'supervise', supervise):
+                        seen, err = self.classes(*(name.replace('minutes', 'minutes-each') if batch else name
+                                                   for name in options), batch=batch)
+                    self.assertEqual([round(span / 60, 3) for span in spans], [minutes])
+                    self.assertEqual(seen, ['heavy' if marked else 'light'])
+                    self.assertNotIn('counts as a heavy job', err)
+
+    def test_a_light_run_stopped_by_its_default_names_the_option(self):
+        sleep = ('--', sys.executable, '-c', 'import time; time.sleep(30)')
+        with mock.patch.object(heavy, 'LIGHT_MINUTES', 0.005):
+            code, _, err = self.run_cli('run', '--wait-seconds', '5', *sleep)
+            self.assertEqual(code, 124, err)
+            self.assertIn('the limit of a light run that gives no time; --max-minutes sets another one', err)
+            for options in (('--max-seconds', '0.2'), ('--total-seconds', '0.2')):  # the caller's own limit stopped it
+                with self.subTest(options=options):
+                    code, _, err = self.run_cli('run', '--wait-seconds', '5', *options, *sleep)
+                    self.assertEqual(code, 124, err)
+                    self.assertIn('stopped after the maximum run time', err)
+                    self.assertNotIn('--max-minutes', err)
+
     def test_a_command_the_list_marks_heavy_stays_heavy_without_the_line(self):
         self.classify = lambda argv: True
         for options in ((), ('--max-minutes', '15'), ('--max-minutes', '80')):
@@ -2473,6 +2507,15 @@ class BatchTest(HeavyRunBase):
         self.assertRegex(out, r'(?m)^=== batch_slow rc=124 [0-9.]+s TIMEOUT$')
         self.assertRegex(out, r'(?m)^=== batch_ok rc=0 [0-9.]+s OK$')
         self.assertRegex(out, r'(?m)^=== batch: 2 modules, 1 OK, 0 FAILED, 1 TIMEOUT, 0 NOT RUN')
+
+    def test_a_light_module_stopped_by_the_default_names_the_option(self):
+        self.classify = lambda argv: False
+        with mock.patch.object(heavy, 'LIGHT_MINUTES', 0.02):
+            for options, named in (((), 1), (('--max-seconds-each', '0.5'), 0), (('--max-seconds', '0.5'), 0)):
+                with self.subTest(options=options):
+                    _, out, err = self.batch('batch_slow', options=options)
+                    self.assertRegex(out, r'(?m)^=== batch_slow rc=124 [0-9.]+s TIMEOUT$')
+                    self.assertEqual(err.count('a light run that gives no time; --max-minutes-each sets'), named)
 
     def test_all_passing_exits_zero(self):
         code, out, _ = self.batch('batch_ok', 'batch_ok')
