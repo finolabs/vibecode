@@ -83,8 +83,8 @@ The skill folders and their purposes match the README.
 | Preview Git excludes, local config, shared ignore removals or stale hook repair | Git in `/setup project` or `/setup git` | `/setup doctor` reports Git findings |
 | Assign review or planning roles, or set the rework limit | `/setup delegation` | |
 | Allow the provider to review saved instructions during setup checks | `/setup allow instruction checks` | Its own approval |
-| Set up review posting or same-family security fallback | `/setup project` | Each has its own approval |
-| Let a pull request that passes `merge_check.py` merge without asking you | `/setup auto-merge` (off by default; user scope or this repository, which wins) | |
+| Set up review posting or same-family security fallback | `/setup project` | Default lists them on its one screen; in Advanced each has its own approval |
+| Let a pull request that passes `merge_check.py` merge without asking you | `/setup auto-merge` (off until your yes there or to a Default screen that lists it; user scope or this repository, which wins) | |
 | Record where this repository's tests will run: the full suite at the release head in version flow, or the ordinary deferred or per-task checks elsewhere; hosted CI as a runner | `/setup release` (two project keys, each after a yes; `project_progress.py settings --show release` prints them; `verify`'s checkpoint tests still apply, whatever the value) | |
 | Gather units on one release branch or use a local development build | `/setup release` for this repository, or user setup for defaults. `dev_build.py show` reads settings and approvals. | |
 | Set Full or Light unit reviews or tests on request | Advanced in `/setup release`; `project_progress.py settings --show release` shows the saved policy | |

@@ -8,6 +8,7 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 ### Changed
 
+- The Default setup gives agents the most autonomy that can work on the machine. Its one yes now also covers auto-merge into the default branch, review posting, the same-family security fallback and the afk permissions with their native deny rules and decision excerpts. The screen names each one, what it allows, its condition and how to turn it off. Auto-merge and the fallback need a second model family that can review. An upgrade turns nothing on; run `/setup` and choose Default. Usage metrics keep their own question, and work without you still starts only with `/afk start`. [Default means fast, cheap and autonomous](docs/specs/default-autonomy.md)
 - A second heavy job can run for a different repository once the first has run for 60 seconds and at least 12 GB is free, or the configured minimum if higher. Light jobs still wait for either heavy job. Each gateway install allows one open dispatch across projects, and routing skips a busy install.
 
 ### Fixed
