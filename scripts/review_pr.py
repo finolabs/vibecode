@@ -585,15 +585,20 @@ def rulings(body):
 
 def rulings_problem(body, head, state, verdict="REWORK"):
     """None when the report at `head` rules exactly the open ids of `state` (`kind_state`), each line valid,
-    `does not hold` only for a source at the same head and, for an `APPROVE`, no id left blocking; else a fixed
-    reason."""
+    `does not hold` only for a source at the same head and, for an `APPROVE`, no id left blocking; else a reason
+    with only validated ids from the report or its history."""
     if state["unresolved"]:
         return "an earlier REWORK of this kind has no readable blocker ids; the owner must reconcile it first"
     found = rulings(body)
     if found is None:
         return "an item under `### Earlier findings` is malformed or repeated"
-    if set(found) != set(state["open"]):
-        return "the rulings under `### Earlier findings` are not exactly the open earlier ids"
+    expected = state["open"].keys()
+    if found.keys() != expected:
+        reason = "the rulings under `### Earlier findings` are not exactly the open earlier ids"
+        for label, ids in (("missing", expected - found.keys()), ("extra", found.keys() - expected)):
+            if ids:
+                reason += f"; {label}: " + ", ".join(f"{cid}#B{k}" for cid, k in sorted(ids))
+        return reason
     if any(ruling == "does not hold" and state["open"][key] != head for key, (ruling, _, _) in found.items()):
         return "`does not hold` is allowed only on a same-head retry"
     if understated(verdict, body, found):

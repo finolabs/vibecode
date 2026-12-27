@@ -438,6 +438,11 @@ else:
 
         def body(*ids, verdict="fixed"):
             return BODY + "### Earlier findings\n" + "".join(f"- {i}: {verdict}; High; blocking; seen\n" for i in ids)
+        self.assertEqual(self.refused(body("901#B1", "900#B3", "901#B2")),
+                         "refused: the rulings under `### Earlier findings` are not exactly the open earlier ids"
+                         "; missing: 900#B1, 900#B2; extra: 900#B3, 901#B1, 901#B2\n")
+        self.assertIn("missing: 900#B2", self.refused(body("900#B1")))
+        self.assertIn("extra: 900#B3", self.refused(body("900#B1", "900#B2", "900#B3")))
         for wrong in (body("900#B1"), body("900#B1", "900#B1", "900#B2"), body("900#B1", "900#B2", "900#B3"),
                       body("900#B1", "901#B1"), body("900#B1", "900#B2", "901#B1"), BODY,
                       body("900#B1", "900#B2").replace("blocking; seen", "later; seen"),
