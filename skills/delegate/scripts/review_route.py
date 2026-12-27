@@ -99,8 +99,8 @@ def resolve_ref(git, common, ref="HEAD", depth=0):
             return value
         raise ValueError("invalid ref")
     try:
-        for line in bounded(common / "packed-refs").decode().splitlines():
-            if line.endswith(" " + ref) and OID.fullmatch(line[:40]):
+        for line in bounded(common / "packed-refs").decode().split("\n"):
+            if line[40:] == " " + ref and OID.fullmatch(line[:40]):
                 return line[:40]
     except FileNotFoundError:
         pass

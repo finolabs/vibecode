@@ -891,8 +891,8 @@ def branch_head(review_route, git_dir, common):
             return value
         raise ValueError("invalid ref")
     try:
-        for line in review_route.bounded(common / "packed-refs").decode("utf-8").splitlines():
-            if line.endswith(" " + ref) and re.fullmatch(r"[0-9a-f]{40}", line[:40]):
+        for line in review_route.bounded(common / "packed-refs").decode("utf-8").split("\n"):
+            if line[40:] == " " + ref and re.fullmatch(r"[0-9a-f]{40}", line[:40]):
                 return line[:40]
     except FileNotFoundError:
         pass

@@ -2713,14 +2713,18 @@ def tied_commits(pr, review_route, objects):
         return route_git(objects, argv, codes)
 
     merge_base = git("merge-base", base, head)[1].strip()
-    raw = git("log", "--format=%H%x1f%P%x1f%ct%x1f%B%x1e", "--max-count=%d" % (ROUTE_COMMITS + 1),
+    raw = git("log", "-z", "--format=%H%x00%P%x00%ct%x00%B", "--max-count=%d" % (ROUTE_COMMITS + 1),
               f"{base}..{head}")[1]
+    fields = raw.split("\0")
+    if fields.pop() or len(fields) % 4:
+        raise RouteUnknown("invalid commit listing")
     parents, times, agent = {}, {}, []
-    for entry in raw.split("\x1e"):
-        if not entry.strip():
-            continue
-        oid, listed, stamp, message = entry.lstrip("\n").split("\x1f", 3)
-        parents[oid], times[oid] = listed.split(), int(stamp)
+    for oid, listed, stamp, message in zip(*[iter(fields)] * 4):
+        ancestors = listed.split()
+        if (not SHA.fullmatch(oid) or oid in parents or not all(SHA.fullmatch(parent) for parent in ancestors)
+                or not re.fullmatch(r"-?[0-9]+", stamp)):
+            raise RouteUnknown("invalid commit listing")
+        parents[oid], times[oid] = ancestors, int(stamp)
         if len(parents[oid]) >= 2:
             continue  # merge commits, base merges included, are not named
         try:
