@@ -245,7 +245,7 @@ class DevBuildTest(ReleaseFlowFixture):
         self.assertIn('unconfirmed', out)
         self.branch = 'main'
         self.build.pp.set_setting(self.repo, 'dev-build', 'off')
-        self.assertEqual(self.build_command('return')[0], 0)
+        self.assertEqual(self.build_command('return'), (0, 'Return command succeeded. Stable version unverified.\n', ''))
         self.launch.assert_called_with('return', ARGS['return'], self.repo)
         self.assertEqual(self.build_command('status')[1], 'none\n')
 

@@ -177,6 +177,25 @@ class BriefTest(unittest.TestCase):
         self.assertNotIn(CODE_FILE, text)
         self.assertEqual(round_view.call_args.kwargs, {"fetch": False, "version": True})
 
+    def test_release_brief_reports_pending_hosted_checks(self):
+        import release_stage
+        from tests.merge_check_fixture import VersionRepository
+
+        repo = VersionRepository(self)
+        repo.settings(hosted=True)
+        head = repo.commit({CODE_FILE: "demo = 1\n"})
+        data = repo.release([], checks=[{"name": "suite", "status": "IN_PROGRESS"}])
+
+        with (patch.multiple(mc, release_context=lambda *_: (repo.root, True), default_branch=lambda *_: "main",
+                             ledger_walk=lambda *_: None, listed_pulls=lambda _, state, *args:
+                             [data] if state == "open" else [], read_pull_request=lambda *_: data),
+              patch.object(release_stage, "gate", mc)):
+            code, text = self.run_brief([CODE_FILE], "security", data=data, head=head)
+        self.assertEqual(code, 0, text)
+        self.assertIn("Stage: version-test", text)
+        self.assertIn("hosted checks are still running", text)
+        self.assertIn("Wait for hosted checks to finish.", text)
+
     def test_mixed_pull_request(self):
         code, text = self.run_brief([CODE_FILE, "docs/guide.md"], "code,docs")
         self.assertIn("- docs: covered by code", text)
@@ -368,7 +387,7 @@ class BriefTest(unittest.TestCase):
         other = "scripts/other.py"
         entries = [(name, {"code"}) for name in (CODE_FILE, other)]
         with patch.multiple(mc, release_context=lambda *_: (Path.cwd(), False), default_branch=lambda *_: "main"), \
-             patch.multiple(rb, release_brief_stage=lambda *_: ("version-security", 1),
+             patch.multiple(rb, release_brief_stage=lambda *_: ("version-security", 1, None),
                             version_changes=lambda *_: ([], entries, [])):
             code, text = self.run_brief([CODE_FILE, other], "code", data=data,
                                         extra=("--part", "2/4", "--paths", CODE_FILE))

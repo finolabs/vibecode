@@ -243,12 +243,15 @@ def inspect(root, repo, settings, report, over=None):
             return "unit-merge", "unit merges", action
         files, merge_base = gate.local_compare(git, pr)
 
-    tests, _ = gate.version_tests(root, settings["hosted-ci"][0] == "on", pr, files, merge_base)
+    hosted = settings["hosted-ci"][0] == "on"
+    tests, detail = gate.version_tests(root, hosted, pr, files, merge_base)
     if tests == "unknown":
         return "unknown", "the full test result could not be read", None
     if tests == "failed":
         return "test-fix", "a clean full test run", None
     if tests == "missing":
+        if hosted and detail == "hosted checks are still running":
+            return "version-test", detail, "Wait for hosted checks to finish."
         try:
             with data_root.data_folder(f"{test_summary.BATCHES}/{test_summary.checkout_code(str(root))}", private=True):
                 pass
