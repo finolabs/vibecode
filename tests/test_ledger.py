@@ -2797,6 +2797,10 @@ class DashboardMetricsLedgerTest(unittest.TestCase):
         self.assertEqual(runner({"agent": "codex"}), "codex")
 
     # Reader boundary and reader input.
+    def test_zcode_does_not_overlap_another_familys_quota(self):
+        self.write(measured_pair("claude") + [mstart("zcode", "01:10", agent="zcode")])
+        self.assertEqual(self.ledger.quota_rows()["measured"], 1)
+
     def test_invalid_records_are_left_out_and_invalid_starts_still_overlap(self):
         bad_starts = [mstart("b1", install="/tmp/acme"), mstart("b2", agent="acme"), mstart("b3", kind="deploy"),
                       mstart("b4", ts=5), mstart("b5", ts="nope"), mstart("b6", ts="2026-11-10T01:00:00+01:00"),

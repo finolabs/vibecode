@@ -1802,7 +1802,7 @@ def print_away_rows(rows, emit):
 
 DISPLAY_MODEL = re.compile(r"[a-z0-9][a-z0-9.\[\]-]{0,63}")
 QUOTA_FAMILY = {"claude": "claude", "claude-session": "claude", "subagent": "claude", "codex": "codex",
-                "antigravity": "agy"}
+                "antigravity": "agy", "zcode": "zcode"}
 QUOTA_WINDOWS = {"5h": timedelta(hours=5), "weekly": timedelta(days=7)}
 QUOTA_SLACK = timedelta(minutes=15)  # the quota cache's freshness bound past one window
 QUOTA_START_AGE = timedelta(minutes=30)  # a start reading older than this says nothing about the start
