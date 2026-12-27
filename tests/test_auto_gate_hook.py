@@ -1233,6 +1233,15 @@ class HostRoleGateTest(unittest.TestCase):
         self.complete_file(last, data={"content": "next"}, turn="fresh")
         self.assertEqual(self.markdown_count("fresh"), 4)
 
+    def test_contract_markdown_uses_turn_budget_in_any_case(self):
+        for folder in ("contracts", "Contracts", "CONTRACTS"):
+            path = f"specs/x/{folder}/y.md"
+            with self.subTest(folder=folder):
+                self.complete_file(self.repo / path, data={"content": "a" * 12000}, turn=folder)
+                self.assertEqual(self.markdown_count(folder), 12000)
+                reason = self.deny(self.file(self.repo / path, data={"content": "more"}, turn=folder))
+                self.assertEqual(self.deny(self.bash("printf more >> " + path, turn=folder)), reason)
+
     def test_markdown_crossing_write_can_exceed_the_shell_input_bound(self):
         path = self.repo / "long.md"
         data = {"content": "a" * 70_000}

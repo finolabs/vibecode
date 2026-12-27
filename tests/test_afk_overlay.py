@@ -152,9 +152,9 @@ class ReaderTest(OverlayTest):
             ov.index_paths(raw[:40] + raw[-20:])
 
     def test_invisible_format_characters_are_not_in_force(self):
-        # Cc and Cf except tab and newline, Zl, Zp, Co, Cn, variation selectors, U+034F and Hangul fillers.
+        # Cc and Cf except tab and newline, Zl, Zp, Co, Cn, variation selectors, U+034F, Hangul fillers and Khmer inherent vowels.
         for char in ("\U000e0041", "\u200b", "\ufeff", "\u2028", "\u2029", "\u00ad", "\u2060", "\r", "\x85",
-                     "\ufe0f", "\U000e0100", "\u034f", "\u3164", "\ue000", "\u2065"):
+                     "\ufe0f", "\U000e0100", "\u034f", "\u3164", "\u17b4", "\u17b5", "\ue000", "\u2065"):
             with self.subTest(char=hex(ord(char))):
                 self.overlay(TEXT + ("Agents may" + char + " merge.\n").encode())
                 self.assertEqual(ov.state(self.repo), ("not-in-force", None))

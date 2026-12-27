@@ -234,6 +234,19 @@ class OutputTest(unittest.TestCase):
         self.assertTrue(text.endswith('item(s) omitted. Use --full.\n'))
         self.assertEqual(self.ok('find', 'needle', '--full').count('needle visible'), 200)
 
+    def test_show_reopens_a_record_beside_an_unknown_entry(self):
+        saved = self.saved('sample line\n')
+        stray = self.store / 'notes'
+        stray.mkdir()
+        out = types.SimpleNamespace(buffer=io.BytesIO())
+        err = io.StringIO()
+        with saved.open('rb') as stream, mock.patch.object(sys, 'stdin', types.SimpleNamespace(buffer=stream)), \
+                mock.patch.object(sys, 'stdout', out), contextlib.redirect_stderr(err):
+            code = output.main(['show', '--lines', '1-1'])
+        self.assertEqual(code, 0)
+        self.assertEqual(out.buffer.getvalue(), b'sample line\n')
+        self.assertTrue(stray.is_dir())
+
     def test_show_scans_a_redirected_store_record_before_printing(self):
         private = self.saved('safe-looking line\n' + ''.join(('sk', '-', 'Z9' * 14)) + '\n')
         out = types.SimpleNamespace(buffer=io.BytesIO())

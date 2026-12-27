@@ -211,17 +211,16 @@ def remove_record(folder, name, info):
 
 
 def inventory(store, *, only=None):
+    """List managed records and leave unrelated entries alone."""
     files = []
     for session in ([only] if only is not None else os.listdir(store)):
-        if session in (COUNTERS, SAVINGS) and run_scoped():
-            continue
         if not SESSION.fullmatch(session):
-            raise ValueError("unknown output folder")
+            continue
         with dr.descend(store, session, private=True) as folder:
             for name in os.listdir(folder):
                 match = RECORD.fullmatch(name)
                 if not match:
-                    raise ValueError("unknown output file")
+                    continue
                 info = os.stat(name, dir_fd=folder, follow_symlinks=False)
                 check_record(info)
                 files.append((session, name, int(match[1]), info))

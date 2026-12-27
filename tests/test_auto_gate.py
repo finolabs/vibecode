@@ -92,6 +92,20 @@ class AutoGateStateTest(unittest.TestCase):
         self.assertIsNone(self.gate.bucket(self.home / "same"))
         self.assertEqual(self.gate.bucket(self.home / "same", "y"), common + "-" + digest("refs/heads/y"))
 
+    def test_branch_names_follow_git_ref_format(self):
+        for name, valid in (("feature/topic", True), ("good./topic", True), ("/topic", False),
+                            (".topic", False), ("feature/.topic", False), ("HEAD", False)):
+            with self.subTest(name=name):
+                result = subprocess.run(["git", "check-ref-format", "--branch", name], cwd=self.repo,
+                                        env={"PATH": os.defpath, "HOME": str(self.home), "GIT_CONFIG_NOSYSTEM": "1"},
+                                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5, check=False)
+                self.assertEqual(result.returncode == 0, valid)
+                self.assertEqual(self.gate.bucket(self.repo, name) is not None, valid)
+                (self.repo / ".git/HEAD").write_text(f"ref: refs/heads/{name}\n")
+                bucket = self.gate.bucket(self.repo)
+                (self.repo / ".git/HEAD").write_text("ref: refs/heads/main\n")
+                self.assertEqual(bucket is not None, valid)
+
     def test_hostile_git_files_make_no_decision(self):
         admin = make_worktree(self.repo, self.home / "wt", "ref: refs/heads/main\n")
         wt = self.home / "wt"

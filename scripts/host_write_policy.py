@@ -47,7 +47,8 @@ def write_policy(path, checkout, ignored):
             return "allow"
         if markdown:
             if "specs" in folders:
-                if name.lower() not in PLAN_FILES and "contracts" not in folders[folders.index("specs") + 1:]:
+                subfolders = folders[folders.index("specs") + 1:]
+                if name.lower() not in PLAN_FILES and all(folder.lower() != "contracts" for folder in subfolders):
                     return "allow"
             elif folders[:2] == (".specify", "memory") or {"adr", "decisions", "context"}.intersection(folders):
                 return "allow"
