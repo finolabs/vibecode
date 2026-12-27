@@ -712,6 +712,20 @@ def usual_time(starts, finishes, ended, kind, level, budget):
             f"({len(times)} accepted runs, {USUAL_DAYS} days){note}")
 
 
+def future_worktree(checkout, branch):
+    """Bind a named future path to this repository without claiming a worktree instance."""
+    from git_metadata import checkout_dirs
+
+    _, _, common = checkout_dirs(Path.cwd().resolve())
+    if not checkout.parent.is_dir():
+        parent = checkout.parent
+        while not os.path.lexists(parent):
+            parent = parent.parent
+        if checkout_dirs(parent)[2] != common:
+            raise ValueError("future checkout is outside this repository")
+    return {"branch": branch, "repository_id": hashlib.sha256(os.fsencode(common)).hexdigest()}
+
+
 def start_dispatch(args, *, quota_exception=None):
     if args.checkout is None:
         args.checkout = default_checkout(args)
@@ -740,13 +754,16 @@ def start_dispatch(args, *, quota_exception=None):
         # The identity is read under the lock: a cleanup claims and renames a worktree under this same lock, so
         # this start only takes cleanup ownership of a checkout it observed before a claim.
         future_checkout = False
+        future_binding = None
         try:
             from record import checkout_identity
             checkout = Path(args.checkout)
-            future_checkout = not os.path.lexists(checkout) and checkout.parent.is_dir()
-            if future_checkout:
-                # A handoff can precede git worktree add. Bind the future receipt without claiming this instance.
-                checkout_id = hashlib.sha256(os.fsencode(checkout.resolve())).hexdigest()
+            if not os.path.lexists(checkout) and (args.branch is not None or checkout.parent.is_dir()):
+                checkout = checkout.resolve()
+                if args.branch is not None:
+                    future_binding = future_worktree(checkout, args.branch)
+                checkout_id = hashlib.sha256(os.fsencode(checkout)).hexdigest()
+                future_checkout = True
             else:
                 checkout_id = checkout_identity(args.checkout)
         except (ImportError, OSError, ValueError, subprocess.SubprocessError):
@@ -776,6 +793,7 @@ def start_dispatch(args, *, quota_exception=None):
         record = {
             "checkout_id": checkout_id,
             "checkout_instance": instance,
+            **({"future_checkout": future_binding} if future_binding is not None else {}),
             "coord_session": coord_session,
             "event": "start", "id": dispatch_id, "ts": now(),
             "project": args.project, "task": args.task, "kind": args.kind,
@@ -1062,6 +1080,14 @@ def verified_head(dispatch, checkout, start, head=None):
             or (head is not None and receipt["head"] != head)
             or receipt["mechanical"] != "passed" or receipt["tests"] != "passed"):
         raise ValueError("verification mismatch")
+    if "future_checkout" in start:
+        from git_metadata import checkout_dirs
+
+        _, _, common = checkout_dirs(Path(checkout).resolve())
+        repository_id = hashlib.sha256(os.fsencode(common)).hexdigest()
+        branch = git(checkout, "symbolic-ref", "--quiet", "HEAD").removeprefix("refs/heads/")
+        if start["future_checkout"] != {"branch": branch, "repository_id": repository_id}:
+            raise ValueError("future checkout mismatch")
     return receipt["head"]
 
 
