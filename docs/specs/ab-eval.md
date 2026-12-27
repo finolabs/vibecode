@@ -1,6 +1,6 @@
 # Controlled A/B evaluation (0.4.1)
 
-Status: draft; for 0.4.1. The helper `scripts/ab_eval.py` exists with its offline commands only, which read recorded files, with tests against fixtures only; its charts are PNG files drawn with the standard library, because the repository pins no chart tool. The eight task cases ship now under `evals/ab/`, each with its acceptance files, together with the frozen rubric. The harness stages that run those acceptance files, take the T6 and T7 screenshots and dispatch the reviews (blind defect reviews, the UI rubric and T8 scoring) are pending: they land in a follow-up after the owner settles the decisions listed under "Open decisions". The tests run each acceptance suite directly (not through the helper): it fails on the untouched scaffold and passes on a reference solution kept in `acceptance/reference/` (and, for T2 and T4, fails on the naive fix in `acceptance/naive/`). For T8 they check only that each fixture score matches the findings its response names; no scorer reproduces the fixture yet. No preflight, pilot or paid run exists yet. Owner decisions of 12/12/2026 are recorded under "Settled decisions".
+Status: deferred; the offline commands in `scripts/ab_eval.py`, fixture tests, eight task cases and frozen rubric exist; the owner decided on 28/12/2026 not to build the remaining harness, and no work is planned.
 
 ## Why
 

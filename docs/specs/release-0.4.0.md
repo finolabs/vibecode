@@ -1,6 +1,8 @@
 # Release 0.4.0: scope
 
-Status: in progress; the release pull request merged on 13/12/2026 and the tag gate is open.
+Status: released; tagged v0.4.0 on 13/12/2026.
+
+The open gate boxes were not updated at the time of release.
 
 ## Why 0.4.0
 
@@ -490,6 +492,8 @@ Compared the merge history from `68a77bb4` and the 0.4.0 changelog for #567 thro
 None.
 
 ## Deferred to 0.4.1
+
+These items are historical: release 0.4.6 closed them or the owner dropped them on 28/12/2026.
 
 Owner decision, 13/12/2026. These items do not hold the 0.4.0 tag.
 
