@@ -4,6 +4,10 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 ## [Unreleased]
 
+### Fixed
+
+- Claude quota readings accept reset dates that include a year.
+
 ## [0.4.5] - 2026-12-27
 
 ### Changed
