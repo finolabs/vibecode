@@ -1,11 +1,12 @@
 # Release 0.4.6
 
-Status: in progress; the implementation and diagram pull requests are merged. The release checks and reviews at the final head are open.
+Status: in progress. #754 is pending. The release checks and reviews at the final head are open.
 
 ## Why 0.4.6
 
 - **Keep delegated work going.** If a wrapped Claude Code run loses its login, it can renew and retry once in the same checkout. The retry uses the remaining time and budget. The saved log keeps both attempts and the ledger uses the last result.
 - **Recover an unreadable quota reply.** The Claude probe can make one short renewal call per install in 30 minutes and then read again. A passing sandbox login check or a successful wrapped-run renewal clears the wait after an unreadable reply.
+- **Read next-year quota resets.** An install whose quota reset fell in the next year showed `quota unread`. Login renewal could not fix that parse error. The probe now reads reset dates that include a year.
 - **Make reviews easier to route and post.** With quota probing on, routing skips reviewers without a fresh reading. The brief gives the posting command, and a refusal for incorrect earlier findings names the missing and extra IDs.
 
 The owner approved the release scope and both login rule texts on 27/12/2026. See [Sandbox reliability](sandbox-reliability.md) and [On-demand quota readings](quota-on-demand.md).
@@ -17,15 +18,19 @@ The owner approved the release scope and both login rule texts on 27/12/2026. Se
 | #747 | `cd7281d3` | Review routing skips installs with unread quota and names an unbound writer. Review briefs give posting commands and checkout commands for large deltas. Posting refusals name missing or extra finding IDs. The update and auto-merge helpers clarify their options. |
 | #748 | `275dcde8` | Release diagrams distinguish merge readiness from a merged release pull request. The images use the updated wording. |
 | #749 | `1b67dfd9` | Wrapped Claude Code runs can renew and retry once. The quota probe can renew after an unreadable Claude reply, and a passing login check can end the wait. |
-| #750 | Pending | The plugin reports 0.4.6. The changelog, upgrade notes and help describe the release. |
+| #750 | `c1297019` | The plugin reports 0.4.6. The changelog, upgrade notes and help describe the release. |
+| #751 | No merge in the release history | |
+| #752 | `cd61a360` | Tests only. The launch check reads nested functions. |
+| #753 | `6b892004` | The Claude quota probe reads reset dates that include a year. |
+| #754 | Pending | Doctor explains when to refresh versioned sandbox paths. The Claude Code desktop title guide explains how to rename a session when the app refuses the title tool. |
 
 ## Release gate
 
 - [x] Obtain owner approval for the scope and both login rule texts.
-- [x] Merge the last implementation pull request into the version branch.
+- [ ] Merge the last implementation pull request (#754) into the version branch.
 - [x] Prepare the dated changelog, README, upgrade guidance, release record and three manifests.
 - [x] Correct the release wording in the diagrams and render the images again.
-- [ ] Merge the release preparation pull request (#750) into the version branch.
+- [x] Merge the release preparation pull request (#750) into the version branch.
 - [ ] Pass the drift check and confirm the README and manifests at the final release head.
 - [ ] Record full-suite evidence and all required independent reviews at the release head.
 - [ ] Merge the release pull request on the owner's go or under auto-merge.
