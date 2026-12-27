@@ -29,6 +29,7 @@ FIXED = {
 }
 
 MERGE_SUBJECT = re.compile(r'Merge pull request #([1-9][0-9]*)(?: from .+)?')
+SQUASH_SUBJECT = re.compile(r'.+ \(#([1-9][0-9]*)\)')
 RESULT = re.compile(r'(?:checked|deferred by the owner):\s*(.*)')
 CHANGED = re.compile(r'changed in #([1-9][0-9]*)')
 SEPARATOR = re.compile(r':?-{3,}:?')
@@ -61,15 +62,16 @@ def release_tip(head, record):
 def merged_prs(base, head):
     if git_text('.', 'merge-base', '--is-ancestor', base, head) is None:
         raise ValueError('base must be an ancestor of the release head')
-    history = read_git('log', '--first-parent', '--merges', '--format=%H%x09%P%x09%s', f'{base}..{head}')
+    history = read_git('log', '--first-parent', '--format=%H%x09%P%x09%s', f'{base}..{head}')
     seen = set()
     for line in history.splitlines():
         merge, parents, subject = line.split('\t', 2)
-        match = MERGE_SUBJECT.fullmatch(subject)
+        parents = parents.split()
+        pattern = SQUASH_SUBJECT if len(parents) == 1 else MERGE_SUBJECT
+        match = pattern.fullmatch(subject) if parents else None
         if match:
             number = match[1]
-            parents = parents.split()
-            if number in seen or len(parents) != 2:
+            if number in seen or len(parents) > 2:
                 raise ValueError(f'ambiguous merge for #{number}')
             seen.add(number)
             yield number, parents[0], merge

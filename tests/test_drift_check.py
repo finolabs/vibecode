@@ -108,6 +108,14 @@ class DriftCheckTest(unittest.TestCase):
         for line, place in zip(lines, sorted(places)):
             self.assertRegex(line, r'^missing #[1-9][0-9]* ' + re.escape(place) + '$')
 
+    def test_squash_merge_supplies_its_pull_request_number(self):
+        self.write('README.md', 'Squashed update\n')
+        self.commit('Update the setup instructions (#12)')
+        self.rows['README.md'] = 'changed in #12'
+        self.record()
+        outcome = self.run_check()
+        self.assertEqual((outcome.returncode, outcome.stdout, outcome.stderr), (0, 'drift ok (3, 15)\n', ''))
+
     def test_complete_record_then_removed_row(self):
         self.record()
         status = self.git('status', '--porcelain')
