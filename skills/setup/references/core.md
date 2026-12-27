@@ -19,7 +19,7 @@ Columns: Setting, Recommended, Why or source, Saved in. Keep saved values; resho
 | Data folder | keep current | none; move: G1 |
 | Settings storage | `settings.json` on fresh install; else recorded | `machine-settings.md` "Convert" |
 | Helpers and models | scan; tier-table ids unverified against the account | `agent_scan.py` (`scan.md`) |
-| Assignment, review roles, plan, advisor; cost against quality | Keep saved routing; first assignment uses `matrix_setup.py recommend`, Default `recommend --default`. Helpers receive briefs and repository files through their providers | `matrix_setup.py` (`matrix.md`) |
+| Assignment, review roles, plan, advisor; cost against quality | Keep saved routing; first assignment uses `matrix_setup.py recommend`, Default `recommend --default`. Helpers receive briefs and repo files through their providers | `matrix_setup.py` (`matrix.md`) |
 | Delegation mode, coding guide | recorded, else `suggest`, on | `mode.py set` (`mode.md`) |
 | Host config: helper start and reach | scan; unknown commands stay open | `features/delegation.md` |
 | Runtime settings passed to helpers | as recorded; given names are listed, not saved | none; a new name is G4 |
@@ -39,7 +39,7 @@ Columns: Setting, Recommended, Why or source, Saved in. Keep saved values; resho
 | Parallel runs; family caps | 3; none | `project_progress.py settings` (`features/delegation.md`) |
 | Ledger link; task file | newest tasks file; pending without metrics consent | `features/project.md` |
 | Test policy; release branch; unit reviews | deferred tests on; release branch off unless found; reviews full unless set | `features/release.md`, `release-flow.md` |
-| Release scale | repository evidence for scale and review stance | `features/project.md` first; `features/release.md` each new release branch |
+| Release scale | repo evidence for scale and review stance | `features/project.md` first; `features/release.md` each new release branch |
 | Auto-merge | read-only, shown only when on | none |
 
 Agent skills block, with only the confirmed workflow line, neither when none:
@@ -58,7 +58,7 @@ Writer: `instructions_write.py --target <file> --content-file <draft> --block "A
 
 ## 3. One approval
 
-Use `features/git.md` for separate Advanced Git approvals. Show other rows' exact values read-only; no writer preview before yes. Ask once: "Save the settings shown?"
+Use `features/git.md` for separate Advanced Git approvals. Show other rows' exact values read-only; no writer preview runs before the yes. Ask once: "Save the settings shown?"
 Yes: Scan each present helper's `--version`; each row's writer saves it where listed, with backups; nothing is sent or granted.
 No: Save and record nothing; still ask the grants below.
 Undo: each writer's backup or removal preview.
