@@ -1,6 +1,6 @@
 # Session title hook
 
-Status: implemented for Claude Code. Live delivery in the desktop app with this build is unverified.
+Status: implemented; Claude Code applies an agent-requested title once on the next prompt in the same session. Live desktop delivery with this build is unverified.
 
 ## Problem and decision
 

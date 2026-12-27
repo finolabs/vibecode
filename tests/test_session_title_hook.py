@@ -2,6 +2,7 @@
 import hashlib
 import json
 import os
+import shutil
 from pathlib import Path
 import stat
 import subprocess
@@ -50,6 +51,14 @@ class SessionTitleHookTest(unittest.TestCase):
         self.assertEqual((result.returncode, result.stderr), (0, b""))
         self.assertEqual(len(result.stdout.splitlines()), 1)
         self.assertIn(b"next prompt", result.stdout)
+
+    def test_standalone_skill_reports_missing_hook(self):
+        skill = self.home / "skills/tidy"
+        shutil.copytree(ROOT / "skills/tidy", skill)
+        result = self.run_script(skill / "scripts/session_title.py", "set", "--session", SESSION, "--title", TITLE)
+        self.assertEqual(result.returncode, 2)
+        self.assertEqual(result.stdout, b"")
+        self.assertEqual(result.stderr, b"The title hook is not installed here; use /rename <title>.\n")
 
     def test_request_is_private_and_consumed_once(self):
         self.queue()

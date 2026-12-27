@@ -6,8 +6,14 @@ import sys
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "scripts"))
-from run_env import refuse_in_worker_mode
-from session_title_hook import disabled, write_request
+try:
+    from run_env import refuse_in_worker_mode
+    from session_title_hook import disabled, write_request
+except ModuleNotFoundError as error:
+    if error.name not in {"run_env", "session_title_hook"}:
+        raise
+    print("The title hook is not installed here; use /rename <title>.", file=sys.stderr)
+    sys.exit(2)
 
 
 def main():
