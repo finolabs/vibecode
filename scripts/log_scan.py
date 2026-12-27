@@ -17,6 +17,7 @@ from report_output import LIMIT as REPORT_LIMIT, bounded_lines
 import secret_patterns as sp
 
 STATUSES = ('no_findings', 'findings', 'not_scanned')
+CLAUDE_RETRY_BOUNDARY = '\n{"type":"fnl_login_retry"}\n'
 # One fixed message for a too-open run-log folder; never a path, and the mode is never changed here.
 FOLDER_REFUSED = 'log_scan: run-log folder is open to other users; run chmod 700 on it and retry'
 

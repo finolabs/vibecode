@@ -41,6 +41,9 @@ MODELS_AGE = timedelta(minutes=30)
 MAX_INSTALLS = 4
 # At most four sequential commands per family, plus bounded parsing and publication.
 MARKER_AGE = MAX_INSTALLS * TIMEOUT + 30
+CLAUDE_MARKER_AGE = 3 * MAX_INSTALLS * TIMEOUT + 30
+RENEWAL_AGE = timedelta(minutes=30)
+CLAUDE_TEST_PROMPT = "Reply with OK."
 SOURCES = {"agy": "agy-usage", "claude": "claude-usage", "codex": "codex-rate-limits"}
 SESSION = "session"  # the source of a Codex reading taken from session files (docs/specs/quota-sources.md)
 SESSION_FILE = re.compile(r"rollout-.*\.jsonl", re.S)
@@ -755,12 +758,26 @@ def write_json(folder, name, value):
 
 
 @cache
-def agy_model_pattern():
+def catalog_family(name):
     here = Path(__file__).resolve().parent
     defaults = here / "matrix_defaults.json"
     if not defaults.is_file():
         defaults = here.parents[2] / "scripts/matrix_defaults.json"
-    return re.compile(json.loads(defaults.read_text(encoding="utf-8"))["families"]["antigravity"]["id"])
+    return json.loads(defaults.read_text(encoding="utf-8"))["families"][name]
+
+
+@cache
+def agy_model_pattern():
+    return re.compile(catalog_family("antigravity")["id"])
+
+
+def claude_self_test_arguments():
+    """The fixed one-turn call shared by quota renewal and the sandbox self-test."""
+    family = catalog_family("claude")
+    fast = next(name for name in family["ladder"] if family["models"][name]["tier"] == "fast")
+    return ["-p", CLAUDE_TEST_PROMPT, "--model", re.fullmatch(family["id"], fast)[1], "--output-format", "json",
+            "--max-turns", "1", "--no-session-persistence", "--tools=", "--strict-mcp-config",
+            "--disable-slash-commands", "--settings", '{"sandbox":{"enabled":false},"disableAllHooks":true}']
 
 
 def offered_models(folder=None, current=None):
@@ -842,10 +859,13 @@ def read_cache(folder, repair=False, strict=False):
 def backoff_record(label, entry):
     """One install's backoff record, or ValueError: the one shape check every reader of `backoff.json` uses. A
     `no-limits` record's deadline must lie 7 days after a representable reply time."""
-    if (not LABEL.fullmatch(label) or not isinstance(entry, dict) or set(entry) != {"retry_after", "error"}
+    fields = {"retry_after", "error"}
+    if (not LABEL.fullmatch(label) or not isinstance(entry, dict) or set(entry) not in (fields, fields | {"last_renewal"})
             or not isinstance(entry["error"], str) or entry["error"] not in BACKOFF_ERRORS):
         raise ValueError("backoff")
     timestamp(entry["retry_after"])
+    if "last_renewal" in entry:
+        timestamp(entry["last_renewal"])
     if entry["error"] == "no-limits":
         replied_at(entry)
     return entry
@@ -881,24 +901,46 @@ def backoff(folder, configs, current):
         return data
 
 
+def end_shape_wait(label, install):
+    """Release only a recorded shape wait for the Claude install whose sandbox check or renewal worked."""
+    try:
+        with state_folder(writer=True) as folder:
+            recorded = config().get("claude", {}).get("configs", {})
+            if label not in recorded or Path(recorded[label] or dr.account_home() / ".claude") != install:
+                return
+            delays = read_json(folder, "backoff.json")
+            record = backoff_record(label, delays["claude"][label])
+            current = now()
+            if record["error"] == "shape" and timestamp(record["retry_after"]) > current:
+                record["retry_after"] = stamp(current)
+                write_json(folder, "backoff.json", delays)
+    except (OSError, ValueError, TypeError, KeyError):
+        pass
+
+
 def marker(folder, current):
     try:
         saved = read_json(folder, "inflight.json")
-        if (not isinstance(saved, dict) or set(saved) != {"token", "started"}
+        fields = {"token", "started"}
+        if (not isinstance(saved, dict) or set(saved) not in (fields, fields | {"family"})
+                or ("family" in saved and saved["family"] != "claude")
                 or not isinstance(saved["token"], str)
                 or not re.fullmatch(r"[0-9a-f]{48}", saved["token"])):
             return None
         age = (current - timestamp(saved["started"])).total_seconds()
-        return saved if age < MARKER_AGE else None
+        bound = CLAUDE_MARKER_AGE if saved.get("family") == "claude" else MARKER_AGE
+        return saved if age < bound else None
     except (OSError, ValueError, TypeError, KeyError):
         return None
 
 
-def claim_marker(folder, current):
+def claim_marker(folder, current, *, family=None):
     # Caller holds the directory flock across check and atomic replacement.
     if marker(folder, current):
         return None
     value = {"token": os.urandom(24).hex(), "started": stamp(current)}
+    if family == "claude":
+        value["family"] = family
     write_json(folder, "inflight.json", value)
     return value["token"]
 
@@ -909,6 +951,23 @@ class Refused(Exception):
     def __init__(self, state):
         super().__init__(state)
         self.state = state
+
+
+class RenewalSkipped(Exception):
+    """The quota reader could not reserve a renewal for the install."""
+
+
+def reserve_renewal(folder, label, current):
+    """Persist this attempt before launch under the quota state lock, so another reader observes the cadence."""
+    try:
+        delays = read_json(folder, "backoff.json")
+        record = backoff_record(label, delays["claude"][label])
+        if "last_renewal" in record and current - timestamp(record["last_renewal"]) < RENEWAL_AGE:
+            raise RenewalSkipped()
+        record["last_renewal"] = stamp(current)
+        write_json(folder, "backoff.json", delays)
+    except (OSError, ValueError, TypeError, KeyError) as error:
+        raise RenewalSkipped() from error
 
 
 def prune(data, family, labels):
@@ -933,7 +992,7 @@ def due(configs, cache, delays, current, max_age=MIN_AGE):
             retry = delays.get(agent, {}).get(label)
             if retry and timestamp(retry["retry_after"]) > current:
                 continue
-            if saved and not overdue(saved, current, max_age):
+            if saved and not (retry and retry["error"] == "shape") and not overdue(saved, current, max_age):
                 continue
             result.append((agent, label))
     return result
@@ -944,7 +1003,7 @@ def environment(agent, launch, config_path=None):
     env = {"HOME": str(dr.account_home()), "PATH": ":".join(dict.fromkeys([*folders, *SYSTEM_PATH.split(":")])),
            "USER": pwd.getpwuid(os.getuid()).pw_name,
            "LANG": "C.UTF-8", "FNL_METRICS": "off", "FNL_UPDATE_CHECK": "off",
-           # A probe runs no model turn: the afk stop and permission hooks must never answer in it.
+           # The afk and proof hooks must never answer in a probe or its login renewal.
            "FNL_AFK_STOP": "off", "FNL_AFK_PERMIT": "off", "FNL_PROOF_NUDGE": "off"}
     if config_path is not None:
         env["CODEX_HOME" if agent == "codex" else "CLAUDE_CONFIG_DIR"] = config_path
@@ -1007,8 +1066,8 @@ def install_folder(agent, entry, label):
     return None if identity(dr.account_home() / ".claude") == own else folder
 
 
-def command(agent, entry, label, admit=None, *, models=False):
-    """Run one install's usage reading. `admit`, when given, is a context entered around the launch itself: the
+def command(agent, entry, label, admit=None, *, models=False, renew=False):
+    """Run an install's usage command or fixed renewal. `admit` is a context entered around the launch itself: the
     reader holds the state lock there and rechecks the recorded installs, so setup cannot change them between the
     check and the start of the process."""
     launch = checked_executable(agent)
@@ -1018,6 +1077,10 @@ def command(agent, entry, label, admit=None, *, models=False):
         if agent != "agy":
             raise ValueError("models requires agy")
         argv = launch + ["models"]
+    if renew:
+        if agent != "claude":
+            raise ValueError("renew requires claude")
+        argv = launch + claude_self_test_arguments()
     with working_folder() as cwd:
         with admit() if admit else nullcontext():  # held only while the process starts
             process = subprocess.Popen(argv, stdin=subprocess.PIPE if agent == "codex" else subprocess.DEVNULL,
@@ -1081,6 +1144,33 @@ def command(agent, entry, label, admit=None, *, models=False):
                 selector.close()
 
 
+def read_after_renewal(entry, label, admit):
+    admitted = False
+
+    @contextmanager
+    def admit_renewal():
+        nonlocal admitted
+        with admit(renew=True):
+            admitted = True
+            yield
+
+    try:
+        command("claude", entry, label, admit_renewal, renew=True)
+    except (RenewalSkipped, ProgramRefused):
+        return None
+    except (OSError, OverflowError, ValueError, subprocess.TimeoutExpired):
+        if not admitted:
+            return None
+        # The program can renew its login before the short turn fails.
+    measured = now()
+    try:
+        return parse("claude", command("claude", entry, label, admit), measured), measured
+    except NoLimitsError:
+        raise  # a valid reading of an install with no plan limits
+    except (OSError, OverflowError, ValueError, subprocess.TimeoutExpired):
+        return None
+
+
 def read_family(family, max_age_minutes=15):
     """Synchronous, opt-in reading; all reservations are local and locked."""
     initial = machine_settings.load(canonical_only=True)
@@ -1129,10 +1219,12 @@ def read_family(family, max_age_minutes=15):
                                      and retry["error"] else "fresh" if saved else "unverified")
                 if jobs:
                     refresh_models = family == "agy" and offered_models(folder, current) is None
-                    token = claim_marker(folder, current)
+                    token = claim_marker(folder, current, family=family)
+                    unlimited = {label for label, record in delays.get("claude", {}).items()
+                                 if record["error"] == "no-limits"}
                     for agent, label in jobs:
-                        delays.setdefault(agent, {})[label] = {
-                            "retry_after": stamp(current + timedelta(minutes=30)), "error": "unfinished"}
+                        delays.setdefault(agent, {}).setdefault(label, {}).update(
+                            retry_after=stamp(current + timedelta(minutes=30)), error="unfinished")
                     write_json(folder, "backoff.json", delays)
         if token:
             for agent, label in jobs:
@@ -1143,18 +1235,21 @@ def read_family(family, max_age_minutes=15):
                     continue
 
                 @contextmanager
-                def admit(agent=agent):
+                def admit(*, renew=False):
                     with state_folder(writer=True) as folder:
-                        saved = marker(folder, now())
+                        current = now()
+                        saved = marker(folder, current)
                         if not saved or saved["token"] != token:
                             raise Refused("busy")
                         if not same_binding():
                             raise Refused("off")
+                        if renew:
+                            reserve_renewal(folder, label, current)
                         yield
 
                 measured = now()
                 groups, error, seconds = None, "", MIN_AGE
-                retry_after = None
+                retry_after = failed = None
                 models = None
                 try:
                     if refresh_models:
@@ -1166,7 +1261,17 @@ def read_family(family, max_age_minutes=15):
                         except (OSError, ValueError, TypeError, KeyError, IndexError, OverflowError,
                                 subprocess.TimeoutExpired):
                             pass
-                    groups = parse(agent, command(agent, entry, label, admit), measured)
+                    try:
+                        groups = parse(agent, command(agent, entry, label, admit), measured)
+                    except (PromptError, NoLimitsError):
+                        raise
+                    except ShapeError:
+                        failed = now()
+                        retried = (read_after_renewal(entry, label, admit)
+                                   if agent == "claude" and label not in unlimited else None)
+                        if retried is None:
+                            raise
+                        groups, measured = retried
                 except Refused as refused:
                     states[label] = refused.state
                     continue
@@ -1181,12 +1286,11 @@ def read_family(family, max_age_minutes=15):
                     error, retry_after = "no-limits", now() + timedelta(days=7)
                 except ShapeError as shape:
                     reasons[label] = shape.args[0] if shape.args else ""
-                    failed = now()
                     resets = [timestamp(g["reset_time"]) for g in cache.get(agent, {}).get(label, {}).get("groups", [])
                               if timestamp(g["reset_time"]) > failed]
                     retry_after = max(failed + timedelta(minutes=30),
                                       min(failed + timedelta(hours=5), min(resets))) if resets else failed + timedelta(hours=5)
-                    error = "unverified"
+                    error = "shape" if agent == "claude" else "unverified"
                 except (TimeoutError, subprocess.TimeoutExpired):
                     error, seconds = "timeout", 1800
                 except OverflowError:
@@ -1222,11 +1326,11 @@ def read_family(family, max_age_minutes=15):
                             write_json(folder, "quota.json", cache)
                         except (OSError, ValueError):
                             error, seconds = "execution", 1800
-                    delays.setdefault(agent, {})[label] = {
-                        "retry_after": stamp(retry_after or now() + timedelta(seconds=seconds)), "error": error}
+                    delays.setdefault(agent, {}).setdefault(label, {}).update(
+                        retry_after=stamp(retry_after or now() + timedelta(seconds=seconds)), error=error)
                     write_json(folder, "backoff.json", delays)
                     states[label] = "unverified" if error else "read"
-                    if error and error != "unverified":
+                    if error and error not in ("unverified", "shape"):
                         reasons[label] = error
     except BlockingIOError:
         states = {label: "busy" for label in labels}
@@ -1494,7 +1598,7 @@ def decision_rank(decision):
 # 01/12/2026): a live reading the coordinator took right before routing the review, never an inference from cache
 # state. Every state this cannot read as plainly successful leaves the family not out.
 FRESH_EVIDENCE = timedelta(minutes=15)
-BACKOFF_ERRORS = {"", "unfinished", "unverified", "no-limits", "prompt", "timeout", "output-limit", "execution"}
+BACKOFF_ERRORS = {"", "unfinished", "unverified", "shape", "no-limits", "prompt", "timeout", "output-limit", "execution"}
 FRESH_CACHED = re.compile(r"Fresh cached quota (claude|codex|agy)/([^:]+): (.+)")
 
 
