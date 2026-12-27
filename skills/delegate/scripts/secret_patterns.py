@@ -53,6 +53,10 @@ def value_group(match):
 
 DUMP_MIN = 10
 DUMP_LINES = 200
+# Only skip clear source forms. Compact NAME=value and structured pairs remain dump candidates.
+SOURCE_CONSTANT = re.compile(
+    r'^[ \t]*(?:const[ \t]+(?P<declared>[A-Z][A-Z0-9_]*)[ \t]*=[ \t]*[+-]?[0-9]+[ \t]*;'
+    r'|(?P<spaced>[A-Z][A-Z0-9_]*)[ \t]+=[ \t]+[+-]?[0-9]+)[ \t]*\r?$', re.M)
 
 
 def normalized(text):
@@ -148,6 +152,7 @@ def findings(text, *, allow_format=False, log_metadata=False):
             end = end_match.end() if end_match else len(clean)
             add('private_key', match.start(), end)
             private_end = end
+        constants = {m.start(m.lastgroup) for m in SOURCE_CONSTANT.finditer(clean)}
         named = []
         for pair_count, match in enumerate(PAIR.finditer(clean), 1):
             # A plain-pair budget is a refusal, never a whole-file secret finding.
@@ -160,7 +165,7 @@ def findings(text, *, allow_format=False, log_metadata=False):
                     and not (log_metadata and known_log_metadata(name, match[group]))):
                 candidate()
                 add('named_token', *match.span(group), name)
-            if '_' in name and NAME.fullmatch(name):
+            if '_' in name and NAME.fullmatch(name) and match.start('name') not in constants:
                 named.append((bisect_right(newlines, offsets[match.start()]) + 1, match))
         left, windows, names = 0, [], Counter()
         for right, (line, match) in enumerate(named):
