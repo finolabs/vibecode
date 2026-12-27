@@ -18,10 +18,8 @@ from tests.data_root_fixture import account
 
 SCRIPTS = Path(__file__).resolve().parent.parent / "skills/delegate/scripts"
 SCRIPT = SCRIPTS / "route_pick.py"
-sys.path.insert(0, str(SCRIPTS))
-
-
-import quota_probe
+with mock.patch.object(sys, "path", [str(SCRIPTS), *sys.path]), mock.patch.object(sys, "dont_write_bytecode", True):
+    import quota_probe
 
 
 def setUpModule():
@@ -34,6 +32,12 @@ def load():
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+class RoutePickTestCase(unittest.TestCase):
+    def run(self, result=None):
+        with mock.patch.object(sys, "path", [str(SCRIPTS), *sys.path]), mock.patch.object(sys, "dont_write_bytecode", True):
+            return super().run(result)
 
 
 MACHINE = """## Agents on this machine
@@ -110,7 +114,7 @@ def synthetic_home(test):
     account(test, Path(folder.name) / "home")
 
 
-class PickTest(unittest.TestCase):
+class PickTest(RoutePickTestCase):
     def test_latest_blocked_install_falls_through_and_expires(self):
         route = load()
         dm = route.dm
@@ -370,7 +374,7 @@ class PickTest(unittest.TestCase):
                 self.assertEqual(raised.exception.code, 2)
 
 
-class CommandTest(unittest.TestCase):
+class CommandTest(RoutePickTestCase):
     def setUp(self):
         self.dir = tempfile.TemporaryDirectory()
         self.addCleanup(self.dir.cleanup)
@@ -453,7 +457,7 @@ def agy(**pools):
     return [f"Quota agy/default: measured {stamp(current - timedelta(minutes=5))}; {body}"]
 
 
-class ModelsTest(unittest.TestCase):
+class ModelsTest(RoutePickTestCase):
     """docs/specs/matrix-models.md: `--kind`, optional `--type`, the model per dispatch and the quota fallback."""
 
     def setUp(self):
@@ -740,7 +744,7 @@ PLAN = ("## Assignment matrix\n\n- Consent: yes (2026-11-30)\n- Judge: host\n"
         "- codex: levels 1-5; roles code-review\n\n")
 
 
-class IndependentReviewLevelTest(unittest.TestCase):
+class IndependentReviewLevelTest(RoutePickTestCase):
     def query(self, lines, quota=(), level=2, author="claude", **options):
         from tests.decision_matrix_fixture import host, rp
         text = host(lines)
@@ -853,7 +857,7 @@ class IndependentReviewLevelTest(unittest.TestCase):
                 self.assertEqual(query.call_args.args[2], authors)
 
 
-class PlanKindTest(unittest.TestCase):
+class PlanKindTest(RoutePickTestCase):
     """docs/specs/plan-kind.md: `--kind plan` puts the `plan` role holder first; the rest keep line order."""
 
     def setUp(self):
