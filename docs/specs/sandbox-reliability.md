@@ -22,7 +22,7 @@ A delegated run that the shared sandbox cannot serve fails before it starts, wit
 
 ## Part A: no rule change
 
-1. **Fall through to the next family.** `ledger.py finish` takes `--blocked-by login|sandbox` with `--outcome blocked` and stores the word. While the latest finished run of an install carries it and is under 60 minutes old, `route_pick.py`, `review_route.py` and `record.py` drop that install with the reason `recent run blocked (<word>)`, before the rule that keeps one install per family, so another install or family takes its place. A later accepted run of the install clears it. An install dropped this way counts as unusable for `record.py exception`, and never as out of quota for the same-family security fallback.
+1. **Fall through to the next family.** `ledger.py finish` takes `--blocked-by login|sandbox` with `--outcome blocked` and stores the word. While the latest finished run of an install carries it and is under 60 minutes old, `route_pick.py`, `review_route.py` and `record.py` drop that install with the reason `recent run blocked (<word>)`, before the rule that keeps one install per family, so another install or family takes its place. A later finish clears it. A passing sandbox self-test recorded after the block also clears it for that install (owner decision, 28/12/2026). A passing outside login check clears a login block only. Routing reads the check records without running either check. An install dropped this way counts as unusable for `record.py exception`, and never as out of quota for the same-family security fallback.
 2. **A refusal that names its cause.** `verify_claim.py` prints which required option is missing, or which of brief, evidence, checkout and receipt storage it refused, in fixed words and without a path. `brief_check.py` warns when a brief's `verify_claim.py` command has no `--brief`, `--base` or `--head`.
 3. **One log folder rule.** `log_scan.py scan`, `show` and `redact` accept a log directly inside the folders that `ledger.py finish` accepts. Any other place prints `refused: the log is outside this repository's run-log folders`.
 4. **No finding on known harmless fields.** `named_token` skips a value only when both name and shape match: `session_id` with a UUID, `credential_expires_at` with an ISO 8601 time. Any other value under these names is still a finding.
@@ -30,7 +30,7 @@ A delegated run that the shared sandbox cannot serve fails before it starts, wit
 
 ## Part B: self-test before a wrapped run
 
-Before every wrapped Claude Code run, `delegate_env.py` checks that the install can work inside the sandbox. The per-install lock serializes checks and renewals. The last result is recorded when private state is available. If the lock is unavailable, the inside check still runs and renewal is skipped.
+Before every wrapped Claude Code run, `delegate_env.py` checks that the install can work inside the sandbox. The per-install lock serializes checks and renewals. The last sandbox result and the time of any successful outside login check are recorded for the install when private state is available. If the lock is unavailable, the inside check still runs and renewal is skipped.
 
 1. The check is one short model call on the family's fast model inside the sandbox, with the run's own policy. It passes when the result JSON has no error.
 2. On a login error, while holding the install lock, it makes the same call once outside the sandbox, where the CLI can renew its login, then repeats the check inside.

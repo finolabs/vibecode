@@ -153,7 +153,10 @@ def policy_digest(sandbox):
 
 def install_label(config):
     recorded = quota_probe.canonical_config(inventory=True).get('claude', {}).get('configs', {})
-    return next((label for label, folder in recorded.items() if folder and Path(folder) == config), 'default')
+    if config == dr.account_home() / '.claude':
+        return 'default'
+    return next((label for label, folder in recorded.items()
+                 if label != 'default' and folder and Path(folder) == config), None)
 
 
 def state_folder(stack, label, *, deadline=None):
@@ -209,34 +212,46 @@ def attempt(sandbox, launch, inside, outside, cwd, *, can_renew):
     return verdict(output([*sandbox.prefix, *command], inside, cwd)), verdict(reply) is None
 
 
+def record_login(folder, label):
+    """Keep only the install and time of an existing successful outside login check."""
+    if label is not None:
+        with suppress(OSError, ValueError):
+            dr.atomic_write(folder, label + '.login',
+                            json.dumps({'install': label, 'time': time.time(), 'passed': True}).encode())
+
+
 def renew(sandbox, launch, outside, *, label, deadline):
     """Try the self-test's outside call once under the install lock after an expired run."""
     with ExitStack() as stack:
-        if state_folder(stack, label, deadline=deadline) is None:
+        folder = state_folder(stack, label or 'default', deadline=deadline)
+        if folder is None:
             return False
         _, reply = outside_call(sandbox, launch, [*launch, *arguments()], outside, deadline=deadline)
         passed = verdict(reply) is None
         if passed:
-            quota_probe.end_shape_wait(label, sandbox.config)
+            record_login(folder, label)
+            quota_probe.end_shape_wait(label or 'default', sandbox.config)
         return passed
 
 
 def check(sandbox, launch, inside, outside):
-    """Return the install label on a pass, or raise `sandbox_policy.Unavailable` with the cause."""
+    """Return the recorded install label (if any) on a pass, or raise `sandbox_policy.Unavailable` with the cause."""
     cwd = sandbox.temporary / 'self-test'
     cwd.mkdir(mode=0o700)
     found = VERSION.search((output([*sandbox.prefix, *launch, '--version'], inside, cwd) or b'').decode('utf-8', 'replace'))
     label = install_label(sandbox.config)
     with ExitStack() as stack:
-        folder = state_folder(stack, label)
+        folder = state_folder(stack, label or 'default')
         cause, renewed = attempt(sandbox, launch, inside, outside, cwd, can_renew=folder is not None)
-        if folder is not None:
+        if folder is not None and label is not None:
             record = {'install': label, 'cli': found and found[1], 'srt': sandbox.version,
-                      'policy': policy_digest(sandbox), 'time': int(time.time()), 'passed': cause is None}
+                      'policy': policy_digest(sandbox), 'time': time.time(), 'passed': cause is None}
             with suppress(OSError, ValueError):
                 dr.atomic_write(folder, label + '.json', json.dumps(record).encode())
+            if renewed:
+                record_login(folder, label)
         if cause is None or renewed:
-            quota_probe.end_shape_wait(label, sandbox.config)
+            quota_probe.end_shape_wait(label or 'default', sandbox.config)
     if cause is not None:
         raise sandbox_policy.Unavailable(cause)
     return label

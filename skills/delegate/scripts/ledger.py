@@ -1175,7 +1175,8 @@ def finish_locked(args, status, thread=None, text=None):
     append({
         **extra,
         **bound,
-        "event": "finish", "id": args.id, "ts": now(), "outcome": args.outcome,
+        "event": "finish", "id": args.id,
+        "ts": datetime.now(timezone.utc).isoformat() if "blocked_by" in extra else now(), "outcome": args.outcome,
         "rework_rounds": args.rework_rounds, "tests": args.tests, "note": args.note,
         "log_scan": status, **({"retro": True} if args.retro else {}),
         **({"ended_on_quota": True} if args.ended_on_quota else {}),

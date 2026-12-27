@@ -160,6 +160,8 @@ class SelfTestTest(shared.SandboxFixture):
                                                        cap=('--hard-cap-minutes', '1'))
         self.assertEqual(deadlines, [started + 60, started + 60])
         self.assertEqual((code, ended['exit']), (0, 0))
+        login = json.loads((self.state / 'default.login').read_text())
+        self.assertEqual({**login, 'time': type(login['time'])}, {'install': 'default', 'time': float, 'passed': True})
         self.assertEqual([(row['kind'], row['inside']) for row in rows],
                          [('version', True), ('call', True), ('run', True), ('call', False), ('run', True)])
         one, two = [row for row in rows if row['kind'] == 'run']
@@ -331,7 +333,7 @@ class SelfTestTest(shared.SandboxFixture):
             self.assertNotIn(self.worktree, (Path(row['cwd']), *Path(row['cwd']).parents))
         record = json.loads(self.record().read_text())
         self.assertEqual({**record, 'policy': len(record['policy']), 'time': type(record['time'])},
-                         {'install': 'default', 'cli': '2.1.400', 'srt': shared.VERSION, 'policy': 64, 'time': int,
+                         {'install': 'default', 'cli': '2.1.400', 'srt': shared.VERSION, 'policy': 64, 'time': float,
                           'passed': True})
         self.assertEqual((stat.S_IMODE(self.record().stat().st_mode), stat.S_IMODE(self.state.stat().st_mode)),
                          (0o600, 0o700))

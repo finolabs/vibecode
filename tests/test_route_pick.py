@@ -130,6 +130,39 @@ class PickTest(unittest.TestCase):
                 self.assertEqual(pick.survivors[0][0], expected)
                 self.assertEqual(('claude', 'recent run blocked (login)') in pick.drops, expected == 'claudealt')
 
+    def test_only_a_newer_matching_check_clears_the_recorded_block(self):
+        import data_root
+
+        dm = self.rp.dm
+        current = datetime(2026, 12, 23, 11, tzinfo=timezone.utc)
+        finished = current - timedelta(minutes=10)
+        start = dict(event="start", id="run", agent="claude", ts=stamp(finished - timedelta(minutes=1)))
+        for cause, suffix, label, delta, passed, clears in (
+            ("sandbox", "json", "default", 1, True, True),
+            ("login", "json", "default", 1, True, True),
+            ("login", "login", "default", 1, True, True),
+            ("sandbox", "login", "default", 1, True, False),
+            ("sandbox", "json", "alt", 1, True, False),
+            ("sandbox", "json", "default", -1, True, False),
+            ("sandbox", "json", "default", 0, True, False),
+            ("sandbox", "json", "default", 1, False, False),
+            ("login", "login", "default", 601, True, False),
+        ):
+            with self.subTest(cause=cause, suffix=suffix, label=label, delta=delta, passed=passed):
+                record = dict(install=label, time=finished.timestamp() + delta, passed=passed)
+                if suffix == "json":
+                    record.update(cli="2.1.1", srt="1.0.0", policy="a" * 64)
+                finish = dict(event="finish", id="run", ts=stamp(finished), outcome="blocked", blocked_by=cause)
+                with data_root.data_folder(create=True) as folder:
+                    ledger = "\n".join(json.dumps(row) for row in (start, finish))
+                    data_root.atomic_write(folder, "ledger.jsonl", ledger.encode())
+                with data_root.data_folder("state/sandbox-self-test", create=True, private=True) as folder:
+                    data_root.atomic_write(folder, f"{label}.{suffix}", json.dumps(record).encode())
+                    with mock.patch.object(dm.quota_probe, "now", return_value=current):
+                        self.assertEqual(dm.recent_block_drop(dm.with_recorded_quota([]), "claude"),
+                                         None if clears else f"recent run blocked ({cause})")
+                    os.unlink(f"{label}.{suffix}", dir_fd=folder)
+
     def setUp(self):
         synthetic_home(self)
         self.rp = load()
