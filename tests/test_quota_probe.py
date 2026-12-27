@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import pwd
 import re
+import shutil
 import signal
 import stat
 import subprocess
@@ -2234,6 +2235,22 @@ class CopiesTest(unittest.TestCase):
         self.assertEqual(next(group for group in ci_copy_groups() if "scripts/quota_probe.py" in group), COPIES)
         for name in COPIES:
             self.assertEqual((ROOT / name).read_bytes(), (ROOT / COPIES[0]).read_bytes())
+
+    def test_standalone_tidy_and_update_can_look_up_models(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            env = {"HOME": str(root), "PATH": os.defpath}
+            for skill in ("tidy", "update"):
+                with self.subTest(skill=skill):
+                    folder = root / skill
+                    shutil.copytree(ROOT / "skills" / skill, folder)
+                    result = subprocess.run(
+                        [sys.executable, "-I", "-c",
+                         "import sys; sys.path.insert(0, sys.argv[1]); "
+                         "from quota_probe import claude_self_test_arguments; claude_self_test_arguments()",
+                         str(folder / "scripts")],
+                        env=env, cwd=folder, capture_output=True, text=True, timeout=10)
+                    self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_fixtures_have_no_identity_or_path(self):
         for path in FIXTURES.glob("*.json"):
