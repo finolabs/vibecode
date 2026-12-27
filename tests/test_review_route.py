@@ -1201,6 +1201,25 @@ class LocalEvidenceTest(unittest.TestCase):
         return subprocess.run(["git", *args], cwd=self.checkout, check=True, capture_output=True, text=True,
                               env={**os.environ, "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull}).stdout
 
+    def test_cli_names_the_unbound_head_and_the_binding_command(self):
+        dr.write_data("ledger.jsonl", bound(self.first, "codex").encode())
+        with mock.patch.object(Path, "cwd", return_value=self.checkout), \
+                mock.patch.object(route, "routing_host_text", return_value=host()), \
+                contextlib.redirect_stderr(io.StringIO()) as error:
+            self.assertEqual(route.main(["--base", self.first, "--kind", "code"]), 2)
+        self.assertIn("the reviewed head has no bound writer in the ledger", error.getvalue())
+        self.assertIn(self.second, error.getvalue())
+        self.assertIn("ledger.py bind-head --agent <writer-agent>", error.getvalue())
+
+    def test_a_malformed_head_binding_keeps_the_general_cli_error(self):
+        dr.write_data("ledger.jsonl", json.dumps(dict(event="bind", head=self.second, agent="codex")).encode())
+        with mock.patch.object(Path, "cwd", return_value=self.checkout), \
+                mock.patch.object(route, "routing_host_text", return_value=host()), \
+                contextlib.redirect_stderr(io.StringIO()) as error:
+            self.assertEqual(route.main(["--base", self.first, "--kind", "code"]), 2)
+        self.assertEqual(error.getvalue(), "cannot route: the range's authors, the host config or the pull request "
+                                           "could not be established\n")
+
     def test_loose_packed_worktree_and_packet_match_git(self):
         self.assertEqual(route.author_family(self.checkout, base=self.first), "codex")
         (self.checkout / "sample.txt").write_text("first\nsecond\n")

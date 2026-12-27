@@ -624,6 +624,12 @@ def author_families(checkout, ledger_text=None, *, base=None, head="HEAD"):
     return author_evidence(checkout, ledger_text, base=base, head=head)[0]
 
 
+class UnboundHead(ValueError):
+    def __init__(self, head):
+        super().__init__("unverified ledger author")
+        self.head = head
+
+
 def author_evidence(checkout, ledger_text=None, *, base=None, head="HEAD", carried=None):
     """(families, ranks): every verified family that wrote base..head (docs/specs/routing-resolver.md decision 8), in
 `ORDER`, and {family: (highest model rank known, complete)} (docs/specs/higher-model-reviews.md). `complete` means every
@@ -672,12 +678,12 @@ docs/specs/review-carry.md). A walk that does not start at the head is ignored.
     chain = list(carried or ())
     if not chain or chain[0] != head:
         chain = [head]
-    if chain[-1] not in bound:
-        raise ValueError("unverified ledger author")
     if not reviewed:
         raise ValueError("empty review range")
-    if reviewed & doubtful:
+    if reviewed & doubtful or chain[-1] in doubtful:
         raise ValueError("unverified ledger author")
+    if chain[-1] not in bound:
+        raise UnboundHead(chain[-1])
     counted = reviewed.difference(chain[:-1])
     families = {family for oid in counted for family, _ in bound.get(oid, ())}
     if not families:
@@ -2099,6 +2105,10 @@ def main(argv=None):
             print(f"drop {install}: {reason}")
         if wait := dm.recorded_wait(recorded_drops):
             print(wait)
+        return 2
+    except UnboundHead as error:
+        print("cannot route: the reviewed head has no bound writer in the ledger. "
+              f"At {error.head}, run `ledger.py bind-head --agent <writer-agent>` and rerun.", file=sys.stderr)
         return 2
     except (OSError, ValueError, KeyError, IndexError, TypeError, AttributeError, UnicodeError, struct.error, zlib.error,
             review_pr.Unknown):
