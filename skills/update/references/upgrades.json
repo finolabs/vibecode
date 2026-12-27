@@ -965,8 +965,8 @@
     {
       "version": "0.4.6",
       "items": [
-        {"id": "0.4.6/claude-login-retry", "kind": "info", "text": "A wrapped Claude Code run can renew an expired login and retry once in the same checkout within its remaining time and budget."},
-        {"id": "0.4.6/review-quota", "kind": "info", "text": "With the quota probe on, review routing skips a reviewer whose install lacks a fresh reading."}
+        {"id": "0.4.6/claude-login-retry", "kind": "info", "text": "Claude Code can renew login and retry. After a desktop title refusal, a queued title applies on the next prompt. FNL_SESSION_TITLE=off disables it."},
+        {"id": "0.4.6/review-quota", "kind": "info", "text": "Reviews skip unread quota. Ordinary acceptance needs the observed model."}
       ]
     }
   ]
