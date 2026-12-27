@@ -41,6 +41,7 @@ All rows use exec form. The original handlers used shell form and `python3` thro
 | UserPromptSubmit | All | metrics_hook.py | Event, session ID, cwd, prompt for a typed skill |
 | UserPromptSubmit | All | quota_turn_hook.py | Event, prompt prefix and command tags, session ID, prompt ID, optional source and agent ID |
 | UserPromptSubmit | All | open_dispatch_nudge.py | Session ID |
+| UserPromptSubmit | All | session_title_hook.py | Session ID |
 | Stop | All | metrics_hook.py | Event, session ID, cwd |
 | Stop | All | proof_nudge.py | Session ID, stop-hook-active flag, cwd |
 | Stop | All | afk_stop_hook.py | Event, session ID, cwd, stop-hook-active flag |

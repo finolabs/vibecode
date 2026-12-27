@@ -638,6 +638,7 @@ class SessionStartTest(SyntheticStateTest):
                 (None, 'quota_turn_hook.py', [], 5, False),
                 (None, 'metrics_hook.py', [], 5, True),
                 (None, 'open_dispatch_nudge.py', [], 5, False),
+                (None, 'session_title_hook.py', [], 3, False),
             ],
             "Stop": [
                 (None, 'proof_nudge.py', [], 5, False),

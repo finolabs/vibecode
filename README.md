@@ -361,6 +361,8 @@ The visual review criteria draw on [hallmark](https://github.com/nutlope/hallmar
 
 The plugin has no server. On its own it makes one network call, the update check (a GET to GitHub's latest-release endpoint that sends nothing about you; `FNL_UPDATE_CHECK=off` stops it). The judge makes no call: the small model of your host answers. Usage metrics stay off until you consent and never leave your machine. The optional quota and context probes run your own agent programs, which reach their providers with your own accounts; the plugin sends nothing itself. Delegated work goes to the agent you choose, under its provider's terms. [PRIVACY.md](PRIVACY.md) lists every file, field and switch.
 
+On Claude Code, if the desktop title tool refuses a rename, the agent can queue its chosen title for its session’s next prompt. The title can replace one you set. Use `FNL_SESSION_TITLE=off` to disable the [session title hook](docs/specs/session-title-hook.md).
+
 ## Usage metrics
 
 Off until you say yes in `/setup metrics`, where you also pick how long events are kept: 30, 90 or 365 days. Hooks then record metadata about your own sessions on your machine: a time, a session id, a short code derived from the repository path, the name of one of the plugin's skills or agents that ran, the router's depth, a review verdict, and the number of tasks a coordinator kept with a fixed reason and who settled it, plus task identifiers, delegated run identifiers and judge receipt site, grader, result and followed status. With the same consent, the plugin's own scripts record merge-check outcomes (fixed block reasons and review kinds, capped rework rounds and the pull request number), merges (the number and whether they were automatic) and heavy jobs (outcome, wait, run time and queue length). They never record prompts, code, command text, file paths or review text, and metrics send nothing anywhere ([PRIVACY.md](PRIVACY.md)).
@@ -426,7 +428,7 @@ The judge is the small host model; `judge.py` screens each question and checks t
 
 ```text
 .claude-plugin/plugin.json        Claude Code manifest (the version's single source of truth)
-.claude-plugin/hooks.json         Claude Code hooks: the session reminder, the update notice, usage metrics, the dispatch nudge, the merge notice, the proof reminder, the PreCompact summary instructions, the opt-in auto gate, the run-name gate, the away question gate, the afk stop and permission hooks and the advisory StopFailure hook (the opt-in heavy-job gate is not in this file: `setup` writes it into your own Claude Code settings)
+.claude-plugin/hooks.json         Claude Code hooks: the session reminder, the update notice, usage metrics, the dispatch nudge, the session title hook, the merge notice, the proof reminder, the PreCompact summary instructions, the opt-in auto gate, the run-name gate, the away question gate, the afk stop and permission hooks and the advisory StopFailure hook (the opt-in heavy-job gate is not in this file: `setup` writes it into your own Claude Code settings)
 .claude-plugin/marketplace.json   Claude Code marketplace listing this repository
 .codex-plugin/plugin.json         Codex manifest, version kept equal
 .codex-plugin/hooks.json          Codex hooks for the session reminder, update notices, usage metrics, the compaction nudge, PreCompact and opt-in Token saver cutting of shell output (named by the manifest)

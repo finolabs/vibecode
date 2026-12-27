@@ -353,6 +353,21 @@ def plugin_evidence(host, home):
                 "; version " + versions + note), found
 
 
+def session_title_declared(hooks):
+    groups = hooks.get("UserPromptSubmit")
+    if not isinstance(groups, list):
+        return False
+    for group in groups:
+        handlers = group.get("hooks") if isinstance(group, dict) else None
+        if isinstance(handlers, list) and any(
+                isinstance(handler, dict) and handler.get("type") == "command"
+                and handler.get("command") == "${CLAUDE_PLUGIN_ROOT}/scripts/launch_hook.sh"
+                and handler.get("args") == ["${CLAUDE_PLUGIN_ROOT}/scripts/session_title_hook.py"]
+                for handler in handlers):
+            return True
+    return False
+
+
 def hooks_evidence(host, home, found):
     if host == "agy":
         status, data = read_json(home / "config/hooks.json")
@@ -389,6 +404,8 @@ def hooks_evidence(host, home, found):
         reason += "; PreCompact declared"
     else:
         reason += "; PreCompact not declared (optional)"
+    if host == "claude":
+        reason += "; session title hook " + ("declared" if session_title_declared(hooks) else "not declared")
     reason += "; delivery unverified"
     return item("hooks", "missing" if absent else "unverified" if host == "agy" else "ok", reason)
 

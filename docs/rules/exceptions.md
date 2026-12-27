@@ -114,6 +114,10 @@ The full text of each rule that lets a hook, a network call or a local program d
   - **Coverage.** It does not cover Codex or Antigravity coordinators.
   - **Privacy.** `PRIVACY.md` (section "Run-name gate") carries this text.
 
+## Session title hook
+
+- Scoped exception (owner decision, 28/12/2026; design in `docs/specs/session-title-hook.md`): one `UserPromptSubmit` hook on Claude Code gives a session the title its own agent asked for, on by default and off with `FNL_SESSION_TITLE=off`. The desktop app refuses its title tool in a Code Mode session that has been in auto mode and says the rename must be done by hand; the owner knows that this hook goes around that refusal, through the documented `sessionTitle` output. The agent asks only after that refusal, with a script that writes one title of at most 80 printable characters to a private file for its own session under the data root; a delegated run cannot ask. At the next prompt of the same session the hook returns the title once and deletes the file; a request older than one day is deleted unused. The agent decides the title: a request also replaces a title the user set (owner decision, 28/12/2026). It reads no prompt and no transcript, prints nothing but the title, denies nothing, makes no network call, starts no program and exits 0 on every error. If it cannot act, the agent gives the user `/rename <title>`.
+
 ## Output hook
 
 - Scoped exception (owner decision, 15/12/2026; design in `docs/specs/output-cut.md`): the output hook.

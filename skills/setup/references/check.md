@@ -89,6 +89,8 @@ Antigravity has no enforcement hook this pack relies on for Routing and its stat
 
 After a delegated child exits, `delegate_env.py` automatically starts the detached shadow drain only if it wrote that dispatch's `ended` ledger line. It is not a host hook or a metrics feature and does not change the check report, settle a run or wake the host.
 
+On Claude Code the hooks row reports whether the plugin declares the session title hook, with live delivery unverified. The hook is on by default. `FNL_SESSION_TITLE=off` disables it without changing the declaration or machine settings.
+
 ## Instruction checklist
 
 Basis: the research recorded in the spec for package 11 (`docs/specs/release-0.1.8.md`) and `references/instructions/hosts.md`. The script reads the instruction files it knows (user and project files of each host, `CLAUDE.local.md`, Codex overrides, Antigravity rules) and reports each `S` item as `ok`, `warn`, `fail` or `unverified` by id. Every result names the file, the line number and the pattern name, never the matched text. Nothing is written and no network is used.
