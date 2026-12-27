@@ -35,6 +35,21 @@ class BriefCheckTest(unittest.TestCase):
         continued = full.replace('--base BASE --head HEAD', '--base BASE ' + chr(92) + '\n  --head HEAD')
         self.assertEqual(brief_check.lint(continued), [])
 
+    def test_receipt_example_warns_for_more_than_two_unittest_modules(self):
+        tests = [["python3", "-m", "unittest", "tests.test_alpha", "tests.test_beta"],
+                 ["python3", "scripts/check-references.py", ".", "arg1", "arg2", "arg3"]]
+
+        def brief(groups):
+            example = json.dumps({"scope": ["target.txt"], "tests": groups, "criteria": []}, indent=2)
+            return self.brief().replace(VERIFY_LINE, "```json\n" + example + "\n```\n" + VERIFY_LINE)
+
+        self.assertEqual(brief_check.lint(brief(tests)), [])
+        tests[0].append("tests.test_gamma")
+        text = brief(tests)
+        line = next(i for i, value in enumerate(text.splitlines(), 1) if '"tests":' in value)
+        self.assertEqual(brief_check.lint(text), [('rule_8_test_group', line)])
+        self.assertIn('rule_8_test_group', brief_check.WARNINGS)
+
     def test_posting_body_file_cannot_be_relative_or_inside_a_checkout(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder).resolve()

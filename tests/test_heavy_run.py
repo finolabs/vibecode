@@ -558,6 +558,18 @@ class HeavyRunTest(HeavyRunBase):
                 self.assertEqual(code, 127)
                 launch.assert_called_once()
 
+    def test_unreadable_pressure_explains_how_to_split_a_heavy_unittest_group(self):
+        self.classify = lambda argv: True
+        with mock.patch.object(heavy, 'read_pressure', return_value=None), \
+                mock.patch.object(heavy.time, 'sleep'), \
+                mock.patch.object(heavy.subprocess, 'Popen', side_effect=OSError) as launch:
+            code, _, err = self.run_cli('run', '--wait-seconds', '10', '--', 'python3', '-m', 'unittest',
+                                        'tests.test_one', 'tests.test_two', 'tests.test_three', poll='1')
+        self.assertEqual(code, 75)
+        launch.assert_not_called()
+        self.assertEqual(quiet(err), 'no test ran: memory pressure cannot be read here. '
+                         'Run at most two unittest modules per command.\n')
+
     def test_an_unreadable_swap_out_count_never_passes(self):
         self.swapped = None
         code, _, err = self.run_cli('run', '--wait-seconds', '0.1', '--', sys.executable, '-c', 'pass')

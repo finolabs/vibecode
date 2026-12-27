@@ -78,6 +78,7 @@ import time
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # support python -I
 from artificial_load import artificial_load
+from heavy_gate_hook import UNREADABLE_UNITTEST_GROUP, unittest_targets
 import data_root
 import record as pass_records
 from host_limits import HEAVY_DEFAULTS as DEFAULTS, heavy_limit_details, heavy_limits, light_load_limit
@@ -2307,6 +2308,8 @@ def run(args):
             if pressure_unreadable or remaining <= 0 or time.monotonic() >= deadline:
                 if pressure_unreadable:
                     reason = 'memory pressure cannot be read here. Run the command outside the sandbox.'
+                    if modules is None and len(unittest_targets(args.command) or []) > 2:
+                        reason = UNREADABLE_UNITTEST_GROUP
                 who = heavy_holder()
                 tail = ' (holder: %s, repo %s, %d s running)' % (who['label'], who.get('repo_name') or who.get('repo') or 'unknown',
                                                                max(0, int(time.time()) - who['started'])) if who else ''
