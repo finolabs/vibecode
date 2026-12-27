@@ -2230,6 +2230,7 @@ def run(args):
         record_job('denied', 'paused', 'none', 0, None, None)
         return refuse_paused()
     if modules is None and refuse_repeat(args, pass_records.pass_checkout('.'), extra):
+        record_job('denied', 'already-passed', 'none', 0, None, None)
         return ALREADY_PASSED
     config, _, sources = heavy_limit_details()
     config['sources'] = sources
@@ -2346,6 +2347,7 @@ def run(args):
         release(lock, slot)
         os.close(lock)
         os.close(fd)
+        record_job('denied', 'already-passed', last_wait, time.monotonic() - entry, None, queue)
         return ALREADY_PASSED
     dispatch, before, tail, copier, finished = receipt_dispatch(args.command), None, bytearray(), None, []
     if dispatch is not None:

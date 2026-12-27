@@ -3746,6 +3746,16 @@ class JobEventTest(unittest.TestCase):
                     self.assertEqual(event['queue'], 0)
                     self.assertEqual(list(self.tickets().iterdir()), [])
 
+    def test_an_already_passed_command_records_a_refusal_at_either_check(self):
+        self.consent()
+        for answers in ([True], [False, True]):
+            with self.subTest(answers=answers):
+                for path in (self.root / 'state').glob('events-*.jsonl'):
+                    path.unlink()
+                with mock.patch.object(heavy, 'refuse_repeat', side_effect=answers):
+                    self.assertEqual(self.run_cli('run', '--', sys.executable, '-c', 'pass')[0], 76)
+                self.assert_event(self.only(), 'denied', 'already-passed', 'none', run_s=None)
+
     def test_a_pause_at_entry_records_no_wait(self):
         self.consent()
         with mock.patch.object(heavy, 'pause_active', lambda: True):
