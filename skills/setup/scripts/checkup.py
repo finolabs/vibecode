@@ -1403,7 +1403,6 @@ def sandbox_evidence():
     tied = [name for name, path in [("srt", settings["srt"]),
             *zip(("Antigravity desktop Node", "Antigravity desktop runner"), settings["desktop"])]
             if package_opt(path)]
-    version_note = (f"; {', '.join(tied)} tied to one package version; run /setup delegation again" if tied else "")
     for name, test in (("srt", lambda: sp.check_srt(settings["srt"], writable, search)),
                        ("Antigravity desktop command", lambda: settings["desktop"] and
                         sp.check_desktop(settings["desktop"], writable, search))):
@@ -1411,7 +1410,9 @@ def sandbox_evidence():
             test()
         except (OSError, ValueError):
             return "on", [item("shared sandbox", "missing", f"the recorded {name} is missing or no longer passes its path "
-                               f"checks, so its runs are refused; /setup delegation; {runs}{version_note}")]
+                               f"checks, so its runs are refused; /setup delegation; {runs}")]
+    version_note = (f"; versioned paths are expected for {', '.join(tied)}; "
+                    "run /setup delegation after a package update moves it" if tied else "")
     return "on", [item("shared sandbox", "unverified", f"srt {settings['version']} recorded and its path checks pass; not run: "
                        f"sandbox_setup.py check compares its version and dry-runs the policy; {runs}{version_note}")]
 

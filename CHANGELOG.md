@@ -4,6 +4,10 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 ## [Unreleased]
 
+### Fixed
+
+- Doctor explains when to refresh versioned sandbox paths after a package update.
+
 ## [0.4.6] - 2026-12-28
 
 ### Changed

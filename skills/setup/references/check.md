@@ -26,7 +26,7 @@ The `other installs' instructions` row checks other discovered local Claude Code
 
 `checkup.py` reads local plugin versions for recorded installs and compares them with this copy. It reports `same`, `behind`, `ahead` or `unknown`, and counts known differences. Run `/update` in each install that differs. File evidence leaves host activation unverified.
 
-`checkup.py` flags Claude heavy-job hooks from a different installed copy or with missing files. Run `/setup delegation` from the installed plugin to preview reinstalling the hook. It also flags recorded commands tied to a package version. Run `/setup delegation` again for the sandbox or desktop runner and `/setup quota` for quota commands.
+`checkup.py` flags Claude heavy-job hooks from a different installed copy or with missing files. Run `/setup delegation` from the installed plugin to preview reinstalling the hook. For the sandbox and desktop runner, recorded versioned paths are expected; run `/setup delegation` after a package update moves a path. Run `/setup quota` for quota commands tied to a package version.
 
 With the auto gate on, `checkup.py` adds an `auto gate` row. It imports the gate once, for at most two seconds, with the Python that `launch_hook.sh` would pick, runs no hook and writes nothing. `ok` means the gate loads there, not that a decision was exercised. `missing` names the Python version that cannot load it, or says that no Python was found or that it does not run: the gate then makes no decision, so report it as off. `unverified` means that the import ran out of time or that the hook scripts are not beside this skill.
 
