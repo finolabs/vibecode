@@ -160,7 +160,7 @@ def parse_agy(data, measured=None):
 CLAUDE_LINE = re.compile(
     r"Current (session|week \(([^()\r\n]+)\)): ([0-9]+(?:\.[0-9]+)?)% used"
     r"(?: · (?:day [1-7] of 7|(?:[0-5]h|(?:[0-4]h )?[0-5]?[0-9]m) of 5h))? · resets "
-    r"([A-Z][a-z]{2}) ([0-9]{1,2}) at ([0-9]{1,2})(?::([0-9]{2}))?(am|pm) "
+    r"([A-Z][a-z]{2}) ([0-9]{1,2})(?:, ([0-9]{4}))? at ([0-9]{1,2})(?::([0-9]{2}))?(am|pm) "
     r"\(([A-Za-z_]+(?:/[A-Za-z0-9_+-]+)*)\)")
 MONTHS = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split()
 
@@ -184,7 +184,7 @@ def parse_claude(data, measured=None):
         match = CLAUDE_LINE.fullmatch(line)
         if not match:
             raise ShapeError("line")
-        period, family, used, month, day, hour, minute, half, zone = match.groups()
+        period, family, used, month, day, printed_year, hour, minute, half, zone = match.groups()
         try:
             zone = ZoneInfo(zone)
         except (KeyError, ValueError, OSError) as error:  # unknown key or no time zone database
@@ -195,7 +195,7 @@ def parse_claude(data, measured=None):
         hour = hour % 12 + (12 if half == "pm" else 0)
         local = measured.astimezone(zone)
         dates = []
-        for year in range(local.year, local.year + 5):
+        for year in (int(printed_year),) if printed_year else range(local.year, local.year + 5):
             try:
                 candidate = datetime(year, MONTHS.index(month) + 1, int(day), hour, int(minute or 0), tzinfo=zone)
                 if candidate.astimezone(timezone.utc) >= measured:

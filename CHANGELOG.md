@@ -12,6 +12,7 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 ### Fixed
 
+- Claude quota readings accept reset dates that include a year, so an install whose week ends in the next year no longer shows `quota unread`.
 - If a wrapped Claude Code run in the shared sandbox ends with an expired login in its JSON result, the wrapper tries to renew the login and starts once more in the same checkout if renewal succeeds and the original time and spending limits leave room. The saved log keeps both attempts, and the ledger uses the last result.
 - An unreadable Claude quota reply can trigger one short login renewal call per install in 30 minutes, followed by one more quota read.
 - A passing Claude sandbox login check or a successful wrapped-run renewal ends that install's wait after an unreadable quota reply, so the probe can read again.
