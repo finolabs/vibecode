@@ -1339,6 +1339,21 @@ class CheckupTest(unittest.TestCase):
                 self.assertIn("PreCompact declared" if declared else "PreCompact not declared (optional)", row["reason"])
                 self.assertIn("delivery unverified", row["reason"])
 
+    def test_session_title_declaration_never_proves_delivery(self):
+        root = self.install_claude()
+        path = root / ".claude-plugin/hooks.json"
+        config = json.loads(path.read_text())
+        shipped = json.loads((ROOT / ".claude-plugin/hooks.json").read_text())
+        config["hooks"]["UserPromptSubmit"] = [None, {"hooks": "bad"}]
+        for declared in (False, True):
+            if declared:
+                config["hooks"]["UserPromptSubmit"].extend(shipped["hooks"]["UserPromptSubmit"])
+            path.write_text(json.dumps(config))
+            row = self.data()["hosts"]["claude"][2]
+            self.assertEqual(row["status"], "ok")
+            self.assertIn("session title hook declared" if declared else "session title hook not declared", row["reason"])
+            self.assertIn("delivery unverified", row["reason"])
+
     def test_antigravity_hook_support_stays_unverified(self):
         self.write(self.home / ".gemini/config/hooks.json", json.dumps({
             "finolabs-vibecode": {"SessionStart": [{"type": "command", "command": "never run"}]}}))

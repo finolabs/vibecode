@@ -88,6 +88,7 @@ Run `/setup` for your account or `/setup project` in the repository and choose A
 - Default keeps saved routing and says so. Use `/setup delegation` to ask for different routing. In Default a missing helper, eligible reviewer or required program keeps the affected feature off. Light units default to a build or syntax check at the head. The writer tests the change once, and the full suite and required release reviews run at the version. Use Advanced to choose full reviews or “Test only when asked”.
 
 - `/setup doctor` reads local settings and compares recorded plugin versions. Run `/update` in each install that differs. When the auto gate is on, the doctor checks whether it loads on the hook launcher’s Python.
+- For Claude Code, doctor reports whether the plugin declares the session title hook. `FNL_SESSION_TITLE=off` disables the hook.
 - The Git row in `/setup project` or `/setup git` previews local excludes and config, shared ignore lines to remove and stale pre-push hook repair. Git doctor also checks the main checkout and linked worktrees.
 - Project-scope `/setup instructions` previews a separate `CLAUDE.md` with an `@AGENTS.md` import and asks for its own approval. It offers the import for an existing file too. `/setup doctor` flags a missing companion or import.
 - When `merge_check.py` reports `BEHIND`, ask setup whether the branch requires up-to-date pull requests: the read-only `uptodate_doctor.py` reads the branch's rulesets and classic protection with your `gh` login and reports `strict: on`, `off` or `unknown`; it changes nothing.
