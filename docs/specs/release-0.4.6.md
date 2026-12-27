@@ -1,6 +1,6 @@
 # Release 0.4.6
 
-Status: in progress; #754 is pending. The release checks and reviews at the final head are open.
+Status: in progress; #762, #763 and #764 are pending. Release checks and reviews at the final head are open.
 
 ## Why 0.4.6
 
@@ -8,6 +8,11 @@ Status: in progress; #754 is pending. The release checks and reviews at the fina
 - **Recover an unreadable quota reply.** The Claude probe can make one short renewal call per install in 30 minutes and then read again. A passing sandbox login check or a successful wrapped-run renewal clears the wait after an unreadable reply.
 - **Read next-year quota resets.** An install whose quota reset fell in the next year showed `quota unread`. Login renewal could not fix that parse error. The probe now reads reset dates that include a year.
 - **Make reviews easier to route and post.** With quota probing on, routing skips reviewers without a fresh reading. The brief gives the posting command, and a refusal for incorrect earlier findings names the missing and extra IDs.
+- **Keep Claude Code desktop titles current.** After the title tool refuses, the agent can queue a rename for the next prompt.
+- **Focus verification on changed code.** The selector lists direct test modules first. Approved checks can report an unchanged failure already present on the pull request base.
+- **Record the model that reviewed.** Ordinary review acceptance now requires the observed model. A dispatch stays open when the model is missing so acceptance can be retried.
+- **Keep the away stop reminder with the coordinator.** When a covered repository names a coordinator, only that session gets the stop reminder.
+- **Recover a held route sooner.** A later sandbox pass can end a 60-minute routing block for the same install. A later outside login pass can clear a login block.
 
 The owner approved the release scope and both login rule texts on 27/12/2026. See [Sandbox reliability](sandbox-reliability.md) and [On-demand quota readings](quota-on-demand.md).
 
@@ -22,14 +27,26 @@ The owner approved the release scope and both login rule texts on 27/12/2026. Se
 | #751 | No merge in the release history | No release change recorded. |
 | #752 | `cd61a360` | Tests only. The launch check reads nested functions. |
 | #753 | `6b892004` | The Claude quota probe reads reset dates that include a year. |
-| #754 | Pending | Doctor explains when to refresh versioned sandbox paths. The Claude Code desktop title guide explains how to rename a session when the app refuses the title tool. |
+| #754 | `be5b7dc4` | Claude Code can apply a queued title on the next prompt after a desktop title-tool refusal. |
+| #755 | `38f4b135` | Release diagrams and rendered images clarify approval and merge states. |
+| #756 | `a3e78f51` | Doctor explains when to refresh versioned sandbox paths. |
+| #757 | `dcdabace` | Log scans reduce false alarms. The Auto gate recognizes more writes and rejects invalid literal branch names. Output shortening leaves Codex prompts and agent workflows whole. |
+| #758 | `20b34224` | Away checks resolve more GitHub repository flag forms. Git setup tolerates a capped ignore inspection. Setup and dispatch respect review pins and try another eligible launch after a refusal. |
+| #759 | `2c8275be` | Release guidance reports running hosted checks and the drift check recognizes squash merges. Quota overlap, worktree receipts and development-build return reports are corrected. |
+| #760 | `5a02ac28` | Test selection lists direct test modules before name-only matches. |
+| #761 | `2a195a14` | Setup preserves approved preview wording. Delegation and setup guides are shorter. |
+| #762 | Pending | Approved checks report failures already present on the base. Setup and doctor warn about check lists without tests. The away stop hook respects registered coordinators and cleanup asks about kept merged worktrees. |
+| #763 | Pending | Later passing checks can clear a routing block. Review acceptance needs the observed model. Failed branch starts can be retried under the same one-branch exception. |
+| #764 | Pending | The changelog, rules, help and diagram sources describe the merged behavior. |
 
 ## Release gate
 
 - [x] Obtain owner approval for the scope and both login rule texts.
-- [ ] Merge the last implementation pull request (#754) into the version branch.
+- [x] Merge implementation and documentation pull requests through #761 into the version branch.
+- [ ] Merge #762, #763 and #764 into the version branch.
 - [x] Prepare the dated changelog, README, upgrade guidance, release record and three manifests.
-- [x] Correct the release wording in the diagrams and render the images again.
+- [x] Clarify release and approval states in the diagrams and render those images.
+- [ ] Render the final diagram source edits in both themes.
 - [x] Merge the release preparation pull request (#750) into the version branch.
 - [ ] Pass the drift check and confirm the README and manifests at the final release head.
 - [ ] Record full-suite evidence and all required independent reviews at the release head.
@@ -38,37 +55,42 @@ The owner approved the release scope and both login rule texts on 27/12/2026. Se
 
 ## Drift review
 
-The rows compare the version branch with `v0.4.5`. Diagram rows cover both themes and their published descriptions. #754 updates the release and help pages for the quota date fix in #753, the doctor guidance and the desktop title fallback. Rows marked `changed in #754` pass once that PR merges into the version branch.
+The rows compare the version branch with `v0.4.5`. Diagram rows cover both themes and their published descriptions. Rows naming #762, #763 or #764 are expected to pass when the corresponding pull request merges into the version branch.
 
 | Place | Result |
 | --- | --- |
-| `CLAUDE.md: ## Agent skills` | checked: routing adoption, the review kinds and the help command all match the previous tag. The section gives no reviewer quota or retry rules. |
-| `PRIVACY.md` | changed in #749 |
-| `README.md` | changed in #754 |
-| `docs/diagrams/afk-mechanism.html` | checked: the lease intake, decision ladder and stop report still work as shown. The review and login changes introduce no lease step. |
-| `docs/diagrams/assignment-matrix.html` | checked: the example shows role assignments, install selection and quota thresholds. The matrix format and thresholds stayed the same. The diagram gives no freshness or quota renewal rule. |
-| `docs/diagrams/away-decision-sequence.html` | checked: the sequence shows how an away permission or quota grant is decided. Reviewer freshness adds no step to that sequence. |
-| `docs/diagrams/delegation-sequence.html` | checked: #748 refreshed both renders. The HTML shows routing, the wrapped launch and handback, and describes a refusal before launch. A failed login check still follows the blocked-run procedure shown there. |
-| `docs/diagrams/host-vs-vibecode.html` | changed in #748 |
-| `docs/diagrams/request-to-merge.html` | checked: #748 refreshed both renders. The HTML shows checks and reviews gating a merge, with tag approval after the release PR. The review routing fixes add no gate. |
-| `docs/diagrams/session-health.html` | checked: the diagram shows when to check a title. #754 adds the desktop fallback in help. The handover, compaction and takeover steps still apply. |
-| `docs/diagrams/settings-scopes.html` | checked: quota probing remains an opt-in machine setting. Login renewal and reviewer freshness add no setting or scope. |
-| `docs/diagrams/skills-architecture.html` | checked: the same skills handle routing, reviews, tests and the release gate. The new behaviors stay inside those steps. |
-| `docs/diagrams/task-lifecycle.html` | changed in #748 |
-| `docs/how-it-compares.md` | changed in #750 |
-| `rules/AGENTS.md` | checked: it points to the skills for delegation and releases. It does not prescribe quota freshness, login recovery or review posting. |
-| `skills/delegate/references/host-template.md` | checked: the quota and sandbox opt-ins, install fields and launch policy are the same. No host configuration is needed for the new recovery behavior. |
-| `skills/help/references/map.md` | changed in #754 |
-| `skills/help/references/skills/delegate.md` | changed in #750 |
+| `CLAUDE.md: ## Agent skills` | checked: the adoption block still names the routing levels, review kinds and help command. The test selector wording is in Checks before committing. |
+| `PRIVACY.md` | changed in #764 |
+| `README.md` | changed in #764 |
+| `docs/diagrams/afk-mechanism.html` | checked: this diagram covers lease intake, the decision ladder and the stop report. The coordinator-only prompt to continue a turn is outside that flow. |
+| `docs/diagrams/assignment-matrix.html` | changed in #764 |
+| `docs/diagrams/away-decision-sequence.html` | checked: this diagram already follows the registered coordinators and shows target coverage before recording a decision. |
+| `docs/diagrams/delegation-sequence.html` | changed in #764 |
+| `docs/diagrams/host-vs-vibecode.html` | changed in #755 |
+| `docs/diagrams/request-to-merge.html` | changed in #755 |
+| `docs/diagrams/session-health.html` | changed in #764 |
+| `docs/diagrams/settings-scopes.html` | checked: quota probing remains a machine opt-in and the title hook has an environment switch outside the setup settings. |
+| `docs/diagrams/skills-architecture.html` | changed in #764 |
+| `docs/diagrams/task-lifecycle.html` | changed in #755 |
+| `docs/how-it-compares.md` | changed in #764 |
+| `rules/AGENTS.md` | checked: it refers to the release and delegation skills for their workflows. |
+| `skills/delegate/references/host-template.md` | changed in #764 |
+| `skills/help/references/map.md` | changed in #764 |
+| `skills/help/references/skills/afk.md` | changed in #762 |
+| `skills/help/references/skills/coding-router.md` | checked: the entry still covers the same routing depths and when the router runs. It leaves targeted test selection to verify. |
+| `skills/help/references/skills/commit-messages.md` | checked: the worktree sweep tip still points to the same command and lists the removal conditions. |
+| `skills/help/references/skills/delegate.md` | changed in #764 |
 | `skills/help/references/skills/handoff.md` | changed in #750 |
-| `skills/help/references/skills/help.md` | checked: the help command still reads the same reference pages. The command and its arguments stayed the same. |
-| `skills/help/references/skills/review-gate.md` | changed in #750 |
-| `skills/help/references/skills/setup.md` | changed in #754 |
-| `skills/help/references/skills/tidy.md` | changed in #754 |
-| `skills/help/references/skills/update.md` | checked: the user-facing update steps and commands still apply. The new `--now` message is for the plan helper, and the upgrade checklist supplies the release-specific guidance. |
-| `skills/help/references/tips.md` | checked: the quota tips cover saving a handover before a limit and taking over after one. The login and reviewer changes affect neither step. |
-| `skills/help/references/troubleshooting.md` | changed in #754 |
-| `skills/setup/references/check.md` | changed in #754 |
-| `skills/setup/references/instructions/contract-template.md` | checked: the template gives approval rules and general delegation guidance. The new behaviors require no instruction or permission setting. |
-| `skills/setup/references/instructions/work-tracking-block.md` | checked: the work tracking block names the repository's evidence and tracking locations. Those locations stayed the same. |
-| `skills/update/references/upgrades.json` | changed in #750 |
+| `skills/help/references/skills/help.md` | checked: the help command and reference locations still apply. |
+| `skills/help/references/skills/review-gate.md` | changed in #764 |
+| `skills/help/references/skills/setup.md` | changed in #764 |
+| `skills/help/references/skills/status.md` | checked: the status page still describes usage totals and local reports. The additional refusal metric fits the existing heavy-job totals. |
+| `skills/help/references/skills/tidy.md` | changed in #764 |
+| `skills/help/references/skills/update.md` | checked: update and return commands still apply. The release-specific changes are in the upgrade checklist. |
+| `skills/help/references/skills/verify.md` | changed in #762 |
+| `skills/help/references/tips.md` | changed in #759 |
+| `skills/help/references/troubleshooting.md` | changed in #763 |
+| `skills/setup/references/check.md` | changed in #764 |
+| `skills/setup/references/instructions/contract-template.md` | changed in #764 |
+| `skills/setup/references/instructions/work-tracking-block.md` | checked: the work tracking block points to the same evidence and tracking files. |
+| `skills/update/references/upgrades.json` | changed in #764 |
