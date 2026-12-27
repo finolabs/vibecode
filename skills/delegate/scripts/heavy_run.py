@@ -2230,6 +2230,7 @@ def run(args):
         record_job('denied', 'paused', 'none', 0, None, None)
         return refuse_paused()
     if modules is None and refuse_repeat(args, pass_records.pass_checkout('.'), extra):
+        record_job('denied', 'already-passed', 'none', 0, None, None)
         return ALREADY_PASSED
     config, _, sources = heavy_limit_details()
     config['sources'] = sources
@@ -2346,6 +2347,7 @@ def run(args):
         release(lock, slot)
         os.close(lock)
         os.close(fd)
+        record_job('denied', 'already-passed', last_wait, time.monotonic() - entry, None, queue)
         return ALREADY_PASSED
     dispatch, before, tail, copier, finished = receipt_dispatch(args.command), None, bytearray(), None, []
     if dispatch is not None:
@@ -2359,34 +2361,38 @@ def run(args):
     default_stop = light_stop(max_seconds, '--max-minutes') if light and asked is None else None
     if args.total_seconds is not None and args.total_seconds - waited < max_seconds:
         max_seconds, default_stop = max(0, args.total_seconds - waited), None
-    try:
-        # Only the read-only descriptions that hold the kernel locks reach the command, so a killed wrapper leaves
-        # them held by the command's group. A light run inherits both the shared lock and its light slot.
-        inherited = inherited_locks(lock, slot)
-        child = subprocess.Popen(args.command, env=run_env.environment(names=extra), close_fds=True,
-                                 pass_fds=inherited, start_new_session=True,
-                                 stderr=subprocess.PIPE if dispatch is not None else None)
-    except OSError:
-        release(lock, slot)
-        os.close(lock)
-        os.close(fd)
-        print('heavy_run: could not start the command', file=sys.stderr)
-        record_job('ran', 'start-failed', last_wait, waited, 0, queue)
-        return 127
-    if dispatch is not None:
-        copier = threading.Thread(target=copy_stderr, args=(child.stderr, tail, finished), daemon=True)
-        copier.start()
-    own = fd if slot is None else slot[0]  # a light run records itself in its slot file, never in the lock file
-    record(own, source(args.label, args.command, max_seconds, child.pid, now=started_wall, heavy=not light))
+    child, pending, previous = None, [], {}
 
     def forward(number, _frame):
-        signal_group(child.pid, number)
+        if child is None:
+            pending.append(number)
+        else:
+            signal_group(child.pid, number)
 
-    for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
-        signal.signal(number, forward)
-    limit = started + max_seconds
-    ceiling = config['unit_test_ceiling_gb'] * 2 ** 30 if unit_test else None
     try:
+        for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+            previous[number] = signal.signal(number, forward)
+        try:
+            # Only the read-only descriptions that hold the kernel locks reach the command, so a killed wrapper leaves
+            # them held by the command's group. A light run inherits both the shared lock and its light slot.
+            inherited = inherited_locks(lock, slot)
+            child = subprocess.Popen(args.command, env=run_env.environment(names=extra), close_fds=True,
+                                     pass_fds=inherited, start_new_session=True,
+                                     stderr=subprocess.PIPE if dispatch is not None else None)
+        except OSError:
+            print('heavy_run: could not start the command', file=sys.stderr)
+            record_job('ran', 'start-failed', last_wait, waited, 0, queue)
+            return 127
+        # A signal can arrive inside Popen, before it returns the child's process group.
+        for number in pending:
+            signal_group(child.pid, number)
+        if dispatch is not None:
+            copier = threading.Thread(target=copy_stderr, args=(child.stderr, tail, finished), daemon=True)
+            copier.start()
+        own = fd if slot is None else slot[0]  # a light run records itself in its slot file, never in the lock file
+        record(own, source(args.label, args.command, max_seconds, child.pid, now=started_wall, heavy=not light))
+        limit = started + max_seconds
+        ceiling = config['unit_test_ceiling_gb'] * 2 ** 30 if unit_test else None
         status, stop_message, stop_code = supervise(child, started, limit, ceiling, args.poll)
         if stop_message and stop_code == 124:
             stop_message = default_stop or stop_message
@@ -2399,6 +2405,8 @@ def run(args):
             except OSError:
                 pass
     finally:
+        for number, handler in previous.items():
+            signal.signal(number, handler)
         if slot is not None:
             close_slot(slot)
         os.close(lock)

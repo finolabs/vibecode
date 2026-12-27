@@ -156,6 +156,18 @@ class BriefTest(ReviewBriefTestCase):
         self.assertIn(f'Risks the owner accepts: {rb.literal("A short outage during upgrades.")}', text)
         self.assertNotIn(fallback, text)
 
+    def test_generated_review_brief_names_unreadable_settings(self):
+        import project_store
+
+        data = dict(pr(comments=[]), baseRefOid=OLD, baseRefName="main", headRefName="unit",
+                    isCrossRepository=False, isDraft=False)
+        with patch.multiple(mc, release_context=lambda *_: (Path.cwd(), False), default_branch=lambda *_: "main"), \
+                patch.object(project_store, "settings_state", return_value=("broken", {})):
+            code, text = self.run_brief([CODE_FILE], "code", data=data)
+        self.assertEqual(code, 0, text)
+        self.assertIn("Could not read this repository's project settings.", text)
+        self.assertNotIn("No approved stance in project settings.", text)
+
     def test_release_security_brief_uses_the_version_round_scope(self):
         import release_stage
         from tests.merge_check_fixture import VersionRepository

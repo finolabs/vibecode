@@ -646,9 +646,9 @@ def new_id(starts):
 
 
 def label_warnings(args):
-    """Warn when the project differs from this repository's ledger setting."""
+    """Warn when the label differs from the project that status resolves."""
     warnings = []
-    project = settings_project(args.checkout)
+    project = this_project(args.checkout)
     if project is not None and args.project != project:
         warnings.append(f"ledger: warning: project label differs from this repository's ledger project ({project})")
     return warnings
@@ -891,8 +891,8 @@ def branch_head(review_route, git_dir, common):
             return value
         raise ValueError("invalid ref")
     try:
-        for line in review_route.bounded(common / "packed-refs").decode("utf-8").splitlines():
-            if line.endswith(" " + ref) and re.fullmatch(r"[0-9a-f]{40}", line[:40]):
+        for line in review_route.bounded(common / "packed-refs").decode("utf-8").split("\n"):
+            if line[40:] == " " + ref and re.fullmatch(r"[0-9a-f]{40}", line[:40]):
                 return line[:40]
     except FileNotFoundError:
         pass
@@ -1098,7 +1098,8 @@ def finish_locked(args, status, thread=None, text=None):
         sys.exit(f"ledger: no start line for {args.id}")
     if args.id in finishes:
         sys.exit(f"ledger: {args.id} already has a finish line")
-    kind = starts[args.id]["kind"]
+    start = starts[args.id]
+    kind = start["kind"]
     if args.head is not None and kind not in ("implement", "review"):
         sys.exit("ledger: only implementation and review dispatches can bind a head")
     if args.head is not None and not re.fullmatch(r"[0-9a-f]{40}", args.head):
@@ -1124,7 +1125,10 @@ def finish_locked(args, status, thread=None, text=None):
         sys.exit("ledger: --unverified-cause goes only with --accept-unverified")
     if args.reason is not None and (not args.reason.strip() or len(args.reason) > 4096):
         sys.exit("ledger: --reason must be nonempty and at most 4096 characters")
+    actual = observed_model(start, args.actual_model, text)
     if args.outcome == "accepted":
+        if kind == "review" and actual is None and not args.accept_unverified:
+            sys.exit("ledger: accepted review needs --actual-model or a log that reports one model; nothing recorded")
         if args.accept_unverified:
             if args.reason is None:
                 sys.exit("ledger: --accept-unverified requires a bounded nonempty --reason")
@@ -1165,15 +1169,14 @@ def finish_locked(args, status, thread=None, text=None):
     else:
         bound = {"reviewed_head": args.head}
     # A --retro finish is written after the fact, so the cache says nothing about the run's end.
-    start = starts[args.id]
-    actual = observed_model(start, args.actual_model, text)
     evidence = finish_evidence(start, actual)
     from review_route import dispatch_family
     snapshot = None if args.retro else quota_snapshot(dispatch_family(start), start.get("install"), start.get("model"))
     append({
         **extra,
         **bound,
-        "event": "finish", "id": args.id, "ts": now(), "outcome": args.outcome,
+        "event": "finish", "id": args.id,
+        "ts": datetime.now(timezone.utc).isoformat() if "blocked_by" in extra else now(), "outcome": args.outcome,
         "rework_rounds": args.rework_rounds, "tests": args.tests, "note": args.note,
         "log_scan": status, **({"retro": True} if args.retro else {}),
         **({"ended_on_quota": True} if args.ended_on_quota else {}),
@@ -1183,9 +1186,6 @@ def finish_locked(args, status, thread=None, text=None):
     })
     if status != "no_findings":
         print("ledger: recorded; log_scan: " + status, file=sys.stderr)
-    if actual is None and (args.review_url is not None or (kind == "review" and args.outcome == "accepted")):
-        print("ledger: warning: review accepted without --actual-model; merge_check.py will refuse "
-              "a review marker that names a model", file=sys.stderr)
 
 
 def finish_evidence(start, actual):
@@ -1374,20 +1374,6 @@ def this_project(cwd=None):
     if state == "broken":
         return None
     name = values.get("ledger", ident.main.name)
-    return name if isinstance(name, str) and 0 < len(name) <= MAX_PROJECT else None
-
-
-def settings_project(cwd):
-    """The `ledger` entry of the repository's approved project settings, or None (a folder-name fallback is no label)."""
-    try:
-        import project_store as store
-        found, ident = store.identity(cwd)
-        if found != "found":
-            return None
-        state, values = store.settings_state(ident.checkout)
-    except Exception:
-        return None
-    name = values.get("ledger") if state != "broken" and isinstance(values, dict) else None
     return name if isinstance(name, str) and 0 < len(name) <= MAX_PROJECT else None
 
 
@@ -2576,6 +2562,8 @@ def inspect(sweep, entry, default, forge):
     info["unpushed"] = sweep.unpushed(path)
     bases = default if isinstance(default, tuple) else (default,)
     info["merged"], info["merge_ref"] = merge_status(sweep, path, head, bases, forge)
+    if info["merged"] == "yes":
+        info["unpushed"] = (0, info["unpushed"][1])
     return info
 
 
@@ -3279,7 +3267,8 @@ def build_parser(*, full_start_help=False):
                                     "coordinator report")
     f.add_argument("--actual-model", type=wide_model_id,
                    help="the model the host reported as the one that answered (Codex's session log); read from the "
-                        "--log-path of a Claude Code run that names exactly one; else the evidence model is unknown")
+                        "--log-path of a Claude Code run that names exactly one; required for an accepted review "
+                        "unless --accept-unverified is used")
     f.add_argument("--retro", action="store_true", help="a record written after the fact; its duration is left "
                                                         "out of summary medians")
     f.set_defaults(func=cmd_finish)

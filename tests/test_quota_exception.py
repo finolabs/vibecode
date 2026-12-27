@@ -17,6 +17,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -83,6 +84,19 @@ class QuotaExceptionTest(unittest.TestCase):
         ])
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
             ledger.cmd_start(args)
+
+    def test_writing_a_mark_removes_expired_marks_and_keeps_fresh_ones(self):
+        self.prompt("/delegate allow this install")
+        saved = json.loads(self.mark.read_text())
+        old = self.mark.with_name("a" * 64 + ".json")
+        fresh = self.mark.with_name("b" * 64 + ".json")
+        self.write(old.relative_to(self.root), {**saved, "time": time.time_ns() - 25 * 3600 * 10**9})
+        self.write(fresh.relative_to(self.root), saved)
+
+        self.prompt("/delegate allow this install", turn="two")
+        self.assertFalse(old.exists())
+        self.assertTrue(fresh.exists())
+        self.assertTrue(self.mark.exists())
 
     def test_pick_refreshes_stale_family_before_choosing_and_keeps_boundary_reading(self):
         read = self.fresh_quota_fixture()

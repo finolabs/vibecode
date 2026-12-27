@@ -298,7 +298,7 @@ Tokens measure attributable **review and rework attempts per merged PR**, not al
 | Field | Type and values |
 | --- | --- |
 | `outcome` | `ran`, `gave-up-memory`, `gave-up-timeout`, `denied` |
-| `result` | classified by the branch of `run` that returned, never by the exit number alone: `ok` (the command exited 0), `failed` (the command exited with any other status, including its own 124 or 127), `stopped` (only the wrapper's maximum-run-time branch, `timed_out`), `start-failed` (only the branch where `subprocess.Popen` raised `OSError`), `detached` (the detached-launch refusal, exit 64), `paused` (either pause check, exit 77), `unsafe-lock` (`open_lock` refused, exit 78), `gate` (denied by the heavy-job gate hook), `none` (gave up, exit 75) |
+| `result` | classified by the branch of `run` that returned, never by the exit number alone: `ok` (the command exited 0), `failed` (the command exited with any other status, including its own 124 or 127), `stopped` (only the wrapper's maximum-run-time branch, `timed_out`), `start-failed` (only the branch where `subprocess.Popen` raised `OSError`), `detached` (the detached-launch refusal, exit 64), `already-passed` (either duplicate-run check, exit 76), `paused` (either pause check, exit 77), `unsafe-lock` (`open_lock` refused, exit 78), `gate` (denied by the heavy-job gate hook), `none` (gave up, exit 75) |
 | `last_wait` | the kind of the last poll that did not start the command: `none` when the first poll started it (or nothing was polled), else `lock`, `load`, `memory`, `orphan` (a stopped wrapper's group still ran) or `cap` (the cap ended before a late attempt). A later successful poll keeps the last unsuccessful poll's kind, so a job that waited for memory and then ran has `last_wait` `memory`. |
 | `wait_s` | int, 0 to 86400: whole seconds from entry to start, give-up or refusal, capped |
 | `run_s` | int 0 to 86400 when `outcome` is `ran` (0 for `start-failed`, which never ran), else `null` |
@@ -307,7 +307,7 @@ Tokens measure attributable **review and rework attempts per merged PR**, not al
 Pairs that `valid_heavy_pairs(fields)` enforces:
 
 - `ran` goes with `ok`, `failed`, `stopped` or `start-failed`, any `last_wait` and a non-null `run_s`; `start-failed` has `run_s` 0.
-- `denied` with `detached`, `unsafe-lock` or `gate` has `wait_s` 0, `last_wait` `none` and `run_s` null. `denied` with `paused` has `run_s` null and any `wait_s` and `last_wait`: the first pause check (before the lock) records 0 and `none`; the second (with the lock held, after a wait) records the wait it made.
+- `denied` with `detached`, `unsafe-lock` or `gate` has `wait_s` 0, `last_wait` `none` and `run_s` null. `denied` with `paused` or `already-passed` has `run_s` null and any `wait_s` and `last_wait`: the first check (before the lock) records 0 and `none`; the second (with the lock held, after a wait) records the wait it made.
 - A give-up has `result` `none`, a null `run_s` and a `last_wait` other than `none`; it is `gave-up-memory` when `last_wait` is `memory` and `gave-up-timeout` otherwise. The memory rule binds only the give-ups; `ran` and `denied` may carry `last_wait` `memory`.
 
 `fnl_metrics.py` gains `HEAVY_OUTCOMES`, `HEAVY_RESULTS`, `HEAVY_WAITS` with these values and `_count(v, high)` (an int, not a bool, from 0 to `high`).

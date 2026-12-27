@@ -118,6 +118,24 @@ class ReviewRouteTestCase(unittest.TestCase):
             route._commit_evidence.cache_clear()
 
 
+class PackedRefParsingTest(ReviewRouteTestCase):
+    def test_unicode_separator_cannot_manufacture_a_packed_ref(self):
+        import ledger
+
+        with tempfile.TemporaryDirectory() as temp:
+            git = Path(temp).resolve()
+            oid = "a" * 40
+            (git / "packed-refs").write_text(f"# pack-refs\n{oid} refs/heads/foreign\u2028{oid} refs/heads/target\n")
+            (git / "HEAD").write_text("ref: refs/heads/target\n")
+            for read in (lambda: route.resolve_ref(git, git), lambda: ledger.branch_head(route, git, git)):
+                with self.subTest(reader=read), self.assertRaisesRegex(ValueError, "unknown ref"):
+                    read()
+            ref = "refs/heads/valid\u2028name"
+            (git / "HEAD").write_text(f"ref: {ref}\n")
+            (git / "packed-refs").write_text(f"{oid} {ref}\n")
+            self.assertEqual(ledger.branch_head(route, git, git), oid)
+
+
 class ReviewConfigTest(ReviewRouteTestCase):
     def test_owned_script_copies_match(self):
         for name in ("review_route.py", "review_carry.py", "run_choice.py", "review_config.py", "post_review.py",

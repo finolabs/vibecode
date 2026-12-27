@@ -588,7 +588,7 @@ def post(pr, path, checkout, dispatch=None):
         # Held from the first read of the comments through the last verification.
         shared = hold_report(repo, pr, sections)
         try:
-            post_locked(pr, path, repo, sections, several, checkout)
+            return post_locked(pr, path, repo, sections, several, checkout)
         finally:
             for fd in shared:
                 os.close(fd)
@@ -634,6 +634,7 @@ def post_locked(pr, path, repo, sections, several, checkout=None):
         if not several:
             raise error
         raise PartlyPosted(error, done, unverified, kinds(pending[index + (unverified is not None):])) from None
+    posted = 0
     for index, section in enumerate(pending):
         kind = kinds([section])[0]
         if index:
@@ -665,6 +666,7 @@ def post_locked(pr, path, repo, sections, several, checkout=None):
         if after["headRefOid"] != head or not found:
             stop(CannotPost("other"), index, kind)
         done.append((kind, cid))
+        posted += 1
         current = after
     # Delete only this validated run's draft, after observing every comment.
     root = dr.consent_root()
@@ -673,6 +675,11 @@ def post_locked(pr, path, repo, sections, several, checkout=None):
         with dr.descend(parent, relative.parts[0], private=True) as folder:
             os.unlink("body.md", dir_fd=folder)
         os.rmdir(relative.parts[0], dir_fd=parent)
+    existing = len(sections) - posted
+    if not existing:
+        return "posted"
+    status = "comment already there" if existing == 1 else "comments already there"
+    return f"posted; {status}" if posted else status
 
 
 def positive_pr(value):
@@ -723,14 +730,12 @@ def main(argv=None):
         if args.body_stdin or args.body_brief is not None:
             body = (body_from_data(sys.stdin.buffer.read(CAP + 1)) if args.body_stdin
                     else body_from_brief(Path.cwd(), args.body_brief))
-            post(args.pr, body, Path.cwd(), dispatch=dispatch)
-            print("posted")
+            print(post(args.pr, body, Path.cwd(), dispatch=dispatch))
         elif args.body_file is None:
             checkout_remote(Path.cwd())
             print(create_run_folder())
         else:
-            post(args.pr, args.body_file, Path.cwd(), dispatch=dispatch)
-            print("posted")
+            print(post(args.pr, args.body_file, Path.cwd(), dispatch=dispatch))
         return 0
     except PartlyPosted as partly:
         print(partly.status())

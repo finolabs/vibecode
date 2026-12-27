@@ -605,16 +605,19 @@ def main(argv=None):
         out += ["", "## Need", *need]
         if wanted:
             root = context[0] if context else project_progress.find_root(Path.cwd())
-            scale = {}
+            stored = ("unreadable", {})
             if root is not None and (context or mc.checkout_origin(root) == tuple(args.repo.lower().split("/"))):
-                scale = project_store.read_release_scale(root) or {}
+                stored = project_store.release_project_settings(root)
+            scale = project_store.read_release_scale(root, stored=stored) or {}
             if scale:
                 out += ["", "## Release scale"]
                 out += [f"- {label}: {literal(scale[key])}" for key, label in project_store.SCALE_FIELDS.items()
                         if key in scale]
             if not project_store.REVIEW_STANCE_FIELDS.keys() <= scale.keys():
-                out += ["", "No approved stance in project settings. Use the stance in the user's or repository's "
-                        "instructions. Without one there, security NEEDS-VALIDATION still blocks."]
+                message = ("Could not read this repository's project settings." if stored[0] == "unreadable"
+                           else "No approved stance in project settings.")
+                out += ["", message + " Use the stance in the user's or repository's instructions. "
+                        "Without one there, security NEEDS-VALIDATION still blocks."]
             out += brief(pr, wanted, entries, files, commits, can_write, text, version_root, number=args.number,
                          part=part, part_paths=list(dict.fromkeys(args.paths)) if part else None)
             if part:

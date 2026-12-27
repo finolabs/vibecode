@@ -451,8 +451,31 @@ def current_exception(gate, state, runs):
     return exception
 
 
+def reconcile_start(gate, exception, *, release):
+    if not exception or "start" not in exception:
+        return
+    import auto_gate_bash as bash
+    import subprocess
+
+    root, name, call = exception["start"]
+    checkout = gate.checkout(root)
+    if checkout is None or checkout.branch(name) != exception["branch"]:
+        return
+    try:
+        exists = bash.branch_exists(checkout, name)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return
+    if exists is True:
+        del exception["start"]  # The grant stays bound even if the branch is later deleted.
+    elif release and call is None and exists is False:
+        del exception["start"]
+        exception["branch"] = ""
+
+
 def exception_covers(gate, state, branch, runs, *, claim):
     exception = current_exception(gate, state, runs)
+    if claim:
+        reconcile_start(gate, exception, release=True)
     if not exception or exception["branch"] not in ("", branch):
         return False
     if not exception["branch"]:
@@ -677,6 +700,7 @@ def use_code(gate, folder, state, turn, code, entry, approve):
         state["exception"] = {"branch": entry["branch"], "granted": gate.clock()}
     elif state.get("exception", {}).get("branch") in ("", entry["branch"]):
         state["exception"]["branch"] = "ended"
+        state["exception"].pop("start", None)
     if state:
         gate.save_role(folder, "turn", turn, state)
 
@@ -789,14 +813,15 @@ def other_writer(gate, runs, checkout, actor, *, since=None):
 def before_bash(gate, bash, command, cwd, reading, turn, call, control, actor, setup_target=None):
     from host_write_policy import HOST_INSTRUCTIONS, instruction_path
 
-    start_branch = None
+    start_branch = start_origin = None
     if not control and (start := starts_work(command)):
         branch, paths = start
         current = start_checkout(gate, cwd, paths)
         if current and current.ref and not gate.start_allowed(key := current.branch(branch)):
-            if actor or not turn:
+            if actor or not turn or not call:
                 return "permissionDecisionReason", START
             start_branch = key
+            start_origin = [os.fspath(current.root), branch, call]
     if reading.harmless and reading.complete_targets and not start_branch:
         return None
     targets = resolved_targets(reading)
@@ -809,8 +834,11 @@ def before_bash(gate, bash, command, cwd, reading, turn, call, control, actor, s
         state = gate.read_role(folder, "turn", turn) if turn else None
         markdown_open = state is not None and not markdown_full(state)
         if not control and (not reading.harmless or start_branch):
-            if start_branch and (not state or state.get("exception", {}).get("branch") != ""):
-                return "permissionDecisionReason", START
+            if start_branch:
+                exception = current_exception(gate, state, runs) if state else None
+                reconcile_start(gate, exception, release=True)
+                if not exception or exception["branch"] != "":
+                    return "permissionDecisionReason", START
             markdown_transfer = counted_transfer_paths(gate, bash, reading, targets)
             moving_companions = {absolute(path) for path in reading.nonmoving_targets} if reading.moves else set()
             checked_targets = []
@@ -862,6 +890,8 @@ def before_bash(gate, bash, command, cwd, reading, turn, call, control, actor, s
                         return "permissionDecisionReason", recovery(MARKDOWN_NOTICE, actor)
                     return "permissionDecisionReason", write_reason
                 prepaid.append(evidence[0])
+            if start_branch:
+                state["exception"]["start"] = start_origin
             store_turn(gate, folder, turn, previous, state)
 
     if not call or not reading.needs_observation:
@@ -983,6 +1013,18 @@ def bash_event(gate, bash, event, kind, data, cwd, root, turn):
     setup_target = None if actor else bash.setup_git_target(command, cwd, root)
     if kind == "PreToolUse":
         return before_bash(gate, bash, command, cwd, reading, turn, call, control, actor, setup_target)
+    if not actor and turn and not control and (start := starts_work(command)):
+        branch, paths = start
+        checkout = start_checkout(gate, cwd, paths)
+        if checkout:
+            with gate.role_state() as folder:
+                state = gate.read_role(folder, "turn", turn)
+                previous = deepcopy(state)
+                exception = state.get("exception", {})
+                if call and exception.get("start") == [os.fspath(checkout.root), branch, call]:
+                    exception["start"][2] = None  # A concurrent claim cannot reuse a start still in flight.
+                    reconcile_start(gate, exception, release=False)
+                    store_turn(gate, folder, turn, previous, state)
     return after_bash(gate, bash, event, cwd, reading, turn, call, actor, setup_target)
 
 
