@@ -23,7 +23,7 @@ class TiedCommitParsingTest(unittest.TestCase):
         repo = VersionRepository(self)
         base = repo.git("rev-parse", "HEAD")
         repo.git("commit", "--allow-empty", "-m", "Subject\x1e with a field\x1f separator",
-                 "-m", "Co-Authored-By: Codex (gpt-6.2-sol) <noreply@openai.com>")
+                 "-m", "Co-Authored-By: Codex (gpt-6.2-sol) <noreply@example.com>")
         head = repo.git("rev-parse", "HEAD")
 
         def git(_, argv, codes):
