@@ -1,6 +1,6 @@
 # Release 0.4.6
 
-Status: in progress. #754 is pending. The release checks and reviews at the final head are open.
+Status: in progress; #754 is pending. The release checks and reviews at the final head are open.
 
 ## Why 0.4.6
 
