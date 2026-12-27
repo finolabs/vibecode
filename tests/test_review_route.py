@@ -108,7 +108,7 @@ class PackedRefParsingTest(unittest.TestCase):
         import ledger
 
         with tempfile.TemporaryDirectory() as temp:
-            git = Path(temp)
+            git = Path(temp).resolve()
             oid = "a" * 40
             (git / "packed-refs").write_text(f"# pack-refs\n{oid} refs/heads/foreign\u2028{oid} refs/heads/target\n")
             (git / "HEAD").write_text("ref: refs/heads/target\n")
