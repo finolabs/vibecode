@@ -211,6 +211,13 @@ class OutputCutTest(unittest.TestCase):
             self.assertTrue(path_flags(path)[0], path)
         self.assertFalse(path_flags("src/commands/release.py")[0])
 
+    def test_host_prompt_and_workflow_reads_stay_whole(self):
+        for folder in (".claude/commands", ".codex/prompts", ".agents/workflows"):
+            path = folder + "/release.md"
+            for event in (self.read(path), self.bash(command=f"cat {path}")):
+                with self.subTest(folder=folder, tool=event["tool_name"]):
+                    self.assertFalse(bool(self.run_hook(event)), "instruction output was cut")
+
     FAILURE_FORMS = {
         "python": ("KeyError: 'user_id'", "ModuleNotFoundError: No module named 'yaml'", "E       KeyError: 'a'",
                    "KeyboardInterrupt", "subprocess.CalledProcessError: returned non-zero exit status 2",
