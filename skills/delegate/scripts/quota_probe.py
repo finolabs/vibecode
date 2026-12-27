@@ -901,6 +901,23 @@ def backoff(folder, configs, current):
         return data
 
 
+def end_shape_wait(label, install):
+    """Release only a recorded shape wait for the Claude install whose sandbox check or renewal worked."""
+    try:
+        with state_folder(writer=True) as folder:
+            recorded = config().get("claude", {}).get("configs", {})
+            if label not in recorded or Path(recorded[label] or dr.account_home() / ".claude") != install:
+                return
+            delays = read_json(folder, "backoff.json")
+            record = backoff_record(label, delays["claude"][label])
+            current = now()
+            if record["error"] == "shape" and timestamp(record["retry_after"]) > current:
+                record["retry_after"] = stamp(current)
+                write_json(folder, "backoff.json", delays)
+    except (OSError, ValueError, TypeError, KeyError):
+        pass
+
+
 def marker(folder, current):
     try:
         saved = read_json(folder, "inflight.json")
@@ -975,7 +992,7 @@ def due(configs, cache, delays, current, max_age=MIN_AGE):
             retry = delays.get(agent, {}).get(label)
             if retry and timestamp(retry["retry_after"]) > current:
                 continue
-            if saved and not overdue(saved, current, max_age):
+            if saved and not (retry and retry["error"] == "shape") and not overdue(saved, current, max_age):
                 continue
             result.append((agent, label))
     return result
@@ -986,7 +1003,7 @@ def environment(agent, launch, config_path=None):
     env = {"HOME": str(dr.account_home()), "PATH": ":".join(dict.fromkeys([*folders, *SYSTEM_PATH.split(":")])),
            "USER": pwd.getpwuid(os.getuid()).pw_name,
            "LANG": "C.UTF-8", "FNL_METRICS": "off", "FNL_UPDATE_CHECK": "off",
-           # A probe runs no model turn: the afk stop and permission hooks must never answer in it.
+           # The afk and proof hooks must never answer in a probe or its login renewal.
            "FNL_AFK_STOP": "off", "FNL_AFK_PERMIT": "off", "FNL_PROOF_NUDGE": "off"}
     if config_path is not None:
         env["CODEX_HOME" if agent == "codex" else "CLAUDE_CONFIG_DIR"] = config_path

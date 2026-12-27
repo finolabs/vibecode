@@ -841,7 +841,7 @@ def main():
             env.update(sandbox.env)
             if args.family == 'claude':
                 claude_launch = program[1] if program is not None else sandbox_self_test.launch_words(argv)
-                sandbox_self_test.check(sandbox, claude_launch, env, outside)
+                claude_install = sandbox_self_test.check(sandbox, claude_launch, env, outside)
                 retry_options = claude_retry_options(argv, brief)
         else:
             argv, copies = sandbox_policy.pin_settings(args.family, argv)
@@ -916,7 +916,7 @@ def main():
                     shutil.copyfileobj(first, output)
                     output.flush()
                 if (retry is not None and (deadline is None or time.monotonic() < deadline)
-                        and sandbox_self_test.renew(sandbox, claude_launch, outside, deadline=deadline)
+                        and sandbox_self_test.renew(sandbox, claude_launch, outside, label=claude_install, deadline=deadline)
                         and (deadline is None or time.monotonic() < deadline)):
                     first.seek(0)
                     first.truncate()

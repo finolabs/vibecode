@@ -198,38 +198,45 @@ def outside_call(sandbox, launch, command, outside, *, deadline=None):
 
 
 def attempt(sandbox, launch, inside, outside, cwd, *, can_renew):
-    """At most three calls; None for a pass, else the cause."""
+    """At most three calls. Return the cause, or None for a pass, and whether the outside call worked."""
     command = [*launch, *arguments()]
     cause = verdict(output([*sandbox.prefix, *command], inside, cwd))
     if cause != LOGIN or not can_renew:
-        return cause
-    called, _ = outside_call(sandbox, launch, command, outside)
-    return verdict(output([*sandbox.prefix, *command], inside, cwd)) if called else LOGIN
+        return cause, False
+    called, reply = outside_call(sandbox, launch, command, outside)
+    if not called:
+        return LOGIN, False
+    return verdict(output([*sandbox.prefix, *command], inside, cwd)), verdict(reply) is None
 
 
-def renew(sandbox, launch, outside, *, deadline):
+def renew(sandbox, launch, outside, *, label, deadline):
     """Try the self-test's outside call once under the install lock after an expired run."""
     with ExitStack() as stack:
-        if state_folder(stack, install_label(sandbox.config), deadline=deadline) is None:
+        if state_folder(stack, label, deadline=deadline) is None:
             return False
         _, reply = outside_call(sandbox, launch, [*launch, *arguments()], outside, deadline=deadline)
-        return verdict(reply) is None
+        passed = verdict(reply) is None
+        if passed:
+            quota_probe.end_shape_wait(label, sandbox.config)
+        return passed
 
 
 def check(sandbox, launch, inside, outside):
-    """Raise `sandbox_policy.Unavailable` with the cause unless this install works inside the sandbox. `launch` starts
-    the program; `inside` and `outside` are the run's environment with and without the sandbox's own variables."""
+    """Return the install label on a pass, or raise `sandbox_policy.Unavailable` with the cause."""
     cwd = sandbox.temporary / 'self-test'
     cwd.mkdir(mode=0o700)
     found = VERSION.search((output([*sandbox.prefix, *launch, '--version'], inside, cwd) or b'').decode('utf-8', 'replace'))
     label = install_label(sandbox.config)
     with ExitStack() as stack:
         folder = state_folder(stack, label)
-        cause = attempt(sandbox, launch, inside, outside, cwd, can_renew=folder is not None)
+        cause, renewed = attempt(sandbox, launch, inside, outside, cwd, can_renew=folder is not None)
         if folder is not None:
             record = {'install': label, 'cli': found and found[1], 'srt': sandbox.version,
                       'policy': policy_digest(sandbox), 'time': int(time.time()), 'passed': cause is None}
             with suppress(OSError, ValueError):
                 dr.atomic_write(folder, label + '.json', json.dumps(record).encode())
+        if cause is None or renewed:
+            quota_probe.end_shape_wait(label, sandbox.config)
     if cause is not None:
         raise sandbox_policy.Unavailable(cause)
+    return label
