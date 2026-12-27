@@ -191,6 +191,50 @@ class GitSetupTest(unittest.TestCase):
         self.assertEqual((self.repo / '.gitignore').read_text(), '*.md\n!AGENTS.md\n!/specs/ready.md\n')
         self.assertIn('Git: no changes.', self.apply(self.preview()[1]))
 
+    def test_large_ignore_match_skips_removals_and_keeps_git_setup_available(self):
+        self.configure_ignores('.claude/\n')
+        self.write('.claude/agents/example.md')
+        records = b''.join(f'.claude/private/f{i}\0'.encode() for i in range(16_385))
+        original = git_setup.Repository.git
+
+        def git(repo, *args, **kwargs):
+            if args[:4] == ('ls-files', '-z', '--others', '--ignored'):
+                return 0, records
+            return original(repo, *args, **kwargs)
+
+        with mock.patch.object(git_setup.Repository, 'git', git):
+            repo = git_setup.Repository(self.repo)
+            plan, _, new_ignore, _, _ = repo.plan([])
+            self.assertIn('config:pull.ff', plan['chosen'])
+            self.assertNotIn('ignore:1', plan['changes'])
+            self.assertIsNone(new_ignore)
+            self.assertIn('too many Git records to inspect', '\n'.join(plan['notes']))
+            with self.assertRaises(git_setup.Refusal):
+                repo.plan(['ignore:1'])
+
+    def test_fetch_prune_uses_git_boolean_values(self):
+        for value in ('yes', 'on', '1', 'false', 'invalid'):
+            with self.subTest(value=value):
+                self.git('config', '--local', 'fetch.prune', value)
+                output = self.script('report')
+                self.assertEqual('[config:fetch.prune]' in output, value in ('false', 'invalid'))
+        self.git('config', '--local', 'fetch.prune', 'yes')
+        self.assertNotIn('fetch.prune', self.doctor()['Git config'][1])
+
+    def test_build_directories_are_artifacts_only_without_tracked_files(self):
+        self.configure_ignores('specs/\n')
+        for name in ('build', 'dist', 'target'):
+            self.write(f'specs/tracked/{name}/known.txt')
+            self.git('add', '-f', f'specs/tracked/{name}/known.txt')
+            self.write(f'specs/tracked/{name}/new.txt')
+            self.write(f'specs/generated/{name}/artifact.txt')
+        self.git('commit', '-qm', 'Track source inside build-named directories')
+        output = self.script('report')
+        for name in ('build', 'dist', 'target'):
+            self.assertIn(f'specs/tracked/{name}/known.txt', output)
+            self.assertIn(f'specs/tracked/{name}/new.txt', output)
+            self.assertNotIn(f'specs/generated/{name}/artifact.txt', output.split('matches shared ')[1].split(';')[0])
+
     def test_general_patterns_and_shared_folder_artifacts_are_kept(self):
         rules = '.DS_Store\n__pycache__/\n*.pyc\nnode_modules/\n*.log\n*.json\n'
         initial = self.configure_ignores(rules)
