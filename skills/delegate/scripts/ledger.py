@@ -374,6 +374,8 @@ def review_pick(args, family, runner, text, source, repo, open_runs):
                                configured=configured, source=source, open_runs=open_runs, repo=repo), None
     if source.state == "matrix" and args.retry:
         sys.exit("ledger: refused: " + route_pick.RETRY_FROM)
+    if route_pick.dm.quota_probe.config():
+        lines = review_route.with_unread_quota(text, source, lines)
     # The router's one answer for this dispatcher: the family, the kind whose route it took and the level it selected
     # (code review B1 of PR 529; review-merge-throughput.md B); nothing below derives them again, and the pick below
     # resolves that kind at that level for the same dispatcher.
@@ -971,17 +973,21 @@ def codex_thread(text):
 def log_models(start, text):
     """[(raw id, model id)] of the models a Claude Code result log reports, or [] for any other log.
 
-    Only the proved form counts (docs/specs/ledger-evidence.md part D): the whole log is one JSON object whose
-    `modelUsage` maps each model id to an object, usually with a `canonicalModel`. Codex and Antigravity logs name no
-    model. The requested model, the command and the answer's text are never read for one."""
+    The final result's `modelUsage` maps each model id to an object, usually with a `canonicalModel`. A login retry
+    marks where the final attempt's output begins. The requested model, command and answer text are never read for one."""
     if not text or start.get("agent") != "claude":
         return []
+    from log_scan import CLAUDE_RETRY_BOUNDARY
     from parallel_slots import _unique_keys
     try:
-        usage = json.loads(text, object_pairs_hook=_unique_keys).get("modelUsage")
+        first, boundary, last = text.partition(CLAUDE_RETRY_BOUNDARY)
+        result = json.loads(last if boundary else first, object_pairs_hook=_unique_keys)
+        if isinstance(result, list):
+            result = next(row for row in reversed(result) if isinstance(row, dict) and row.get('type') == 'result')
+        usage = result.get("modelUsage")
         named = [(key, value.get("canonicalModel")) for key, value in usage.items()]
         return [(key, name if isinstance(name, str) and name else key) for key, name in named]
-    except (ValueError, AttributeError, RecursionError):
+    except (ValueError, AttributeError, RecursionError, StopIteration):
         return []
 
 

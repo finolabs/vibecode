@@ -273,7 +273,7 @@ def main(argv=None):
     parser.add_argument("--repo")
     parser.add_argument("--pr")
     parser.add_argument("--head")
-    parser.add_argument("--kinds")
+    parser.add_argument("--kinds", help="comma-separated list of review kinds (code, security, docs, ui)")
     args = parser.parse_args(argv)
     if args.command == "state":
         value, source = effective(args.repo or "")

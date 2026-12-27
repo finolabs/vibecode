@@ -35,6 +35,25 @@ class BriefCheckTest(unittest.TestCase):
         continued = full.replace('--base BASE --head HEAD', '--base BASE ' + chr(92) + '\n  --head HEAD')
         self.assertEqual(brief_check.lint(continued), [])
 
+    def test_posting_body_file_cannot_be_relative_or_inside_a_checkout(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            checkout = root / 'work tree'
+            checkout.mkdir()
+            (checkout / '.git').write_text('gitdir: ../admin\n')
+            prefix = 'python3 -I "$REVIEW_GATE_DIR/scripts/post_review.py" 7'
+            for index, (suffix, reject) in enumerate((
+                    ('--body-file .finolabs/briefs/review.md', True),
+                    (f'--body-file="{checkout}/nested/review.md"', True),
+                    (f'--body-file \\\n  "{checkout}/review.md"', True),
+                    (f'--body-file "{root}/private/body.md"', False),
+                    ('--body-brief review.md', False))):
+                with self.subTest(index=index, reject=reject):
+                    for start, end in (('Run `', '`.'), ('```sh\n', '\n```')):
+                        text = f'{self.brief()}\n{start}{prefix} {suffix}{end}\n'
+                        line = next(i for i, line in enumerate(text.splitlines(), 1) if 'post_review.py' in line)
+                        self.assertEqual(brief_check.lint(text), [('rule_11_post_body_file', line)] if reject else [])
+
     def test_missing_heading_and_rule_refuse(self):
         self.assertEqual(brief_check.lint(self.brief()), [])
         self.assertIn(('rule_1_heading', 1), brief_check.lint(self.brief().replace('## Task', 'Task')))

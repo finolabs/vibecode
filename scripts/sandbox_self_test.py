@@ -24,14 +24,14 @@ import sys
 import time
 
 import data_root as dr
-import decision_matrix
+import quota_probe
 import sandbox_policy
 
 STATE = 'state/sandbox-self-test'
 SECONDS = 60
 LIMIT = 64 * 1024
 LOGIN, OTHER = 'login blocked in the sandbox', 'self-test failed in the sandbox'  # causes of `sandbox_policy.CAUSES`
-PROMPT = 'Reply with OK.'
+PROMPT = quota_probe.CLAUDE_TEST_PROMPT
 VERSION = re.compile(r'^([0-9]+(?:\.[0-9]+){1,3}[A-Za-z0-9.+-]{0,40})(?: \(Claude Code\))?\s*$', re.M)
 LOGIN_ERROR = re.compile(r'API Error: 401\b|authentication_error|OAuth (?:access )?token|failed to authenticate|'
                          r'invalid authentication credentials|not logged in|login expired|run /login', re.I)
@@ -40,11 +40,7 @@ LOGIN_ERROR = re.compile(r'API Error: 401\b|authentication_error|OAuth (?:access
 def arguments():
     """No tools, MCP servers, skills, hooks or saved session. The model is the alias of the family's fast tier, which
     an install behind a gateway maps to a model it has. `--tools=` is one word, so no launcher can drop an empty one."""
-    family = decision_matrix.FAM['claude']
-    fast = next(name for name in family['ladder'] if family['models'][name]['tier'] == 'fast')
-    return ['-p', PROMPT, '--model', re.fullmatch(family['id'], fast)[1], '--output-format', 'json', '--max-turns', '1',
-            '--no-session-persistence', '--tools=', '--strict-mcp-config', '--disable-slash-commands',
-            '--settings', '{"sandbox":{"enabled":false},"disableAllHooks":true}']
+    return quota_probe.claude_self_test_arguments()
 
 
 def launch_words(argv):
@@ -74,15 +70,19 @@ def exited(pid, deadline):
     return True
 
 
-def output(argv, env, cwd):
+def output(argv, env, cwd, *, deadline=None):
     """What one bounded call prints, or None when it does not start or finish or prints over the limit; its process
     group ends with it, also when only the group's leader has exited."""
+    limit = time.monotonic() + SECONDS
+    deadline = limit if deadline is None else min(limit, deadline)
+    if deadline <= time.monotonic():
+        return None
     try:
         child = subprocess.Popen(argv, env=env, cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                  stderr=subprocess.DEVNULL, start_new_session=True)
     except OSError:
         return None
-    deadline, found = time.monotonic() + SECONDS, bytearray()
+    found = bytearray()
     try:
         with selectors.DefaultSelector() as ready:
             ready.register(child.stdout, selectors.EVENT_READ)
@@ -116,18 +116,30 @@ def own_temporary(env):
     return Path(folder).resolve()
 
 
-def verdict(data):
-    """None when the result has no error, else the cause: a login error or any other."""
+def result(data, *, parse_float=float):
+    """The final result, including when verbose JSON contains the preceding messages."""
     try:
-        found = json.loads(data)
-        if isinstance(found, list):  # the `verbose` setting prints every message
-            found = [row for row in found if row.get('type') == 'result'][-1]
-        if found['type'] == 'result' and found['is_error'] is False:
-            return None
-        text = json.dumps([found.get('result'), found.get('errors')], ensure_ascii=False)
-        return LOGIN if found['is_error'] is True and LOGIN_ERROR.search(text) else OTHER
-    except (ValueError, TypeError, KeyError, IndexError, AttributeError, RecursionError):
-        return OTHER
+        found = json.loads(data, parse_float=parse_float)
+        if isinstance(found, list):
+            found = next((row for row in reversed(found) if isinstance(row, dict) and row.get('type') == 'result'), None)
+        return found if isinstance(found, dict) and found.get('type') == 'result' else {}
+    except (ValueError, TypeError, RecursionError):
+        return {}
+
+
+def result_verdict(found):
+    """None when the result has no error, else the cause: a login error or any other."""
+    if found.get('is_error') is False:
+        return None
+    if found.get('is_error') is True:
+        errors = (found.get('result'), found.get('errors'))
+        if found.get('api_error_status') in (401, '401') or any(value and LOGIN_ERROR.search(str(value)) for value in errors):
+            return LOGIN
+    return OTHER
+
+
+def verdict(data):
+    return result_verdict(result(data))
 
 
 def policy_digest(sandbox):
@@ -140,59 +152,91 @@ def policy_digest(sandbox):
 
 
 def install_label(config):
-    import quota_probe
     recorded = quota_probe.canonical_config(inventory=True).get('claude', {}).get('configs', {})
     return next((label for label, folder in recorded.items() if folder and Path(folder) == config), 'default')
 
 
-def state_folder(stack, label):
+def state_folder(stack, label, *, deadline=None):
     """The private state folder with this install's lock held. If unavailable, only the inside check can run."""
     try:
         folder = stack.enter_context(dr.data_folder(STATE, create=True, private=True))
         lock = os.open(label + '.lock', os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600, dir_fd=folder)
         stack.callback(os.close, lock)
-        fcntl.flock(lock, fcntl.LOCK_EX)
+        if deadline is None:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+        else:
+            while deadline > time.monotonic():
+                try:
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except BlockingIOError:
+                    time.sleep(max(0, min(0.05, deadline - time.monotonic())))
+            else:
+                return None
         return folder
     except (OSError, ValueError):
         return None
 
 
-def attempt(sandbox, launch, inside, outside, cwd, *, can_renew):
-    """At most three calls; None for a pass, else the cause."""
-    command = [*launch, *arguments()]
-    cause = verdict(output([*sandbox.prefix, *command], inside, cwd))
-    if cause != LOGIN or not can_renew:
-        return cause
+def outside_call(sandbox, launch, command, outside, *, deadline=None):
+    """Use the original install outside the sandbox, from a neutral account-owned directory."""
     try:
         # The one call outside the sandbox: never a program that an earlier wrapped run could have written.
         sandbox_policy.check_programs([launch[0], *filter(os.path.isabs, launch[1:])], sandbox.writable,
                                       outside.get('PATH', ''))
         neutral = own_temporary(outside) / ('fnl-self-test-' + os.urandom(12).hex())
+        neutral.mkdir(mode=0o700)
     except (OSError, ValueError):
-        return LOGIN
-    neutral.mkdir(mode=0o700)
+        return False, None
     try:
-        output(command, outside, neutral)  # no project settings load here
+        if deadline is None:
+            return True, output(command, outside, neutral)
+        return True, output(command, outside, neutral, deadline=deadline)
     finally:
         with suppress(FileNotFoundError):
             shutil.rmtree(neutral)
-    return verdict(output([*sandbox.prefix, *command], inside, cwd))
+
+
+def attempt(sandbox, launch, inside, outside, cwd, *, can_renew):
+    """At most three calls. Return the cause, or None for a pass, and whether the outside call worked."""
+    command = [*launch, *arguments()]
+    cause = verdict(output([*sandbox.prefix, *command], inside, cwd))
+    if cause != LOGIN or not can_renew:
+        return cause, False
+    called, reply = outside_call(sandbox, launch, command, outside)
+    if not called:
+        return LOGIN, False
+    return verdict(output([*sandbox.prefix, *command], inside, cwd)), verdict(reply) is None
+
+
+def renew(sandbox, launch, outside, *, label, deadline):
+    """Try the self-test's outside call once under the install lock after an expired run."""
+    with ExitStack() as stack:
+        if state_folder(stack, label, deadline=deadline) is None:
+            return False
+        _, reply = outside_call(sandbox, launch, [*launch, *arguments()], outside, deadline=deadline)
+        passed = verdict(reply) is None
+        if passed:
+            quota_probe.end_shape_wait(label, sandbox.config)
+        return passed
 
 
 def check(sandbox, launch, inside, outside):
-    """Raise `sandbox_policy.Unavailable` with the cause unless this install works inside the sandbox. `launch` starts
-    the program; `inside` and `outside` are the run's environment with and without the sandbox's own variables."""
+    """Return the install label on a pass, or raise `sandbox_policy.Unavailable` with the cause."""
     cwd = sandbox.temporary / 'self-test'
     cwd.mkdir(mode=0o700)
     found = VERSION.search((output([*sandbox.prefix, *launch, '--version'], inside, cwd) or b'').decode('utf-8', 'replace'))
     label = install_label(sandbox.config)
     with ExitStack() as stack:
         folder = state_folder(stack, label)
-        cause = attempt(sandbox, launch, inside, outside, cwd, can_renew=folder is not None)
+        cause, renewed = attempt(sandbox, launch, inside, outside, cwd, can_renew=folder is not None)
         if folder is not None:
             record = {'install': label, 'cli': found and found[1], 'srt': sandbox.version,
                       'policy': policy_digest(sandbox), 'time': int(time.time()), 'passed': cause is None}
             with suppress(OSError, ValueError):
                 dr.atomic_write(folder, label + '.json', json.dumps(record).encode())
+        if cause is None or renewed:
+            quota_probe.end_shape_wait(label, sandbox.config)
     if cause is not None:
         raise sandbox_policy.Unavailable(cause)
+    return label

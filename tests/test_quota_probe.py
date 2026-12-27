@@ -3,6 +3,7 @@ import copy
 import io
 import importlib.util
 import json
+import multiprocessing
 import os
 from pathlib import Path
 import pwd
@@ -461,6 +462,10 @@ class QuotaTest(unittest.TestCase):
             token = qp.claim_marker(folder, MEASURED)
             self.assertIsNone(qp.claim_marker(folder, MEASURED + qp.timedelta(seconds=149)))
             self.assertNotEqual(qp.claim_marker(folder, MEASURED + qp.timedelta(seconds=150)), token)
+            started = MEASURED + qp.timedelta(seconds=300)
+            token = qp.claim_marker(folder, started, family="claude")
+            self.assertIsNone(qp.claim_marker(folder, started + qp.timedelta(seconds=389)))
+            self.assertNotEqual(qp.claim_marker(folder, started + qp.timedelta(seconds=390)), token)
 
 
     def test_child_exact_environment_empty_cwd_and_planted_path(self):
@@ -586,7 +591,7 @@ class QuotaTest(unittest.TestCase):
         entry = self.fake("claude")
         self.configure({"claude": entry})
         self.ready()
-        for failure, error, seconds in ((qp.ShapeError(), "unverified", 5 * 3600),
+        for failure, error, seconds in ((qp.ShapeError(), "shape", 5 * 3600),
                                         (qp.PromptError(), "prompt", 7 * 86400),
                                         (TimeoutError(), "timeout", 1800), (OSError(), "execution", 1800)):
             self.ready()
@@ -595,6 +600,99 @@ class QuotaTest(unittest.TestCase):
             with qp.state_folder() as folder:
                 record = qp.read_json(folder, "backoff.json")["claude"]["default"]
             self.assertEqual(record, {"retry_after": qp.stamp(MEASURED + qp.timedelta(seconds=seconds)), "error": error})
+
+    def renewal_program(self, *replies):
+        calls = self.base / "calls.jsonl"
+        pending = self.base / "usage.json"
+        pending.write_text(json.dumps(replies))
+        source = f"""import json, os, sys
+from pathlib import Path
+args = sys.argv[1:]
+with open({str(calls)!r}, 'a') as stream:
+    stream.write(json.dumps([args, sorted(os.environ), os.listdir('.')]) + '\\n')
+if '/usage' in args:
+    pending = Path({str(pending)!r})
+    replies = json.loads(pending.read_text())
+    print(replies[0])
+    pending.write_text(json.dumps(replies[1:]))
+else:
+    print('synthetic renewal reply')
+"""
+        return self.fake("claude", source), calls
+
+    def test_claude_shape_renews_and_reads_again_with_a_persistent_cadence(self):
+        usage = (FIXTURES / "claude-usage.json").read_text()
+        entry, calls = self.renewal_program("not JSON", usage, "still not JSON", usage)
+        self.configure({"claude": entry})
+        self.ready()
+        with mock.patch.dict(os.environ, {"PATH": str(self.bin)}, clear=True), \
+                mock.patch.object(qp, "ZoneInfo", return_value=qp.timezone(qp.timedelta(hours=7))):
+            with mock.patch.object(qp, "now", return_value=MEASURED):
+                self.assertIn(": read;", qp.read_family("claude")[0])
+            with qp.state_folder() as folder:
+                self.assertEqual(qp.read_json(folder, "backoff.json")["claude"]["default"],
+                                 {"error": "", "retry_after": qp.stamp(MEASURED + qp.timedelta(minutes=15)),
+                                  "last_renewal": qp.stamp(MEASURED)})
+            with mock.patch.object(qp, "now", return_value=MEASURED + qp.timedelta(minutes=16)):
+                reader = multiprocessing.get_context("fork").Process(target=qp.read_family, args=("claude",))
+                reader.start()
+                try:
+                    reader.join(5)
+                    self.assertEqual(reader.exitcode, 0)
+                finally:
+                    if reader.is_alive():
+                        reader.kill()
+                        reader.join()
+                self.assertIn(": backoff;", qp.read_family("claude")[0])
+        rows = [json.loads(line) for line in calls.read_text().splitlines()]
+        self.assertEqual([row[0][1] for row in rows], ["/usage", "Reply with OK.", "/usage", "/usage"])
+        self.assertEqual(rows[1][0], ['-p', 'Reply with OK.', '--model', 'haiku', '--output-format', 'json',
+                                      '--max-turns', '1', '--no-session-persistence', '--tools=', '--strict-mcp-config',
+                                      '--disable-slash-commands', '--settings',
+                                      '{"sandbox":{"enabled":false},"disableAllHooks":true}'])
+        self.assertEqual(rows[1][1], rows[0][1])
+        self.assertTrue(all(row[2] == [] for row in rows))
+
+    def test_claude_shape_after_renewal_keeps_the_reset_wait(self):
+        entry, calls = self.renewal_program("not JSON", "also not JSON")
+        self.configure({"claude": entry})
+        self.ready()
+        reset = MEASURED + qp.timedelta(hours=2)
+        with qp.state_folder() as folder:
+            qp.write_json(folder, "quota.json", {"claude": {"default": {
+                "measured": qp.stamp(MEASURED - qp.timedelta(hours=1)), "source": "claude-usage",
+                "groups": [qp.group("session", "5h", .25, qp.stamp(reset))]}}})
+        with mock.patch.dict(os.environ, {"PATH": str(self.bin)}, clear=True), \
+                mock.patch.object(qp, "now", return_value=MEASURED):
+            self.assertTrue(qp.read_family("claude")[0].endswith("; reason parse"))
+            self.assertIn(": backoff;", qp.read_family("claude")[0])
+        with qp.state_folder() as folder:
+            self.assertEqual(qp.read_json(folder, "backoff.json")["claude"]["default"],
+                             {"error": "shape", "retry_after": qp.stamp(reset), "last_renewal": qp.stamp(MEASURED)})
+        self.assertEqual([json.loads(line)[0][1] for line in calls.read_text().splitlines()],
+                         ["/usage", "Reply with OK.", "/usage"])
+
+    def test_no_quota_renewal_when_off_unlimited_or_for_other_families(self):
+        self.configure({agent: self.fake(agent) for agent in ("claude", "codex", "agy")})
+        self.ready()
+        unlimited = dict(type="result", subtype="success", is_error=False, num_turns=0,
+                         total_cost_usd=0, result="API billing")
+        with mock.patch.dict(os.environ, {"PATH": str(self.bin), "FNL_QUOTA_PROBE": "off"}, clear=True), \
+                mock.patch.object(qp, "command") as command:
+            self.assertIn(": off;", qp.read_family("claude")[0])
+            command.assert_not_called()
+        with mock.patch.dict(os.environ, {"PATH": str(self.bin)}, clear=True), \
+                mock.patch.object(qp, "command", return_value=json.dumps(unlimited)) as command:
+            qp.read_family("claude")
+            self.assertEqual(command.call_count, 1)
+        with mock.patch.dict(os.environ, {"PATH": str(self.bin)}, clear=True), \
+                mock.patch.object(qp, "command", side_effect=qp.ShapeError("parse")) as command:
+            qp.read_family("codex")
+            qp.read_family("agy")
+            self.assertFalse(any(call.kwargs.get("renew") for call in command.call_args_list))
+        with qp.state_folder() as folder:
+            delays = qp.read_json(folder, "backoff.json")
+        self.assertTrue(all("last_renewal" not in record for family in delays.values() for record in family.values()))
 
     def test_codex_exit_without_reply_has_execution_backoff(self):
         self.configure({"codex": self.fake("codex", "import sys\nsys.stdin.readline()\n")})

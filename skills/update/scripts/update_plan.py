@@ -227,6 +227,8 @@ def main(argv=None):
             lines = plan(args.host, channel, args.target, args.plugins, args.catalogs)
         elif args.host == "antigravity":
             raise Refused("Antigravity has no catalog; read `agy plugin list`")
+        elif args.now is None:
+            raise Refused(f"{args.step} requires --now")
         elif args.step == "ready":
             lines = ready(args.host, channel, args.target, args.catalogs, args.now)
         else:

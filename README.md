@@ -79,7 +79,7 @@ codex plugin add finolabs-vibecode@finolabs
 **Antigravity** (in a terminal):
 
 ```bash
-agy plugin install https://github.com/finolabs/vibecode/tree/v0.4.5
+agy plugin install https://github.com/finolabs/vibecode/tree/v0.4.6
 ```
 
 ## How a change flows
@@ -138,8 +138,8 @@ You were given this repository's link to install it for the user. Follow these s
    | --- | --- |
    | Claude Code | `claude plugin marketplace add finolabs/plugins`, then `claude plugin install finolabs-vibecode@finolabs` |
    | Codex | `codex plugin marketplace add finolabs/plugins`, then `codex plugin add finolabs-vibecode@finolabs` |
-   | Antigravity | `agy plugin install https://github.com/finolabs/vibecode/tree/v0.4.5` |
-   | Other agents | `npx skills add https://github.com/finolabs/vibecode/tree/v0.4.5 -a <agent>` |
+   | Antigravity | `agy plugin install https://github.com/finolabs/vibecode/tree/v0.4.6` |
+   | Other agents | `npx skills add https://github.com/finolabs/vibecode/tree/v0.4.6 -a <agent>` |
 
 5. **Verify** that `claude plugin list`, `codex plugin list` or `agy plugin list` shows `finolabs-vibecode`. Report the command output to the user, and report any failure as it is.
 6. **Hand over to the user.** Plugins load when a session starts. Tell the user, in one message and in this order: open a new session; type `/finolabs-vibecode:help` (`$help` on Codex); then `/setup` (`$setup` on Codex), and `/setup project` in a repository. Only the user can start these, because setup interviews them before it writes host config and instructions. Tell them `/setup instructions` (choose user scope for their working contract) comes after their first result, or right after setup on Codex.
@@ -266,7 +266,7 @@ Codex runs a plugin's hooks only after you trust them: open `/hooks` once in a n
 ### Antigravity
 
 ```bash
-agy plugin install https://github.com/finolabs/vibecode/tree/v0.4.5
+agy plugin install https://github.com/finolabs/vibecode/tree/v0.4.6
 ```
 
 The following distinguishes shipped support from live delivery; local tests do not prove a host ran a hook.
@@ -290,7 +290,7 @@ See [context snapshot](docs/specs/context-snapshot.md), [compaction delivery](do
 ### Single skills, any agent
 
 ```bash
-npx skills add https://github.com/finolabs/vibecode/tree/v0.4.5
+npx skills add https://github.com/finolabs/vibecode/tree/v0.4.6
 ```
 
 The installer lists the skills to choose from; `--skill <name>` takes one directly and `-a <agent>` picks the agent. It copies editable files into your project (or, with `-g`, for every project); to move to a newer release, run the command again with its tag. The plugin path also carries the agents, the session hook and the Antigravity rule, which single-skill installs leave out.
@@ -482,6 +482,11 @@ The trigger cases check that each skill fires on a representative prompt and tha
 One engineering practice for AI coding agents, packaged as a single plugin with a focused skill set. It tells an agent how to route a change, how deep to go, how to delegate to other agents and accept their work, how to commit, version and release, and which review and verification gates a change must pass.
 
 The [0.2.0 changes](CHANGELOG.md#020---2026-11-08) include [review roles, the navigator and verification receipts](docs/specs/agent-roles.md), [setup modes and companions](docs/specs/setup-restructure.md), [run hygiene](docs/specs/run-hygiene.md), [work records](docs/specs/work-tracking.md), [quota on demand](docs/specs/quota-on-demand.md) and [parallel slots](docs/specs/parallel-instances.md). [`route_task.py`](scripts/route_task.py) prints the budget and run form for the tier and effort of the first candidate the resolver (`decision_matrix.py resolve` or `route_pick.py pick`) printed; the resolver alone decides models, efforts and order.
+
+Release 0.4.6 ([release record](docs/specs/release-0.4.6.md)):
+
+- **Claude Code login recovery.** A wrapped run can renew an expired login and retry once in the same checkout within the remaining time and budget. The quota probe can also try one short renewal call and read again after an unreadable Claude reply.
+- **Reviews.** With the quota probe on, routing skips reviewers without a fresh reading. Review briefs give the posting command and a checkout command for large patches. If posting refuses a draft for missing or extra finding IDs, the message names them.
 
 Release 0.4.5 ([release record](docs/specs/release-0.4.5.md)):
 
@@ -700,7 +705,7 @@ Claude Code compacts in the background and uses PreCompact to guide its summariz
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/task-lifecycle-dark.png">
-    <img src="assets/task-lifecycle-light.png" alt="State machine: Inspect (quota on demand), Path (pool fan-out), Depth (PR marker), Red, Change (context snapshot), Proof (worker tests, receipt at head and judge), Review, Merged and Released. In Delegation mode auto, the host writes specs, ordinary Markdown, plans and tasks, and delegates long documents, code, tests and reviews. Look for the unit’s open integration branch first. The opt-in Claude Code gate checks covered file writes, Bash and Skill calls. Ordinary Markdown shares a 12,000-character allowance per turn. The host gets two minor-edit calls for one office file per turn. A recorded keep or handoff opens recognized Bash starts. Literal git -C operands select the checkout. Held host writes go to a delegate or use a one-task exception via an approved code or the owner-typed /delegate host command. In release flow, writers test grouped units once while building. A grouped unit pull request merges into the release branch without owner approval on a clean merge and a passed build or syntax check. The pull request gets no separate test run or review. On the owner's request, Unit review level: Large brings review forward. Full units keep their required reviews. After all units merge, the full suite, including end-to-end tests, runs before one review pass over every commit, of the kinds the gate names. Earlier qualifying code approvals cover the commits they reviewed. Version code review can split into parts at the same head. All parts must approve. An eligible independent host subagent can review when regular independent routes are unavailable. Fixes get a focused review and test run. After the last fix, the full suite runs again at the final head before main. A qualifying round of a kind covers the fix and open findings. Release requires reviewed coverage, clean full-suite proof and security approval at the head. An eligible release pull request can merge automatically, and the owner still approves the tag and the publication. This repository also runs a hosted drift check on its own release pull request into main. Standalone pull requests carry their own checks and reviews. The advisor checks completeness before closing a story or spec and checks the release backlog before tag preparation, with or without a spec. Review sends a blocking finding back to Change for a new head. A review kind whose last two attempts are both REWORK and either blocking count is unknown or the later one is not lower, or whose third attempt at one head is still REWORK (so REWORK, APPROVE, REWORK at one head also stops), moves to Review stop: routing of that kind stops and names the /advisor goal proportion check. An owner continuation naming the checkpoint resumes routing for that run and leaves the stop due notice visible; a new head clears the checkpoint and the notice without a continuation. The notice never blocks merge. Separately, the Rework limit ceiling (2 to 4, with a built-in fallback of 4 and 3 saved by Default setup) counts distinct heads with REWORK across kinds, names the same proportion check when routing stops at it, and reports checkpoint due. An over signal (thinking, engineering or testing beyond what the criteria need) sends the host to the /advisor goal proportion check, whose answer is continue, narrow or stop. Two failed fixes of one invariant move Change to the product-edit Checkpoint, returning to Red with a design and a new failing test. Delegation runs with parallel pools (limits/caps), delegate_env allowlist and log_scan." width="920">
+    <img src="assets/task-lifecycle-light.png" alt="State machine: Inspect (quota on demand), Path (pool fan-out), Depth (PR marker), Red, Change (context snapshot), Proof (worker tests, receipt at head and judge), Review, Merge ready and Release PR merged. In Delegation mode auto, the host writes specs, ordinary Markdown, plans and tasks, and delegates long documents, code, tests and reviews. Look for the unit’s open integration branch first. The opt-in Claude Code gate checks covered file writes, Bash and Skill calls. Ordinary Markdown shares a 12,000-character allowance per turn. The host gets two minor-edit calls for one office file per turn. A recorded keep or handoff opens recognized Bash starts. Literal git -C operands select the checkout. Held host writes go to a delegate or use a one-task exception via an approved code or the owner-typed /delegate host command. In release flow, writers test grouped units once while building. A grouped unit pull request merges into the release branch without owner approval on a clean merge and a passed build or syntax check. The pull request gets no separate test run or review. On the owner's request, Unit review level: Large brings review forward. Full units keep their required reviews. After all units merge, the full suite, including end-to-end tests, runs before one review pass over every commit, of the kinds the gate names. Earlier qualifying code approvals cover the commits they reviewed. Version code review can split into parts at the same head. All parts must approve. An eligible independent host subagent can review when regular independent routes are unavailable. Fixes get a focused review and test run. After the last fix, the full suite runs again at the final head before main. A qualifying round of a kind covers the fix and open findings. Release requires reviewed coverage, clean full-suite proof and security approval at the head. An eligible release pull request can merge automatically, and the owner still approves the tag and the publication. This repository also runs a hosted drift check on its own release pull request into main. Standalone pull requests carry their own checks and reviews. The advisor checks completeness before closing a story or spec and checks the release backlog before tag preparation, with or without a spec. Review sends a blocking finding back to Change for a new head. A review kind whose last two attempts are both REWORK and either blocking count is unknown or the later one is not lower, or whose third attempt at one head is still REWORK (so REWORK, APPROVE, REWORK at one head also stops), moves to Review stop: routing of that kind stops and names the /advisor goal proportion check. An owner continuation naming the checkpoint resumes routing for that run and leaves the stop due notice visible; a new head clears the checkpoint and the notice without a continuation. The notice never blocks merge. Separately, the Rework limit ceiling (2 to 4, with a built-in fallback of 4 and 3 saved by Default setup) counts distinct heads with REWORK across kinds, names the same proportion check when routing stops at it, and reports checkpoint due. An over signal (thinking, engineering or testing beyond what the criteria need) sends the host to the /advisor goal proportion check, whose answer is continue, narrow or stop. Two failed fixes of one invariant move Change to the product-edit Checkpoint, returning to Red with a design and a new failing test. Delegation runs with parallel pools (limits/caps), delegate_env allowlist and log_scan." width="920">
   </picture>
 </p>
 
@@ -780,7 +785,7 @@ Start any of them with `/setup` (on Codex, also `$setup instructions` right afte
 
 Published by [FINOLABS](https://github.com/finolabs) and listed in its plugin catalog, [finolabs/plugins](https://github.com/finolabs/plugins). Maintained by [Fioenix](https://github.com/fioenix).
 
-It targets Claude Code, Codex and Antigravity from one `skills/` folder, and can hand tasks to ZCode. Release documented here: **0.4.5** (phase 0, under the `versioning` rules). See the [release record](docs/specs/release-0.4.5.md) for release evidence and [GitHub](https://github.com/finolabs/vibecode/releases) for published releases.
+It targets Claude Code, Codex and Antigravity from one `skills/` folder, and can hand tasks to ZCode. Release documented here: **0.4.6** (phase 0, under the `versioning` rules). See the [release record](docs/specs/release-0.4.6.md) for release evidence and [GitHub](https://github.com/finolabs/vibecode/releases) for published releases.
 
 ## Contributing
 
