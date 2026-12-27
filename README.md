@@ -486,7 +486,9 @@ The [0.2.0 changes](CHANGELOG.md#020---2026-11-08) include [review roles, the na
 Release 0.4.6 ([release record](docs/specs/release-0.4.6.md)):
 
 - **Claude Code login recovery.** A wrapped run can renew an expired login and retry once in the same checkout within the remaining time and budget. The quota probe can also try one short renewal call and read again after an unreadable Claude reply.
+- **Claude quota resets.** The probe reads reset dates that include a year. This fixes `quota unread` when a weekly reset falls in the next year.
 - **Reviews.** With the quota probe on, routing skips reviewers without a fresh reading. Review briefs give the posting command and a checkout command for large patches. If posting refuses a draft for missing or extra finding IDs, the message names them.
+- **Doctor and session titles.** Doctor explains when to refresh versioned sandbox paths. The Claude Code desktop title guide explains how to rename a session by hand when the app refuses the tool after auto mode.
 
 Release 0.4.5 ([release record](docs/specs/release-0.4.5.md)):
 
