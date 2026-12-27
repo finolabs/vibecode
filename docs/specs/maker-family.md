@@ -1,6 +1,6 @@
 # Maker family for review independence
 
-Status: draft; spec only (no code); owner decisions 07/12/2026 and 08/12/2026; separate follow-up.
+Status: deferred; the spec exists without implementation; the owner decided on 28/12/2026 not to build the remaining work, and no work is planned.
 
 Today a review and its authors count by the install that ran them. That can count a review as independent even when the author and reviewer ran models from the same maker. This change follows the workflow-integrity boundary in [review rounds](review-rounds.md#threat-model) and does not change quota or transport.
 

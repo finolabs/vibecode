@@ -89,6 +89,13 @@ class HeavyRunBase(unittest.TestCase):
     def lock_path(self):
         return self.root / 'heavy.lock'
 
+    def wait_for(self, condition, description, *, timeout=10):
+        deadline = time.monotonic() + timeout
+        while not condition():
+            if time.monotonic() >= deadline:
+                self.fail(description() if callable(description) else description)
+            time.sleep(0.01)
+
     def spawn(self, *cli, wait_held=True, cwd=None, extra_env=None, light=False, setup='', stderr=None):
         """A real second process running the wrapper, as another repository's agent would; `setup` is extra code
         run before it."""
@@ -516,7 +523,18 @@ class HeavyRunTest(HeavyRunBase):
                 ('critical', 7.2, 75, 'memory pressure is critical')):
             with self.subTest(level=level, free=free):
                 self.pressure, self.free = level, free
-                code, _, err = self.run_cli('run', '--wait-seconds', '5' if status == 0 else '0.1', '--', sys.executable, '-c', 'pass')
+                if status == 0:
+                    code, _, err = self.run_cli('run', '--wait-seconds', '15', '--', sys.executable, '-c', 'pass')
+                else:
+                    # Advance to the wait cap only after admission actually reports the memory block.
+                    clock = [0.0]
+
+                    def finish_wait(_):
+                        clock[0] = 15.0
+
+                    with mock.patch.object(heavy.time, 'monotonic', lambda: clock[0]), \
+                            mock.patch.object(heavy.time, 'sleep', finish_wait):
+                        code, _, err = self.run_cli('run', '--wait-seconds', '15', '--', sys.executable, '-c', 'pass')
                 self.assertEqual(code, status)
                 self.assertTrue(('no test ran: ' + reason) in err if reason else quiet(err) == '', err)
 
@@ -592,18 +610,79 @@ class HeavyRunTest(HeavyRunBase):
             self.assertEqual(self.run_cli('run', '--', sys.executable, '-c', 'pass')[0], 0)
 
     def test_two_processes_racing_for_a_free_lock_start_exactly_one(self):
-        children = [self.spawn('run', '--wait-seconds', '0.3', '--', 'sleep', '0.6', wait_held=False) for _ in range(2)]
-        self.assertEqual(sorted(child.wait() for child in children), [0, 75])
+        gate, release = (self.root / name for name in ('start-race', 'release-winner'))
+        contenders = [self.root / ('contender-%s' % number) for number in range(2)]
+        runners = [self.root / ('running-%s' % number) for number in range(2)]
+        wait_for_file = (
+            'def await_file(path):\n'
+            '    deadline = time.monotonic() + 45\n'
+            '    while not path.exists():\n'
+            '        if time.monotonic() >= deadline:\n'
+            '            raise SystemExit("fixture did not release the gate")\n'
+            '        time.sleep(0.01)\n'
+        )
+        imports = 'import time\nfrom pathlib import Path\n'
+        children = []
+        try:
+            for contender, running in zip(contenders, runners):
+                setup = imports + wait_for_file + f'Path({str(contender)!r}).touch()\nawait_file(Path({str(gate)!r}))\n'
+                command = imports + wait_for_file + f'Path({str(running)!r}).touch()\nawait_file(Path({str(release)!r}))\n'
+                children.append(self.spawn('run', '--wait-seconds', '3', '--max-seconds', '60', '--',
+                                           sys.executable, '-c', command, wait_held=False, setup='\n' + setup))
+            self.wait_for(lambda: all(ready.exists() for ready in contenders), 'contenders did not reach the gate',
+                          timeout=20)
+            self.assertEqual(heavy.lock_state(), 'free')
+            gate.touch()
+            self.wait_for(lambda: any(child.poll() is not None for child in children), 'no contender timed out',
+                          timeout=20)
+            self.assertEqual(sum(running.exists() for running in runners), 1)
+            self.assertEqual(heavy.lock_state(), 'held')
+        finally:
+            release.touch()
+            gate.touch()
+        self.assertEqual(sorted(child.wait(timeout=20) for child in children), [0, 75])
 
     def test_wrapper_signal_reaches_the_child_and_the_lock_waits_for_it(self):
-        code = ('import signal, sys, time; '
-                'signal.signal(signal.SIGTERM, lambda *a: (time.sleep(0.3), sys.exit(5))); time.sleep(10)')
-        holder = self.spawn('run', '--', sys.executable, '-c', code)
-        time.sleep(0.2)
-        os.kill(holder.pid, signal.SIGTERM)
-        time.sleep(0.1)
-        self.assertEqual(heavy.lock_state(), 'held')
-        self.assertEqual(holder.wait(timeout=5), 5)
+        armed, ready, received, release = (self.root / name for name in ('armed', 'ready', 'received', 'release'))
+        code = f"""from pathlib import Path
+import signal
+import sys
+import time
+
+def on_term(*_):
+    Path({str(received)!r}).touch()
+    deadline = time.monotonic() + 45
+    while not Path({str(release)!r}).exists():
+        if time.monotonic() >= deadline:
+            sys.exit(1)
+        time.sleep(0.01)
+    sys.exit(5)
+
+signal.signal(signal.SIGTERM, on_term)
+Path({str(ready)!r}).touch()
+deadline = time.monotonic() + 45
+while not Path({str(release)!r}).exists() and time.monotonic() < deadline:
+    time.sleep(0.01)
+sys.exit(1)
+"""
+        setup = (
+            '\nfrom pathlib import Path\n'
+            'supervise = h.supervise\n'
+            'def armed_supervise(*args, **kwargs):\n'
+            f'    Path({str(armed)!r}).touch()\n'
+            '    return supervise(*args, **kwargs)\n'
+            'h.supervise = armed_supervise\n'
+        )
+        holder = self.spawn('run', '--max-seconds', '60', '--', sys.executable, '-c', code,
+                            wait_held=False, setup=setup)
+        try:
+            self.wait_for(lambda: armed.exists() and ready.exists(), 'signal handlers were not ready', timeout=20)
+            holder.send_signal(signal.SIGTERM)
+            self.wait_for(received.exists, 'child did not receive SIGTERM', timeout=20)
+            self.assertEqual(heavy.lock_state(), 'held')
+        finally:
+            release.touch()
+        self.assertEqual(holder.wait(timeout=20), 5)
         self.assertEqual(heavy.lock_state(), 'free')
 
     def test_startup_signals_reach_the_child_before_supervision(self):
@@ -1240,13 +1319,6 @@ class SlotProcesses(HeavyRunBase):
         for argv in commands:
             subprocess.run(argv, env={'PATH': os.defpath}, capture_output=True, check=True)
         return path
-
-    def wait_for(self, condition, description):
-        deadline = time.monotonic() + 10
-        while not condition():
-            if time.monotonic() >= deadline:
-                self.fail(description() if callable(description) else description)
-            time.sleep(0.01)
 
     def start(self, name, repo, *, free=16, light=False, setup='', command=None, age=True, wait=25,
               limit=('--max-seconds', '30')):

@@ -1,6 +1,8 @@
 # Release 0.4.3
 
-Status: in progress; headless launch and Default dispatch permissions ready for integration, release documents prepared, diagram drift and release gates open.
+Status: released; tagged v0.4.3 on 24/12/2026.
+
+The open gate boxes were not updated at the time of release.
 
 ## Why 0.4.3
 

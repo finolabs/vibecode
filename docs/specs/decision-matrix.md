@@ -1,6 +1,6 @@
 # Decision matrix: one table for every helper, model and effort choice
 
-Status: in progress; code landed on the integration branch for pull requests 2 to 4; pull request 5 deferred. Owner decisions 07/12/2026 and 08/12/2026 (open questions Q1 to Q9 answered); design review rounds 1 to 6 answered; for 0.4.0. The parts marked "Proposed" remain agent proposals (the owner decides).
+Status: implemented; pull requests 2 to 4 landed for 0.4.0; the owner closed the remaining pull request 5 on 28/12/2026, with later routing rules in this spec covering the 5-hour preference and implementation and review quota thresholds.
 
 This spec replaces, once its code lands, the routing parts of [assignment-matrix.md](assignment-matrix.md), [matrix-models.md](matrix-models.md) and [plan-kind.md](plan-kind.md), and the per-line choice of [higher-model-reviews.md](higher-model-reviews.md) part F. It keeps the quota decision of [routing-resolver.md](routing-resolver.md), the review kinds of [review-kinds.md](review-kinds.md) and the install names of [codex-installs.md](codex-installs.md). The independence rules of [docs/rules/reviews.md](../rules/reviews.md) "Independence" keep their meaning; part E8 says which family a review counts for, and the owner approves the new wording together with pull request 2 before that pull request merges (owner decision 08/12/2026, Q7).
 

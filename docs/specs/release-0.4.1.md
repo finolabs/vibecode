@@ -1,6 +1,8 @@
 # Release 0.4.1
 
-Status: in progress; the version branch includes the 57 merged pull requests listed below, and the release gates are open.
+Status: released; tagged v0.4.1 on 21/12/2026.
+
+The open gate boxes were not updated at the time of release.
 
 ## Why 0.4.1
 
@@ -199,6 +201,8 @@ Reviewed all ten diagram sources, both themes, the renders and the README descri
 | `task-lifecycle` | Grouped-unit proof and review routing, combined version review, and the full suite after the last fix. | Closed in #661 for both themes, renders and README alt text. |
 
 ## Deferred to 0.4.2
+
+These items are historical: release 0.4.6 closed them or the owner dropped them on 28/12/2026.
 
 1. A worktree created after its handoff was recorded has no `checkout_instance`, so cleanup never removes it.
 2. A future worktree with a missing parent folder stores no checkout ID.
