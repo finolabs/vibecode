@@ -31,7 +31,7 @@ CONTROL = {
 
 
 def git(checkout, *args, overlay=None, allowed=(0,)):
-    if not args or args[0] not in ("status", "rev-parse", "check-ignore"):
+    if not args or args[0] not in ("status", "rev-parse", "check-ignore", "for-each-ref"):
         raise ValueError("unsupported Git observation")
     if overlay is not None and set(overlay) != {"GIT_DIR", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "GIT_WORK_TREE"}:
         raise ValueError("unsupported Git status view")
@@ -50,6 +50,15 @@ def git(checkout, *args, overlay=None, allowed=(0,)):
     if result.returncode not in allowed or len(result.stdout) > GIT_OUTPUT:
         raise ValueError("Git observation failed")
     return result
+
+
+def branch_exists(checkout, name):
+    """True or False for a readable ref store, None when Git cannot establish absence."""
+    ref = "refs/heads/" + name
+    result = git(checkout, "for-each-ref", "--count=1", "--format=%(refname)", "--", ref)
+    if result.stderr:
+        return None
+    return result.stdout == os.fsencode(ref) + b"\n"
 
 
 def ignored(checkout, relative):

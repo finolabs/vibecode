@@ -1693,6 +1693,29 @@ class HostRoleGateTest(unittest.TestCase):
                 self.prompt("/delegate host switch the fixture", turn=verb)
                 self.assertEqual(self.bash(f"{verb} other-branch", turn=verb), {})
 
+    def test_typed_exception_can_retry_a_failed_start_and_then_covers_one_branch(self):
+        self.prompt("/delegate host update the fixture")
+        failed = "git switch -c missing-branch no-such-start-point"
+        retry = "git switch -c working-branch"
+        self.assertEqual(self.bash(failed, ident="first-start"), {})
+        self.deny(self.bash(retry, ident="second-start"))
+        self.assertEqual(self.bash(failed, ident="wrong-call", kind="PostToolUseFailure"), {})
+        self.deny(self.bash(retry, ident="second-start"))
+        with self.assertRaises(AssertionError):
+            self.git("switch", "-c", "missing-branch", "no-such-start-point")
+
+        self.assertEqual(self.bash(failed, ident="first-start", kind="PostToolUseFailure"), {})
+        self.assertEqual(self.bash(retry, ident="second-start"), {})
+        self.git("switch", "-c", "working-branch")
+        self.assertEqual(self.bash(retry, ident="second-start", kind="PostToolUse"), {})
+        self.assertEqual(self.file(self.repo / "tracked.txt"), {})
+        self.deny(self.file(self.worktree / "tracked.txt"))
+        self.deny(self.bash("git switch -c third-branch"))
+        self.deny(self.file(self.repo / "tracked.txt", turn="different-turn"))
+        self.git("switch", "fixture-main")
+        self.git("branch", "-D", "working-branch")
+        self.deny(self.bash("git switch -c third-branch"))
+
     def test_typed_exception_requires_separate_calls_for_branch_start_and_held_write(self):
         start = "git switch -c fixture-new"
         write = "printf x > LICENSE"

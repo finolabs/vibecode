@@ -416,6 +416,21 @@ def digest_list(value, limit):
     return isinstance(value, list) and len(value) <= limit and all(matches(DIGEST, item) for item in value)
 
 
+def valid_exception(exception):
+    if (not isinstance(exception, dict) or set(exception) not in ({"branch", "granted"}, {"branch", "granted", "start"})
+            or not ticks(exception["granted"])):
+        return False
+    branch = exception["branch"]
+    if "start" not in exception:
+        return branch in ("", "ended") or valid_branch(branch)
+    start = exception["start"]
+    return (valid_branch(branch) and isinstance(start, list) and len(start) == 3
+            and (start[2] is None or matches(DIGEST, start[2]))
+            and isinstance(start[0], str) and 0 < len(start[0]) <= 4096 and os.path.isabs(start[0])
+            and "\0" not in start[0] and matches(BRANCH, start[1])
+            and digest("refs/heads/" + start[1])[:12] == branch[13:])
+
+
 def valid_role(kind, state):
     """Refuse unsafe state without mistaking it for a denial or a grant."""
     if not isinstance(state, dict) or not state:
@@ -453,10 +468,7 @@ def valid_role(kind, state):
     exception, minor = state.get("exception"), state.get("minor")
     agents = state.get("agent_pauses", {})
     return (
-        ("exception" not in state or
-         (isinstance(exception, dict) and set(exception) == {"branch", "granted"}
-          and (exception["branch"] in ("", "ended") or valid_branch(exception["branch"]))
-          and ticks(exception["granted"])))
+        ("exception" not in state or valid_exception(exception))
         and ("minor" not in state or
              (isinstance(minor, list) and len(minor) == 2 and matches(DIGEST, minor[0])
               and type(minor[1]) is int and minor[1] in (1, 2)))
