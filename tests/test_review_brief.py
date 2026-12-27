@@ -72,6 +72,17 @@ class BriefTest(unittest.TestCase):
             "with the file-read tool in line ranges, never through a shell command or search excerpt.", text
         )
 
+    def test_fixed_rules_give_the_checkout_posting_command_and_retry(self):
+        code, text = self.run_brief([CODE_FILE], "code")
+        self.assertEqual(code, 0)
+        rules = text.split("## Fixed rules\n", 1)[1].split("## Coordinator notes", 1)[0]
+        self.assertIn('.finolabs/briefs/review-body.md', rules)
+        self.assertIn('python3 -I "$REVIEW_GATE_DIR/scripts/post_review.py" 7 --body-brief review-body.md', rules)
+        self.assertIn('correct the draft and run the same command once more', rules)
+        self.assertIn('Report any other failure', rules)
+        self.assertNotIn('--body-file', rules)
+        self.assertNotIn(str(SCRIPT.parent), rules)
+
     def test_kind_not_required(self):
         code, text = self.run_brief([CODE_FILE], "ui")
         self.assertIn("- ui: not needed: not in the required set", text)
