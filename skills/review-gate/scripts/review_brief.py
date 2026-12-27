@@ -27,6 +27,7 @@ import json
 import os
 import posixpath
 import re
+import shlex
 import sys
 from pathlib import Path, PurePosixPath
 
@@ -46,6 +47,7 @@ SPAN = re.compile(r"`([^`\n]+)`")
 SECTION = re.compile(r"`((?:fnl-)?[a-z][a-z-]*)`(?:'s)? \(?\"([^\"]+)\"")
 COMMITS_CAP = 250  # GitHub's compare API lists at most this many commits
 LIST_CAP = 3  # paths named per security trigger
+DELTA_LIMIT = 40 * 1024  # bytes of inline patch per kind
 DIAGRAM = re.compile(r"docs/diagrams/[^/]+\.html?")
 # `security-review-gate` "Triggers", matched on path names only: a hint for the reviewer, never a verdict.
 SECURITY_TRIGGERS = (
@@ -153,6 +155,27 @@ def delta_paths(root, base, head):
     with mc.release_objects(root) as git:
         raw = git.run("diff", "--name-only", "--no-renames", "-z", base, head, "--")[1]
     return [os.fsdecode(path) for path in raw.split(b"\0") if path]
+
+
+def delta_lines(view, head, paths):
+    """The round patch, or a checkout command when the patch exceeds the brief's byte limit."""
+    delta = view["diff"]
+    if len(delta) <= DELTA_LIMIT:
+        text, language = delta.decode("utf-8", "replace"), "diff"
+    else:
+        text = (f"git diff {view['baseline']} {head} --no-ext-diff --no-textconv --no-color "
+                "--find-renames --function-context")
+        if paths:
+            quoted = []
+            for path in paths:
+                spec = f":(literal){path}"
+                # Keep controls and undecodable filename bytes out of the brief's shell command.
+                quoted.append(shlex.quote(spec) if path.isprintable() else
+                              "$'" + "".join(f"\\{byte:03o}" for byte in os.fsencode(spec)) + "'")
+            text += " -- " + " ".join(quoted)
+        language = "sh"
+    fence = "`" * max(3, 1 + max((len(run) for run in re.findall(r"`+", text)), default=0))
+    return [fence + language, *text.splitlines(), fence]
 
 
 def size(files):
@@ -314,7 +337,7 @@ def brief(pr, kinds, entries, files, commits, can_write, text, version_root=None
                 rounds[kind] = view["next"]
             qualifies[kind] = view["scope"] == "narrowed"
             if qualifies[kind]:
-                deltas[kind] = view["diff"]
+                deltas[kind] = view
                 if version_root is not None and kind in {"code", "security"}:
                     paths[kind] = delta_paths(version_root, view["baseline"], head)
         out.append(f"### {kind}")
@@ -338,10 +361,9 @@ def brief(pr, kinds, entries, files, commits, can_write, text, version_root=None
 
     if deltas:
         out += ["", "## Delta"]
-        for kind, delta in deltas.items():
-            patch = delta.decode("utf-8", "replace")
-            fence = "`" * max(3, 1 + max((len(run) for run in re.findall(r"`+", patch)), default=0))
-            out += [f"### {kind}", fence + "diff", *patch.splitlines(), fence]
+        for kind, view in deltas.items():
+            kind_paths = () if version_root is not None and kind in {"code", "security"} else paths[kind]
+            out += [f"### {kind}", *delta_lines(view, head, kind_paths)]
 
     out += ["", "## Depth"]
     for kind in kinds:

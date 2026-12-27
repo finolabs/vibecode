@@ -270,20 +270,21 @@ class BriefTest(unittest.TestCase):
         self.assertNotIn("## Budget", text)
         self.assertEqual(code, 0)
 
-    def later_round(self, authors, kind="security", host="", exception=None, fetches=None):
+    def later_round(self, authors, kind="security", host="", exception=None, fetches=None,
+                    delta=b"diff --git a/x.py b/x.py\n+one\n", names=(CODE_FILE,)):
         earlier = comment(report(kind.split(",")[-1], "REWORK", head=OLD), cid=601)
 
         def record_d(*args, **kwargs):
             if fetches is not None:
                 fetches.append(args[4] if len(args) > 4 else kwargs.get("fetch", True))
-            return "c" * 40, b"diff --git a/x.py b/x.py\n+one\n"
+            return "c" * 40, delta
         rounds = {"local_ledger": lambda: "synthetic ledger",
                   "posted_reviews": lambda head, ledger: {(601, "codex"): ("synthetic", "r1")},
                   "dispatch_exception": lambda dispatch, ledger: exception,
                   "dispatch_kinds": lambda dispatch, ledger: frozenset(kind.split(",")),  # routed for the kinds under review (I6)
                   "record_d": record_d,
                   "author_evidence": lambda *args, **kwargs: (authors, {})}
-        return self.run_brief([CODE_FILE], kind, [earlier], rounds=rounds, host=host)
+        return self.run_brief(names, kind, [earlier], rounds=rounds, host=host)
 
     def test_a_qualifying_security_round_narrows_and_keeps_the_stance_threshold(self):
         code, text = self.later_round(("claude",))
@@ -300,6 +301,21 @@ class BriefTest(unittest.TestCase):
         code, text = self.later_round(("claude",), host="## Reviews\n- Review test modules: 0\n")
         self.assertIn("## Delta", text)
         self.assertIn("- At most 0 test modules, only through heavy_run.py, at most two per command.", text)
+
+    def test_a_long_delta_uses_a_scoped_command_and_passes_rule_eight(self):
+        fixture = ('+SERVICE_' + 'PASS' + 'WORD=fixturefixturefixture\n').encode()
+        delta = ('+é\n' * 11000).encode() + fixture
+        code, text = self.later_round(("claude",), kind="code,security", delta=delta,
+                                      names=("scripts/fix [test].py", "docs/notes.md"))
+        self.assertEqual(code, 0)
+        self.assertFalse(fixture.decode().strip() in text, "brief copied the oversized fixture")
+        self.assertIn(f"## Delta\n### security\n```sh\ngit diff {OLD} {HEAD}", text)
+        self.assertIn("-- ':(literal)scripts/fix [test].py'\n```", text)
+        self.assertFalse(self.lint(text))
+
+    def test_the_byte_limit_itself_still_allows_an_inline_delta(self):
+        _, text = self.later_round(("claude",), delta=b"+" + b"x" * (40 * 1024 - 1))
+        self.assertIn("## Delta\n### security\n```diff\n+x", text)
 
     def test_the_brief_never_fetches_a_missing_baseline(self):
         # Code B4 of PR 526: the generator is read-only, so kind_round runs with fetch=False.
