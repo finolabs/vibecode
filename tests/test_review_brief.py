@@ -387,7 +387,7 @@ class BriefTest(unittest.TestCase):
         other = "scripts/other.py"
         entries = [(name, {"code"}) for name in (CODE_FILE, other)]
         with patch.multiple(mc, release_context=lambda *_: (Path.cwd(), False), default_branch=lambda *_: "main"), \
-             patch.multiple(rb, release_brief_stage=lambda *_: ("version-security", 1),
+             patch.multiple(rb, release_brief_stage=lambda *_: ("version-security", 1, None),
                             version_changes=lambda *_: ([], entries, [])):
             code, text = self.run_brief([CODE_FILE, other], "code", data=data,
                                         extra=("--part", "2/4", "--paths", CODE_FILE))
