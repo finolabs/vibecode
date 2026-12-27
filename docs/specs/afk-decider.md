@@ -28,11 +28,10 @@ The afk check hook is removed in its own pull request (owner decision, 18/11/202
 
 ### A. The stop hook (Claude Code)
 
-One `Stop` hook in its own group, active only while a valid, unexpired lease exists and `FNL_AFK_STOP` is not `off`. When the agent ends a turn, the hook returns `decision: block` with one fixed reason: settle any pending decision through `afk` "Decide" and continue; to end the turn, first record why with `afk.py log --kind idle` (nothing left that the lease allows) or `--kind parked`.
+One `Stop` hook in its own group, active only while a valid, unexpired lease covers the working repository and `FNL_AFK_STOP` is not `off`. When the repository registry names a coordinator, only that session is held. When the registry names none or cannot be read, all covered sessions remain subject to the hook. A blocked stop returns `decision: block` with one fixed reason to settle any pending decision through afk "Decide" and continue the queue.
 
-- It lets the stop through when the host marks the turn as already continued by a stop hook (`stop_hook_active`), so it blocks at most once in a row; when a `log --kind idle` or `parked` record for this session is younger than the turn; when the lease's runtime or action limit is reached; and on any error.
-- It never blocks the user's own stop or interrupt, a prompt, a tool call or a session start. It reads only the lease and the lease log, keeps no content and sends nothing.
-- It needs a new scoped exception in `CLAUDE.md`: today no hook may block an agent's stop.
+- It lets the stop through in worker mode, when the host sets `stop_hook_active` (so it blocks at most once in a row), when this session recorded `idle` since its last stop for this repository at the current queue revision, when the lease no longer allows action, or on other errors. A `parked` record closes a queue item.
+- It never blocks the user's own stop or interrupt, a prompt, a tool call or a session start. It reads the lease, lease log, repository registry, queue revision, local Git metadata, afk setup and the hook event fields listed in the scoped exception. It keeps one timestamp per session digest and sends nothing.
 
 ### B. The permission hook (Claude Code)
 
@@ -83,7 +82,7 @@ Settled by the owner on 18/11/2026. Decisions 1, 2, 3, 5 and 6 took their recomm
 
 ## Verification
 
-- Stop hook: a turn that ends with a pending question under a lease is sent back once; a second stop in a row, an idle or parked record, a reached limit, no lease, `FNL_AFK_STOP=off` and every error let it through; the user's interrupt is never blocked.
+- Stop hook: a turn that ends with a pending question under a lease is sent back once; a different session from the registered coordinator, a second stop in a row, a current idle record, an ended lease, `FNL_AFK_STOP=off` and errors outside registry lookup let it through; the user's interrupt is never blocked.
 - Permission hook: with no Bash allow rule on the host, a denied request's message carries its digest, and recording that digest through the exempt `log` command lets the same request through once; the install's own lease commands with plain arguments are always allowed, and any other form of them is not; an exact recorded permission approval is allowed once; the same request a second time, a request differing by one byte, tool or working folder, an expired approval and every request without a lease are not allowed; a second denial without an approval ends in a parked record; `check` never consumes a permission approval; `FNL_AFK_PERMIT=off` and errors fall back to the host's prompt.
 - Guards: a direct push to the default branch and a force push stay refused under a lease in both modes when the user kept those guards.
 - Merge: under each authority source, `MERGE OK` merges and anything else parks, a pull request that changes hooks or instruction files included.

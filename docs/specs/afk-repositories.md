@@ -32,7 +32,7 @@ Only the starting session interviews the user. It asks about coverage first, wit
 | --- | --- |
 | `afk.py check`, `log`, `goal`, `answers` and merge pins | Covered checkout. |
 | `away_gate_hook.py` | Denies only in the covered working repository. |
-| `afk_stop_hook.py` | Queue revision in the covered working repository. Worker stops pass. |
+| `afk_stop_hook.py` | Queue revision in the covered working repository. The registry limits the hold to its named coordinator when it has one. Worker stops pass. |
 | `afk_permit_hook.py` and the approval store | Covered working repository. Outside coverage the host prompt stays. |
 | `session_start.py` and `afk_overlay.py` | Covered checkout for the away line and overlay. |
 | `merge_check.py` and `record_merge_ok` | Lease-specific fallback and receipt only at the covered checkout's own GitHub target. |
