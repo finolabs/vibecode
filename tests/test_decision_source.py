@@ -13,6 +13,7 @@ import subprocess
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tests"))
@@ -122,6 +123,11 @@ def hits_of(lines):
 # ---------------------------------------------------------------------------------------------------------------
 
 def _resolver(path, lines, number, unit, spans):
+    if path in {f"skills/{skill}/scripts/matrix_defaults.json" for skill in ("tidy", "update")}:
+        try:
+            return (ROOT / path).read_bytes() == (ROOT / "scripts/matrix_defaults.json").read_bytes()
+        except OSError:
+            return False
     return Path(path).name in ("decision_matrix.py", "matrix_defaults.json") and path in {
         f"{base}/{name}" for base in ("scripts", "skills/delegate/scripts", "skills/review-gate/scripts",
                                       "skills/setup/scripts")
@@ -327,6 +333,14 @@ class Allowlist(unittest.TestCase):
                     self.assertTrue(found, f"{name}: the fixture line must be a hit")
                     self.assertEqual(all(check(path, lines, number, u, s) for _, _, u, s in found), expect)
                     self.assertEqual(all(allowed(path, lines, number, u, s) for _, _, u, s in found), expect)
+
+    def test_new_defaults_copies_require_byte_equality(self):
+        for skill in ("tidy", "update"):
+            path = f"skills/{skill}/scripts/matrix_defaults.json"
+            self.assertTrue(_resolver(path, [], 1, "", []))
+            shared = (ROOT / "scripts/matrix_defaults.json").read_bytes()
+            with mock.patch.object(Path, "read_bytes", side_effect=[shared + b" ", shared]):
+                self.assertFalse(_resolver(path, [], 1, "", []))
 
     def test_scope(self):
         paths = ["skills/a/SKILL.md", "scripts/x.py", "agents/r.md", "hooks/h.json", "rules/r.md", ".github/w.yml",

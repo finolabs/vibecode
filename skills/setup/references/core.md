@@ -1,25 +1,25 @@
 # The setup flow in Advanced
 
-The agent passes preview tokens and digests itself; never ask the user to type one.
+The agent passes preview tokens and digests; never ask the user to type them.
 
-`/setup` covers user scope, `/setup project` the current repo. Scripts enforce writes. Other steps are advisory. After its screen, Default uses only this guide's named detection and onboarding steps.
+`/setup` covers user scope; `/setup project` covers the repo. Scripts enforce writes. Other steps are advisory. After its screen, Default uses only this guide's detection and onboarding steps.
 
 ## 1. Detect
 
-Read only; an unread fact shows "not detected".
-User: data root and `host.md` (`data_root.py`), `settings_setup.py check`, `command -v claude codex agy zcode` (starts nothing), `mode.py show`, `matrix_setup.py show` and `recommend` (`--detected` while no scan is saved; `matrix.md`), the host's compaction setting, `command -v srt`, `setup_features.py show` (recorded answers and declines).
-Project: git root, default branch, `origin`, `.github/workflows` (names only), `git_setup.py report`, instruction files and their Agent skills block, `work-tracking.md`, `checks_setup.py show`, `project_progress.py settings --show release`, `parallel_slots.py check-config`, `auto_merge.py state --repo <owner/name>`; `checks_setup.py detect` only when the checks row is in play, never for `/setup release` (its argv is the checks row); with a saved inventory, `matrix_setup.py show` and `setup_features.py show`, else rows that need helpers say "run /setup first". Never the scan: no helper program starts and no data folder is created before an answer.
+Read only; unread facts show "not detected".
+User: data root and `host.md` (`data_root.py`), `settings_setup.py check`, `command -v claude codex agy zcode` (starts nothing), `mode.py show`, `matrix_setup.py show` and `recommend` (`--detected` until a scan is saved; `matrix.md`), host compaction setting, `command -v srt`, `setup_features.py show` (recorded answers and declines).
+Project: git root, default branch, `origin`, `.github/workflows` (names only), `git_setup.py report`, instruction files and Agent skills block, `work-tracking.md`, `checks_setup.py show`, `project_progress.py settings --show release`, `parallel_slots.py check-config`, `auto_merge.py state --repo <owner/name>`; `checks_setup.py detect` only for the checks row, never for `/setup release` (its argv is the checks row); with saved inventory, `matrix_setup.py show` and `setup_features.py show`; else helper rows say "run /setup first". Never scan: no helper starts or data folder is created before an answer.
 
 ## 2. Table
 
-Columns: Setting, Recommended, Why or source, Saved in. Keep saved values. Reshow edits. Last row: grant state only.
+Columns: Setting, Recommended, Why or source, Saved in. Keep saved values; reshow edits. Last row: grant state only.
 
 | User row | Recommended from | Writer |
 | --- | --- | --- |
 | Data folder | keep current | none; moving: G1 |
 | Settings storage | `settings.json` on a fresh install; else as recorded | `machine-settings.md` "Convert" |
 | Helpers and models | scan; tier-table ids, unverified against the account | `agent_scan.py` (`scan.md`) |
-| Assignment, review roles, plan, advisor; cost against quality | Keep saved routing; a first assignment uses `matrix_setup.py recommend`, Default `recommend --default`. Helpers later receive task briefs and repository files through their providers | `matrix_setup.py` (`matrix.md`) |
+| Assignment, review roles, plan, advisor; cost against quality | Keep saved routing; a first assignment uses `matrix_setup.py recommend`, Default `recommend --default`. Helpers receive task briefs and repository files through their providers | `matrix_setup.py` (`matrix.md`) |
 | Delegation mode, coding guide | recorded, else `suggest`, on | `mode.py set` (`mode.md`) |
 | Host config: how helpers start and reach | scan; unknown commands stay open | `features/delegation.md` |
 | Runtime settings passed to helpers | as recorded; names given are listed, not saved | none; a new name is G4 |
@@ -54,21 +54,21 @@ On Claude Code with the probe on, a typed `/delegate` is the owner's quota excep
 Read the release scale before planning (`coding-router` "Proportion").
 ```
 
-Writer: `instructions_write.py` with `--target <file> --content-file <draft> --block "Agent skills"`: preview, then `apply --digest <full digest> --yes`; read back.
+Writer: `instructions_write.py --target <file> --content-file <draft> --block "Agent skills"`: preview, then `apply --digest <full digest> --yes`; read back.
 
 ## 3. One approval
 
-Use `features/git.md` for separate Advanced Git approvals. Show other rows' exact values read-only so no writer preview runs before the yes. Ask once: "Save the settings shown?"
-Yes: The scan reads each present helper's `--version`; each row's own writer saves it at the listed place, with backups; nothing is sent or granted.
-No: Save and record nothing; the grants below are still asked.
-Undo: Each writer's backup or removal preview.
+Use `features/git.md` for separate Advanced Git approvals. Show other rows' exact values read-only; no writer preview before yes. Ask once: "Save the settings shown?"
+Yes: Scan each present helper's `--version`; each row's writer saves it where listed, with backups; nothing is sent or granted.
+No: Save and record nothing; still ask the grants below.
+Undo: each writer's backup or removal preview.
 Choices: "Yes, save these settings" / "No, keep current settings".
-User scope, fresh data root: right before the first approved write, the table's or a later grant's, run `update_check.py onboard first` (in `update`).
-One yes covers only the exact values shown. Then, in table order (storage first; matrix after scan; checks after Git; receipt and merge-tree after checks), each writer previews, compares with the value shown and applies only an equal one with its own token or digest; `project_progress.py settings` has no preview. One that differs, changes, expires or is refused needs a new yes; others stand.
+User scope, fresh data root: just before the first approved table or grant write, run `update_check.py onboard first` (in `update`).
+One yes covers only shown values. In table order (storage first; matrix after scan; checks after Git; receipt and merge-tree after checks), each writer previews, compares with the shown value and applies only a match using its token or digest; `project_progress.py settings` has no preview. A different, changed, expired or refused one needs a new yes; others stand.
 
 ## 4. Grants
 
-In grant order, use each home's wording and preview to ask one neutral question, only when it can work here and no answer is recorded (a recorded decline counts). An old word or a sentence that names a grant opens it even when answered.
+In grant order, use each home's wording and preview for one neutral question only if it can work here and has no recorded answer (declines count). An old word or sentence naming a grant opens it even if answered.
 
 | # | Grant | Asked when | Home |
 | --- | --- | --- | --- |
@@ -90,22 +90,22 @@ In grant order, use each home's wording and preview to ask one neutral question,
 `/setup project` asks: G5 Antigravity test command (per detected command; `features/delegation.md`), G11 review posting (per family with a review role; `features/review-posting.md`), then G12 same-family fallback (`security-fallback.md`), G24 on GitHub with checks and no workflow (`features/verify.md`), and on request G21 (`afk-project.md`), G23/G24 (`features/verify.md`), G25 (`features/release.md`), G26 (`release-flow.md`) and G27 (`features/auto-merge.md`) for this repository.
 
 **G1.** Ask: "Move this plugin’s saved settings and records to another folder?"
-Yes: Choose a folder; a second approval precedes any copy. Nothing is sent.
+Yes: Choose a folder; a second approval precedes copying. Nothing is sent.
 No: Keep this folder; ask later.
 Undo: Move back here.
 Choices: "Yes, choose a folder" / "No, keep it here".
-Absolute path outside Git. Preview `data_location.py preview --to <path>`; show files and digest. Ask separately: "Copy the saved settings and records to the folder shown?"
-Yes: Copy locally, switch the pointer; source kept; nothing sent.
-No: Keep the files and location; ask later.
+Use an absolute path outside Git. Preview `data_location.py preview --to <path>`; show files and digest. Ask separately: "Copy the saved settings and records to the folder shown?"
+Yes: Copy locally, switch pointer; source kept; nothing sent.
+No: Keep files and location; ask later.
 Undo: Switch back to the retained source.
 Choices: "Yes, copy and switch" / "No, keep it here".
 After yes: `data_location.py apply --to <path> --yes --digest <full digest>`.
-Keep any project `settings.json` at its original location and keep the data-location pointer (`root.json`). After verifying the move, only the old copies of the files listed in the preview are eligible for cleanup.
+Keep project `settings.json` in place and the data-location pointer (`root.json`). After verifying the move, only old copies of previewed files may be cleaned up.
 
 ## 5. Report
 
-Written, refused, skipped, open. Print missing companions' install lines, offer `/setup doctor`; in user scope say: "To adopt the review gate in a repository, run `/setup project` there."
+Written, refused, skipped, open. Print missing companions' install lines; offer `/setup doctor`. In user scope say: "To adopt the review gate in a repository, run `/setup project` there."
 
 ## Conversion and recovery
 
-Unconverted installs with records use each feature's legacy preview. `/setup doctor` offers `convert` and `rollback`. After a yes, read the matching [Convert](machine-settings.md#convert) section first.
+Unconverted installs with records use each feature's legacy preview. `/setup doctor` offers `convert` and `rollback`. After yes, read the matching [Convert](machine-settings.md#convert) first.

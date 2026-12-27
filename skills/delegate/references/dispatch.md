@@ -10,7 +10,7 @@ When a run exhausts quota, close it with `ledger.py finish --outcome quota` and 
 
 ## Host-refused launches
 
-When the host refuses a launch, record the block and its cause as [ledger.md](ledger.md) describes, then rerun the route for the same row and level. Use the next eligible candidate under the same tier rules. Do not retry the refused command in another form.
+If the host refuses a launch, record the block and cause per [ledger.md](ledger.md), then rerun the same row and level. Use the next eligible candidate under the same tier rules; do not retry the refused command in another form.
 
 ## Parallel dispatch
 
