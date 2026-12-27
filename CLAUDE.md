@@ -58,6 +58,7 @@ Before you change one of these features, its script or its setup question, read 
 | [Compaction nudge](docs/rules/exceptions.md#compaction-nudge) | No | `FNL_COMPACT_NUDGE=off` |
 | [afk overlay](docs/rules/exceptions.md#afk-overlay) | No | `FNL_AFK_OVERLAY=off` |
 | [Output hook](docs/rules/exceptions.md#output-hook) | No: it shortens what the model sees of a tool output | `FNL_OUTPUT_CUT=off` |
+| [Session title hook](docs/rules/exceptions.md#session-title-hook) | No | `FNL_SESSION_TITLE=off` |
 
 ## Reviews
 
