@@ -2562,6 +2562,8 @@ def inspect(sweep, entry, default, forge):
     info["unpushed"] = sweep.unpushed(path)
     bases = default if isinstance(default, tuple) else (default,)
     info["merged"], info["merge_ref"] = merge_status(sweep, path, head, bases, forge)
+    if info["merged"] == "yes":
+        info["unpushed"] = (0, info["unpushed"][1])
     return info
 
 

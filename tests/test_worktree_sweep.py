@@ -196,6 +196,13 @@ class SweepTest(unittest.TestCase):
         self.assertIn("merged=yes", listed[str(squash)])  # gh reports its pull request merged at this head
         self.assertNotIn(str(self.main) + "  branch=", result.stdout)  # never the main checkout
 
+    def test_merged_head_ahead_of_its_upstream_is_a_candidate(self):
+        path = self.worktree("feat-merged", merge=True)
+        self.git(self.main, "update-ref", "refs/remotes/origin/feat-merged", "origin/main^1")
+        line, _ = self.block(self.sweep(gh=False).stdout, path)
+        for value in ("merged=yes", "unpushed=0", "candidate=yes"):
+            self.assertIn(value, line)
+
     def test_list_without_gh_reports_unknown_for_a_branch_not_on_the_default_branch(self):
         opened = self.worktree("feat-open")
         merged = self.worktree("feat-merged", merge=True)
