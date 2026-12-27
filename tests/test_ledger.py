@@ -526,22 +526,31 @@ class LedgerTest(unittest.TestCase):
         self.run_ledger("finish", dispatch, "--outcome", "rejected", "--cause", "other", "--reason", "Synthetic fixture")
         self.assertEqual([(r["event"], r["id"]) for r in self.records()][-2:], [("start", dispatch), ("finish", dispatch)])
 
+    def test_accepted_review_without_observed_model_can_be_retried(self):
+        for url in ((), ("--review-url", self.REVIEW_URL)):
+            with self.subTest(url=url):
+                dispatch = self.start_kind("review")
+                finish = ("finish", dispatch, "--outcome", "accepted", "--head", "b" * 40, *url)
+                before = self.path.read_bytes()
+                result = self.run_ledger(*finish, check=False)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("--actual-model", result.stderr)
+                self.assertEqual(self.path.read_bytes(), before)
+                self.run_ledger(*finish, "--actual-model", "gpt-6.2-sol")
+
     def test_review_accept_needs_no_receipt_and_records_a_given_url_as_a_flag(self):
         plain = self.start_kind("review")
-        result = self.run_ledger("finish", plain, "--outcome", "accepted", "--head", "b" * 40)
+        result = self.run_ledger("finish", plain, "--outcome", "accepted", "--head", "b" * 40,
+                                 "--actual-model", "gpt-6.2-sol")
         self.assertIn("ledger: warning: review accepted without --review-url", result.stderr)
-        model_warning = ("ledger: warning: review accepted without --actual-model; merge_check.py will refuse "
-                         "a review marker that names a model")
-        self.assertEqual(result.stderr.splitlines().count(model_warning), 1)
         finish = self.records()[-1]
-        self.assertEqual(finish["evidence_model"], "unknown")
+        self.assertEqual(finish["evidence_model"], "gpt-6.2-sol")
         self.assertEqual((finish["outcome"], finish["reviewed_head"]), ("accepted", "b" * 40))
         self.assertNotIn("review_posted", finish)
         self.assertNotIn("accept_unverified", finish)
         posted = self.start_kind("review")
-        result = self.run_ledger("finish", posted, "--outcome", "accepted", "--head", "b" * 40,
-                                 "--review-url", self.REVIEW_URL)
-        self.assertEqual(result.stderr.splitlines().count(model_warning), 1)
+        self.run_ledger("finish", posted, "--outcome", "accepted", "--head", "b" * 40,
+                                 "--review-url", self.REVIEW_URL, "--actual-model", "gpt-6.2-sol")
         finish = self.records()[-1]
         self.assertIs(finish["review_posted"], True)
         self.assertNotIn("issuecomment", self.path.read_text())  # the URL itself is never stored
@@ -586,7 +595,7 @@ class LedgerTest(unittest.TestCase):
         self.assertIn("a subagent cannot dispatch implementation", result.stderr)
         self.assertFalse(self.path.exists())
 
-    def test_actual_model_warning_only_on_accepted_reviews(self):
+    def test_actual_model_is_not_required_on_rejected_reviews_or_implementations(self):
         for kind, outcome in (("review", "rejected"), ("implement", "accepted")):
             with self.subTest(kind=kind, outcome=outcome):
                 dispatch = self.start_kind(kind)
@@ -654,7 +663,8 @@ class LedgerTest(unittest.TestCase):
                 self.assertEqual(finish["reason_id"], hashlib.sha256(b"Synthetic reason text").hexdigest())
                 self.assertNotIn("accept_unverified", finish)
         review = self.start_kind("review")
-        self.run_ledger("finish", review, "--outcome", "accepted", "--reason", "Synthetic reason text")
+        self.run_ledger("finish", review, "--outcome", "accepted", "--reason", "Synthetic reason text",
+                        "--actual-model", "gpt-6.2-sol")
         self.assertEqual(len(self.records()[-1]["reason_id"]), 64)
         self.assertNotIn("Synthetic reason text", self.path.read_text())
         dispatch = self.run_ledger(*START).stdout.strip()
