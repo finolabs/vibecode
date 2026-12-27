@@ -965,7 +965,23 @@ class CheckupTest(unittest.TestCase):
         self.write(config, "## Quota probe\n- Quota probe: off\n")
         self.assertIsNone(checkup.quota_config())
 
-    def test_doctor_names_the_setup_command_for_a_version_bound_desktop_node(self):
+    def test_doctor_explains_a_valid_version_bound_desktop_node(self):
+        import sandbox_policy
+        import settings
+        node = str(self.base / "Cellar/node/1.2.3/bin/node")
+        sandbox = {"srt": Path("/synthetic/bin/srt"), "version": "1.0.0",
+                   "desktop": [node, "/synthetic/bin/runner"]}
+        with mock.patch.object(settings, "load"), mock.patch.object(settings, "sandbox", return_value=sandbox), \
+                mock.patch.object(sandbox_policy, "every_writable", return_value=[]), \
+                mock.patch.object(sandbox_policy, "check_srt"), \
+                mock.patch.object(sandbox_policy, "check_desktop"), \
+                mock.patch.object(sandbox_policy, "PLATFORMS", {sys.platform}):
+            _, rows = checkup.sandbox_evidence()
+        self.assertEqual(rows[0]["status"], "unverified")
+        self.assertIn("versioned paths are expected for Antigravity desktop Node", rows[0]["reason"])
+        self.assertIn("run /setup delegation after a package update moves it", rows[0]["reason"])
+
+    def test_doctor_reports_a_missing_version_bound_desktop_node(self):
         import sandbox_policy
         import settings
         node = str(self.base / "Cellar/node/1.2.3/bin/node")
@@ -977,8 +993,11 @@ class CheckupTest(unittest.TestCase):
                 mock.patch.object(sandbox_policy, "check_desktop", side_effect=ValueError), \
                 mock.patch.object(sandbox_policy, "PLATFORMS", {sys.platform}):
             _, rows = checkup.sandbox_evidence()
-        self.assertIn("Antigravity desktop Node tied to one package version", rows[0]["reason"])
+        self.assertEqual(rows[0]["status"], "missing")
+        self.assertIn("the recorded Antigravity desktop command is missing or no longer passes its path checks", rows[0]["reason"])
         self.assertIn("/setup delegation", rows[0]["reason"])
+        self.assertNotIn("after a package update", rows[0]["reason"])
+        self.assertNotIn("tied to one package version", rows[0]["reason"])
 
     def test_missing_host_config(self):
         self.assertEqual(self.setup_item("host config")["status"], "missing")

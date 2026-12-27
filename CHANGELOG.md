@@ -12,6 +12,8 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 ### Fixed
 
+- Doctor explains when to refresh versioned sandbox paths after a package update.
+- The desktop session title guide covers the Code Mode auto mode refusal and the manual fallback.
 - Claude quota readings accept reset dates that include a year, so an install whose week ends in the next year no longer shows `quota unread`.
 - If a wrapped Claude Code run in the shared sandbox ends with an expired login in its JSON result, the wrapper tries to renew the login and starts once more in the same checkout if renewal succeeds and the original time and spending limits leave room. The saved log keeps both attempts, and the ledger uses the last result.
 - An unreadable Claude quota reply can trigger one short login renewal call per install in 30 minutes, followed by one more quota read.
