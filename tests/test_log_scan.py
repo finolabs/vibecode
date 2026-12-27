@@ -581,6 +581,14 @@ class NamedTokenStanceTest(unittest.TestCase):
             with self.subTest(case=index):
                 self.assert_flagged(text)
 
+    def test_scanner_source_keeps_only_the_appended_fixture_findings(self):
+        source = Path(sp.__file__).read_text(encoding='utf-8')
+        source_lines = source.count('\n')
+        block = '-----' + 'BEGIN RSA PRIVATE KEY-----\nfixture\n-----' + 'END RSA PRIVATE KEY-----\n'
+        source = source + 'ACCOUNT_TOKEN=' + 'fixture' * 4 + '\n' + block
+        self.assertEqual([(h['kind'], h['line']) for h in sp.findings(source)],
+                         [('named_token', source_lines + 1), ('private_key', source_lines + 2)])
+
 
 
 class GluedPrefixTest(unittest.TestCase):
