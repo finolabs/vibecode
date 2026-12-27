@@ -24,14 +24,14 @@ import sys
 import time
 
 import data_root as dr
-import decision_matrix
+import quota_probe
 import sandbox_policy
 
 STATE = 'state/sandbox-self-test'
 SECONDS = 60
 LIMIT = 64 * 1024
 LOGIN, OTHER = 'login blocked in the sandbox', 'self-test failed in the sandbox'  # causes of `sandbox_policy.CAUSES`
-PROMPT = 'Reply with OK.'
+PROMPT = quota_probe.CLAUDE_TEST_PROMPT
 VERSION = re.compile(r'^([0-9]+(?:\.[0-9]+){1,3}[A-Za-z0-9.+-]{0,40})(?: \(Claude Code\))?\s*$', re.M)
 LOGIN_ERROR = re.compile(r'API Error: 401\b|authentication_error|OAuth (?:access )?token|failed to authenticate|'
                          r'invalid authentication credentials|not logged in|login expired|run /login', re.I)
@@ -40,11 +40,7 @@ LOGIN_ERROR = re.compile(r'API Error: 401\b|authentication_error|OAuth (?:access
 def arguments():
     """No tools, MCP servers, skills, hooks or saved session. The model is the alias of the family's fast tier, which
     an install behind a gateway maps to a model it has. `--tools=` is one word, so no launcher can drop an empty one."""
-    family = decision_matrix.FAM['claude']
-    fast = next(name for name in family['ladder'] if family['models'][name]['tier'] == 'fast')
-    return ['-p', PROMPT, '--model', re.fullmatch(family['id'], fast)[1], '--output-format', 'json', '--max-turns', '1',
-            '--no-session-persistence', '--tools=', '--strict-mcp-config', '--disable-slash-commands',
-            '--settings', '{"sandbox":{"enabled":false},"disableAllHooks":true}']
+    return quota_probe.claude_self_test_arguments()
 
 
 def launch_words(argv):
@@ -156,7 +152,6 @@ def policy_digest(sandbox):
 
 
 def install_label(config):
-    import quota_probe
     recorded = quota_probe.canonical_config(inventory=True).get('claude', {}).get('configs', {})
     return next((label for label, folder in recorded.items() if folder and Path(folder) == config), 'default')
 
