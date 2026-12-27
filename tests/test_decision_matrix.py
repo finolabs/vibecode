@@ -33,7 +33,7 @@ KIND_ROW = {"implement": "implement.feature", "code-review": "review.code", "sec
 
 def setUpModule():
     # Synthetic routing cases supply their own model evidence, independent of the local CLI cache.
-    unittest.enterModuleContext(mock.patch.object(dm.quota_probe, "offered_models", return_value=None))
+    unittest.enterModuleContext(mock.patch.object(dm.quota_probe, "offered_models", lambda: None))
 
 
 def C(install, model, effort, **extra):
@@ -2330,8 +2330,9 @@ class ConversionParity(unittest.TestCase):
     their quota, coordinator, author families and open dispatches, differing only by the J2 deltas listed above."""
 
     @staticmethod
-    def matrix_answer(text, data, row, level, work_type, quota, coordinator, authors, counts):
-        source = dm.source_state(text, json.dumps(data).encode(), TODAY)
+    def matrix_answer(text, data, row, level, work_type, quota, coordinator, authors, counts, *, source=None):
+        if source is None:
+            source = dm.source_state(text, json.dumps(data).encode(), TODAY)
         assert source.state == "matrix", source.note
         ctx = dm.Context(text, data, "matrix", coordinator, list(quota), lambda: dict(counts or {}), authors=authors)
         lines = dm.resolve_lines(ctx, source, row, level, work_type)
@@ -2365,14 +2366,13 @@ class ConversionParity(unittest.TestCase):
             found.append([install, model, effort, reason, fell_back])
         return found
 
-    def e8(self, text, kind, level, holder, entries, drops, authors, quota=(), default_cell=False):
+    def e8(self, agents, twins, kind, level, holder, entries, drops, authors, quota=(), default_cell=False):
         """Class 2's keep rule, with each candidate's pin read from the original host (never from the converter). It
         also decides the installs `route_pick` dropped as `author family`: its author rule keeps no same-family review
         whose author model it cannot rank, where part E8 (unchanged from `review_route.higher_model`) keeps Claude
         Fable and Mythos; such an install comes back in its line place, the holder first (J2 class 2)."""
         kept, dropped = [], []
-        agents = am.parse(text).agents
-        first = [holder, *twins_of(text, holder)] if holder else []
+        first = [holder, *twins] if holder else []
         order = first + [name for name in agents if name not in first]
         for install, reason in drops:
             options = rc.options(install, agents[install], kind, level) if install in agents else []
@@ -2382,7 +2382,7 @@ class ConversionParity(unittest.TestCase):
             run = options[0]
             family, mfamily = dm.family_of(install), model_family_of(install, run.model)
             if family == mfamily and \
-                    self.first_pin(text, kind, level, holder, mfamily, install, run.model, default_cell) and \
+                    self.first_pin(agents, twins, kind, level, holder, mfamily, install, run.model, default_cell) and \
                     higher(mfamily, run.model, authors.get(mfamily)) and \
                     dm.quota_of(list(quota), install, run.model) != "out":
                 entry = [install, run.model, run.effort, run.reason_required, False]
@@ -2397,7 +2397,7 @@ class ConversionParity(unittest.TestCase):
             if mfamily == "unknown":
                 dropped.append([install, "family unknown"])
             elif {family, mfamily} & set(authors):
-                first = self.first_pin(text, kind, level, holder, mfamily, install, model, default_cell)
+                first = self.first_pin(agents, twins, kind, level, holder, mfamily, install, model, default_cell)
                 if family == mfamily and first and higher(mfamily, model, authors.get(mfamily)):
                     kept.append(entry)
                 else:
@@ -2416,7 +2416,7 @@ class ConversionParity(unittest.TestCase):
             if mfamily == "unknown":
                 dropped[position] = [install, "family unknown"]
             elif {family, mfamily} & set(authors) and not (
-                    family == mfamily and self.first_pin(text, kind, level, holder, mfamily, install, run.model,
+                    family == mfamily and self.first_pin(agents, twins, kind, level, holder, mfamily, install, run.model,
                                                          default_cell)
                     and higher(mfamily, run.model, authors.get(mfamily))
                     and dm.quota_of(list(quota), install, run.model) != "out"):
@@ -2431,14 +2431,12 @@ class ConversionParity(unittest.TestCase):
                 kept = kept[:later[0]] + [entry] + kept[later[0]:] if later else kept + [entry]
         return kept, [drop for drop in dropped if drop]
 
-    def first_pin(self, text, kind, level, holder, mfamily, install, model, default_cell):
+    def first_pin(self, agents, twins, kind, level, holder, mfamily, install, model, default_cell):
         """Find the first explicit pin or matching product mark from the original host's review options."""
         marked = dm.D["review_pins"].get(kind, {}).get(mfamily, {}).get(str(level))
-        agents = am.parse(text).agents
         if default_cell and marked == model:
             return install == next((name for name, entry in agents.items() if dm.family_of(name) == mfamily
                                     and entry["levels"][0] <= level <= entry["levels"][1]), None)
-        twins = twins_of(text, holder) if holder else []
         preferred = [holder, *twins] if holder else []
         order = preferred + [name for name in agents if name not in preferred]
         for name in order:
@@ -2455,10 +2453,9 @@ class ConversionParity(unittest.TestCase):
     def test_generated_hosts_differ_only_by_class(self):
         rng = random.Random(SEED + 2)
         frontier = dm.FRONTIER.pattern  # equal to the baseline's pattern (Defaults)
-        cases, plans, meta = [], [], []
+        texts, cases, hosts = {}, [], []
         refused = {}
-        generated_hosts = list(generated(1500, SEED))
-        for index, (text, _, quota, coordinator, authors, counts) in enumerate(generated_hosts):
+        for index, (text, _, quota, coordinator, authors, counts) in enumerate(generated(1500, SEED)):
             data, problems = dm.convert_legacy(text, TODAY)
             if data is None:
                 for problem in problems:
@@ -2466,74 +2463,89 @@ class ConversionParity(unittest.TestCase):
                     refused[category] = refused.get(category, 0) + 1
                 continue
             parsed = am.parse(text)
+            source = dm.source_state(text, json.dumps(data).encode(), TODAY)
+            # Plan, untyped, and multiple matrix rows can ask the baseline the same question.
+            # The host's quota, coordinator, authors and counts are constant within this index.
+            queries = {}
+
+            def baseline_index(base_text, kind, level, work_type, review=False):
+                text_index = texts.setdefault(base_text, len(texts))
+                key = text_index, kind, level, work_type, review
+                if key not in queries:
+                    queries[key] = len(cases)
+                    cases.append(pick_case(text_index, kind, level, work_type, authors if review else None,
+                                           quota, coordinator, False, counts))
+                return queries[key]
+
+            plan = baseline_index(text, "plan", 5, None)
+            comparisons = []
             for row in CONVERT_ROWS:
                 kind = dm.LEGACY_KIND[row]
                 review = row.startswith("review.")
                 holder = parsed.roles.get(kind) if review else None
+                twins = twins_of(text, holder) if holder else ()
+                base_text = widened(text, holder) if holder else text
                 for level in range(1, 6):
                     work_type = rng.choice([None, "frontend", "transcription"]) if row.startswith("implement.") else None
-                    asked = authors if review else None
-                    base_text = widened(text, holder) if holder else text
-                    meta.append((index, data, row, level, work_type, quota, coordinator, asked, counts, holder))
-                    cases.append(pick_case(base_text, kind, level, work_type, asked, quota, coordinator, False, counts))
-                    cases.append(pick_case(base_text, kind, level, None, asked, quota, coordinator, False, counts))
-                    plans.append(len(cases))
-                    cases.append(pick_case(text, "plan", 5, None, None, quota, coordinator, False, counts))
+                    typed = baseline_index(base_text, kind, level, work_type, review)
+                    untyped = baseline_index(base_text, kind, level, None, review)
+                    comparisons.append((row, level, work_type, authors if review else None, holder, twins,
+                                        typed, untyped))
+            hosts.append((index, text, parsed.agents, source, data, quota, coordinator, counts, plan, comparisons))
         self.assertTrue(set(refused) <= REFUSALS, refused)
-        answers = run_baseline(cases)
+        answers = run_baseline([{"op": "texts", "texts": list(texts)}] + cases)
         checked = differed = 0
         by_class = {}
         mismatches = Mismatches()
-        for position, (index, data, row, level, work_type, quota, coordinator, asked, counts, holder) in enumerate(meta):
-            typed, untyped, plan = answers[3 * position: 3 * position + 3]
-            text = generated_hosts[index][0]
-            expected = typed
-            classes = []
-            only_levels = all(d[1].startswith("level ") for d in typed["drops"])
-            if work_type is not None and typed["state"] == "valid" and not typed["survivors"] and only_levels:
-                expected = untyped
-            entries, drops = self.survivors(expected), [list(d) for d in expected["drops"]]
-            # An inherited cell takes its pin in install order. A saved cell uses its own order.
-            default = dm.row_cell(data, row, level)[1] in (None, {"default": True})
-            if holder:
-                # Class 2 is computed by `widened`, which moves the holder's line first on the baseline side.
-                classes += [1, 2] if list(am.parse(text).agents).index(holder) else [1]
+        for index, text, agents, source, data, quota, coordinator, counts, plan_index, comparisons in hosts:
+            order = list(agents)
+            plan = answers[plan_index]
+            for row, level, work_type, asked, holder, twins, typed_index, untyped_index in comparisons:
+                typed, untyped = answers[typed_index], answers[untyped_index]
+                expected = typed
+                classes = []
+                only_levels = all(d[1].startswith("level ") for d in typed["drops"])
+                if work_type is not None and typed["state"] == "valid" and not typed["survivors"] and only_levels:
+                    expected = untyped
+                entries, drops = self.survivors(expected), [list(d) for d in expected["drops"]]
+                # An inherited cell takes its pin in install order. A saved cell uses its own order.
+                default = dm.row_cell(data, row, level)[1] in (None, {"default": True})
+                if holder:
+                    # Class 2 is computed by `widened`, which moves the holder's line first on the baseline side.
+                    classes += [1, 2] if order.index(holder) else [1]
                 if asked:
-                    entries, drops = self.e8(text, dm.LEGACY_KIND[row], level, holder, entries, drops, asked, quota,
-                                             default)
-            elif asked:
-                entries, drops = self.e8(text, dm.LEGACY_KIND[row], level, None, entries, drops, asked, quota, default)
-            if row in dm.VOLUME:
-                capped = self.capped(entries, frontier)
-                if capped != entries:
-                    classes.append(4)
-                entries = capped
-            order = list(am.parse(text).agents)
-            want = {"run": entries}
-            if row.startswith("implement.") and level == 5:
-                classes.append(3)
-                want = {"plan": self.survivors(plan), "run": entries}
-                drops = [list(d) for d in plan["drops"]] + drops
-            seen, unique = set(), []
-            for drop in drops:
-                if tuple(drop) not in seen:
-                    seen.add(tuple(drop))
-                    unique.append(drop)
-            unique.sort(key=lambda drop: order.index(drop[0]) if drop[0] in order else len(order))
-            phases, found_drops, outcome, lines = self.matrix_answer(text, data, row, level, work_type, quota,
-                                                                     coordinator, asked, counts)
-            got = {phase: phases.get(phase, []) for phase in want}
-            context = (index, row, level, work_type, asked, lines)
-            for part, found, expected in (("entries", got, want), ("drops", found_drops, unique),
-                                          ("outcome", outcome.count("no eligible candidate"),
-                                           sum(1 for v in want.values() if not v))):
-                if found != expected:
-                    mismatches.add((row, level, part), f"{context}: {found} != {expected}")
-            checked += 1
-            if classes:
-                differed += 1
-                for item in classes:
-                    by_class[item] = by_class.get(item, 0) + 1
+                    entries, drops = self.e8(agents, twins, dm.LEGACY_KIND[row], level, holder, entries, drops, asked,
+                                             quota, default)
+                if row in dm.VOLUME:
+                    capped = self.capped(entries, frontier)
+                    if capped != entries:
+                        classes.append(4)
+                    entries = capped
+                want = {"run": entries}
+                if row.startswith("implement.") and level == 5:
+                    classes.append(3)
+                    want = {"plan": self.survivors(plan), "run": entries}
+                    drops = [list(d) for d in plan["drops"]] + drops
+                seen, unique = set(), []
+                for drop in drops:
+                    if tuple(drop) not in seen:
+                        seen.add(tuple(drop))
+                        unique.append(drop)
+                unique.sort(key=lambda drop: order.index(drop[0]) if drop[0] in order else len(order))
+                phases, found_drops, outcome, lines = self.matrix_answer(text, data, row, level, work_type, quota,
+                                                                         coordinator, asked, counts, source=source)
+                got = {phase: phases.get(phase, []) for phase in want}
+                context = (index, row, level, work_type, asked, lines)
+                for part, found, expected in (("entries", got, want), ("drops", found_drops, unique),
+                                              ("outcome", outcome.count("no eligible candidate"),
+                                               sum(1 for v in want.values() if not v))):
+                    if found != expected:
+                        mismatches.add((row, level, part), f"{context}: {found} != {expected}")
+                checked += 1
+                if classes:
+                    differed += 1
+                    for item in classes:
+                        by_class[item] = by_class.get(item, 0) + 1
         mismatches.check(self)
         self.assertGreater(checked, 30000)
         self.assertTrue({1, 3, 4} <= set(by_class), by_class)

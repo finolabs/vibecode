@@ -68,7 +68,8 @@ class SelectTestsTest(unittest.TestCase):
     def synthetic_selection(self, reasons, unnamed, *args):
         out = io.StringIO()
         with mock.patch.multiple(select_tests, changed_files=lambda *_: ["demo.py"],
-                                 selected=lambda *_: (reasons, unnamed), class_hints=lambda *_: []), \
+                                 selected=lambda *_: (reasons, unnamed), direct_modules=lambda *_: set(reasons),
+                                 class_hints=lambda *_: []), \
                 contextlib.redirect_stdout(out):
             code = select_tests.main(args)
         return code, out.getvalue()
@@ -90,8 +91,8 @@ class SelectTestsTest(unittest.TestCase):
             'docs/orphan.md': 'nobody reads this\n',
             'tests/__init__.py': '',
             'tests/test_alpha.py': 'import alpha\n',
-            'tests/test_shared_copy.py': "PATH = 'skills/fnl-two/references/terms.md'\n",
-            'tests/test_notes.py': "NOTES = ROOT / 'docs/notes.md'\n",
+            'tests/test_shared_copy.py': "Path('skills/fnl-two/references/terms.md').read_text()\n",
+            'tests/test_notes.py': "(ROOT / 'docs/notes.md').read_text()\n",
             'tests/test_other.py': "print('unrelated')\n",
         }
         for relative, text in files.items():
@@ -118,6 +119,40 @@ class SelectTestsTest(unittest.TestCase):
         self.assertEqual(done.returncode, 0, done.stderr)
         listed = done.stdout.split('\n\n')[0].splitlines()
         self.assertEqual(listed, ['tests.test_alpha', 'tests.test_notes'])
+
+    def test_cli_puts_importers_and_users_before_mentions(self):
+        self.commit({
+            'skills/fnl-one/scripts/alpha.py': 'A = 1\n',
+            'tests/test_loaded.py': (
+                'from importlib.util import spec_from_file_location\n'
+                "SCRIPT = ROOT / 'skills/fnl-one/scripts/alpha.py'\n"
+                "spec_from_file_location('fixture', SCRIPT)\n"
+            ),
+            'tests/test_run.py': (
+                'import subprocess, sys\n'
+                "SCRIPT = ROOT / 'scripts' / 'alpha.py'\n"
+                'subprocess.run([sys.executable, SCRIPT])\n'
+            ),
+            'tests/test_a_mention.py': (
+                '"""Example: import alpha."""\n'
+                '# scripts/alpha.py documents this expectation.\n'
+                "EXPECTED = ['alpha', 'alpha.py']\n"
+            ),
+        })
+        (self.repo / 'scripts/alpha.py').write_text('A = 2\n')
+        done = self.select()
+        self.assertEqual(done.returncode, 0, done.stderr)
+        lines = done.stdout.splitlines()
+        self.assertEqual(lines[:3], ['tests.test_alpha', 'tests.test_loaded', 'tests.test_run'])
+        self.assertIn('Run the first list while working. The full suite covers the rest.', lines)
+        mentions = lines.index('Mention only:')
+        self.assertEqual(lines[mentions + 1], 'tests.test_a_mention')
+        self.assertEqual([line for line in lines[:mentions] if line.startswith('python3 -m unittest ')],
+                         ['python3 -m unittest tests.test_alpha tests.test_loaded', 'python3 -m unittest tests.test_run'])
+        self.assertEqual(
+            select_tests.select(self.repo, ['scripts/alpha.py'])[0],
+            ['tests.test_a_mention', 'tests.test_alpha', 'tests.test_loaded', 'tests.test_run'],
+        )
 
     def test_qualified_and_listed_imports_name_the_module(self):
         found = select_tests.patterns('scripts/alpha.py')

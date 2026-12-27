@@ -5,7 +5,7 @@ description: Verify before claiming or accepting work. Use before saying done, f
 
 # Checks
 
-A report is a claim. The diff and test output support it. In `auto`, the host accepts delegated work on receipts at the task head (advisory, agent judgment).
+Support claims with the diff and test output. In `auto`, the host accepts delegated work on receipts at the task head (advisory, agent judgment).
 
 Pairs with `tdd` and `diagnosing-bugs` from [mattpocock/skills](https://github.com/mattpocock/skills), which produce the red and green evidence this skill reads.
 
@@ -13,12 +13,12 @@ Pairs with `tdd` and `diagnosing-bugs` from [mattpocock/skills](https://github.c
 
 **Advisory (agent judgment):** Talk to the user in the language they are using, including questions and option labels; keep command names, flags, file paths, skill names and other technical names unchanged.
 
-- **Pick the level first.** Before you run, propose or brief any test, eval or manual trial, take the lowest level of [Test levels](references/proportion.md#test-levels) that answers a question the evidence does not already answer. Level 1 is the default; from level 3 up, say the question, the cost and the stop before you ask. Advisory (agent judgment); in a brief, `handoff`'s `brief_check.py` warns without the line.
-- At checkpoints, run **targeted tests** for the changed code and, from level 2, its traced consumers. Include package lint and unit checks. Use end-to-end tests only for a changed user-facing path. Report coverage gaps and propose a test for changed runtime behavior. Advisory (agent judgment): `scripts/select_tests.py [--base <ref>]` lists modules from the diff.
-- **While fixing**, rerun failing classes or those from `select_tests.py --full`, then run selected modules once (advisory, agent judgment). `heavy_run.py` returns 76 for a recorded pass. `verify_claim.py` reuses passes and defaults to the worker dispatch.
+- **Pick the level first.** Before running, proposing or briefing a test, eval or trial, choose the lowest [test level](references/proportion.md#test-levels) that answers an open question. Level 1 is the default; from level 3 up, say the question, the cost and the stop before you ask. Advisory (agent judgment); in a brief, `handoff`'s `brief_check.py` warns without the line.
+- At checkpoints, run **targeted tests** for changed code and, from level 2, traced consumers. Include package lint and unit checks. Use end-to-end tests only for changed user-facing paths. Report coverage gaps and propose a test for changed runtime behavior. Advisory (agent judgment): `scripts/select_tests.py [--base <ref>]` lists modules from the diff.
+- **While fixing**, rerun failing or `select_tests.py --full` suggested classes, then its direct modules; mention-only modules run in the full suite (advisory, agent judgment). `heavy_run.py` returns 76 for a recorded pass. `verify_claim.py` reuses passes and defaults to the worker dispatch.
 - Run the **full suite** on owner request or at `version-test` after all units merge (see `coding-router`). Gate tests are targeted. CI follows an authorized push. Propose the full suite if consumers cannot be traced.
 - Run a stored list (`/setup verify`, any language) with `<this skill folder>/scripts/checks.py run [--changed] [--base <ref>]`; see [references/checks.md](references/checks.md) for `--changed`, lock, light checks, local receipt and pre-push hook, and [references/ci.md](references/ci.md) for a cheaper cloud workflow and `checks.py usage`.
-- Before choosing how many tests to write or run, read [Proportion](references/proportion.md) for regression coverage, timing tests, UI iteration, browsers and fixtures.
+- For test counts, regression coverage, timing, UI iteration, browsers and fixtures, read [Proportion](references/proportion.md).
 - **Every local test and heavy job**, light tests included, runs through `scripts/heavy_run.py` (`checks.py` and `verify_claim.py` use it). Heavy jobs use `Load limit`, and a run that asks for over 15 minutes is one. Limits and light slots (`delegate` skill’s “Heavy jobs” section) default from the logical cores, with saved overrides per key.
 
   A second heavy job needs a different known repository, a first job 60 seconds old and 12 GB free, or the configured minimum if higher. Other commands use `Light slots` and the lower of `Light load` and `Load limit` and wait while a heavy job runs or queues, unless those conditions hold. A running review or delegated run does not block tests.

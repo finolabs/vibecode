@@ -13,15 +13,16 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from tests.merge_check_fixture import FAKE_GH, HEAD, OLD, Posted, comment, marker, owner_answer, pr, report
-
 SCRIPT = Path(__file__).resolve().parent.parent / "skills/review-gate/scripts/review_brief.py"
-spec = importlib.util.spec_from_file_location("review_brief", SCRIPT)
-rb = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(rb)
+SHARED = SCRIPT.parents[3] / "scripts"
+with patch.object(sys, "path", [str(SHARED), *sys.path]), patch.object(sys, "dont_write_bytecode", True):
+    from tests.merge_check_fixture import FAKE_GH, HEAD, OLD, Posted, comment, marker, owner_answer, pr, report
+
+    spec = importlib.util.spec_from_file_location("review_brief", SCRIPT)
+    rb = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(rb)
+    import brief_check
 mc = rb.mc
-sys.path.insert(0, str(SCRIPT.parents[3] / "scripts"))
-import brief_check  # noqa: E402 - the handoff linter, from the repository's shared scripts
 
 MERGE_BASE = "c" * 40
 CODE_FILE = "skills/demo/scripts/tool.py"
@@ -44,7 +45,13 @@ def approved(*kinds, family="codex", head=HEAD):
     return [comment(marker(kind, "APPROVE", head) + f"\nReviewer: {family} model=synthetic\nreport") for kind in kinds]
 
 
-class BriefTest(unittest.TestCase):
+class ReviewBriefTestCase(unittest.TestCase):
+    def setUp(self):
+        self.enterContext(patch.object(sys, "path", [str(SCRIPT.parent), str(SHARED), *sys.path]))
+        self.enterContext(patch.object(sys, "dont_write_bytecode", True))
+
+
+class BriefTest(ReviewBriefTestCase):
     def run_brief(self, names, kinds, comments=(), fams=None, host="", carry=None, changes=10, data=None, head=HEAD,
                   rounds=None, extra=(), base_context=None):
         data = data or dict(pr(comments=list(comments)), baseRefOid=OLD)
@@ -468,11 +475,12 @@ class BriefTest(unittest.TestCase):
             self.assertTrue(out.getvalue().startswith("UNKNOWN "))
 
 
-class ImpactTest(unittest.TestCase):
+class ImpactTest(ReviewBriefTestCase):
     """The Impact list (docs/specs/review-scope.md I7): each changed file and the files that consume it, read at the
     head from local objects."""
 
     def setUp(self):
+        super().setUp()
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.repo = Path(temp.name) / "repo"
