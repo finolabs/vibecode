@@ -19,6 +19,8 @@ At detection, preview and read, the best-effort guard refuses shells, launchers 
 
 ## Save the list
 
+If detection or preview warns that the list has no recognized test command, show the warning in the checks row. Custom commands may still run tests. The warning leaves approval available.
+
 Show the detected argv as the checks row of the `/setup project` table, saved under the one approval (`core.md`): the list goes to this repository's .finolabs/vibecode/checks.json and its approval to your private state folder. Only after that yes run `checks_setup.py preview --check '<name>=<JSON array>'`, one `--check` per check, safely quoted. Named unittest modules save light (a mark; all take the heavy-job lock); `--heavy <name>` overrides.
 The checks run this repository's own code on your computer, as cloud CI does; use them only on code you are willing to run. Nothing runs now. Undo: `checks_setup.py remove` and approve its preview.
 Run `checks_setup.py apply --yes --digest <Digest>` only when the preview's list equals the argv shown; else ask again. It refuses a stale or superseded preview, a link on the path and anything the limits above refuse.
@@ -28,7 +30,7 @@ Worktrees share the main checkout's file. Apply adds `.finolabs/` to `.git/info/
 ## Local receipt (a table row)
 
 Without working cloud CI the row shows the mode on, explained below, saved under the one approval (`core.md`). Preview `checks_setup.py receipt on` once a list is saved (after its `apply` for a new list) and apply it only when it matches the row.
-Effect: When the whole list passes with `verify`'s `checks.py run` (never `--changed`) on a clean tree whose head did not move, a receipt is written; `merge_check.py` accepts it in place of missing or failing cloud checks for that head and list only. What could go wrong: the receipt is self-reported. It proves only that this computer ran the list at that head, and it gives a reviewer nothing they can check. It suits a repository one person works on.
+Effect: When the whole list passes with `verify`'s `checks.py run` (never `--changed`) on a clean tree whose head did not move, a receipt is written; `merge_check.py` accepts it in place of missing or failing cloud checks for that head and list only. What could go wrong: the receipt is self-reported. It proves only that this computer ran the list at that head, and it gives a reviewer nothing they can check. It suits a repository one person works on. A whole run with `--baseline <base sha>` can also write a receipt for unchanged checks that fail with the same comparable exit code on the clean base. The merge check names and counts them and requires that base to match.
 Without it: Leave the mode off; a missing cloud check keeps blocking the merge.
 Undo: Run `checks_setup.py receipt off` and approve its preview. Removing the list also turns the mode off.
 After that yes run `checks_setup.py apply --yes --digest <Digest>`. The mode is `local_receipt` in the check file, written only by this script.

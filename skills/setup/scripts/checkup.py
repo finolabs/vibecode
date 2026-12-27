@@ -1232,13 +1232,9 @@ WRAPPER_LOAD = re.compile(
 SCRIPT_SUFFIXES = {'', '.sh', '.bash', '.zsh', '.py', '.js', '.mjs', '.cjs', '.rb', '.pl'}
 
 
-def load_wrappers(root):
+def load_wrappers(root, checks):
     """Names of approved checks with a directly named, readable in-checkout script that looks like a load gate."""
     import checks_list as cl
-    try:
-        checks, _ = cl.checks_for(cl.store.repository_code(root), root=root)
-    except (OSError, ValueError):
-        return []
     warnings = []
     for name, argv in checks:
         program, *args = argv
@@ -1267,6 +1263,7 @@ def load_wrappers(root):
 
 
 def effective_limits(root, snap=None):
+    import checks_setup as checks_config
     import parallel_slots as slots
     import settings
 
@@ -1299,7 +1296,14 @@ def effective_limits(root, snap=None):
         values["Parallel limit"] = {"value": parallel["limit"], "source": source}
     except (OSError, ValueError):
         values["Parallel limit"] = {"value": "unknown", "source": "project settings or data root unverified"}
-    return {"values": values, "wrapper_warnings": load_wrappers(root)}
+    cl = checks_config.cl
+    try:
+        checks, _ = cl.checks_for(cl.store.repository_code(root), root=root)
+    except (OSError, ValueError):
+        checks = []
+    warning = (checks_config.NO_TESTS if checks and not any(checks_config.runs_tests(argv) for _, argv in checks)
+               else None)
+    return {"values": values, "wrapper_warnings": load_wrappers(root, checks), "check_list_warning": warning}
 
 
 def limit_lines(block):
@@ -1313,6 +1317,8 @@ def limit_lines(block):
     if block["wrapper_warnings"]:
         lines.append("limits warning: possible load gate in approved check wrappers: "
                      + ", ".join(block["wrapper_warnings"]))
+    if block.get("check_list_warning"):
+        lines.append("verify warning: " + block["check_list_warning"])
     return lines
 
 

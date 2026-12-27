@@ -18,7 +18,7 @@ A coordinator handles only worktrees created for its delegated work in its own r
 
 1. `ledger.py clean-worktrees` accepts exact-head ancestry to the remote default branch or the approved project `release-base` ref, or a merged pull request of this repository at that exact head when it is an ancestor of the pull request's remote base.
 2. A closed dispatch can name a detached review worktree by its recorded instance. An explicit `--worktree <path>` can add a linked checkout under the same checks.
-3. `--dry-run` previews removals and reasons for keeping worktrees without taking a claim or changing state.
+3. `--dry-run` previews removals and reasons for keeping worktrees without taking a claim or changing state. Ask the user once what to do with a worktree kept after its pull request merged, and say why it was kept (advisory).
 4. A removal first preserves ignored regular files below `.finolabs/` and `evals/results/` in the main checkout's `.finolabs/retired/<worktree name>/`. If that archive name is already used, cleanup uses a separate folder named for the worktree instance. Copies are private, paths are opened without following links, and an existing file is never replaced. A copy failure keeps the worktree.
 
 The cleaner checks local process working folders with a short `lsof` deadline before claiming and again before removing a worktree. It keeps a worktree with a process inside it or when the reading fails. A ledger `start` or `finish` and the Claude Code merge notice can start background cleanup in the default mode. With cleanup off or a live away lease, the cleaner leaves worktrees in place. When copying files such as `.env` before removal, the coordinator never prints their contents. The existing locks and non-forced Git removal still apply.

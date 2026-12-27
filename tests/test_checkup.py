@@ -630,6 +630,21 @@ class CheckupTest(unittest.TestCase):
         self.assertIn("\nlimits warning: possible load gate in approved check wrappers: shell, kernel, threshold\n",
                       self.run_check())
 
+    def test_doctor_warns_only_for_an_approved_list_without_tests(self):
+        import checks_list as cl
+        import project_store as store
+
+        identity = store.identity_digest(self.repo)
+        raw = cl.render_project([["test", ["npm", "run", "lint"]]], False)
+        path = self.write(self.repo / ".finolabs/vibecode/checks.json", raw.decode())
+        self.assertNotIn("no recognized test command", self.run_check())
+        cl.write_approved(identity[:8], hashlib.sha256(raw).hexdigest(), identity)
+        self.assertIn("no recognized test command", self.run_check())
+        raw = cl.render_project([["verify", ["go", "test", "./..."]]], False)
+        path.write_bytes(raw)
+        cl.write_approved(identity[:8], hashlib.sha256(raw).hexdigest(), identity)
+        self.assertNotIn("no recognized test command", self.run_check())
+
     def test_host_settings_are_never_read_and_ledger_mismatch_never_shows_values(self):
         host = self.home / '.finolabs/vibecode/host.md'
         import project_progress as pp

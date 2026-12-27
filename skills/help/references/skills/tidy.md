@@ -10,7 +10,7 @@ Typed by the user, or loaded by the agent when the task matches.
 
 ## Tips
 
-- Follow `tidy` "Cleanup" for your repository's delegated worktrees and the idle sessions you started. It reports what was removed, archived or kept. `ledger.py clean-worktrees --dry-run` previews the worktrees, and repeatable `--worktree <path>` adds a linked worktree even if no finished dispatch names it.
+- Follow `tidy` "Cleanup" for your repository's delegated worktrees and the idle sessions you started. It reports what was removed, archived or kept. Ask the user once what to do with a worktree kept after its pull request merged, and say why it was kept (advisory). `ledger.py clean-worktrees --dry-run` previews the worktrees, and repeatable `--worktree <path>` adds a linked worktree even if no finished dispatch names it.
 - A handoff recorded before its worktree exists gives the cleaner no checkout instance to remove. A ledger `start` or `finish` can start background cleanup. It skips removal if cleanup is off or an away lease is live. When copying out a `.env` or similar file, keep its contents out of tool and chat output.
 - The cleaner accepts remote default or approved release ancestry, or a merged pull request at the exact head with remote base ancestry. It preserves ignored regular files from `.finolabs/` and `evals/results/` in the main checkout. Removing the worktree deletes ignored files outside those folders. After previewing, copy out files you need or lock the worktree with `git worktree lock <path>`.
 

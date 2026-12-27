@@ -75,7 +75,7 @@ class GateEventTest(unittest.TestCase):
         patches = [patch.object(mc, "gh", return_value=json.dumps(data)),
                    patch.object(mc, "adoption_at", return_value=(adopted, False)),
                    patch.object(mc, "permission", side_effect=lambda repo, who: write and who in WRITERS),
-                   patch.object(mc, "local_receipt", lambda head, repo: None),
+                   patch.object(mc, "local_receipt", lambda head, repo, *, base: None),
                    patch.object(mc, "auto_merge_setting", return_value=("off", "user")),
                    patch.object(mc, "compare", return_value=([{"filename": "x.py", "status": "modified"}], OLD)),
                    patch.object(mc, "required_kinds", return_value=(set(required), [])),

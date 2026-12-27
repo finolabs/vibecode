@@ -69,7 +69,7 @@ class DeferredLineTest(unittest.TestCase):
 
     def test_the_approved_list_receipt_counts_as_a_batch_for_any_language(self):
         none = (False, False, "no batch receipt at this head", [])
-        passed = {"local_receipt": lambda _head, _repo: (True, "matched")}
+        passed = {"local_receipt": lambda _head, _repo: (True, "matches")}
         ok, lines = self.evaluate(pr(checks=[]), none, **passed)
         self.assertTrue(ok, lines)
         self.assertEqual(line(lines), f"ok    checks: local receipt ({HEAD[:12]}) of the approved check list")

@@ -120,6 +120,23 @@ class ChecksSetupTest(unittest.TestCase):
 
     # Detection
 
+    def test_setup_warns_about_a_list_without_a_test_command(self):
+        warning = 'Warning: the check list has no recognized test command.'
+        code, out, err = self.cli('preview', '--root', str(self.repo), '--check', 'test=["make","lint"]')
+        self.assertEqual(code, 0, err)
+        self.assertIn(warning, out)
+        digest = self.preview('test=["make","lint"]')
+        self.assertEqual(self.cli('apply', '--yes', '--digest', digest)[0], 0)
+        code, out, err = self.cli('show', '--root', str(self.repo))
+        self.assertEqual(code, 0, err)
+        self.assertIn(warning, out)
+
+        digest = self.preview('verify=["cargo","test"]')
+        self.assertEqual(self.cli('apply', '--yes', '--digest', digest)[0], 0)
+        code, out, err = self.cli('show', '--root', str(self.repo))
+        self.assertEqual(code, 0, err)
+        self.assertNotIn(warning, out)
+
     def write_sources(self):
         workflows = self.repo / '.github/workflows'
         workflows.mkdir(parents=True)

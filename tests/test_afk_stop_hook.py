@@ -37,6 +37,7 @@ sys.argv[0] = script
 runpy.run_path(script, run_name="__main__")
 '''
 SESSION = "0b6f3c1e-1111-4222-8333-944455556666"
+OTHER_SESSION = "0b6f3c1e-1111-4222-8333-944455557777"
 OPEN = "## afk\n- Hosts: Claude Code\n"
 # A setup 0.3.2 wrote for `strict`: its lines are no longer read (docs/specs/afk-one-mode.md).
 OLD_STRICT = ("## afk\n- Hosts: Claude Code\n- Task choice: choose\n- Push and pull requests: yes\n- Merge: yes\n"
@@ -133,6 +134,26 @@ class StopHookTest(unittest.TestCase):
         mark = next((self.root / "state/afk-stop").iterdir())
         self.assertEqual(mark.name, hashlib.sha256(SESSION.encode()).hexdigest()[:16])
         self.assertNotIn(SESSION, mark.read_text())
+
+    def test_only_the_registered_coordinator_is_held(self):
+        added = self.afk("repos", "add")
+        self.assertEqual(added.returncode, 0, added.stdout)
+        self.lease()
+        result = self.afk("repos", "coordinator", "--host", "claude-code", "--session", SESSION)
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIsNone(self.run_hook(session=OTHER_SESSION))
+        self.assertFalse((self.root / "state/afk-stop").exists())
+        self.assert_blocks(self.run_hook())
+        self.assertIsNone(self.run_hook(active=True))
+        self.assertEqual(self.afk("repos", "coordinator", "--clear").returncode, 0)
+        self.assert_blocks(self.run_hook(session=OTHER_SESSION))
+
+    def test_an_unreadable_registry_keeps_the_existing_hold(self):
+        self.lease()
+        registry = self.root / "repositories.json"
+        registry.write_text("{")
+        registry.chmod(0o600)
+        self.assert_blocks(self.run_hook(session=OTHER_SESSION))
 
     def test_a_current_idle_record_of_this_session_since_its_last_stop_lets_it_through(self):
         self.lease()
