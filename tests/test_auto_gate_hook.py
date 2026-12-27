@@ -968,7 +968,7 @@ auto_gate.fcntl.flock = contend
             args = ["keep", "--tasks", "1", "--reason", "never-delegated", "--level", "2"]
         else:
             script = folder / "ledger.py"
-            args = ["start", "--project", "fixture", "--task", "fixture", "--kind", kind,
+            args = ["start", "--project", self.repo.name, "--task", "fixture", "--kind", kind,
                     "--grade", "easy", "--agent", "claude", "--budget", "5", "--level", "1"]
         if kind == "review":
             from tests.test_route_pick import MACHINE

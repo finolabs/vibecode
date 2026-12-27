@@ -428,7 +428,7 @@ class LedgerTest(unittest.TestCase):
                     "--grade", "easy", "--author", "codex" if family == "claude" else "claude",
                     "--coordinator", "claude", "--agent", agent, "--reason", "routing", "--route-by", "table",
                     "--budget", "5", "--level", "1"] + (["--model", model] if model else [])
-            result = self.run_ledger(*argv)
+            result = self.run_ledger(*argv, "--checkout", str(self.home))
             self.assertRegex(result.stdout, r"^d\d{8}-\d{6}-[0-9a-f]{4}\n$")
             self.assertEqual(result.stderr, f"label: {prefix}: PR 7 code review · demo\n")
 
@@ -446,7 +446,7 @@ class LedgerTest(unittest.TestCase):
                 self.env.pop("CLAUDE_CODE_SESSION_ID", None)
             else:
                 self.env["CLAUDE_CODE_SESSION_ID"] = value
-            result = self.run_ledger(*START)
+            result = self.run_ledger(*START, "--checkout", str(self.home))
             self.assertIsNone(self.records()[-1]["coord_session"])
             self.assertEqual(result.stderr, "label: ▢ codex: add parser · demo\n")
 
@@ -1392,7 +1392,7 @@ else:
 
     def test_pick_rank_one_records_fields_and_prints_no_warning(self):
         self.write_matrix_host()
-        result = self.start_picked("claude", "claude-opus-5-6")
+        result = self.start_picked("claude", "claude-opus-5-6", "--checkout", str(self.home))
         self.assertRegex(result.stdout, r"^d\d{8}-\d{6}-[0-9a-f]{4}\n$")
         self.assertEqual(result.stderr, "label: ◑ opus: add page · demo\n")
         rec = self.records()[-1]
@@ -2459,15 +2459,15 @@ class LedgerReviewFixesTest(unittest.TestCase):
         matrix = MATRIX.replace("works on image-generation, transcription, frontend",
                                 "works on image-generation, transcription, frontend; roles code-review")
         (self.path.parent / "host.md").write_text(host(matrix))
-        routed = self.run_ledger(*START, "--model", "gpt-6.1-terra")
+        routed = self.run_ledger(*START, "--model", "gpt-6.1-terra", cwd=self.home)
         self.assertNotIn("warning", routed.stderr)
         self.assertEqual(self.records()[-1]["model"], "gpt-6.1-terra")
 
-    def test_a_project_label_other_than_the_ledger_setting_warns_and_still_records(self):
+    def test_a_project_label_other_than_the_resolved_project_warns_and_still_records(self):
         import project_store
         args = self.ledger.build_parser().parse_args(START)
-        found = ("found", mock.Mock(checkout=self.base))
-        for values, warned in (({"ledger": "lab"}, True), ({"ledger": "demo"}, False), ({}, False)):
+        found = ("found", mock.Mock(checkout=self.base, main=Path("lab")))
+        for values, warned in (({"ledger": "lab"}, True), ({"ledger": "demo"}, False), ({}, True)):
             with self.subTest(values=values), \
                     mock.patch.object(project_store, "identity", return_value=found), \
                     mock.patch.object(project_store, "settings_state", return_value=("approved", values)):

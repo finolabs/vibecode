@@ -646,9 +646,9 @@ def new_id(starts):
 
 
 def label_warnings(args):
-    """Warn when the project differs from this repository's ledger setting."""
+    """Warn when the label differs from the project that status resolves."""
     warnings = []
-    project = settings_project(args.checkout)
+    project = this_project(args.checkout)
     if project is not None and args.project != project:
         warnings.append(f"ledger: warning: project label differs from this repository's ledger project ({project})")
     return warnings
@@ -1374,20 +1374,6 @@ def this_project(cwd=None):
     if state == "broken":
         return None
     name = values.get("ledger", ident.main.name)
-    return name if isinstance(name, str) and 0 < len(name) <= MAX_PROJECT else None
-
-
-def settings_project(cwd):
-    """The `ledger` entry of the repository's approved project settings, or None (a folder-name fallback is no label)."""
-    try:
-        import project_store as store
-        found, ident = store.identity(cwd)
-        if found != "found":
-            return None
-        state, values = store.settings_state(ident.checkout)
-    except Exception:
-        return None
-    name = values.get("ledger") if state != "broken" and isinstance(values, dict) else None
     return name if isinstance(name, str) and 0 < len(name) <= MAX_PROJECT else None
 
 
