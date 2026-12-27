@@ -219,6 +219,8 @@ Inside `settings.py`, one function per area parses today's `host.md` section wit
 
 ### 6.3 Hooks: time bounds and fail-closed answers
 
+The Claude Code [session title hook](session-title-hook.md) is on by default and uses `FNL_SESSION_TITLE=off` as its only user switch. It uses the canonical data root for pending titles and reads neither `settings.json` nor `host.md`.
+
 Hooks that read a moved key: `session_start.py` (Claude Code and Codex; `delegation`, `agents`, `review_posting`, `quota_probe`), `auto_gate_hook.py` (`delegation`), `quota_limit_hook.py` (`quota_probe`), `afk_stop_hook.py` (through `afk.py` `lease_over`; `afk`), `heavy_gate_hook.py` (`heavy_jobs.gate`), `compact_stop_hook.py` (Antigravity; `compaction_stop`). `delegate_env.py` reads `sandbox`, `heavy_jobs.load_guard` and `delegate_environment` at each dispatch; it is not a hook but follows the same rule. The run-name gate reads no host config and no settings file, as today. The afk permission hook (`afk_permit_hook.py`) reads the live lease and its permit state through `away_lease`, not the `afk` settings, and does not change.
 
 Each hook:
