@@ -37,8 +37,8 @@ CAP = 256  # state files per repository key
 MAX_BYTES = 4096
 SMALL = 1024  # each of `.git`, `commondir` and `HEAD`
 KEY = re.compile(r"([0-9a-f]{12})-([0-9a-f]{12})\.json")
-# A branch name git could store: no control or space characters, none of ~^:?*[\ and no "..", "@{" or "//".
-BRANCH = re.compile(r"(?!-)(?!.*(?:\.\.|@\{|//|/\.|\.lock/))[^\x00-\x20\x7f~^:?*\[\\]+(?<![/.])(?<!\.lock)")
+# Literal names accepted by git check-ref-format --branch, without invoking Git.
+BRANCH = re.compile(r"(?![-/.]|HEAD\Z)(?!.*(?:\.\.|@\{|//|/\.|\.lock/))[^\x00-\x20\x7f~^:?*\[\\]+(?<![/.])(?<!\.lock)")
 
 
 def owned(fd):

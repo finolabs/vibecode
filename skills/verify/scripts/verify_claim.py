@@ -9,6 +9,7 @@ A heavy_run.py pass record covers exact argv or batch modules at the same clean 
 A dispatch test receipt also covers a brief when every test is exactly
 `python3 -m unittest <module>...` and its latest run passed in full at the same clean head and checkout, at its top
 level with no extra environment name (docs/specs/worker-mode.md); otherwise the tests run as listed.
+In the shared sandbox, list at most two unittest modules per command.
 """
 import argparse
 from contextlib import contextmanager
@@ -27,6 +28,7 @@ import time
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import data_root
+from heavy_gate_hook import UNREADABLE_UNITTEST_GROUP, unittest_targets
 import judge
 import record
 from report_output import LIMIT as REPORT_LIMIT, bounded_lines
@@ -126,6 +128,8 @@ def load_brief(path, checkout="."):
             raise ValueError("tests must be argv arrays")
         if Path(argv[0]).name in ("sh", "bash", "zsh", "fish", "cmd", "powershell") or full_suite(argv):
             raise ValueError("shells and full-suite discovery are refused")
+        if "FNL_SHARED_SANDBOX_RUN" in os.environ and len(unittest_targets(argv) or []) > 2:
+            raise Refused(UNREADABLE_UNITTEST_GROUP)
     if not isinstance(brief["criteria"], list) or len(brief["criteria"]) > 50:
         raise ValueError("invalid criteria")
     seen = set()

@@ -1430,16 +1430,16 @@ def default_cands(ctx, row, level, work_type):
     return found, drops
 
 
-def build_cands(ctx, items, pin_default=False):
+def build_cands(ctx, items, row=None, level=None):
     found = []
+    marks = D["review_pins"].get(LEGACY_KIND.get(row), {})
     for item in items:
-        pin = "default" if pin_default or item.get("pin") == "default" else "explicit"
-        if "pool" in item:
-            found.append(Cand(pool=item["pool"], model=item["model"], effort=item["effort"], pin=pin,
-                              when=item.get("when"), members=list(ctx.data["pools"][item["pool"]])))
-        else:
-            found.append(Cand(item["install"], model=item["model"], effort=item["effort"], pin=pin,
-                              when=item.get("when")))
+        pool = item.get("pool")
+        members = list(ctx.data["pools"][pool]) if pool else [item["install"]]
+        marked = marks.get(family_of(members[0]), {}).get(str(level)) == item["model"]
+        pin = "default" if item.get("pin") == "default" and not marked else "explicit"
+        found.append(Cand(item.get("install"), pool=pool, model=item["model"], effort=item["effort"],
+                          pin=pin, when=item.get("when"), members=members))
     return found
 
 
@@ -1464,7 +1464,7 @@ def cell_list(ctx, row, level, work_type, cell):
         items = cell["types"].get(work_type) if work_type in cell["types"] else cell["types"].get("*", [])
         cands = build_cands(ctx, items or [])
         return cands, outside_levels(ctx, row, level, work_type, cands), notes + ["matrix-row"]
-    cands = build_cands(ctx, cell)
+    cands = build_cands(ctx, cell, row, level)
     return cands, outside_levels(ctx, row, level, work_type, cands), notes + ["matrix-row"]
 
 

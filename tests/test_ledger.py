@@ -109,6 +109,55 @@ class LedgerTest(unittest.TestCase):
         git("checkout", "-q", "--detach")
         self.assertNotEqual(start("--branch", "main").returncode, 0)
 
+    def test_future_worktree_receipt_binds_the_repository_path_and_branch(self):
+        repo = Path(self.dir.name).resolve() / "repo"
+        repo.mkdir()
+        env = {**self.env, "PATH": os.defpath, "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull}
+
+        def git(path, *args):
+            return subprocess.run(["git", *args], cwd=path, env=env, check=True,
+                                  capture_output=True, text=True).stdout.strip()
+
+        git(repo, "init", "-qb", "main")
+        git(repo, "-c", "user.name=Synthetic Author", "-c", "user.email=author@example.com",
+            "commit", "--allow-empty", "-qm", "Base")
+        head = git(repo, "rev-parse", "HEAD")
+        criteria = repo.parent / "criteria.json"
+        criteria.write_text("[]")
+
+        def verify_and_finish(dispatch, path):
+            receipt = subprocess.run([sys.executable, "-I", str(LEDGER.parent / "record.py"), "verify",
+                                      "--id", dispatch, "--head", head, "--tests", "passed", "--mechanical", "passed",
+                                      "--criteria-file", str(criteria), "--checkout", str(path)],
+                                     env=env, capture_output=True, text=True)
+            self.assertEqual(receipt.returncode, 0, receipt.stderr)
+            return self.run_ledger("finish", dispatch, "--outcome", "accepted", "--checkout", str(path), check=False)
+
+        for parent in (repo, repo / "missing" / "nested"):
+            with self.subTest(existing_parent=parent == repo):
+                worktree = parent / "future"
+                branch = "feature/existing" if parent == repo else "feature/missing"
+                start = subprocess.run([sys.executable, "-I", str(LEDGER), *START, "--branch", branch,
+                                        "--checkout", str(worktree)], cwd=repo, env=env, capture_output=True, text=True)
+                self.assertEqual(start.returncode, 0, start.stderr)
+                dispatch = start.stdout.strip()
+                self.assertIsNone(self.records()[-1]["checkout_instance"])
+                self.assertNotEqual(verify_and_finish(dispatch, repo).returncode, 0)
+
+                parent.mkdir(parents=True, exist_ok=True)
+                git(repo, "init", "-qb", branch, str(worktree))
+                git(worktree, "fetch", "-q", str(repo), head)
+                git(worktree, "reset", "-q", "--hard", head)
+                self.assertNotEqual(verify_and_finish(dispatch, worktree).returncode, 0)
+                git(repo, "worktree", "add", "-qb", "wrong/" + branch, str(worktree.with_name("wrong")))
+                worktree.rename(worktree.with_name("unrelated"))
+                git(repo, "worktree", "move", str(worktree.with_name("wrong")), str(worktree))
+                self.assertNotEqual(verify_and_finish(dispatch, worktree).returncode, 0)
+                git(worktree, "switch", "-qc", branch)
+                finish = verify_and_finish(dispatch, worktree)
+                self.assertEqual(finish.returncode, 0, finish.stderr)
+                self.assertEqual(self.records()[-1]["verified_head"], head)
+
     def test_scan_message_follows_a_successful_append(self):
         spec = importlib.util.spec_from_file_location('fixture_ledger', LEDGER)
         ledger = importlib.util.module_from_spec(spec)
@@ -2797,6 +2846,10 @@ class DashboardMetricsLedgerTest(unittest.TestCase):
         self.assertEqual(runner({"agent": "codex"}), "codex")
 
     # Reader boundary and reader input.
+    def test_zcode_does_not_overlap_another_familys_quota(self):
+        self.write(measured_pair("claude") + [mstart("zcode", "01:10", agent="zcode")])
+        self.assertEqual(self.ledger.quota_rows()["measured"], 1)
+
     def test_invalid_records_are_left_out_and_invalid_starts_still_overlap(self):
         bad_starts = [mstart("b1", install="/tmp/acme"), mstart("b2", agent="acme"), mstart("b3", kind="deploy"),
                       mstart("b4", ts=5), mstart("b5", ts="nope"), mstart("b6", ts="2026-11-10T01:00:00+01:00"),

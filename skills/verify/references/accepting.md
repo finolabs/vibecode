@@ -1,6 +1,6 @@
 # Accepting someone else's work
 
-Test once per layer (advisory, agent judgment). The delegate proves red, then green on touched modules, and writes the scoped receipt. The host reads it and, only for sandbox blocks, runs `verify_claim.py` or `checks.py run --dispatch`. Run one integrated check after the spec's last PR lands.
+Test once per layer (advisory). The delegate proves red then green on touched modules and writes the scoped receipt. The host reads it and reruns verification only for sandbox blocks. Run one integrated check after the last PR lands.
 
 With no approved check list, the delegate runs the brief's tests with the self-contained command:
 
@@ -8,13 +8,13 @@ With no approved check list, the delegate runs the brief's tests with the self-c
 python3 -I <this skill folder>/scripts/verify_claim.py --brief <json> --base <full commit id> --head <reported full commit id> --ledger-id <dispatch id> --checkout <task checkout> --requests-out <new private local file>
 ```
 
-The JSON brief is an explicit execution contract approved by the coordinator (advisory, agent judgment): `scope` is a list of relative file names or glob patterns; `tests` is a nonempty list of argv arrays, never shell command strings; `criteria` is a list of objects with identifiers `C1` through `C9999` and an English `question`. For example:
+The coordinator approves the JSON brief (advisory). Use relative file names or globs for `scope`, a nonempty list of argv arrays for `tests`, and objects with IDs `C1` through `C9999` and English questions for `criteria`.
 
 ```json
 {"scope":["src/parser.py","tests/test_parser.py"],"tests":[["python3","-I","tests/test_parser.py"]],"criteria":[{"id":"C1","question":"The supplied evidence shows the parser rejects empty input."}]}
 ```
 
-List targeted, bare argv arrays for whole modules and traced consumers. The verifier refuses shells, discovery and lock wrappers. It reuses matching clean-head passes and runs the rest under the lock (300 seconds, 64 KiB output per test; a capped wait records `not-run`). Invoke it directly. `--head HEAD` resolves the current commit. A valid `FNL_DISPATCH_ID` supplies the dispatch by default. A passing receipt at the same clean checkout and head skips tests. Use `--again` to rerun or generate a fresh packet. A refusal retires the named receipt.
+List targeted, bare argv arrays for whole modules and traced consumers. In the shared sandbox, list at most two unittest modules per command. Larger groups are refused before testing. The verifier refuses shells, discovery and lock wrappers. It reuses matching clean-head passes and runs the rest under the lock (300 seconds, 64 KiB output per test; a capped wait records `not-run`). Invoke it directly. `--head HEAD` resolves the current commit. A valid `FNL_DISPATCH_ID` supplies the dispatch by default. A passing receipt at the same clean checkout and head skips tests. Use `--again` to rerun or generate a fresh packet. A refusal retires the named receipt.
 
 **Worker test receipts.** In a worker run, `verify_claim.py` counts the worker's full-pass `heavy_run.py` test receipts at the same clean head and checkout instead of running those tests again. A whole-module command can also reuse matching passing modules from a standard batch (`docs/specs/worker-mode.md`).
 

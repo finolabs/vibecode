@@ -289,6 +289,12 @@ class ReleaseStageTest(unittest.TestCase):
         self.repo.release([])["headRefOid"] = self.hosted_head
         self.assert_stage("unknown", "the local release commits could not be read")
 
+    def test_pending_hosted_checks_wait_without_a_batch_folder(self):
+        self.repo.settings(hosted=True)
+        self.repo.commit({"code.py": "change\n"})
+        self.repo.release([], checks=[{"name": "suite", "status": "IN_PROGRESS"}])
+        self.assert_stage("version-test", "hosted checks are still running", "Wait for hosted checks to finish.")
+
     def test_stages_follow_the_release_evidence(self):
         unit = self.repo.unit(2, {"code.py": "unit\n"})
         unit["isDraft"] = True

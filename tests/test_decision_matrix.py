@@ -1047,6 +1047,20 @@ class Families(unittest.TestCase):
         dropped = answer(data, "review.code", 4, authors={"codex": "gpt-6.1-terra"})
         self.assertIn("drop codex: author family", dropped)
 
+    def test_saved_default_pin_uses_the_owner_mark_for_the_same_cell(self):
+        for selector in ({"install": "codex"}, {"pool": "codex-accounts"}):
+            for row, level, model, expected in (
+                ("review.code", 5, "gpt-6.3-astra", "explicit"),
+                ("review.code", 4, "gpt-6.3-astra", "default"),
+                ("review.code", 5, "gpt-6.2-sol", "default"),
+                ("review.security", 5, "gpt-6.3-astra", "default"),
+            ):
+                with self.subTest(selector=selector, row=row, level=level, model=model):
+                    data = base()
+                    data["rows"][row] = {"1-5": [dict(selector, model=model, effort="medium", pin="default")]}
+                    self.assertEqual({fields["pin"] for _, _, fields in runnable(answer(data, row, level))},
+                                     {expected})
+
     def test_gateway_review_never_counts(self):
         data = base()
         data["installs"]["claudegw"] = {"levels": [1, 5], "gateway": ["claude-opus-5-5"]}
@@ -2368,7 +2382,7 @@ class ConversionParity(unittest.TestCase):
             run = options[0]
             family, mfamily = dm.family_of(install), model_family_of(install, run.model)
             if family == mfamily and \
-                    self.first_pin(agents, kind, level, holder, mfamily, install, run.model, default_cell) and \
+                    self.first_pin(agents, twins, kind, level, holder, mfamily, install, run.model, default_cell) and \
                     higher(mfamily, run.model, authors.get(mfamily)) and \
                     dm.quota_of(list(quota), install, run.model) != "out":
                 entry = [install, run.model, run.effort, run.reason_required, False]
@@ -2383,7 +2397,7 @@ class ConversionParity(unittest.TestCase):
             if mfamily == "unknown":
                 dropped.append([install, "family unknown"])
             elif {family, mfamily} & set(authors):
-                first = self.first_pin(agents, kind, level, holder, mfamily, install, model, default_cell)
+                first = self.first_pin(agents, twins, kind, level, holder, mfamily, install, model, default_cell)
                 if family == mfamily and first and higher(mfamily, model, authors.get(mfamily)):
                     kept.append(entry)
                 else:
@@ -2402,7 +2416,7 @@ class ConversionParity(unittest.TestCase):
             if mfamily == "unknown":
                 dropped[position] = [install, "family unknown"]
             elif {family, mfamily} & set(authors) and not (
-                    family == mfamily and self.first_pin(agents, kind, level, holder, mfamily, install, run.model,
+                    family == mfamily and self.first_pin(agents, twins, kind, level, holder, mfamily, install, run.model,
                                                          default_cell)
                     and higher(mfamily, run.model, authors.get(mfamily))
                     and dm.quota_of(list(quota), install, run.model) != "out"):
@@ -2417,28 +2431,22 @@ class ConversionParity(unittest.TestCase):
                 kept = kept[:later[0]] + [entry] + kept[later[0]:] if later else kept + [entry]
         return kept, [drop for drop in dropped if drop]
 
-    def first_pin(self, agents, kind, level, holder, mfamily, install, model, default_cell):
-        """`first_explicit`, plus the recorded break of decision 37 (part J2, "Codex L5 default cell: `pin=default` →
-        `pin=explicit`", default cells only): where the converted file leaves the cell to the defaults (state
-        `matrix`), the owner-marked default model is its family's role pin, held by the first install of that family
-        whose levels cover `level`; the legacy reader and the pinned baseline keep `pin=default`."""
-        if default_cell and dm.D["review_pins"].get(kind, {}).get(mfamily, {}).get(str(level)) == model:
+    def first_pin(self, agents, twins, kind, level, holder, mfamily, install, model, default_cell):
+        """Find the first explicit pin or matching product mark from the original host's review options."""
+        marked = dm.D["review_pins"].get(kind, {}).get(mfamily, {}).get(str(level))
+        if default_cell and marked == model:
             return install == next((name for name, entry in agents.items() if dm.family_of(name) == mfamily
                                     and entry["levels"][0] <= level <= entry["levels"][1]), None)
-        return self.first_explicit(agents, kind, level, holder, mfamily, install)
-
-    @staticmethod
-    def first_explicit(agents, kind, level, holder, mfamily, install):
-        """From the original host and today's `run_choice.options`: the first line in the configured order (the
-        review holder, then the lines whose levels cover `level`) whose first option pins a model of `mfamily`; True
-        when `install` is that line (conversion writes no pool, so a twin is a candidate of its own)."""
-        order = ([holder] if holder else []) + [name for name in agents if name != holder]
+        preferred = [holder, *twins] if holder else []
+        order = preferred + [name for name in agents if name not in preferred]
         for name in order:
             entry = agents[name]
             if name != holder and not entry["levels"][0] <= level <= entry["levels"][1]:
                 continue
             first = rc.options(name, entry, kind, level)[0]
-            if first.pinned and model_family_of(name, first.model) == mfamily:
+            if model_family_of(name, first.model) != mfamily:
+                continue
+            if (first.pinned and name not in twins) or (dm.family_of(name) == mfamily and first.model == marked):
                 return name == install
         return False
 
@@ -2500,7 +2508,7 @@ class ConversionParity(unittest.TestCase):
                 if work_type is not None and typed["state"] == "valid" and not typed["survivors"] and only_levels:
                     expected = untyped
                 entries, drops = self.survivors(expected), [list(d) for d in expected["drops"]]
-                # Decision 37's recorded break applies where the converted file states no cell (part J2).
+                # An inherited cell takes its pin in install order. A saved cell uses its own order.
                 default = dm.row_cell(data, row, level)[1] in (None, {"default": True})
                 if holder:
                     # Class 2 is computed by `widened`, which moves the holder's line first on the baseline side.

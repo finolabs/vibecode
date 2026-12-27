@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Rule 1 brief lint. Diagnostics contain only rule identifiers and line numbers."""
+import json
 import re
 import shlex
 import sys
@@ -32,7 +33,7 @@ DISPOSITION = re.compile(r'^(?:#{3,6}[ \t]+)?(?:\*\*)?(fix[ -]now|defer|reject):
 # from an older coordinator has no round line (docs/specs/review-rounds.md 5.4); a review brief without the generated
 # brief's Need section or a test-module count in its budget warns (docs/specs/review-scope.md E2).
 WARNINGS = {'rule_7_test_level', 'rule_8_round', 'rule_9_need', 'rule_9_budget', 'rule_8_verify_options',
-            'rule_1_location'}
+            'rule_8_test_group', 'rule_1_location'}
 MODULE_COUNT = re.compile(r'\b[0-9]+ test modules?\b', re.I)
 LIST_ITEM = re.compile(r'^( {0,3})(?:[-+*]|[0-9]+[.)])[ \t]+\S')
 
@@ -132,6 +133,22 @@ def verify_option_warnings(lines, raw):
         options = set(VERIFY_OPTIONS.findall(command.split("verify_claim.py", 1)[1].replace("`", "")))
         if "complete-host" not in options and not {"brief", "base", "head"} <= options:
             yield "rule_8_verify_options", i + 1
+
+
+def receipt_test_warnings(raw):
+    """Find unittest groups in inline or fenced JSON receipt examples."""
+    decoder = json.JSONDecoder()
+    text = '\n'.join(raw)
+    for match in re.finditer(r'"tests"\s*:\s*(?=\[)', text):
+        try:
+            groups, _ = decoder.raw_decode(text, match.end())
+        except ValueError:
+            continue
+        if any(isinstance(argv, list) and len(argv) > 5 and argv[0] in ('python3', 'python')
+               and argv[1:3] == ['-m', 'unittest']
+               and all(isinstance(arg, str) and re.fullmatch(r'[\w.]+', arg) for arg in argv[3:])
+               for argv in groups):
+            yield 'rule_8_test_group', text.count('\n', 0, match.start()) + 1
 
 
 POST_SCRIPT = re.compile(r'''(?:^|[ /`"'])post_review\.py(?=[ \t`"']|$)''')
@@ -329,6 +346,7 @@ def lint(text, filename=''):
     if '## Tests to run' in lines and not advice_or_review and not final_verify_ok(lines, raw):
         errors.append(('rule_8_final_verify', lines.index('## Tests to run') + 1))
     errors.extend(verify_option_warnings(lines, raw))
+    errors.extend(receipt_test_warnings(raw))
     errors.extend(post_file_errors(raw))
     batch_line = next((i for i, line in enumerate(lines, 1) if line.rstrip() == 'Batch: mechanical'), None)
     if batch_line is not None:

@@ -99,6 +99,7 @@ class AfkRepositoriesTest(AfkBase):
             ['gh', 'pr', 'comment', 'https://github.com/example/other/pull/1', '--body', 'hello'],
             ['gh', 'issue', 'transfer', '1', 'example/other'],
             ['gh', 'api', '-X', 'POST', 'repos/example/other/issues'],
+            ['gh', 'variable', 'list', '-oRexample/demo'],
             ['git', 'push', 'https://github.com/example/other.git', 'topic'],
             ['git', '-C', str(self.other), 'push', 'origin', 'topic'],
         ):
@@ -106,6 +107,37 @@ class AfkRepositoriesTest(AfkBase):
                 self.check(argv=argv, tier=3, code='not-covered')
         self.check(argv=['gh', 'pr', 'merge', '1', '--repo', 'example/demo'])
         self.check(argv=['git', 'push', 'origin', 'topic'])
+
+    def test_joined_github_repo_options_use_the_checkout_target(self):
+        self.ok('start')
+        for repo, tier, code in (('example/other', 3, 'not-covered'), ('example/demo', 1, 'allowed')):
+            for options in (['-dR', repo], ['-dR' + repo], ['-dR=' + repo]):
+                with self.subTest(options=options):
+                    self.check(argv=['gh', 'pr', 'merge', '5', *options], tier=tier, code=code)
+
+    def test_api_writes_require_a_repository_in_the_endpoint(self):
+        self.ok('start')
+        for args in (
+            ['-X', 'PATCH', 'repositories/123'],
+            ['-iXDELETE', '/repositories/123'],
+            ['--method=POST', 'user/repos'],
+            ['user/repos', '-ifname=demo'],
+            ['user/repos', '--input', 'payload.json'],
+            ['-H', 'repos/example/demo', 'user/repos', '--raw-field=name=demo'],
+        ):
+            with self.subTest(args=args):
+                self.check(argv=['gh', 'api', *args], tier=3, code='not-covered')
+        self.check(argv=['env', 'GH_REPO=example/demo', 'gh', 'api', '-XPOST', 'user/repos'],
+                   tier=3, code='not-covered')
+        for args in (
+            ['repositories/123'],
+            ['-iXGET', 'user/repos', '-fname=demo'],
+            ['user/repos', '-H', 'Accept: application/json'],
+            ['repos/example/demo/issues', '-fname=demo'],
+            ['repos/{owner}/{repo}/issues', '-XPOST'],
+        ):
+            with self.subTest(args=args):
+                self.check(argv=['gh', 'api', *args])
 
     def test_answers_are_replaced_screened_scoped_and_cleared(self):
         self.ok('start', '--repo', str(self.repo), '--repo', str(self.other))

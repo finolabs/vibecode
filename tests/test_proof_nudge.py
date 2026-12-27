@@ -37,7 +37,7 @@ class ProofNudgeTest(unittest.TestCase):
         self.assertEqual(self.run_hook(), "")
         self.git("switch", "-q", "dev/v1.2.3")
         printed = json.loads(self.run_hook())["hookSpecificOutput"]["additionalContext"]
-        self.assertIn("Run the full suite on this release branch.", printed)
+        self.assertIn("Check the full-suite status on this release branch.", printed)
         self.assertEqual(self.run_hook(), "")
         for record, setting in ((None, "on"), (b"{}", "on"), (b"x" * 4097, "on"),
                                 (json.dumps(stage).encode(), "off")):

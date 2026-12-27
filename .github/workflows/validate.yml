@@ -139,7 +139,7 @@ jobs:
                     ["scripts/review_carry.py", "skills/delegate/scripts/review_carry.py", "skills/review-gate/scripts/review_carry.py"],
                     ["scripts/run_choice.py", "skills/delegate/scripts/run_choice.py", "skills/review-gate/scripts/run_choice.py"],
                     ["scripts/decision_matrix.py", "skills/delegate/scripts/decision_matrix.py", "skills/review-gate/scripts/decision_matrix.py", "skills/setup/scripts/decision_matrix.py"],
-                    ["scripts/matrix_defaults.json", "skills/delegate/scripts/matrix_defaults.json", "skills/review-gate/scripts/matrix_defaults.json", "skills/setup/scripts/matrix_defaults.json"],
+                    ["scripts/matrix_defaults.json", "skills/delegate/scripts/matrix_defaults.json", "skills/review-gate/scripts/matrix_defaults.json", "skills/setup/scripts/matrix_defaults.json", "skills/tidy/scripts/matrix_defaults.json", "skills/update/scripts/matrix_defaults.json"],
                     ["scripts/review_config.py", "skills/delegate/scripts/review_config.py", "skills/review-gate/scripts/review_config.py", "skills/setup/scripts/review_config.py"],
                     ["scripts/review_limits.py", "skills/delegate/scripts/review_limits.py", "skills/handoff/scripts/review_limits.py", "skills/review-gate/scripts/review_limits.py", "skills/setup/scripts/review_limits.py"],
                     ["scripts/review_pr.py", "skills/delegate/scripts/review_pr.py", "skills/review-gate/scripts/review_pr.py"],

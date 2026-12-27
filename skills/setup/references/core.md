@@ -100,6 +100,7 @@ No: Keep the files and location; ask later.
 Undo: Switch back to the retained source.
 Choices: "Yes, copy and switch" / "No, keep it here".
 After yes: `data_location.py apply --to <path> --yes --digest <full digest>`.
+Keep any project `settings.json` at its original location and keep the data-location pointer (`root.json`). After verifying the move, only the old copies of the files listed in the preview are eligible for cleanup.
 
 ## 5. Report
 
