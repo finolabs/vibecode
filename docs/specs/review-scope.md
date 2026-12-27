@@ -1,6 +1,6 @@
 # Review scope: one pull request per spec, diagrams per release, owner exceptions, a generated review brief, and a release integration branch with deferred tests
 
-Status: in progress; for 0.4.0; the spec and its code land in one pull request (part C0). Owner decision 09/12/2026 settles part B; owner decisions 09/12/2026 also settle parts C and D; owner decisions 09/12/2026 settle Q3 to Q6 in section G as recommended; owner decision 10/12/2026 settles Q7 as recommended: an exception may name the author's own family. The `CLAUDE.md` text of section F was approved on 09/12/2026 by a Codex advisor under the owner's delegation, with the changes recorded in `CLAUDE.md`, now `docs/rules/`, which governs where the two differ. Part I (a release integration branch and deferred tests at three test points) is settled by owner decision 10/12/2026; its code lands in later pull requests.
+Status: implemented; parts B to E and most of part I landed for 0.4.0; the owner closed the remaining part on 28/12/2026, with the later version flow replacing its ready-point and release-point fixes where a release branch is used.
 
 ## A. Why
 

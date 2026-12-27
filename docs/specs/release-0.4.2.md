@@ -1,6 +1,8 @@
 # Release 0.4.2
 
-Status: in progress; the units are merged and the release documents and manifests are prepared. Diagram updates are complete. The release gates are open.
+Status: released; tagged v0.4.2 on 23/12/2026.
+
+The open gate boxes were not updated at the time of release.
 
 ## Why 0.4.2
 
@@ -214,6 +216,8 @@ Both themes and the published renders were checked. Keep the linked README descr
 | `task-lifecycle` | #665, #667, #671 | Fixed here. Literal Git -C selects the checkout. Review shows code parts and the independent host subagent route. |
 
 ## Deferred to 0.4.3
+
+These items are historical: release 0.4.6 closed them or the owner dropped them on 28/12/2026.
 
 1. Mixed-family version review recording. The review start parser already takes a repeated `--author` per family. Confirm the routed cross-family reviewer can be recorded end to end. Base-merge starts take one family.
 2. Clarify the `subagent` agent form wherever review starts are explained. The ledger reference already names it. Routed host subagent reviews use `--coordinator`. The ledger refuses subagent implementation.
