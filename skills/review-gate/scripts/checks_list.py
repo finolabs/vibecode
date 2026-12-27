@@ -41,6 +41,7 @@ SHELL_FLAG = re.compile(r'-c.*|--call(?:=.*)?|--shell-mode')
 RECEIPTS = 'state/checks-receipts'
 MAX_RECEIPTS = 20
 RECEIPT_KEYS = {'kind', 'code', 'head', 'digest', 'created'}
+BASELINE_KEYS = {'base', 'failed_before'}
 RECEIPT_LIMIT = 4096
 PROJECT_FOLDERS = store.PROJECT_FOLDERS
 PROJECT_FILE = 'checks.json'
@@ -380,18 +381,28 @@ def receipt_mode(repository_code, root):
 # The local receipt
 
 def validate_receipt(record):
-    if (not isinstance(record, dict) or set(record) != RECEIPT_KEYS or record['kind'] != 'checks'
+    if (not isinstance(record, dict) or set(record) not in (RECEIPT_KEYS, RECEIPT_KEYS | BASELINE_KEYS)
+            or record['kind'] != 'checks'
             or not isinstance(record['code'], str) or not CODE.fullmatch(record['code'])
             or not isinstance(record['head'], str) or not HEAD.fullmatch(record['head'])
             or not isinstance(record['digest'], str) or not DIGEST.fullmatch(record['digest'])
             or type(record['created']) is not int or record['created'] < 0):
         raise ValueError('invalid checks receipt')
+    if 'base' in record:
+        base, names = record['base'], record['failed_before']
+        if (not isinstance(base, str) or not HEAD.fullmatch(base) or base == record['head']
+                or not isinstance(names, list) or not 1 <= len(names) <= MAX_CHECKS
+                or not all(isinstance(name, str) and NAME.fullmatch(name) for name in names)
+                or len(set(names)) != len(names)):
+            raise ValueError('invalid checks baseline receipt')
     return record
 
 
-def write_receipt(code, head, digest):
-    record = validate_receipt({'kind': 'checks', 'code': code, 'head': head, 'digest': digest,
-                               'created': int(time.time())})
+def write_receipt(code, head, digest, *, base=None, failed_before=None):
+    record = {'kind': 'checks', 'code': code, 'head': head, 'digest': digest, 'created': int(time.time())}
+    if base is not None or failed_before is not None:
+        record.update(base=base, failed_before=failed_before)
+    validate_receipt(record)
     with dr.data_folder(RECEIPTS, create=True, private=True) as parent:
         with dr.descend(parent, code, create=True, private=True) as folder:
             name = head + '.json'
@@ -460,7 +471,13 @@ def read_receipt(code, head):
     return validate_receipt(record)
 
 
-def receipt_status(code, head, root):
+def baseline_detail(names):
+    count = len(names)
+    noun = 'check' if count == 1 else 'checks'
+    return f'{count} {noun} failed before (' + ', '.join(names) + ')'
+
+
+def receipt_status(code, head, root, *, base=None):
     """None when the mode is off for this repository; else (matched, reason) for the pull request head."""
     if not receipt_mode(code, root=root):
         return None
@@ -481,6 +498,13 @@ def receipt_status(code, head, root):
         return False, 'local receipt is for another head'
     if record['digest'] != list_digest(checks):
         return False, 'local receipt is for another check list'
+    if 'base' in record:
+        if record['base'] != base:
+            return False, 'local receipt has baseline failures and needs the current base commit'
+        names = record['failed_before']
+        if not set(names) <= {name for name, _ in checks}:
+            return False, 'local receipt names unknown baseline checks'
+        return True, baseline_detail(names)
     return True, 'matches'
 
 

@@ -31,12 +31,12 @@ A light check, one the approved `checks.json` marks `"heavy": false`, takes the 
 
 The local receipt is off by default. The user turns it on per repository through `checks_setup.py receipt on`, which asks its own question in `/setup verify`. When the mode is on, `checks.py run` writes a receipt only when all of these hold (script-enforced):
 
-- the run covered the whole stored list (never `--changed`) and every check passed;
+- the run covered the whole stored list (never `--changed`) and every check passed or was reported as failed before using the base comparison below;
 - the working tree was clean (no changed or untracked file) before and after the run;
 - the head was the same before and after;
 - the stored list and its mode did not change during the run.
 
-The receipt records the repository code, the head and the digest of the list that ran. It is written atomically to `state/checks-receipts/<code>/<head>.json` in the plugin's private data folder. At most 20 receipts per repository are kept, with the oldest by modification time pruned on write. Readers can still use the old `<code>.json` until a full run of its head clears it or a successful write migrates it. When a check cannot provide a receipt, the output says `no local receipt:` and why.
+The receipt records the repository code, the head and the digest of the list that ran. When checks failed before, it also records the base commit and the approved names of those checks. It is written atomically to `state/checks-receipts/<code>/<head>.json` in the plugin's private data folder. At most 20 receipts per repository are kept, with the oldest by modification time pruned on write. Readers can still use the old `<code>.json` until a full run of its head clears it or a successful write migrates it. When a check cannot provide a receipt, the output says `no local receipt:` and why.
 
 The latest full run at each head decides whether it has a receipt. `checks.py run` over the whole list removes any earlier receipt for its starting head before it launches the first check, so a failed, dirty or moved rerun leaves no receipt for that head. If the earlier receipt cannot be removed, the run is refused and nothing is run. A `--changed` run neither writes nor removes a receipt.
 

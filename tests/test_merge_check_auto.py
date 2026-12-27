@@ -19,7 +19,7 @@ class AutoMergeFlagTest(unittest.TestCase):
         with patch.object(mc, "gh", github(data, graph)), \
                 patch.object(mc, "adoption_at", return_value=(False, False)), \
                 patch.object(mc, "permission", return_value=True), \
-                patch.object(mc, "local_receipt", lambda head, repo: receipt), \
+                patch.object(mc, "local_receipt", lambda head, repo, *, base: receipt), \
                 patch.object(mc, "auto_merge_setting", return_value=setting) as effective, \
                 patch.object(mc, "compare", side_effect=compare), \
                 patch.object(mc, "required_kinds", return_value=({"code", "security"}, [])), \

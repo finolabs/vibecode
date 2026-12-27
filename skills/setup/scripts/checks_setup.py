@@ -56,6 +56,8 @@ REF = re.compile(r'[A-Za-z0-9][A-Za-z0-9._/@{}^~-]{0,199}')
 RECEIPT_NOTICE = ("A passing checks.py run of the whole list (never from a --changed run), on a clean working tree whose head "
                   "did not move, writes a receipt in the private state folder; merge_check.py then accepts it in place of "
                   "missing or failing hosted checks, only for that head and this exact list.\n"
+                  "With --baseline <base sha>, eligible failures with the same exit code on the clean base can "
+                  "count as failed before. The receipt then also needs that base to match.\n"
                   "What could go wrong: the receipt is self-reported. It proves only that this machine ran the list at that "
                   "head, on this operating system, and it gives a reviewer nothing they can check. It is meant for a "
                   "repository one person works on.")
