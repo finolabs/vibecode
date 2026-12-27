@@ -37,7 +37,6 @@ aliases (proposal P7). `--shape` names the `implement` row's shape. `--ui` selec
 is a confirmed matrix; the legacy reader keeps today's answers, where `--type` alone selects the visual rule.
 """
 import argparse
-from datetime import timedelta
 from contextlib import ExitStack, contextmanager
 from functools import cache
 import os
@@ -337,21 +336,9 @@ def refresh_quota(text, installs, evidence):
     """Read each overdue probe family once, then judge the stored evidence, not the command's status."""
     qp = dm.quota_probe
 
-    def unread(lines):
-        current = qp.now()
-        cutoff = current - timedelta(minutes=QUOTA_AGE_MINUTES)
-        fresh = {(match[1], match[2]) for line in lines
-                 if (match := qp.READING.fullmatch(line)) and "unverified" not in match[4]
-                 and cutoff <= qp.timestamp(match[3]) <= current}
-        fresh.update(("claude", match[1]) for line in lines if (match := qp.UNLIMITED.fullmatch(line)))
-        return {install: agent for install in installs
-                if not dm.recent_block_drop(lines, install)
-                and (agent := qp._agent(family(install))) in qp.SOURCES
-                and all((agent, label) not in fresh for label in install_labels(install) or ("default",))}
-
     attempted = set()
     while True:
-        due = unread(evidence[0])
+        due = dm.unread_quota(evidence[0], installs)
         pending = dict.fromkeys(agent for agent in due.values() if agent not in attempted)
         if not pending:
             return evidence, due

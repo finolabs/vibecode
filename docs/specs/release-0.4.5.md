@@ -25,7 +25,7 @@ It also closes the findings left from the 0.4.4 reviews: safer Codex quota readi
 - [x] Merge the last implementation pull request into the version branch.
 - [x] Prepare the dated changelog, README, upgrade guidance, release record and three manifests.
 - [x] Correct the diagrams that said the release pull request always waits for the owner, and render them again.
-- [ ] Merge the release preparation pull request into the version branch.
+- [x] Merge the release preparation pull request (#743) into the version branch.
 - [ ] Pass the drift check and confirm the README and manifests at the final release head.
 - [ ] Record full-suite evidence and all required independent reviews at the release head.
 - [ ] Merge the release pull request on the owner's go or under auto-merge.

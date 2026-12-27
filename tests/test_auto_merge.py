@@ -220,6 +220,13 @@ class RecordTest(unittest.TestCase):
         self.am = module("auto_merge_record", SCRIPTS / "auto_merge.py")
         self.log = self.data / "state/auto-merge/merges.jsonl"
 
+    def test_help_describes_the_comma_separated_kinds(self):
+        out = io.StringIO()
+        with mock.patch("sys.stdout", out), self.assertRaises(SystemExit) as exit:
+            self.am.main(["record", "--help"])
+        self.assertEqual(exit.exception.code, 0)
+        self.assertRegex(out.getvalue(), r"--kinds KINDS\s+comma-separated list")
+
     def record(self, answer, *extra, repo="acme/demo", head=HEAD, kinds="code,security"):
         out = io.StringIO()
         with mock.patch.object(self.am, "gh", return_value=json.dumps(answer)) as gh, mock.patch("sys.stdout", out):

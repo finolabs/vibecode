@@ -4,6 +4,15 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 ## [Unreleased]
 
+### Fixed
+
+- When a review draft rules on the wrong findings, posting lists the missing and extra finding IDs so the reviewer can correct the draft and try once more.
+- Review briefs give the posting command for the pull request. The brief checker rejects relative `--body-file` paths and paths inside a Git checkout.
+- When a review delta exceeds 40 KiB, the brief gives the `git diff` command so the reviewer can read the patch from the checkout.
+- With the quota probe on, review routing skips installs marked `quota unread` and takes the next eligible reviewer. If unread quota leaves no reviewer available, routing says so. Unread quota cannot qualify a same-family fallback, a higher-model review or an owner exception.
+- Review routing names `ledger.py bind-head` when the head it needs has no writer recorded in the ledger.
+- `update_plan.py` names the missing `--now` option when checking a new listing. `auto_merge.py --help` describes `--kinds` as a comma-separated list.
+
 ## [0.4.5] - 2026-12-27
 
 ### Changed

@@ -497,6 +497,20 @@ QUOTA_UNREAD_PREFIX = "Unread quota install "
 MODEL_NOT_OFFERED = "model not offered"
 
 
+def unread_quota(lines, installs):
+    """Installs that still need a fresh reading, and the probe family for each."""
+    current = quota_probe.now()
+    cutoff = current - timedelta(minutes=QUOTA_AGE_MINUTES)
+    fresh = {(match[1], match[2]) for line in lines
+             if (match := quota_probe.READING.fullmatch(line)) and "unverified" not in match[4]
+             and cutoff <= quota_probe.timestamp(match[3]) <= current}
+    fresh.update(("claude", match[1]) for line in lines if (match := quota_probe.UNLIMITED.fullmatch(line)))
+    return {install: agent for install in installs
+            if not recent_block_drop(lines, install)
+            and (agent := quota_probe._agent(family_of(install))) in quota_probe.SOURCES
+            and all((agent, label) not in fresh for label in install_labels(install) or ("default",))}
+
+
 def offered_model_drop(install, model):
     if family_of(install) == "antigravity" and model not in (None, "app", "default"):
         offered = quota_probe.offered_models()
@@ -2665,6 +2679,10 @@ def review_states(text, lines, kind, level=None, current=None, configured=None, 
         reason = (None if ignore_recent_blocks else recent_block_drop(lines, install or family))
         if reason is None and install is not None:
             reason = offered_model_drop(install, model) or blocked_quota_drop(lines, install, model)
+        if reason is None and QUOTA_UNREAD_PREFIX + (install or family) in lines:
+            reason = QUOTA_UNREAD
+        if reason == QUOTA_UNREAD and ignore_recent_blocks:
+            return "unknown"  # A dispatch drop supplies no evidence of depletion.
         if reason:
             if recorded_drops is not None:
                 recorded_drops.append((install or family, reason))
@@ -2785,7 +2803,8 @@ def independent_review(ctx, source, row, level, *, retry=False, recorded_drops=N
             if recorded_drops is not None:
                 recorded_drops.extend(drop for drop in drops
                                       if drop[1] == MODEL_NOT_OFFERED or drop[1].endswith(RECORDED_SUFFIX)
-                                      or drop[1].startswith(RECENT_BLOCK_DROP))
+                                      or drop[1].startswith(RECENT_BLOCK_DROP)
+                                      or (drop[1] == QUOTA_UNREAD and family_of(drop[0]) not in authors))
             for entry in entries:
                 if entry.quota not in present_families or entry.quota in authors:
                     continue
