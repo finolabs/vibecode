@@ -119,7 +119,7 @@ SCENARIOS = {
         "review-gate/references/rework.md",
         "verify/SKILL.md",
     ]),
-    "release pass through versioning": (17492.5, [  # Includes the 0.4.5 upgrade notes.
+    "release pass through versioning": (17597.5, [  # Includes the 0.4.6 upgrade notes.
         "versioning/SKILL.md",
         "plugin-packaging/references/readme.md",
         "update/references/upgrades.json",

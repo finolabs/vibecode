@@ -1,6 +1,6 @@
 # Release 0.4.5
 
-Status: released on 27/12/2026 as `v0.4.5`. Release pull request #744 merged at `ee29d8e0`. The full suite and the code, security and UI reviews passed.
+Status: released; on 27/12/2026 as `v0.4.5`. Release pull request #744 merged at `ee29d8e0`. The full suite and the code, security and UI reviews passed.
 
 ## Why 0.4.5
 

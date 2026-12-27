@@ -1,6 +1,6 @@
 # Release 0.4.6
 
-Status: in progress. The implementation and diagram pull requests are merged. The release checks and reviews at the final head are open.
+Status: in progress; the implementation and diagram pull requests are merged. The release checks and reviews at the final head are open.
 
 ## Why 0.4.6
 

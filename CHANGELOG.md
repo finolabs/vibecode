@@ -15,7 +15,6 @@ All notable changes to this plugin are documented here. The format follows [Keep
 - If a wrapped Claude Code run in the shared sandbox ends with an expired login in its JSON result, the wrapper tries to renew the login and starts once more in the same checkout if renewal succeeds and the original time and spending limits leave room. The saved log keeps both attempts, and the ledger uses the last result.
 - An unreadable Claude quota reply can trigger one short login renewal call per install in 30 minutes, followed by one more quota read.
 - A passing Claude sandbox login check or a successful wrapped-run renewal ends that install's wait after an unreadable quota reply, so the probe can read again.
-
 - When a review draft rules on the wrong findings, the posting refusal lists the missing and extra finding IDs. Correct the draft and run the same posting command once more.
 - Review briefs give the posting command to run from the assigned checkout. For briefs that use `--body-file`, the brief checker rejects relative paths and paths inside a Git checkout.
 - When a review delta exceeds 40 KiB, the brief gives the `git diff` command so the reviewer can read the patch from the checkout.
