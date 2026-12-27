@@ -1,6 +1,6 @@
 # Release 0.4.5
 
-Status: in progress; the implementation pull requests are merged and the release documents and diagrams are prepared. The full suite and the reviews are open.
+Status: released on 27/12/2026 as `v0.4.5`. Release pull request #744 merged at `ee29d8e0`. The full suite and the code, security and UI reviews passed.
 
 ## Why 0.4.5
 
@@ -26,9 +26,9 @@ It also closes the findings left from the 0.4.4 reviews: safer Codex quota readi
 - [x] Prepare the dated changelog, README, upgrade guidance, release record and three manifests.
 - [x] Correct the diagrams that said the release pull request always waits for the owner, and render them again.
 - [x] Merge the release preparation pull request (#743) into the version branch.
-- [ ] Pass the drift check and confirm the README and manifests at the final release head.
-- [ ] Record full-suite evidence and all required independent reviews at the release head.
-- [ ] Merge the release pull request on the owner's go or under auto-merge.
+- [x] Pass the drift check and confirm the README and manifests at the final release head.
+- [x] Record full-suite evidence and all required independent reviews at the release head.
+- [x] Merge the release pull request on the owner's go or under auto-merge.
 - [ ] Record the backlog completeness assessment and obtain owner approval to tag and publish `v0.4.5`.
 
 ## Drift review

@@ -961,6 +961,13 @@
         {"id": "0.4.5/light-run-limit", "kind": "info", "text": "A light heavy_run.py run without --max-minutes now stops after 15 minutes. Above 15 it counts as a heavy job."},
         {"id": "0.4.5/release-auto-merge", "kind": "info", "text": "Where auto-merge is on, it also merges a release pull request. Tags and publishing still ask you."}
       ]
+    },
+    {
+      "version": "0.4.6",
+      "items": [
+        {"id": "0.4.6/claude-login-retry", "kind": "info", "text": "A wrapped Claude Code run can renew an expired login and retry once in the same checkout within its remaining time and budget."},
+        {"id": "0.4.6/review-quota", "kind": "info", "text": "With the quota probe on, review routing skips a reviewer whose install lacks a fresh reading."}
+      ]
     }
   ]
 }
