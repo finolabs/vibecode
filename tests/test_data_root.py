@@ -270,7 +270,13 @@ class DataRootTest(unittest.TestCase):
             with mock.patch.object(move, "settings_bytes", side_effect=AssertionError("read project file")):
                 _, files, token = move.preview(self.target)
                 self.assertNotIn("settings.json", files)
-                move.apply(self.target, token, True)
+                output = io.StringIO()
+                argv = ["data_location.py", "apply", "--to", str(self.target), "--yes", "--digest", token]
+                with mock.patch.object(sys, "argv", argv), contextlib.redirect_stdout(output):
+                    self.assertEqual(move.main(), 0)
+            self.assertIn("Keep any project settings.json", output.getvalue())
+            self.assertIn("data-location pointer", output.getvalue())
+            self.assertIn("old copies of the files listed in the preview", output.getvalue())
             self.assertEqual(dr.data_root(), (self.target, "relocated"))
             self.assertFalse((self.target / "settings.json").exists())
             self.assertEqual(project.read_bytes(), b'{"project":"synthetic"}')

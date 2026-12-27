@@ -8,6 +8,10 @@ Classify the stopped run using the routed family's contract under [agents.md](ag
 
 When a run exhausts quota, close it with `ledger.py finish --outcome quota` and rerun the route for the same row and level. Use the next eligible candidate the router prints. The recorded failure applies to that install, or its model pool on Antigravity. Moving to a weaker agent at the same tier, split the task smaller. A line marked `needs-yes` moves up a tier and spends more quota: ask first (a review row's next candidate, and any row's under an away lease, needs no yes). Moving down a tier is allowed only for easy and medium work; for hard work, wait for the reset or ask. When every reachable agent is out, report the earliest retry time and wait. Record the fallback as [ledger.md](ledger.md) says.
 
+## Host-refused launches
+
+When the host refuses a launch, record the block and its cause as [ledger.md](ledger.md) describes, then rerun the route for the same row and level. Use the next eligible candidate under the same tier rules. Do not retry the refused command in another form.
+
 ## Parallel dispatch
 
 Read [parallel-dispatch.md](parallel-dispatch.md) for family pools, shared quota and advisory total/per-family slots before assigning runs (advisory, agent judgment). Several independent runs may use the same family.

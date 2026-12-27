@@ -21,6 +21,8 @@ BUDGET = 2.0
 RECORD_BOUND = 0.3
 ASSIGNMENT = r'[A-Za-z_][A-Za-z0-9_]*='
 PYTHON = {'python', 'python3'}
+UNREADABLE_UNITTEST_GROUP = ('memory pressure cannot be read here. '
+                             'Run at most two unittest modules per command.')
 INTERPRETER_FLAGS = {'-I', '-B', '-E', '-s', '-S', '-u', '-IB', '-BI'}
 
 
@@ -123,6 +125,20 @@ def wrapped(words):
     return rest is not None and rest[:1] == ['run']
 
 
+def unittest_targets(words):
+    """Selectors of a direct Python unittest command, or None for another command."""
+    if not words or base(words[0]) not in PYTHON or words[1:3] != ['-m', 'unittest']:
+        return None
+    targets = []
+    args = iter(words[3:])
+    for word in args:
+        if word in ('-k', '--durations', '-p', '-s', '-t'):
+            next(args, None)
+        elif not word.startswith('-'):
+            targets.append(word)
+    return targets
+
+
 def default_heavy(words):
     from artificial_load import artificial_load
     if artificial_load(words):
@@ -143,18 +159,8 @@ def default_heavy(words):
         return args[:1] == ['test'] and any('contract' in arg or 'integration' in arg for arg in args[1:])
     if name in PYTHON:
         # Spec part B: `python3 -m unittest` or `python -m unittest` with no module name, `discover`, or more than two.
-        if args[:2] != ['-m', 'unittest']:
-            return False
-        rest, modules, index = args[2:], [], 0
-        while index < len(rest):
-            word = rest[index]
-            if word in ('-k', '--durations', '-p', '-s', '-t'):
-                index += 2
-                continue
-            if not word.startswith('-'):
-                modules.append(word)
-            index += 1
-        return not modules or modules[0] == 'discover' or len(modules) > 2
+        modules = unittest_targets(words)
+        return modules is not None and (not modules or modules[0] == 'discover' or len(modules) > 2)
     return False
 
 
