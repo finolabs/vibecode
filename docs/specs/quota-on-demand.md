@@ -48,6 +48,7 @@ On due Antigravity quota probes, `agy models` uses the same runner when its list
   code, its nonce guard (`FNL_QUOTA_WORKER`, imported today by `session_start.py`, `metrics_hook.py`, `update_check.py`, `auto_gate_hook.py` and `precompact.py`) and its tests are removed, each importer updated; the guard test that no hook starts a
   worker is kept and strengthened (no hook starts any process).
 - Owner decision, 19/12/2026. With the probe on, `route_pick.py pick` and `ledger.py start` read quota in process for each candidate family and the dispatched family, respectively, when its cached reading is older than 30 minutes or missing. An install still without a successful reading of at most 30 minutes is dropped from the pick and refused at start. An install with no plan limits and a run covered by the owner's quota exception pass the freshness check. Off or unresolved settings disable this check and these reads.
+- Owner decision, 27/12/2026. With the probe on, review routing also drops an install without a fresh reading as `quota unread` and takes the next eligible reviewer. When unread quota leaves no reviewer available, the router says so and exits 2. Unread quota supplies no evidence of depletion for same-family fallback, a higher-model review or a pull request owner exception. With the probe off, review routing keeps its existing behavior.
 
 ## B. The rate-limit marker
 

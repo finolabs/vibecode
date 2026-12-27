@@ -374,6 +374,8 @@ def review_pick(args, family, runner, text, source, repo, open_runs):
                                configured=configured, source=source, open_runs=open_runs, repo=repo), None
     if source.state == "matrix" and args.retry:
         sys.exit("ledger: refused: " + route_pick.RETRY_FROM)
+    if route_pick.dm.quota_probe.config():
+        lines = review_route.with_unread_quota(text, source, lines)
     # The router's one answer for this dispatcher: the family, the kind whose route it took and the level it selected
     # (code review B1 of PR 529; review-merge-throughput.md B); nothing below derives them again, and the pick below
     # resolves that kind at that level for the same dispatcher.
