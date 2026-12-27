@@ -211,7 +211,8 @@ def main():
         else:
             target = apply(args.to, args.digest, args.yes)
             print("Data root: " + str(target) + " (relocated)")
-            print("The old folder is unchanged; remove it yourself when ready.")
+            print("Keep any project settings.json in the old folder and keep the data-location pointer (root.json).")
+            print("After verifying the move, you may remove the old copies of the files listed in the preview.")
     except (OSError, ValueError, UnicodeError) as error:
         print("Data location refused: " + str(error), file=sys.stderr)
         return 1
