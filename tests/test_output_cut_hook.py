@@ -676,6 +676,27 @@ class OutputCutTest(unittest.TestCase):
         self.assertEqual(self.run_hook(event), "")
         self.replacement(dict(event, tool_name="mcp__demo-notes-other__search"))
 
+    def test_cut_and_expiry_skip_unknown_store_entries(self):
+        first = self.stored(self.replacement(self.bash()))
+        os.utime(first, (1, 1))
+        stray_file = self.store / "keep.txt"
+        stray_file.write_text("unrelated")
+        stray_folder = first.parent / "keep"
+        stray_folder.mkdir()
+
+        # Cutting without a full inventory used to leave the whole result and skip retention.
+        updated = self.run_hook(self.bash())
+        self.assertTrue(bool(updated), "unknown entry prevented cutting")
+        current = self.stored(json.loads(updated)["hookSpecificOutput"]["updatedToolOutput"])
+        self.assertEqual(current.name, "2-other.txt")
+        self.assertTrue(current.is_file())
+        self.assertFalse(first.exists())
+        self.assertEqual(stray_file.read_text(), "unrelated")
+        self.assertTrue(stray_folder.is_dir())
+
+        from output_store import compact_outputs
+        self.assertIn("#2 other", compact_outputs(self.cwd, "synthetic-session", 4096))
+
     def test_unsafe_store_permission_failure_and_timeout_pass(self):
         outside = self.home / "outside"
         outside.mkdir()
