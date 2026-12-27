@@ -78,6 +78,26 @@ class ParsersTest(unittest.TestCase):
         with self.assertRaises(qp.ShapeError):
             qp.parse("claude", json.dumps(data), MEASURED)
 
+    def test_claude_reset_date_with_year_is_read(self):
+        self.require_claude_zone()
+        data = self.fixture("claude")
+        data["result"] = "\n".join((
+            "Current session: 10% used · 1h 57m of 5h · resets Dec 28 at 2:40am (Asia/Saigon)",
+            "Current week (all models): 2% used · day 1 of 7 · resets Jan 3, 2027 at 6pm (Asia/Saigon)",
+            "Current week (Fable): 0% used · resets Jan 3, 2027 at 6pm (Asia/Saigon)"))
+        measured = qp.timestamp("2026-12-27T16:37:00Z")
+        groups = qp.parse("claude", json.dumps(data), measured)
+        for item, fraction, reset in zip(groups, (.9, .98, 1.0),
+                                         ("2026-12-27T19:40:00Z", "2027-01-03T11:00:00Z",
+                                          "2027-01-03T11:00:00Z")):
+            self.assertAlmostEqual(item["remaining_fraction"], fraction)
+            self.assertEqual(item["reset_time"], reset)
+        self.assertEqual(len(groups), 3)
+        for year in ("2026", "2028", "oops"):
+            data_with_wrong_year = dict(data, result=data["result"].replace("2027", year))
+            with self.subTest(year=year), self.assertRaises(qp.ShapeError):
+                qp.parse("claude", json.dumps(data_with_wrong_year), measured)
+
     def test_provider_resets_are_bounded_by_window_with_slack(self):
         for window, minutes, hours in (("5h", 300, 5), ("weekly", 10080, 168), ("unknown", 90, 168)):
             for extra, accepted in ((15, True), (16, False)):
