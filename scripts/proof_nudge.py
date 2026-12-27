@@ -16,7 +16,7 @@ reflog, or that of a local branch it was cut from, shows it was cut from a relea
 when it cannot be written nothing is printed.
 
 With a saved release stage, a unit branch is quiet about test proof. In `version-test` on the release
-branch, the reminder asks for the full suite once at the head, even when this session made no commit.
+branch, the reminder asks to check the full-suite status once at the head, even when this session made no commit.
 
 It reads only git refs (HEAD, one ref file or packed-refs), the last 64 KiB of the HEAD reflog, the first line of at
 most three branch reflogs (their start point only), keeping each
@@ -42,7 +42,7 @@ VERIFICATION = "state/verification"
 ACTIONS = ("commit", "cherry-pick", "revert")
 LINE = ("This session committed the current head and no checks or verify_claim receipt names it. Before reporting "
         "the work as done, run the targeted tests for the change and read their output.")
-VERSION_LINE = "Saved version-test stage{age}. Run the full suite on this release branch."
+VERSION_LINE = "Saved version-test stage{age}. Check the full-suite status on this release branch."
 
 
 def off():

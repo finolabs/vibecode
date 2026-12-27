@@ -226,7 +226,7 @@ RELEASE_STAGE_NEXT = {
     'build': 'Finish the draft units and mark them ready.',
     'unit-review': 'Get the required reviews on the ready units.',
     'unit-merge': 'Merge the reviewed units under the merge rule.',
-    'version-test': 'Open the draft release pull request and run the full suite at this head.',
+    'version-test': 'Open a draft release pull request if needed and get a clean full run at this head.',
     'test-fix': 'Fix the failures in unit pull requests and retest the affected modules.',
     'version-security': 'Mark the release pull request ready and request security at this head.',
     'security-fix': 'Fix the open security findings and review the fixes and finding IDs.',
