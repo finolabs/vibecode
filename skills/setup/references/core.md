@@ -64,7 +64,7 @@ No: Save and record nothing; still ask the grants below.
 Undo: each writer's backup or removal preview.
 Choices: "Yes, save these settings" / "No, keep current settings".
 User scope, fresh data root: right before the first approved write, the table's or a later grant's, run `update_check.py onboard first` (in `update`).
-One yes covers only the exact values shown. In table order (storage first; matrix after scan; checks after Git; receipt and merge-tree after checks), each writer previews, compares with the shown value and applies only a match using its own token or digest; `project_progress.py settings` has no preview. One that differs, changes, expires or is refused needs a new yes; others stand.
+One yes covers only the exact values shown. In table order (storage first; matrix after scan; checks after Git; receipt and merge-tree after checks), each writer previews, compares with the value shown and applies only a match using its own token or digest; `project_progress.py settings` has no preview. One that differs, changes, expires or is refused needs a new yes; others stand.
 
 ## 4. Grants
 
