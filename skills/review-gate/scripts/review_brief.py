@@ -475,15 +475,15 @@ def release_brief_stage(pr, repo, context, mode):
     if mode == "unit":
         branch = pr["baseRefName"]
         if pr.get("isDraft"):
-            return "build", 0
+            return "build", 0, None
         if mc.security_fix_unit(pr, branch):
-            return "security-fix", 0
+            return "security-fix", 0, None
         if release_stage.test_fix_unit(pr, branch):
-            return "test-fix", 0
-        return "unit-review", 0
+            return "test-fix", 0, None
+        return "unit-review", 0, None
     root, hosted = context
     evidence = {"head": None, "version": None, "counts": {"units": 0, "uncovered": None}}
-    stage, missing, _ = release_stage.inspect(root, repo, {"hosted-ci": ("on" if hosted else "off", "effective")},
+    stage, missing, action = release_stage.inspect(root, repo, {"hosted-ci": ("on" if hosted else "off", "effective")},
                                              evidence)
     if stage == "unknown":
         raise mc.Unknown(missing)
@@ -495,7 +495,7 @@ def release_brief_stage(pr, repo, context, mode):
             gaps, _ = mc.version_coverage(git, root, repo, pr, mc.writer_check(repo, mc.permission),
                                           history=mc.ledger_walk(repo))
         uncovered = len(gaps)
-    return stage, uncovered
+    return stage, uncovered, (missing, action) if stage == "version-test" and action else None
 
 
 def main(argv=None):
@@ -539,7 +539,7 @@ def main(argv=None):
             raise mc.Unknown("the pull request body could not be read")
         mc.check_review_pages(pr.get("comments"), pr.get("reviews"))
         mode = mc.version_mode(pr, args.repo, context)
-        stage, uncovered = release_brief_stage(pr, args.repo, context, mode) if mode else (None, 0)
+        stage, uncovered, guidance = release_brief_stage(pr, args.repo, context, mode) if mode else (None, 0, None)
         version_root = context[0] if mode == "version" else None
         if version_root is not None:
             files, entries, commits = version_changes(version_root, pr)
@@ -598,6 +598,8 @@ def main(argv=None):
             out[0] += f" ({args.kind} part {args.part})"
         if stage:
             out.append(f"Stage: {'version-security' if stage == 'release' and wanted else stage}")
+            if guidance:
+                out.extend((f"Missing: {guidance[0]}", f"Next: {guidance[1]}"))
             if mode == "unit" and "security" in kinds:
                 out.append("Router adds security.")
         out += ["", "## Need", *need]

@@ -177,6 +177,25 @@ class BriefTest(unittest.TestCase):
         self.assertNotIn(CODE_FILE, text)
         self.assertEqual(round_view.call_args.kwargs, {"fetch": False, "version": True})
 
+    def test_release_brief_reports_pending_hosted_checks(self):
+        import release_stage
+        from tests.merge_check_fixture import VersionRepository
+
+        repo = VersionRepository(self)
+        repo.settings(hosted=True)
+        head = repo.commit({CODE_FILE: "demo = 1\n"})
+        data = repo.release([], checks=[{"name": "suite", "status": "IN_PROGRESS"}])
+
+        with (patch.multiple(mc, release_context=lambda *_: (repo.root, True), default_branch=lambda *_: "main",
+                             ledger_walk=lambda *_: None, listed_pulls=lambda _, state, *args:
+                             [data] if state == "open" else [], read_pull_request=lambda *_: data),
+              patch.object(release_stage, "gate", mc)):
+            code, text = self.run_brief([CODE_FILE], "security", data=data, head=head)
+        self.assertEqual(code, 0, text)
+        self.assertIn("Stage: version-test", text)
+        self.assertIn("hosted checks are still running", text)
+        self.assertIn("Wait for hosted checks to finish.", text)
+
     def test_mixed_pull_request(self):
         code, text = self.run_brief([CODE_FILE, "docs/guide.md"], "code,docs")
         self.assertIn("- docs: covered by code", text)
