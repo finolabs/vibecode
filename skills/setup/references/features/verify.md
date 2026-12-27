@@ -19,6 +19,8 @@ At detection, preview and read, the best-effort guard refuses shells, launchers 
 
 ## Save the list
 
+If detection or preview warns that the list has no recognized test command, show the warning in the checks row. Custom commands may still run tests. The warning leaves approval available.
+
 Show the detected argv as the checks row of the `/setup project` table, saved under the one approval (`core.md`): the list goes to this repository's .finolabs/vibecode/checks.json and its approval to your private state folder. Only after that yes run `checks_setup.py preview --check '<name>=<JSON array>'`, one `--check` per check, safely quoted. Named unittest modules save light (a mark; all take the heavy-job lock); `--heavy <name>` overrides.
 The checks run this repository's own code on your computer, as cloud CI does; use them only on code you are willing to run. Nothing runs now. Undo: `checks_setup.py remove` and approve its preview.
 Run `checks_setup.py apply --yes --digest <Digest>` only when the preview's list equals the argv shown; else ask again. It refuses a stale or superseded preview, a link on the path and anything the limits above refuse.

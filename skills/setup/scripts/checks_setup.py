@@ -82,6 +82,32 @@ TEST_COMMANDS = (
     ('Package.swift', 'swift-test', ['swift', 'test']), ('mix.exs', 'mix-test', ['mix', 'test']),
     ('pubspec.yaml', 'dart-test', ['dart', 'test']), ('pom.xml', 'maven-test', ['mvn', 'test']))
 LOCKFILES = (('pnpm-lock.yaml', 'pnpm'), ('yarn.lock', 'yarn'), ('bun.lockb', 'bun'), ('bun.lock', 'bun'))
+NO_TESTS = 'the check list has no recognized test command'
+
+
+def runs_tests(argv):
+    """Recognize test invocations by argv, without guessing what a custom wrapper runs."""
+    program = cl.program_name(argv[0])
+    args = argv[1:]
+    if program in {'pytest', 'py.test', 'tox', 'nosetests', 'ctest', 'prove', 'rspec', 'phpunit', 'jest', 'vitest'}:
+        return True
+    if program.startswith('python') and cl.INTERPRETER.fullmatch(program):
+        options = iter(args)
+        for arg in options:
+            if arg == '-m':
+                return next(options, None) in {'unittest', 'pytest', 'tox'}
+            if arg not in {'-B', '-I', '-E', '-s', '-S', '-u'}:
+                break
+        return False
+    if program in {'npm', 'pnpm', 'yarn', 'bun'}:
+        return args[:1] == ['test'] or args[:2] == ['run', 'test']
+    return (program in {command[0] for _, _, command in TEST_COMMANDS} | {'make', 'dotnet', 'gradle', 'gradlew', 'mvnw'}
+            and args[:1] == ['test'])
+
+
+def warn_without_tests(checks):
+    if checks and not any(runs_tests(argv) for _, argv in checks):
+        print(f'Warning: {NO_TESTS}.')
 
 
 # The stored argument form and the reader live in checks_list.py, shared with checks and review-gate.
@@ -283,6 +309,7 @@ def preview(found, action, checks=None, receipt=None, light=frozenset(), merge_t
         print('Check list for repository ' + code + ' (local receipt ' + ('on' if mode else 'off') + '):')
         print(plan['content'], end='')
         print(PREVIEW_NOTICE)
+        warn_without_tests(checks)
         names = [name for name, _ in checks]
         print('Light (every check still takes the heavy-job lock): ' + (', '.join(n for n in names if n in light) or 'none'))
         print('Heavy (queue for the heavy-job lock): ' + (', '.join(n for n in names if n not in light) or 'none'))
@@ -415,6 +442,7 @@ def show(root):
     for name, argv in checks:
         print(f'{name} = {check_argv(argv)}' + (' (light)' if name in light else ''))
     print('local receipt: ' + ('on' if cl.receipt_mode(code, root=found) else 'off'))
+    warn_without_tests(checks)
     return 0
 
 
@@ -1252,6 +1280,7 @@ def print_detected(result):
               'add it with preview --check \'<name>=<JSON argument array>\'.')
     for item in result['checks']:
         print(f"Check: {item['name']} = {check_argv(item['argv'])}")
+    warn_without_tests([(item['name'], item['argv']) for item in result['checks']])
     for item in result['skipped']:
         print(f"Skipped: {item['where']}: {item['reason']}")
     if result['ci']:

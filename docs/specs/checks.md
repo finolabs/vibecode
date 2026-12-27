@@ -43,6 +43,8 @@ The project file is the only store. Two review rounds showed that keeping the `#
   The preview binds the previous file's hash or its absence; replacing a file keeps the previous one as `checks.json.bak-<date>` beside it, 0600. Undo is `remove` for this repository: it deletes the file and its approval and leaves the backups, and a stale remove preview refuses before anything changes.
 - **Lists saved with 0.2.4.** A `## Checks` section left in `host.md` is never read, whether or not it turned the receipt mode on, and nothing in the plugin writes or removes it; the user deletes it by hand.
 
+Setup preview and doctor warn when an approved or proposed list contains no recognized test invocation. They recognize standard command forms from the argument arrays. Custom wrappers may run tests and the warning does not block approval or use.
+
 ## Per-head local receipts (0.3.5)
 
 The latest full run at a head determines its receipt. The repository keeps the latest 20 receipts by modification
