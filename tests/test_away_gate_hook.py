@@ -26,6 +26,11 @@ DENY = {"hookSpecificOutput": {
     "hookEventName": "PreToolUse", "permissionDecision": "deny",
     "permissionDecisionReason": 'The user is away under an active away mandate: do not ask or wait for the user in any form; settle the choice with afk "Decide" and park only stop work.'}}
 
+WRAP_TOOL = "mcp__ccd_turn__wrap_up"
+WRAP_DENY = {"hookSpecificOutput": {
+    "hookEventName": "PreToolUse", "permissionDecision": "deny",
+    "permissionDecisionReason": 'The user is away under an active away mandate: do not ask or wait for the user in any form; settle the choice with afk "Decide" and park only stop work. Call the wrap-up tool again with the recap alone, and name parked work in the recap or report without asking.'}}
+
 
 class AwayGateHookTest(unittest.TestCase):
     def setUp(self):
@@ -77,6 +82,36 @@ class AwayGateHookTest(unittest.TestCase):
         self.assertEqual(set(line), {"event", "ts", "lease_start"})
         self.assertEqual((line["event"], line["lease_start"]), ("question_denied", lease["start"]))
         self.assertNotIn("Q?", self.ledger.read_text())
+
+    def wrap(self, tool_input, cwd=None):
+        return json.dumps({"tool_name": WRAP_TOOL, "cwd": str(cwd or self.repo), "tool_input": tool_input})
+
+    def test_wrap_up_with_a_question_or_buttons_is_denied(self):
+        lease = self.lease()
+        for tool_input in ({"recap": "R", "ask": "Marker-ask?"}, {"recap": "R", "actions": [{"label": "Marker-go"}]}):
+            with self.subTest(tool_input=tool_input):
+                out = self.run_hook(self.wrap(tool_input))
+                self.assertEqual(json.loads(out), WRAP_DENY)
+                self.assertNotIn("Marker", out)
+        lines = [json.loads(line) for line in self.ledger.read_text().splitlines()]
+        self.assertEqual([(set(line), line["event"], line["lease_start"]) for line in lines],
+                         [({"event", "ts", "lease_start"}, "question_denied", lease["start"])] * 2)
+
+    def test_wrap_up_without_a_question_or_of_another_shape_is_allowed(self):
+        self.lease()
+        for tool_input in ({"recap": "R"}, {"recap": "R", "ask": "", "actions": []}, {"ask": None}, {},
+                           None, "ask", ["ask"], 1):
+            with self.subTest(tool_input=tool_input):
+                self.assertEqual(self.run_hook(self.wrap(tool_input)), "")
+        self.assertEqual(self.run_hook(json.dumps({"tool_name": WRAP_TOOL, "cwd": str(self.repo)})), "")
+        self.assertFalse(self.ledger.exists())
+
+    def test_wrap_up_outside_coverage_or_switched_off_is_allowed(self):
+        question = {"recap": "R", "ask": "Q?"}
+        self.assertEqual(self.run_hook(self.wrap(question)), "")  # no lease
+        self.lease()
+        self.assertEqual(self.run_hook(self.wrap(question, cwd=self.home)), "")
+        self.assertEqual(self.run_hook(self.wrap(question), env={**self.env, "FNL_AWAY_GATE": "off"}), "")
 
     def test_no_lease_expired_stopped_and_unreadable_leases_allow(self):
         self.assertEqual(self.run_hook(), "")
@@ -139,11 +174,11 @@ class AwayGateHookTest(unittest.TestCase):
         self.assertEqual(self.lines(), [])
         self.assertEqual(json.loads(self.run_hook()), DENY)
 
-    def test_the_manifest_declares_one_own_group_for_the_question_tool_only(self):
+    def test_the_manifest_declares_one_own_group_for_the_two_question_tools(self):
         manifest = json.loads((ROOT / ".claude-plugin/hooks.json").read_text())
         groups = [g for g in manifest["hooks"]["PreToolUse"] if any("away_gate_hook.py" in h["args"][0] for h in g["hooks"])]
         self.assertEqual(len(groups), 1)
-        self.assertEqual(groups[0]["matcher"], "AskUserQuestion")
+        self.assertEqual(groups[0]["matcher"], "AskUserQuestion|" + WRAP_TOOL)
         self.assertEqual(len(groups[0]["hooks"]), 1)
         hook = groups[0]["hooks"][0]
         self.assertEqual(hook["args"], ["${CLAUDE_PLUGIN_ROOT}/scripts/away_gate_hook.py"])
