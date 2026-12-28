@@ -55,6 +55,8 @@ LANE_CATALOG = {".claude-plugin/marketplace.json", ".agents/plugins/marketplace.
 # Review kinds by content (docs/specs/review-kinds.md, owner decisions 29/11/2026). The first class that matches wins.
 CODE = frozenset(("code", "security"))
 UI_EXTENSIONS = {".tsx", ".jsx", ".vue", ".svelte", ".astro", ".html", ".htm", ".css", ".scss", ".sass", ".less"}
+TOKEN_EXTENSIONS = {".css", ".scss", ".sass", ".less", ".json", ".js", ".mjs", ".cjs", ".ts", ".tsx",
+                    ".yaml", ".yml", ".toml"}
 TOKEN_FILE = re.compile(r"(?:design-)?tokens(?:\.[a-z0-9]+)+|.+\.tokens\.json")
 DOC_EXTENSIONS = {".md", ".mdx", ".markdown", ".rst", ".adoc", ".txt", ".png", ".jpg", ".jpeg", ".gif", ".webp"}
 DOC_ROOT_NAMES = {"license", "notice", "authors"}
@@ -103,9 +105,10 @@ def path_class(name, *, static_diagrams=False):
         return "instruction", CODE
     if static_diagrams and folders == ["docs", "diagrams"] and extension in {".html", ".htm"}:
         return "diagram", frozenset(("docs", "ui"))
-    if (extension in UI_EXTENSIONS or base.startswith("tailwind.config.") or TOKEN_FILE.fullmatch(base)
-            or any(part in {"tokens", "design-tokens"} for part in folders)):
+    if extension in UI_EXTENSIONS or base.startswith("tailwind.config."):
         return "UI", CODE | {"ui"}
+    if TOKEN_FILE.fullmatch(base) or any(part in {"tokens", "design-tokens"} for part in folders):
+        return ("UI", CODE | {"ui"}) if extension in TOKEN_EXTENSIONS else ("code", CODE)
     if extension in DOC_EXTENSIONS or (not folders and base in DOC_ROOT_NAMES):
         return "docs", frozenset(("docs",))
     return "code", CODE

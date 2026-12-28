@@ -1914,8 +1914,9 @@ def pull_request_route(gate, repo, context, pr, requested):
         root = context[0]
         added = gate.added_kinds(pr.get("body"))
         if unit_review(root)[0] == "light":
+            can_write = gate.writer_check(repo, gate.permission)
             with gate.release_objects(root) as git:
-                level = gate.unit_level(git, pr)
+                level = gate.unit_level(git, pr, can_write, history=gate.ledger_walk(repo))
             if level == "Tiny" and set(kinds) - added:
                 return ("unit-merge: route this unit at the version review. "
                         "For an owner-requested early review, add `Unit review level: Large` to the pull request body."), [], kinds
@@ -2111,9 +2112,10 @@ def main(argv=None):
               f"At {error.head}, run `ledger.py bind-head --agent <writer-agent>` and rerun.", file=sys.stderr)
         return 2
     except (OSError, ValueError, KeyError, IndexError, TypeError, AttributeError, UnicodeError, struct.error, zlib.error,
-            review_pr.Unknown):
-        print("cannot route: the range's authors, the host config or the pull request could not be established",
-              file=sys.stderr)
+            review_pr.Unknown) as error:
+        reason = str(error) if isinstance(error, review_pr.Unknown) and str(error) else (
+            "the range's authors, the host config or the pull request could not be established")
+        print(f"cannot route: {reason}", file=sys.stderr)
         return 2
 
 

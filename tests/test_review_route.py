@@ -2534,6 +2534,25 @@ class VersionRouteTest(ReviewRouteTestCase):
         unit["body"] = "<!-- fnl-router depth=MIN trigger=none add=security -->"
         self.assertEqual(self.route(2, "security")[:2], (0, ["claude agent capability"]))
 
+    def test_grouped_unit_routes_after_counted_rework_with_a_rewritten_body(self):
+        import project_store
+        self.repo.commit({"AGENTS.md": "# Instructions\n"})
+        project_store.write_setting(self.repo.root, "unit-review", "light")
+        unit = self.repo.unit(2, {"code.py": "unit\n"})
+        unit["body"] = "Rewritten description"
+        unit["comments"] = [gate_comment(gate_report("ui", "REWORK", unit["baseRefOid"]))]
+        self.assertEqual(self.route(2, "code"), (0, ["claude agent capability"], ""))
+
+    def test_routes_a_version_with_301_changed_files(self):
+        self.repo.commit({f"file{i}.py": "line\n" for i in range(301)})
+        self.repo.release([])
+        self.repo.receipt()
+        self.assertEqual(self.route(1, "security")[:2], (0, ["claude agent capability"]))
+
+    def test_route_prints_the_known_pull_request_read_failure(self):
+        self.repo.unit(2, {"code.py": "unit\n"})["comments"] = None
+        self.assertEqual(self.route(2, "code"), (2, [], "cannot route: incomplete pull request data\n"))
+
     def test_rounds_use_every_part_as_one_security_baseline(self):
         head, parts, _, ledger = self.repo.security_fix()
         release = self.repo.release(parts[:])

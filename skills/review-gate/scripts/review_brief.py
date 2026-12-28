@@ -104,17 +104,9 @@ def earlier_findings(pr, can_write, kind, part=None):
     return found
 
 
-def changes(repo, base, head):
-    """(files, merge base, commits) from the compare read `merge_check.compare` makes, with its checks."""
-    data = json.loads(mc.gh("api", f"repos/{repo}/compare/{base}...{head}"))
-    files = data.get("files")
-    if not isinstance(files, list) or len(files) >= mc.COMPARE_CAP:
-        raise mc.Unknown("the compare API did not list every changed file")
-    merge_base = (data.get("merge_base_commit") or {}).get("sha")
-    if not isinstance(merge_base, str) or not mc.SHA.fullmatch(merge_base):
-        raise mc.Unknown("the compare API gave no merge base")
-    commits = data.get("commits")
-    return files, merge_base, commits if isinstance(commits, list) else None
+def changes(repo, base, head, number=None):
+    """(files, merge base, commits) from the gate's comparison."""
+    return mc.compare_data(repo, base, head, number)
 
 
 def kinds_by_entry(files, read, mode, *, static_diagrams=False):
@@ -131,16 +123,16 @@ def version_changes(root, pr):
     """Use the local release diff, including versions larger than the host's comparison limit."""
     with mc.release_objects(root) as git:
         files, base = mc.local_compare(git, pr)
-        by_path = {entry["filename"]: entry for entry in files}
+        sides = mc.local_sides(files)
         static_diagrams = mc.changes_diagrams(files) and mc.diagram_policy_at(pr["baseRefOid"], git=git)
 
         def read(path, side):
             try:
-                return git.run("cat-file", "blob", by_path[path][side][1])[1].decode("utf-8")
+                return git.run("cat-file", "blob", sides[path, side][1])[1].decode("utf-8")
             except UnicodeError:
                 return None
 
-        entries = kinds_by_entry(files, read, lambda path, side: by_path[path][side][0], static_diagrams=static_diagrams)
+        entries = kinds_by_entry(files, read, lambda path, side: sides[path, side][0], static_diagrams=static_diagrams)
         raw = git.run("log", "--reverse", f"--max-count={COMMITS_CAP}", "--format=%H%x00%s",
                       f"{base}..{pr['headRefOid']}")[1].decode("utf-8", "replace")
     commits = []
@@ -547,14 +539,10 @@ def main(argv=None):
             required = mc.version_floor(file_kinds, uncovered)
             reasons = ["version coverage"]
         else:
-            files, merge_base, commits = changes(args.repo, pr.get("baseRefOid"), args.head)
-            refs, modes = {"base": merge_base, "head": args.head}, {}
+            files, merge_base, commits = changes(args.repo, pr.get("baseRefOid"), args.head, args.number)
+            refs = {"base": merge_base, "head": args.head}
             static_diagrams = mc.changes_diagrams(files) and mc.diagram_policy_at(pr.get("baseRefOid"), repo=args.repo)
-
-            def file_mode(path, side):
-                if side not in modes:
-                    modes[side] = mc.tree_modes(args.repo, refs[side])
-                return modes[side].get(path)
+            file_mode = mc.comparison_mode(args.repo, files, refs)
 
             def read(path, side):
                 return mc.file_at(args.repo, path, refs[side])

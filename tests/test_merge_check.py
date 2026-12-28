@@ -36,6 +36,51 @@ class TiedCommitParsingTest(unittest.TestCase):
         self.assertIn("1 agent commits have neither a dispatch nor a keep: " + head[:12], note)
 
 
+class CappedCompareTest(unittest.TestCase):
+    def setUp(self):
+        self.files = [{"filename": f"file{i}.py", "status": "added"} for i in range(301)]
+
+    def test_local_objects_supply_the_complete_diff_with_modes(self):
+        repo = VersionRepository(self, {"old.tsx": "export default 1;\n"})
+        base = repo.base
+        repo.git("mv", "old.tsx", "view.tsx")
+        head = repo.commit({entry["filename"]: "line\n" for entry in self.files[:-1]})
+        data = {"files": self.files[:300], "merge_base_commit": {"sha": base}}
+        with patch.object(Path, "cwd", return_value=repo.root), patch.object(mc, "gh") as gh:
+            gh.return_value = json.dumps(data)
+            files, merge_base = mc.compare(repo.slug, base, head, "2")
+            gh.assert_called_once_with("api", f"repos/{repo.slug}/compare/{base}...{head}")
+        self.assertEqual((len(files), merge_base), (301, base))
+        renamed = next(entry for entry in files if entry["filename"] == "view.tsx")
+        blob = repo.git("rev-parse", f"{head}:view.tsx")
+        self.assertEqual(renamed, {"filename": "view.tsx", "previous_filename": "old.tsx", "status": "renamed",
+                                   "base": ("100644", blob), "head": ("100644", blob)})
+
+    def read_hosted(self, pages, *, final_head=HEAD, final_base=BASE, final_count=301):
+        repo, number = "acme/demo", "7"
+        data = {"files": self.files[:300], "merge_base_commit": {"sha": OLD}}
+        pull = {"changed_files": 301, "base": {"sha": BASE}, "head": {"sha": HEAD}}
+        final = {"changed_files": final_count, "base": {"sha": final_base}, "head": {"sha": final_head}}
+        endpoint = f"repos/{repo}/pulls/{number}"
+        with patch.object(mc, "gh", side_effect=map(json.dumps, (data, pull, pages, final))) as gh:
+            try:
+                return mc.compare(repo, BASE, HEAD, number)
+            finally:
+                self.assertIn((("api", f"{endpoint}/files?per_page=100", "--paginate", "--slurp"), {}), gh.call_args_list)
+
+    def test_paginated_files_supply_all_301_when_objects_are_missing(self):
+        pages = [self.files[i:i + 100] for i in range(0, 301, 100)]
+        self.assertEqual(self.read_hosted(pages), (self.files, OLD))
+
+    def test_incomplete_or_moved_pull_request_is_refused(self):
+        pages = [self.files[i:i + 100] for i in range(0, 301, 100)]
+        for listed, moved in ((pages[:-1], {}), (pages[:-1] + [pages[0][:1]], {}),
+                              (pages, {"final_head": OLD}), (pages, {"final_base": OLD}),
+                              (pages, {"final_count": 300})):
+            with self.subTest(moved=moved, lengths=[len(page) for page in listed]), self.assertRaises(mc.Unknown):
+                self.read_hosted(listed, **moved)
+
+
 class VersionFlowTest(unittest.TestCase):
     def setUp(self):
         self.repo = VersionRepository(self)
@@ -245,27 +290,52 @@ class VersionFlowTest(unittest.TestCase):
                 unit["comments"] = []
                 self.assert_gate(1, "BLOCK code review", number)
 
-    def test_open_rework_of_any_kind_withholds_a_light_merge(self):
+    def test_open_rework_of_any_kind_keeps_a_rewritten_unit_large(self):
         self.light_settings()
         unit = self.repo.unit(2, {"code.py": "unit\n"})
+        unit["body"] = "Rewritten description"
         unit["statusCheckRollup"] = [{"name": "build", "conclusion": "SUCCESS"}]
         comments = {
-            "current head": comment(report("ui", "REWORK", unit["headRefOid"]), cid=101),
-            "unresolved earlier head": comment(marker("security", "REWORK", unit["baseRefOid"]), cid=102),
+            "ui": comment(report("ui", "REWORK", unit["headRefOid"]), cid=101),
+            "security": comment(marker("security", "REWORK", unit["baseRefOid"]), cid=102),
         }
-        for position, blocked in comments.items():
-            with self.subTest(position=position):
+        for kind, blocked in comments.items():
+            with self.subTest(kind=kind):
                 unit["comments"] = [blocked]
+                self.assert_gate(0, f"Large light unit (counted {kind} REWORK)", 2, ("--kinds",))
                 status, out = self.gate(2)
-                self.assertEqual(status, 0, out)
-                self.assertIn("MERGE OK: merge pinned", out)
+                self.assertEqual(status, 1, out)
+                self.assertIn("BLOCK code review", out)
                 self.assertNotIn("LIGHT UNIT MERGE OK", out)
-                self.assertIn("open review findings", out)
 
         unit["comments"] = [comment(report("ui", "REWORK", unit["baseRefOid"]), cid=101),
-                            comment(report("ui", "APPROVE", unit["headRefOid"], rulings=[ruling(101)]),
-                                    at="2026-11-02T02:00:00Z")]
+                            comment(report("ui", "APPROVE", unit["headRefOid"]), at="2026-11-02T01:30:00Z")]
+        self.assert_gate(0, "Large light unit (counted ui REWORK)", 2, ("--kinds",))
+        unit["comments"].append(comment(report("ui", "APPROVE", unit["headRefOid"], rulings=[ruling(101)]),
+                                        at="2026-11-02T02:00:00Z"))
+        self.assert_gate(0, "Tiny light unit", 2, ("--kinds",))
         self.assert_gate(0, "LIGHT UNIT MERGE OK", 2)
+
+    def test_edited_and_non_writer_rework_do_not_raise_a_unit(self):
+        self.light_settings()
+        unit = self.repo.unit(2, {"code.py": "unit\n"})
+        body = report("code", "REWORK", unit["headRefOid"])
+        unit["comments"] = [comment(body, edited=True), comment(body, who="visitor")]
+        with patch.object(mc, "permission", side_effect=lambda repo, who: who in WRITERS):
+            self.assert_gate(0, "Tiny light unit", 2, ("--kinds",))
+
+    def test_unreadable_comments_withhold_the_light_unit_level(self):
+        self.light_settings()
+        unit = self.repo.unit(2, {"code.py": "unit\n"})
+        for comments in (None, [{}] * mc.PAGE):
+            with self.subTest(unreadable=comments is None):
+                unit["comments"] = comments
+                with patch.object(mc, "compare", return_value=([{"filename": "code.py", "status": "modified"}],
+                                                                unit["baseRefOid"])):
+                    status, out = self.gate(2, "--kinds")
+                self.assertEqual(status, 0, out)
+                self.assertIn("kinds: code", out)
+                self.assertNotIn("Tiny light unit", out)
 
     def test_unreviewed_light_unit_stays_uncovered_in_version(self):
         self.light_settings()

@@ -51,6 +51,23 @@ class ReviewBriefTestCase(unittest.TestCase):
         self.enterContext(patch.object(sys, "dont_write_bytecode", True))
 
 
+class CappedBriefTest(ReviewBriefTestCase):
+    def test_complete_local_comparison_keeps_the_compare_commit_subjects(self):
+        from tests.merge_check_fixture import VersionRepository
+
+        repo = VersionRepository(self)
+        names = [f"file{i}.py" for i in range(301)]
+        head = repo.commit(dict.fromkeys(names, "line\n"))
+        payload = compare(names[:300])
+        payload["merge_base_commit"] = {"sha": repo.base}
+        with patch.object(mc, "gh", return_value=json.dumps(payload)) as gh, \
+                patch.object(Path, "cwd", return_value=repo.root):
+            files, base, commits = rb.changes(repo.slug, repo.base, head, "7")
+        self.assertEqual({entry["filename"] for entry in files}, set(names))
+        self.assertEqual((base, commits), (repo.base, payload["commits"]))
+        gh.assert_called_once()
+
+
 class BriefTest(ReviewBriefTestCase):
     def run_brief(self, names, kinds, comments=(), fams=None, host="", carry=None, changes=10, data=None, head=HEAD,
                   rounds=None, extra=(), base_context=None):
