@@ -60,9 +60,12 @@ def exited(pid, deadline):
         with closing(select.kqueue()) as queue:
             watch = select.kevent(pid, select.KQ_FILTER_PROC, select.KQ_EV_ADD, select.KQ_NOTE_EXIT)
             try:
-                return bool(queue.control([watch], 1, max(0, deadline - time.monotonic())))
+                timeout = None if deadline is None else max(0, deadline - time.monotonic())
+                return bool(queue.control([watch], 1, timeout))
             except ProcessLookupError:  # it has already ended
                 return True
+    if deadline is None:
+        return os.waitid(os.P_PID, pid, os.WEXITED | os.WNOWAIT) is not None
     while os.waitid(os.P_PID, pid, os.WEXITED | os.WNOHANG | os.WNOWAIT) is None:
         if time.monotonic() >= deadline:
             return False

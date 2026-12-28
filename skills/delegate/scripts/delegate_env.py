@@ -57,7 +57,7 @@ class Refused(ValueError):
     """A refusal this script raises itself; the message is a fixed text without any value from the run."""
 
 
-class AttemptInterrupted(Exception):
+class AttemptInterrupted(BaseException):
     """Unwind the process wait so the retry path can end the group and flush its log."""
 
 
@@ -183,14 +183,18 @@ def open_run_logs(family, ident, start, launch):
     return {'stdout': output, 'stderr': errors}
 
 
-def stop_group(child, *, hard_cap):
+def stop_group(child, *, hard_cap, unreaped=False):
     """Keep the leader unreaped throughout the grace period so its group id cannot be reused."""
     try:
-        if child.poll() is not None or os.getpgid(child.pid) != child.pid:
+        if not unreaped and (child.poll() is not None or os.getpgid(child.pid) != child.pid):
             return False
         os.killpg(child.pid, signal.SIGTERM)
     except ProcessLookupError:
         return False
+    except PermissionError:
+        if unreaped and sandbox_self_test.exited(child.pid, time.monotonic()):
+            return False  # macOS can refuse a group with only its exited leader left.
+        raise
     time.sleep(10)
     if hard_cap:
         try:
@@ -209,7 +213,7 @@ def stop_group(child, *, hard_cap):
     return True
 
 
-def watch_load(child, guard, deadline):
+def watch_load(child, guard, deadline, *, preserve_pid=False):
     """Watch until exit or the cap. A failed load sample disables only the load guard."""
     import math
     limit = None
@@ -221,7 +225,7 @@ def watch_load(child, guard, deadline):
                 configured, window = guard
                 limit = 4 * cores if configured is None else configured
     above_since = None
-    while child.poll() is None:
+    while not (sandbox_self_test.exited(child.pid, time.monotonic()) if preserve_pid else child.poll() is not None):
         now = time.monotonic()
         if deadline is not None and now >= deadline:
             return 'hard_cap' if stop_group(child, hard_cap=True) else None
@@ -245,6 +249,10 @@ def watch_load(child, guard, deadline):
             break
         if deadline is not None:
             wake = min(wake, deadline)
+        if preserve_pid:
+            if sandbox_self_test.exited(child.pid, wake):
+                break
+            continue
         try:
             child.wait(timeout=max(0, wake - time.monotonic()))
             break
@@ -872,7 +880,7 @@ def main():
                 if watching:
                     raise AttemptInterrupted
 
-        def run_attempt(command, logs):
+        def run_attempt(command, logs, *, before_reap=None):
             nonlocal launched, deadline, watching
             if interrupted is not None:
                 return None
@@ -900,16 +908,24 @@ def main():
                                              env=run_env.environment(source={}), stdin=subprocess.DEVNULL,
                                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             try:
+                preserve_pid = before_reap is not None and signal.getsignal(signal.SIGCHLD) == signal.SIG_DFL
                 try:
                     watching = retry_options is not None
                     if interrupted is not None:
                         raise AttemptInterrupted
-                    stopped = watch_load(child, guard, deadline)
+                    if preserve_pid:
+                        stopped = watch_load(child, guard, deadline, preserve_pid=True)
+                        if stopped is None and child.returncode is None:
+                            sandbox_self_test.exited(child.pid, None)
+                            before_reap(child)
+                    else:
+                        stopped = watch_load(child, guard, deadline)
                     return child.wait(), stopped
                 finally:
                     watching = False
             except AttemptInterrupted:
-                stop_group(child, hard_cap=True)
+                if child.returncode is None:
+                    stop_group(child, hard_cap=True, unreaped=preserve_pid)
                 child.wait()
                 return 128 + interrupted, None
             finally:
@@ -925,24 +941,37 @@ def main():
             retry = None
             capture = sandbox.temporary / ('claude-result-' + secrets.token_hex(8))
             flags = os.O_RDWR | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
+
+            def prepare_retry(child):
+                nonlocal retry
+                first.seek(0)
+                raw = first.read(log_scan.sp.MAX_BYTES + 1)
+                if len(raw) > log_scan.sp.MAX_BYTES:
+                    return
+                with suppress(DecimalException):
+                    retry = retry_command(argv, retry_options, sandbox_self_test.result(raw, parse_float=Decimal))
+                if retry is None or (deadline is not None and time.monotonic() >= deadline):
+                    return
+                # Pin the group id using the exited leader until the last signal is sent.
+                from agent_processes import group_load
+                with suppress(Exception):  # If sampling fails, still end the group.
+                    if group_load(child.pid)[0] is None:
+                        return
+                stop_group(child, hard_cap=True, unreaped=True)
+
             with ExitStack() as handlers, os.fdopen(os.open(capture, flags, 0o600), 'w+b') as first:
                 capture.unlink()  # only the open descriptor holds attempt output
                 for signum in (signal.SIGTERM, signal.SIGHUP):
                     handlers.callback(signal.signal, signum, signal.signal(signum, interrupt))
                 try:
-                    code, stopped = run_attempt(argv, {**child_logs, 'stdout': first}) or (128 + interrupted, None)
-                    if stopped is None and 0 <= code < 128:
-                        first.seek(0)
-                        raw = first.read(log_scan.sp.MAX_BYTES + 1)
-                        if len(raw) <= log_scan.sp.MAX_BYTES:
-                            with suppress(DecimalException):
-                                result = sandbox_self_test.result(raw, parse_float=Decimal)
-                                retry = retry_command(argv, retry_options, result)
+                    code, stopped = run_attempt(argv, {**child_logs, 'stdout': first},
+                                                before_reap=prepare_retry) or (128 + interrupted, None)
                 finally:
                     first.seek(0)
                     shutil.copyfileobj(first, output)
                     output.flush()
-                if (retry is not None and interrupted is None and (deadline is None or time.monotonic() < deadline)
+                if (retry is not None and stopped is None and 0 <= code < 128 and interrupted is None
+                        and (deadline is None or time.monotonic() < deadline)
                         and sandbox_self_test.renew(sandbox, claude_launch, outside, label=claude_install, deadline=deadline)
                         and (deadline is None or time.monotonic() < deadline)):
                     first.seek(0)
