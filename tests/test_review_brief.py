@@ -102,7 +102,9 @@ class BriefTest(ReviewBriefTestCase):
         rules = text.split("## Fixed rules\n", 1)[1].split("## Coordinator notes", 1)[0]
         self.assertIn('.finolabs/briefs/review-body.md', rules)
         self.assertIn('python3 -I "$REVIEW_GATE_DIR/scripts/post_review.py" 7 --body-brief review-body.md', rules)
-        self.assertIn('Without a tool that may write files, pass the same report once through a here-document with a quoted delimiter from the checkout root: `python3 -I "$REVIEW_GATE_DIR/scripts/post_review.py" 7 --body-stdin <<\'REVIEW\'`.', rules)
+        self.assertIn(f"--body-stdin <<'FNL_END_{HEAD[:12]}'", rules)
+        self.assertIn("no report line may equal the delimiter", rules)
+        self.assertNotIn("--body-stdin <<'REVIEW'", rules)
         self.assertIn('correct the draft and run the same command once more', rules)
         self.assertIn('Report any other failure', rules)
         self.assertNotIn('--body-file', rules)
@@ -419,14 +421,15 @@ class BriefTest(ReviewBriefTestCase):
         self.assertEqual(self.lint(text.replace("\n\n## Need", "\nStage: version-security\n\n## Need", 1)), [])
 
     def test_part_brief_passes_handoff_lint_as_printed(self):
-        data = dict(pr(comments=[]), baseRefOid=OLD, baseRefName="main", headRefName="dev/v1.2.3",
+        head = "d" * 40
+        data = dict(pr(comments=[]), headRefOid=head, baseRefOid=OLD, baseRefName="main", headRefName="dev/v1.2.3",
                     isCrossRepository=False, isDraft=False)
         other = "scripts/other.py"
         entries = [(name, {"code"}) for name in (CODE_FILE, other)]
         with patch.multiple(mc, release_context=lambda *_: (Path.cwd(), False), default_branch=lambda *_: "main"), \
              patch.multiple(rb, release_brief_stage=lambda *_: ("version-security", 1, None),
                             version_changes=lambda *_: ([], entries, [])):
-            code, text = self.run_brief([CODE_FILE, other], "code", data=data,
+            code, text = self.run_brief([CODE_FILE, other], "code", data=data, head=head, carry=[head],
                                         extra=("--part", "2/4", "--paths", CODE_FILE))
         self.assertEqual(code, 0, text)
         self.assertIn("Stage: version-security", text)
@@ -434,7 +437,9 @@ class BriefTest(ReviewBriefTestCase):
         self.assertIn(rb.literal(CODE_FILE), text)
         self.assertNotIn(other, text)
         self.assertIn("Reviewer: <family> model=<routed model> part=2/4", text)
-        self.assertIn('Without a tool that may write files, pass the same report once through a here-document with a quoted delimiter from the checkout root: `python3 -I "$REVIEW_GATE_DIR/scripts/post_review.py" 7 --body-stdin <<\'REVIEW\'`.', text)
+        self.assertIn(f"--body-stdin <<'FNL_END_{head[:12]}'", text)
+        self.assertIn("no report line may equal the delimiter", text)
+        self.assertNotIn("--body-stdin <<'REVIEW'", text)
         self.assertEqual(brief_check.lint(text, "review-part.md"), [])
 
     def test_paths_are_rendered_as_data_literals(self):

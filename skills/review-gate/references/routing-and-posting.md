@@ -44,7 +44,7 @@ This creates an owner-only run folder under the canonical data root and an empty
 python3 -I <skill folder>/scripts/post_review.py 31 --body-file <created body.md>
 ```
 
-Without a tool that may write files, pass the report once through a here-document with a quoted delimiter to `post_review.py 31 --body-stdin` from the checkout root. Do not broaden the reviewer's tools silently (advisory, agent judgment).
+Without a tool that may write files, pass the report once through a here-document with a quoted delimiter unique to the head that no line of the report equals, to `post_review.py 31 --body-stdin` from the checkout root. Do not broaden the reviewer's tools silently (advisory, agent judgment).
 
 Only the PR number is positional. Options: `--body-file`, `--body-stdin`, `--body-brief` and `--dispatch <id>`. The script derives the repository from the checkout's `origin` GitHub remote; `--repo`, `--web`, `--edit-last` and abbreviated flags are rejected. GitHub SSH and HTTPS remotes are accepted; other hosts and credential-bearing URLs are refused. See [Posting safeguards](posting-safeguards.md) if diagnosing remote or sandbox refusal.
 

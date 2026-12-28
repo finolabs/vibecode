@@ -428,7 +428,7 @@ def brief(pr, kinds, entries, files, commits, can_write, text, version_root=None
             "", "```sh",
             f'python3 -I "$REVIEW_GATE_DIR/scripts/post_review.py" {number} --body-brief review-body.md', "```", "",
             "- Without a tool that may write files, pass the same report once through a here-document with a quoted "
-            f'delimiter from the checkout root: `python3 -I "$REVIEW_GATE_DIR/scripts/post_review.py" {number} --body-stdin <<\'REVIEW\'`.',
+            f'delimiter from the checkout root: `python3 -I "$REVIEW_GATE_DIR/scripts/post_review.py" {number} --body-stdin <<\'FNL_END_{head[:12]}\'`; no report line may equal the delimiter.',
             "- If the refusal lists missing or extra finding IDs, correct the draft and run the same command once more. "
             "Report any other failure, or a refusal after the retry.",
             "", "## Coordinator notes", "(what the pull request changes and where to look first)"]
