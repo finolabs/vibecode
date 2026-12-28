@@ -156,7 +156,7 @@ class VersionFlowTest(unittest.TestCase):
         self.assert_gate(1, "BLOCK checks", 2)
         with patch.object(mc, "local_receipt", return_value=(True, "passed")) as receipt:
             self.assert_gate(0, "LIGHT UNIT MERGE OK", 2)
-            receipt.assert_called_with(unit["headRefOid"], self.repo.slug)
+            receipt.assert_called_with(unit["headRefOid"], self.repo.slug, base=unit["baseRefOid"])
             unit["body"] = "<!-- fnl-router depth=MIN trigger=none add=code -->"
             self.assert_gate(1, "BLOCK code review", 2)
             unit["body"] = ""
@@ -1513,7 +1513,7 @@ class ReviewRoundsTest(unittest.TestCase):
         with patch.object(mc, "gh", return_value=json.dumps(data)), \
                 patch.object(mc, "adoption_at", return_value=(False, False)), \
                 patch.object(mc, "permission", side_effect=lambda repo, who: who in WRITERS), \
-                patch.object(mc, "local_receipt", lambda head, repo: None), \
+                patch.object(mc, "local_receipt", lambda head, repo, *, base: None), \
                 patch.object(mc, "auto_merge_setting", return_value=("on", "project")), \
                 patch.object(mc, "compare", return_value=([{"filename": "x.py", "status": "modified"}], OLD)), \
                 patch.object(mc, "required_kinds", return_value=({"code", "security"}, [])), \

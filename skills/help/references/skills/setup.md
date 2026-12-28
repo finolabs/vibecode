@@ -66,7 +66,7 @@ Run `/setup` for your account or `/setup project` in the repository and choose A
 | Project Git | Updates local excludes and config, removes selected shared ignores and repairs eligible hooks. | `git_setup.py report`. | Choose which Git changes to preview and approve each separately. |
 | Agent skills block | Gives agents this repository's plugin and workflow instructions. | The current block in the repository's instruction file. | Ask to update the block and approve the preview. |
 | Project workflow | Tells the agent where the repository keeps plans and task progress. | Detected workflows and the current Agent skills block. | Choose the workflow when setup finds more than one and approve the block. |
-| Repository checks | Records the commands that verify this repository. | `checks_setup.py show`. | Add, drop or reorder the proposed checks and approve the settings table. |
+| Repository checks | Records the commands that verify this repository. | `checks_setup.py show` and the doctor warning when the list has no recognized test command. | Add, drop or reorder the proposed checks and approve the settings table. |
 | Local receipt | Lets an approved local check run count for the tested commit. | The receipt mode in `checks_setup.py show`. | Choose whether to use the local receipt and approve the settings table. |
 | Merge-tree budget | Runs a selected budget check against the proposed merge result. | The marked checks in `checks_setup.py show`. | Name the check or ask to disable the mode, then approve the settings table. |
 | Parallel runs and family caps | Limits concurrent runs in the repository and per family. | `parallel_slots.py check-config`. | Give the overall limit and any family caps, then approve the settings table. |

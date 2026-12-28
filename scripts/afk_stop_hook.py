@@ -3,12 +3,13 @@
 so the turn ends as usual.
 
 Only while a valid, unexpired away lease exists and FNL_AFK_STOP is not off, it sends the agent back once with one
-fixed reason when its turn ends. It lets the stop through when the host says a stop hook already continued this turn
+fixed reason when its turn ends. When the repository registry names a coordinator, only that session is held.
+An absent or unreadable registry leaves the default hold in place. It lets the stop through when the host says a stop hook already continued this turn
 (`stop_hook_active`), when the lease log holds an `idle` record of this session written since its previous stop whose
 repository digest is the hook input `cwd`'s repository and whose queue revision is that repository's current one
 (docs/specs/afk-goals.md B: a `parked` record closes an item, not the turn), when the lease lets no action run any
 more (judged as `afk.py check` judges it: a setup change after the lease started counts; Lease hours is the only
-limit), and on any error. It reads only the lease, the lease log, the integer `revision` of that repository's queue,
+limit), and on other errors. It reads the lease, lease log, repository registry, local Git metadata, the queue revision,
 the setup that `check` reads and the hook's `session_id`, `hook_event_name`, `stop_hook_active` and `cwd`; it keeps
 one mark per session (a hash of its id and the time of its last stop, no content) and sends nothing anywhere.
 """
@@ -110,6 +111,15 @@ def lease_over(current):
         return afk.lease_over(folder, current)
 
 
+def other_coordinator(repository, session):
+    try:
+        entry = afk_module().repo_registry.snapshot().get(repository)
+        coordinator = entry['coordinator'] if entry else None
+        return coordinator is not None and (coordinator['host'], coordinator['session']) != ('claude-code', session)
+    except (ImportError, OSError, ValueError, TypeError, RecursionError):
+        return False  # An unreadable registry keeps the lease's existing stop rule.
+
+
 def main():
     try:
         signal.signal(signal.SIGALRM, lambda *_: os._exit(0))
@@ -140,8 +150,9 @@ def main():
             return 0
 
         current = time.time()
-        lease = away_lease.covered_lease(cwd, current)
-        if lease is None:
+        lease = away_lease.live_lease(current)
+        repository = away_lease.covered_repository(lease, cwd)
+        if repository is None or other_coordinator(repository, session):
             return 0
         name = session_hash(session)
         previous = read_mark(name)

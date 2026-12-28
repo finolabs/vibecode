@@ -33,19 +33,20 @@ OPERATORS = (";", "&&")  # the only separators whose last command decides the sh
 NOT_A_MERGE = ("--auto", "--disable-auto", "--help", "-h")
 EXIT_KEYS = ("exit_code", "exitCode", "returnCode", "return_code")
 MAX_COMMAND = 8192  # longer command text is not tested at all
-LINE = ("fnl: a pull request merged; merged worktrees of finished delegated runs are being removed in the "
-        "background (ledger.py clean-worktrees shows them); for a worktree you made yourself, run "
-        "worktree_sweep.py list and, when a candidate, the two git commands it prints; if it closed a spec, "
-        "story or large pull request, rename the session for its next work (tidy Titles) (advisory).")
-MANUAL_LINE = ("fnl: a pull request merged; automatic worktree cleanup is off here (FNL_WORKTREE_CLEAN=manual), so "
-               "ledger.py clean-worktrees removes the merged worktrees of finished delegated runs by hand; for a "
-               "worktree you made yourself, run worktree_sweep.py list and, when a candidate, the two git commands "
-               "it prints; if it closed a spec, story or large pull request, rename the session for its next work "
-               "(tidy Titles) (advisory).")
-OFF_LINE = ("fnl: a pull request merged; worktree cleanup is switched off here (FNL_WORKTREE_CLEAN=off), so "
-            "nothing removes merged worktrees; run worktree_sweep.py list and, when a candidate, the two git "
-            "commands it prints; if it closed a spec, story or large pull request, rename the session for its next "
-            "work (tidy Titles) (advisory).")
+LINE = ("fnl: a pull request merged. Finished delegated worktrees are being cleaned in the background "
+        "(ledger.py clean-worktrees lists them). For your worktree, run worktree_sweep.py list and the two Git "
+        "commands for a candidate. Rename the session after closing a spec, story or large pull request "
+        "(tidy Titles, advisory). Ask the user once what to do with a worktree kept after its pull request merged, "
+        "and say why it was kept (advisory).")
+MANUAL_LINE = ("fnl: a pull request merged. With FNL_WORKTREE_CLEAN=manual, run ledger.py clean-worktrees for "
+               "finished delegated runs. For your worktree, run worktree_sweep.py list and the two Git commands "
+               "for a candidate. Rename the session after closing a spec, story or large pull request "
+               "(tidy Titles, advisory). Ask the user once what to do with a worktree kept after its pull request "
+               "merged, and say why it was kept (advisory).")
+OFF_LINE = ("fnl: a pull request merged. FNL_WORKTREE_CLEAN=off keeps worktrees. Run worktree_sweep.py list and "
+            "the two Git commands for a candidate. Rename the session after closing a spec, story or large pull "
+            "request (tidy Titles, advisory). Ask the user once what to do with a worktree kept after its pull "
+            "request merged, and say why it was kept (advisory).")
 LEDGER = Path(__file__).resolve().parent.parent / "skills" / "delegate" / "scripts" / "ledger.py"
 
 

@@ -41,7 +41,8 @@ When the current checkout's repository has the local-receipt mode on (in its
 approved check file, set only by setup), Lightweight CI's receipt written by
 verify's `checks.py run` is required (review-merge-throughput part C3): it
 matches only when its repository code, head and check-list digest all match
-this checkout's repository, the pull request head and the current list. A
+this checkout's repository, the pull request head and the current list. A receipt
+with checks that failed before also requires the pull request's current base. A
 missing or mismatched receipt blocks even when hosted checks passed (the line
 names why); a matching one stands in for hosted checks that are missing or not
 passing, except while they are still running, with --auto-merge (which also
@@ -886,7 +887,7 @@ def checkout_origin(root):
     return found.pop() if len(found) == 1 else None
 
 
-def local_receipt(head, repo):
+def local_receipt(head, repo, *, base=None):
     """None when the current checkout's repository has the local-receipt mode off (or it cannot be read), or when
     its effective `origin` names another github.com repository (the mode is that repository's, not `repo`'s);
     else (matched, reason). The receipt is consulted only when the checkout's `origin` is `repo` (owner/name,
@@ -909,7 +910,7 @@ def local_receipt(head, repo):
             return None  # another repository's checkout: its mode does not apply to `repo`; hosted checks decide
         if target is None or origin is None:
             return False, f"checkout is not {repo}"
-        return checks_list.receipt_status(code, head, root=root)
+        return checks_list.receipt_status(code, head, root=root, base=base)
     except (ImportError, OSError, ValueError, TypeError, KeyError, UnicodeError, RecursionError):
         return None
 
@@ -1156,6 +1157,10 @@ def unit_checks(pr, auto=False, carried=False):
     return checks(pr, True, carried) if passed else (passed, detail)
 
 
+def receipt_baseline_note(reason):
+    return "" if reason == "matches" else f"; {reason}"
+
+
 def light_unit_checks(pr, repo, root, level, files, merge_base, receipt_reader, *, hosted_only=False):
     """Require positive evidence and keep a failing or pending hosted check blocking."""
     rollup = pr.get("statusCheckRollup")
@@ -1170,9 +1175,9 @@ def light_unit_checks(pr, repo, root, level, files, merge_base, receipt_reader, 
     if hosted or hosted_only:
         return hosted, detail
     head = pr["headRefOid"]
-    receipt = receipt_reader(head, repo) if receipt_reader is not None else None
+    receipt = receipt_reader(head, repo, base=pr.get("baseRefOid")) if receipt_reader is not None else None
     if receipt is not None and receipt[0] is True:
-        return True, f"local receipt ({head[:12]}) of the approved check list"
+        return True, f"local receipt ({head[:12]}) of the approved check list" + receipt_baseline_note(receipt[1])
     if level != "Tiny":
         from test_summary import checkout_code
         code = checkout_code(str(root))
@@ -1217,12 +1222,12 @@ def version_tests(root, hosted, pr, files, merge_base, *, auto=False):
     if not auto and reason == NO_RECEIPT:
         head = pr["headRefOid"]
         try:
-            local = checks_list.receipt_status(code, head, root)
+            local = checks_list.receipt_status(code, head, root, base=pr.get("baseRefOid"))
         except (OSError, ValueError, TypeError, RecursionError):
             return "unknown", "the local check list receipt could not be read"
         if local is not None:
             if local[0]:
-                return "clean", f"local receipt ({head[:12]}) of the approved check list"
+                return "clean", f"local receipt ({head[:12]}) of the approved check list" + receipt_baseline_note(local[1])
             detail += f"; local receipt: {local[1]}"
     return "missing", detail
 
@@ -1753,6 +1758,7 @@ def evaluate(pr, can_write, lane_ok=None, *, adopted, independent=False, familie
     else:
         ok = False
         lines.append("BLOCK author lacks write access and no owner approved this head")
+    found = None
     if mode == "unit":
         passed, detail = light_check() if light_check is not None else unit_checks(pr, auto, carried)
     elif mode == "version":
@@ -1795,6 +1801,8 @@ def evaluate(pr, can_write, lane_ok=None, *, adopted, independent=False, familie
                 elif not need_success:
                     passed, detail = True, f"local receipt ({head[:12]})"
     ok = ok and passed
+    if found is not None and found[0] is True and found[1] not in detail:
+        detail += receipt_baseline_note(found[1])
     lines.append(f"{'ok   ' if passed else 'BLOCK'} checks: {detail}")
     gate = merge_tree(pr.get("baseRefOid"), head, repo) if merge_tree is not None else None
     if gate is not None:
@@ -2396,6 +2404,10 @@ def run_gate(args):
         context = release_context(args.repo)
         fields = FIELDS + PR_SCOPE + (",isCrossRepository,isDraft" if context else "")
         pr = read_pull_request(args.number, args.repo, fields, gh)
+
+        def receipt_at_base(head, repo):
+            return local_receipt(head, repo, base=pr.get("baseRefOid"))
+
         mode = version_mode(pr, args.repo, context)
         if not (args.kinds or args.lane) and args.ci_context is None:
             flow_note = release_flow_note(pr, args.repo) if mode is None else None
@@ -2532,7 +2544,7 @@ def run_gate(args):
 
         ok, lines = evaluate(pr, can_write, adopted=adopted, required=required, reasons=reasons,
                              independent=args.independent, families=families,
-                             local_receipt=None if mode == "unit" or args.ci_context is not None else local_receipt,
+                             local_receipt=None if mode == "unit" or args.ci_context is not None else receipt_at_base,
                              repo=args.repo, fallback_family=args.fallback_family, changed_files=changed_files,
                              blocked_ok=args.ci_context is not None, need_success=args.auto_merge,
                              carry=None if mode == "version" or light_level else carry,
