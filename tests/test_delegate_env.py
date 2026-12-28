@@ -197,6 +197,18 @@ class EndedLineTest(unittest.TestCase):
             self.assertEqual(self.run_wrapper('raise SystemExit(9)'), 125)
         self.assertEqual(err.getvalue(), 'delegate_env: refused\n')
 
+    def test_open_log_folder_names_the_fix_and_open_parent_is_accepted(self):
+        self.logs = self.home.parent / '.finolabs' / 'logs'
+        self.logs.mkdir(parents=True)
+        self.logs.parent.chmod(0o755)
+        self.logs.chmod(0o755)
+        with contextlib.redirect_stderr(io.StringIO()) as err:
+            self.assertEqual(self.run_wrapper('raise SystemExit(9)'), 125)
+        self.assertEqual(err.getvalue(), f'delegate_env: refused: {log_scan.FOLDER_REFUSED}\n')
+        self.assertIn('chmod 700', err.getvalue())
+        self.logs.chmod(0o700)
+        self.assertEqual(self.run_wrapper('raise SystemExit(9)'), 9)
+
     def test_save_log_routes_wrapper_refusal_to_the_error_file(self):
         self.starts['codex'].update(slug='synthetic-task', log_stem=log_scan.run_log_folder_key(self.logs))
         self.write_starts()

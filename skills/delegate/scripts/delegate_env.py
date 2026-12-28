@@ -40,6 +40,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import data_root as dr
 import load_guard_config
+from log_scan import FolderRefused
 import run_env
 import sandbox_policy
 import sandbox_self_test
@@ -1012,7 +1013,7 @@ def main():
         refused(error)
         print(sandbox_policy.refusal(error.cause), file=sys.stderr)
         return REFUSED
-    except (Refused, ProgramRefused) as refusal:
+    except (Refused, ProgramRefused, FolderRefused) as refusal:
         refused(refusal)
         print(f'delegate_env: refused: {refusal}', file=sys.stderr)
         return REFUSED
