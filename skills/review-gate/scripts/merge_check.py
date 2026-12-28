@@ -2118,9 +2118,10 @@ def unit_context(git, tree):
             for name, text in local_context(git, tree)}
 
 
-def unit_level(git, pr):
-    """None keeps the full policy, including when the base instructions cannot be read."""
+def unit_level(git, pr, can_write=None, *, history=None, reasons=None):
+    """None keeps the full policy when instructions or comments cannot be read."""
     from review_carry import Unreadable
+    from review_pr import kind_history
 
     if not isinstance(pr.get("body"), str):
         return None
@@ -2128,6 +2129,7 @@ def unit_level(git, pr):
     if isinstance(branch, str) and (test_fix_unit(pr, branch) or security_fix_unit(pr, branch)):
         return None
     try:
+        check_review_pages(pr.get("comments"))
         base, _ = release_refs(pr)
         context = unit_context(git, base)
         rules = {line for lines in context.values() for line in lines}
@@ -2141,8 +2143,20 @@ def unit_level(git, pr):
                 return None
     except (Unreadable, Unknown, OSError, ValueError, IndexError, StopIteration):
         return None
-    raised = re.search(r"^Unit review level: Large\r?$", pr["body"], re.MULTILINE)
-    return "Large" if raised else "Tiny"
+    if re.search(r"^Unit review level: Large\r?$", pr["body"], re.MULTILINE):
+        if reasons is not None:
+            reasons.append("pull request body")
+        return "Large"
+    if can_write is not None:  # Release stage checks open unit findings separately.
+        for kind in KIND_ORDER:
+            reports, _ = kind_history(pr["comments"], can_write, kind, eligible=history)
+            latest = max((report for report in reports if report["counted"]),
+                         key=lambda report: (report["created"], report["verdict"] == "REWORK"), default=None)
+            if latest and latest["verdict"] == "REWORK":
+                if reasons is not None:
+                    reasons.append(f"counted {kind} REWORK")
+                return "Large"
+    return "Tiny"
 
 
 def local_floor(git, files, *, static_diagrams=False):
@@ -2514,6 +2528,7 @@ def run_gate(args):
         coverage_lines = []
         full_run = None
         light_level = None
+        level_reasons = []
         light_check = None
         static_diagrams = False
         history = None if args.ci_context is not None else ledger_walk(args.repo) if mode else None
@@ -2538,8 +2553,9 @@ def run_gate(args):
 
             root = context[0]
             if unit_review(root)[0] == "light":
+                can_write = writer_check(args.repo, permission)
                 with release_objects(root) as git:
-                    light_level = unit_level(git, pr)
+                    light_level = unit_level(git, pr, can_write, history=history, reasons=level_reasons)
                     if light_level:
                         files_cache.append(local_compare(git, pr))
                         static_diagrams = (changes_diagrams(files_cache[0][0])
@@ -2564,7 +2580,10 @@ def run_gate(args):
                 return version_floor(file_kinds, uncovered), ["version coverage", *file_reasons]
             if light_level:
                 kinds, reasons = light_floor
-                return kinds - {"security"}, [f"{light_level} light unit", *reasons]
+                level = f"{light_level} light unit"
+                if level_reasons:
+                    level += f" ({level_reasons[0]})"
+                return kinds - {"security"}, [level, *reasons]
             try:
                 files = changed_files()
             except (Unknown, KeyError, ValueError, TypeError):
