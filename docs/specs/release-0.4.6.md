@@ -1,6 +1,8 @@
 # Release 0.4.6
 
-Status: in progress. The implementation pull requests through #769 are merged. Final documentation, release checks and reviews at the final head are open.
+Status: in progress
+
+The implementation pull requests through #769 are merged. Final documentation, release checks and reviews at the final head are open.
 
 ## Why 0.4.6
 
