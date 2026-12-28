@@ -21,7 +21,7 @@ import quota_probe as qp
 MARK = 'synthetic-output-mark'
 OK = {'type': 'result', 'is_error': False, 'result': MARK}
 LOGIN = {'type': 'result', 'is_error': True,
-         'result': MARK + ' API Error: 401 OAuth access token has expired'}
+         'result': 'API Error: 401 OAuth access token has expired ' + MARK}
 OTHER = {'type': 'result', 'is_error': True, 'result': MARK + ' API Error: 529 Overloaded'}
 
 # Each model call takes the next reply; the run itself (`a brief`) ends with exit 3.
@@ -364,11 +364,22 @@ while not Path('retry-started').exists() and time.monotonic() < deadline:
 
     def test_login_errors_and_verbose_output_are_recognised(self):
         for text in ('Not logged in · Please run /login', 'Failed to authenticate. API Error: 401 {}',
-                     'OAuth token revoked', '{"type":"authentication_error"}'):
+                     'OAuth token revoked', '{"type":"authentication_error"}',
+                     ' \tAPI Error:  invalid authentication credentials'):
             self.assertEqual(st.verdict(json.dumps(dict(LOGIN, result=text))), st.LOGIN, text)
+        self.assertEqual(st.verdict(json.dumps(dict(OTHER, errors=['  API Error: login expired']))), st.LOGIN)
+        self.assertEqual(st.verdict(json.dumps(dict(OTHER, api_error_status='401'))), st.LOGIN)
         self.assertIsNone(st.verdict(json.dumps([{'type': 'system'}, OK])))
         self.assertEqual(st.verdict(json.dumps([{'type': 'system'}, LOGIN])), st.LOGIN)
         self.assertEqual(st.verdict(None), st.OTHER)
+
+    def test_an_error_that_mentions_login_does_not_renew_or_retry(self):
+        failure = dict(OTHER, result='API Error: 529 while checking whether an OAuth token expired',
+                       errors=['request failed, diagnostic suggests run /login'])
+        code, rows, path, ended = self.run_with_log([(1, failure), (0, OK)])
+        self.assertEqual((code, ended['exit']), (1, 1))
+        self.assertEqual([row['inside'] for row in rows if row['kind'] == 'call'], [True])
+        self.assertEqual(json.loads(path.read_text()), failure)
 
     def test_each_install_has_its_own_result(self):
         other = self.home / '.claude-alt'

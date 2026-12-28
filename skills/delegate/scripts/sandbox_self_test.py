@@ -33,8 +33,10 @@ LIMIT = 64 * 1024
 LOGIN, OTHER = 'login blocked in the sandbox', 'self-test failed in the sandbox'  # causes of `sandbox_policy.CAUSES`
 PROMPT = quota_probe.CLAUDE_TEST_PROMPT
 VERSION = re.compile(r'^([0-9]+(?:\.[0-9]+){1,3}[A-Za-z0-9.+-]{0,40})(?: \(Claude Code\))?\s*$', re.M)
-LOGIN_ERROR = re.compile(r'API Error: 401\b|authentication_error|OAuth (?:access )?token|failed to authenticate|'
-                         r'invalid authentication credentials|not logged in|login expired|run /login', re.I)
+LOGIN_ERROR = re.compile(
+    r'\s*(?:API Error:\s*401\b|(?:API Error:\s*)?(?:(?:authentication_error|OAuth (?:access )?token|'
+    r'failed to authenticate|invalid authentication credentials|not logged in|login expired|run /login)\b'
+    r'|\{\s*"type"\s*:\s*"authentication_error"))', re.I)
 
 
 def arguments():
@@ -135,8 +137,10 @@ def result_verdict(found):
     if found.get('is_error') is False:
         return None
     if found.get('is_error') is True:
-        errors = (found.get('result'), found.get('errors'))
-        if found.get('api_error_status') in (401, '401') or any(value and LOGIN_ERROR.search(str(value)) for value in errors):
+        errors = found.get('errors')
+        messages = [found.get('result'), *(errors if isinstance(errors, list) else [errors])]
+        if found.get('api_error_status') in (401, '401') or any(
+                isinstance(message, str) and LOGIN_ERROR.match(message) for message in messages):
             return LOGIN
     return OTHER
 
