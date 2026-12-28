@@ -730,6 +730,59 @@ def read_holder(fd):
     return data
 
 
+def ancestor_links():
+    """Yield ancestor PIDs and groups as far as the kernel lets us read the chain."""
+    try:
+        if sys.platform == 'darwin':
+            import ctypes
+            lib = ctypes.CDLL('/usr/lib/libproc.dylib')
+            info = (ctypes.c_uint32 * 16)()  # struct proc_bsdshortinfo in sys/proc_info.h
+            lib.proc_pidinfo.argtypes = (ctypes.c_int, ctypes.c_int, ctypes.c_uint64, ctypes.c_void_p, ctypes.c_int)
+        pid, seen = os.getppid(), {os.getpid()}
+        while 0 < pid and pid not in seen:
+            seen.add(pid)
+            if sys.platform == 'darwin':
+                size = ctypes.sizeof(info)
+                if lib.proc_pidinfo(pid, 13, 0, ctypes.byref(info), size) != size or info[0] != pid:
+                    return  # PROC_PIDT_SHORTBSDINFO
+                parent, group = info[1:3]
+            else:
+                with open('/proc/%d/stat' % pid, 'rb') as process:
+                    # The command name can contain spaces and parentheses.
+                    parent, group = map(int, process.read(512).rpartition(b') ')[2].split()[1:3])
+            yield pid, group
+            pid = parent
+    except (AttributeError, OSError, ValueError):
+        return
+
+
+def inside_run():
+    """Only an exclusive holder with a readable record can identify a nested run."""
+    ancestors = None
+    for name in (LOCK_NAME, SECOND_NAME, *(SLOT_NAME % index for index in range(1, SLOT_MAX + 1))):
+        try:
+            fd = open_record(name)
+            if fd is None:
+                continue
+            try:
+                raw = os.pread(fd, 1024, 0)
+                data = parse_record(raw)
+                wrapper, child = (starting_pid(raw), None) if data is None else (data['pid'], data.get('child'))
+                if wrapper is None:
+                    continue
+                if ancestors is None:
+                    ancestors = tuple(ancestor_links())
+                    if not ancestors:
+                        return False
+                if any(pid == wrapper or group == child for pid, group in ancestors) and held_exclusively(fd):
+                    return True
+            finally:
+                os.close(fd)
+        except (OSError, Refused):
+            continue
+    return False
+
+
 def holder(name=LOCK_NAME):
     """The recorded source when its process is alive and started before the record; else None."""
     try:
@@ -954,7 +1007,8 @@ def record_job(outcome, result, last_wait, wait_s, run_s, queue):
         def seconds(value):
             return None if value is None else max(0, min(86400, int(value)))
 
-        metrics_module().record_command('heavy_job', os.getcwd(), outcome=outcome, result=result, last_wait=last_wait,
+        cwd = None if result == 'gate' else os.getcwd()
+        metrics_module().record_command('heavy_job', cwd, outcome=outcome, result=result, last_wait=last_wait,
                                         wait_s=seconds(wait_s), run_s=seconds(run_s), queue=queue)
     except Exception:
         pass
@@ -1943,6 +1997,7 @@ def run_batch(args, config, modules, unit_test, extra, wait, held, entry, last_w
             limit = begin + each if own_limit else end
             inherited = inherited_locks(lock, slot)
             own = fd if slot is None else slot[0]
+            record_starting(own)
             try:
                 # A baseline is merge evidence only in the standard environment, so its modules never get the
                 # --pass-env names (security review of PR 557, round 2).
@@ -2201,6 +2256,10 @@ def run(args):
     if modules is not None and batch_units(modules, args.together) is None:
         print('heavy_run: --together needs two or more modules of this batch, each in one group only', file=sys.stderr)
         return 2
+    if args.share_fd is None and inside_run():
+        print('heavy_run: this run is inside another heavy_run; call the inner command directly', file=sys.stderr)
+        record_job('denied', 'gate', 'none', 0, None, None)
+        return 78
     if modules is not None and args.share_fd is None:
         version_batch_note(modules)
     if args.baseline is not None:
@@ -2372,14 +2431,18 @@ def run(args):
     try:
         for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
             previous[number] = signal.signal(number, forward)
+        own = fd if slot is None else slot[0]  # a light run records itself in its slot file, never in the lock file
         try:
             # Only the read-only descriptions that hold the kernel locks reach the command, so a killed wrapper leaves
             # them held by the command's group. A light run inherits both the shared lock and its light slot.
             inherited = inherited_locks(lock, slot)
+            record_starting(own)
             child = subprocess.Popen(args.command, env=run_env.environment(names=extra), close_fds=True,
                                      pass_fds=inherited, start_new_session=True,
                                      stderr=subprocess.PIPE if dispatch is not None else None)
         except OSError:
+            with suppress(OSError):
+                os.ftruncate(own, 0)
             print('heavy_run: could not start the command', file=sys.stderr)
             record_job('ran', 'start-failed', last_wait, waited, 0, queue)
             return 127
@@ -2389,7 +2452,6 @@ def run(args):
         if dispatch is not None:
             copier = threading.Thread(target=copy_stderr, args=(child.stderr, tail, finished), daemon=True)
             copier.start()
-        own = fd if slot is None else slot[0]  # a light run records itself in its slot file, never in the lock file
         record(own, source(args.label, args.command, max_seconds, child.pid, now=started_wall, heavy=not light))
         limit = started + max_seconds
         ceiling = config['unit_test_ceiling_gb'] * 2 ** 30 if unit_test else None
@@ -2442,6 +2504,19 @@ STARTING = b'starting\n'
 PARTIAL_CHILD = re.compile(rb'"child":([1-9][0-9]{0,9})[,}]')
 
 
+def record_starting(fd):
+    """Publish the wrapper before a fast child can nest. Older readers still see a slot marked held."""
+    with suppress(OSError):
+        write_whole(fd, STARTING + f'{os.getpid()}\n'.encode('ascii'))
+
+
+def starting_pid(raw):
+    match = re.fullmatch(rb'starting\n([1-9][0-9]{0,9})\n', raw)
+    if match and (pid := int(match[1])) < PID_LIMIT:
+        return pid
+    return None
+
+
 def previous_group_running(fd, strict=False):
     """True when the record left by an earlier wrapper names a process group that is alive. With `strict` (a light
     slot's record), an empty record is free and a nonempty one that cannot be decoded or validated (an interrupted or
@@ -2451,7 +2526,7 @@ def previous_group_running(fd, strict=False):
     data = parse_record(raw)
     if data is not None:
         return bool(data.get('child') and group_alive(data['child']))
-    if not strict or not raw or raw == STARTING:
+    if not strict or not raw or raw == STARTING or starting_pid(raw) is not None:
         return False
     match = PARTIAL_CHILD.search(raw)
     if match and int(match.group(1)) < PID_LIMIT:
@@ -2722,10 +2797,10 @@ def release(lock, slot):
 
 def close_slot(slot):
     """Give up a light slot, and the second heavy lock when the run holds it shared."""
-    if len(slot) == 3:
-        with suppress(OSError):
-            if os.pread(slot[0], len(STARTING) + 1, 0) == STARTING:
-                os.ftruncate(slot[0], 0)
+    with suppress(OSError):
+        raw = os.pread(slot[0], 1024, 0)
+        if raw == STARTING or starting_pid(raw) is not None:
+            os.ftruncate(slot[0], 0)
     for fd in slot:
         os.close(fd)
 

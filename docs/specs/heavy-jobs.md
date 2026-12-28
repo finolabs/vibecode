@@ -174,7 +174,9 @@ and its admission rules are specified in [Heavy memory slots](heavy-memory-slots
 - Signals: SIGINT and SIGTERM sent to the wrapper reach the child and the lock is kept until the child has exited;
   a wrapper killed outright with a child alive leaves the kernel lock held by the child's inherited read-only
   descriptor, and its holder record keeps every later start waiting while that child's process group is alive.
-- Exit codes: 64 detached work refused, 75 wait cap, 76 already passed at this head, 77 pause, 78 unsafe lock location, 124 maximum run time, 125
+- A run inside another `heavy_run.py` lock or slot holder exits 78 before queuing and asks you to call the inner
+  command directly, with an exception for the batch's extra workers.
+- Exit codes: 64 detached work refused, 75 wait cap, 76 already passed at this head, 77 pause, 78 unsafe lock location or nested run, 124 maximum run time, 125
   unit test memory ceiling, 2 bad usage; otherwise the command's own status. Exit 75 means the wait cap ended and no
   command ran; exit 77 means a pause refused the start; a command that itself exits 75, 76 or 77 is reported as 1. In that
   case `run` prints one fixed stderr line: `heavy_run: the command exited <n>, a code heavy_run reserves; reported as 1`.
