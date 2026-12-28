@@ -25,8 +25,9 @@ repository at a time: it holds a private lock file beside the receipt from befor
 written or declined, and a second one refuses. With the mode off a run neither writes nor removes a local receipt and
 takes no lock, so a run inside the shared sandbox, which cannot write that folder, still reaches its checks.
 With local receipts enabled, `--baseline <sha>` compares an eligible failure with one run of the same approved
-command in a clean detached checkout of that base. It reports matching failures by name and binds the receipt to
-that base. A changed check or a check that could not run at either commit still fails the run.
+command in a clean detached checkout of that base. For unittest, every failing test ID at the head must also
+fail at the base. It reports matching failures by name and binds the receipt to that base. A changed check or a check
+that could not run at either commit still fails the run.
 `--changed` neither writes nor removes a receipt and takes no lock.
 `--dispatch <id>` (never with `--changed`, whatever the local-receipt mode) first retires that dispatch's earlier
 verification receipt, then, when the whole list passed on a clean tree whose head and list did not move, writes the
@@ -100,6 +101,25 @@ def write_line(report, line, *, required=True, flush=False):
         report.append((line, required))
 
 
+def unittest_failures(name, argv, code, output):
+    """Return failed IDs, an empty set for incomplete unittest results, or None for another check."""
+    from test_summary import SUMMARY, module_report
+
+    try:
+        parsed = module_report(name, code, 'failed', output, None, ())
+    except ValueError:
+        return set()
+    if parsed['complete']:
+        return set(parsed['failed_ids'])
+    program = cl.program_name(argv[0])
+    explicit = program.startswith('python') and cl.INTERPRETER.fullmatch(program) and any(
+        argv[index:index + 2] == ['-m', 'unittest'] and all(arg.startswith('-') for arg in argv[1:index])
+        for index in range(1, len(argv) - 1))
+    if explicit or parsed['failed_ids'] or SUMMARY.search(output.decode('utf-8', 'replace').replace('\r\n', '\n')):
+        return set()
+    return None
+
+
 def run_one(name, argv, root, *, report=None, compare=False):
     env = run_env.environment()
     if 'FNL_SHARED_SANDBOX_RUN' in os.environ:
@@ -124,20 +144,26 @@ def run_one(name, argv, root, *, report=None, compare=False):
                 print(chunk.decode('utf-8', 'replace'), end='', flush=True)
             elif at_line_start and chunk.startswith(b'heavy_run: waiting on '):
                 print(chunk.decode('utf-8', 'replace').rstrip('\n'), flush=True)
-            else:
-                tail.extend(chunk)
-                if len(tail) > REPORT_LIMIT:
-                    del tail[:-REPORT_LIMIT]
-                    dropped = True
+                at_line_start = chunk.endswith(b'\n')
+                continue
+            tail.extend(chunk)
+            if len(tail) > REPORT_LIMIT:
+                del tail[:-REPORT_LIMIT]
+                dropped = True
             at_line_start = chunk.endswith(b'\n')
         code = child.wait()
     if dropped:
-        write_line(report, 'Earlier check output omitted; use --full.')
+        if report is not None:
+            write_line(report, 'Earlier check output omitted; use --full.')
         _, _, tail = tail.partition(b'\n')
-    if tail:
+    if report is not None and tail:
         report.extend((line, code != 0) for line in tail.decode('utf-8', 'replace').removesuffix('\n').split('\n'))
     # A child's reserved exit must not be compared or confused with heavy_run's own exit 76.
-    return -int(remapped[1]) if code == 1 and remapped else code
+    if code == 1 and remapped:
+        code = -int(remapped[1])
+    if compare:
+        return code, unittest_failures(name, argv, code, tail) if 0 < code < 128 else None
+    return code
 
 
 def head(root):
@@ -353,7 +379,7 @@ def check_touched(root, argv, paths):
     return False
 
 
-def failed_at_base(root, code, baseline, name, argv, result, report):
+def failed_at_base(root, code, baseline, name, argv, result, failures, report):
     from test_summary import add_baseline_worktree, remove_baseline_worktree
 
     worktree = None
@@ -362,7 +388,12 @@ def failed_at_base(root, code, baseline, name, argv, result, report):
         if head(worktree) != baseline or not clean(worktree):
             return False
         write_line(report, f'check {name}: comparing with base {baseline[:12]}', flush=True)
-        return run_one(name, argv, worktree, report=report, compare=True) == result
+        base_result, base_failures = run_one(name, argv, worktree, report=report, compare=True)
+        if base_result != result:
+            return False
+        if failures is None and base_failures is None:
+            return True
+        return bool(failures and base_failures and failures <= base_failures)
     except (OSError, ValueError, subprocess.SubprocessError):
         return False
     finally:
@@ -395,8 +426,10 @@ def run_list(root, code, checks, changed, base, dispatch=None, *, mode, report=N
     failed_before = []
     for name, argv in plan:
         write_line(report, f'check {name}: {cl.check_argv(list(argv))}', required=False, flush=True)
-        result = (run_one(name, argv, root, report=report, compare=True) if baseline is not None
-                  else run_one(name, argv, root, report=report))
+        if baseline is not None:
+            result, failures = run_one(name, argv, root, report=report, compare=True)
+        else:
+            result = run_one(name, argv, root, report=report)
         if result == ALREADY_PASSED:
             import record
             state = record.pass_checkout(root)
@@ -408,7 +441,7 @@ def run_list(root, code, checks, changed, base, dispatch=None, *, mode, report=N
             if (baseline and start_head and start_clean and 0 < result < 128 and result not in NO_COMPARISON
                     and not artificial_load(argv)
                     and not check_touched(root, argv, comparison_paths(root, baseline, start_head))
-                    and failed_at_base(root, code, baseline, name, argv, result, report)):
+                    and failed_at_base(root, code, baseline, name, argv, result, failures, report)):
                 failed_before.append(name)
                 write_line(report, f'check {name} failed before (exit {result} at base {baseline[:12]}).')
                 continue

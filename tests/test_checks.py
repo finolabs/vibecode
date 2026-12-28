@@ -623,6 +623,54 @@ class ChecksRunTest(unittest.TestCase):
                 self.assertNotIn('failed before', out)
                 self.assertFalse(self.receipt().exists())
 
+    def test_unittest_comparison_requires_complete_known_failures(self):
+        (self.repo / 'tests/test_alpha.py').write_text("""import os
+from pathlib import Path
+import unittest
+
+state = Path('app-state').read_text()
+if state == 'unreadable':
+    os._exit(1)
+
+class Alpha(unittest.TestCase):
+    def test_old(self):
+        self.assertNotIn('a', state)
+
+    def test_other(self):
+        self.assertNotIn('b', state)
+
+    def test_new(self):
+        self.assertNotIn('c', state)
+""")
+        (self.repo / 'unit.py').write_text("import unittest\nunittest.main(module='tests.test_alpha')\n")
+        (self.repo / '.gitignore').write_text("__pycache__/\n")
+        command = [sys.executable, '-m', 'unittest', 'tests.test_alpha']
+        for base_state, head_state, argv, expected in (
+                ('ab', 'a', command, 0),
+                ('ab', 'ac', command, 1),
+                ('ab', 'unreadable', command, 1),
+                ('unreadable', 'a', command, 1),
+                ('unreadable', 'unreadable', command, 1),
+                ('a', 'c', [sys.executable, 'unit.py'], 1)):
+            with self.subTest(base=base_state, head=head_state, argv=argv):
+                state = self.repo / 'app-state'
+                state.write_text(base_state)
+                with (self.repo / 'docs/notes.md').open('a') as notes:
+                    notes.write('base change\n')
+                self.git('add', '.')
+                self.commit('Set base test behavior')
+                base = self.git('rev-parse', 'HEAD')
+                state.write_text(head_state)
+                with (self.repo / 'docs/notes.md').open('a') as notes:
+                    notes.write('head change\n')
+                self.git('add', '.')
+                self.commit('Change test behavior through application state')
+                self.store(('unit', argv), receipt=True)
+                code, out, _ = self.run_cli(self.module(), 'run', '--baseline', base)
+                self.assertEqual(code, expected, out)
+                self.assertEqual('check unit failed before' in out, expected == 0)
+                self.assertEqual(self.receipt().exists(), expected == 0)
+
     def test_a_touched_check_or_unavailable_base_still_refuses(self):
         base = self.baseline_fixture(1, touched='lint.sh')
         for commit in (base, 'f' * 40):
