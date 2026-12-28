@@ -152,7 +152,7 @@ class RunEnvironmentTest(unittest.TestCase):
                     mock.patch.object(log_scan, 'run_log_folder', return_value=logs), \
                     mock.patch.object(delegate_env.subprocess, 'call') as call, contextlib.redirect_stderr(output):
                 self.assertEqual(delegate_env.main(), 125)
-            self.assertEqual(output.getvalue(), 'delegate_env: refused\n')
+            self.assertEqual(output.getvalue(), 'delegate_env: refused: log_scan: run-log folder is open to other users; run chmod 700 on it and retry\n')
             call.assert_not_called()
 
     def test_additional_denied_names_and_individual_secret_approval(self):
