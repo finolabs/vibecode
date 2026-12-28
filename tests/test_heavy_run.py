@@ -177,6 +177,71 @@ class HeavyRunBase(unittest.TestCase):
         return json.loads(report.read_text())
 
 
+class NestedRunTest(HeavyRunBase):
+    def inner(self):
+        return (
+            f'import sys; sys.path.insert(0, {str(ROOT)!r}); sys.path.insert(0, {str(SCRIPTS)!r})\n'
+            'import contextlib, io, json, time, unittest\n'
+            'from unittest import mock\n'
+            'from tests.data_root_fixture import account\n'
+            f'account(unittest.TestCase(), {str(self.home)!r})\n'
+            'import heavy_run as h\n'
+            'h.heavy_command = lambda argv: True\n'
+            'h.read_load = lambda: 1.0\n'
+            'err = io.StringIO()\n'
+            'start = time.monotonic()\n'
+            'with contextlib.redirect_stderr(err), mock.patch.object(h, "enqueue", wraps=h.enqueue) as queue, \\\n'
+            '     mock.patch.object(h, "announce_waiting", wraps=h.announce_waiting) as mark:\n'
+            '    code = h.main(["--poll", "0.02", "run", "--wait-seconds", "2", "--", sys.executable, "-c", "pass"])\n'
+            f'with open({str(self.root / "inner.json")!r}, "w") as result:\n'
+            '    json.dump([code, err.getvalue(), queue.called, mark.called, time.monotonic() - start], result)\n'
+        )
+
+    def assert_inner_refused(self):
+        code, stderr, queued, marked, elapsed = json.loads((self.root / 'inner.json').read_text())
+        self.assertEqual(code, 78)
+        self.assertEqual(stderr, 'heavy_run: this run is inside another heavy_run; call the inner command directly\n')
+        self.assertFalse(queued)
+        self.assertFalse(marked)
+        self.assertLess(elapsed, 5)
+
+    def test_nested_run_refuses_before_waiting_and_the_outer_run_goes_on(self):
+        heavy.metrics_module().write_consent(90)
+        result = self.root / 'inner.json'
+        record = heavy.record
+
+        def delay_child_group(fd, data):
+            self.wait_for(result.exists, 'the nested run did not finish before group publication', timeout=5)
+            record(fd, data)
+
+        for light in (False, True):
+            with self.subTest(light=light), mock.patch.object(heavy, 'record', delay_child_group):
+                self.classify = lambda argv: not light
+                result.unlink(missing_ok=True)
+                (self.root / heavy.INTENT_NAME).unlink(missing_ok=True)
+                code, _, err = self.run_cli('run', '--wait-seconds', '3', '--max-seconds', '8', '--',
+                                            sys.executable, '-c', self.inner())
+                self.assertEqual(code, 0, err)
+                self.assert_inner_refused()
+        events = [json.loads(line) for path in (self.root / 'state').glob('events-*.jsonl')
+                  for line in path.read_text().splitlines()]
+        self.assertEqual([(event['outcome'], event['result'], event['last_wait'], event['wait_s']) for event in events
+                          if event['event'] == 'heavy_job' and event['outcome'] == 'denied'],
+                         [('denied', 'gate', 'none', 0)] * 2)
+
+    def test_an_ancestor_in_the_recorded_second_lock_child_group_is_enough(self):
+        import fcntl
+        fd = heavy.open_lock(heavy.SECOND_NAME)
+        self.addCleanup(os.close, fd)
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        record = heavy.source('fixture', ['python3'], 10, os.getpgrp(), heavy=True)
+        record['pid'] = heavy.PID_LIMIT - 1
+        heavy.record(fd, record)
+        subprocess.run([sys.executable, '-c', self.inner()], env={'PATH': os.defpath},
+                       start_new_session=True, check=True, timeout=8)
+        self.assert_inner_refused()
+
+
 class PassRecordTest(HeavyRunBase):
     track_passes = True
 
@@ -720,7 +785,7 @@ sys.exit(1)
         # protection; the next heavy start and the next light start both wait until that group ends.
         group = self.killed_at_launch()
         self.assertEqual(heavy.lock_state(), 'held')
-        self.assertEqual(self.lock_path().read_bytes(), b'')  # the wrapper died before it wrote the record
+        self.assertIsNotNone(heavy.starting_pid(self.lock_path().read_bytes()))
         marker = self.root / 'second'
         for classify in (True, False):
             with self.subTest(heavy=classify):
@@ -2259,7 +2324,7 @@ class LightSlotTest(HeavyRunBase):
         config.chmod(0o600)
         group = self.killed_at_launch(light=True)
         self.assertTrue(heavy.slot_held(1))
-        self.assertEqual((self.root / 'light-1.lock').read_bytes(), b'')
+        self.assertIsNotNone(heavy.starting_pid((self.root / 'light-1.lock').read_bytes()))
         code, _, err = self.light()
         self.assertEqual(code, 75)
         self.assertIn('no test ran: all 1 light slots are in use', err)
