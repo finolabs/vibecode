@@ -1,6 +1,6 @@
 # Release 0.4.6
 
-Status: in progress; #762, #763 and #764 are pending. Release checks and reviews at the final head are open.
+Status: in progress; every implementation pull request is merged and #764 is the last. Release checks and reviews at the final head are open.
 
 ## Why 0.4.6
 
@@ -35,18 +35,19 @@ The owner approved the release scope and both login rule texts on 27/12/2026. Se
 | #759 | `2c8275be` | Release guidance reports running hosted checks and the drift check recognizes squash merges. Quota overlap, worktree receipts and development-build return reports are corrected. |
 | #760 | `5a02ac28` | Test selection lists direct test modules before name-only matches. |
 | #761 | `2a195a14` | Setup preserves approved preview wording. Delegation and setup guides are shorter. |
-| #762 | Pending | Approved checks report failures already present on the base. Setup and doctor warn about check lists without tests. The away stop hook respects registered coordinators and cleanup asks about kept merged worktrees. |
-| #763 | Pending | Later passing checks can clear a routing block. Review acceptance needs the observed model. Failed branch starts can be retried under the same one-branch exception. |
-| #764 | Pending | The changelog, rules, help and diagram sources describe the merged behavior. |
+| #762 | `2e59314d` | Approved checks report failures already present on the base. Setup and doctor warn about check lists without tests. The away stop hook respects registered coordinators and cleanup asks about kept merged worktrees. |
+| #763 | `7d794be6` | Later passing checks can clear a routing block. Review acceptance needs the observed model. Failed branch starts can be retried under the same one-branch exception. |
+| #764 | This pull request | The changelog, rules, help and diagram sources describe the merged behavior. |
 
 ## Release gate
 
 - [x] Obtain owner approval for the scope and both login rule texts.
 - [x] Merge implementation and documentation pull requests through #761 into the version branch.
-- [ ] Merge #762, #763 and #764 into the version branch.
+- [x] Merge #762 and #763 into the version branch.
+- [ ] Merge #764 into the version branch.
 - [x] Prepare the dated changelog, README, upgrade guidance, release record and three manifests.
 - [x] Clarify release and approval states in the diagrams and render those images.
-- [ ] Render the final diagram source edits in both themes.
+- [x] Render the final diagram source edits in both themes.
 - [x] Merge the release preparation pull request (#750) into the version branch.
 - [ ] Pass the drift check and confirm the README and manifests at the final release head.
 - [ ] Record full-suite evidence and all required independent reviews at the release head.
@@ -55,7 +56,7 @@ The owner approved the release scope and both login rule texts on 27/12/2026. Se
 
 ## Drift review
 
-The rows compare the version branch with `v0.4.5`. Diagram rows cover both themes and their published descriptions. Rows naming #762, #763 or #764 are expected to pass when the corresponding pull request merges into the version branch.
+The rows compare the version branch with `v0.4.5`. Diagram rows cover both themes and their published descriptions. Rows naming #764 are expected to pass when it merges into the version branch.
 
 | Place | Result |
 | --- | --- |
