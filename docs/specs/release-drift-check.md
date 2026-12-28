@@ -42,7 +42,7 @@ A bare `—` no longer counts as a result.
 
 ## Enforcer
 
-- `scripts/drift_check.py --base <previous tag> --record docs/specs/release-X.Y.Z.md`, a maintainer script beside `related_places.py`. It reads local Git only, recognizing standard pull request merge subjects and squash merge subjects ending in `(#N)` along first-parent history. It makes no network call and changes nothing. It prints one line per missing or malformed row (`missing #<n> <place>`) and exits 1 when there is one, else prints `drift ok (<pull requests>, <rows>)` and exits 0.
+- `scripts/drift_check.py --base <previous tag> --record docs/specs/release-X.Y.Z.md`, a maintainer script beside `related_places.py`. It reads local Git only, recognizing standard pull request merge subjects and squash merge subjects ending in `(#N)` along first-parent history. A direct commit on that line whose subject ends in ` (#N)` counts as the squash merge of #N, so the drift check requires records for its changes. It makes no network call and changes nothing. It prints one line per missing or malformed row (`missing #<n> <place>`) and exits 1 when there is one, else prints `drift ok (<pull requests>, <rows>)` and exits 0.
 - `.github/workflows/validate.yml`, job `checks`: on a pull request into `main` whose head branch is `dev/vX.Y.Z`, run the script with the previous tag and that version's record. The required `validate` check passes only when `checks` succeeds, so a missing row blocks the merge. Other pull requests skip the step.
 - `coding-router` `references/version-flow.md`: in the `version-test` stage, the coordinator runs the script and fills the rows before the release pull request is marked ready (advisory; the check above is the gate).
 
