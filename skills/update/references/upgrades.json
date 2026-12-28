@@ -965,8 +965,8 @@
     {
       "version": "0.4.6",
       "items": [
-        {"id": "0.4.6/claude-login-retry", "kind": "info", "text": "Claude Code can renew login and retry. After a desktop title refusal, a queued title applies on the next prompt. FNL_SESSION_TITLE=off disables it."},
-        {"id": "0.4.6/review-quota", "kind": "info", "text": "Reviews skip unread quota. Ordinary acceptance needs the observed model."}
+        {"id": "0.4.6/claude-login-retry", "kind": "info", "text": "Claude can renew and retry. Desktop title refused? Queue one for next prompt. FNL_SESSION_TITLE=off."},
+        {"id": "0.4.6/review-quota", "kind": "info", "text": "Update all installs together. 0.4.5 reads a 0.4.6 quota wait as damaged and delays every install 30 minutes."}
       ]
     }
   ]

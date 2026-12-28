@@ -8,12 +8,12 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 ### Added
 
-- Claude Code can apply an agent-requested session title on the next prompt after the desktop title tool refuses a rename. Set `FNL_SESSION_TITLE=off` to disable the hook.
+- Claude Code can apply an agent-requested session title on the next prompt after the desktop title tool refuses a rename. The title script loads only from a valid plugin installation. Set `FNL_SESSION_TITLE=off` to disable the hook.
 
 ### Changed
 
 - Test selection puts modules that directly import, load or run changed files first and lists name-only matches separately. Verification refuses unittest commands with more than two modules in the shared sandbox, and the brief checker flags them in receipt examples.
-- Approved checks can report failures that already occurred on the pull request base with the same exit code. Setup and doctor warn when the approved list has no recognized test command.
+- Approved checks can report failures that already occurred on the pull request base with the same exit code. For unittest, every failing test at the head must also fail by name at the base. If a run leaves a comparison folder behind, the next comparison for that repository removes it once it is 24 hours old. Setup and doctor warn when the approved list has no recognized test command.
 - The away-mode stop hook acts only on the registered coordinator when the repository names one.
 - After a pull request merges, cleanup asks once what to do with a kept worktree and says why it was kept.
 - Review acceptance needs the model that actually ran. If it is missing, the dispatch stays open for retry. An explicit unverified acceptance gives no review credit. Review tools distinguish unreadable settings from a missing approval, and posting reports an identical comment that is already present.
@@ -23,21 +23,22 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 ### Fixed
 
-- A wrapped Claude Code run in the shared sandbox can renew an expired login and retry once in the same checkout within its remaining time and budget. The log keeps both attempts, and the ledger uses the last result.
-- An unreadable Claude quota reply can trigger one short login renewal call per install in 30 minutes, followed by one more quota read. A passing sandbox or outside login check ends the wait for that install. A newer pass can also clear an older 60-minute routing block for the same install.
+- A wrapped Claude Code run in the shared sandbox renews and retries once only when Claude reports a login error. The first attempt ends before the retry, which uses the same checkout and the remaining time and budget. Stopping the run ends its agent and preserves the log. The log keeps both attempts, and the ledger uses the last result.
+- An unreadable Claude quota reply can trigger one short login renewal call per install in 30 minutes, followed by one more quota read. A passing sandbox or outside login check ends the wait for that install, including a quota wait of up to five hours left by 0.4.5. A newer pass can also clear an older 60-minute routing block for the same install.
 - Claude quota readings accept reset dates that include a year. Quota exceptions from a typed prompt expire after 24 hours, and each new mark checks up to 128 entries for cleanup. ZCode quota overlap is tracked separately.
 - Review routing skips installs without a fresh quota reading when probing is on and explains when none are eligible or the writer has no recorded head binding. Saved default candidates honor matching owner review pins.
 - Review briefs give the posting command and, for patches over 40 KiB, a command to read the diff. A posting refusal for the wrong findings lists the missing and extra IDs. The brief checker rejects relative posting-draft paths and paths inside a checkout.
+- The review gate and brief check the full file list for pull requests with 300 or more changed files. Deleting a UI file still needs code and security review. Files such as images in a design-token folder need UI review only if they qualify on their own. An open REWORK verdict keeps a grouped unit under review even after the review level is removed from its description.
 - Away leases recognize joined GitHub repository flags and refuse API writes when they cannot determine the target repository. Away overlays refuse invisible Khmer vowels.
-- The Auto gate rejects invalid literal branch names, counts Markdown in spec contract folders regardless of case, and recognizes more writes, including file compilation and Git trace output. An owner exception can retry a failed branch start in the same turn and still covers one branch.
+- The Auto gate rejects invalid literal branch names, counts Markdown in spec contract folders regardless of case, and recognizes more writes, including file compilation and Git trace output. An owner exception can retry a failed branch start in the same turn and still covers one branch. A `/delegate host` exception binds to the starting branch immediately if the same command renames, copies or deletes a branch. This includes abbreviated `git branch` options.
 - Output shortening keeps Codex prompts and agent workflows whole. It can still shorten, reopen and clean up saved output when unrelated files share the store.
 - Doctor explains when to refresh versioned sandbox paths. Git setup still shows the Git row when ignore inspection hits its limit, recognizes tracked files in build-named folders, and reads Git's Boolean values for `fetch.prune`.
 - Dispatch warns when a supplied project label differs from the resolved project. After a host refuses a launch, the coordinator tries the next eligible candidate.
 - Worktree cleanup treats commits already in the remote base as pushed. Verification can bind receipts to worktrees recorded before their parent directories exist.
 - Relocation guidance preserves project settings and the data-location pointer, and identifies which old copies can be removed.
 - Standalone installations of `tidy` and `update` include the quota model catalog. Returning from a development build reports what the return command verified.
-- A heavy job stops when its wrapper receives an interrupt or termination signal during startup.
-- Log scans avoid false alarms on source-code constants and their own detection patterns.
+- A heavy job stops when its wrapper receives an interrupt or termination signal during startup. A run inside another `heavy_run.py` exits 78 before queuing. Run the inner command directly.
+- Log scans avoid false alarms on source-code constants and their own detection patterns. If a run-log folder is open to other users, the launch refusal identifies the problem and says to run `chmod 700` on the folder.
 
 ## [0.4.5] - 2026-12-27
 
