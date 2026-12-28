@@ -88,6 +88,29 @@ class ReviewKindsTest(unittest.TestCase):
             with self.subTest(name=name):
                 self.assertEqual(self.floor(files(name)), {"code", "security", "ui"})
 
+    def test_deleted_ui_needs_code_and_security_only(self):
+        for name in ("web/app.tsx", "theme/tokens.json", "tailwind.config.ts"):
+            with self.subTest(name=name):
+                self.assertEqual(self.floor(files(name, status="removed")), {"code", "security"})
+        diagram = files("docs/diagrams/release.html", status="removed")
+        self.assertEqual(mc.required_kinds(diagram, no_read, regular, static_diagrams=True)[0], {"code", "security"})
+
+    def test_renames_keep_ui_from_either_name(self):
+        for old, new in (("src/app.tsx", "src/app.js"), ("src/app.js", "src/app.tsx")):
+            with self.subTest(old=old, new=new):
+                moved = [{"filename": new, "previous_filename": old, "status": "renamed"}]
+                self.assertEqual(self.floor(moved), {"code", "security", "ui"})
+
+    def test_design_tokens_need_an_eligible_extension(self):
+        for name in ("internal/services/tokens.go", "config/design-tokens.py", "tokens/readme.md",
+                     "src/design-tokens/README", "themes/tokens/design.png"):
+            with self.subTest(name=name):
+                self.assertEqual(self.floor(files(name)), {"code", "security"})
+        for suffix in ("css", "scss", "sass", "less", "json", "js", "mjs", "cjs", "ts", "tsx", "yaml", "yml", "toml"):
+            with self.subTest(suffix=suffix):
+                self.assertEqual(self.floor(files(f"theme/design-tokens.{suffix}", f"theme/tokens/color.{suffix}")),
+                                 {"code", "security", "ui"})
+
     def test_unknown_files_and_statuses_need_code_and_security(self):
         for entries in (files("Makefile"), files("assets/logo.svg"), files(".gitignore"), files("data.bin"),
                         files("README.md", status="changed"), files("README.md", status="copied"), [],

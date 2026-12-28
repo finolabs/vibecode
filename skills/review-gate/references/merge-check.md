@@ -86,11 +86,13 @@ Rule 7. Classify the merge-base-to-head diff by the first matching class, ignori
 | Tool folders | any file in a `scripts/`, `hooks/` or `bin/` folder, whatever its extension | code + security |
 | Instruction | `SKILL.md`, `CLAUDE.md`, `AGENTS.md`, `GEMINI.md`, `CLAUDE.*.md`, `AGENTS.*.md`, `copilot-instructions.md`, `*.instructions.md`, `*.prompt.md`, `*.agent.md`, `*.chatmode.md`; any file in a `rules/`, `agents/`, `commands/` or `prompts/` folder, or under `.github/`, `.claude/`, `.codex/`, `.agents/`, `.specify/`, `.cursor/`, `.gemini/`; Markdown in a `skills/` folder except `skills/help/references/` | code + security |
 | Static diagram source | `.html` or `.htm` directly in `docs/diagrams/`, with the base declaration | docs + ui |
-| UI | `.tsx`, `.jsx`, `.vue`, `.svelte`, `.astro`, `.html`, `.htm`, `.css`, `.scss`, `.sass`, `.less`; `tailwind.config.*`; design tokens (`tokens.*`, `design-tokens.*`, `*.tokens.json`, a `tokens/` or `design-tokens/` folder) | ui + code + security |
+| UI | `.tsx`, `.jsx`, `.vue`, `.svelte`, `.astro`, `.html`, `.htm`, `.css`, `.scss`, `.sass`, `.less`; `tailwind.config.*`; design tokens with the extensions below | ui + code + security |
 | Docs | `.md`, `.mdx`, `.markdown`, `.rst`, `.adoc`, `.txt`; `.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`; a root `LICENSE`, `NOTICE` or `AUTHORS` | docs |
 | Everything else | scripts, hooks, workflows, configuration, `.svg`, unknown names, and any status other than added, modified, removed or renamed | code + security |
 
-Docs requires mode `100644` on every side that exists, from local objects or the Git tree API. Other or unreadable modes need code + security. The floor is the union. Code covers docs. An incomplete list needs code + security under the ordinary gate. Unit review and auto-merge require the full list. The gate and `--kinds` print up to three files per class. The router marker's `add=` suffix adds kinds.
+Deleted UI files, including static diagrams, need code + security. Design-token names (`tokens.*`, `design-tokens.*`, `*.tokens.json`, or files under `tokens/` or `design-tokens/`) qualify for UI by name only with `.css`, `.scss`, `.sass`, `.less`, `.json`, `.js`, `.mjs`, `.cjs`, `.ts`, `.tsx`, `.yaml`, `.yml` or `.toml`. Other token paths keep code + security.
+
+Docs requires mode `100644` on every existing side. Code covers docs. An incomplete list gives code + security under the ordinary gate. Unit review and auto-merge require the full list. The gate and `--kinds` print up to three files per class. The router marker's `add=` suffix adds kinds.
 
 The docs reviewer checks the changed text for accuracy against the code it describes, broken or untrusted links, content that is not generic (organization, customer or personal names), secrets, personal data, machine paths and text addressed to agents (a README's install steps are followed by agents, and release notes are drawn from the changelog). Route it with `review_route.py --base <base ref> --kind docs`: the `docs-review` role's owner when that family is present, available and not the author, else the code route.
 

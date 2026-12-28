@@ -389,6 +389,8 @@ def file_kinds(entry, read, mode=None, *, static_diagrams=False):
     found, kinds = [], set()
     for name in names:
         label, more = path_class(name, static_diagrams=static_diagrams)
+        if entry["status"] == "removed" and "ui" in more:
+            label, more = "code", CODE
         if label in ("manifest", "catalog"):
             check = version_only if label == "manifest" else catalog_pin_only
             try:
