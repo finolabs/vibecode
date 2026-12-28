@@ -652,7 +652,7 @@ class SessionStartTest(SyntheticStateTest):
             ],
             "PreToolUse": [
                 ('Write|Edit|MultiEdit|NotebookEdit|Bash|Monitor|Skill|AskUserQuestion', 'auto_gate_hook.py', [], 5, False),
-                ('AskUserQuestion', 'away_gate_hook.py', [], 5, False),
+                ('AskUserQuestion|mcp__ccd_turn__wrap_up', 'away_gate_hook.py', [], 5, False),
                 ('Bash|Monitor', 'run_name_gate.py', [], 5, False),
             ],
             "StopFailure": [

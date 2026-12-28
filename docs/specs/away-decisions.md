@@ -187,13 +187,13 @@ What the script can enforce: tags, releases, publishing, deploys and forced push
 
 ## The question gate (Claude Code)
 
-One `PreToolUse` hook for the `AskUserQuestion` tool, in its own group, under the scoped exception [Away question gate](../rules/exceptions.md#away-question-gate). While a live
-lease exists it denies that one call with one fixed message: the user is away, do not ask or wait for the user in any form, settle the choice with afk "Decide" and park only stop work. It reads only whether
+One `PreToolUse` hook for the `AskUserQuestion` tool and, since 29/12/2026, the desktop wrap-up tool `mcp__ccd_turn__wrap_up`, in its own group, under the scoped exception [Away question gate](../rules/exceptions.md#away-question-gate). While a live
+lease exists it denies an `AskUserQuestion` call, and a wrap-up call with a non-empty `ask` or `actions` (a recap alone passes), each with one fixed message: the user is away, do not ask or wait for the user in any form, settle the choice with afk "Decide" and park only stop work. It reads only whether
 a valid, unexpired lease exists, through the same safe reader as `autopilot.py`; no lease, an expired, stopped or unreadable one, or any
-error allows. It never reads the question, never denies another tool, a prompt, a session start or the user's own stop.
+error allows. The wrap-up message adds: call it again with the recap alone and name parked work without asking. It never reads the text of a question, never denies another tool, a prompt, a session start or the user's own stop.
 Starting the lease is the user's opt-in; `FNL_AWAY_GATE=off` disables it. It appends one ledger line (below) and sends nothing.
-Codex and Antigravity have no such hook here and stay advisory. The first build step checks on the installed host that a hook fires for
-that tool; if it does not, the gate is dropped and the report says so.
+A question in plain text stays advisory (agent judgment). Codex and Antigravity have no such hook here and stay advisory. The first build step checks on the installed host that a hook fires for
+these tools; if it does not, the gate is dropped and the report says so.
 
 ## Record for analysis
 
