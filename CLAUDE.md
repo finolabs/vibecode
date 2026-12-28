@@ -67,13 +67,13 @@ Pull requests follow `review-gate` "Pull requests"; reviewers may post their rev
 1. **Plan the pull request.** One spec, or one pillar of a release, is one pull request with one integration branch and one writing family. It opens as a draft before the first task and is marked ready when every task has landed. Rule: [One pull request per spec](docs/rules/reviews.md#one-pull-request-per-spec).
 2. **Merge units into the release branch.** While a release branch `dev/vX.Y.Z` is open, agents may work in any number of parallel worktrees and pull requests. A pull request into the release branch gets no review and no test run of its own. Its writer runs the tests of the change once while building it, and the pull request merges, without asking the owner, on a clean merge and a passed build or syntax check. `Unit review level: Large` in a pull request body, on the owner's request, brings its review forward. A repository with `Unit reviews: full` in its agent context file at the base commit keeps a review for each pull request. Rule: [Grouped units](docs/rules/reviews.md#grouped-units).
 3. **Check the version once.** When every unit is merged, run the full suite with its end-to-end tests, then one review pass, code and security together, over every commit. A fix after that gets a review and a test run of the fix only. Once every fix is merged, the full suite runs once more at the final head before `main`. A hotfix, a release of one unit, or work without a release branch gets its reviews and tests on the pull request into the default branch. Rule: [Version flow](docs/rules/reviews.md#version-flow).
-4. **Find the review kinds.** `merge_check.py --kinds` prints the least a pull request needs, from its changed files. An agent may add a kind, never remove one. Exact file classes: [Review kinds](docs/rules/reviews.md#review-kinds).
+4. **Find the review kinds.** `merge_check.py --kinds` shows the review floor. An agent may add a kind, never remove one. Exact file classes: [Review kinds](docs/rules/reviews.md#review-kinds).
 
    | The pull request changes | Reviews it needs |
    | --- | --- |
    | Only documents: Markdown, specs, help, raster images | docs |
    | A script, hook, manifest or instruction file (`SKILL.md`, `CLAUDE.md`, `AGENTS.md`, `rules/`, agent definitions) or any other file, also one that cannot be classified | code and security |
-   | A UI file, such as `.tsx`, `.html` or `.css` | also ui |
+   | A UI file, such as `.tsx`, `.html` or `.css`, that the pull request adds or changes | also ui |
    | Diagram sources, `docs/diagrams/*.html` | docs and ui |
    | Only version numbers in the plugin manifests, or only release tags and descriptions in a plugin catalog | docs |
 
