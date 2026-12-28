@@ -466,9 +466,22 @@ def add_baseline_worktree(checkout, code, commit):
     _check(COMMIT, commit, 'commit')
     with data_root.data_folder(BASELINES, create=True, private=True):
         pass
-    with data_root.data_folder('%s/%s' % (BASELINES, code), create=True, private=True):
-        pass
-    path = data_root.data_root()[0] / BASELINES / code / ('work-' + os.urandom(6).hex())
+    parent = data_root.data_root()[0] / BASELINES / code
+    cutoff = time.time() - 24 * 60 * 60
+    with data_root.data_folder('%s/%s' % (BASELINES, code), create=True, private=True) as folder:
+        for name in os.listdir(folder):
+            if not name.startswith('work-'):
+                continue
+            try:
+                info = os.stat(name, dir_fd=folder, follow_symlinks=False)
+                if not stat.S_ISDIR(info.st_mode) or info.st_mtime >= cutoff:
+                    continue
+                _remove_tree(folder, name)
+                # Remove only this worktree's Git record, even if other records could also be pruned.
+                _git(checkout, 'worktree', 'remove', '--force', str(parent / name))
+            except (OSError, subprocess.SubprocessError):
+                pass  # The worktree may already be gone or have no Git record.
+    path = parent / ('work-' + os.urandom(6).hex())
     _git(checkout, 'worktree', 'add', '--quiet', '--detach', str(path), commit)
     return path
 
