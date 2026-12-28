@@ -4,6 +4,10 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 ## [Unreleased]
 
+### Fixed
+
+- Reviewers can save their draft or pass it directly to the posting command when they cannot write files.
+
 ## [0.4.6] - 2026-12-28
 
 ### Added
