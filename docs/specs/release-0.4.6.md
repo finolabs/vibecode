@@ -2,7 +2,7 @@
 
 Status: in progress
 
-The implementation pull requests through #769 are merged. Final documentation, release checks and reviews at the final head are open.
+The implementation pull requests through #770 are merged. Final documentation, release checks and reviews at the final head are open.
 
 ## Why 0.4.6
 
@@ -45,6 +45,7 @@ The owner approved the release scope and both login rule texts on 27/12/2026. Se
 | #767 | `02d2db25` | Reviews use the full file list at GitHub's 300-file cap. Removed UI files need code and security. Token names require a supported extension to trigger UI review. An open REWORK keeps a grouped unit under review. |
 | #768 | `5c048c12` | A passing Claude login check can clear a quota wait of up to five hours left by 0.4.5. |
 | #769 | `e0ab6e34` | Nested heavy runs exit 78 before queuing. An open run-log folder gets a chmod message. Abbreviated Git branch options count when binding a host exception. |
+| #770 | `c3987e87` | A test expects the new refusal text for an open run-log folder. |
 | Final documentation | This pull request | Record the approved rule and privacy text, the changes users see and the upgrade advice. |
 
 ## Release gate
@@ -52,7 +53,7 @@ The owner approved the release scope and both login rule texts on 27/12/2026. Se
 - [x] Obtain owner approval for the scope and both login rule texts.
 - [x] Merge implementation and documentation pull requests through #761 into the version branch.
 - [x] Merge #762 and #763 into the version branch.
-- [x] Merge #764 through #769 into the version branch.
+- [x] Merge #764 through #770 into the version branch.
 - [ ] Merge the final documentation pull request into the version branch.
 - [x] Prepare the dated changelog, README, upgrade guidance, release record and three manifests.
 - [x] Clarify release and approval states in the diagrams and render those images.
