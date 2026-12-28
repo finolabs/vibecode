@@ -465,6 +465,43 @@ def recorded_until(readings, family, pool, finished, current):
     return min(resets, default=finished + timedelta(hours=5))
 
 
+def passed_block_check(install, cause, finished, current):
+    """A later pass of the same Claude install, read only from the private check records."""
+    if family_of(install) != "claude":
+        return False
+    import data_root as dr
+
+    label = "default"
+    if install != "claude":
+        try:
+            configured = quota_probe.canonical_config(inventory=True).get("claude", {}).get("configs", {})
+            candidates = [name for name in install_labels(install)
+                          if name != "default" and configured.get(name)]
+            if len(candidates) != 1:
+                return False
+            label = candidates[0]
+        except (OSError, ValueError, TypeError, KeyError):
+            return False
+    if not quota_probe.LABEL.fullmatch(label):
+        return False
+    for suffix in (("json", "login") if cause == "login" else ("json",)):
+        try:
+            with dr.data_folder("state/sandbox-self-test", private=True) as folder:
+                raw = dr.read_file(folder, f"{label}.{suffix}", 4096)
+            check = json.loads(raw, object_pairs_hook=quota_probe.unique_keys)
+            if check["install"] != label or check["passed"] is not True or type(check["time"]) not in (int, float):
+                continue
+            checked = check["time"]
+            # Old finish lines had whole seconds. A check in that same second cannot establish order.
+            if finished.microsecond == 0:
+                checked = int(checked)
+            if finished.timestamp() < checked <= current.timestamp() and check["time"] <= current.timestamp():
+                return True
+        except (OSError, ValueError, TypeError, KeyError, OverflowError, RecursionError):
+            continue
+    return False
+
+
 def with_recorded_quota(lines):
     """Add routing-only facts to the snapshot. Quota status and the merge proof read their own inputs."""
     import data_root as dr
@@ -473,7 +510,8 @@ def with_recorded_quota(lines):
         latest = {}
         outcomes = quota_outcomes(dr.read_data("ledger.jsonl", LEDGER_LIMIT), current, latest)
         blocks = [f"{RECORDED_BLOCK} {install} {cause}" for install, (finished, cause) in latest.items()
-                  if cause in BLOCK_CAUSES and current - finished < timedelta(minutes=60)]
+                  if cause in BLOCK_CAUSES and current - finished < timedelta(minutes=60)
+                  and not passed_block_check(install, cause, finished, current)]
         if not outcomes:
             return [*lines, *blocks] if blocks else lines
         readings = [match for line in lines if (match := quota_probe.READING.fullmatch(line))]

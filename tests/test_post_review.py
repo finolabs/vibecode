@@ -139,6 +139,13 @@ else:
         self.assertEqual(Path(output.strip()).read_bytes(), b"")
         self.assertEqual(self.calls(), [])
 
+    def test_already_present_file_comment_is_reported_without_a_write(self):
+        self.assertEqual(self.main(["31", "--body-file", str(self.body)])[:2], (0, "posted\n"))
+        self.body = Path(post.create_run_folder())
+        self.body.write_text(BODY)
+        self.assertEqual(self.main(["31", "--body-file", str(self.body)])[:2], (0, "comment already there\n"))
+        self.assertEqual(len([call for call in self.calls() if call[:2] == ["pr", "comment"]]), 1)
+
     def test_fixed_argv_post_and_view_with_verified_stdin(self):
         post.post(31, self.body, self.checkout)
         self.assertEqual(self.calls(), [
@@ -645,7 +652,7 @@ else:
                                              "command: comments already posted are skipped\n"
                                              "cannot-post: no-network\n"))
         self.assertTrue(self.body.exists())
-        self.assertEqual(self.main(["31", "--body-file", str(self.body)])[:2], (0, "posted\n"))
+        self.assertEqual(self.main(["31", "--body-file", str(self.body)])[:2], (0, "posted; comment already there\n"))
         self.assertEqual(self.posted_kinds(), ["kind=code", "kind=security"])
         self.assertFalse(self.body.parent.exists())
 
@@ -675,7 +682,7 @@ else:
                                              "the same command: comments already posted are skipped\n"
                                              "cannot-post: no-network\n"))
         before = len(self.calls())
-        self.assertEqual(self.main(["31", "--body-file", str(self.body)])[:2], (0, "posted\n"))
+        self.assertEqual(self.main(["31", "--body-file", str(self.body)])[:2], (0, "comments already there\n"))
         self.assertNotIn(["pr", "comment"], [call[:2] for call in self.calls()[before:]])
         self.assertEqual(self.posted_kinds(), ["kind=code", "kind=security"])
 
@@ -714,7 +721,7 @@ else:
                 path.write_text(json.dumps(comments))
             return answer
         with self.flaky(fail):
-            self.assertEqual(self.main(["31", "--body-file", str(self.body)])[:2], (0, "posted\n"))
+            self.assertEqual(self.main(["31", "--body-file", str(self.body)])[:2], (0, "posted; comment already there\n"))
         self.assertEqual(len([c for c in self.calls() if c[:2] == ["pr", "comment"]]), 1)
 
     def test_a_matching_body_from_another_account_never_stands_in_for_a_post(self):
@@ -767,7 +774,7 @@ else:
         self.assertIn("another run is posting this report", second[0][2])
         self.assertEqual(self.posted_kinds(), ["kind=code", "kind=docs"])
         # A later run of the same report finds both comments and posts nothing more.
-        self.assertEqual(self.stdin_main(["31", "--body-stdin"], report.encode())[:2], (0, "posted\n"))
+        self.assertEqual(self.stdin_main(["31", "--body-stdin"], report.encode())[:2], (0, "comments already there\n"))
         self.assertEqual(self.posted_kinds(), ["kind=code", "kind=docs"])
 
     def test_an_owner_exception_never_rides_in_a_batch(self):

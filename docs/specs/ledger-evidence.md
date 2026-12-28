@@ -58,7 +58,7 @@ Enforcer: the session-start hook prints; closing is agent judgment, advisory.
 
 ## Part D: the model that ran
 
-When `finish` gets `--log-path` and no `--actual-model`, it reads the model from the host's own result in that log. It records a value only when the log reports exactly one model. It never uses the model that was requested, and more than one model or no report stays `unknown`. A given `--actual-model` that differs from the log is refused.
+When `finish` gets `--log-path` and no `--actual-model`, it reads the model from the host's own result in that log. It records a value only when the log reports exactly one model. It never uses the model that was requested, and more than one model or no report stays `unknown`. A given `--actual-model` that differs from the log is refused. An accepted review with no observed model is refused before appending a finish unless the coordinator uses `--accept-unverified`.
 Each host's log form is proved on a real log first. A host whose log reports no model stays as today, and the spec names it.
 
 The coordinator checked two recent real logs per host for keys that name a model (26/12/2026):

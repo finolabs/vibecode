@@ -685,6 +685,36 @@ sys.exit(1)
         self.assertEqual(holder.wait(timeout=20), 5)
         self.assertEqual(heavy.lock_state(), 'free')
 
+    def test_startup_signals_reach_the_child_before_supervision(self):
+        child = types.SimpleNamespace(pid=12345)
+        for number in (signal.SIGINT, signal.SIGTERM):
+            for during_launch in (True, False):
+                with self.subTest(number=number, during_launch=during_launch), contextlib.ExitStack() as cleanup:
+                    for watched in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+                        cleanup.callback(signal.signal, watched, signal.signal(watched, signal.SIG_IGN))
+
+                    def launch(*args, **kwargs):
+                        if during_launch:
+                            signal.raise_signal(number)
+                        return child
+
+                    def record(*args):
+                        if not during_launch:
+                            signal.raise_signal(number)
+
+                    def supervise(*args):
+                        forward.assert_called_once_with(child.pid, number)
+                        return -number, None, None
+
+                    with mock.patch.object(heavy.subprocess, 'Popen', side_effect=launch), \
+                            mock.patch.object(heavy, 'record', side_effect=record), \
+                            mock.patch.object(heavy, 'signal_group') as forward, \
+                            mock.patch.object(heavy, 'group_alive', return_value=False), \
+                            mock.patch.object(heavy, 'supervise', side_effect=supervise):
+                        code, _, _ = self.run_cli('run', '--', sys.executable, '-c', 'pass')
+                    self.assertEqual(code, 128 + number)
+                    self.assertEqual(signal.getsignal(number), signal.SIG_IGN)
+
     def test_a_wrapper_killed_before_its_record_leaves_the_command_holding_the_lock(self):
         # Code B2: from the launch on, the command's group holds the kernel lock, so the record is no longer the only
         # protection; the next heavy start and the next light start both wait until that group ends.
@@ -3817,6 +3847,16 @@ class JobEventTest(unittest.TestCase):
                 else:
                     self.assertEqual(event['queue'], 0)
                     self.assertEqual(list(self.tickets().iterdir()), [])
+
+    def test_an_already_passed_command_records_a_refusal_at_either_check(self):
+        self.consent()
+        for answers in ([True], [False, True]):
+            with self.subTest(answers=answers):
+                for path in (self.root / 'state').glob('events-*.jsonl'):
+                    path.unlink()
+                with mock.patch.object(heavy, 'refuse_repeat', side_effect=answers):
+                    self.assertEqual(self.run_cli('run', '--', sys.executable, '-c', 'pass')[0], 76)
+                self.assert_event(self.only(), 'denied', 'already-passed', 'none', run_s=None)
 
     def test_a_pause_at_entry_records_no_wait(self):
         self.consent()

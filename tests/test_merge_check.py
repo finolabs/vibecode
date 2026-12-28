@@ -16,6 +16,26 @@ from tests.merge_check_fixture import (
     review, reviewed, ruling, run, run_cli)
 
 
+class TiedCommitParsingTest(unittest.TestCase):
+    def test_control_bytes_in_message_keep_commit_and_trailer_together(self):
+        import review_route
+
+        repo = VersionRepository(self)
+        base = repo.git("rev-parse", "HEAD")
+        repo.git("commit", "--allow-empty", "-m", "Subject\x1e with a field\x1f separator",
+                 "-m", "Co-Authored-By: Codex (gpt-6.2-sol) <noreply@example.com>")
+        head = repo.git("rev-parse", "HEAD")
+
+        def git(_, argv, codes):
+            self.assertEqual(codes, (0,))
+            return 0, repo.git(*argv)
+
+        with patch.multiple(mc, route_git=git, ledger_project=lambda: "demo"), \
+                patch.object(review_route, "ledger_records", return_value=[]):
+            note = mc.tied_commits({"baseRefOid": base, "headRefOid": head}, review_route, None)
+        self.assertIn("1 agent commits have neither a dispatch nor a keep: " + head[:12], note)
+
+
 class VersionFlowTest(unittest.TestCase):
     def setUp(self):
         self.repo = VersionRepository(self)

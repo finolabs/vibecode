@@ -15,7 +15,7 @@ file (`core.excludesFile`, else `$XDG_CONFIG_HOME/git/ignore` or `~/.config/git/
 and passed to `git status` alone; no other global setting reaches git. Without it, a folder only that
 file ignores (such as `.claude/`) would make every worktree dirty:
 
-- unpushed: commits ahead of the branch's upstream; with no upstream, or one deleted on the forge,
+- unpushed: zero when the head is an ancestor of the remote base, else commits ahead of the branch's upstream; with no upstream, or one deleted on the forge,
   commits that no remote-tracking branch holds, marked "(no upstream)". When the forge merged a pull
   request at exactly the branch's current head, that head was pushed, so the count is 0.
 - merged: yes when the branch head is an ancestor of `origin/<default>` as known locally, or when
@@ -267,7 +267,9 @@ def describe(entry, default, forge=True):
     info["unpushed"] = unpushed(path)
     info["merged"], proof = merged(path, info["head"], branch, default, forge)
     count, upstream = info["unpushed"]
-    if proof == "forge" and not upstream and count:
+    if proof == "ancestor":
+        info["unpushed"] = (0, upstream)
+    elif proof == "forge" and not upstream and count:
         # The forge merged a pull request at exactly this head, so every commit of it was pushed; the
         # remote-tracking refs no longer hold them only because the branch was deleted after a squash.
         info["unpushed"] = (0, False)

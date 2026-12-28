@@ -120,6 +120,13 @@ class WorktreeCleanTest(unittest.TestCase):
         self.assertIn("ledger: worktree cleanup: 1 removed", out.stderr)
         self.assertEqual(out.stdout, "")
 
+    def test_merged_head_ahead_of_its_upstream_has_nothing_unpushed(self):
+        path = self.worktree("feat-merged")
+        self.git(self.main, "update-ref", "refs/remotes/origin/feat-merged", "origin/main^1")
+        ledger, sweep = self.load_ledger()
+        info = ledger.inspect(sweep, {"path": str(path)}, "refs/remotes/origin/main", False)
+        self.assertEqual((info["merged"], info["unpushed"]), ("yes", (0, True)))
+
     def test_clean_worktrees_keeps_a_locked_finished_merged_worktree(self):
         path = self.worktree("feat-locked")
         self.dispatch(path)
