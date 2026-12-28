@@ -60,6 +60,43 @@ class SessionTitleHookTest(unittest.TestCase):
         self.assertEqual(result.stdout, b"")
         self.assertEqual(result.stderr, b"The title hook is not installed here; use /rename <title>.\n")
 
+    def test_standalone_skill_does_not_import_repository_scripts(self):
+        scripts = self.home / "scripts"
+        scripts.mkdir()
+        marker = self.home / "imported"
+        (scripts / "run_env.py").write_text(
+            f"from pathlib import Path\nPath({str(marker)!r}).touch()\n"
+            "def refuse_in_worker_mode():\n    pass\n"
+        )
+        manifest = self.home / ".claude-plugin/plugin.json"
+        manifest.parent.mkdir()
+        script = self.home / "skills/tidy/scripts/session_title.py"
+        script.parent.mkdir(parents=True)
+        shutil.copyfile(SCRIPT, script)
+        for content in (None, b'{"name": "other-plugin"}', b"[]", b"invalid JSON", b"\xff"):
+            with self.subTest(manifest=content):
+                if content is not None:
+                    manifest.write_bytes(content)
+                result = self.run_script(script, "set", "--session", SESSION, "--title", TITLE)
+                self.assertFalse(marker.exists())
+                self.assertEqual((result.returncode, result.stdout, result.stderr),
+                                 (2, b"", b"The title hook is not installed here; use /rename <title>.\n"))
+        manifest.unlink()
+        valid = self.home / "valid-manifest.json"
+        valid.write_text('{"name": "finolabs-vibecode"}')
+        manifest.symlink_to(valid)
+        result = self.run_script(script, "set", "--session", SESSION, "--title", TITLE)
+        self.assertFalse(marker.exists())
+        self.assertEqual(result.returncode, 2)
+
+        manifest.unlink()
+        shutil.copyfile(valid, manifest)
+        (self.home / "skills").rename(self.home / "standalone")
+        result = self.run_script(self.home / "standalone/tidy/scripts/session_title.py",
+                                 "set", "--session", SESSION, "--title", TITLE)
+        self.assertFalse(marker.exists())
+        self.assertEqual(result.returncode, 2)
+
     def test_request_is_private_and_consumed_once(self):
         self.queue()
         self.assertEqual(stat.S_IMODE(self.folder.stat().st_mode), 0o700)
