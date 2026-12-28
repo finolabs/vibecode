@@ -102,6 +102,7 @@ class BriefTest(ReviewBriefTestCase):
         rules = text.split("## Fixed rules\n", 1)[1].split("## Coordinator notes", 1)[0]
         self.assertIn('.finolabs/briefs/review-body.md', rules)
         self.assertIn('python3 -I "$REVIEW_GATE_DIR/scripts/post_review.py" 7 --body-brief review-body.md', rules)
+        self.assertIn('Without a tool that may write files, pass the same report once through a here-document with a quoted delimiter from the checkout root: `python3 -I "$REVIEW_GATE_DIR/scripts/post_review.py" 7 --body-stdin <<\'REVIEW\'`.', rules)
         self.assertIn('correct the draft and run the same command once more', rules)
         self.assertIn('Report any other failure', rules)
         self.assertNotIn('--body-file', rules)
@@ -433,6 +434,7 @@ class BriefTest(ReviewBriefTestCase):
         self.assertIn(rb.literal(CODE_FILE), text)
         self.assertNotIn(other, text)
         self.assertIn("Reviewer: <family> model=<routed model> part=2/4", text)
+        self.assertIn('Without a tool that may write files, pass the same report once through a here-document with a quoted delimiter from the checkout root: `python3 -I "$REVIEW_GATE_DIR/scripts/post_review.py" 7 --body-stdin <<\'REVIEW\'`.', text)
         self.assertEqual(brief_check.lint(text, "review-part.md"), [])
 
     def test_paths_are_rendered_as_data_literals(self):
