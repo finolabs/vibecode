@@ -185,6 +185,34 @@ class SelfTestTest(shared.SandboxFixture):
         self.assertEqual([row['inside'] for row in rows if row['kind'] == 'call'], [True, False])
         self.assertEqual(path.read_text().count('"type": "result"'), 2)
 
+    def test_a_wrapper_signal_stops_the_attempt_and_preserves_its_log(self):
+        for signum in (signal.SIGTERM, signal.SIGHUP):
+            with self.subTest(signum=signum):
+                body = f'''
+    import signal, time
+    def stopped(*args):
+        print('group stopped', flush=True)
+        raise SystemExit(0)
+    signal.signal(signal.SIGTERM, stopped)
+    print('partial output', flush=True)
+    os.kill({os.getpid()}, {int(signum)})
+    time.sleep(1)
+    raise SystemExit(3)
+'''
+                self.script(self.bin / 'claude', FAKE_CLAUDE.replace("elif kind == 'run':", "elif kind == 'run':" + body))
+                previous = mock.Mock()
+                original = signal.signal(signum, previous)
+                try:
+                    with mock.patch.object(delegate_env, 'time', mock.Mock(wraps=time, sleep=lambda _: time.sleep(0.1))):
+                        code, rows, path, ended = self.run_with_log([])
+                    self.assertIs(signal.getsignal(signum), previous)
+                finally:
+                    signal.signal(signum, original)
+                previous.assert_not_called()
+                self.assertEqual((code, ended['exit']), (128 + signum, 128 + signum))
+                self.assertEqual(path.read_text(), 'partial output\ngroup stopped\n')
+                self.assertEqual([row['inside'] for row in rows if row['kind'] == 'call'], [True])
+
     def test_only_eligible_failed_results_retry(self):
         for code, result, budget, output, wrapped in (
                 (0, dict(OK, result='API Error: 401. Run /login'), (), ('--output-format=json',), True),

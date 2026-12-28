@@ -57,6 +57,10 @@ class Refused(ValueError):
     """A refusal this script raises itself; the message is a fixed text without any value from the run."""
 
 
+class AttemptInterrupted(Exception):
+    """Unwind the process wait so the retry path can end the group and flush its log."""
+
+
 class Parser(argparse.ArgumentParser):
     def error(self, message):
         print('delegate_env: refused', file=sys.stderr)
@@ -858,15 +862,26 @@ def main():
                   'and to .git/config. Route project settings edits and worktree creation to the coordinator or a run outside the '
                   'shared sandbox.', file=sys.stderr, flush=True)
         deadline = None
+        interrupted = None
+        watching = False
+
+        def interrupt(signum, _frame):
+            nonlocal interrupted
+            if interrupted is None:
+                interrupted = signum
+                if watching:
+                    raise AttemptInterrupted
 
         def run_attempt(command, logs):
-            nonlocal launched, deadline
+            nonlocal launched, deadline, watching
+            if interrupted is not None:
+                return None
             if program is not None:
                 command = [*program[1], *command[1:]]
             if sandbox is not None:
                 command = [*sandbox.prefix, *command]
             try:
-                if guard is None and cap is None:
+                if guard is None and cap is None and retry_options is None:
                     status = subprocess.call(command, env=env, stdin=stdin, **logs)
                     launched = True
                     return status, None
@@ -885,8 +900,18 @@ def main():
                                              env=run_env.environment(source={}), stdin=subprocess.DEVNULL,
                                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             try:
-                stopped = watch_load(child, guard, deadline)
-                return child.wait(), stopped
+                try:
+                    watching = retry_options is not None
+                    if interrupted is not None:
+                        raise AttemptInterrupted
+                    stopped = watch_load(child, guard, deadline)
+                    return child.wait(), stopped
+                finally:
+                    watching = False
+            except AttemptInterrupted:
+                stop_group(child, hard_cap=True)
+                child.wait()
+                return 128 + interrupted, None
             finally:
                 if awake is not None:
                     with suppress(OSError, subprocess.SubprocessError):
@@ -900,10 +925,12 @@ def main():
             retry = None
             capture = sandbox.temporary / ('claude-result-' + secrets.token_hex(8))
             flags = os.O_RDWR | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
-            with os.fdopen(os.open(capture, flags, 0o600), 'w+b') as first:
+            with ExitStack() as handlers, os.fdopen(os.open(capture, flags, 0o600), 'w+b') as first:
                 capture.unlink()  # only the open descriptor holds attempt output
+                for signum in (signal.SIGTERM, signal.SIGHUP):
+                    handlers.callback(signal.signal, signum, signal.signal(signum, interrupt))
                 try:
-                    code, stopped = run_attempt(argv, {**child_logs, 'stdout': first})
+                    code, stopped = run_attempt(argv, {**child_logs, 'stdout': first}) or (128 + interrupted, None)
                     if stopped is None and 0 <= code < 128:
                         first.seek(0)
                         raw = first.read(log_scan.sp.MAX_BYTES + 1)
@@ -915,7 +942,7 @@ def main():
                     first.seek(0)
                     shutil.copyfileobj(first, output)
                     output.flush()
-                if (retry is not None and (deadline is None or time.monotonic() < deadline)
+                if (retry is not None and interrupted is None and (deadline is None or time.monotonic() < deadline)
                         and sandbox_self_test.renew(sandbox, claude_launch, outside, label=claude_install, deadline=deadline)
                         and (deadline is None or time.monotonic() < deadline)):
                     first.seek(0)
@@ -927,6 +954,8 @@ def main():
                         first.seek(0)
                         shutil.copyfileobj(first, output)
                         output.flush()
+                if interrupted is not None:
+                    code, stopped = 128 + interrupted, None
         if sandbox is not None and code < 0:
             code = 128 - code  # a signal that ended `srt` itself reads like one that ended the agent
         if ident and record_ended(stopped or code, ident):
