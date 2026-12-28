@@ -2111,9 +2111,10 @@ def main(argv=None):
               f"At {error.head}, run `ledger.py bind-head --agent <writer-agent>` and rerun.", file=sys.stderr)
         return 2
     except (OSError, ValueError, KeyError, IndexError, TypeError, AttributeError, UnicodeError, struct.error, zlib.error,
-            review_pr.Unknown):
-        print("cannot route: the range's authors, the host config or the pull request could not be established",
-              file=sys.stderr)
+            review_pr.Unknown) as error:
+        reason = str(error) if isinstance(error, review_pr.Unknown) and str(error) else (
+            "the range's authors, the host config or the pull request could not be established")
+        print(f"cannot route: {reason}", file=sys.stderr)
         return 2
 
 

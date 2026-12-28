@@ -308,7 +308,7 @@ class ReviewKindsTest(unittest.TestCase):
         from unittest.mock import patch
         from tests.test_merge_check_auto import AutoMergeFlagTest
         data = dict(pr(comments=[comment(marker("docs", "APPROVE"))], body=ROUTED), baseRefName="main")
-        compare = lambda repo, base, head: (files("docs/a.md"), OLD)  # noqa: E731
+        compare = lambda repo, base, head, number: (files("docs/a.md"), OLD)  # noqa: E731
         for flags in (("--kinds",), ("--lane",), ("--ci-context", "merge-check")):
             with self.subTest(flags=flags), patch.object(mc, "release_flow_note") as release, \
                     patch.object(mc, "unit_note") as unit:

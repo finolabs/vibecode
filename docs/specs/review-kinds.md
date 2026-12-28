@@ -20,7 +20,7 @@ Until this spec every pull request outside a narrow low-risk lane needed a poste
 
 ## The classifier
 
-`merge_check.py` lists the files changed from the merge base to the head (GitHub's compare API, as before) and gives each file a set of kinds. The floor is the union. A renamed file is classified under both its old and its new name.
+`merge_check.py` lists the files changed from the merge base to the head and gives each file a set of kinds. The floor is the union. A renamed file is classified under both names.
 
 | Class | Paths | Kinds |
 | --- | --- | --- |
@@ -37,9 +37,9 @@ Until this spec every pull request outside a narrow low-risk lane needed a poste
 Rules, in order, the first that matches wins: manifest, catalog, tests and evals, tool folders, instruction, diagram source, UI, docs, everything else (a catalog under `.agents/` is a catalog, not an instruction file). Names compare case-insensitively.
 
 - **Location and role before extension** (code and security review of this pull request, 30/11/2026; the owner approved the matching `CLAUDE.md` text on 30/11/2026, with release records and the spec index as docs whatever they change): a Markdown file under `.github/`, in a tool folder or named as an agent, prompt or instruction file configures a tool or an agent, so it is never docs.
-- **A regular file only.** A docs or diagram file, and a manifest or catalog under its docs condition, counts as docs only when it is a regular file (git mode `100644`) on each side it exists (the head for an added file, the base for a removed one, both for a modified one, the old name at the base and the new name at the head for a rename), read from the git tree API at the merge base and the head. A symlink, an executable, a submodule, a truncated tree or a mode that cannot be read gives code + security.
+- **A regular file only.** A docs or diagram file, and a manifest or catalog under its docs condition, counts as docs only when it is a regular file (git mode `100644`) on each side it exists (the head for an added file, the base for a removed one, both for a modified one, the old name at the base and the new name at the head for a rename). Read modes from local comparison entries or the Git tree API at the merge base and head. A symlink, an executable, a submodule, a truncated tree or an unreadable mode gives code + security.
 - **The docs kind** is required only when the floor has no code kind. A pull request that touches code and docs gets code + security; the code review reads the docs in it.
-- **An unknown file list** (the compare API fails, or lists 300 files or more) gives the floor code + security, with a line that says why. A manifest or catalog whose content cannot be read is code + security.
+- **A capped comparison.** At 300 files, use the local Git objects for the exact base and head, with a single merge base. When the commits are unavailable locally, read every pull request files page and verify that the file count, base and head match the pull request. An unreadable or incomplete file list gives code + security and a reason under the ordinary gate. Auto-merge and unit review require the full list. Unreadable manifests and catalogs are code + security.
 - **The release record** (`docs/specs/release-X.Y.Z.md`) and the spec index are Markdown, so they are docs whatever they change; the strict post-release condition no longer decides the review kind, and `merge_check.py` drops the lane's release-record and index checks (decision 6).
 - **Docs inside skills.** A skill's Markdown is the instruction an agent follows, so it is code + security (decision 3). The `help` skill's references are user help (decision 2's "help"), so they are docs; its `SKILL.md` stays instruction.
 - **Static diagram sources** require one exact standalone `Diagram sources: static` line in a root `CLAUDE.md` or `AGENTS.md` at the pull request's base commit. Fenced examples and comments are ignored. An absent, unreadable, malformed or repeated declaration leaves diagram HTML in the UI class. With the declaration, a docs review checks what static diagrams say and a UI review checks how they render. The exception applies only to regular `.html` and `.htm` files directly under `docs/diagrams/`. The base declaration also enables the advisory note for changes outside the release's diagram pull request.
@@ -54,7 +54,7 @@ The review marker grammar gains one kind: `<!-- fnl-review kind=(code|security|d
 
 For each required kind the latest unedited marker for the head from a writer must be APPROVE, as before. The docs kind takes the latest of its `kind=docs` and `kind=code` markers, so a code review of a docs-only pull request counts as its docs review (the docs role falls back to the code-review owner, decision 5). An old `lane=yes` marker counts only toward the docs kind; on a code or security kind it blocks with a line saying the lane no longer applies. A UI marker never stands in for another kind.
 
-`merge_check.py` prints the floor as one line, for example `kinds: docs (every changed file is documentation)` or `kinds: code security ui (UI: web/app.tsx)`, naming at most three files that raised the floor. File names come from the compare API, never from the body or a comment.
+`merge_check.py` prints the floor as one line, for example `kinds: docs (every changed file is documentation)` or `kinds: code security ui (UI: web/app.tsx)`, naming at most three files per class. File names come from the verified comparison.
 
 ### `--kinds` and `--lane`
 

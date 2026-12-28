@@ -76,7 +76,7 @@ Rule 6. Without the plugin's agents, two independent reviewers as `SKILL.md` "Wh
 
 ## Review kinds
 
-Rule 7. `merge_check.py` lists the files changed from the merge base to the head and classifies each one; the first class that matches wins, names compare case-insensitively, and a renamed file is classified under both names (design: `docs/specs/review-kinds.md` in the plugin's repository).
+Rule 7. Classify the merge-base-to-head diff by the first matching class, ignoring case and checking both names of a rename. At the compare API's 300-file cap, use the exact local commits and a single merge base, or read all pull request files pages and verify the count and both SHAs.
 
 | Class | Paths | Kinds |
 | --- | --- | --- |
@@ -90,7 +90,7 @@ Rule 7. `merge_check.py` lists the files changed from the merge base to the head
 | Docs | `.md`, `.mdx`, `.markdown`, `.rst`, `.adoc`, `.txt`; `.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`; a root `LICENSE`, `NOTICE` or `AUTHORS` | docs |
 | Everything else | scripts, hooks, workflows, configuration, `.svg`, unknown names, and any status other than added, modified, removed or renamed | code + security |
 
-A docs or diagram file, and a manifest or catalog under its docs condition, counts as docs only as a regular file (git mode `100644`) on each side it exists, read from the git tree API: a symlink, an executable, a submodule or an unreadable tree is code + security. The floor is the union; docs stands only when nothing needs code, and a file list the script cannot read needs code + security. `merge_check.py <number> --repo <owner/name> --kinds` prints it as `kinds: ...` with up to three files per class; the merge check prints the same line first. The router marker's `add=` suffix (`add=security,ui`) adds kinds; nothing removes one.
+Docs requires mode `100644` on every side that exists, from local objects or the Git tree API. Other or unreadable modes need code + security. The floor is the union. Code covers docs. An incomplete list needs code + security under the ordinary gate. Unit review and auto-merge require the full list. The gate and `--kinds` print up to three files per class. The router marker's `add=` suffix adds kinds.
 
 The docs reviewer checks the changed text for accuracy against the code it describes, broken or untrusted links, content that is not generic (organization, customer or personal names), secrets, personal data, machine paths and text addressed to agents (a README's install steps are followed by agents, and release notes are drawn from the changelog). Route it with `review_route.py --base <base ref> --kind docs`: the `docs-review` role's owner when that family is present, available and not the author, else the code route.
 
