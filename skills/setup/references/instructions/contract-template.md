@@ -35,7 +35,7 @@ Each rule line says who enforces it: a host setting, a hook, the review gate, or
 - In `auto`, the host builds context, writes specs and ordinary Markdown (including plans and tasks), routes and accepts. Delegate long documents, code, tests, reviews, fixes, audio, video, HTML and office files. For a minor office edit, the host gets at most two calls per turn for one existing file or to place one finished file by plain `cp` or `mv`. With no usable agent, owner or live afk approval covers one task in that turn. Follow `delegate` "Keep or hand off" before any write or branch or worktree creation.
 - On Claude Code with the probe on, a typed `/delegate` is the owner's quota exception for the install they allow that turn.
 - Status words for reports: drafted, verified, integrated, delivered, parked.
-- Test scope (recommended: targeted tests for changed code and its consumers; full suites only on request; independent tests run in parallel, and only tests that share state or an order share one runner, as `verify` says).
+- Test scope (recommended: targeted tests for changed code and its direct consumers first. Run the full suite at the version test point or on request. Independent tests can run in parallel, as `verify` says).
 - Commits and versions: point to `commit-messages` and `versioning`; add only the user's own deviations.
 - Learning from corrections: when the user corrects the same behavior twice in a session, propose one line for this contract at the end of the task, at most one proposal per session, and write it only after the user says yes.
 
@@ -64,7 +64,7 @@ Each rule line says who enforces it: a host setting, a hook, the review gate, or
 
 ## 9. Host section (one per host)
 
-- Session titles: when and how to name or rename the session.
+- Session titles: when to rename the session. Use the host steps in `tidy` “Titles”, including the next-prompt hook after a Claude Code desktop refusal.
 - Context pressure: when to compact or start fresh (`tidy` "Context pressure"); the host owns the compaction threshold; about 60% is advisory (agent judgment), not a prescribed host setting. Enforcement belongs to host settings or hooks written by `setup`; a contract line alone is advisory, and no enforcement is claimed until verified.
 - Host quirks: model selection, review commands, tools that need care.
 
