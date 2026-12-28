@@ -902,7 +902,7 @@ def backoff(folder, configs, current):
 
 
 def end_shape_wait(label, install):
-    """Release only a recorded shape wait for the Claude install whose sandbox check or renewal worked."""
+    """Release a shape wait for the Claude install whose sandbox check or renewal worked."""
     try:
         with state_folder(writer=True) as folder:
             recorded = config().get("claude", {}).get("configs", {})
@@ -911,8 +911,11 @@ def end_shape_wait(label, install):
             delays = read_json(folder, "backoff.json")
             record = backoff_record(label, delays["claude"][label])
             current = now()
-            if record["error"] == "shape" and timestamp(record["retry_after"]) > current:
-                record["retry_after"] = stamp(current)
+            deadline = timestamp(record["retry_after"])
+            # Before 0.4.6, Claude shape waits used "unverified". Other Claude causes wait at most 30 minutes.
+            legacy_shape = record["error"] == "unverified" and deadline - current > timedelta(minutes=30)
+            if deadline > current and (record["error"] == "shape" or legacy_shape):
+                record.update(error="shape", retry_after=stamp(current))  # `due` bypasses the cache for shape waits.
                 write_json(folder, "backoff.json", delays)
     except (OSError, ValueError, TypeError, KeyError):
         pass
