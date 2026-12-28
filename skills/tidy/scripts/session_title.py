@@ -1,19 +1,42 @@
 #!/usr/bin/env python3
 """Queue a title for the agent's own Claude Code session after a desktop refusal."""
 import argparse
+import json
 from pathlib import Path
+import stat
 import sys
 
+
+def plugin_install(parents):
+    if len(parents) < 4 or parents[2].name != "skills":
+        return False
+    manifest = parents[3] / ".claude-plugin/plugin.json"
+    try:
+        if not stat.S_ISREG(manifest.lstat().st_mode):
+            return False
+        data = json.loads(manifest.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return isinstance(data, dict) and data.get("name") in ("finolabs-vibecode", "finolabs-vibecode-dev")
+
+
+def missing_hook():
+    print("The title hook is not installed here; use /rename <title>.", file=sys.stderr)
+    sys.exit(2)
+
+
 sys.dont_write_bytecode = True
-sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "scripts"))
+parents = Path(__file__).resolve().parents
+if not plugin_install(parents):
+    missing_hook()
+sys.path.insert(0, str(parents[3] / "scripts"))
 try:
     from run_env import refuse_in_worker_mode
     from session_title_hook import disabled, write_request
 except ModuleNotFoundError as error:
     if error.name not in {"run_env", "session_title_hook"}:
         raise
-    print("The title hook is not installed here; use /rename <title>.", file=sys.stderr)
-    sys.exit(2)
+    missing_hook()
 
 
 def main():

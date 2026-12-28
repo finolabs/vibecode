@@ -890,7 +890,8 @@ def before_bash(gate, bash, command, cwd, reading, turn, call, control, actor, s
                         return "permissionDecisionReason", recovery(MARKDOWN_NOTICE, actor)
                     return "permissionDecisionReason", write_reason
                 prepaid.append(evidence[0])
-            if start_branch:
+            # Ref edits in the same call can erase evidence of a successful start.
+            if start_branch and not reading.changes_refs:
                 state["exception"]["start"] = start_origin
             store_turn(gate, folder, turn, previous, state)
 

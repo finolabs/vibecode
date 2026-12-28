@@ -50,6 +50,7 @@ class Writes:
     harmless: bool = True
     placement: Optional[tuple] = None  # not `tuple | None`: Python 3.9 evaluates it
     unlisted: bool = False
+    changes_refs: bool = False
 
     @property
     def complete_targets(self):
@@ -632,6 +633,7 @@ READ_ONLY = {
 }
 GIT_MOVERS = {"am", "checkout", "cherry-pick", "clean", "merge", "pull", "rebase",
               "reset", "restore", "revert", "stash", "switch"}
+BRANCH_REF_FLAGS = {"--move", "--copy", "--delete"}
 GIT_READ_ONLY = {"blame", "cat-file", "check-attr", "check-ignore", "describe", "diff", "diff-files",
                  "diff-index", "diff-tree", "for-each-ref", "grep", "log", "ls-files", "ls-remote",
                  "ls-tree", "merge-base", "rev-list", "rev-parse", "show", "show-ref", "status"}
@@ -1214,6 +1216,10 @@ class Reader:
             self.result.moves = True
         if help_only:
             return
+        if verb in ("update-ref", "symbolic-ref") or verb == "branch" and any(
+            flag in BRANCH_REF_FLAGS or re.match(r"^-[afilqrtv]*[mMcCdD]", flag) for flag in flags
+        ):
+            self.result.changes_refs = True
         read_effects = any(
             UNKNOWN in flag and flag.startswith(("-", UNKNOWN))
             or flag.startswith("--") and len(flag) > 2

@@ -1716,6 +1716,40 @@ class HostRoleGateTest(unittest.TestCase):
         self.git("branch", "-D", "working-branch")
         self.deny(self.bash("git switch -c third-branch"))
 
+    def test_typed_exception_stays_bound_when_the_start_call_renames_the_branch(self):
+        self.prompt("/delegate host update the fixture")
+        command = (
+            "git switch -c started && "
+            "git -c user.name=Fixture -c user.email=noreply@example.com "
+            "-c core.hooksPath=/dev/null commit --allow-empty -qm 'Fixture change' && "
+            "git branch -m started kept"
+        )
+        self.assertEqual(self.bash(command), {})
+        self.execute_bash(command)
+        self.assertEqual(self.git("branch", "--show-current"), "kept")
+        self.assertEqual(self.git("branch", "--list", "started"), "")
+        self.assertEqual(self.bash(command, kind="PostToolUse"), {})
+        self.deny(self.bash("git switch -c second-branch"))
+
+    def test_typed_exception_binds_before_a_start_call_can_change_refs(self):
+        commands = [
+            *(f"git branch {flag} fixture-branch" for flag in
+              ("-m", "-M", "-c", "-C", "-d", "-D", "-qm",
+               "--move", "--copy", "--delete", "--force --copy")),
+            "git -C . update-ref -d refs/heads/fixture-branch",
+            "command git symbolic-ref HEAD refs/heads/fixture-branch",
+        ]
+        for index, companion in enumerate(commands):
+            with self.subTest(companion=companion):
+                turn = f"ref-change-{index}"
+                self.prompt("/delegate host update the fixture", turn=turn)
+                command = f"git switch -c fixture-branch && {companion}"
+                self.assertEqual(self.bash(command, turn=turn), {})
+                token = hashlib.sha256(f"fixture-session\0{turn}".encode()).hexdigest()
+                exception = json.loads((self.state / f"turn-{token}.json").read_text())["exception"]
+                self.assertTrue(exception["branch"])
+                self.assertNotIn("start", exception)
+
     def test_typed_exception_requires_separate_calls_for_branch_start_and_held_write(self):
         start = "git switch -c fixture-new"
         write = "printf x > LICENSE"
