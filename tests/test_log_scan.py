@@ -193,6 +193,17 @@ class LogScanTest(unittest.TestCase):
         self.assertFalse(sp.findings('\n'.join(pairs[:9])))
         self.assertFalse(sp.findings(pairs[0] + '\n' * 200 + '\n'.join(pairs[1:])))
 
+    def test_dump_distinguishes_source_constants_from_environment_lines(self):
+        python = [f'MAX_{i}_SIZE = 10' for i in range(15)]
+        javascript = [f'const MAX_{i}_SIZE = 10;' for i in range(15)]
+        dump = [f'NAME_{i}={i}' for i in range(10)]
+        for lines, expected in ((python, []), (javascript, []),
+                                (dump, [f'NAME_{i}' for i in range(10)]),
+                                (python[:2] + dump[:5] + javascript[2:4] + dump[5:] + python[4:6],
+                                 [f'NAME_{i}' for i in range(10)])):
+            self.assertEqual([h['name'] for h in sp.findings('\n'.join(lines))
+                              if h['kind'] == 'environment_dump'], expected)
+
     def test_dump_redacts_complete_values_with_colons_spaces_and_empty_strings(self):
         values = ['a:b:c', 'two words', '', 'escaped\\"quote']
         import json
@@ -569,6 +580,14 @@ class NamedTokenStanceTest(unittest.TestCase):
         for index, text in enumerate(cases):
             with self.subTest(case=index):
                 self.assert_flagged(text)
+
+    def test_scanner_source_keeps_only_the_appended_fixture_findings(self):
+        source = Path(sp.__file__).read_text(encoding='utf-8')
+        source_lines = source.count('\n')
+        block = '-----' + 'BEGIN RSA PRIVATE KEY-----\nfixture\n-----' + 'END RSA PRIVATE KEY-----\n'
+        source = source + 'ACCOUNT_TOKEN=' + 'fixture' * 4 + '\n' + block
+        self.assertEqual([(h['kind'], h['line']) for h in sp.findings(source)],
+                         [('named_token', source_lines + 1), ('private_key', source_lines + 2)])
 
 
 

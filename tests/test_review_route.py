@@ -11,17 +11,22 @@ import sys
 import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "scripts"))
-import review_config as config
-import review_route as route
-import quota_probe as qp
-import data_root as dr
+SHARED = ROOT / "scripts"
+DELEGATE = ROOT / "skills/delegate/scripts"
+with mock.patch.object(sys, "path", [str(SHARED), str(DELEGATE), *sys.path]), \
+        mock.patch.object(sys, "dont_write_bytecode", True):
+    import review_config as config
+    import review_route as route
+    import quota_probe as qp
+    import data_root as dr
+    import route_pick
+    from tests.merge_check_fixture import (VersionRepository, comment as gate_comment, github, mc as gate, owner_answer,
+                                           report as gate_report)
 from tests.data_root_fixture import account
-from tests.merge_check_fixture import (VersionRepository, comment as gate_comment, github, mc as gate, owner_answer,
-                                       report as gate_report)
 
 HEAD = "a" * 40
 MATRIX = ("## Assignment matrix\n\n- Consent: yes (2026-11-09)\n- Judge: jev\n"
@@ -100,7 +105,38 @@ def setUpModule():
     unittest.addModuleCleanup(holder.doCleanups)
 
 
-class ReviewConfigTest(unittest.TestCase):
+class ReviewRouteTestCase(unittest.TestCase):
+    def run(self, result=None):
+        # The CLI starts with a fresh lookup budget and cache. Its lazy imports can also prepend paths.
+        route._commit_evidence.cache_clear()
+        try:
+            with mock.patch.object(route, "spent", {"bytes": 0}), \
+                    mock.patch.object(sys, "path", [str(SHARED), str(DELEGATE), *sys.path]), \
+                    mock.patch.object(sys, "dont_write_bytecode", True):
+                return super().run(result)
+        finally:
+            route._commit_evidence.cache_clear()
+
+
+class PackedRefParsingTest(ReviewRouteTestCase):
+    def test_unicode_separator_cannot_manufacture_a_packed_ref(self):
+        import ledger
+
+        with tempfile.TemporaryDirectory() as temp:
+            git = Path(temp).resolve()
+            oid = "a" * 40
+            (git / "packed-refs").write_text(f"# pack-refs\n{oid} refs/heads/foreign\u2028{oid} refs/heads/target\n")
+            (git / "HEAD").write_text("ref: refs/heads/target\n")
+            for read in (lambda: route.resolve_ref(git, git), lambda: ledger.branch_head(route, git, git)):
+                with self.subTest(reader=read), self.assertRaisesRegex(ValueError, "unknown ref"):
+                    read()
+            ref = "refs/heads/valid\u2028name"
+            (git / "HEAD").write_text(f"ref: {ref}\n")
+            (git / "packed-refs").write_text(f"{oid} {ref}\n")
+            self.assertEqual(ledger.branch_head(route, git, git), oid)
+
+
+class ReviewConfigTest(ReviewRouteTestCase):
     def test_owned_script_copies_match(self):
         for name in ("review_route.py", "review_carry.py", "run_choice.py", "review_config.py", "post_review.py",
                      "git_metadata.py", "data_root.py", "quota_probe.py"):
@@ -241,7 +277,7 @@ class ReviewConfigTest(unittest.TestCase):
                 self.assertEqual(config.read_posting(host(posting=body)), {})
 
 
-class RouteTest(unittest.TestCase):
+class RouteTest(ReviewRouteTestCase):
     def pick(self, text=None, **kwargs):
         return route.route("claude", host() if text is None else text, [], **kwargs)
 
@@ -544,7 +580,7 @@ def owner(roles="code-review, security-review"):
             "- codex: levels 1-5; roles advisor\n" + OWNER_LINE.format(roles=roles) + "\n")
 
 
-class ModelQuotaTest(unittest.TestCase):
+class ModelQuotaTest(ReviewRouteTestCase):
     def test_base_merge_keeps_quota_and_reachability_checks(self):
         import run_choice
         from tests.test_route_pick import BASE_MERGE_MATRIX, depleted, host as pick_host
@@ -620,7 +656,7 @@ class ModelQuotaTest(unittest.TestCase):
 OPUS = {"claude": (3, True)}
 
 
-class HigherModelRouteTest(unittest.TestCase):
+class HigherModelRouteTest(ReviewRouteTestCase):
     """docs/specs/higher-model-reviews.md part F: a review role held by a higher model of the author's family."""
 
     FABLE = "claude-fable-5-2 for code-review, security-review, levels 4-5"
@@ -910,8 +946,6 @@ class HigherModelRouteTest(unittest.TestCase):
 
     def test_the_router_names_the_run_the_picker_prints(self):
         """F1: whatever the pin, the family's run is the first line the picker prints for it."""
-        sys.path.insert(0, str(ROOT / "skills/delegate/scripts"))
-        import route_pick
         pins = ("", "; model claude-opus-5-5", "; model fable", "; model gpt-6-luna", "; model gpt-6-astra", "; model gpt-6.2-astra",
                 "; model gemini-4-argon-high", "; models claude-fable-5-2 for {}, levels 4-5")
         for family in ("claude", "codex", "antigravity"):
@@ -940,7 +974,7 @@ class HigherModelRouteTest(unittest.TestCase):
             self.assertEqual({route.quota_pool("antigravity", model) for model, _ in cells}, {"gemini"})
 
 
-class SharedQuotaTest(unittest.TestCase):
+class SharedQuotaTest(ReviewRouteTestCase):
     """docs/specs/routing-resolver.md: one quota decision for routing and the merge check's fallback evidence."""
 
     def codex(self, five, weekly, floor=None):
@@ -985,8 +1019,6 @@ class SharedQuotaTest(unittest.TestCase):
         self.assertEqual(qp.quota_state(self.codex(80, "20", floor=20), "codex"), "ok")
 
     def test_threshold_applies_to_implementation_and_review(self):
-        sys.path.insert(0, str(ROOT / "skills/delegate/scripts"))
-        import route_pick
         text = host() + matrix(code="codex", security="codex", advisor="claude")
         for weekly, floor, threshold, expected in (
             (7, None, "", "ok"), (7, 5, "", "ok"),
@@ -1004,7 +1036,6 @@ class SharedQuotaTest(unittest.TestCase):
                         self.assertIn("codex", [name for name, _ in result.survivors])
 
     def test_only_the_named_install_can_run_below_its_threshold_and_zero_still_drops(self):
-        import route_pick
         text = host() + matrix(code="codex", security="codex", advisor="claude")
         for left, expected in ((15, True), (0, False)):
             with self.subTest(left=left):
@@ -1028,8 +1059,6 @@ class SharedQuotaTest(unittest.TestCase):
         spent = agy(argon=3, gemini=2, claude_gpt=1)
         self.assertTrue(route.model_blocked(spent, "antigravity", "app"))
         # The implementation picker reaches the same answer for the same reading.
-        sys.path.insert(0, str(ROOT / "skills/delegate/scripts"))
-        import route_pick
         text = host() + ("## Assignment matrix\n\n- Consent: yes (2026-11-09)\n- Judge: host\n"
                          "- claude: levels 1-5\n- antigravity: levels 1-5; model app\n")
         result = route_pick.pick(text, None, 3, quota_lines=partly)
@@ -1051,7 +1080,7 @@ class SharedQuotaTest(unittest.TestCase):
         self.assertEqual(qp.quota_state([marker], "codex", configured={"default"}), "out")
 
 
-class VersionAuthorEvidenceTest(unittest.TestCase):
+class VersionAuthorEvidenceTest(ReviewRouteTestCase):
     def test_ten_ranges_share_one_object_budget_across_worktrees(self):
         repo = VersionRepository(self)
         tree = repo.git("rev-parse", "HEAD^{tree}")
@@ -1173,7 +1202,7 @@ print(json.dumps([answers, route.spent["bytes"]]))
                         route.author_evidence(repo.root, ledger, **args)
 
 
-class LocalEvidenceTest(unittest.TestCase):
+class LocalEvidenceTest(ReviewRouteTestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
@@ -1198,7 +1227,26 @@ class LocalEvidenceTest(unittest.TestCase):
 
     def git(self, *args):
         return subprocess.run(["git", *args], cwd=self.checkout, check=True, capture_output=True, text=True,
-                              env={**os.environ, "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull}).stdout
+                              env={"PATH": os.defpath, "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull}).stdout
+
+    def test_cli_names_the_unbound_head_and_the_binding_command(self):
+        dr.write_data("ledger.jsonl", bound(self.first, "codex").encode())
+        with mock.patch.object(Path, "cwd", return_value=self.checkout), \
+                mock.patch.object(route, "routing_host_text", return_value=host()), \
+                contextlib.redirect_stderr(io.StringIO()) as error:
+            self.assertEqual(route.main(["--base", self.first, "--kind", "code"]), 2)
+        self.assertIn("the reviewed head has no bound writer in the ledger", error.getvalue())
+        self.assertIn(self.second, error.getvalue())
+        self.assertIn("ledger.py bind-head --agent <writer-agent>", error.getvalue())
+
+    def test_a_malformed_head_binding_keeps_the_general_cli_error(self):
+        dr.write_data("ledger.jsonl", json.dumps(dict(event="bind", head=self.second, agent="codex")).encode())
+        with mock.patch.object(Path, "cwd", return_value=self.checkout), \
+                mock.patch.object(route, "routing_host_text", return_value=host()), \
+                contextlib.redirect_stderr(io.StringIO()) as error:
+            self.assertEqual(route.main(["--base", self.first, "--kind", "code"]), 2)
+        self.assertEqual(error.getvalue(), "cannot route: the range's authors, the host config or the pull request "
+                                           "could not be established\n")
 
     def test_loose_packed_worktree_and_packet_match_git(self):
         self.assertEqual(route.author_family(self.checkout, base=self.first), "codex")
@@ -1745,8 +1793,6 @@ class LocalEvidenceTest(unittest.TestCase):
         path.unlink()
         path.symlink_to(self.checkout / "sample.txt")
         self.assertEqual(config.host_text(), "")
-        sys.path.insert(0, str(ROOT / "skills/delegate/scripts"))
-        import route_pick
         self.assertIs(route_pick.host_text, route.routing_host_text)
         for reader in (route_pick.host_text, route.routing_host_text):
             with self.assertRaises((OSError, ValueError)):
@@ -1852,7 +1898,7 @@ class LocalEvidenceTest(unittest.TestCase):
         self.assertIn("same-family", output.getvalue())
 
 
-class RoundCapTest(unittest.TestCase):
+class RoundCapTest(ReviewRouteTestCase):
     def setUp(self):
         self.enterContext(mock.patch.object(route, "at_pull_request_head", return_value=True))
         folder = tempfile.TemporaryDirectory()
@@ -1918,7 +1964,7 @@ class RoundCapTest(unittest.TestCase):
             self.assertEqual(route.main(self.args), 2)
         self.assertEqual(out.getvalue(), "")
 
-class ReviewRoundsTest(unittest.TestCase):
+class ReviewRoundsTest(ReviewRouteTestCase):
     """Baselines and record D (docs/specs/review-rounds.md 3.2, 5.2) on synthetic repositories."""
 
     def setUp(self):
@@ -2307,7 +2353,7 @@ class ReviewRoundsTest(unittest.TestCase):
         self.assertEqual(out.getvalue(), "")
 
 
-class RoutingStopTest(unittest.TestCase):
+class RoutingStopTest(ReviewRouteTestCase):
     """The per-kind stop and its checkpoint-scoped continuation (docs/specs/review-rounds.md 6.1-6.3)."""
 
     def setUp(self):
@@ -2417,7 +2463,7 @@ def exception(cid, head, kind="code", reviewer="claude", login="owner", edited=F
             "url": url(cid)}
 
 
-class VersionRouteTest(unittest.TestCase):
+class VersionRouteTest(ReviewRouteTestCase):
     def setUp(self):
         self.repo = VersionRepository(self)
         self.repo.settings()
@@ -2487,6 +2533,25 @@ class VersionRouteTest(unittest.TestCase):
         self.assertTrue(lines[0].startswith("unit-review:"), lines)
         unit["body"] = "<!-- fnl-router depth=MIN trigger=none add=security -->"
         self.assertEqual(self.route(2, "security")[:2], (0, ["claude agent capability"]))
+
+    def test_grouped_unit_routes_after_counted_rework_with_a_rewritten_body(self):
+        import project_store
+        self.repo.commit({"AGENTS.md": "# Instructions\n"})
+        project_store.write_setting(self.repo.root, "unit-review", "light")
+        unit = self.repo.unit(2, {"code.py": "unit\n"})
+        unit["body"] = "Rewritten description"
+        unit["comments"] = [gate_comment(gate_report("ui", "REWORK", unit["baseRefOid"]))]
+        self.assertEqual(self.route(2, "code"), (0, ["claude agent capability"], ""))
+
+    def test_routes_a_version_with_301_changed_files(self):
+        self.repo.commit({f"file{i}.py": "line\n" for i in range(301)})
+        self.repo.release([])
+        self.repo.receipt()
+        self.assertEqual(self.route(1, "security")[:2], (0, ["claude agent capability"]))
+
+    def test_route_prints_the_known_pull_request_read_failure(self):
+        self.repo.unit(2, {"code.py": "unit\n"})["comments"] = None
+        self.assertEqual(self.route(2, "code"), (2, [], "cannot route: incomplete pull request data\n"))
 
     def test_rounds_use_every_part_as_one_security_baseline(self):
         head, parts, _, ledger = self.repo.security_fix()
@@ -2564,7 +2629,7 @@ class VersionRouteTest(unittest.TestCase):
         self.assertTrue(self.route(1, "security")[1][0].startswith("security-fix:"))
 
 
-class OnePullRequestPerSpecTest(unittest.TestCase):
+class OnePullRequestPerSpecTest(ReviewRouteTestCase):
     """docs/specs/review-scope.md C3: drafts, local integration of tasks and their author families."""
 
     def setUp(self):
@@ -2671,7 +2736,82 @@ def host_quota(family="codex", label="default", percent=80, age=0, corroborated=
     return lines
 
 
-class HostSubagentRouteTest(unittest.TestCase):
+class QuotaAvailabilityTest(ReviewRouteTestCase):
+    ALTERNATE = host(("claude", "codex")) + HigherModelRouteTest().matrix(
+        "codex: levels 1-5; model gpt-6.2-sol; roles code-review",
+        "codexalt: levels 1-5; model gpt-6.2-sol", "claude: levels 1-5; roles advisor")
+
+    def cli(self, text, lines, *, probe, source=None):
+        with mock.patch.object(route, "routing_host_text", return_value=text), \
+                mock.patch.object(route, "author_evidence", return_value=(("claude",), {})), \
+                mock.patch.object(route.dm, "load_source", return_value=source or route.dm.source_state(text, None)), \
+                mock.patch.object(qp, "config", return_value={"codex": {}} if probe else {}), \
+                mock.patch.object(qp, "routing_evidence", return_value=(lines, {})), \
+                contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()) as err:
+            result = route.main(["--base", HEAD, "--kind", "code", "--level", "3"])
+        return result, out.getvalue().splitlines(), err.getvalue()
+
+    def test_unread_role_install_drops_to_the_next_install_only_with_probe_on(self):
+        lines = host_quota(label="alt", percent=10)
+        before = self.cli(self.ALTERNATE, lines, probe=False)
+        self.assertEqual(before[0], 0)
+        self.assertEqual(before[1][0].split()[3], "codex")
+        self.assertEqual(len(before[1]), 1)
+        result, output, err = self.cli(self.ALTERNATE, lines, probe=True)
+        self.assertEqual((result, err), (0, ""))
+        self.assertEqual(output[0].split()[3], "codexalt")
+        self.assertEqual(output[1:], ["drop codex: quota unread"])
+
+    def test_ledger_review_pick_accepts_the_same_eligible_install(self):
+        import ledger
+
+        args = SimpleNamespace(review_kind="code", author=["claude"], author_model=None, exception=None, retry=False,
+                               level=3, coordinator=None, agent="codex", selected_level=None, pick_kind=None,
+                               model="gpt-6.2-sol", effort=None, retry_from=None)
+        source = route.dm.source_state(self.ALTERNATE, None)
+        with mock.patch.object(qp, "config", return_value={"codex": {}}), \
+                mock.patch.object(route_pick, "routing_evidence", return_value=(host_quota(label="alt"), {})):
+            result, assignment = ledger.review_pick(args, "codex", "codexalt", self.ALTERNATE, source, None, dict)
+        self.assertEqual(assignment.run.agent, "codexalt")
+        self.assertEqual(result.survivors[0][0], "codexalt")
+        self.assertIn(("codex", "quota unread"), result.drops)
+
+    def test_unread_reviewers_are_unavailable_in_matrix_and_default_routes(self):
+        text = host(("claude", "codex"))
+        confirmed = HigherModelRouteTest.confirmed(text, {"review.code": {"1-5": [
+            {"install": "codex", "model": "gpt-6.2-sol", "effort": "medium"}]}})
+        for source in (None, confirmed):
+            with self.subTest(confirmed=bool(source)):
+                code, out, err = self.cli(text, [], probe=True, source=source)
+                self.assertEqual(code, 2)
+                self.assertIn("unavailable", err)
+                self.assertIn("quota unread", err)
+                self.assertIn("drop codex: quota unread", out)
+                self.assertTrue(all(row in ("drop codex: quota unread", "drop claude: quota unread") for row in out))
+
+    def test_an_unread_alternative_opens_no_same_family_or_owner_exception(self):
+        text = host(("claude", "codex")) + matrix(code="codex", advisor="claude")
+        for exceptions, reason in ((None, "same-family"), ({"code": ("claude", 301)}, "owner-exception-301")):
+            for level in (None, 3):
+                with self.subTest(reason=reason, level=level):
+                    kwargs = dict(level=level, kinds=("code",), exceptions=exceptions)
+                    fresh = host_quota("claude") + host_quota("codex", percent=0)
+                    stale = host_quota("claude") + host_quota("codex", percent=0, age=31)
+                    self.assertEqual(route.route("claude", text, stale, **kwargs)[0][2], reason)
+                    self.assertEqual(route.route("claude", text, fresh, quota_enabled=True, **kwargs)[0][2], reason)
+                    with self.assertRaisesRegex(ValueError, "quota unread"):
+                        route.route("claude", text, stale, quota_enabled=True, **kwargs)
+
+    def test_an_unread_alternative_opens_no_higher_model_exception(self):
+        fixture = HigherModelRouteTest()
+        text = fixture.work()
+        lines = host_quota("claude", label="alt") + host_quota("codex", age=31, percent=0)
+        self.assertEqual(fixture.pick(text, lines, kinds=("code",))[0][2], "assigned-higher-model")
+        with self.assertRaisesRegex(ValueError, "quota unread"):
+            fixture.pick(text, lines, kinds=("code",), quota_enabled=True)
+
+
+class HostSubagentRouteTest(ReviewRouteTestCase):
     MODEL = route.dm.legacy_choice("codex", None, "code-review", 3)[0]
     ROUTE = ("subagent", "codex", f"model={MODEL}")
     EXCEPTION = ("claude", "agent", "owner-exception-301")
@@ -2712,7 +2852,7 @@ class HostSubagentRouteTest(unittest.TestCase):
             self.assertEqual(out.getvalue().splitlines(), [" ".join(self.ROUTE)])
 
 
-class OwnerExceptionRouteTest(unittest.TestCase):
+class OwnerExceptionRouteTest(ReviewRouteTestCase):
     """docs/specs/review-scope.md D3 for `review_route.py --pr`."""
 
     def setUp(self):

@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Rule 1 brief lint. Diagnostics contain only rule identifiers and line numbers."""
+import json
 import re
+import shlex
 import sys
 from pathlib import Path
 
@@ -31,7 +33,7 @@ DISPOSITION = re.compile(r'^(?:#{3,6}[ \t]+)?(?:\*\*)?(fix[ -]now|defer|reject):
 # from an older coordinator has no round line (docs/specs/review-rounds.md 5.4); a review brief without the generated
 # brief's Need section or a test-module count in its budget warns (docs/specs/review-scope.md E2).
 WARNINGS = {'rule_7_test_level', 'rule_8_round', 'rule_9_need', 'rule_9_budget', 'rule_8_verify_options',
-            'rule_1_location'}
+            'rule_8_test_group', 'rule_1_location'}
 MODULE_COUNT = re.compile(r'\b[0-9]+ test modules?\b', re.I)
 LIST_ITEM = re.compile(r'^( {0,3})(?:[-+*]|[0-9]+[.)])[ \t]+\S')
 
@@ -131,6 +133,62 @@ def verify_option_warnings(lines, raw):
         options = set(VERIFY_OPTIONS.findall(command.split("verify_claim.py", 1)[1].replace("`", "")))
         if "complete-host" not in options and not {"brief", "base", "head"} <= options:
             yield "rule_8_verify_options", i + 1
+
+
+def receipt_test_warnings(raw):
+    """Find unittest groups in inline or fenced JSON receipt examples."""
+    decoder = json.JSONDecoder()
+    text = '\n'.join(raw)
+    for match in re.finditer(r'"tests"\s*:\s*(?=\[)', text):
+        try:
+            groups, _ = decoder.raw_decode(text, match.end())
+        except ValueError:
+            continue
+        if any(isinstance(argv, list) and len(argv) > 5 and argv[0] in ('python3', 'python')
+               and argv[1:3] == ['-m', 'unittest']
+               and all(isinstance(arg, str) and re.fullmatch(r'[\w.]+', arg) for arg in argv[3:])
+               for argv in groups):
+            yield 'rule_8_test_group', text.count('\n', 0, match.start()) + 1
+
+
+POST_SCRIPT = re.compile(r'''(?:^|[ /`"'])post_review\.py(?=[ \t`"']|$)''')
+POST_FILE = re.compile(r'''(?<!\S)--body-file(?:=|\s+)("[^"]*"|'[^']*'|(?:\\.|[^\s`'"])+)''')
+SHELL_FENCES = {'', 'sh', 'shell', 'bash', 'zsh'}
+
+
+def post_file_errors(lines):
+    """Posting with --body-file takes a private absolute path. Check literal paths without echoing them."""
+    fence, language = None, ''
+    for i, line in enumerate(lines):
+        if mark := FENCE.match(line):
+            if fence is None:
+                fence, language = mark[1], mark[2].strip()
+            elif mark[1][0] == fence[0] and len(mark[1]) >= len(fence) and not mark[2].strip():
+                fence = None
+            continue
+        if (fence and language not in SHELL_FENCES) or line.lstrip().startswith('#'):
+            continue
+        script = POST_SCRIPT.search(line)
+        if script is None:
+            continue
+        command, end = line[script.end():], i
+        while command.rstrip().endswith('\\') and end + 1 < len(lines):
+            end += 1
+            command = command.rstrip()[:-1] + ' ' + lines[end]
+        match = POST_FILE.search(command)
+        if match is None:
+            continue
+        try:
+            name, = shlex.split(match[1])
+            if name.startswith(('$', '~', '<')):  # Shell expansions and documented placeholders are not literal paths.
+                continue
+            path = Path(name)
+            unsafe = (not path.is_absolute() or any((parent / '.git').exists()
+                      for spelling in (path, path.resolve()) for parent in spelling.parents))
+        except (OSError, ValueError, RuntimeError):
+            continue
+        if unsafe:
+            yield 'rule_11_post_body_file', i + 1
 
 
 KIND_HEADING = re.compile(r'###[ \t]+(code|security|docs|ui)[ \t]*')
@@ -288,6 +346,8 @@ def lint(text, filename=''):
     if '## Tests to run' in lines and not advice_or_review and not final_verify_ok(lines, raw):
         errors.append(('rule_8_final_verify', lines.index('## Tests to run') + 1))
     errors.extend(verify_option_warnings(lines, raw))
+    errors.extend(receipt_test_warnings(raw))
+    errors.extend(post_file_errors(raw))
     batch_line = next((i for i, line in enumerate(lines, 1) if line.rstrip() == 'Batch: mechanical'), None)
     if batch_line is not None:
         for label, rule in (('Plan acknowledgment:', 'rule_b3_plan_acknowledgment'),

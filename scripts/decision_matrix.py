@@ -465,6 +465,43 @@ def recorded_until(readings, family, pool, finished, current):
     return min(resets, default=finished + timedelta(hours=5))
 
 
+def passed_block_check(install, cause, finished, current):
+    """A later pass of the same Claude install, read only from the private check records."""
+    if family_of(install) != "claude":
+        return False
+    import data_root as dr
+
+    label = "default"
+    if install != "claude":
+        try:
+            configured = quota_probe.canonical_config(inventory=True).get("claude", {}).get("configs", {})
+            candidates = [name for name in install_labels(install)
+                          if name != "default" and configured.get(name)]
+            if len(candidates) != 1:
+                return False
+            label = candidates[0]
+        except (OSError, ValueError, TypeError, KeyError):
+            return False
+    if not quota_probe.LABEL.fullmatch(label):
+        return False
+    for suffix in (("json", "login") if cause == "login" else ("json",)):
+        try:
+            with dr.data_folder("state/sandbox-self-test", private=True) as folder:
+                raw = dr.read_file(folder, f"{label}.{suffix}", 4096)
+            check = json.loads(raw, object_pairs_hook=quota_probe.unique_keys)
+            if check["install"] != label or check["passed"] is not True or type(check["time"]) not in (int, float):
+                continue
+            checked = check["time"]
+            # Old finish lines had whole seconds. A check in that same second cannot establish order.
+            if finished.microsecond == 0:
+                checked = int(checked)
+            if finished.timestamp() < checked <= current.timestamp() and check["time"] <= current.timestamp():
+                return True
+        except (OSError, ValueError, TypeError, KeyError, OverflowError, RecursionError):
+            continue
+    return False
+
+
 def with_recorded_quota(lines):
     """Add routing-only facts to the snapshot. Quota status and the merge proof read their own inputs."""
     import data_root as dr
@@ -473,7 +510,8 @@ def with_recorded_quota(lines):
         latest = {}
         outcomes = quota_outcomes(dr.read_data("ledger.jsonl", LEDGER_LIMIT), current, latest)
         blocks = [f"{RECORDED_BLOCK} {install} {cause}" for install, (finished, cause) in latest.items()
-                  if cause in BLOCK_CAUSES and current - finished < timedelta(minutes=60)]
+                  if cause in BLOCK_CAUSES and current - finished < timedelta(minutes=60)
+                  and not passed_block_check(install, cause, finished, current)]
         if not outcomes:
             return [*lines, *blocks] if blocks else lines
         readings = [match for line in lines if (match := quota_probe.READING.fullmatch(line))]
@@ -495,6 +533,20 @@ def with_recorded_quota(lines):
 QUOTA_UNREAD = "quota unread"
 QUOTA_UNREAD_PREFIX = "Unread quota install "
 MODEL_NOT_OFFERED = "model not offered"
+
+
+def unread_quota(lines, installs):
+    """Installs that still need a fresh reading, and the probe family for each."""
+    current = quota_probe.now()
+    cutoff = current - timedelta(minutes=QUOTA_AGE_MINUTES)
+    fresh = {(match[1], match[2]) for line in lines
+             if (match := quota_probe.READING.fullmatch(line)) and "unverified" not in match[4]
+             and cutoff <= quota_probe.timestamp(match[3]) <= current}
+    fresh.update(("claude", match[1]) for line in lines if (match := quota_probe.UNLIMITED.fullmatch(line)))
+    return {install: agent for install in installs
+            if not recent_block_drop(lines, install)
+            and (agent := quota_probe._agent(family_of(install))) in quota_probe.SOURCES
+            and all((agent, label) not in fresh for label in install_labels(install) or ("default",))}
 
 
 def offered_model_drop(install, model):
@@ -1416,16 +1468,16 @@ def default_cands(ctx, row, level, work_type):
     return found, drops
 
 
-def build_cands(ctx, items, pin_default=False):
+def build_cands(ctx, items, row=None, level=None):
     found = []
+    marks = D["review_pins"].get(LEGACY_KIND.get(row), {})
     for item in items:
-        pin = "default" if pin_default or item.get("pin") == "default" else "explicit"
-        if "pool" in item:
-            found.append(Cand(pool=item["pool"], model=item["model"], effort=item["effort"], pin=pin,
-                              when=item.get("when"), members=list(ctx.data["pools"][item["pool"]])))
-        else:
-            found.append(Cand(item["install"], model=item["model"], effort=item["effort"], pin=pin,
-                              when=item.get("when")))
+        pool = item.get("pool")
+        members = list(ctx.data["pools"][pool]) if pool else [item["install"]]
+        marked = marks.get(family_of(members[0]), {}).get(str(level)) == item["model"]
+        pin = "default" if item.get("pin") == "default" and not marked else "explicit"
+        found.append(Cand(item.get("install"), pool=pool, model=item["model"], effort=item["effort"],
+                          pin=pin, when=item.get("when"), members=members))
     return found
 
 
@@ -1450,7 +1502,7 @@ def cell_list(ctx, row, level, work_type, cell):
         items = cell["types"].get(work_type) if work_type in cell["types"] else cell["types"].get("*", [])
         cands = build_cands(ctx, items or [])
         return cands, outside_levels(ctx, row, level, work_type, cands), notes + ["matrix-row"]
-    cands = build_cands(ctx, cell)
+    cands = build_cands(ctx, cell, row, level)
     return cands, outside_levels(ctx, row, level, work_type, cands), notes + ["matrix-row"]
 
 
@@ -2665,6 +2717,10 @@ def review_states(text, lines, kind, level=None, current=None, configured=None, 
         reason = (None if ignore_recent_blocks else recent_block_drop(lines, install or family))
         if reason is None and install is not None:
             reason = offered_model_drop(install, model) or blocked_quota_drop(lines, install, model)
+        if reason is None and QUOTA_UNREAD_PREFIX + (install or family) in lines:
+            reason = QUOTA_UNREAD
+        if reason == QUOTA_UNREAD and ignore_recent_blocks:
+            return "unknown"  # A dispatch drop supplies no evidence of depletion.
         if reason:
             if recorded_drops is not None:
                 recorded_drops.append((install or family, reason))
@@ -2785,7 +2841,8 @@ def independent_review(ctx, source, row, level, *, retry=False, recorded_drops=N
             if recorded_drops is not None:
                 recorded_drops.extend(drop for drop in drops
                                       if drop[1] == MODEL_NOT_OFFERED or drop[1].endswith(RECORDED_SUFFIX)
-                                      or drop[1].startswith(RECENT_BLOCK_DROP))
+                                      or drop[1].startswith(RECENT_BLOCK_DROP)
+                                      or (drop[1] == QUOTA_UNREAD and family_of(drop[0]) not in authors))
             for entry in entries:
                 if entry.quota not in present_families or entry.quota in authors:
                     continue

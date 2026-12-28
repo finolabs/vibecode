@@ -41,7 +41,8 @@ When the current checkout's repository has the local-receipt mode on (in its
 approved check file, set only by setup), Lightweight CI's receipt written by
 verify's `checks.py run` is required (review-merge-throughput part C3): it
 matches only when its repository code, head and check-list digest all match
-this checkout's repository, the pull request head and the current list. A
+this checkout's repository, the pull request head and the current list. A receipt
+with checks that failed before also requires the pull request's current base. A
 missing or mismatched receipt blocks even when hosted checks passed (the line
 names why); a matching one stands in for hosted checks that are missing or not
 passing, except while they are still running, with --auto-merge (which also
@@ -388,6 +389,8 @@ def file_kinds(entry, read, mode=None, *, static_diagrams=False):
     found, kinds = [], set()
     for name in names:
         label, more = path_class(name, static_diagrams=static_diagrams)
+        if entry["status"] == "removed" and "ui" in more:
+            label, more = "code", CODE
         if label in ("manifest", "catalog"):
             check = version_only if label == "manifest" else catalog_pin_only
             try:
@@ -886,7 +889,7 @@ def checkout_origin(root):
     return found.pop() if len(found) == 1 else None
 
 
-def local_receipt(head, repo):
+def local_receipt(head, repo, *, base=None):
     """None when the current checkout's repository has the local-receipt mode off (or it cannot be read), or when
     its effective `origin` names another github.com repository (the mode is that repository's, not `repo`'s);
     else (matched, reason). The receipt is consulted only when the checkout's `origin` is `repo` (owner/name,
@@ -909,7 +912,7 @@ def local_receipt(head, repo):
             return None  # another repository's checkout: its mode does not apply to `repo`; hosted checks decide
         if target is None or origin is None:
             return False, f"checkout is not {repo}"
-        return checks_list.receipt_status(code, head, root=root)
+        return checks_list.receipt_status(code, head, root=root, base=base)
     except (ImportError, OSError, ValueError, TypeError, KeyError, UnicodeError, RecursionError):
         return None
 
@@ -1156,6 +1159,10 @@ def unit_checks(pr, auto=False, carried=False):
     return checks(pr, True, carried) if passed else (passed, detail)
 
 
+def receipt_baseline_note(reason):
+    return "" if reason == "matches" else f"; {reason}"
+
+
 def light_unit_checks(pr, repo, root, level, files, merge_base, receipt_reader, *, hosted_only=False):
     """Require positive evidence and keep a failing or pending hosted check blocking."""
     rollup = pr.get("statusCheckRollup")
@@ -1170,9 +1177,9 @@ def light_unit_checks(pr, repo, root, level, files, merge_base, receipt_reader, 
     if hosted or hosted_only:
         return hosted, detail
     head = pr["headRefOid"]
-    receipt = receipt_reader(head, repo) if receipt_reader is not None else None
+    receipt = receipt_reader(head, repo, base=pr.get("baseRefOid")) if receipt_reader is not None else None
     if receipt is not None and receipt[0] is True:
-        return True, f"local receipt ({head[:12]}) of the approved check list"
+        return True, f"local receipt ({head[:12]}) of the approved check list" + receipt_baseline_note(receipt[1])
     if level != "Tiny":
         from test_summary import checkout_code
         code = checkout_code(str(root))
@@ -1217,12 +1224,12 @@ def version_tests(root, hosted, pr, files, merge_base, *, auto=False):
     if not auto and reason == NO_RECEIPT:
         head = pr["headRefOid"]
         try:
-            local = checks_list.receipt_status(code, head, root)
+            local = checks_list.receipt_status(code, head, root, base=pr.get("baseRefOid"))
         except (OSError, ValueError, TypeError, RecursionError):
             return "unknown", "the local check list receipt could not be read"
         if local is not None:
             if local[0]:
-                return "clean", f"local receipt ({head[:12]}) of the approved check list"
+                return "clean", f"local receipt ({head[:12]}) of the approved check list" + receipt_baseline_note(local[1])
             detail += f"; local receipt: {local[1]}"
     return "missing", detail
 
@@ -1753,6 +1760,7 @@ def evaluate(pr, can_write, lane_ok=None, *, adopted, independent=False, familie
     else:
         ok = False
         lines.append("BLOCK author lacks write access and no owner approved this head")
+    found = None
     if mode == "unit":
         passed, detail = light_check() if light_check is not None else unit_checks(pr, auto, carried)
     elif mode == "version":
@@ -1795,6 +1803,8 @@ def evaluate(pr, can_write, lane_ok=None, *, adopted, independent=False, familie
                 elif not need_success:
                     passed, detail = True, f"local receipt ({head[:12]})"
     ok = ok and passed
+    if found is not None and found[0] is True and found[1] not in detail:
+        detail += receipt_baseline_note(found[1])
     lines.append(f"{'ok   ' if passed else 'BLOCK'} checks: {detail}")
     gate = merge_tree(pr.get("baseRefOid"), head, repo) if merge_tree is not None else None
     if gate is not None:
@@ -1926,16 +1936,78 @@ def merge_order_notes(repo, number, files, can_write, base, *, static_diagrams=F
 COMPARE_CAP = 300  # GitHub's compare API lists at most this many files
 
 
-def compare(repo, base, head):
+def compare(repo, base, head, number=None):
     """Files changed from the merge base to `head`, bound to those SHAs, and the merge base."""
+    files, merge_base, _ = compare_data(repo, base, head, number)
+    return files, merge_base
+
+
+def compare_data(repo, base, head, number):
+    """Share the complete-file comparison with the review brief, which also needs commit subjects."""
     data = json.loads(gh("api", f"repos/{repo}/compare/{base}...{head}"))
     files = data.get("files")
-    if not isinstance(files, list) or len(files) >= COMPARE_CAP:
+    if not isinstance(files, list):
         raise Unknown("the compare API did not list every changed file")
+    commits = data.get("commits")
+    commits = commits if isinstance(commits, list) else None
+    if len(files) >= COMPARE_CAP:
+        local = compare_local_if_present(base, head)
+        if local is not None:
+            files, merge_base = local
+            return files, merge_base, commits
     merge_base = (data.get("merge_base_commit") or {}).get("sha")
-    if not isinstance(merge_base, str) or not re.fullmatch(r"[0-9a-f]{40}", merge_base):
+    if not isinstance(merge_base, str) or not SHA.fullmatch(merge_base):
         raise Unknown("the compare API gave no merge base")
-    return files, merge_base
+    if len(files) >= COMPARE_CAP:
+        if number is None:
+            raise Unknown("the compare API did not list every changed file")
+        files = pull_files(repo, number, base, head)
+    return files, merge_base, commits
+
+
+def pull_files(repo, number, base, head):
+    endpoint = f"repos/{repo}/pulls/{number}"
+
+    def snapshot():
+        pull = json.loads(gh("api", endpoint))
+        if not isinstance(pull, dict) or any(
+                not isinstance(pull.get(side), dict) or pull[side].get("sha") != oid
+                for side, oid in (("base", base), ("head", head))):
+            raise Unknown("the pull request's head or base changed during the file read")
+        count = pull.get("changed_files")
+        if type(count) is not int or count < COMPARE_CAP:
+            raise Unknown("the pull request's changed file count could not be established")
+        return count
+
+    count = snapshot()
+    pages = json.loads(gh("api", f"{endpoint}/files?per_page=100", "--paginate", "--slurp"))
+    if not isinstance(pages, list) or any(not isinstance(page, list) for page in pages):
+        raise Unknown("the pull request files API did not list every changed file")
+    files = [entry for page in pages for entry in page]
+    if (len(files) != count or any(
+            not isinstance(entry, dict) or not isinstance(entry.get("filename"), str) or not entry["filename"]
+            or not isinstance(entry.get("status"), str)
+            or (entry["status"] == "renamed" and len(entry_names(entry)) != 2) for entry in files)
+            or len({entry["filename"] for entry in files}) != count or snapshot() != count):
+        raise Unknown("the pull request files API did not list every changed file")
+    return files
+
+
+def compare_local_if_present(base, head):
+    from review_route import has_commit
+
+    pr = {"baseRefOid": base, "headRefOid": head}
+    release_refs(pr)
+    present = False
+    try:
+        with release_objects(Path.cwd()) as git:
+            present = has_commit(git, base) and has_commit(git, head)
+            if present:
+                return local_compare(git, pr)
+    except (Unknown, ValueError):
+        if present:
+            raise
+    return None
 
 
 @contextmanager
@@ -1967,15 +2039,42 @@ def local_compare(git, pr):
     bases = git.words("merge-base", "--all", base, head)
     if len(bases) != 1:
         raise Unknown("the pull request has no single merge base")
-    diff = git.run("diff-tree", "-r", "-z", "--raw", "--no-commit-id", "--no-renames", bases[0], head)[1]
-    rows = diff.split(b"\0")[:-1]
+    diff = git.run("diff-tree", "-r", "-z", "--raw", "--no-commit-id", "--find-renames", bases[0], head)[1]
+    rows = iter(diff.split(b"\0")[:-1])
     files = []
-    for meta, name in zip(rows[::2], rows[1::2]):
+    for meta in rows:
         old_mode, new_mode, old_blob, new_blob, status = meta[1:].decode("ascii").split()
-        files.append({"filename": os.fsdecode(name),
-                      "status": {"A": "added", "D": "removed"}.get(status, "modified"),
-                      "base": (old_mode, old_blob), "head": (new_mode, new_blob)})
+        name = os.fsdecode(next(rows))
+        entry = {"filename": name, "status": {"A": "added", "D": "removed", "R": "renamed"}.get(status[0], "modified"),
+                 "base": (old_mode, old_blob), "head": (new_mode, new_blob)}
+        if entry["status"] == "renamed":
+            entry.update(previous_filename=name, filename=os.fsdecode(next(rows)))
+        files.append(entry)
     return files, bases[0]
+
+
+def local_sides(files):
+    sides = {}
+    for entry in files:
+        head = entry["filename"]
+        for path, side in ((entry.get("previous_filename", head), "base"), (head, "head")):
+            if entry[side][0] != "000000":
+                sides[path, side] = entry[side]
+    return sides
+
+
+def comparison_mode(repo, files, refs):
+    if files and all(isinstance(entry, dict) and "base" in entry and "head" in entry for entry in files):
+        local = local_sides(files)
+        return lambda path, side: local.get((path, side), (None, None))[0]
+    modes = {}
+
+    def file_mode(path, side):
+        if side not in modes:
+            modes[side] = tree_modes(repo, refs[side])
+        return modes[side].get(path)
+
+    return file_mode
 
 
 def unit_merge_base(git, pr):
@@ -2019,9 +2118,10 @@ def unit_context(git, tree):
             for name, text in local_context(git, tree)}
 
 
-def unit_level(git, pr):
-    """None keeps the full policy, including when the base instructions cannot be read."""
+def unit_level(git, pr, can_write=None, *, history=None, reasons=None):
+    """None keeps the full policy when instructions or comments cannot be read."""
     from review_carry import Unreadable
+    from review_pr import kind_history
 
     if not isinstance(pr.get("body"), str):
         return None
@@ -2029,6 +2129,7 @@ def unit_level(git, pr):
     if isinstance(branch, str) and (test_fix_unit(pr, branch) or security_fix_unit(pr, branch)):
         return None
     try:
+        check_review_pages(pr.get("comments"))
         base, _ = release_refs(pr)
         context = unit_context(git, base)
         rules = {line for lines in context.values() for line in lines}
@@ -2042,20 +2143,32 @@ def unit_level(git, pr):
                 return None
     except (Unreadable, Unknown, OSError, ValueError, IndexError, StopIteration):
         return None
-    raised = re.search(r"^Unit review level: Large\r?$", pr["body"], re.MULTILINE)
-    return "Large" if raised else "Tiny"
+    if re.search(r"^Unit review level: Large\r?$", pr["body"], re.MULTILINE):
+        if reasons is not None:
+            reasons.append("pull request body")
+        return "Large"
+    if can_write is not None:  # Release stage checks open unit findings separately.
+        for kind in KIND_ORDER:
+            reports, _ = kind_history(pr["comments"], can_write, kind, eligible=history)
+            latest = max((report for report in reports if report["counted"]),
+                         key=lambda report: (report["created"], report["verdict"] == "REWORK"), default=None)
+            if latest and latest["verdict"] == "REWORK":
+                if reasons is not None:
+                    reasons.append(f"counted {kind} REWORK")
+                return "Large"
+    return "Tiny"
 
 
 def local_floor(git, files, *, static_diagrams=False):
-    by_path = {entry["filename"]: entry for entry in files}
+    sides = local_sides(files)
 
     def read(path, side):
         try:
-            return git.run("cat-file", "blob", by_path[path][side][1])[1].decode("utf-8")
+            return git.run("cat-file", "blob", sides[path, side][1])[1].decode("utf-8")
         except UnicodeError:
             return None
 
-    return required_kinds(files, read, lambda path, side: by_path[path][side][0], static_diagrams=static_diagrams)
+    return required_kinds(files, read, lambda path, side: sides[path, side][0], static_diagrams=static_diagrams)
 
 
 def version_floor(file_kinds, uncovered):
@@ -2396,6 +2509,10 @@ def run_gate(args):
         context = release_context(args.repo)
         fields = FIELDS + PR_SCOPE + (",isCrossRepository,isDraft" if context else "")
         pr = read_pull_request(args.number, args.repo, fields, gh)
+
+        def receipt_at_base(head, repo):
+            return local_receipt(head, repo, base=pr.get("baseRefOid"))
+
         mode = version_mode(pr, args.repo, context)
         if not (args.kinds or args.lane) and args.ci_context is None:
             flow_note = release_flow_note(pr, args.repo) if mode is None else None
@@ -2411,6 +2528,7 @@ def run_gate(args):
         coverage_lines = []
         full_run = None
         light_level = None
+        level_reasons = []
         light_check = None
         static_diagrams = False
         history = None if args.ci_context is not None else ledger_walk(args.repo) if mode else None
@@ -2435,8 +2553,9 @@ def run_gate(args):
 
             root = context[0]
             if unit_review(root)[0] == "light":
+                can_write = writer_check(args.repo, permission)
                 with release_objects(root) as git:
-                    light_level = unit_level(git, pr)
+                    light_level = unit_level(git, pr, can_write, history=history, reasons=level_reasons)
                     if light_level:
                         files_cache.append(local_compare(git, pr))
                         static_diagrams = (changes_diagrams(files_cache[0][0])
@@ -2450,7 +2569,7 @@ def run_gate(args):
 
         def changed_files():
             if not files_cache:
-                files_cache.append(compare(args.repo, pr["baseRefOid"], pr["headRefOid"]))
+                files_cache.append(compare(args.repo, pr["baseRefOid"], pr["headRefOid"], args.number))
             return files_cache[0][0]
 
         def floor():
@@ -2461,7 +2580,10 @@ def run_gate(args):
                 return version_floor(file_kinds, uncovered), ["version coverage", *file_reasons]
             if light_level:
                 kinds, reasons = light_floor
-                return kinds - {"security"}, [f"{light_level} light unit", *reasons]
+                level = f"{light_level} light unit"
+                if level_reasons:
+                    level += f" ({level_reasons[0]})"
+                return kinds - {"security"}, [level, *reasons]
             try:
                 files = changed_files()
             except (Unknown, KeyError, ValueError, TypeError):
@@ -2471,13 +2593,8 @@ def run_gate(args):
                     raise Unknown("unit review needs every changed file listed") from None
                 return set(CODE), ["unknown: the changed files could not be listed"]
             refs = {"base": files_cache[0][1], "head": pr["headRefOid"]}
-            modes = {}
             static_diagrams = changes_diagrams(files) and diagram_policy_at(pr.get("baseRefOid"), repo=args.repo)
-
-            def file_mode(path, side):
-                if side not in modes:
-                    modes[side] = tree_modes(args.repo, refs[side])
-                return modes[side].get(path)
+            file_mode = comparison_mode(args.repo, files, refs)
             kinds, reasons = required_kinds(files, lambda path, side: file_at(args.repo, path, refs[side]), file_mode,
                                             static_diagrams=static_diagrams)
             return kinds - {"security"} if mode == "unit" else kinds, reasons
@@ -2532,7 +2649,7 @@ def run_gate(args):
 
         ok, lines = evaluate(pr, can_write, adopted=adopted, required=required, reasons=reasons,
                              independent=args.independent, families=families,
-                             local_receipt=None if mode == "unit" or args.ci_context is not None else local_receipt,
+                             local_receipt=None if mode == "unit" or args.ci_context is not None else receipt_at_base,
                              repo=args.repo, fallback_family=args.fallback_family, changed_files=changed_files,
                              blocked_ok=args.ci_context is not None, need_success=args.auto_merge,
                              carry=None if mode == "version" or light_level else carry,
@@ -2713,14 +2830,18 @@ def tied_commits(pr, review_route, objects):
         return route_git(objects, argv, codes)
 
     merge_base = git("merge-base", base, head)[1].strip()
-    raw = git("log", "--format=%H%x1f%P%x1f%ct%x1f%B%x1e", "--max-count=%d" % (ROUTE_COMMITS + 1),
+    raw = git("log", "-z", "--format=%H%x00%P%x00%ct%x00%B", "--max-count=%d" % (ROUTE_COMMITS + 1),
               f"{base}..{head}")[1]
+    fields = raw.split("\0")
+    if fields.pop() or len(fields) % 4:
+        raise RouteUnknown("invalid commit listing")
     parents, times, agent = {}, {}, []
-    for entry in raw.split("\x1e"):
-        if not entry.strip():
-            continue
-        oid, listed, stamp, message = entry.lstrip("\n").split("\x1f", 3)
-        parents[oid], times[oid] = listed.split(), int(stamp)
+    for oid, listed, stamp, message in zip(*[iter(fields)] * 4):
+        ancestors = listed.split()
+        if (not SHA.fullmatch(oid) or oid in parents or not all(SHA.fullmatch(parent) for parent in ancestors)
+                or not re.fullmatch(r"-?[0-9]+", stamp)):
+            raise RouteUnknown("invalid commit listing")
+        parents[oid], times[oid] = ancestors, int(stamp)
         if len(parents[oid]) >= 2:
             continue  # merge commits, base merges included, are not named
         try:

@@ -74,6 +74,15 @@ class UpdatePlanTest(unittest.TestCase):
     def runs(self, *args):
         return [line[5:] for line in self.call(*args) if line.startswith('run: ')]
 
+    def test_a_step_that_checks_the_new_listing_names_a_missing_now_option(self):
+        catalog = self.catalogs('claude')
+        installed = self.plugins('claude', RELEASE)
+        for step, option, path in (('ready', '--catalogs', catalog),
+                                   ('installed', '--plugins', installed), ('done', '--plugins', installed)):
+            with self.subTest(step=step), contextlib.redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(p.main([step, '--host', 'claude', '--target', '0.3.7', option, path]), 1)
+                self.assertEqual(out.getvalue(), f'refused: {step} requires --now\n')
+
     def test_a_release_is_updated_in_place(self):
         self.assertEqual(self.runs('plan', 'claude', '0.3.7', self.plugins('claude', RELEASE), self.catalogs('claude')),
                          ['claude plugin marketplace update finolabs', f'claude plugin update {RELEASE} --scope user'])

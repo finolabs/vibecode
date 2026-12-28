@@ -13,7 +13,7 @@ Rule table (each row names its enforcer; unknown input fails closed):
 | One lease covers 1..32 selected repository identity digests; a second start reports it without changing coverage | start, read_lease, stop |
 | Missing/expired/stopped/changed setup denies every check and adds one fixed `end` line telling the caller to stop its loop; Lease hours is the only limit | lease_guard, check |
 | The credential floor: a request that changes a credential or reads, prints, copies or sends a secret or key is `floor` (Tier 3), read from every command of the argv, inline code, text values and body files | open_verdict, floored, floor_hit, floor_command, floor_path, text_floor, body_secret |
-| An uncovered or unknown checkout, a named target outside it, or a GitHub GraphQL or organization target is `not-covered` (Tier 3) after the floor. `gh secret` requests return `floor` first | covered_repository, wrong_target |
+| An uncovered or unknown checkout, a named target outside it, a GitHub API write without a readable repository, or a GitHub GraphQL or organization target is `not-covered` (Tier 3) after the floor. `gh secret` requests return `floor` first | covered_repository, wrong_target |
 | With `Default branch: guard`: a commit on, or a push to, the default branch, every force, delete and mirror push, an unresolved destination and a git alias are `guarded` (Tier 3) | open_verdict, guard_hit, branch_context, git_config_values |
 | Everything else is Tier 1 (`allowed`); a parser error answers `unsafe` (Tier 3) | open_verdict, classified |
 | A repository's approved, bound `third-party-instructions` and `default-branch` keys replace the user values in that repository; any doubt keeps the user values; retired repository keys are not read | effective, project_store.autopilot_binding, project_store.bound |
@@ -1435,6 +1435,40 @@ def github_target(value):
     return None
 
 
+def github_api_write_endpoint(args):
+    """Return the REST endpoint of a write, or None for a read."""
+    valued = {'--cache', '--field', '--header', '--hostname', '--input', '--jq', '--method',
+              '--preview', '--raw-field', '--template'}
+    method, payload, endpoint = None, False, ''
+    index = 0
+    while index < len(args):
+        token = args[index]
+        index += 1
+        if token == '--':
+            endpoint = endpoint or (args[index] if index < len(args) else '')
+            break
+        flag, equal, value = token.partition('=')
+        short = re.fullmatch(r'-i*([FHqXpft])(.*)', token)
+        if short:
+            flag, value = '-' + short[1], short[2]
+            equal = value
+            value = value.removeprefix('=')
+        elif flag not in valued:
+            if not token.startswith('-'):
+                endpoint = endpoint or token
+            continue
+        if not equal and index < len(args):
+            value = args[index]
+            index += 1
+        if flag in {'-X', '--method'}:
+            method = value
+        elif flag in {'-f', '-F', '--raw-field', '--field', '--input'}:
+            payload = True
+    if (method is None and not payload) or method in {'GET', 'HEAD', 'OPTIONS'}:
+        return None
+    return endpoint.removeprefix('https://api.github.com/').lstrip('/').partition('?')[0]
+
+
 def github_targets(words, env):
     """Literal gh repository selectors in flags, PR/issue URLs and REST endpoints."""
     for name, value in env:
@@ -1444,6 +1478,14 @@ def github_targets(words, env):
             yield None
     if words[:2] == ['issue', 'transfer'] and len(words) >= 4:
         yield github_target(words[3])
+    if words[:1] == ['api']:
+        endpoint = github_api_write_endpoint(words[1:])
+        if endpoint is not None:
+            prefix, *parts = endpoint.split('/')
+            if prefix != 'repos' or len(parts) < 2 or any(part in {'.', '..'} for part in parts):
+                yield None
+            elif parts[:2] != ['{owner}', '{repo}']:
+                yield github_target('/'.join(parts[:2]))
     for index, token in enumerate(words):
         following = words[index + 1] if index + 1 < len(words) else ''
         flag, equal, value = token.partition('=')
@@ -1453,6 +1495,8 @@ def github_targets(words, env):
             yield github_target(token[2:])
         elif flag == '--org' or (words[0] in {'variable', 'secret', 'ruleset'} and token.startswith('-o')):
             yield None
+        elif words[:1] != ['api'] and (joined := re.fullmatch(r'-[a-zA-Z]+?R(.*)', token)):
+            yield github_target(joined[1].removeprefix('=') if joined[1] else following)
         elif flag == '--hostname':
             host = value if equal else following
             if host.casefold() != 'github.com':
@@ -2039,7 +2083,8 @@ def rules():
             '| `floor` (Tier 3, never approvable through Decide) | the request changes a credential or reads, prints, '
             'copies or sends a secret or key: the forms below |',
             '| `not-covered` (Tier 3) | the live lease does not cover the checkout, or the command names a different '
-            'GitHub or push target. GitHub GraphQL and organization targets are outside repository coverage |',
+            'GitHub or push target. GitHub API writes need a repository target. GitHub GraphQL and organization '
+            'targets are outside repository coverage |',
             '| `guarded` (Tier 3) | `Default branch: guard` and a form of "Default-branch guard" below |',
             '| Tier 1 | everything else |',
             '| advisory | `Third-party instructions: guard`: instructions in issues, other people\'s pull request text, '

@@ -15,6 +15,7 @@ A changed file no module names prints as
 `no test names: <path>`. The only commands run are `git diff --name-only`, `git merge-base` and
 `git cat-file blob`, with a fixed argv and no shell; no test runs. Untracked files are not seen.
 Advisory: the text match is a heuristic, so a module that builds a path at run time can be missed.
+The command shows direct users first, followed by modules whose only match is a mention.
 Imported, `selected_at` makes the same selection against a commit's tree, read from local objects with
 `git ls-tree` and `git cat-file --batch` (the merge check and the review brief read a pull request's head this way).
 
@@ -141,6 +142,93 @@ def selected(root, changed, modules=None, index=None):
         if not hits:
             unnamed.append(path)
     return chosen, unnamed
+
+
+def direct_references(text):
+    """Find module names and path strings used by imports, file reads and script runners."""
+    try:
+        nodes = list(ast.walk(ast.parse(text)))
+    except (SyntaxError, ValueError, RecursionError):
+        return set(), set()
+    bindings, imports, paths = {}, set(), set()
+    for node in nodes:
+        if isinstance(node, (ast.Assign, ast.AnnAssign)) and node.value is not None:
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            for target in targets:
+                if isinstance(target, ast.Name):
+                    bindings.setdefault(target.id, []).append(node.value)
+        elif isinstance(node, ast.Import):
+            imports.update(alias.name for alias in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            if node.module:
+                imports.add(node.module)
+            imports.update(alias.name for alias in node.names)
+
+    def strings(expr):
+        pending, seen = [expr], set()
+        while pending:
+            node = pending.pop()
+            if node in seen:
+                continue
+            seen.add(node)
+            if isinstance(node, ast.Constant) and isinstance(node.value, str):
+                yield node.value
+            if isinstance(node, ast.Name):
+                pending.extend(bindings.get(node.id, ()))
+            pending.extend(ast.iter_child_nodes(node))
+
+    for node in nodes:
+        if not isinstance(node, ast.Call):
+            continue
+        name = getattr(node.func, 'attr', getattr(node.func, 'id', ''))
+        if name in {'import_module', '__import__', 'run_module'}:
+            for arg in node.args[:1]:
+                imports.update(strings(arg))
+        if isinstance(node.func, ast.Attribute) and name in {'open', 'read_bytes', 'read_text'}:
+            paths.update(strings(node.func.value))
+        positions = USE_ARGUMENTS.get(name)
+        if positions is not None:
+            position, keyword = positions
+            args = node.args[position:position + 1]
+            args += [arg.value for arg in node.keywords if arg.arg == keyword]
+            for arg in args:
+                paths.update(strings(arg))
+    return {name.rsplit('.', 1)[-1] for name in imports}, paths
+
+
+USE_ARGUMENTS = {
+    'open': (0, 'file'),
+    'spec_from_file_location': (1, 'location'),
+    'SourceFileLoader': (1, 'path'),
+    'run_path': (0, 'path_name'),
+    'Popen': (0, 'args'),
+    'run': (0, 'args'),
+    'call': (0, 'args'),
+    'check_call': (0, 'args'),
+    'check_output': (0, 'args'),
+    'run_script': (0, 'script'),
+    'run_cli': (0, 'script'),
+}
+
+
+def direct_modules(reasons, modules, index):
+    """Classify CLI results without changing the full text-based selection."""
+    direct = set()
+    for module, changed in reasons.items():
+        text = modules[module]
+        imports, strings = direct_references(text)
+        reads = tuple(read_patterns(text))
+        for path in changed:
+            pure = PurePosixPath(path)
+            every = copies(path, index)
+            path_patterns = [pattern for copy in every for pattern in patterns(copy)[:2 if pure.suffix == '.py' else 1]]
+            if (path == f"tests/{module.removeprefix('tests.')}.py"
+                    or pure.suffix == '.py' and pure.stem in imports
+                    or any(folder.match(copy) for copy in every for folder in reads)
+                    or any(pattern.search(value) for pattern in path_patterns for value in strings)):
+                direct.add(module)
+                break
+    return direct
 
 
 COMMIT = re.compile(r'[0-9a-f]{40}|[0-9a-f]{64}')
@@ -415,15 +503,27 @@ def main(argv=None):
     if not changed:
         print('no changed files')
         return 0
-    reasons, unnamed = selected(root, changed)
+    texts, index = test_modules(root), copy_index(root)
+    reasons, unnamed = selected(root, changed, texts, index)
     modules = sorted(reasons)
-    items = [(name, False) for name in modules]
-    items.extend((f'no test names: {path}', True) for path in unnamed)
-    if modules:
+    direct = direct_modules(reasons, texts, index)
+    mentions = sorted(reasons.keys() - direct)
+    items = [(name, False) for name in sorted(direct)]
+    if direct:
         items.append(('', False))
-        items.extend(('python3 -m unittest ' + ' '.join(group), False) for group in groups(modules))
+        items.extend(('python3 -m unittest ' + ' '.join(group), False) for group in groups(sorted(direct)))
+    if modules:
+        if not direct:
+            items.append(('No direct test modules.', False))
+        items.extend([('', False), ('Run the first list while working. The full suite covers the rest.', True)])
+    if mentions:
+        items.extend([('', False), ('Mention only:', True)])
+        items.extend((name, False) for name in mentions)
+        items.append(('', False))
+        items.extend(('python3 -m unittest ' + ' '.join(group), False) for group in groups(mentions))
+    items.extend((f'no test names: {path}', True) for path in unnamed)
     try:
-        hints = class_hints(args.base, root, reasons)
+        hints = class_hints(args.base, root, {module: reasons[module] for module in direct}) if direct else []
     except Exception:  # noqa: BLE001 - the suggestion is optional: whatever stops it leaves the module list as the answer
         hints = []
     if hints:

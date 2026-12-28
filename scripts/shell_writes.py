@@ -50,6 +50,7 @@ class Writes:
     harmless: bool = True
     placement: Optional[tuple] = None  # not `tuple | None`: Python 3.9 evaluates it
     unlisted: bool = False
+    changes_refs: bool = False
 
     @property
     def complete_targets(self):
@@ -627,16 +628,20 @@ def shell_reads_stdin(args):
 
 READ_ONLY = {
     ":", "true", "false", "echo", "printf", "pwd", "cat", "head", "tail", "wc", "grep",
-    "egrep", "fgrep", "cut", "tr", "ls", "stat", "file", "diff", "cmp", "readlink",
+    "egrep", "fgrep", "cut", "tr", "ls", "stat", "diff", "cmp", "readlink",
     "realpath", "which", "uname", "test", "[", "uptime", "sleep", "pgrep", "ps",
 }
 GIT_MOVERS = {"am", "checkout", "cherry-pick", "clean", "merge", "pull", "rebase",
               "reset", "restore", "revert", "stash", "switch"}
+BRANCH_REF_FLAGS = {"--move", "--copy", "--delete"}
 GIT_READ_ONLY = {"blame", "cat-file", "check-attr", "check-ignore", "describe", "diff", "diff-files",
                  "diff-index", "diff-tree", "for-each-ref", "grep", "log", "ls-files", "ls-remote",
                  "ls-tree", "merge-base", "rev-list", "rev-parse", "show", "show-ref", "status"}
 GIT_READ_EFFECTS = ("--output", "--ext-diff", "--textconv", "--open-files-in-pager",
                     "--upload-pack", "--exec", "--filters", "--show-signature")
+GIT_TRACE_FILES = re.compile(
+    r"GIT_TRACE(?:_(?:CURL|FSMONITOR|PACK_ACCESS|PACKET|PERFORMANCE|REFS|SETUP|SHALLOW)|2(?:_EVENT|_PERF)?)?"
+)
 EXECUTION_VARIABLE = re.compile(
     r"^(?:PATH|BASH_ENV|ENV|CDPATH|PAGER|GH_PAGER|GIT_PAGER|GIT_EXTERNAL_DIFF|"
     r"GIT_SSH(?:_COMMAND)?|GIT_PROXY_COMMAND|GIT_CONFIG(?:_[A-Z0-9_]+)?|(?:LD|DYLD)_.*)$"
@@ -1034,6 +1039,16 @@ class Reader:
 
         output = None
         if name == "git":
+            trace_state = self.assignments(words[:start], state)
+            for key, value in trace_state.variables.items():
+                if not GIT_TRACE_FILES.fullmatch(key):
+                    continue
+                if UNKNOWN in value:
+                    self.uncertain()
+                elif value.startswith("/"):
+                    self.target(value, cwd)
+                    if key.startswith("GIT_TRACE2"):
+                        self.unlisted_writes()  # Trace2 also accepts a directory and names the log itself.
             self.git(args, cwd)
         elif name == "sed":
             self.sed(args, cwd)
@@ -1201,6 +1216,11 @@ class Reader:
             self.result.moves = True
         if help_only:
             return
+        if verb in ("update-ref", "symbolic-ref") or verb == "branch" and any(
+            flag.startswith("--") and len(flag) > 2 and any(option.startswith(flag) for option in BRANCH_REF_FLAGS)
+            or re.match(r"^-[afilqrtv]*[mMcCdD]", flag) for flag in flags
+        ):
+            self.result.changes_refs = True
         read_effects = any(
             UNKNOWN in flag and flag.startswith(("-", UNKNOWN))
             or flag.startswith("--") and len(flag) > 2
@@ -1692,8 +1712,32 @@ def read_git(verb, args):
     return not operands or "--list" in flags or verb == "tag" and "-l" in flags
 
 
+def read_file(args):
+    options = iter(args)
+    for arg in options:
+        if arg == "--":
+            break
+        if arg.startswith(("-", UNKNOWN)) and UNKNOWN in arg:
+            return False
+        if arg.startswith("--"):
+            name = arg.partition("=")[0]
+            if "--compile".startswith(name):
+                return False
+            if arg == name and arg in ("--exclude", "--exclude-quiet", "--files-from", "--magic-file",
+                                       "--parameter", "--separator"):
+                next(options, None)
+            continue
+        if match := re.match(r"^-[^-CemfFMP]*([CemfFMP])", arg):
+            if match[1] == "C":
+                return False
+            if match.end() == len(arg):
+                next(options, None)
+    return True
+
+
 CHECKED_READS = {
     "date": read_date,
+    "file": read_file,
     "find": read_find,
     "gh": read_gh,
     "sort": read_sort,

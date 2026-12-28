@@ -253,6 +253,23 @@ class VerificationTest(unittest.TestCase):
             self.assertEqual(heavy.test_counts(rerun.stderr), (1, 0, 0))
             self.assertEqual(rerun.stderr.count(b"heavy_run: could not keep the test pass record\n"), 1)
 
+    def test_shared_sandbox_refuses_large_unittest_groups_before_any_test_runs(self):
+        self.brief["tests"].append(["python3", "-m", "unittest", "test_alpha", "test_beta", "test_gamma"])
+        path = self.root / "brief.json"
+        path.write_text(json.dumps(self.brief))
+        argv = ["verify_claim.py", "--brief", str(path), "--base", self.base, "--head", self.head,
+                "--checkout", str(self.checkout)]
+        err = io.StringIO()
+        with mock.patch.dict(os.environ, {"FNL_SHARED_SANDBOX_RUN": ""}, clear=True), \
+                mock.patch.object(sys, "argv", argv), mock.patch.object(verify, "run_test") as run, \
+                contextlib.redirect_stderr(err):
+            self.assertEqual(verify.main(), 2)
+        run.assert_not_called()
+        self.assertIn("memory pressure cannot be read here. Run at most two unittest modules per command.",
+                      err.getvalue())
+        with mock.patch.dict(os.environ, {}, clear=True):
+            self.assertEqual(verify.load_brief(path), self.brief)
+
     def test_verifier_passes_sandbox_presence_to_wrapper(self):
         with mock.patch.dict(os.environ, {"PATH": os.defpath, "FNL_SHARED_SANDBOX_RUN": "synthetic"}, clear=True), \
                 mock.patch.object(verify.subprocess, "Popen", side_effect=RuntimeError("captured")) as launch:

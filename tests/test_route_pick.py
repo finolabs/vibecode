@@ -18,10 +18,8 @@ from tests.data_root_fixture import account
 
 SCRIPTS = Path(__file__).resolve().parent.parent / "skills/delegate/scripts"
 SCRIPT = SCRIPTS / "route_pick.py"
-sys.path.insert(0, str(SCRIPTS))
-
-
-import quota_probe
+with mock.patch.object(sys, "path", [str(SCRIPTS), *sys.path]), mock.patch.object(sys, "dont_write_bytecode", True):
+    import quota_probe
 
 
 def setUpModule():
@@ -34,6 +32,12 @@ def load():
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+class RoutePickTestCase(unittest.TestCase):
+    def run(self, result=None):
+        with mock.patch.object(sys, "path", [str(SCRIPTS), *sys.path]), mock.patch.object(sys, "dont_write_bytecode", True):
+            return super().run(result)
 
 
 MACHINE = """## Agents on this machine
@@ -110,7 +114,7 @@ def synthetic_home(test):
     account(test, Path(folder.name) / "home")
 
 
-class PickTest(unittest.TestCase):
+class PickTest(RoutePickTestCase):
     def test_latest_blocked_install_falls_through_and_expires(self):
         route = load()
         dm = route.dm
@@ -129,6 +133,39 @@ class PickTest(unittest.TestCase):
                 pick = route.pick(MACHINE + MATRIX, 'frontend', 3, quota_lines=lines)
                 self.assertEqual(pick.survivors[0][0], expected)
                 self.assertEqual(('claude', 'recent run blocked (login)') in pick.drops, expected == 'claudealt')
+
+    def test_only_a_newer_matching_check_clears_the_recorded_block(self):
+        import data_root
+
+        dm = self.rp.dm
+        current = datetime(2026, 12, 23, 11, tzinfo=timezone.utc)
+        finished = current - timedelta(minutes=10)
+        start = dict(event="start", id="run", agent="claude", ts=stamp(finished - timedelta(minutes=1)))
+        for cause, suffix, label, delta, passed, clears in (
+            ("sandbox", "json", "default", 1, True, True),
+            ("login", "json", "default", 1, True, True),
+            ("login", "login", "default", 1, True, True),
+            ("sandbox", "login", "default", 1, True, False),
+            ("sandbox", "json", "alt", 1, True, False),
+            ("sandbox", "json", "default", -1, True, False),
+            ("sandbox", "json", "default", 0, True, False),
+            ("sandbox", "json", "default", 1, False, False),
+            ("login", "login", "default", 601, True, False),
+        ):
+            with self.subTest(cause=cause, suffix=suffix, label=label, delta=delta, passed=passed):
+                record = dict(install=label, time=finished.timestamp() + delta, passed=passed)
+                if suffix == "json":
+                    record.update(cli="2.1.1", srt="1.0.0", policy="a" * 64)
+                finish = dict(event="finish", id="run", ts=stamp(finished), outcome="blocked", blocked_by=cause)
+                with data_root.data_folder(create=True) as folder:
+                    ledger = "\n".join(json.dumps(row) for row in (start, finish))
+                    data_root.atomic_write(folder, "ledger.jsonl", ledger.encode())
+                with data_root.data_folder("state/sandbox-self-test", create=True, private=True) as folder:
+                    data_root.atomic_write(folder, f"{label}.{suffix}", json.dumps(record).encode())
+                    with mock.patch.object(dm.quota_probe, "now", return_value=current):
+                        self.assertEqual(dm.recent_block_drop(dm.with_recorded_quota([]), "claude"),
+                                         None if clears else f"recent run blocked ({cause})")
+                    os.unlink(f"{label}.{suffix}", dir_fd=folder)
 
     def setUp(self):
         synthetic_home(self)
@@ -370,7 +407,7 @@ class PickTest(unittest.TestCase):
                 self.assertEqual(raised.exception.code, 2)
 
 
-class CommandTest(unittest.TestCase):
+class CommandTest(RoutePickTestCase):
     def setUp(self):
         self.dir = tempfile.TemporaryDirectory()
         self.addCleanup(self.dir.cleanup)
@@ -453,7 +490,7 @@ def agy(**pools):
     return [f"Quota agy/default: measured {stamp(current - timedelta(minutes=5))}; {body}"]
 
 
-class ModelsTest(unittest.TestCase):
+class ModelsTest(RoutePickTestCase):
     """docs/specs/matrix-models.md: `--kind`, optional `--type`, the model per dispatch and the quota fallback."""
 
     def setUp(self):
@@ -740,7 +777,7 @@ PLAN = ("## Assignment matrix\n\n- Consent: yes (2026-11-30)\n- Judge: host\n"
         "- codex: levels 1-5; roles code-review\n\n")
 
 
-class IndependentReviewLevelTest(unittest.TestCase):
+class IndependentReviewLevelTest(RoutePickTestCase):
     def query(self, lines, quota=(), level=2, author="claude", **options):
         from tests.decision_matrix_fixture import host, rp
         text = host(lines)
@@ -853,7 +890,7 @@ class IndependentReviewLevelTest(unittest.TestCase):
                 self.assertEqual(query.call_args.args[2], authors)
 
 
-class PlanKindTest(unittest.TestCase):
+class PlanKindTest(RoutePickTestCase):
     """docs/specs/plan-kind.md: `--kind plan` puts the `plan` role holder first; the rest keep line order."""
 
     def setUp(self):

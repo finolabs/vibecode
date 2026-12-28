@@ -109,6 +109,55 @@ class LedgerTest(unittest.TestCase):
         git("checkout", "-q", "--detach")
         self.assertNotEqual(start("--branch", "main").returncode, 0)
 
+    def test_future_worktree_receipt_binds_the_repository_path_and_branch(self):
+        repo = Path(self.dir.name).resolve() / "repo"
+        repo.mkdir()
+        env = {**self.env, "PATH": os.defpath, "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull}
+
+        def git(path, *args):
+            return subprocess.run(["git", *args], cwd=path, env=env, check=True,
+                                  capture_output=True, text=True).stdout.strip()
+
+        git(repo, "init", "-qb", "main")
+        git(repo, "-c", "user.name=Synthetic Author", "-c", "user.email=author@example.com",
+            "commit", "--allow-empty", "-qm", "Base")
+        head = git(repo, "rev-parse", "HEAD")
+        criteria = repo.parent / "criteria.json"
+        criteria.write_text("[]")
+
+        def verify_and_finish(dispatch, path):
+            receipt = subprocess.run([sys.executable, "-I", str(LEDGER.parent / "record.py"), "verify",
+                                      "--id", dispatch, "--head", head, "--tests", "passed", "--mechanical", "passed",
+                                      "--criteria-file", str(criteria), "--checkout", str(path)],
+                                     env=env, capture_output=True, text=True)
+            self.assertEqual(receipt.returncode, 0, receipt.stderr)
+            return self.run_ledger("finish", dispatch, "--outcome", "accepted", "--checkout", str(path), check=False)
+
+        for parent in (repo, repo / "missing" / "nested"):
+            with self.subTest(existing_parent=parent == repo):
+                worktree = parent / "future"
+                branch = "feature/existing" if parent == repo else "feature/missing"
+                start = subprocess.run([sys.executable, "-I", str(LEDGER), *START, "--branch", branch,
+                                        "--checkout", str(worktree)], cwd=repo, env=env, capture_output=True, text=True)
+                self.assertEqual(start.returncode, 0, start.stderr)
+                dispatch = start.stdout.strip()
+                self.assertIsNone(self.records()[-1]["checkout_instance"])
+                self.assertNotEqual(verify_and_finish(dispatch, repo).returncode, 0)
+
+                parent.mkdir(parents=True, exist_ok=True)
+                git(repo, "init", "-qb", branch, str(worktree))
+                git(worktree, "fetch", "-q", str(repo), head)
+                git(worktree, "reset", "-q", "--hard", head)
+                self.assertNotEqual(verify_and_finish(dispatch, worktree).returncode, 0)
+                git(repo, "worktree", "add", "-qb", "wrong/" + branch, str(worktree.with_name("wrong")))
+                worktree.rename(worktree.with_name("unrelated"))
+                git(repo, "worktree", "move", str(worktree.with_name("wrong")), str(worktree))
+                self.assertNotEqual(verify_and_finish(dispatch, worktree).returncode, 0)
+                git(worktree, "switch", "-qc", branch)
+                finish = verify_and_finish(dispatch, worktree)
+                self.assertEqual(finish.returncode, 0, finish.stderr)
+                self.assertEqual(self.records()[-1]["verified_head"], head)
+
     def test_scan_message_follows_a_successful_append(self):
         spec = importlib.util.spec_from_file_location('fixture_ledger', LEDGER)
         ledger = importlib.util.module_from_spec(spec)
@@ -379,7 +428,7 @@ class LedgerTest(unittest.TestCase):
                     "--grade", "easy", "--author", "codex" if family == "claude" else "claude",
                     "--coordinator", "claude", "--agent", agent, "--reason", "routing", "--route-by", "table",
                     "--budget", "5", "--level", "1"] + (["--model", model] if model else [])
-            result = self.run_ledger(*argv)
+            result = self.run_ledger(*argv, "--checkout", str(self.home))
             self.assertRegex(result.stdout, r"^d\d{8}-\d{6}-[0-9a-f]{4}\n$")
             self.assertEqual(result.stderr, f"label: {prefix}: PR 7 code review · demo\n")
 
@@ -397,7 +446,7 @@ class LedgerTest(unittest.TestCase):
                 self.env.pop("CLAUDE_CODE_SESSION_ID", None)
             else:
                 self.env["CLAUDE_CODE_SESSION_ID"] = value
-            result = self.run_ledger(*START)
+            result = self.run_ledger(*START, "--checkout", str(self.home))
             self.assertIsNone(self.records()[-1]["coord_session"])
             self.assertEqual(result.stderr, "label: ▢ codex: add parser · demo\n")
 
@@ -477,22 +526,31 @@ class LedgerTest(unittest.TestCase):
         self.run_ledger("finish", dispatch, "--outcome", "rejected", "--cause", "other", "--reason", "Synthetic fixture")
         self.assertEqual([(r["event"], r["id"]) for r in self.records()][-2:], [("start", dispatch), ("finish", dispatch)])
 
+    def test_accepted_review_without_observed_model_can_be_retried(self):
+        for url in ((), ("--review-url", self.REVIEW_URL)):
+            with self.subTest(url=url):
+                dispatch = self.start_kind("review")
+                finish = ("finish", dispatch, "--outcome", "accepted", "--head", "b" * 40, *url)
+                before = self.path.read_bytes()
+                result = self.run_ledger(*finish, check=False)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("--actual-model", result.stderr)
+                self.assertEqual(self.path.read_bytes(), before)
+                self.run_ledger(*finish, "--actual-model", "gpt-6.2-sol")
+
     def test_review_accept_needs_no_receipt_and_records_a_given_url_as_a_flag(self):
         plain = self.start_kind("review")
-        result = self.run_ledger("finish", plain, "--outcome", "accepted", "--head", "b" * 40)
+        result = self.run_ledger("finish", plain, "--outcome", "accepted", "--head", "b" * 40,
+                                 "--actual-model", "gpt-6.2-sol")
         self.assertIn("ledger: warning: review accepted without --review-url", result.stderr)
-        model_warning = ("ledger: warning: review accepted without --actual-model; merge_check.py will refuse "
-                         "a review marker that names a model")
-        self.assertEqual(result.stderr.splitlines().count(model_warning), 1)
         finish = self.records()[-1]
-        self.assertEqual(finish["evidence_model"], "unknown")
+        self.assertEqual(finish["evidence_model"], "gpt-6.2-sol")
         self.assertEqual((finish["outcome"], finish["reviewed_head"]), ("accepted", "b" * 40))
         self.assertNotIn("review_posted", finish)
         self.assertNotIn("accept_unverified", finish)
         posted = self.start_kind("review")
-        result = self.run_ledger("finish", posted, "--outcome", "accepted", "--head", "b" * 40,
-                                 "--review-url", self.REVIEW_URL)
-        self.assertEqual(result.stderr.splitlines().count(model_warning), 1)
+        self.run_ledger("finish", posted, "--outcome", "accepted", "--head", "b" * 40,
+                                 "--review-url", self.REVIEW_URL, "--actual-model", "gpt-6.2-sol")
         finish = self.records()[-1]
         self.assertIs(finish["review_posted"], True)
         self.assertNotIn("issuecomment", self.path.read_text())  # the URL itself is never stored
@@ -537,7 +595,7 @@ class LedgerTest(unittest.TestCase):
         self.assertIn("a subagent cannot dispatch implementation", result.stderr)
         self.assertFalse(self.path.exists())
 
-    def test_actual_model_warning_only_on_accepted_reviews(self):
+    def test_actual_model_is_not_required_on_rejected_reviews_or_implementations(self):
         for kind, outcome in (("review", "rejected"), ("implement", "accepted")):
             with self.subTest(kind=kind, outcome=outcome):
                 dispatch = self.start_kind(kind)
@@ -605,7 +663,8 @@ class LedgerTest(unittest.TestCase):
                 self.assertEqual(finish["reason_id"], hashlib.sha256(b"Synthetic reason text").hexdigest())
                 self.assertNotIn("accept_unverified", finish)
         review = self.start_kind("review")
-        self.run_ledger("finish", review, "--outcome", "accepted", "--reason", "Synthetic reason text")
+        self.run_ledger("finish", review, "--outcome", "accepted", "--reason", "Synthetic reason text",
+                        "--actual-model", "gpt-6.2-sol")
         self.assertEqual(len(self.records()[-1]["reason_id"]), 64)
         self.assertNotIn("Synthetic reason text", self.path.read_text())
         dispatch = self.run_ledger(*START).stdout.strip()
@@ -1343,7 +1402,7 @@ else:
 
     def test_pick_rank_one_records_fields_and_prints_no_warning(self):
         self.write_matrix_host()
-        result = self.start_picked("claude", "claude-opus-5-6")
+        result = self.start_picked("claude", "claude-opus-5-6", "--checkout", str(self.home))
         self.assertRegex(result.stdout, r"^d\d{8}-\d{6}-[0-9a-f]{4}\n$")
         self.assertEqual(result.stderr, "label: ◑ opus: add page · demo\n")
         rec = self.records()[-1]
@@ -2410,15 +2469,15 @@ class LedgerReviewFixesTest(unittest.TestCase):
         matrix = MATRIX.replace("works on image-generation, transcription, frontend",
                                 "works on image-generation, transcription, frontend; roles code-review")
         (self.path.parent / "host.md").write_text(host(matrix))
-        routed = self.run_ledger(*START, "--model", "gpt-6.1-terra")
+        routed = self.run_ledger(*START, "--model", "gpt-6.1-terra", cwd=self.home)
         self.assertNotIn("warning", routed.stderr)
         self.assertEqual(self.records()[-1]["model"], "gpt-6.1-terra")
 
-    def test_a_project_label_other_than_the_ledger_setting_warns_and_still_records(self):
+    def test_a_project_label_other_than_the_resolved_project_warns_and_still_records(self):
         import project_store
         args = self.ledger.build_parser().parse_args(START)
-        found = ("found", mock.Mock(checkout=self.base))
-        for values, warned in (({"ledger": "lab"}, True), ({"ledger": "demo"}, False), ({}, False)):
+        found = ("found", mock.Mock(checkout=self.base, main=Path("lab")))
+        for values, warned in (({"ledger": "lab"}, True), ({"ledger": "demo"}, False), ({}, True)):
             with self.subTest(values=values), \
                     mock.patch.object(project_store, "identity", return_value=found), \
                     mock.patch.object(project_store, "settings_state", return_value=("approved", values)):
@@ -2797,6 +2856,10 @@ class DashboardMetricsLedgerTest(unittest.TestCase):
         self.assertEqual(runner({"agent": "codex"}), "codex")
 
     # Reader boundary and reader input.
+    def test_zcode_does_not_overlap_another_familys_quota(self):
+        self.write(measured_pair("claude") + [mstart("zcode", "01:10", agent="zcode")])
+        self.assertEqual(self.ledger.quota_rows()["measured"], 1)
+
     def test_invalid_records_are_left_out_and_invalid_starts_still_overlap(self):
         bad_starts = [mstart("b1", install="/tmp/acme"), mstart("b2", agent="acme"), mstart("b3", kind="deploy"),
                       mstart("b4", ts=5), mstart("b5", ts="nope"), mstart("b6", ts="2026-11-10T01:00:00+01:00"),

@@ -13,13 +13,13 @@ class AutoMergeFlagTest(unittest.TestCase):
 
     def main(self, data, *extra, setting=("on", "project"), receipt=None,
              families=fam("claude", posted={"codex"}), graph=None,
-             compare=lambda repo, base, head: ([{"filename": "x.py", "status": "modified"}], OLD)):
+             compare=lambda repo, base, head, number: ([{"filename": "x.py", "status": "modified"}], OLD)):
         data = dict(data, baseRefOid=OLD)
         out = __import__("io").StringIO()
         with patch.object(mc, "gh", github(data, graph)), \
                 patch.object(mc, "adoption_at", return_value=(False, False)), \
                 patch.object(mc, "permission", return_value=True), \
-                patch.object(mc, "local_receipt", lambda head, repo: receipt), \
+                patch.object(mc, "local_receipt", lambda head, repo, *, base: receipt), \
                 patch.object(mc, "auto_merge_setting", return_value=setting) as effective, \
                 patch.object(mc, "compare", side_effect=compare), \
                 patch.object(mc, "required_kinds", return_value=({"code", "security"}, [])), \
@@ -67,7 +67,7 @@ class AutoMergeFlagTest(unittest.TestCase):
                 effective.assert_not_called()
 
     def test_an_incomplete_file_list_is_unknown(self):
-        def fails(repo, base, head):
+        def fails(repo, base, head, number):
             raise mc.Unknown("the compare API did not list every changed file")
         code, out, effective = self.main(pr(), "--auto-merge", compare=fails)
         self.assertEqual(code, 2, out)

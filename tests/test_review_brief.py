@@ -13,15 +13,16 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from tests.merge_check_fixture import FAKE_GH, HEAD, OLD, Posted, comment, marker, owner_answer, pr, report
-
 SCRIPT = Path(__file__).resolve().parent.parent / "skills/review-gate/scripts/review_brief.py"
-spec = importlib.util.spec_from_file_location("review_brief", SCRIPT)
-rb = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(rb)
+SHARED = SCRIPT.parents[3] / "scripts"
+with patch.object(sys, "path", [str(SHARED), *sys.path]), patch.object(sys, "dont_write_bytecode", True):
+    from tests.merge_check_fixture import FAKE_GH, HEAD, OLD, Posted, comment, marker, owner_answer, pr, report
+
+    spec = importlib.util.spec_from_file_location("review_brief", SCRIPT)
+    rb = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(rb)
+    import brief_check
 mc = rb.mc
-sys.path.insert(0, str(SCRIPT.parents[3] / "scripts"))
-import brief_check  # noqa: E402 - the handoff linter, from the repository's shared scripts
 
 MERGE_BASE = "c" * 40
 CODE_FILE = "skills/demo/scripts/tool.py"
@@ -44,7 +45,30 @@ def approved(*kinds, family="codex", head=HEAD):
     return [comment(marker(kind, "APPROVE", head) + f"\nReviewer: {family} model=synthetic\nreport") for kind in kinds]
 
 
-class BriefTest(unittest.TestCase):
+class ReviewBriefTestCase(unittest.TestCase):
+    def setUp(self):
+        self.enterContext(patch.object(sys, "path", [str(SCRIPT.parent), str(SHARED), *sys.path]))
+        self.enterContext(patch.object(sys, "dont_write_bytecode", True))
+
+
+class CappedBriefTest(ReviewBriefTestCase):
+    def test_complete_local_comparison_keeps_the_compare_commit_subjects(self):
+        from tests.merge_check_fixture import VersionRepository
+
+        repo = VersionRepository(self)
+        names = [f"file{i}.py" for i in range(301)]
+        head = repo.commit(dict.fromkeys(names, "line\n"))
+        payload = compare(names[:300])
+        payload["merge_base_commit"] = {"sha": repo.base}
+        with patch.object(mc, "gh", return_value=json.dumps(payload)) as gh, \
+                patch.object(Path, "cwd", return_value=repo.root):
+            files, base, commits = rb.changes(repo.slug, repo.base, head, "7")
+        self.assertEqual({entry["filename"] for entry in files}, set(names))
+        self.assertEqual((base, commits), (repo.base, payload["commits"]))
+        gh.assert_called_once()
+
+
+class BriefTest(ReviewBriefTestCase):
     def run_brief(self, names, kinds, comments=(), fams=None, host="", carry=None, changes=10, data=None, head=HEAD,
                   rounds=None, extra=(), base_context=None):
         data = data or dict(pr(comments=list(comments)), baseRefOid=OLD)
@@ -71,6 +95,17 @@ class BriefTest(unittest.TestCase):
             "Read skills, references, briefs, handovers, host config and scoped instructions to the last line "
             "with the file-read tool in line ranges, never through a shell command or search excerpt.", text
         )
+
+    def test_fixed_rules_give_the_checkout_posting_command_and_retry(self):
+        code, text = self.run_brief([CODE_FILE], "code")
+        self.assertEqual(code, 0)
+        rules = text.split("## Fixed rules\n", 1)[1].split("## Coordinator notes", 1)[0]
+        self.assertIn('.finolabs/briefs/review-body.md', rules)
+        self.assertIn('python3 -I "$REVIEW_GATE_DIR/scripts/post_review.py" 7 --body-brief review-body.md', rules)
+        self.assertIn('correct the draft and run the same command once more', rules)
+        self.assertIn('Report any other failure', rules)
+        self.assertNotIn('--body-file', rules)
+        self.assertNotIn(str(SCRIPT.parent), rules)
 
     def test_kind_not_required(self):
         code, text = self.run_brief([CODE_FILE], "ui")
@@ -138,6 +173,18 @@ class BriefTest(unittest.TestCase):
         self.assertIn(f'Risks the owner accepts: {rb.literal("A short outage during upgrades.")}', text)
         self.assertNotIn(fallback, text)
 
+    def test_generated_review_brief_names_unreadable_settings(self):
+        import project_store
+
+        data = dict(pr(comments=[]), baseRefOid=OLD, baseRefName="main", headRefName="unit",
+                    isCrossRepository=False, isDraft=False)
+        with patch.multiple(mc, release_context=lambda *_: (Path.cwd(), False), default_branch=lambda *_: "main"), \
+                patch.object(project_store, "settings_state", return_value=("broken", {})):
+            code, text = self.run_brief([CODE_FILE], "code", data=data)
+        self.assertEqual(code, 0, text)
+        self.assertIn("Could not read this repository's project settings.", text)
+        self.assertNotIn("No approved stance in project settings.", text)
+
     def test_release_security_brief_uses_the_version_round_scope(self):
         import release_stage
         from tests.merge_check_fixture import VersionRepository
@@ -165,6 +212,25 @@ class BriefTest(unittest.TestCase):
         self.assertIn('### security\n- `"scripts/fixed.py"`', text)
         self.assertNotIn(CODE_FILE, text)
         self.assertEqual(round_view.call_args.kwargs, {"fetch": False, "version": True})
+
+    def test_release_brief_reports_pending_hosted_checks(self):
+        import release_stage
+        from tests.merge_check_fixture import VersionRepository
+
+        repo = VersionRepository(self)
+        repo.settings(hosted=True)
+        head = repo.commit({CODE_FILE: "demo = 1\n"})
+        data = repo.release([], checks=[{"name": "suite", "status": "IN_PROGRESS"}])
+
+        with (patch.multiple(mc, release_context=lambda *_: (repo.root, True), default_branch=lambda *_: "main",
+                             ledger_walk=lambda *_: None, listed_pulls=lambda _, state, *args:
+                             [data] if state == "open" else [], read_pull_request=lambda *_: data),
+              patch.object(release_stage, "gate", mc)):
+            code, text = self.run_brief([CODE_FILE], "security", data=data, head=head)
+        self.assertEqual(code, 0, text)
+        self.assertIn("Stage: version-test", text)
+        self.assertIn("hosted checks are still running", text)
+        self.assertIn("Wait for hosted checks to finish.", text)
 
     def test_mixed_pull_request(self):
         code, text = self.run_brief([CODE_FILE, "docs/guide.md"], "code,docs")
@@ -259,20 +325,21 @@ class BriefTest(unittest.TestCase):
         self.assertNotIn("## Budget", text)
         self.assertEqual(code, 0)
 
-    def later_round(self, authors, kind="security", host="", exception=None, fetches=None):
+    def later_round(self, authors, kind="security", host="", exception=None, fetches=None,
+                    delta=b"diff --git a/x.py b/x.py\n+one\n", names=(CODE_FILE,)):
         earlier = comment(report(kind.split(",")[-1], "REWORK", head=OLD), cid=601)
 
         def record_d(*args, **kwargs):
             if fetches is not None:
                 fetches.append(args[4] if len(args) > 4 else kwargs.get("fetch", True))
-            return "c" * 40, b"diff --git a/x.py b/x.py\n+one\n"
+            return "c" * 40, delta
         rounds = {"local_ledger": lambda: "synthetic ledger",
                   "posted_reviews": lambda head, ledger: {(601, "codex"): ("synthetic", "r1")},
                   "dispatch_exception": lambda dispatch, ledger: exception,
                   "dispatch_kinds": lambda dispatch, ledger: frozenset(kind.split(",")),  # routed for the kinds under review (I6)
                   "record_d": record_d,
                   "author_evidence": lambda *args, **kwargs: (authors, {})}
-        return self.run_brief([CODE_FILE], kind, [earlier], rounds=rounds, host=host)
+        return self.run_brief(names, kind, [earlier], rounds=rounds, host=host)
 
     def test_a_qualifying_security_round_narrows_and_keeps_the_stance_threshold(self):
         code, text = self.later_round(("claude",))
@@ -289,6 +356,21 @@ class BriefTest(unittest.TestCase):
         code, text = self.later_round(("claude",), host="## Reviews\n- Review test modules: 0\n")
         self.assertIn("## Delta", text)
         self.assertIn("- At most 0 test modules, only through heavy_run.py, at most two per command.", text)
+
+    def test_a_long_delta_uses_a_scoped_command_and_passes_rule_eight(self):
+        fixture = ('+SERVICE_' + 'PASS' + 'WORD=fixturefixturefixture\n').encode()
+        delta = ('+é\n' * 11000).encode() + fixture
+        code, text = self.later_round(("claude",), kind="code,security", delta=delta,
+                                      names=("scripts/fix [test].py", "docs/notes.md"))
+        self.assertEqual(code, 0)
+        self.assertFalse(fixture.decode().strip() in text, "brief copied the oversized fixture")
+        self.assertIn(f"## Delta\n### security\n```sh\ngit diff {OLD} {HEAD}", text)
+        self.assertIn("-- ':(literal)scripts/fix [test].py'\n```", text)
+        self.assertFalse(self.lint(text))
+
+    def test_the_byte_limit_itself_still_allows_an_inline_delta(self):
+        _, text = self.later_round(("claude",), delta=b"+" + b"x" * (40 * 1024 - 1))
+        self.assertIn("## Delta\n### security\n```diff\n+x", text)
 
     def test_the_brief_never_fetches_a_missing_baseline(self):
         # Code B4 of PR 526: the generator is read-only, so kind_round runs with fetch=False.
@@ -341,7 +423,7 @@ class BriefTest(unittest.TestCase):
         other = "scripts/other.py"
         entries = [(name, {"code"}) for name in (CODE_FILE, other)]
         with patch.multiple(mc, release_context=lambda *_: (Path.cwd(), False), default_branch=lambda *_: "main"), \
-             patch.multiple(rb, release_brief_stage=lambda *_: ("version-security", 1),
+             patch.multiple(rb, release_brief_stage=lambda *_: ("version-security", 1, None),
                             version_changes=lambda *_: ([], entries, [])):
             code, text = self.run_brief([CODE_FILE, other], "code", data=data,
                                         extra=("--part", "2/4", "--paths", CODE_FILE))
@@ -422,11 +504,12 @@ class BriefTest(unittest.TestCase):
             self.assertTrue(out.getvalue().startswith("UNKNOWN "))
 
 
-class ImpactTest(unittest.TestCase):
+class ImpactTest(ReviewBriefTestCase):
     """The Impact list (docs/specs/review-scope.md I7): each changed file and the files that consume it, read at the
     head from local objects."""
 
     def setUp(self):
+        super().setUp()
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.repo = Path(temp.name) / "repo"

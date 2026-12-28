@@ -71,8 +71,10 @@ def expression(source):
 
 
 def unsafe_launches(source, filename=''):
-    """Inspect launch ASTs and local env bindings; unknown launches fail closed."""
+    """Inspect launch ASTs and env bindings; unknown launches fail closed."""
     tree = ast.parse(source)
+    functions = (ast.FunctionDef, ast.AsyncFunctionDef)
+    comprehensions = (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)
     parents, aliases = {}, {}
     for node in ast.walk(tree):
         for child in ast.iter_child_nodes(node):
@@ -92,9 +94,89 @@ def unsafe_launches(source, filename=''):
         return ''
 
     def scope(node):
-        while node in parents and not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+        while node in parents and not isinstance(node, functions):
             node = parents[node]
         return node
+
+    def binding_scope(node, walrus=False):
+        while node in parents:
+            parent = parents[node]
+            # Defaults and decorators belong to the surrounding scope.
+            if isinstance(parent, functions + (ast.ClassDef,)) and node in parent.body:
+                return parent
+            if isinstance(parent, ast.Lambda) and node is parent.body:
+                return parent
+            if isinstance(parent, comprehensions) and not walrus:
+                return parent
+            node = parent
+        return node
+
+    bindings, redirects = {}, {}
+    for node, parent in parents.items():
+        if isinstance(node, ast.Name) and isinstance(node.ctx, (ast.Store, ast.Del)):
+            value = parent.value if isinstance(parent, ast.Assign) else None
+            names = (node.id,)
+        elif isinstance(node, ast.arg):
+            names, value = (node.arg,), None
+        elif isinstance(node, (ast.Import, ast.ImportFrom)):
+            names = tuple(alias.asname or alias.name.split('.')[0] for alias in node.names)
+            value = None
+        elif isinstance(node, functions + (ast.ClassDef, ast.ExceptHandler, getattr(ast, 'pattern', ()))):
+            name = getattr(node, 'name', None) or getattr(node, 'rest', None)
+            names, value = (name,) if name else (), None
+        elif isinstance(node, (ast.Global, ast.Nonlocal)):
+            block = binding_scope(node)
+            for name in node.names:
+                redirects[block, name] = node
+            continue
+        else:
+            continue
+        block = (parents[parent] if isinstance(node, ast.arg)
+                 else binding_scope(node, walrus=isinstance(parent, ast.NamedExpr)))
+        for name in names:
+            bindings.setdefault((block, name), []).append(value)
+
+    def environment_call(env):
+        if not isinstance(env, ast.Call):
+            return False
+        if target(env.func) == 'run_env.environment':
+            return True
+        if filename in {'run_env.py', 'delegate_env.py'} and target(env.func) == 'environment':
+            builder = next((n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == 'environment'), None)
+            return builder is not None and (filename == 'run_env.py' or any(
+                isinstance(n, ast.Return) and isinstance(n.value, ast.Call)
+                and target(n.value.func) == 'run_env.environment' for n in ast.walk(builder)))
+        return False
+
+    def enclosing_functions(block):
+        while block is not tree:
+            block = binding_scope(block)
+            if block is tree or isinstance(block, functions):
+                yield block
+
+    def closure_environment(call, block, name):
+        if binding_scope(call) is not block or (block, name) in bindings or (block, name) in redirects:
+            return False
+        for outer in enclosing_functions(block):
+            if (outer, name) in redirects or (outer is tree and (tree, '*') in bindings):
+                return False
+            values = bindings.get((outer, name))
+            if values is None:
+                continue
+            # Writes through global or nonlocal can also change the captured value.
+            for (writer, written_name), declaration in redirects.items():
+                if written_name != name or (writer, name) not in bindings:
+                    continue
+                if isinstance(declaration, ast.Global):
+                    if outer is tree:
+                        return False
+                elif outer is next((scope for scope in enclosing_functions(writer)
+                                    if scope is not tree and (scope, name) in bindings
+                                    and (scope, name) not in redirects), None):
+                    return False
+            # A closure may run after any of the enclosing assignments.
+            return all(environment_call(value) for value in values)
+        return False
 
     bad = []
     for call in ast.walk(tree):
@@ -107,7 +189,7 @@ def unsafe_launches(source, filename=''):
                 or name.startswith(('os.exec', 'os.spawn'))):
             continue
         block = scope(call)
-        function = block.name if isinstance(block, (ast.FunctionDef, ast.AsyncFunctionDef)) else ''
+        function = block.name if isinstance(block, functions) else ''
         env = next((k.value for k in call.keywords if k.arg == 'env'), None)
         expected = MECHANICAL.get((filename, function))
         command = ast.dump(call.args[0]) if call.args else None
@@ -116,17 +198,18 @@ def unsafe_launches(source, filename=''):
         # execve's environment is positional, unlike subprocess's env keyword.
         if name in {'os.execve', 'os.execvpe'} and len(call.args) >= 3:
             env = call.args[2]
+        helper = False
         if isinstance(env, ast.Name):
-            bindings = [node for node in ast.walk(block) if isinstance(node, ast.Assign)
-                        and node.lineno < call.lineno and scope(node) is block
-                        and any(isinstance(t, ast.Name) and t.id == env.id for t in node.targets)]
-            env = max(bindings, key=lambda n: n.lineno).value if bindings else None
-        helper = isinstance(env, ast.Call) and target(env.func) == 'run_env.environment'
-        if filename in {'run_env.py', 'delegate_env.py'} and isinstance(env, ast.Call) and target(env.func) == 'environment':
-            builder = next((n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == 'environment'), None)
-            helper = builder is not None and (filename == 'run_env.py' or any(
-                isinstance(n, ast.Return) and isinstance(n.value, ast.Call)
-                and target(n.value.func) == 'run_env.environment' for n in ast.walk(builder)))
+            # Keep the existing last-assignment rule for launches in the assigning scope.
+            local = [node for node in ast.walk(block) if isinstance(node, ast.Assign)
+                     and node.lineno < call.lineno and scope(node) is block
+                     and any(isinstance(t, ast.Name) and t.id == env.id for t in node.targets)]
+            if local:
+                env = max(local, key=lambda n: n.lineno).value
+            else:
+                helper = closure_environment(call, block, env.id)
+                env = None
+        helper = helper or environment_call(env)
         own = ((filename, function) == ('quota_probe.py', 'command')
                and env is not None and ast.dump(env) == expression('environment(agent, launch, folder)'))
         # The context probe reuses the quota probe's allowlisted environment builder unchanged.
@@ -177,6 +260,46 @@ class RunHygieneTest(unittest.TestCase):
                        "import os\nos.execve(path, argv, inherited)",
                        "import run_env, subprocess\ndef bad(argv):\n env = inherited\n subprocess.run(argv, env=env)\ndef unrelated():\n return run_env.environment()"):
             self.assertTrue(unsafe_launches(source))
+
+    def test_launch_oracle_accepts_environment_from_enclosing_scopes(self):
+        assignment = 'env = run_env.environment()\n'
+        launch = 'subprocess.run(argv, env=env)\n'
+        imports = 'import run_env, subprocess\n'
+        for source in (
+            'def outer():\n ' + assignment + ' def inner():\n  ' + launch,
+            'def outer():\n ' + assignment + ' def middle():\n  async def inner():\n   ' + launch,
+            assignment + 'def outer():\n def inner():\n  ' + launch,
+            'def outer():\n ' + assignment + ' def inner():\n  ' + launch + ' ' + assignment,
+            'def outer():\n def inner():\n  ' + launch + ' ' + assignment,
+            'def outer():\n env = inherited\n def inner():\n  ' + assignment + '  ' + launch + '  env = inherited\n',
+        ):
+            with self.subTest(source=source):
+                self.assertEqual(unsafe_launches(imports + source), [])
+
+    def test_launch_oracle_rejects_unsafe_enclosing_environment_bindings(self):
+        assignment = ' env = run_env.environment()\n'
+        launch = '  subprocess.run(argv, env=env)\n'
+        outer = 'def outer():\n'
+        inner = ' def inner():\n'
+        for source in (
+            outer + ' env = inherited\n' + assignment + inner + launch,
+            outer + assignment + inner + launch + ' env = inherited\n',
+            outer + ' env = os.environ\n' + inner + launch,
+            outer + assignment + ' def inner(env):\n' + launch,
+            'def outer(env):\n' + assignment + inner + launch,
+            assignment.lstrip() + outer + ' env = inherited\n' + inner + launch,
+            outer + inner + launch,
+            outer + assignment + inner + '  nonlocal env\n' + launch,
+            outer + assignment + inner + launch + '  env = inherited\n',
+            outer + assignment + inner + launch + ' def reset():\n  nonlocal env\n  env = inherited\n',
+        ):
+            with self.subTest(source=source):
+                self.assertTrue(unsafe_launches('import os, run_env, subprocess\n' + source))
+        for binding in ('for env in entries: pass', 'with manager() as env: pass',
+                        'env, other = entries', 'del env', 'env |= other', 'import other as env'):
+            with self.subTest(binding=binding):
+                self.assertTrue(unsafe_launches('import run_env, subprocess\n' + outer + assignment
+                                                + inner + launch + ' ' + binding + '\n'))
 
     def test_mechanical_allowlist_is_scoped_and_exact(self):
         for (filename, function), (argv, env) in MECHANICAL.items():

@@ -58,8 +58,9 @@ MACHINE = {
     '*.pyc': ':(glob)**/*.pyc',
 }
 CREATED = {'.finolabs/', 'CLAUDE.local.md', '.claude/settings.local.json', 'AGENTS.afk.md*'}
-ARTIFACTS = ('node_modules/', '.venv/', 'build/', 'dist/', 'target/', '.cache/', '.pytest_cache/',
+ARTIFACTS = ('node_modules/', '.venv/', '.cache/', '.pytest_cache/',
              '.mypy_cache/', '.ruff_cache/', '*.log', '*.pyo', '*.o', '*.class', '*.artifact')
+BUILD_DIRS = {'build', 'dist', 'target'}
 MAX_PATHS = 4096
 DISPLAY_PATHS = 20
 MACHINE_SCAN_SECONDS = 1
@@ -70,6 +71,10 @@ COPY = 'Paths, ignore lines and current Git config values shown here enter the h
 
 class Refusal(ValueError):
     """A fixed refusal message or one containing only selected Git evidence."""
+
+
+class RecordLimit(Refusal):
+    """The bounded Git inspection cannot safely select ignore edits."""
 
 
 def quote(value):
@@ -83,7 +88,7 @@ def array(raw):
         raise Refusal('invalid NUL-delimited Git output')
     values = raw[:-1].split(b'\0')
     if len(values) > MAX_PATHS * 4:
-        raise Refusal('too many Git records to inspect')
+        raise RecordLimit('too many Git records to inspect')
     return [os.fsdecode(value) for value in values]
 
 
@@ -171,6 +176,8 @@ class Repository:
         if result.returncode not in codes or (verb in ('check-ignore', 'ls-files') and result.stderr):
             raise Refusal(f'git {verb} failed; review the repository and try again')
         if len(result.stdout) > checks.CAP * 8:
+            if verb == 'ls-files':
+                raise RecordLimit('git ls-files output is too large')
             raise Refusal(f'git {verb} output is too large')
         return result.returncode, result.stdout
 
@@ -194,12 +201,16 @@ class Repository:
         artifacts = (*MACHINE, *ARTIFACTS)
         excludes = ['--exclude=' + pattern for pattern in artifacts]
         untracked = array(self.git('ls-files', '-z', '--others', *excludes, '--', *SHARED)[1])
-        paths = sorted(set(untracked) | set(self.tracked(SHARED)))
+        tracked = self.tracked(SHARED)
+        tracked_dirs = path_prefixes(tracked)
+        paths = sorted(set(untracked) | set(tracked))
         shared = [path for path in paths
                   if not any(machine_matches(pattern, path) for pattern in artifacts)
+                  and not any(parent.name in BUILD_DIRS and str(parent) not in tracked_dirs
+                              for parent in Path(path).parents)
                   and present(self.root / path)]
         if len(shared) > MAX_PATHS:
-            raise Refusal('too many shared paths to inspect')
+            raise RecordLimit('too many shared paths to inspect')
         return shared
 
     def machine_patterns(self, pending):
@@ -261,6 +272,14 @@ class Repository:
         local = self.config_snapshot(local=True) if include_local else {}
         return {key: (wanted, effective[key], local.get(key, []))
                 for key, wanted in {**CONFIG, 'merge.conflictStyle': style}.items()}
+
+    def config_matches(self, key, wanted, current):
+        if not current:
+            return False
+        if current[-1][1] == wanted:
+            return True
+        return key == 'fetch.prune' and self.git('config', '--type=bool', '--get', key,
+                                                codes=(0, 1, 128))[1] == b'true\n'
 
     def hook_state(self, hooks_paths):
         if hooks_paths:
@@ -377,9 +396,7 @@ class Repository:
             pass  # Git reads and changes only the named values.
         head = self.git('rev-parse', '--verify', 'HEAD', codes=(0, 128))[1]
         ignore, exclude = read_target(self.ignore), read_target(self.exclude)
-        shared = self.shared_paths()
         tracked = self.tracked(MACHINE.values())
-        evidence = self.ignored(shared)
         exclusion_lines = {os.fsdecode(line.rstrip(b'\r\n ')) for line in file_lines(exclude[0])}
         missing = []
         for pattern in MACHINE:
@@ -393,21 +410,30 @@ class Repository:
         candidates = {f'exclude:{pattern}': pattern for pattern in missing if pattern in CREATED | found}
         selected_excludes = b''.join(os.fsencode(pattern) + b'\n' for key, pattern in candidates.items()
                                      if not only or key in only)
-        removals, shadowed = self.line_removals(shared, evidence, ignore[0], selected_excludes, only)
+        notes = [] if scanned else ['Machine-local artifact scan reached its time limit.']
+        shared, evidence = [], {}
+        try:
+            shared = self.shared_paths()
+            evidence = self.ignored(shared)
+            removals, shadowed = self.line_removals(shared, evidence, ignore[0], selected_excludes, only)
+        except RecordLimit as error:
+            if any(item.startswith('ignore:') for item in only):
+                raise
+            notes.append(f'Skipped .gitignore removal suggestions: {error}.')
+            removals, shadowed = {}, {}
         effective = self.config_snapshot()
         rebase_true = self.git('config', '--type=bool', '--get', 'pull.rebase', codes=(0, 1, 128))[1] == b'true\n'
         hook, stale, hook_note = self.hook_state(effective['core.hooksPath'])
         new_hook = None
         config = self.configuration(effective, include_local=True)
         changes = {}
-        notes = [] if scanned else ['Machine-local artifact scan reached its time limit.']
         for key, (wanted, current, local) in config.items():
             observed = ', '.join(f'{quote(value)} from {quote(origin)}' for origin, value in current) or 'unset'
             item = f'config:{key}'
             rebase_conflict = key == 'pull.ff' and rebase_true
             if rebase_conflict:
                 observed += '; effective pull.rebase is true'
-            if not current or current[-1][1] != wanted:
+            if not self.config_matches(key, wanted, current):
                 changes[item] = (f'Set local {key} to {wanted} (current: {observed})', not current and not rebase_conflict)
             else:
                 notes.append(f'{key} = {wanted} (current: {observed})')
@@ -603,7 +629,7 @@ def doctor_rows(repo):
     try:
         drift = [f'{key} = {quote(current[-1][1]) if current else "unset"}; expected {wanted}'
                  for key, (wanted, current, _) in repo.configuration(effective).items()
-                 if not current or current[-1][1] != wanted]
+                 if not repo.config_matches(key, wanted, current)]
         record('config', drift, project)
     except errors as error:
         failed('config', project, error)

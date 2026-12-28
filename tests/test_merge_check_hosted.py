@@ -296,11 +296,11 @@ class LocalReceiptTest(unittest.TestCase):
         ok, lines = self.evaluate(pr(checks=[]), repo="acme/DEMO")
         self.assertTrue(ok, lines)
 
-    def test_main_binds_the_receipt_to_the_repo_argument(self):
+    def test_main_binds_the_receipt_to_the_repository_and_base(self):
         seen = []
 
-        def spy(head, repo):
-            seen.append((head, repo))
+        def spy(head, repo, *, base):
+            seen.append((head, repo, base))
             return False, "spied"
         data = dict(pr(checks=[]), baseRefOid=OLD)
         with patch.object(mc, "gh", return_value=json.dumps(data)), \
@@ -309,7 +309,7 @@ class LocalReceiptTest(unittest.TestCase):
                 patch.object(mc, "local_receipt", spy), \
                 patch("sys.stdout", new_callable=__import__("io").StringIO):
             self.assertEqual(mc.main(["7", "--repo", "acme/other"]), 1)
-        self.assertEqual(seen, [(HEAD, "acme/other")])
+        self.assertEqual(seen, [(HEAD, "acme/other", OLD)])
 
 
 class CiContextTest(unittest.TestCase):
@@ -322,7 +322,7 @@ class CiContextTest(unittest.TestCase):
         with patch.object(mc, "gh", return_value=json.dumps(data)), \
                 patch.object(mc, "adoption_at", return_value=(False, False)), \
                 patch.object(mc, "permission", return_value=True), \
-                patch.object(mc, "local_receipt", lambda head, repo: receipts.append(head) or (True, "x")), \
+                patch.object(mc, "local_receipt", lambda head, repo, *, base: receipts.append(head) or (True, "x")), \
                 patch("sys.stdout", out):
             code = mc.main(["7", "--repo", "acme/demo", *extra])
         return code, out.getvalue(), receipts

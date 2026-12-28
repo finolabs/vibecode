@@ -1,11 +1,12 @@
 """Claude Code's local, per-session typed quota exception mark."""
 
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, contextmanager, suppress
 try:
     import fcntl
 except ImportError:
     raise ImportError("finolabs-vibecode needs POSIX file APIs (pwd, fcntl) and supports macOS and Linux; on Windows run it under WSL.") from None
 import hashlib
+from itertools import islice
 import json
 import os
 import re
@@ -16,6 +17,8 @@ import data_root as dr
 
 FOLDER = "state/quota-turn"
 DIGEST = re.compile(r"[0-9a-f]{64}")
+MAX_AGE_NS = 24 * 60 * 60 * 10**9
+SWEEP_LIMIT = 128
 
 
 def digest(value):
@@ -54,6 +57,17 @@ def remove_mark(folder, session):
         pass
 
 
+def prune_marks(folder, cutoff):
+    with os.scandir(folder) as entries:
+        for entry in islice(entries, SWEEP_LIMIT):
+            key, suffix = os.path.splitext(entry.name)
+            if suffix != ".json" or not DIGEST.fullmatch(key):
+                continue
+            with suppress(OSError, ValueError, TypeError, RecursionError):
+                if read_mark(folder, key)["time"] < cutoff:
+                    remove_mark(folder, key)
+
+
 def update(session, turn, command):
     try:
         from quota_probe import config
@@ -74,8 +88,11 @@ def update(session, turn, command):
                     return
                 remove_mark(folder, session)
                 if create:
-                    payload = json.dumps({"turn": turn, "time": time.time_ns()}).encode()
+                    now = time.time_ns()
+                    payload = json.dumps({"turn": turn, "time": now}).encode()
                     dr.atomic_write(folder, f"{session}.json", payload)
+                    with suppress(OSError):
+                        prune_marks(folder, now - MAX_AGE_NS)
             except Exception:
                 remove_mark(folder, session)
     except FileNotFoundError:
@@ -90,7 +107,7 @@ def held_mark(session):
         try:
             if (key := digest(session)) is not None:
                 folder = state.enter_context(locked_marks())
-                marked = bool(read_mark(folder, key))
+                marked = read_mark(folder, key)["time"] >= time.time_ns() - MAX_AGE_NS
         except (OSError, ValueError, TypeError, RecursionError):
             pass
         if not marked:

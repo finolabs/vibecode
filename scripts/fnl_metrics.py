@@ -34,7 +34,7 @@ MERGE_KINDS = ("code", "security", "docs", "ui")
 GATE_MODES = ("plain", "independent", "auto-merge")
 MERGE_VIA = ("auto", "owner")
 HEAVY_OUTCOMES = ("ran", "gave-up-memory", "gave-up-timeout", "denied")
-HEAVY_RESULTS = ("ok", "failed", "stopped", "start-failed", "detached", "paused", "unsafe-lock", "gate", "none")
+HEAVY_RESULTS = ("ok", "failed", "stopped", "start-failed", "detached", "paused", "already-passed", "unsafe-lock", "gate", "none")
 HEAVY_WAITS = ("none", "lock", "load", "memory", "orphan", "cap")
 RECEIPT_PROOFS = ("head", "merge-tree", "none")
 BUDGET_STATES = ("checked", "stale", "refused", "passed")
@@ -239,7 +239,7 @@ def valid_heavy_pairs(fields):
     if run_s is not None:
         return False
     if outcome == "denied":
-        return (result == "paused" or
+        return (result in ("paused", "already-passed") or
                 result in ("detached", "unsafe-lock", "gate") and fields["wait_s"] == 0 and last_wait == "none")
     return (result == "none" and last_wait != "none"
             and (outcome == "gave-up-memory") == (last_wait == "memory"))

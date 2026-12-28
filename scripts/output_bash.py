@@ -50,7 +50,8 @@ def path_flags(path):
         folder == ".system_generated" and steps == "steps" and number.isascii() and number.isdecimal()
         and name == "output.txt"
         for folder, steps, number, name in zip(parts, parts[1:], parts[2:], parts[3:]))
-    prompts = any(pair == (".claude", "commands") for pair in zip(parts, parts[1:]))
+    prompts = any(pair in {(".claude", "commands"), (".codex", "prompts"), (".agents", "workflows")}
+                  for pair in zip(parts, parts[1:]))
     return (stored or prompts or any(PROTECTED_NAMES.fullmatch(part) for part in parts),
             stored or any(CREDENTIAL_FILES.fullmatch(part) for part in parts))
 

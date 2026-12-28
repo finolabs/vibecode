@@ -353,6 +353,21 @@ def plugin_evidence(host, home):
                 "; version " + versions + note), found
 
 
+def session_title_declared(hooks):
+    groups = hooks.get("UserPromptSubmit")
+    if not isinstance(groups, list):
+        return False
+    for group in groups:
+        handlers = group.get("hooks") if isinstance(group, dict) else None
+        if isinstance(handlers, list) and any(
+                isinstance(handler, dict) and handler.get("type") == "command"
+                and handler.get("command") == "${CLAUDE_PLUGIN_ROOT}/scripts/launch_hook.sh"
+                and handler.get("args") == ["${CLAUDE_PLUGIN_ROOT}/scripts/session_title_hook.py"]
+                for handler in handlers):
+            return True
+    return False
+
+
 def hooks_evidence(host, home, found):
     if host == "agy":
         status, data = read_json(home / "config/hooks.json")
@@ -389,6 +404,8 @@ def hooks_evidence(host, home, found):
         reason += "; PreCompact declared"
     else:
         reason += "; PreCompact not declared (optional)"
+    if host == "claude":
+        reason += "; session title hook " + ("declared" if session_title_declared(hooks) else "not declared")
     reason += "; delivery unverified"
     return item("hooks", "missing" if absent else "unverified" if host == "agy" else "ok", reason)
 
@@ -1215,13 +1232,9 @@ WRAPPER_LOAD = re.compile(
 SCRIPT_SUFFIXES = {'', '.sh', '.bash', '.zsh', '.py', '.js', '.mjs', '.cjs', '.rb', '.pl'}
 
 
-def load_wrappers(root):
+def load_wrappers(root, checks):
     """Names of approved checks with a directly named, readable in-checkout script that looks like a load gate."""
     import checks_list as cl
-    try:
-        checks, _ = cl.checks_for(cl.store.repository_code(root), root=root)
-    except (OSError, ValueError):
-        return []
     warnings = []
     for name, argv in checks:
         program, *args = argv
@@ -1250,6 +1263,7 @@ def load_wrappers(root):
 
 
 def effective_limits(root, snap=None):
+    import checks_setup as checks_config
     import parallel_slots as slots
     import settings
 
@@ -1282,7 +1296,14 @@ def effective_limits(root, snap=None):
         values["Parallel limit"] = {"value": parallel["limit"], "source": source}
     except (OSError, ValueError):
         values["Parallel limit"] = {"value": "unknown", "source": "project settings or data root unverified"}
-    return {"values": values, "wrapper_warnings": load_wrappers(root)}
+    cl = checks_config.cl
+    try:
+        checks, _ = cl.checks_for(cl.store.repository_code(root), root=root)
+    except (OSError, ValueError):
+        checks = []
+    warning = (checks_config.NO_TESTS if checks and not any(checks_config.runs_tests(argv) for _, argv in checks)
+               else None)
+    return {"values": values, "wrapper_warnings": load_wrappers(root, checks), "check_list_warning": warning}
 
 
 def limit_lines(block):
@@ -1296,6 +1317,8 @@ def limit_lines(block):
     if block["wrapper_warnings"]:
         lines.append("limits warning: possible load gate in approved check wrappers: "
                      + ", ".join(block["wrapper_warnings"]))
+    if block.get("check_list_warning"):
+        lines.append("verify warning: " + block["check_list_warning"])
     return lines
 
 
@@ -1403,7 +1426,6 @@ def sandbox_evidence():
     tied = [name for name, path in [("srt", settings["srt"]),
             *zip(("Antigravity desktop Node", "Antigravity desktop runner"), settings["desktop"])]
             if package_opt(path)]
-    version_note = (f"; {', '.join(tied)} tied to one package version; run /setup delegation again" if tied else "")
     for name, test in (("srt", lambda: sp.check_srt(settings["srt"], writable, search)),
                        ("Antigravity desktop command", lambda: settings["desktop"] and
                         sp.check_desktop(settings["desktop"], writable, search))):
@@ -1411,7 +1433,9 @@ def sandbox_evidence():
             test()
         except (OSError, ValueError):
             return "on", [item("shared sandbox", "missing", f"the recorded {name} is missing or no longer passes its path "
-                               f"checks, so its runs are refused; /setup delegation; {runs}{version_note}")]
+                               f"checks, so its runs are refused; /setup delegation; {runs}")]
+    version_note = (f"; versioned paths are expected for {', '.join(tied)}; "
+                    "run /setup delegation after a package update moves it" if tied else "")
     return "on", [item("shared sandbox", "unverified", f"srt {settings['version']} recorded and its path checks pass; not run: "
                        f"sandbox_setup.py check compares its version and dry-runs the policy; {runs}{version_note}")]
 

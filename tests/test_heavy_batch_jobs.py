@@ -118,6 +118,9 @@ class ParallelBatchTest(HeavyRunBase):
                  '    announce(intent, until)\n'
                  '    Path(%r).touch()\n'
                  'h.announce_waiting = waiting\n' % (str(first), str(waiting)))
+        # The test process plays the batch wrapper in-process. Model the waiter as a sibling of that wrapper.
+        setup += ('ancestors = h.ancestor_links\n'
+                  f'h.ancestor_links = lambda: ((pid, group) for pid, group in ancestors() if pid != {os.getpid()})\n')
         return self.spawn('run', '--wait-seconds', '10', '--', sys.executable, '-c',
                           'from pathlib import Path; Path(%r).touch()' % str(ran), wait_held=False, setup=setup)
 

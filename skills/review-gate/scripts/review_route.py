@@ -99,8 +99,8 @@ def resolve_ref(git, common, ref="HEAD", depth=0):
             return value
         raise ValueError("invalid ref")
     try:
-        for line in bounded(common / "packed-refs").decode().splitlines():
-            if line.endswith(" " + ref) and OID.fullmatch(line[:40]):
+        for line in bounded(common / "packed-refs").decode().split("\n"):
+            if line[40:] == " " + ref and OID.fullmatch(line[:40]):
                 return line[:40]
     except FileNotFoundError:
         pass
@@ -624,6 +624,12 @@ def author_families(checkout, ledger_text=None, *, base=None, head="HEAD"):
     return author_evidence(checkout, ledger_text, base=base, head=head)[0]
 
 
+class UnboundHead(ValueError):
+    def __init__(self, head):
+        super().__init__("unverified ledger author")
+        self.head = head
+
+
 def author_evidence(checkout, ledger_text=None, *, base=None, head="HEAD", carried=None):
     """(families, ranks): every verified family that wrote base..head (docs/specs/routing-resolver.md decision 8), in
 `ORDER`, and {family: (highest model rank known, complete)} (docs/specs/higher-model-reviews.md). `complete` means every
@@ -672,12 +678,12 @@ docs/specs/review-carry.md). A walk that does not start at the head is ignored.
     chain = list(carried or ())
     if not chain or chain[0] != head:
         chain = [head]
-    if chain[-1] not in bound:
-        raise ValueError("unverified ledger author")
     if not reviewed:
         raise ValueError("empty review range")
-    if reviewed & doubtful:
+    if reviewed & doubtful or chain[-1] in doubtful:
         raise ValueError("unverified ledger author")
+    if chain[-1] not in bound:
+        raise UnboundHead(chain[-1])
     counted = reviewed.difference(chain[:-1])
     families = {family for oid in counted for family, _ in bound.get(oid, ())}
     if not families:
@@ -806,7 +812,7 @@ def posted_reviewers(head, ledger_text=None):
 
 
 def blocked_families(lines, current=None, configured=None):
-    """Families out of quota as a whole; a stale or missing reading is unknown, never exclusion."""
+    """Families out of quota as a whole; a stale or missing reading gives no proof of depletion."""
     configured = configured or {}
     return {f for f in ORDER if model_state(lines, f, None, current, configured=configured.get(f)) == "out"}
 
@@ -951,6 +957,10 @@ class NoFallbackFamily(ValueError):
     """No one author family can take every review that stays with the authors."""
 
 
+class UnreadReviewQuota(NoFallbackFamily):
+    """The review is unavailable while candidates lack fresh quota readings."""
+
+
 def family_run(found, family):
     """The first runnable install the picker lists for the family."""
     return next((run for run in found if run.family == family and run.drop is None), None)
@@ -1049,9 +1059,18 @@ class ReviewAssignment:
         return row
 
 
+def with_unread_quota(text, source, lines):
+    """Add dispatch-only drops from the same freshness check as route_pick and ledger start."""
+    assigned = source.data["installs"] if source.state == "matrix" else am.parse(text).agents
+    present = config.present_families(text)
+    installs = dict.fromkeys(install for install in (*assigned, *ORDER) if dm.family_of(install) in present)
+    unread = dm.unread_quota(lines, installs)
+    return [*(dm.QUOTA_UNREAD_PREFIX + install for install in unread), *lines] if unread else lines
+
+
 def resolve_reviews(author, text, quota_lines, *, lane=False, kinds=("code", "security"), level=None, configured=None,
                     ranks=None, dispatcher=None, source=None, open_runs=dict, answer=None, exceptions=None,
-                    retry=False, recorded_drops=None):
+                    retry=False, recorded_drops=None, quota_enabled=False):
     """Assignments for each kind (`ReviewAssignment`). `author` is one family or every author family (`author_families`). None of them reviews
     independently, except through the install that holds that review's own role with a pinned model ranking above the
     family's authors (`ranks` from `author_evidence`; docs/specs/higher-model-reviews.md part F): its row also names the
@@ -1078,6 +1097,10 @@ def resolve_reviews(author, text, quota_lines, *, lane=False, kinds=("code", "se
     if not authors or authors - set(ORDER):
         raise ValueError("unverified author")
     source = source_of(text, source)
+    if quota_enabled:
+        quota_lines = with_unread_quota(text, source, quota_lines)
+    unread = {line.removeprefix(dm.QUOTA_UNREAD_PREFIX) for line in quota_lines
+              if line.startswith(dm.QUOTA_UNREAD_PREFIX)}
     confirmed = source.state == "matrix"
     # Part E7 state `none`: the default rows hold the owner-marked review pins (decision 37), read for the role-pin
     # test only, so the deferred family order of the default rows is not activated (code review B7 of PR 529).
@@ -1145,11 +1168,34 @@ def resolve_reviews(author, text, quota_lines, *, lane=False, kinds=("code", "se
     def host_run(kind):
         return host_subagent_run(ctx, kind, level)
 
+    @cache
+    def unread_for(kind, families, at=None, *, independent=False):
+        """Reachable candidates with an unread install, checked before offering any author or owner exception."""
+        families = families & present - ctx.unreached
+        if not unread or not families:
+            return False
+        if confirmed:
+            installs = [entry.install for entry in candidates(text, source, kind, at)
+                        if entry.quota in families and (not independent or entry.family not in authors | {"unknown"})
+                        and dm.offered_model_drop(entry.install, entry.model) is None]
+        elif matrix == "valid":
+            listed = dm.legacy_review_installs(text, kind + "-review", at)
+            installs = [install for family, entries in listed.items() if family in families for install, _ in entries]
+        else:
+            installs = [family for family in ORDER if family in families]
+        drops = dict.fromkeys(install for install in installs if install in unread)
+        if recorded_drops is not None:
+            recorded_drops.extend((install, dm.QUOTA_UNREAD) for install in drops)
+        return bool(drops)
+
+    others = frozenset(present - authors)
+    own_families = frozenset(present & authors)
+
     def alternatives_out(kind):
         """Reachable independent candidates must be out, even at a level the matrix could borrow."""
         reachable = present - authors - ctx.unreached
         if confirmed:
-            return all(dm.blocked_quota_drop(quota_lines, entry.install, entry.model)
+            return all(dm.recorded_quota_drop(quota_lines, entry.install, entry.model)
                        or dm.quota_of(quota_lines, entry.install, entry.model, ctx.configured.get(entry.quota)) == "out"
                        for entry in candidates(text, source, kind)
                        if entry.quota in reachable and entry.family not in authors | {"unknown"})
@@ -1221,14 +1267,22 @@ def resolve_reviews(author, text, quota_lines, *, lane=False, kinds=("code", "se
             missing = None
         if found[1] == "same-family":
             route_kind = effective.get(kind, kind)
+            if unread_for(kind, others, independent=True) or unread_for(route_kind, others, independent=True):
+                raise UnreadReviewQuota(dm.QUOTA_UNREAD)
             run = host_run(route_kind)
             if run and alternatives_out(route_kind):
                 host_runs[kind] = run
                 return run.family, HOST_SUBAGENT
         if missing is not None and granted is None:
+            if unread_for(route_kind, own_families, level):
+                raise UnreadReviewQuota(dm.QUOTA_UNREAD)
             raise missing
         # Q7 (owner decision 10/12/2026): the named family may be an author family.
         if granted is not None and found[1] == "same-family":
+            if unread_for(route_kind, frozenset((granted[0],)), level) and review_states(
+                    text, quota_lines, route_kind + "-review", level, configured=configured,
+                    source=source).get(granted[0]) == "out":
+                raise UnreadReviewQuota(dm.QUOTA_UNREAD)
             return granted[0], f"owner-exception-{granted[1]}"
         return found
     # The low-risk lane folded into the docs kind (docs/specs/review-kinds.md decision 6): `lane` is one docs review.
@@ -1245,6 +1299,8 @@ def resolve_reviews(author, text, quota_lines, *, lane=False, kinds=("code", "se
         if cell:
             cells[kind] = cell
             picks[kind] = cell.entry.quota, cell.reason
+        elif unread_for(kind, others, level, independent=True):
+            picks[kind] = excepted(kind)
         else:
             own[kind] = pin
             picks[kind] = pin.family, "assigned-higher-model"
@@ -1858,8 +1914,9 @@ def pull_request_route(gate, repo, context, pr, requested):
         root = context[0]
         added = gate.added_kinds(pr.get("body"))
         if unit_review(root)[0] == "light":
+            can_write = gate.writer_check(repo, gate.permission)
             with gate.release_objects(root) as git:
-                level = gate.unit_level(git, pr)
+                level = gate.unit_level(git, pr, can_write, history=gate.ledger_walk(repo))
             if level == "Tiny" and set(kinds) - added:
                 return ("unit-merge: route this unit at the version review. "
                         "For an owner-requested early review, add `Unit review level: Large` to the pull request body."), [], kinds
@@ -2025,7 +2082,7 @@ def main(argv=None):
         rows = route(authors, text, lines, lane=args.lane, kinds=kinds, level=args.level,
                      configured=labels, ranks=ranks, dispatcher=args.coordinator,
                      source=source, open_runs=dm.ledger_counts, exceptions=exceptions, details=True,
-                     dispatches=dispatches, recorded_drops=recorded_drops)
+                     dispatches=dispatches, recorded_drops=recorded_drops, quota_enabled=bool(quota_probe.config()))
         for oid in uncovered:
             print(f"uncovered commit: {oid[:12]}", file=sys.stderr)
         # The continuation's scope applies only where a named checkpoint lifted a current stop or the cap (6.2).
@@ -2042,16 +2099,23 @@ def main(argv=None):
             print(f"drop {install}: {reason}")
         return 1 if args.security_trigger and any("same-family" in row[2] for row in rows) else 0
     except NoFallbackFamily as error:
-        print(f"no one author family can run every same-family review: {error}; dispatch nothing", file=sys.stderr)
+        reason = ("review unavailable: quota unread" if isinstance(error, UnreadReviewQuota) else
+                  f"no one author family can run every same-family review: {error}")
+        print(f"{reason}; dispatch nothing", file=sys.stderr)
         for install, reason in dm.dedupe_drops(recorded_drops):
             print(f"drop {install}: {reason}")
         if wait := dm.recorded_wait(recorded_drops):
             print(wait)
         return 2
+    except UnboundHead as error:
+        print("cannot route: the reviewed head has no bound writer in the ledger. "
+              f"At {error.head}, run `ledger.py bind-head --agent <writer-agent>` and rerun.", file=sys.stderr)
+        return 2
     except (OSError, ValueError, KeyError, IndexError, TypeError, AttributeError, UnicodeError, struct.error, zlib.error,
-            review_pr.Unknown):
-        print("cannot route: the range's authors, the host config or the pull request could not be established",
-              file=sys.stderr)
+            review_pr.Unknown) as error:
+        reason = str(error) if isinstance(error, review_pr.Unknown) and str(error) else (
+            "the range's authors, the host config or the pull request could not be established")
+        print(f"cannot route: {reason}", file=sys.stderr)
         return 2
 
 

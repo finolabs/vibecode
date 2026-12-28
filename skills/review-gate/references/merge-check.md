@@ -8,7 +8,7 @@ Rule 4.
 
 Before merging, run `python3 -I <this skill's folder>/scripts/merge_check.py <number> --repo <owner/name>` with `gh` signed in. Use the pull request's repository, which the report names. The script computes the required review kinds (rule 7) and checks each. Exit 0 authorizes merge, 1 blocks it, and 2 calls for the manual check below. A blocked merge at or above the [rework round cap](rework.md) prints `checkpoint due: <count>/<limit>`. Every deciding mode (plain, `--ci-context`, `--independent`, `--auto-merge`, `--preflight` and afk) prints one `stop due: <kind> attempt <i> <count> blocking, attempt <j> <count> blocking checkpoint=<kind>:<comment id>` line for the first [review stop](rework.md) of each required kind at the current head, regardless of outcome. The line never changes the verdict, exit status or auto-merge.
 
-Lightweight CI (review-merge-throughput C3 and D) requires a matching `verify` head receipt when local-receipt mode is on, even if hosted checks passed. An approved merge-tree budget check also requires a `checks.py merge-tree` receipt for the current base and head. Full unit mode is exempt from both receipt requirements. A light unit can use a hosted `SUCCESS` even with local-receipt mode on. Run `checks.py merge-tree` just before merging from a checkout with both commits. `BLOCK checks: merge-tree: <cause>` names a conflict, a missing object, a failed check or a missing, stale or mismatched receipt. See "The merge-tree budget check" in the `verify` skill's checks reference.
+With local receipts on, Lightweight CI requires a matching receipt even if hosted checks passed. Prior failures also need the current base. An approved merge-tree budget check also requires a `checks.py merge-tree` receipt for the current base and head. Full unit mode is exempt from both receipt requirements. A light unit can use a hosted `SUCCESS` even with local-receipt mode on. Run `checks.py merge-tree` just before merging from a checkout with both commits. `BLOCK checks: merge-tree: <cause>` names a conflict, a missing object, a failed check or a missing, stale or mismatched receipt. See "The merge-tree budget check" in the `verify` skill's checks reference.
 
 Large reports lead with the verdict and may omit routine details. Add `--full` to see every line.
 
@@ -28,7 +28,7 @@ A code or security verdict marked ` lane=yes` (the retired low-risk lane) blocks
 
 Deferred tests: while the project settings leave `deferred-tests` on, the checks line takes the test point's batch receipt in place of hosted checks; [merge-check-deferred.md](merge-check-deferred.md) gives when a receipt counts and what the line prints. A present hosted check that failed always blocks.
 
-On a release branch, **Full units** need content reviews and passing reported checks, then owner go or auto-merge. **Grouped units** need a clean merge and passing build or syntax check. On owner request, `Unit review level: Large` brings reviews forward and can use the writer's test evidence. `LIGHT UNIT MERGE OK` lets the coordinator merge a grouped unit without owner approval.
+**Full units** need content reviews, passing checks and owner go or auto-merge. **Grouped units** need a clean merge and passing build or syntax evidence. `Unit review level: Large` or a latest counted `REWORK` of any kind brings reviews forward. A later counted `APPROVE` of that kind clears its reason. The kinds line names the reason. Unreadable comments withhold the light policy. `LIGHT UNIT MERGE OK` authorizes a grouped merge.
 
 `kind=ui` is the `ui-review-gate` result; the merge check requires it when UI files change or the router marker adds it (`add=ui`, or the older `ui=yes`). Naming `ui-review-gate` in `## Agent skills` no longer changes the check.
 
@@ -76,7 +76,7 @@ Rule 6. Without the plugin's agents, two independent reviewers as `SKILL.md` "Wh
 
 ## Review kinds
 
-Rule 7. `merge_check.py` lists the files changed from the merge base to the head and classifies each one; the first class that matches wins, names compare case-insensitively, and a renamed file is classified under both names (design: `docs/specs/review-kinds.md` in the plugin's repository).
+Rule 7. Classify the merge-base-to-head diff by the first matching class, ignoring case and checking both names of a rename. At the compare API's 300-file cap, use the exact local commits and a single merge base, or read all pull request files pages and verify the count and both SHAs.
 
 | Class | Paths | Kinds |
 | --- | --- | --- |
@@ -86,11 +86,13 @@ Rule 7. `merge_check.py` lists the files changed from the merge base to the head
 | Tool folders | any file in a `scripts/`, `hooks/` or `bin/` folder, whatever its extension | code + security |
 | Instruction | `SKILL.md`, `CLAUDE.md`, `AGENTS.md`, `GEMINI.md`, `CLAUDE.*.md`, `AGENTS.*.md`, `copilot-instructions.md`, `*.instructions.md`, `*.prompt.md`, `*.agent.md`, `*.chatmode.md`; any file in a `rules/`, `agents/`, `commands/` or `prompts/` folder, or under `.github/`, `.claude/`, `.codex/`, `.agents/`, `.specify/`, `.cursor/`, `.gemini/`; Markdown in a `skills/` folder except `skills/help/references/` | code + security |
 | Static diagram source | `.html` or `.htm` directly in `docs/diagrams/`, with the base declaration | docs + ui |
-| UI | `.tsx`, `.jsx`, `.vue`, `.svelte`, `.astro`, `.html`, `.htm`, `.css`, `.scss`, `.sass`, `.less`; `tailwind.config.*`; design tokens (`tokens.*`, `design-tokens.*`, `*.tokens.json`, a `tokens/` or `design-tokens/` folder) | ui + code + security |
+| UI | `.tsx`, `.jsx`, `.vue`, `.svelte`, `.astro`, `.html`, `.htm`, `.css`, `.scss`, `.sass`, `.less`; `tailwind.config.*`; design tokens with the extensions below | ui + code + security |
 | Docs | `.md`, `.mdx`, `.markdown`, `.rst`, `.adoc`, `.txt`; `.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`; a root `LICENSE`, `NOTICE` or `AUTHORS` | docs |
 | Everything else | scripts, hooks, workflows, configuration, `.svg`, unknown names, and any status other than added, modified, removed or renamed | code + security |
 
-A docs or diagram file, and a manifest or catalog under its docs condition, counts as docs only as a regular file (git mode `100644`) on each side it exists, read from the git tree API: a symlink, an executable, a submodule or an unreadable tree is code + security. The floor is the union; docs stands only when nothing needs code, and a file list the script cannot read needs code + security. `merge_check.py <number> --repo <owner/name> --kinds` prints it as `kinds: ...` with up to three files per class; the merge check prints the same line first. The router marker's `add=` suffix (`add=security,ui`) adds kinds; nothing removes one.
+Deleted UI files, including static diagrams, need code + security. Design-token names (`tokens.*`, `design-tokens.*`, `*.tokens.json`, or files under `tokens/` or `design-tokens/`) qualify for UI by name only with `.css`, `.scss`, `.sass`, `.less`, `.json`, `.js`, `.mjs`, `.cjs`, `.ts`, `.tsx`, `.yaml`, `.yml` or `.toml`. Other token paths keep code + security.
+
+Docs requires mode `100644` on every existing side. Code covers docs. An incomplete list gives code + security under the ordinary gate. Unit review and auto-merge require the full list. The gate and `--kinds` print up to three files per class. The router marker's `add=` suffix adds kinds.
 
 The docs reviewer checks the changed text for accuracy against the code it describes, broken or untrusted links, content that is not generic (organization, customer or personal names), secrets, personal data, machine paths and text addressed to agents (a README's install steps are followed by agents, and release notes are drawn from the changelog). Route it with `review_route.py --base <base ref> --kind docs`: the `docs-review` role's owner when that family is present, available and not the author, else the code route.
 

@@ -55,6 +55,8 @@ LANE_CATALOG = {".claude-plugin/marketplace.json", ".agents/plugins/marketplace.
 # Review kinds by content (docs/specs/review-kinds.md, owner decisions 29/11/2026). The first class that matches wins.
 CODE = frozenset(("code", "security"))
 UI_EXTENSIONS = {".tsx", ".jsx", ".vue", ".svelte", ".astro", ".html", ".htm", ".css", ".scss", ".sass", ".less"}
+TOKEN_EXTENSIONS = {".css", ".scss", ".sass", ".less", ".json", ".js", ".mjs", ".cjs", ".ts", ".tsx",
+                    ".yaml", ".yml", ".toml"}
 TOKEN_FILE = re.compile(r"(?:design-)?tokens(?:\.[a-z0-9]+)+|.+\.tokens\.json")
 DOC_EXTENSIONS = {".md", ".mdx", ".markdown", ".rst", ".adoc", ".txt", ".png", ".jpg", ".jpeg", ".gif", ".webp"}
 DOC_ROOT_NAMES = {"license", "notice", "authors"}
@@ -103,9 +105,10 @@ def path_class(name, *, static_diagrams=False):
         return "instruction", CODE
     if static_diagrams and folders == ["docs", "diagrams"] and extension in {".html", ".htm"}:
         return "diagram", frozenset(("docs", "ui"))
-    if (extension in UI_EXTENSIONS or base.startswith("tailwind.config.") or TOKEN_FILE.fullmatch(base)
-            or any(part in {"tokens", "design-tokens"} for part in folders)):
+    if extension in UI_EXTENSIONS or base.startswith("tailwind.config."):
         return "UI", CODE | {"ui"}
+    if TOKEN_FILE.fullmatch(base) or any(part in {"tokens", "design-tokens"} for part in folders):
+        return ("UI", CODE | {"ui"}) if extension in TOKEN_EXTENSIONS else ("code", CODE)
     if extension in DOC_EXTENSIONS or (not folders and base in DOC_ROOT_NAMES):
         return "docs", frozenset(("docs",))
     return "code", CODE
@@ -585,15 +588,20 @@ def rulings(body):
 
 def rulings_problem(body, head, state, verdict="REWORK"):
     """None when the report at `head` rules exactly the open ids of `state` (`kind_state`), each line valid,
-    `does not hold` only for a source at the same head and, for an `APPROVE`, no id left blocking; else a fixed
-    reason."""
+    `does not hold` only for a source at the same head and, for an `APPROVE`, no id left blocking; else a reason
+    with only validated ids from the report or its history."""
     if state["unresolved"]:
         return "an earlier REWORK of this kind has no readable blocker ids; the owner must reconcile it first"
     found = rulings(body)
     if found is None:
         return "an item under `### Earlier findings` is malformed or repeated"
-    if set(found) != set(state["open"]):
-        return "the rulings under `### Earlier findings` are not exactly the open earlier ids"
+    expected = state["open"].keys()
+    if found.keys() != expected:
+        reason = "the rulings under `### Earlier findings` are not exactly the open earlier ids"
+        for label, ids in (("missing", expected - found.keys()), ("extra", found.keys() - expected)):
+            if ids:
+                reason += f"; {label}: " + ", ".join(f"{cid}#B{k}" for cid, k in sorted(ids))
+        return reason
     if any(ruling == "does not hold" and state["open"][key] != head for key, (ruling, _, _) in found.items()):
         return "`does not hold` is allowed only on a same-head retry"
     if understated(verdict, body, found):

@@ -2,7 +2,8 @@
 """Run or show the current repository's stored checks; optionally write a local receipt.
 
 Usage, from inside the repository:
-  checks.py run [--changed] [--base <ref>]   run the stored list in order, stop at the first failure
+  checks.py run [--changed --base <ref>]    run the stored list in order, stop at the first new failure
+  checks.py run --baseline <sha>           compare eligible failures with that base for a local receipt
   checks.py run --dispatch <ledger id>       the same whole run; a pass writes that dispatch's verification receipt
   checks.py show                             print the stored list and the local-receipt mode
   checks.py merge-tree --base <sha> --head <sha>
@@ -23,6 +24,10 @@ not move writes a receipt (repository code, head, list digest) in the private st
 repository at a time: it holds a private lock file beside the receipt from before the removal until the receipt is
 written or declined, and a second one refuses. With the mode off a run neither writes nor removes a local receipt and
 takes no lock, so a run inside the shared sandbox, which cannot write that folder, still reaches its checks.
+With local receipts enabled, `--baseline <sha>` compares an eligible failure with one run of the same approved
+command in a clean detached checkout of that base. For unittest, every failing test ID at the head must also
+fail at the base. It reports matching failures by name and binds the receipt to that base. A changed check or a check
+that could not run at either commit still fails the run.
 `--changed` neither writes nor removes a receipt and takes no lock.
 `--dispatch <id>` (never with `--changed`, whatever the local-receipt mode) first retires that dispatch's earlier
 verification receipt, then, when the whole list passed on a clean tree whose head and list did not move, writes the
@@ -52,6 +57,7 @@ import time
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # support python -I
 import checks_list as cl
+from artificial_load import artificial_load
 import project_progress as pp
 from project_store import git_query as git
 import run_env
@@ -61,6 +67,17 @@ from report_output import LIMIT as REPORT_LIMIT, bounded_lines
 HEAVY = Path(__file__).resolve().parent / 'heavy_run.py'
 ALREADY_PASSED = 76
 RESERVED = (75, ALREADY_PASSED, 77)  # heavy_run.py's own no-command exits
+NO_COMPARISON = {64, *RESERVED, 78, 124, 125, 126, 127}
+REMAPPED_EXIT = re.compile(rb'heavy_run: the command exited (75|76|77), a code heavy_run reserves')
+CHECK_DEFINITION = re.compile(
+    r'(^|/)(?:\.github/workflows|tests?|__tests__|spec|scripts|fixtures)(?:/|$)'
+    r'|(^|/)(?:[^/]*[._-])?(?:test|tests|spec|check|lint|eslint|prettier|pytest|vitest|jest)(?:[._-][^/]*)?\.[^/]+$'
+    r'|(^|/)(?:\.finolabs/.*|\.gitattributes|\.gitmodules|\.gitignore|[Mm]akefile|GNUmakefile|[^/]+\.mk|'
+    r'package\.json|package-lock\.json|pnpm-lock\.yaml|[^/]+\.lockb?|\.eslintrc[^/]*|\.prettierrc[^/]*|'
+    r'Cargo\.toml|go\.(?:mod|sum)|Package\.swift|mix\.exs|pubspec\.yaml|'
+    r'pom\.xml|[^/]+\.gradle(?:\.kts)?|pyproject\.toml|setup\.cfg|tox\.ini|tsconfig[^/]*\.json)$',
+    re.IGNORECASE,
+)
 MODULE = re.compile(r'tests\.test_[A-Za-z0-9_]{1,100}')
 DEFAULT_BASE = 'origin/main'
 DISPATCH = re.compile(r'd[0-9]{8}-[0-9]{6}-[0-9a-f]{4}')  # the ids `ledger.py start` prints
@@ -84,35 +101,68 @@ def write_line(report, line, *, required=True, flush=False):
         report.append((line, required))
 
 
-def run_one(name, argv, root, *, report=None):
+def unittest_failures(name, argv, code, output):
+    """Return failed IDs, an empty set for incomplete unittest results, or None for another check."""
+    from test_summary import SUMMARY, module_report
+
+    try:
+        parsed = module_report(name, code, 'failed', output, None, ())
+    except ValueError:
+        return set()
+    if parsed['complete']:
+        return set(parsed['failed_ids'])
+    program = cl.program_name(argv[0])
+    explicit = program.startswith('python') and cl.INTERPRETER.fullmatch(program) and any(
+        argv[index:index + 2] == ['-m', 'unittest'] and all(arg.startswith('-') for arg in argv[1:index])
+        for index in range(1, len(argv) - 1))
+    if explicit or parsed['failed_ids'] or SUMMARY.search(output.decode('utf-8', 'replace').replace('\r\n', '\n')):
+        return set()
+    return None
+
+
+def run_one(name, argv, root, *, report=None, compare=False):
     env = run_env.environment()
     if 'FNL_SHARED_SANDBOX_RUN' in os.environ:
         env['FNL_SHARED_SANDBOX_RUN'] = ''
     if os.environ.get('FNL_NO_RERUN') == 'off':
         env['FNL_NO_RERUN'] = 'off'
     command = launch_argv(name, argv)
-    if report is None:
+    if report is None and not compare:
         return subprocess.run(command, cwd=root, env=env, check=False).returncode
 
     tail = bytearray()
     dropped = False
     at_line_start = True
+    remapped = None
+    boundary = b''
     with subprocess.Popen(command, cwd=root, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as child:
         while chunk := child.stdout.readline(REPORT_LIMIT):
-            if at_line_start and chunk.startswith(b'heavy_run: waiting on '):
+            if compare:
+                remapped = remapped or REMAPPED_EXIT.search(boundary + chunk)
+                boundary = chunk[-64:]
+            if report is None:
+                print(chunk.decode('utf-8', 'replace'), end='', flush=True)
+            elif at_line_start and chunk.startswith(b'heavy_run: waiting on '):
                 print(chunk.decode('utf-8', 'replace').rstrip('\n'), flush=True)
-            else:
-                tail.extend(chunk)
-                if len(tail) > REPORT_LIMIT:
-                    del tail[:-REPORT_LIMIT]
-                    dropped = True
+                at_line_start = chunk.endswith(b'\n')
+                continue
+            tail.extend(chunk)
+            if len(tail) > REPORT_LIMIT:
+                del tail[:-REPORT_LIMIT]
+                dropped = True
             at_line_start = chunk.endswith(b'\n')
         code = child.wait()
     if dropped:
-        write_line(report, 'Earlier check output omitted; use --full.')
+        if report is not None:
+            write_line(report, 'Earlier check output omitted; use --full.')
         _, _, tail = tail.partition(b'\n')
-    if tail:
+    if report is not None and tail:
         report.extend((line, code != 0) for line in tail.decode('utf-8', 'replace').removesuffix('\n').split('\n'))
+    # A child's reserved exit must not be compared or confused with heavy_run's own exit 76.
+    if code == 1 and remapped:
+        code = -int(remapped[1])
+    if compare:
+        return code, unittest_failures(name, argv, code, tail) if 0 < code < 128 else None
     return code
 
 
@@ -263,7 +313,7 @@ def write_verification(dispatch, start_head, root):
     record.write_verification(dispatch, start_head, 'passed', 'passed', [], root)
 
 
-def run(changed, base, dispatch=None, *, report=None):
+def run(changed, base, dispatch=None, *, report=None, baseline=None):
     root, code = repository()
     if dispatch and not changed:
         # Drop the dispatch's earlier receipt before any early return, so a changed or missing list leaves none.
@@ -281,6 +331,8 @@ def run(changed, base, dispatch=None, *, report=None):
               file=sys.stderr)
         return 3 if reason in ('invalid', 'unreadable') else 2
     mode = cl.receipt_mode(code, root=root)
+    if baseline is not None and not mode:
+        raise Refused('--baseline needs local receipts enabled')
     if dispatch and not changed:
         # A dispatch run writes only its own verification receipt and never the local merge receipt, whatever the
         # mode, so it needs no full-run lock (inside the shared sandbox neither receipts folder is writable).
@@ -292,12 +344,64 @@ def run(changed, base, dispatch=None, *, report=None):
     # old receipt is removed and the first heavy_run launch, released after the new receipt is written or declined.
     lock = full_run_lock(code)
     try:
-        return run_list(root, code, checks, changed, base, dispatch, mode=mode, report=report)
+        return run_list(root, code, checks, changed, base, dispatch, mode=mode, report=report, baseline=baseline)
     finally:
         os.close(lock)
 
 
-def run_list(root, code, checks, changed, base, dispatch=None, *, mode, report=None):
+def comparison_paths(root, baseline, start_head):
+    """Include both sides of a diverged history and both names of a rename."""
+    status, paths = git(root, 'diff', '--name-only', '-z', '--no-renames', baseline, start_head, '--')
+    if status or baseline == start_head:
+        return None
+    status, branch_paths = git(root, 'diff', '--name-only', '-z', '--no-renames', '--merge-base', baseline, start_head, '--')
+    return set((paths + branch_paths).split('\0')) - {''} if status == 0 else None
+
+
+def check_touched(root, argv, paths):
+    """Only compare when the check's named inputs and conventional test/build definitions are unchanged."""
+    if paths is None or any(CHECK_DEFINITION.search(path) for path in paths):
+        return True
+    root = root.resolve()
+    changed = [root / path for path in paths]
+    for arg in argv:
+        path = Path(arg.partition('=')[2] if arg.startswith('-') and '=' in arg else arg)
+        if path.is_absolute():
+            # The same absolute path would still run against the head checkout.
+            if path.resolve().is_relative_to(root):
+                return True
+        else:
+            named = root / path
+            resolved = named.resolve()
+            if ('..' in path.parts or
+                    any(file.is_relative_to(named) or file.is_relative_to(resolved) for file in changed)):
+                return True
+    return False
+
+
+def failed_at_base(root, code, baseline, name, argv, result, failures, report):
+    from test_summary import add_baseline_worktree, remove_baseline_worktree
+
+    worktree = None
+    try:
+        worktree = add_baseline_worktree(root, code, baseline)
+        if head(worktree) != baseline or not clean(worktree):
+            return False
+        write_line(report, f'check {name}: comparing with base {baseline[:12]}', flush=True)
+        base_result, base_failures = run_one(name, argv, worktree, report=report, compare=True)
+        if base_result != result:
+            return False
+        if failures is None and base_failures is None:
+            return True
+        return bool(failures and base_failures and failures <= base_failures)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return False
+    finally:
+        if worktree is not None:
+            remove_baseline_worktree(root, worktree)
+
+
+def run_list(root, code, checks, changed, base, dispatch=None, *, mode, report=None, baseline=None):
     """Run the plan; `mode` is the local-receipt mode `run` read when it decided whether to take the lock."""
     digest = cl.list_digest(checks)
     start_head = head(root) if not changed else None
@@ -319,9 +423,13 @@ def run_list(root, code, checks, changed, base, dispatch=None, *, mode, report=N
                 raise Refused('the earlier verification receipt could not be removed; nothing was run') from None
     for name, why in skipped:
         write_line(report, f'skipped {name}: {why}')
+    failed_before = []
     for name, argv in plan:
         write_line(report, f'check {name}: {cl.check_argv(list(argv))}', required=False, flush=True)
-        result = run_one(name, argv, root, report=report)
+        if baseline is not None:
+            result, failures = run_one(name, argv, root, report=report, compare=True)
+        else:
+            result = run_one(name, argv, root, report=report)
         if result == ALREADY_PASSED:
             import record
             state = record.pass_checkout(root)
@@ -330,13 +438,26 @@ def run_list(root, code, checks, changed, base, dispatch=None, *, mode, report=N
                 write_line(report, f'check {name}: passed per the heavy_run.py pass record.')
                 continue
         if result != 0:
-            write_line(report, f'check {name} failed with exit code {result}; later checks were not run.', flush=True)
+            if (baseline and start_head and start_clean and 0 < result < 128 and result not in NO_COMPARISON
+                    and not artificial_load(argv)
+                    and not check_touched(root, argv, comparison_paths(root, baseline, start_head))
+                    and failed_at_base(root, code, baseline, name, argv, result, failures, report)):
+                failed_before.append(name)
+                write_line(report, f'check {name} failed before (exit {result} at base {baseline[:12]}).')
+                continue
+            exit_code = -result if -result in RESERVED else result
+            write_line(report, f'check {name} failed with exit code {exit_code}; later checks were not run.', flush=True)
+            if failed_before:
+                write_line(report, cl.baseline_detail(failed_before) + '.')
             if mode:
                 write_line(report, 'no local receipt: a check failed')
             if dispatch:
                 write_line(report, 'no verification receipt: a check failed')
             return 1
-    write_line(report, f'{len(plan)} checks passed' + (f', {len(skipped)} skipped' if skipped else '') + '.')
+    summary = f'{len(plan) - len(failed_before)} checks passed'
+    if failed_before:
+        summary += ', ' + cl.baseline_detail(failed_before)
+    write_line(report, summary + (f', {len(skipped)} skipped' if skipped else '') + '.')
     if not mode and not dispatch:
         return 0
     if changed:
@@ -368,7 +489,10 @@ def run_list(root, code, checks, changed, base, dispatch=None, *, mode, report=N
         why = 'the check list or its mode changed during the run'
     if why is None:
         try:
-            cl.write_receipt(code, start_head, digest)
+            if failed_before:
+                cl.write_receipt(code, start_head, digest, base=baseline, failed_before=failed_before)
+            else:
+                cl.write_receipt(code, start_head, digest)
         except (OSError, ValueError):
             write_line(report, 'no local receipt: the private state folder could not be written')
             return 0
@@ -604,7 +728,7 @@ def print_run(report, code, reserved):
     if report is None:
         return
     if reserved + sum(len(line.encode()) + 1 for line, _ in report) > REPORT_LIMIT:
-        verdict = 'checks passed' if code == 0 else f'checks did not pass (exit {code})'
+        verdict = 'check run completed' if code == 0 else f'checks did not pass (exit {code})'
         report.insert(0, (verdict, True))
     for line in bounded_lines(report, reserved=reserved):
         print(line)
@@ -616,6 +740,7 @@ def main(argv=None):
     runner = commands.add_parser('run')
     runner.add_argument('--changed', action='store_true')
     runner.add_argument('--base', default=DEFAULT_BASE)
+    runner.add_argument('--baseline', help='full base commit id for comparing failures in a local receipt run')
     runner.add_argument('--dispatch', help='ledger dispatch id: a passing whole run writes its verification receipt')
     listing = commands.add_parser('show')
     merger = commands.add_parser('merge-tree')
@@ -648,12 +773,14 @@ def main(argv=None):
             return code
         if args.base != DEFAULT_BASE and not args.changed:
             raise Refused('--base needs --changed')
+        if args.baseline is not None and (args.changed or args.dispatch or not cl.HEAD.fullmatch(args.baseline)):
+            raise Refused('--baseline needs a full commit id and a whole local receipt run')
         if args.dispatch is not None:
             if args.changed:
                 raise Refused('--dispatch needs a run of the whole list, not --changed')
             if not DISPATCH.fullmatch(args.dispatch):
                 raise Refused('invalid dispatch id')
-        code = run(args.changed, args.base, args.dispatch, report=report)
+        code = run(args.changed, args.base, args.dispatch, report=report, baseline=args.baseline)
         return code
     except Refused as error:
         reason = f'checks: refused: {error}'

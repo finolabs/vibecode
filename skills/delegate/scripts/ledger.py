@@ -374,6 +374,8 @@ def review_pick(args, family, runner, text, source, repo, open_runs):
                                configured=configured, source=source, open_runs=open_runs, repo=repo), None
     if source.state == "matrix" and args.retry:
         sys.exit("ledger: refused: " + route_pick.RETRY_FROM)
+    if route_pick.dm.quota_probe.config():
+        lines = review_route.with_unread_quota(text, source, lines)
     # The router's one answer for this dispatcher: the family, the kind whose route it took and the level it selected
     # (code review B1 of PR 529; review-merge-throughput.md B); nothing below derives them again, and the pick below
     # resolves that kind at that level for the same dispatcher.
@@ -644,9 +646,9 @@ def new_id(starts):
 
 
 def label_warnings(args):
-    """Warn when the project differs from this repository's ledger setting."""
+    """Warn when the label differs from the project that status resolves."""
     warnings = []
-    project = settings_project(args.checkout)
+    project = this_project(args.checkout)
     if project is not None and args.project != project:
         warnings.append(f"ledger: warning: project label differs from this repository's ledger project ({project})")
     return warnings
@@ -710,6 +712,20 @@ def usual_time(starts, finishes, ended, kind, level, budget):
             f"({len(times)} accepted runs, {USUAL_DAYS} days){note}")
 
 
+def future_worktree(checkout, branch):
+    """Bind a named future path to this repository without claiming a worktree instance."""
+    from git_metadata import checkout_dirs
+
+    _, _, common = checkout_dirs(Path.cwd().resolve())
+    if not checkout.parent.is_dir():
+        parent = checkout.parent
+        while not os.path.lexists(parent):
+            parent = parent.parent
+        if checkout_dirs(parent)[2] != common:
+            raise ValueError("future checkout is outside this repository")
+    return {"branch": branch, "repository_id": hashlib.sha256(os.fsencode(common)).hexdigest()}
+
+
 def start_dispatch(args, *, quota_exception=None):
     if args.checkout is None:
         args.checkout = default_checkout(args)
@@ -738,13 +754,16 @@ def start_dispatch(args, *, quota_exception=None):
         # The identity is read under the lock: a cleanup claims and renames a worktree under this same lock, so
         # this start only takes cleanup ownership of a checkout it observed before a claim.
         future_checkout = False
+        future_binding = None
         try:
             from record import checkout_identity
             checkout = Path(args.checkout)
-            future_checkout = not os.path.lexists(checkout) and checkout.parent.is_dir()
-            if future_checkout:
-                # A handoff can precede git worktree add. Bind the future receipt without claiming this instance.
-                checkout_id = hashlib.sha256(os.fsencode(checkout.resolve())).hexdigest()
+            if not os.path.lexists(checkout) and (args.branch is not None or checkout.parent.is_dir()):
+                checkout = checkout.resolve()
+                if args.branch is not None:
+                    future_binding = future_worktree(checkout, args.branch)
+                checkout_id = hashlib.sha256(os.fsencode(checkout)).hexdigest()
+                future_checkout = True
             else:
                 checkout_id = checkout_identity(args.checkout)
         except (ImportError, OSError, ValueError, subprocess.SubprocessError):
@@ -774,6 +793,7 @@ def start_dispatch(args, *, quota_exception=None):
         record = {
             "checkout_id": checkout_id,
             "checkout_instance": instance,
+            **({"future_checkout": future_binding} if future_binding is not None else {}),
             "coord_session": coord_session,
             "event": "start", "id": dispatch_id, "ts": now(),
             "project": args.project, "task": args.task, "kind": args.kind,
@@ -871,8 +891,8 @@ def branch_head(review_route, git_dir, common):
             return value
         raise ValueError("invalid ref")
     try:
-        for line in review_route.bounded(common / "packed-refs").decode("utf-8").splitlines():
-            if line.endswith(" " + ref) and re.fullmatch(r"[0-9a-f]{40}", line[:40]):
+        for line in review_route.bounded(common / "packed-refs").decode("utf-8").split("\n"):
+            if line[40:] == " " + ref and re.fullmatch(r"[0-9a-f]{40}", line[:40]):
                 return line[:40]
     except FileNotFoundError:
         pass
@@ -971,17 +991,21 @@ def codex_thread(text):
 def log_models(start, text):
     """[(raw id, model id)] of the models a Claude Code result log reports, or [] for any other log.
 
-    Only the proved form counts (docs/specs/ledger-evidence.md part D): the whole log is one JSON object whose
-    `modelUsage` maps each model id to an object, usually with a `canonicalModel`. Codex and Antigravity logs name no
-    model. The requested model, the command and the answer's text are never read for one."""
+    The final result's `modelUsage` maps each model id to an object, usually with a `canonicalModel`. A login retry
+    marks where the final attempt's output begins. The requested model, command and answer text are never read for one."""
     if not text or start.get("agent") != "claude":
         return []
+    from log_scan import CLAUDE_RETRY_BOUNDARY
     from parallel_slots import _unique_keys
     try:
-        usage = json.loads(text, object_pairs_hook=_unique_keys).get("modelUsage")
+        first, boundary, last = text.partition(CLAUDE_RETRY_BOUNDARY)
+        result = json.loads(last if boundary else first, object_pairs_hook=_unique_keys)
+        if isinstance(result, list):
+            result = next(row for row in reversed(result) if isinstance(row, dict) and row.get('type') == 'result')
+        usage = result.get("modelUsage")
         named = [(key, value.get("canonicalModel")) for key, value in usage.items()]
         return [(key, name if isinstance(name, str) and name else key) for key, name in named]
-    except (ValueError, AttributeError, RecursionError):
+    except (ValueError, AttributeError, RecursionError, StopIteration):
         return []
 
 
@@ -1056,6 +1080,14 @@ def verified_head(dispatch, checkout, start, head=None):
             or (head is not None and receipt["head"] != head)
             or receipt["mechanical"] != "passed" or receipt["tests"] != "passed"):
         raise ValueError("verification mismatch")
+    if "future_checkout" in start:
+        from git_metadata import checkout_dirs
+
+        _, _, common = checkout_dirs(Path(checkout).resolve())
+        repository_id = hashlib.sha256(os.fsencode(common)).hexdigest()
+        branch = git(checkout, "symbolic-ref", "--quiet", "HEAD").removeprefix("refs/heads/")
+        if start["future_checkout"] != {"branch": branch, "repository_id": repository_id}:
+            raise ValueError("future checkout mismatch")
     return receipt["head"]
 
 
@@ -1066,7 +1098,8 @@ def finish_locked(args, status, thread=None, text=None):
         sys.exit(f"ledger: no start line for {args.id}")
     if args.id in finishes:
         sys.exit(f"ledger: {args.id} already has a finish line")
-    kind = starts[args.id]["kind"]
+    start = starts[args.id]
+    kind = start["kind"]
     if args.head is not None and kind not in ("implement", "review"):
         sys.exit("ledger: only implementation and review dispatches can bind a head")
     if args.head is not None and not re.fullmatch(r"[0-9a-f]{40}", args.head):
@@ -1092,7 +1125,10 @@ def finish_locked(args, status, thread=None, text=None):
         sys.exit("ledger: --unverified-cause goes only with --accept-unverified")
     if args.reason is not None and (not args.reason.strip() or len(args.reason) > 4096):
         sys.exit("ledger: --reason must be nonempty and at most 4096 characters")
+    actual = observed_model(start, args.actual_model, text)
     if args.outcome == "accepted":
+        if kind == "review" and actual is None and not args.accept_unverified:
+            sys.exit("ledger: accepted review needs --actual-model or a log that reports one model; nothing recorded")
         if args.accept_unverified:
             if args.reason is None:
                 sys.exit("ledger: --accept-unverified requires a bounded nonempty --reason")
@@ -1133,15 +1169,14 @@ def finish_locked(args, status, thread=None, text=None):
     else:
         bound = {"reviewed_head": args.head}
     # A --retro finish is written after the fact, so the cache says nothing about the run's end.
-    start = starts[args.id]
-    actual = observed_model(start, args.actual_model, text)
     evidence = finish_evidence(start, actual)
     from review_route import dispatch_family
     snapshot = None if args.retro else quota_snapshot(dispatch_family(start), start.get("install"), start.get("model"))
     append({
         **extra,
         **bound,
-        "event": "finish", "id": args.id, "ts": now(), "outcome": args.outcome,
+        "event": "finish", "id": args.id,
+        "ts": datetime.now(timezone.utc).isoformat() if "blocked_by" in extra else now(), "outcome": args.outcome,
         "rework_rounds": args.rework_rounds, "tests": args.tests, "note": args.note,
         "log_scan": status, **({"retro": True} if args.retro else {}),
         **({"ended_on_quota": True} if args.ended_on_quota else {}),
@@ -1151,9 +1186,6 @@ def finish_locked(args, status, thread=None, text=None):
     })
     if status != "no_findings":
         print("ledger: recorded; log_scan: " + status, file=sys.stderr)
-    if actual is None and (args.review_url is not None or (kind == "review" and args.outcome == "accepted")):
-        print("ledger: warning: review accepted without --actual-model; merge_check.py will refuse "
-              "a review marker that names a model", file=sys.stderr)
 
 
 def finish_evidence(start, actual):
@@ -1342,20 +1374,6 @@ def this_project(cwd=None):
     if state == "broken":
         return None
     name = values.get("ledger", ident.main.name)
-    return name if isinstance(name, str) and 0 < len(name) <= MAX_PROJECT else None
-
-
-def settings_project(cwd):
-    """The `ledger` entry of the repository's approved project settings, or None (a folder-name fallback is no label)."""
-    try:
-        import project_store as store
-        found, ident = store.identity(cwd)
-        if found != "found":
-            return None
-        state, values = store.settings_state(ident.checkout)
-    except Exception:
-        return None
-    name = values.get("ledger") if state != "broken" and isinstance(values, dict) else None
     return name if isinstance(name, str) and 0 < len(name) <= MAX_PROJECT else None
 
 
@@ -1796,7 +1814,7 @@ def print_away_rows(rows, emit):
 
 DISPLAY_MODEL = re.compile(r"[a-z0-9][a-z0-9.\[\]-]{0,63}")
 QUOTA_FAMILY = {"claude": "claude", "claude-session": "claude", "subagent": "claude", "codex": "codex",
-                "antigravity": "agy"}
+                "antigravity": "agy", "zcode": "zcode"}
 QUOTA_WINDOWS = {"5h": timedelta(hours=5), "weekly": timedelta(days=7)}
 QUOTA_SLACK = timedelta(minutes=15)  # the quota cache's freshness bound past one window
 QUOTA_START_AGE = timedelta(minutes=30)  # a start reading older than this says nothing about the start
@@ -2544,6 +2562,8 @@ def inspect(sweep, entry, default, forge):
     info["unpushed"] = sweep.unpushed(path)
     bases = default if isinstance(default, tuple) else (default,)
     info["merged"], info["merge_ref"] = merge_status(sweep, path, head, bases, forge)
+    if info["merged"] == "yes":
+        info["unpushed"] = (0, info["unpushed"][1])
     return info
 
 
@@ -3247,7 +3267,8 @@ def build_parser(*, full_start_help=False):
                                     "coordinator report")
     f.add_argument("--actual-model", type=wide_model_id,
                    help="the model the host reported as the one that answered (Codex's session log); read from the "
-                        "--log-path of a Claude Code run that names exactly one; else the evidence model is unknown")
+                        "--log-path of a Claude Code run that names exactly one; required for an accepted review "
+                        "unless --accept-unverified is used")
     f.add_argument("--retro", action="store_true", help="a record written after the fact; its duration is left "
                                                         "out of summary medians")
     f.set_defaults(func=cmd_finish)

@@ -58,6 +58,7 @@ Before you change one of these features, its script or its setup question, read 
 | [Compaction nudge](docs/rules/exceptions.md#compaction-nudge) | No | `FNL_COMPACT_NUDGE=off` |
 | [afk overlay](docs/rules/exceptions.md#afk-overlay) | No | `FNL_AFK_OVERLAY=off` |
 | [Output hook](docs/rules/exceptions.md#output-hook) | No: it shortens what the model sees of a tool output | `FNL_OUTPUT_CUT=off` |
+| [Session title hook](docs/rules/exceptions.md#session-title-hook) | No | `FNL_SESSION_TITLE=off` |
 
 ## Reviews
 
@@ -66,13 +67,13 @@ Pull requests follow `review-gate` "Pull requests"; reviewers may post their rev
 1. **Plan the pull request.** One spec, or one pillar of a release, is one pull request with one integration branch and one writing family. It opens as a draft before the first task and is marked ready when every task has landed. Rule: [One pull request per spec](docs/rules/reviews.md#one-pull-request-per-spec).
 2. **Merge units into the release branch.** While a release branch `dev/vX.Y.Z` is open, agents may work in any number of parallel worktrees and pull requests. A pull request into the release branch gets no review and no test run of its own. Its writer runs the tests of the change once while building it, and the pull request merges, without asking the owner, on a clean merge and a passed build or syntax check. `Unit review level: Large` in a pull request body, on the owner's request, brings its review forward. A repository with `Unit reviews: full` in its agent context file at the base commit keeps a review for each pull request. Rule: [Grouped units](docs/rules/reviews.md#grouped-units).
 3. **Check the version once.** When every unit is merged, run the full suite with its end-to-end tests, then one review pass, code and security together, over every commit. A fix after that gets a review and a test run of the fix only. Once every fix is merged, the full suite runs once more at the final head before `main`. A hotfix, a release of one unit, or work without a release branch gets its reviews and tests on the pull request into the default branch. Rule: [Version flow](docs/rules/reviews.md#version-flow).
-4. **Find the review kinds.** `merge_check.py --kinds` prints the least a pull request needs, from its changed files. An agent may add a kind, never remove one. Exact file classes: [Review kinds](docs/rules/reviews.md#review-kinds).
+4. **Find the review kinds.** `merge_check.py --kinds` prints the least the changed files need. An agent may add a kind, never remove one. Exact file classes: [Review kinds](docs/rules/reviews.md#review-kinds).
 
    | The pull request changes | Reviews it needs |
    | --- | --- |
    | Only documents: Markdown, specs, help, raster images | docs |
    | A script, hook, manifest or instruction file (`SKILL.md`, `CLAUDE.md`, `AGENTS.md`, `rules/`, agent definitions) or any other file, also one that cannot be classified | code and security |
-   | A UI file, such as `.tsx`, `.html` or `.css` | also ui |
+   | A UI file added or changed, such as `.tsx`, `.html` or `.css` | also ui |
    | Diagram sources, `docs/diagrams/*.html` | docs and ui |
    | Only version numbers in the plugin manifests, or only release tags and descriptions in a plugin catalog | docs |
 
@@ -97,7 +98,7 @@ Diagram sources: static
 - `claude plugin validate .` passes.
 - A changed `description` gets a trigger check: a representative prompt fires the skill, and an unrelated prompt does not.
 - `skills/open-source-review/SKILL.md` stays green for this repository.
-- `python3 scripts/select_tests.py --base origin/main` lists the test modules the change touches (it prints them two per command and sees tracked files changed since the merge base, not untracked files); run them, at most two per command, and `python3 scripts/check-references.py .` passes; a `no test names: <path>` line means no test covers that file, so say so instead of reporting it as tested. While fixing, rerun only the failing test class, or the classes `select_tests.py` suggests; run the listed modules once when the fix is done (advisory, agent judgment). The full suite (`python3 -m unittest discover -s tests`) runs when every unit of a version is merged ("Version flow"), and in CI on a pull request into `main`.
+- `python3 scripts/select_tests.py --base origin/main` lists the test modules the change touches (two per command; it sees tracked files changed since the merge base, not untracked files); run its first list, at most two per command, and `python3 scripts/check-references.py .` passes; a `no test names: <path>` line means no test covers that file, so say so instead of reporting it as tested. While fixing, rerun only the failing test class, or the classes `select_tests.py` suggests; run the listed modules once when the fix is done (advisory, agent judgment). The full suite (`python3 -m unittest discover -s tests`) runs when every unit of a version is merged ("Version flow"), and in CI on a pull request into `main`.
 - Before a pull request that changes a skill, hook, script or rule is marked ready, run `python3 scripts/related_places.py --base <base> --words '<the words of the changed rule>'`. The pull request body names each place it lists as changed, or as checked with the reason (advisory; [Related places](docs/rules/conventions.md#related-places)).
 
 ## Commits

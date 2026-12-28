@@ -125,7 +125,7 @@ class SessionStartTest(SyntheticStateTest):
                     raw = json.dumps({"source": source, "session_id": "synthetic", "cwd": str(repo)}).encode()
                     text = self.run_hook(raw, reader=mock.Mock(return_value=None), claude=claude)[0].decode()
                     self.assertIn("version-test", text)
-                    self.assertIn("run the full suite", text)
+                    self.assertIn("get a clean full run at this head", text)
                     self.assertNotIn(" old", text)
                     self.assertLessEqual(size(text), 2400)
             with (mock.patch("os.getcwd", return_value=str(repo)),
@@ -638,6 +638,7 @@ class SessionStartTest(SyntheticStateTest):
                 (None, 'quota_turn_hook.py', [], 5, False),
                 (None, 'metrics_hook.py', [], 5, True),
                 (None, 'open_dispatch_nudge.py', [], 5, False),
+                (None, 'session_title_hook.py', [], 3, False),
             ],
             "Stop": [
                 (None, 'proof_nudge.py', [], 5, False),

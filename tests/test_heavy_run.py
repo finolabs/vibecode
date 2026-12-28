@@ -89,6 +89,13 @@ class HeavyRunBase(unittest.TestCase):
     def lock_path(self):
         return self.root / 'heavy.lock'
 
+    def wait_for(self, condition, description, *, timeout=10):
+        deadline = time.monotonic() + timeout
+        while not condition():
+            if time.monotonic() >= deadline:
+                self.fail(description() if callable(description) else description)
+            time.sleep(0.01)
+
     def spawn(self, *cli, wait_held=True, cwd=None, extra_env=None, light=False, setup='', stderr=None):
         """A real second process running the wrapper, as another repository's agent would; `setup` is extra code
         run before it."""
@@ -168,6 +175,71 @@ class HeavyRunBase(unittest.TestCase):
         code, _, err = self.run_cli('run', '--', sys.executable, '-c', probe, str(self.root), str(report))
         self.assertEqual(code, 0, err)
         return json.loads(report.read_text())
+
+
+class NestedRunTest(HeavyRunBase):
+    def inner(self):
+        return (
+            f'import sys; sys.path.insert(0, {str(ROOT)!r}); sys.path.insert(0, {str(SCRIPTS)!r})\n'
+            'import contextlib, io, json, time, unittest\n'
+            'from unittest import mock\n'
+            'from tests.data_root_fixture import account\n'
+            f'account(unittest.TestCase(), {str(self.home)!r})\n'
+            'import heavy_run as h\n'
+            'h.heavy_command = lambda argv: True\n'
+            'h.read_load = lambda: 1.0\n'
+            'err = io.StringIO()\n'
+            'start = time.monotonic()\n'
+            'with contextlib.redirect_stderr(err), mock.patch.object(h, "enqueue", wraps=h.enqueue) as queue, \\\n'
+            '     mock.patch.object(h, "announce_waiting", wraps=h.announce_waiting) as mark:\n'
+            '    code = h.main(["--poll", "0.02", "run", "--wait-seconds", "2", "--", sys.executable, "-c", "pass"])\n'
+            f'with open({str(self.root / "inner.json")!r}, "w") as result:\n'
+            '    json.dump([code, err.getvalue(), queue.called, mark.called, time.monotonic() - start], result)\n'
+        )
+
+    def assert_inner_refused(self):
+        code, stderr, queued, marked, elapsed = json.loads((self.root / 'inner.json').read_text())
+        self.assertEqual(code, 78)
+        self.assertEqual(stderr, 'heavy_run: this run is inside another heavy_run; call the inner command directly\n')
+        self.assertFalse(queued)
+        self.assertFalse(marked)
+        self.assertLess(elapsed, 5)
+
+    def test_nested_run_refuses_before_waiting_and_the_outer_run_goes_on(self):
+        heavy.metrics_module().write_consent(90)
+        result = self.root / 'inner.json'
+        record = heavy.record
+
+        def delay_child_group(fd, data):
+            self.wait_for(result.exists, 'the nested run did not finish before group publication', timeout=5)
+            record(fd, data)
+
+        for light in (False, True):
+            with self.subTest(light=light), mock.patch.object(heavy, 'record', delay_child_group):
+                self.classify = lambda argv: not light
+                result.unlink(missing_ok=True)
+                (self.root / heavy.INTENT_NAME).unlink(missing_ok=True)
+                code, _, err = self.run_cli('run', '--wait-seconds', '3', '--max-seconds', '8', '--',
+                                            sys.executable, '-c', self.inner())
+                self.assertEqual(code, 0, err)
+                self.assert_inner_refused()
+        events = [json.loads(line) for path in (self.root / 'state').glob('events-*.jsonl')
+                  for line in path.read_text().splitlines()]
+        self.assertEqual([(event['outcome'], event['result'], event['last_wait'], event['wait_s']) for event in events
+                          if event['event'] == 'heavy_job' and event['outcome'] == 'denied'],
+                         [('denied', 'gate', 'none', 0)] * 2)
+
+    def test_an_ancestor_in_the_recorded_second_lock_child_group_is_enough(self):
+        import fcntl
+        fd = heavy.open_lock(heavy.SECOND_NAME)
+        self.addCleanup(os.close, fd)
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        record = heavy.source('fixture', ['python3'], 10, os.getpgrp(), heavy=True)
+        record['pid'] = heavy.PID_LIMIT - 1
+        heavy.record(fd, record)
+        subprocess.run([sys.executable, '-c', self.inner()], env={'PATH': os.defpath},
+                       start_new_session=True, check=True, timeout=8)
+        self.assert_inner_refused()
 
 
 class PassRecordTest(HeavyRunBase):
@@ -516,7 +588,18 @@ class HeavyRunTest(HeavyRunBase):
                 ('critical', 7.2, 75, 'memory pressure is critical')):
             with self.subTest(level=level, free=free):
                 self.pressure, self.free = level, free
-                code, _, err = self.run_cli('run', '--wait-seconds', '5' if status == 0 else '0.1', '--', sys.executable, '-c', 'pass')
+                if status == 0:
+                    code, _, err = self.run_cli('run', '--wait-seconds', '15', '--', sys.executable, '-c', 'pass')
+                else:
+                    # Advance to the wait cap only after admission actually reports the memory block.
+                    clock = [0.0]
+
+                    def finish_wait(_):
+                        clock[0] = 15.0
+
+                    with mock.patch.object(heavy.time, 'monotonic', lambda: clock[0]), \
+                            mock.patch.object(heavy.time, 'sleep', finish_wait):
+                        code, _, err = self.run_cli('run', '--wait-seconds', '15', '--', sys.executable, '-c', 'pass')
                 self.assertEqual(code, status)
                 self.assertTrue(('no test ran: ' + reason) in err if reason else quiet(err) == '', err)
 
@@ -558,6 +641,18 @@ class HeavyRunTest(HeavyRunBase):
                 self.assertEqual(code, 127)
                 launch.assert_called_once()
 
+    def test_unreadable_pressure_explains_how_to_split_a_heavy_unittest_group(self):
+        self.classify = lambda argv: True
+        with mock.patch.object(heavy, 'read_pressure', return_value=None), \
+                mock.patch.object(heavy.time, 'sleep'), \
+                mock.patch.object(heavy.subprocess, 'Popen', side_effect=OSError) as launch:
+            code, _, err = self.run_cli('run', '--wait-seconds', '10', '--', 'python3', '-m', 'unittest',
+                                        'tests.test_one', 'tests.test_two', 'tests.test_three', poll='1')
+        self.assertEqual(code, 75)
+        launch.assert_not_called()
+        self.assertEqual(quiet(err), 'no test ran: memory pressure cannot be read here. '
+                         'Run at most two unittest modules per command.\n')
+
     def test_an_unreadable_swap_out_count_never_passes(self):
         self.swapped = None
         code, _, err = self.run_cli('run', '--wait-seconds', '0.1', '--', sys.executable, '-c', 'pass')
@@ -580,26 +675,117 @@ class HeavyRunTest(HeavyRunBase):
             self.assertEqual(self.run_cli('run', '--', sys.executable, '-c', 'pass')[0], 0)
 
     def test_two_processes_racing_for_a_free_lock_start_exactly_one(self):
-        children = [self.spawn('run', '--wait-seconds', '0.3', '--', 'sleep', '0.6', wait_held=False) for _ in range(2)]
-        self.assertEqual(sorted(child.wait() for child in children), [0, 75])
+        gate, release = (self.root / name for name in ('start-race', 'release-winner'))
+        contenders = [self.root / ('contender-%s' % number) for number in range(2)]
+        runners = [self.root / ('running-%s' % number) for number in range(2)]
+        wait_for_file = (
+            'def await_file(path):\n'
+            '    deadline = time.monotonic() + 45\n'
+            '    while not path.exists():\n'
+            '        if time.monotonic() >= deadline:\n'
+            '            raise SystemExit("fixture did not release the gate")\n'
+            '        time.sleep(0.01)\n'
+        )
+        imports = 'import time\nfrom pathlib import Path\n'
+        children = []
+        try:
+            for contender, running in zip(contenders, runners):
+                setup = imports + wait_for_file + f'Path({str(contender)!r}).touch()\nawait_file(Path({str(gate)!r}))\n'
+                command = imports + wait_for_file + f'Path({str(running)!r}).touch()\nawait_file(Path({str(release)!r}))\n'
+                children.append(self.spawn('run', '--wait-seconds', '3', '--max-seconds', '60', '--',
+                                           sys.executable, '-c', command, wait_held=False, setup='\n' + setup))
+            self.wait_for(lambda: all(ready.exists() for ready in contenders), 'contenders did not reach the gate',
+                          timeout=20)
+            self.assertEqual(heavy.lock_state(), 'free')
+            gate.touch()
+            self.wait_for(lambda: any(child.poll() is not None for child in children), 'no contender timed out',
+                          timeout=20)
+            self.assertEqual(sum(running.exists() for running in runners), 1)
+            self.assertEqual(heavy.lock_state(), 'held')
+        finally:
+            release.touch()
+            gate.touch()
+        self.assertEqual(sorted(child.wait(timeout=20) for child in children), [0, 75])
 
     def test_wrapper_signal_reaches_the_child_and_the_lock_waits_for_it(self):
-        code = ('import signal, sys, time; '
-                'signal.signal(signal.SIGTERM, lambda *a: (time.sleep(0.3), sys.exit(5))); time.sleep(10)')
-        holder = self.spawn('run', '--', sys.executable, '-c', code)
-        time.sleep(0.2)
-        os.kill(holder.pid, signal.SIGTERM)
-        time.sleep(0.1)
-        self.assertEqual(heavy.lock_state(), 'held')
-        self.assertEqual(holder.wait(timeout=5), 5)
+        armed, ready, received, release = (self.root / name for name in ('armed', 'ready', 'received', 'release'))
+        code = f"""from pathlib import Path
+import signal
+import sys
+import time
+
+def on_term(*_):
+    Path({str(received)!r}).touch()
+    deadline = time.monotonic() + 45
+    while not Path({str(release)!r}).exists():
+        if time.monotonic() >= deadline:
+            sys.exit(1)
+        time.sleep(0.01)
+    sys.exit(5)
+
+signal.signal(signal.SIGTERM, on_term)
+Path({str(ready)!r}).touch()
+deadline = time.monotonic() + 45
+while not Path({str(release)!r}).exists() and time.monotonic() < deadline:
+    time.sleep(0.01)
+sys.exit(1)
+"""
+        setup = (
+            '\nfrom pathlib import Path\n'
+            'supervise = h.supervise\n'
+            'def armed_supervise(*args, **kwargs):\n'
+            f'    Path({str(armed)!r}).touch()\n'
+            '    return supervise(*args, **kwargs)\n'
+            'h.supervise = armed_supervise\n'
+        )
+        holder = self.spawn('run', '--max-seconds', '60', '--', sys.executable, '-c', code,
+                            wait_held=False, setup=setup)
+        try:
+            self.wait_for(lambda: armed.exists() and ready.exists(), 'signal handlers were not ready', timeout=20)
+            holder.send_signal(signal.SIGTERM)
+            self.wait_for(received.exists, 'child did not receive SIGTERM', timeout=20)
+            self.assertEqual(heavy.lock_state(), 'held')
+        finally:
+            release.touch()
+        self.assertEqual(holder.wait(timeout=20), 5)
         self.assertEqual(heavy.lock_state(), 'free')
+
+    def test_startup_signals_reach_the_child_before_supervision(self):
+        child = types.SimpleNamespace(pid=12345)
+        for number in (signal.SIGINT, signal.SIGTERM):
+            for during_launch in (True, False):
+                with self.subTest(number=number, during_launch=during_launch), contextlib.ExitStack() as cleanup:
+                    for watched in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+                        cleanup.callback(signal.signal, watched, signal.signal(watched, signal.SIG_IGN))
+
+                    def launch(*args, **kwargs):
+                        if during_launch:
+                            signal.raise_signal(number)
+                        return child
+
+                    def record(*args):
+                        if not during_launch:
+                            signal.raise_signal(number)
+
+                    def supervise(*args):
+                        forward.assert_called_once_with(child.pid, number)
+                        return -number, None, None
+
+                    with mock.patch.object(heavy.subprocess, 'Popen', side_effect=launch), \
+                            mock.patch.object(heavy, 'record', side_effect=record), \
+                            mock.patch.object(heavy, 'signal_group') as forward, \
+                            mock.patch.object(heavy, 'group_alive', return_value=False), \
+                            mock.patch.object(heavy, 'supervise', side_effect=supervise):
+                        code, _, _ = self.run_cli('run', '--', sys.executable, '-c', 'pass')
+                    self.assertEqual(code, 128 + number)
+                    self.assertEqual(signal.getsignal(number), signal.SIG_IGN)
 
     def test_a_wrapper_killed_before_its_record_leaves_the_command_holding_the_lock(self):
         # Code B2: from the launch on, the command's group holds the kernel lock, so the record is no longer the only
         # protection; the next heavy start and the next light start both wait until that group ends.
         group = self.killed_at_launch()
         self.assertEqual(heavy.lock_state(), 'held')
-        self.assertEqual(self.lock_path().read_bytes(), b'')  # the wrapper died before it wrote the record
+        self.assertIsNotNone(heavy.starting_pid(self.lock_path().read_bytes()))
         marker = self.root / 'second'
         for classify in (True, False):
             with self.subTest(heavy=classify):
@@ -1198,13 +1384,6 @@ class SlotProcesses(HeavyRunBase):
         for argv in commands:
             subprocess.run(argv, env={'PATH': os.defpath}, capture_output=True, check=True)
         return path
-
-    def wait_for(self, condition, description):
-        deadline = time.monotonic() + 10
-        while not condition():
-            if time.monotonic() >= deadline:
-                self.fail(description() if callable(description) else description)
-            time.sleep(0.01)
 
     def start(self, name, repo, *, free=16, light=False, setup='', command=None, age=True, wait=25,
               limit=('--max-seconds', '30')):
@@ -2145,7 +2324,7 @@ class LightSlotTest(HeavyRunBase):
         config.chmod(0o600)
         group = self.killed_at_launch(light=True)
         self.assertTrue(heavy.slot_held(1))
-        self.assertEqual((self.root / 'light-1.lock').read_bytes(), b'')
+        self.assertIsNotNone(heavy.starting_pid((self.root / 'light-1.lock').read_bytes()))
         code, _, err = self.light()
         self.assertEqual(code, 75)
         self.assertIn('no test ran: all 1 light slots are in use', err)
@@ -3733,6 +3912,16 @@ class JobEventTest(unittest.TestCase):
                 else:
                     self.assertEqual(event['queue'], 0)
                     self.assertEqual(list(self.tickets().iterdir()), [])
+
+    def test_an_already_passed_command_records_a_refusal_at_either_check(self):
+        self.consent()
+        for answers in ([True], [False, True]):
+            with self.subTest(answers=answers):
+                for path in (self.root / 'state').glob('events-*.jsonl'):
+                    path.unlink()
+                with mock.patch.object(heavy, 'refuse_repeat', side_effect=answers):
+                    self.assertEqual(self.run_cli('run', '--', sys.executable, '-c', 'pass')[0], 76)
+                self.assert_event(self.only(), 'denied', 'already-passed', 'none', run_s=None)
 
     def test_a_pause_at_entry_records_no_wait(self):
         self.consent()

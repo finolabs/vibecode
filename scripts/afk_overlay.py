@@ -46,15 +46,15 @@ def is_name(name):
     return isinstance(name, str) and unicodedata.normalize('NFKC', name).casefold().startswith(NAME.casefold())
 
 
-# Invisible characters outside Cc and Cf: variation selectors, the combining grapheme joiner and the Hangul fillers.
-INVISIBLE = re.compile('[\u034f\u115f\u1160\u3164\ufe00-\ufe0f\uffa0\U000e0100-\U000e01ef]')
+# Invisible characters outside Cc and Cf: variation selectors, the combining grapheme joiner, Hangul fillers and Khmer inherent vowels.
+INVISIBLE = re.compile('[\u034f\u115f\u1160\u17b4\u17b5\u3164\ufe00-\ufe0f\uffa0\U000e0100-\U000e01ef]')
 
 
 def unsafe_text(text):
     """True when overlay text holds a character a reader may not see: a control or format character (Unicode Cc or
     Cf: C0 and C1 controls, escapes, bidirectional controls, zero-width, tag characters, the byte order mark), a line
     or paragraph separator (Zl, Zp), a private-use or unassigned code point (Co, Cn), a variation selector, the
-    combining grapheme joiner or a Hangul filler. Tab and newline are fine; other combining marks stay allowed."""
+    combining grapheme joiner, a Hangul filler or a Khmer inherent vowel. Tab and newline are fine; other combining marks stay allowed."""
     return bool(INVISIBLE.search(text)) or any(
         ch not in '\t\n' and unicodedata.category(ch) in ('Cc', 'Cf', 'Zl', 'Zp', 'Co', 'Cn') for ch in text)
 

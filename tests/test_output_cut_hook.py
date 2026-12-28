@@ -211,6 +211,13 @@ class OutputCutTest(unittest.TestCase):
             self.assertTrue(path_flags(path)[0], path)
         self.assertFalse(path_flags("src/commands/release.py")[0])
 
+    def test_host_prompt_and_workflow_reads_stay_whole(self):
+        for folder in (".claude/commands", ".codex/prompts", ".agents/workflows"):
+            path = folder + "/release.md"
+            for event in (self.read(path), self.bash(command=f"cat {path}")):
+                with self.subTest(folder=folder, tool=event["tool_name"]):
+                    self.assertFalse(bool(self.run_hook(event)), "instruction output was cut")
+
     FAILURE_FORMS = {
         "python": ("KeyError: 'user_id'", "ModuleNotFoundError: No module named 'yaml'", "E       KeyError: 'a'",
                    "KeyboardInterrupt", "subprocess.CalledProcessError: returned non-zero exit status 2",
@@ -668,6 +675,27 @@ class OutputCutTest(unittest.TestCase):
         self.settings({"enabled": True, "protected_servers": ["demo-notes"]})
         self.assertEqual(self.run_hook(event), "")
         self.replacement(dict(event, tool_name="mcp__demo-notes-other__search"))
+
+    def test_cut_and_expiry_skip_unknown_store_entries(self):
+        first = self.stored(self.replacement(self.bash()))
+        os.utime(first, (1, 1))
+        stray_file = self.store / "keep.txt"
+        stray_file.write_text("unrelated")
+        stray_folder = first.parent / "keep"
+        stray_folder.mkdir()
+
+        # Cutting without a full inventory used to leave the whole result and skip retention.
+        updated = self.run_hook(self.bash())
+        self.assertTrue(bool(updated), "unknown entry prevented cutting")
+        current = self.stored(json.loads(updated)["hookSpecificOutput"]["updatedToolOutput"])
+        self.assertEqual(current.name, "2-other.txt")
+        self.assertTrue(current.is_file())
+        self.assertFalse(first.exists())
+        self.assertEqual(stray_file.read_text(), "unrelated")
+        self.assertTrue(stray_folder.is_dir())
+
+        from output_store import compact_outputs
+        self.assertIn("#2 other", compact_outputs(self.cwd, "synthetic-session", 4096))
 
     def test_unsafe_store_permission_failure_and_timeout_pass(self):
         outside = self.home / "outside"

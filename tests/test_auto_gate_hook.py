@@ -968,7 +968,7 @@ auto_gate.fcntl.flock = contend
             args = ["keep", "--tasks", "1", "--reason", "never-delegated", "--level", "2"]
         else:
             script = folder / "ledger.py"
-            args = ["start", "--project", "fixture", "--task", "fixture", "--kind", kind,
+            args = ["start", "--project", self.repo.name, "--task", "fixture", "--kind", kind,
                     "--grade", "easy", "--agent", "claude", "--budget", "5", "--level", "1"]
         if kind == "review":
             from tests.test_route_pick import MACHINE
@@ -1232,6 +1232,15 @@ class HostRoleGateTest(unittest.TestCase):
         self.assertEqual(self.markdown_count(), 12001)
         self.complete_file(last, data={"content": "next"}, turn="fresh")
         self.assertEqual(self.markdown_count("fresh"), 4)
+
+    def test_contract_markdown_uses_turn_budget_in_any_case(self):
+        for folder in ("contracts", "Contracts", "CONTRACTS"):
+            path = f"specs/x/{folder}/y.md"
+            with self.subTest(folder=folder):
+                self.complete_file(self.repo / path, data={"content": "a" * 12000}, turn=folder)
+                self.assertEqual(self.markdown_count(folder), 12000)
+                reason = self.deny(self.file(self.repo / path, data={"content": "more"}, turn=folder))
+                self.assertEqual(self.deny(self.bash("printf more >> " + path, turn=folder)), reason)
 
     def test_markdown_crossing_write_can_exceed_the_shell_input_bound(self):
         path = self.repo / "long.md"
@@ -1683,6 +1692,63 @@ class HostRoleGateTest(unittest.TestCase):
                 self.deny(self.bash(f"{verb} other-branch"))
                 self.prompt("/delegate host switch the fixture", turn=verb)
                 self.assertEqual(self.bash(f"{verb} other-branch", turn=verb), {})
+
+    def test_typed_exception_can_retry_a_failed_start_and_then_covers_one_branch(self):
+        self.prompt("/delegate host update the fixture")
+        failed = "git switch -c missing-branch no-such-start-point"
+        retry = "git switch -c working-branch"
+        self.assertEqual(self.bash(failed, ident="first-start"), {})
+        self.deny(self.bash(retry, ident="second-start"))
+        self.assertEqual(self.bash(failed, ident="wrong-call", kind="PostToolUseFailure"), {})
+        self.deny(self.bash(retry, ident="second-start"))
+        with self.assertRaises(AssertionError):
+            self.git("switch", "-c", "missing-branch", "no-such-start-point")
+
+        self.assertEqual(self.bash(failed, ident="first-start", kind="PostToolUseFailure"), {})
+        self.assertEqual(self.bash(retry, ident="second-start"), {})
+        self.git("switch", "-c", "working-branch")
+        self.assertEqual(self.bash(retry, ident="second-start", kind="PostToolUse"), {})
+        self.assertEqual(self.file(self.repo / "tracked.txt"), {})
+        self.deny(self.file(self.worktree / "tracked.txt"))
+        self.deny(self.bash("git switch -c third-branch"))
+        self.deny(self.file(self.repo / "tracked.txt", turn="different-turn"))
+        self.git("switch", "fixture-main")
+        self.git("branch", "-D", "working-branch")
+        self.deny(self.bash("git switch -c third-branch"))
+
+    def test_typed_exception_stays_bound_when_the_start_call_renames_the_branch(self):
+        self.prompt("/delegate host update the fixture")
+        command = (
+            "git switch -c started && "
+            "git -c user.name=Fixture -c user.email=noreply@example.com "
+            "-c core.hooksPath=/dev/null commit --allow-empty -qm 'Fixture change' && "
+            "git branch -m started kept"
+        )
+        self.assertEqual(self.bash(command), {})
+        self.execute_bash(command)
+        self.assertEqual(self.git("branch", "--show-current"), "kept")
+        self.assertEqual(self.git("branch", "--list", "started"), "")
+        self.assertEqual(self.bash(command, kind="PostToolUse"), {})
+        self.deny(self.bash("git switch -c second-branch"))
+
+    def test_typed_exception_binds_before_a_start_call_can_change_refs(self):
+        commands = [
+            *(f"git branch {flag} fixture-branch" for flag in
+              ("-m", "-M", "-c", "-C", "-d", "-D", "-qm",
+               "--move", "--copy", "--delete", "--force --copy")),
+            "git -C . update-ref -d refs/heads/fixture-branch",
+            "command git symbolic-ref HEAD refs/heads/fixture-branch",
+        ]
+        for index, companion in enumerate(commands):
+            with self.subTest(companion=companion):
+                turn = f"ref-change-{index}"
+                self.prompt("/delegate host update the fixture", turn=turn)
+                command = f"git switch -c fixture-branch && {companion}"
+                self.assertEqual(self.bash(command, turn=turn), {})
+                token = hashlib.sha256(f"fixture-session\0{turn}".encode()).hexdigest()
+                exception = json.loads((self.state / f"turn-{token}.json").read_text())["exception"]
+                self.assertTrue(exception["branch"])
+                self.assertNotIn("start", exception)
 
     def test_typed_exception_requires_separate_calls_for_branch_start_and_held_write(self):
         start = "git switch -c fixture-new"
@@ -2703,7 +2769,7 @@ auto_gate_bash.git = fail'''):
         shipped = b" No code for this change lands before this rule is merged."
         self.assertNotIn(shipped, bullet)
         bullet = bullet.replace(setup, b"", 1) + shipped
-        self.assertEqual(hashlib.sha256(bullet).hexdigest(), "5275c603d063eeb39745ae2d80081d9ae355adf16ff1c192c58035e6fdfc87f8")
+        self.assertEqual(hashlib.sha256(bullet).hexdigest(), "ef5fd49654a0901368b6a0b2a36b5c6f68e1da9f39cc9ceb7b0bca41ecc18ef0")
         for file, skills in (("auto_gate.py", ("delegate",)), ("delegate_env.py", ("delegate",)),
                              ("record.py", ("coding-router", "delegate", "review-gate", "verify"))):
             expected = (ROOT / "scripts" / file).read_bytes()

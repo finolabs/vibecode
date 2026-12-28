@@ -567,6 +567,128 @@ class ChecksRunTest(unittest.TestCase):
         self.assertFalse(self.receipt().exists())
         self.assertIn('no local receipt: a check failed', out)
 
+    def baseline_fixture(self, base_code, head_code=1, *, touched=None):
+        self.git('rm', '-rq', 'tests', 'scripts', 'mark.py')
+        script = self.repo / 'lint.sh'
+        script.write_text('#!/bin/sh\nread -r label code < app-state\nprintf "%s\\n" "$label" >> "$1"\nexit "$code"\n')
+        script.chmod(0o755)
+        state = self.repo / 'app-state'
+        state.write_text(f'base {base_code}\n')
+        self.git('add', '.')
+        self.commit('Add non-Python check')
+        base = self.git('rev-parse', 'HEAD')
+        state.write_text(f'head {head_code}\n')
+        if touched:
+            with (self.repo / touched).open('a', encoding='utf-8') as changed:
+                changed.write('# changed check definition\n')
+        self.git('add', '.')
+        self.commit('Change the application')
+        self.store(('lint', ['./lint.sh', str(self.marks)]), ('later', ['/bin/echo', 'later ran']), receipt=True)
+        return base
+
+    def test_matching_base_failure_writes_a_base_bound_local_receipt(self):
+        base = self.baseline_fixture(2, 2)
+        code, out, err = self.run_cli(self.module(), 'run', '--baseline', base)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.marked(), ['head', 'base'])
+        self.assertIn('later ran', out)
+        self.assertIn('check lint failed before', out)
+        self.assertIn('1 check failed before', out)
+        self.assertTrue(self.receipt().is_file())
+        self.assertEqual(self.git('worktree', 'list', '--porcelain').count('worktree '), 1)
+        self.git('remote', 'add', 'origin', 'https://github.com/acme/demo.git')
+        merge_check = load('merge_check_for_baseline', ROOT / 'skills/review-gate/scripts/merge_check.py')
+        head = self.git('rev-parse', 'HEAD')
+        self.assertEqual(merge_check.local_receipt(head, 'acme/demo', base=base),
+                         (True, '1 check failed before (lint)'))
+        self.assertFalse(merge_check.local_receipt(head, 'acme/demo', base='f' * 40)[0])
+        self.assertFalse(merge_check.local_receipt(head, 'acme/demo')[0])
+        pr = {'state': 'OPEN', 'headRefOid': head, 'baseRefOid': base, 'author': {'login': 'owner'},
+              'comments': [], 'reviews': [], 'statusCheckRollup': [], 'mergeStateStatus': 'CLEAN', 'body': ''}
+        _, lines = merge_check.evaluate(pr, lambda who: True, adopted=False, repo='acme/demo',
+                                        local_receipt=lambda h, r: merge_check.local_receipt(h, r, base=base))
+        self.assertIn(f'ok    checks: local receipt ({head[:12]}); 1 check failed before (lint)', lines)
+
+    def test_a_passing_or_differently_failing_base_still_refuses(self):
+        original = self.git('rev-parse', 'HEAD')
+        for base_code, head_code in ((0, 1), (3, 1), (127, 1), (127, 127), (75, 75), (124, 124)):
+            with self.subTest(base_code=base_code, head_code=head_code):
+                self.git('reset', '--hard', original)
+                if self.marks.exists():
+                    self.marks.unlink()
+                base = self.baseline_fixture(base_code, head_code)
+                code, out, _ = self.run_cli(self.module(), 'run', '--baseline', base)
+                self.assertEqual(code, 1)
+                self.assertEqual(self.marked(), ['head', 'base'] if head_code == 1 else ['head'])
+                self.assertNotIn('failed before', out)
+                self.assertFalse(self.receipt().exists())
+
+    def test_unittest_comparison_requires_complete_known_failures(self):
+        (self.repo / 'tests/test_alpha.py').write_text("""import os
+from pathlib import Path
+import unittest
+
+state = Path('app-state').read_text()
+if state == 'unreadable':
+    os._exit(1)
+
+class Alpha(unittest.TestCase):
+    def test_old(self):
+        self.assertNotIn('a', state)
+
+    def test_other(self):
+        self.assertNotIn('b', state)
+
+    def test_new(self):
+        self.assertNotIn('c', state)
+""")
+        (self.repo / 'unit.py').write_text("import unittest\nunittest.main(module='tests.test_alpha')\n")
+        (self.repo / '.gitignore').write_text("__pycache__/\n")
+        command = [sys.executable, '-m', 'unittest', 'tests.test_alpha']
+        for base_state, head_state, argv, expected in (
+                ('ab', 'a', command, 0),
+                ('ab', 'ac', command, 1),
+                ('ab', 'unreadable', command, 1),
+                ('unreadable', 'a', command, 1),
+                ('unreadable', 'unreadable', command, 1),
+                ('a', 'c', [sys.executable, 'unit.py'], 1)):
+            with self.subTest(base=base_state, head=head_state, argv=argv):
+                state = self.repo / 'app-state'
+                state.write_text(base_state)
+                with (self.repo / 'docs/notes.md').open('a') as notes:
+                    notes.write('base change\n')
+                self.git('add', '.')
+                self.commit('Set base test behavior')
+                base = self.git('rev-parse', 'HEAD')
+                state.write_text(head_state)
+                with (self.repo / 'docs/notes.md').open('a') as notes:
+                    notes.write('head change\n')
+                self.git('add', '.')
+                self.commit('Change test behavior through application state')
+                self.store(('unit', argv), receipt=True)
+                code, out, _ = self.run_cli(self.module(), 'run', '--baseline', base)
+                self.assertEqual(code, expected, out)
+                self.assertEqual('check unit failed before' in out, expected == 0)
+                self.assertEqual(self.receipt().exists(), expected == 0)
+
+    def test_a_touched_check_or_unavailable_base_still_refuses(self):
+        base = self.baseline_fixture(1, touched='lint.sh')
+        for commit in (base, 'f' * 40):
+            with self.subTest(commit=commit):
+                code, out, _ = self.run_cli(self.module(), 'run', '--baseline', commit)
+                self.assertEqual(code, 1)
+                self.assertNotIn('failed before', out)
+                self.assertFalse(self.receipt().exists())
+        self.assertEqual(self.marked(), ['head', 'head'])
+
+    def test_a_changed_build_definition_still_refuses(self):
+        base = self.baseline_fixture(1, touched='package.json')
+        code, out, _ = self.run_cli(self.module(), 'run', '--baseline', base)
+        self.assertEqual(code, 1)
+        self.assertNotIn('failed before', out)
+        self.assertFalse(self.receipt().exists())
+        self.assertEqual(self.marked(), ['head'])
+
     def gate(self):
         """A check whose result flips with a flag file outside the repository: same list, same head."""
         script = self.temp_base() / 'gate.py'

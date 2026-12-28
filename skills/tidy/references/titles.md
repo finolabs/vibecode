@@ -1,13 +1,15 @@
 # Naming sessions per host
 
-How each host sets a session's title, as checked against each CLI's help and command list on 2026-11-02 (Claude Code 2.1.316, codex-cli 0.166.0, agy 1.4.12). Interfaces change between versions: confirm with the host's help before relying on a row, and update this file when it has drifted.
+Confirm commands in the host’s help. CLI commands checked 2026-11-02 (Claude Code 2.1.316, Codex 0.166.0, agy 1.4.12).
 
 | Host | Interactive session | New or headless session | Notes |
 | --- | --- | --- | --- |
 | Claude Code (CLI) | `/rename <title>` | `claude -n "<title>"` (`--name`) | Resume by name or id with `claude --resume`. |
-| Claude Code (desktop app) | the agent's session-title tool (`set_session_title` with session id `self`; it is often deferred, so load it through tool search first), or the app's title control | the title given when the session is started | The app may refuse to start sessions on turns another session or an automated event began. |
+| Claude Code (desktop app) | the agent's session-title tool (`set_session_title` with session id `self`; it is often deferred, so load it through tool search first), or the app's title control | the title given when the session is started | The app may refuse to start sessions on turns another session or an automated event began. If the title tool refuses, use the hook below. |
 | Codex | `/rename` in the TUI, which asks for the name | `codex exec` takes no name: identify the run by its ledger label and log file names | `codex resume`, `archive` and `delete` accept a session name or id. Archive or delete only sessions this agent started, by id, since titles can repeat; `delete` is permanent and needs the user's explicit go. |
 | Antigravity (`agy`) | no session title found in `agy --help` | group runs with `--project <name>`; identify each by its ledger label and log file names | Say that the host has no titles, and carry the name in the handover. |
+
+After the Claude Code desktop title tool refuses, run `python3 -I <plugin root>/skills/tidy/scripts/session_title.py set --session <own session id> --title <title>`. The title applies at the next prompt in that session and can replace a title the user set. If the hook is off (`FNL_SESSION_TITLE=off`) or the request cannot apply, give the user `/rename <title>`.
 
 ## Archiving
 

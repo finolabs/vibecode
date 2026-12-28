@@ -96,7 +96,7 @@ def main(argv=None):
                 state.write_record(folder, code, dict(commit=None, branch=None,
                                                       time=datetime.now(timezone.utc).isoformat(timespec='seconds'),
                                                       outcome='returned', previous_good_commit=previous.get('commit')))
-                print('Stable build restored.')
+                print('Return command succeeded. Stable version unverified.')
         return 0
     except checks.Refused as error:
         print(f'Development build: {error}.', file=sys.stderr)

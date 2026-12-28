@@ -1,6 +1,8 @@
 # Release 0.4.4
 
-Status: in progress; the release documents and diagrams cover every pull request on the release branch. The full suite and the reviews are open. The owner approved the merge and the tag on 26/12/2026 for when both pass.
+Status: released; tagged v0.4.4 on 26/12/2026.
+
+The open gate boxes were not updated at the time of release.
 
 ## Why 0.4.4
 

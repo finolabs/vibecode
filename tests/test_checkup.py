@@ -630,6 +630,21 @@ class CheckupTest(unittest.TestCase):
         self.assertIn("\nlimits warning: possible load gate in approved check wrappers: shell, kernel, threshold\n",
                       self.run_check())
 
+    def test_doctor_warns_only_for_an_approved_list_without_tests(self):
+        import checks_list as cl
+        import project_store as store
+
+        identity = store.identity_digest(self.repo)
+        raw = cl.render_project([["test", ["npm", "run", "lint"]]], False)
+        path = self.write(self.repo / ".finolabs/vibecode/checks.json", raw.decode())
+        self.assertNotIn("no recognized test command", self.run_check())
+        cl.write_approved(identity[:8], hashlib.sha256(raw).hexdigest(), identity)
+        self.assertIn("no recognized test command", self.run_check())
+        raw = cl.render_project([["verify", ["go", "test", "./..."]]], False)
+        path.write_bytes(raw)
+        cl.write_approved(identity[:8], hashlib.sha256(raw).hexdigest(), identity)
+        self.assertNotIn("no recognized test command", self.run_check())
+
     def test_host_settings_are_never_read_and_ledger_mismatch_never_shows_values(self):
         host = self.home / '.finolabs/vibecode/host.md'
         import project_progress as pp
@@ -965,7 +980,23 @@ class CheckupTest(unittest.TestCase):
         self.write(config, "## Quota probe\n- Quota probe: off\n")
         self.assertIsNone(checkup.quota_config())
 
-    def test_doctor_names_the_setup_command_for_a_version_bound_desktop_node(self):
+    def test_doctor_explains_a_valid_version_bound_desktop_node(self):
+        import sandbox_policy
+        import settings
+        node = str(self.base / "Cellar/node/1.2.3/bin/node")
+        sandbox = {"srt": Path("/synthetic/bin/srt"), "version": "1.0.0",
+                   "desktop": [node, "/synthetic/bin/runner"]}
+        with mock.patch.object(settings, "load"), mock.patch.object(settings, "sandbox", return_value=sandbox), \
+                mock.patch.object(sandbox_policy, "every_writable", return_value=[]), \
+                mock.patch.object(sandbox_policy, "check_srt"), \
+                mock.patch.object(sandbox_policy, "check_desktop"), \
+                mock.patch.object(sandbox_policy, "PLATFORMS", {sys.platform}):
+            _, rows = checkup.sandbox_evidence()
+        self.assertEqual(rows[0]["status"], "unverified")
+        self.assertIn("versioned paths are expected for Antigravity desktop Node", rows[0]["reason"])
+        self.assertIn("run /setup delegation after a package update moves it", rows[0]["reason"])
+
+    def test_doctor_reports_a_missing_version_bound_desktop_node(self):
         import sandbox_policy
         import settings
         node = str(self.base / "Cellar/node/1.2.3/bin/node")
@@ -977,8 +1008,11 @@ class CheckupTest(unittest.TestCase):
                 mock.patch.object(sandbox_policy, "check_desktop", side_effect=ValueError), \
                 mock.patch.object(sandbox_policy, "PLATFORMS", {sys.platform}):
             _, rows = checkup.sandbox_evidence()
-        self.assertIn("Antigravity desktop Node tied to one package version", rows[0]["reason"])
+        self.assertEqual(rows[0]["status"], "missing")
+        self.assertIn("the recorded Antigravity desktop command is missing or no longer passes its path checks", rows[0]["reason"])
         self.assertIn("/setup delegation", rows[0]["reason"])
+        self.assertNotIn("after a package update", rows[0]["reason"])
+        self.assertNotIn("tied to one package version", rows[0]["reason"])
 
     def test_missing_host_config(self):
         self.assertEqual(self.setup_item("host config")["status"], "missing")
@@ -1338,6 +1372,21 @@ class CheckupTest(unittest.TestCase):
                 self.assertEqual(row["status"], "ok")
                 self.assertIn("PreCompact declared" if declared else "PreCompact not declared (optional)", row["reason"])
                 self.assertIn("delivery unverified", row["reason"])
+
+    def test_session_title_declaration_never_proves_delivery(self):
+        root = self.install_claude()
+        path = root / ".claude-plugin/hooks.json"
+        config = json.loads(path.read_text())
+        shipped = json.loads((ROOT / ".claude-plugin/hooks.json").read_text())
+        config["hooks"]["UserPromptSubmit"] = [None, {"hooks": "bad"}]
+        for declared in (False, True):
+            if declared:
+                config["hooks"]["UserPromptSubmit"].extend(shipped["hooks"]["UserPromptSubmit"])
+            path.write_text(json.dumps(config))
+            row = self.data()["hosts"]["claude"][2]
+            self.assertEqual(row["status"], "ok")
+            self.assertIn("session title hook declared" if declared else "session title hook not declared", row["reason"])
+            self.assertIn("delivery unverified", row["reason"])
 
     def test_antigravity_hook_support_stays_unverified(self):
         self.write(self.home / ".gemini/config/hooks.json", json.dumps({

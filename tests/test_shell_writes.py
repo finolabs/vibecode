@@ -87,6 +87,35 @@ class ShellWritesTest(unittest.TestCase):
             self.assertFalse(result.harmless)
         return result
 
+    def test_file_compile_is_a_write(self):
+        for command in ("file -C -m magic", "file -bC -m magic", "file --compile -m magic"):
+            with self.subTest(command=command):
+                self.assertTrue(self.read(command).unlisted)
+        for command in ("file -b sample.txt", "file -FC sample.txt", "file -- -C"):
+            with self.subTest(command=command):
+                self.assertTrue(self.read(command).harmless)
+
+    def test_git_trace_file_is_a_write(self):
+        variables = ("GIT_TRACE", "GIT_TRACE_CURL", "GIT_TRACE_FSMONITOR", "GIT_TRACE_PACK_ACCESS",
+                     "GIT_TRACE_PACKET", "GIT_TRACE_PERFORMANCE", "GIT_TRACE_REFS", "GIT_TRACE_SETUP",
+                     "GIT_TRACE_SHALLOW", "GIT_TRACE2", "GIT_TRACE2_EVENT", "GIT_TRACE2_PERF")
+        for name in variables:
+            with self.subTest(name=name):
+                self.assert_writes(f"{name}=/checkout/trace.log git status", "/checkout/trace.log")
+                self.assertTrue(self.read(f"{name}=1 git status").harmless)
+        self.assert_writes("export GIT_TRACE=/checkout/trace.log; git status", "/checkout/trace.log")
+        self.assertFalse(self.read('GIT_TRACE="$log" git status').harmless)
+
+    def test_git_branch_ref_options_include_all_long_prefixes(self):
+        for option in ('--move', '--copy', '--delete'):
+            for length in range(3, len(option) + 1):
+                prefix = option[:length]
+                with self.subTest(prefix=prefix):
+                    self.assertTrue(self.read(f'git branch {prefix} topic').changes_refs)
+        for args in ('--color --list', '--show-current', '-- --delete', '-- --mov'):
+            with self.subTest(args=args):
+                self.assertFalse(self.read(f'git branch {args}').changes_refs)
+
     def test_expression_operators_are_not_redirections(self):
         for command in (
             "(( count > 5 )) && echo big",

@@ -8,27 +8,30 @@ Every question follows [interview.md](../interview.md) (advisory, agent judgment
 
 ## Find the checks
 
-Run `python3 -I <this skill folder>/scripts/checks_setup.py detect`. It reads, and never runs, the lint, test, typecheck and build scripts in `package.json`, the Python test runner and the test, lint and check targets of the `Makefile`, and proposes checks only from those. With no test found, it proposes Go, Rust, Swift, Elixir, Dart or Maven's own.
+Run `python3 -I <this skill folder>/scripts/checks_setup.py detect`. It proposes checks from `package.json` lint, test, typecheck and build scripts, the Python runner, and `Makefile` test, lint and check targets. With no test found, it proposes Go, Rust, Swift, Elixir, Dart or Maven's runner. Detection runs no checks.
 It chooses pytest only when declared: as a dependency in `pyproject.toml` (project, optional, dependency-group or Poetry tables), a `[tool.pytest]` table, a `pytest.ini` `[pytest]` or a `setup.cfg` `[tool:pytest]` section. It chooses unittest only when a test module in `tests/` imports `unittest`; with neither it lists the Python project as skipped with "test runner not declared".
 CI workflows in `.github/workflows` are evidence, not checks: under `found in CI, add with --check if you want it` it lists the first line of each job's `run:` keys (at most 120 characters, control characters replaced, with the job name when plainly readable) and converts none. One may be an action's input.
 It prints sources, ordered proposed names and JSON argv arrays, reasons for skips, and CI evidence. It never converts shell strings.
 
-Show this in plain language. The user may drop, reorder or add checks in any language. For a CI step use `--check "<name>=<JSON array>"` item, never a shell string. Each check is a name of lowercase letters, digits and dashes (at most 32 characters) and an argument array of at most 1 KB, at most 20 per repository. A check CI runs through an action or a service container is not listed.
+Show this in plain language. The user may drop, reorder or add checks in any language. For a CI step use `--check "<name>=<JSON array>"` item, never a shell string. Use up to 20 checks per repository. Each name takes up to 32 lowercase letters, digits or dashes, and each argv array up to 1 KB. CI actions and service containers are omitted.
 
 At detection, preview and read, the best-effort guard refuses shells, launchers (env, xargs, sudo, timeout) and interpreters with inline code. One such entry unsets the list. Checks run repository code and can start shells (npm run, find -exec). Only the exact arrays the user approved count.
 
 ## Save the list
 
+Show any warning that the list lacks a recognized test command. Custom commands can run tests and the list can still be approved.
+
 Show the detected argv as the checks row of the `/setup project` table, saved under the one approval (`core.md`): the list goes to this repository's .finolabs/vibecode/checks.json and its approval to your private state folder. Only after that yes run `checks_setup.py preview --check '<name>=<JSON array>'`, one `--check` per check, safely quoted. Named unittest modules save light (a mark; all take the heavy-job lock); `--heavy <name>` overrides.
 The checks run this repository's own code on your computer, as cloud CI does; use them only on code you are willing to run. Nothing runs now. Undo: `checks_setup.py remove` and approve its preview.
 Run `checks_setup.py apply --yes --digest <Digest>` only when the preview's list equals the argv shown; else ask again. It refuses a stale or superseded preview, a link on the path and anything the limits above refuse.
 
-Worktrees share the main checkout's file. Apply adds `.finolabs/` to `.git/info/exclude` once, never to `.gitignore`, and keeps a replaced file as `checks.json.bak-<date>`. A file edited or supplied by a branch no longer matches its approval: nothing runs and the receipt is off until setup runs again. An invalid file is unset for that repository only, never repaired. Resave any host.md `## Checks` list and delete that unread section manually.
+Worktrees share the main checkout's file. Apply adds `.finolabs/` to `.git/info/exclude` and backs up a replaced file as `checks.json.bak-<date>`. An edited or branch-supplied file needs renewed approval before checks or receipts work. An invalid file reads as unset for that repository. Resave a legacy host.md `## Checks` list before removing the section.
 
 ## Local receipt (a table row)
 
 Without working cloud CI the row shows the mode on, explained below, saved under the one approval (`core.md`). Preview `checks_setup.py receipt on` once a list is saved (after its `apply` for a new list) and apply it only when it matches the row.
-Effect: When the whole list passes with `verify`'s `checks.py run` (never `--changed`) on a clean tree whose head did not move, a receipt is written; `merge_check.py` accepts it in place of missing or failing cloud checks for that head and list only. What could go wrong: the receipt is self-reported. It proves only that this computer ran the list at that head, and it gives a reviewer nothing they can check. It suits a repository one person works on.
+Effect: A passing whole-list `checks.py run` on a clean, fixed head writes a receipt for that head and check list. The local merge check can use it when hosted checks are missing. This self-reported proof suits a repository one person works on.
+With `--baseline <base sha>`, an unchanged check that fails with the same comparable exit code on the clean base can count as failed before. The merge check names and counts those checks when the base matches.
 Without it: Leave the mode off; a missing cloud check keeps blocking the merge.
 Undo: Run `checks_setup.py receipt off` and approve its preview. Removing the list also turns the mode off.
 After that yes run `checks_setup.py apply --yes --digest <Digest>`. The mode is `local_receipt` in the check file, written only by this script.
@@ -56,4 +59,4 @@ New hooks use a hard link and refuse a hook that appeared since preview. Replace
 
 G24, asked in `/setup project` on GitHub with checks and no workflow, else on request: for an optional cloud workflow after saving the list, follow [Cloud workflow](../verify-cloud.md#cloud-workflow-optional-its-own-question).
 
-`checks_setup.py` enforces argv, limits, preview and approval digests, mode, merge-tree marks, hook resolution and `core.hooksPath` refusal, plus backups and overwrite consent for hooks and workflows. Only hook operations run commands (fixed git queries). No network calls. Check selection is advisory (agent judgment).
+`checks_setup.py` enforces argv, limits, preview and approval digests, mode, merge-tree marks, hook resolution and `core.hooksPath` refusal, plus backups and overwrite consent for hooks and workflows. Only hook operations run Git queries. No network calls. Check selection is advisory (agent judgment).

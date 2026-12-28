@@ -40,7 +40,7 @@ For other subagents, copy the whole-file read rule into the prompt.
 
 ## Tests to run
 Level: 1
-[Level 0 to 4 from `verify` `references/proportion.md`, the lowest that fits. Then the exact targeted commands, and only those. From level 3 up, also one line each for `Question:` (what existing evidence does not answer), `Cost:` and `Stop:`.]
+[Level 0 to 4 from `verify` `references/proportion.md`, the lowest that fits. List exact targeted commands. Limit shared-sandbox unittest groups to two modules. From level 3 up, also one line each for `Question:` (what existing evidence does not answer), `Cost:` and `Stop:`.]
 Last step, once, after your final commit: `python3 -I <verify skill folder>/scripts/verify_claim.py --brief <JSON brief path> --base <full base SHA> --head <your final full head SHA> --ledger-id <dispatch id> --checkout <checkout>`; report its exit and PASS/FAIL lines. [Omit for an advice or review brief or at level 0.]
 
 ## Proportion
@@ -73,7 +73,7 @@ Read skills, references, briefs, handovers, host config and scoped instructions 
 Base and new commit SHAs, the test output, uncommitted files, open points.
 ```
 
-**Secrets and environments.** Run `python3 -I <this skill folder>/scripts/brief_check.py <brief>` before dispatch. This rule-1 lint requires the headings, the environment constraint and the worker constraint (`rule_1_worker`; a review brief keeps the line and says otherwise in its task), the foreground constraint (`rule_1_foreground`), and a final `verify_claim.py` step in an implementation brief's tests (`rule_8_final_verify`; not for advice, review or level 0), warns if the verification command omits `--brief`, `--base` or `--head` (`rule_8_verify_options`), and refuses rule-4 secret patterns; diagnostics name only the rule and line. Pass the saved brief's absolute path to `--brief-file` in the family launch command in `delegate` “Agent contracts”, with `{brief}` as the child prompt.
+**Secrets and environments.** Run `python3 -I <this skill folder>/scripts/brief_check.py <brief>` before dispatch. This rule-1 lint requires the headings, the environment constraint and the worker constraint (`rule_1_worker`; a review brief keeps the line and says otherwise in its task), the foreground constraint (`rule_1_foreground`), and a final `verify_claim.py` step in an implementation brief's tests (`rule_8_final_verify`; not for advice, review or level 0), warns about missing verification options (`rule_8_verify_options`) and oversized JSON unittest groups (`rule_8_test_group`), and refuses rule-4 secret patterns. It prints rule IDs and lines. Pass the saved brief's absolute path to `--brief-file` in the family launch command in `delegate` “Agent contracts”, with `{brief}` as the child prompt.
 
 **Multi-unit mechanical batches only.** Add these standalone lines outside code fences to the batch brief. Omit them for ordinary briefs, including individual pilot units.
 

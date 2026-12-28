@@ -53,7 +53,7 @@ Optional recipe (advisory, agent judgment). Confirm the knowledge server name on
 - Installs: <label → config folder, how it starts, quota label>. An install behind a gateway starts through the launcher that sets its gateway (for example the user's shell function); a command that only sets `CLAUDE_CONFIG_DIR` reaches no gateway and reports "Not logged in". Record `"local": true` beside `gateway` in the decision matrix when the install serves a model on this machine. Installs of one family are used in the decision matrix's order, and `route_pick.py` drops a later install while an earlier one is eligible.
 - With the shared sandbox on: the same command with its shared sandbox form (`agents/claude-code.md`).
 - How task sessions start on this host: <desktop app session tools | `claude -p` headless>.
-- Session title convention: <`<emoji> <project> <scope>: <activity>` as `tidy` says, or this machine's own>.
+- Session title convention: <`<emoji> <project> <scope>: <activity>` as `tidy` says, or this machine's own>. Follow `tidy` for the next-prompt fallback if the desktop title tool refuses.
 
 ## Codex
 

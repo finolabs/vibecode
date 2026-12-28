@@ -362,24 +362,51 @@ class BaselineCacheTest(StoreBase):
         (folder / (self.commit + '.json')).write_text('not json')
         self.assertEqual(ts.load_baseline('abcd1234', self.commit), {})
 
-    def test_the_baseline_worktree_lives_under_private_state_and_is_removed(self):
+    def baseline_repo(self):
         repo = self.home / 'repo'
         repo.mkdir()
-        env = {'PATH': os.environ['PATH'], 'GIT_CONFIG_GLOBAL': os.devnull, 'GIT_CONFIG_NOSYSTEM': '1'}
-        for command in (['init', '-q'], ['-c', 'user.name=t', '-c', 'user.email=t@example.com',
-                                         'commit', '-q', '--allow-empty', '-m', 'one']):
-            subprocess.run(['git', '-C', str(repo), *command], check=True, env=env)
-        commit = subprocess.run(['git', '-C', str(repo), 'rev-parse', 'HEAD'], check=True, env=env,
-                                capture_output=True, text=True).stdout.strip()
+        ts._git(repo, 'init', '-q')
+        ts._git(repo, '-c', 'user.name=Synthetic', '-c', 'user.email=noreply@example.com',
+                '-c', 'commit.gpgsign=false', 'commit', '-q', '--allow-empty', '-m', 'one')
+        return repo, ts._git(repo, 'rev-parse', 'HEAD')
+
+    def test_the_baseline_worktree_lives_under_private_state_and_is_removed(self):
+        repo, commit = self.baseline_repo()
         path = ts.add_baseline_worktree(str(repo), 'abcd1234', commit)
         self.assertTrue(str(path).startswith(str(self.data / 'state' / 'test-baselines' / 'abcd1234')))
         self.assertTrue(path.is_dir())
         ts.remove_baseline_worktree(str(repo), path)
         self.assertFalse(path.exists())
-        listed = subprocess.run(['git', '-C', str(repo), 'worktree', 'list'], check=True, env=env,
-                                capture_output=True, text=True).stdout
+        listed = ts._git(repo, 'worktree', 'list')
         self.assertEqual(len(listed.splitlines()), 1)
         self.assertEqual(sorted(p.name for p in (self.data / 'state' / 'test-baselines' / 'abcd1234').iterdir()), [])
+
+    def test_add_sweeps_only_stale_baseline_worktrees_for_this_code(self):
+        repo, commit = self.baseline_repo()
+        stale = ts.add_baseline_worktree(repo, 'abcd1234', commit)
+        young = ts.add_baseline_worktree(repo, 'abcd1234', commit)
+        cutoff = ts.add_baseline_worktree(repo, 'abcd1234', commit)
+        other_code = ts.add_baseline_worktree(repo, 'abcd5678', commit)
+        other_name = stale.with_name('other')
+        ts._git(repo, 'worktree', 'add', '--quiet', '--detach', str(other_name), commit)
+        orphan = stale.with_name('work-orphan')
+        orphan.mkdir()
+        link = stale.with_name('work-link')
+        link.symlink_to(other_name, target_is_directory=True)
+        now = time.time()
+        for path in (stale, other_code, other_name, orphan, link):
+            os.utime(path, (now - 86401,) * 2, follow_symlinks=False)
+        os.utime(cutoff, (now - 86400,) * 2)
+        with mock.patch.object(ts.time, 'time', return_value=cutoff.stat().st_mtime + 86400):
+            new = ts.add_baseline_worktree(repo, 'abcd1234', commit)
+        listed = ts._git(repo, 'worktree', 'list', '--porcelain').splitlines()
+        for path in (stale, orphan):
+            self.assertFalse(path.exists())
+            self.assertNotIn(f'worktree {path}', listed)
+        for path in (young, cutoff, other_code, other_name, new):
+            self.assertTrue(path.is_dir())
+            self.assertIn(f'worktree {path}', listed)
+        self.assertTrue(link.is_symlink())
 
 
 class CommandTest(StoreBase):
