@@ -106,6 +106,16 @@ class ShellWritesTest(unittest.TestCase):
         self.assert_writes("export GIT_TRACE=/checkout/trace.log; git status", "/checkout/trace.log")
         self.assertFalse(self.read('GIT_TRACE="$log" git status').harmless)
 
+    def test_git_branch_ref_options_include_all_long_prefixes(self):
+        for option in ('--move', '--copy', '--delete'):
+            for length in range(3, len(option) + 1):
+                prefix = option[:length]
+                with self.subTest(prefix=prefix):
+                    self.assertTrue(self.read(f'git branch {prefix} topic').changes_refs)
+        for args in ('--color --list', '--show-current', '-- --delete', '-- --mov'):
+            with self.subTest(args=args):
+                self.assertFalse(self.read(f'git branch {args}').changes_refs)
+
     def test_expression_operators_are_not_redirections(self):
         for command in (
             "(( count > 5 )) && echo big",

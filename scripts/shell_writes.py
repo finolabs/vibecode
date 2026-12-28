@@ -1217,7 +1217,8 @@ class Reader:
         if help_only:
             return
         if verb in ("update-ref", "symbolic-ref") or verb == "branch" and any(
-            flag in BRANCH_REF_FLAGS or re.match(r"^-[afilqrtv]*[mMcCdD]", flag) for flag in flags
+            flag.startswith("--") and len(flag) > 2 and any(option.startswith(flag) for option in BRANCH_REF_FLAGS)
+            or re.match(r"^-[afilqrtv]*[mMcCdD]", flag) for flag in flags
         ):
             self.result.changes_refs = True
         read_effects = any(
