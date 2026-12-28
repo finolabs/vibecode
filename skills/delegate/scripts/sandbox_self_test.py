@@ -33,8 +33,10 @@ LIMIT = 64 * 1024
 LOGIN, OTHER = 'login blocked in the sandbox', 'self-test failed in the sandbox'  # causes of `sandbox_policy.CAUSES`
 PROMPT = quota_probe.CLAUDE_TEST_PROMPT
 VERSION = re.compile(r'^([0-9]+(?:\.[0-9]+){1,3}[A-Za-z0-9.+-]{0,40})(?: \(Claude Code\))?\s*$', re.M)
-LOGIN_ERROR = re.compile(r'API Error: 401\b|authentication_error|OAuth (?:access )?token|failed to authenticate|'
-                         r'invalid authentication credentials|not logged in|login expired|run /login', re.I)
+LOGIN_ERROR = re.compile(
+    r'\s*(?:API Error:\s*401\b|(?:API Error:\s*)?(?:(?:authentication_error|OAuth (?:access )?token|'
+    r'failed to authenticate|invalid authentication credentials|not logged in|login expired|run /login)\b'
+    r'|\{\s*"type"\s*:\s*"authentication_error"))', re.I)
 
 
 def arguments():
@@ -60,9 +62,12 @@ def exited(pid, deadline):
         with closing(select.kqueue()) as queue:
             watch = select.kevent(pid, select.KQ_FILTER_PROC, select.KQ_EV_ADD, select.KQ_NOTE_EXIT)
             try:
-                return bool(queue.control([watch], 1, max(0, deadline - time.monotonic())))
+                timeout = None if deadline is None else max(0, deadline - time.monotonic())
+                return bool(queue.control([watch], 1, timeout))
             except ProcessLookupError:  # it has already ended
                 return True
+    if deadline is None:
+        return os.waitid(os.P_PID, pid, os.WEXITED | os.WNOWAIT) is not None
     while os.waitid(os.P_PID, pid, os.WEXITED | os.WNOHANG | os.WNOWAIT) is None:
         if time.monotonic() >= deadline:
             return False
@@ -132,8 +137,10 @@ def result_verdict(found):
     if found.get('is_error') is False:
         return None
     if found.get('is_error') is True:
-        errors = (found.get('result'), found.get('errors'))
-        if found.get('api_error_status') in (401, '401') or any(value and LOGIN_ERROR.search(str(value)) for value in errors):
+        errors = found.get('errors')
+        messages = [found.get('result'), *(errors if isinstance(errors, list) else [errors])]
+        if found.get('api_error_status') in (401, '401') or any(
+                isinstance(message, str) and LOGIN_ERROR.match(message) for message in messages):
             return LOGIN
     return OTHER
 

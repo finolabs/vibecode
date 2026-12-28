@@ -47,7 +47,7 @@ Setup preview and doctor warn when an approved or proposed list contains no reco
 
 ## Compare failed checks on the base (0.4.6)
 
-With local receipts on, `checks.py run --baseline <base sha>` runs the approved list at the head. After an eligible failure it runs the same command once in a clean detached checkout of the specified base. A change to a named check input or conventional test or build definition, a passing base, a different exit code or an unavailable base result keeps the check failing. Matching failures are named and counted in the run and the merge check. Receipts with such failures match only the recorded base, the exact head and the approved list.
+With local receipts on, `checks.py run --baseline <base sha>` runs the approved list at the head. After an eligible failure it runs the same command once in a clean detached checkout of the specified base. A change to a named check input or conventional test or build definition, a passing base, a different exit code or an unavailable base result keeps the check failing. For unittest, both failure lists must be readable and every test failing at the head must already fail at the base. Matching failures are named and counted in the run and the merge check. Receipts with such failures match only the recorded base, the exact head and the approved list.
 
 ## Per-head local receipts (0.3.5)
 

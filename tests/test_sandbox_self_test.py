@@ -21,7 +21,7 @@ import quota_probe as qp
 MARK = 'synthetic-output-mark'
 OK = {'type': 'result', 'is_error': False, 'result': MARK}
 LOGIN = {'type': 'result', 'is_error': True,
-         'result': MARK + ' API Error: 401 OAuth access token has expired'}
+         'result': 'API Error: 401 OAuth access token has expired ' + MARK}
 OTHER = {'type': 'result', 'is_error': True, 'result': MARK + ' API Error: 529 Overloaded'}
 
 # Each model call takes the next reply; the run itself (`a brief`) ends with exit 3.
@@ -148,9 +148,12 @@ class SelfTestTest(shared.SandboxFixture):
         deadlines = []
         started = clock = time.monotonic()
 
-        def watch(child, guard, deadline):
+        def watch(child, guard, deadline, *, preserve_pid=False):
             nonlocal clock
-            child.wait()
+            if preserve_pid:
+                st.exited(child.pid, None)
+            else:
+                child.wait()
             deadlines.append(deadline)
             clock += 10
 
@@ -185,6 +188,69 @@ class SelfTestTest(shared.SandboxFixture):
         self.assertEqual([row['inside'] for row in rows if row['kind'] == 'call'], [True, False])
         self.assertEqual(path.read_text().count('"type": "result"'), 2)
 
+    def test_a_wrapper_signal_stops_the_attempt_and_preserves_its_log(self):
+        for signum in (signal.SIGTERM, signal.SIGHUP):
+            with self.subTest(signum=signum):
+                body = f'''
+    import signal, time
+    def stopped(*args):
+        print('group stopped', flush=True)
+        raise SystemExit(0)
+    signal.signal(signal.SIGTERM, stopped)
+    print('partial output', flush=True)
+    os.kill({os.getpid()}, {int(signum)})
+    time.sleep(1)
+    raise SystemExit(3)
+'''
+                self.script(self.bin / 'claude', FAKE_CLAUDE.replace("elif kind == 'run':", "elif kind == 'run':" + body))
+                previous = mock.Mock()
+                original = signal.signal(signum, previous)
+                try:
+                    with mock.patch.object(delegate_env, 'time', mock.Mock(wraps=time, sleep=lambda _: time.sleep(0.1))):
+                        code, rows, path, ended = self.run_with_log([])
+                    self.assertIs(signal.getsignal(signum), previous)
+                finally:
+                    signal.signal(signum, original)
+                previous.assert_not_called()
+                self.assertEqual((code, ended['exit']), (128 + signum, 128 + signum))
+                self.assertEqual(path.read_text(), 'partial output\ngroup stopped\n')
+                self.assertEqual([row['inside'] for row in rows if row['kind'] == 'call'], [True])
+
+    def test_retry_stops_the_first_attempt_group_before_launch(self):
+        worker = '''
+from pathlib import Path
+import signal, time
+def stop(*args):
+    Path('first-group-stopped').touch()
+    raise SystemExit(0)
+signal.signal(signal.SIGTERM, stop)
+Path('first-group-ready').touch()
+deadline = time.monotonic() + 5
+while not Path('retry-started').exists() and time.monotonic() < deadline:
+    time.sleep(0.01)
+'''
+        body = f'''
+    from pathlib import Path
+    import subprocess, time
+    if Path('first-group-ready').exists():
+        Path('retry-started').touch()
+        if not Path('first-group-stopped').exists():
+            raise SystemExit(9)
+    else:
+        subprocess.Popen([sys.executable, '-I', '-c', {worker!r}], env=dict())
+        deadline = time.monotonic() + 3
+        while not Path('first-group-ready').exists() and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert Path('first-group-ready').exists()
+'''
+        self.script(self.bin / 'claude', FAKE_CLAUDE.replace("elif kind == 'run':", "elif kind == 'run':" + body))
+        first = dict(LOGIN, api_error_status=401)
+        with mock.patch.object(delegate_env, 'time', mock.Mock(wraps=time, sleep=lambda _: time.sleep(0.1))):
+            code, rows, path, ended = self.run_with_log([(1, first), (0, OK)])
+        self.assertEqual((code, ended['exit']), (0, 0))
+        self.assertIn(log_scan.CLAUDE_RETRY_BOUNDARY, path.read_text())
+        self.assertEqual([row['inside'] for row in rows if row['kind'] == 'run'], [True, True])
+
     def test_only_eligible_failed_results_retry(self):
         for code, result, budget, output, wrapped in (
                 (0, dict(OK, result='API Error: 401. Run /login'), (), ('--output-format=json',), True),
@@ -204,9 +270,12 @@ class SelfTestTest(shared.SandboxFixture):
         for stop, exit_code in (('load_guard', 1), ('hard_cap', 124), (None, 3)):
             clock = 0
 
-            def watch(child, guard, deadline):
+            def watch(child, guard, deadline, *, preserve_pid=False):
                 nonlocal clock
-                child.wait()
+                if preserve_pid:
+                    st.exited(child.pid, None)
+                else:
+                    child.wait()
                 clock = deadline
                 return stop
 
@@ -262,8 +331,11 @@ class SelfTestTest(shared.SandboxFixture):
         waits = {'claude': {'default': {'error': 'shape', 'retry_after': later}}}
         watched = []
 
-        def watch(child, guard, deadline):
-            child.wait()
+        def watch(child, guard, deadline, *, preserve_pid=False):
+            if preserve_pid:
+                st.exited(child.pid, None)
+            else:
+                child.wait()
             if not watched:
                 with qp.state_folder(create=True) as folder:
                     qp.write_json(folder, 'backoff.json', waits)
@@ -292,11 +364,22 @@ class SelfTestTest(shared.SandboxFixture):
 
     def test_login_errors_and_verbose_output_are_recognised(self):
         for text in ('Not logged in · Please run /login', 'Failed to authenticate. API Error: 401 {}',
-                     'OAuth token revoked', '{"type":"authentication_error"}'):
+                     'OAuth token revoked', '{"type":"authentication_error"}',
+                     ' \tAPI Error:  invalid authentication credentials'):
             self.assertEqual(st.verdict(json.dumps(dict(LOGIN, result=text))), st.LOGIN, text)
+        self.assertEqual(st.verdict(json.dumps(dict(OTHER, errors=['  API Error: login expired']))), st.LOGIN)
+        self.assertEqual(st.verdict(json.dumps(dict(OTHER, api_error_status='401'))), st.LOGIN)
         self.assertIsNone(st.verdict(json.dumps([{'type': 'system'}, OK])))
         self.assertEqual(st.verdict(json.dumps([{'type': 'system'}, LOGIN])), st.LOGIN)
         self.assertEqual(st.verdict(None), st.OTHER)
+
+    def test_an_error_that_mentions_login_does_not_renew_or_retry(self):
+        failure = dict(OTHER, result='API Error: 529 while checking whether an OAuth token expired',
+                       errors=['request failed, diagnostic suggests run /login'])
+        code, rows, path, ended = self.run_with_log([(1, failure), (0, OK)])
+        self.assertEqual((code, ended['exit']), (1, 1))
+        self.assertEqual([row['inside'] for row in rows if row['kind'] == 'call'], [True])
+        self.assertEqual(json.loads(path.read_text()), failure)
 
     def test_each_install_has_its_own_result(self):
         other = self.home / '.claude-alt'
