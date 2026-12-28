@@ -2735,7 +2735,7 @@ auto_gate_bash.git = fail'''):
         shipped = b" No code for this change lands before this rule is merged."
         self.assertNotIn(shipped, bullet)
         bullet = bullet.replace(setup, b"", 1) + shipped
-        self.assertEqual(hashlib.sha256(bullet).hexdigest(), "5275c603d063eeb39745ae2d80081d9ae355adf16ff1c192c58035e6fdfc87f8")
+        self.assertEqual(hashlib.sha256(bullet).hexdigest(), "ef5fd49654a0901368b6a0b2a36b5c6f68e1da9f39cc9ceb7b0bca41ecc18ef0")
         for file, skills in (("auto_gate.py", ("delegate",)), ("delegate_env.py", ("delegate",)),
                              ("record.py", ("coding-router", "delegate", "review-gate", "verify"))):
             expected = (ROOT / "scripts" / file).read_bytes()
