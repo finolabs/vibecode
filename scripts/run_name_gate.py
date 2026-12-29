@@ -16,7 +16,7 @@ INPUT_LIMIT = 64 * 1024
 LEDGER_LIMIT = 4 * 1024 * 1024
 LABEL_LIMIT = 120
 DISPATCH_ID = re.compile(r'd[0-9]{8}-[0-9]{6}-[0-9a-f]{4}')
-ID_IN_CALL = re.compile(rf'(?<![\w-]){DISPATCH_ID.pattern}(?![\w-])')
+ID_IN_CALL = DISPATCH_ID
 SLUG = re.compile(r'[a-z0-9]+(?:-[a-z0-9]+)*')
 ASSIGNMENT = re.compile(r'[A-Za-z_][A-Za-z0-9_]*=')
 VARIABLE_FD = re.compile(r'\{[A-Za-z_][A-Za-z0-9_]*\}')
@@ -256,6 +256,8 @@ def shell_script_args(words):
     if executable.base() not in SHELLS:
         return ()
     while position < len(words) and SHELL_FLAGS.fullmatch(words[position].text):
+        if 'n' in words[position].text:
+            return ()  # syntax check does not run the script
         position += 1
     if position < len(words) and words[position].text == '--':
         position += 1
@@ -279,9 +281,9 @@ def dispatch(command, *, script_background=False):
         last = next((item for item in reversed(items) if item != ('op', '\n')), None)
         if last in (('op', '&&'), ('op', '||'), ('op', '|'), ('op', '|&')):
             raise Uncertain()  # an unfinished chain or pipeline
-        ids = ID_IN_CALL.findall(command)
+        ids = set(ID_IN_CALL.findall(command))
         if len(ids) == 1:
-            ident = ids[0]
+            ident = next(iter(ids))
             for words, _, _ in commands:
                 if any(word.text == ident and literal_id(word) == ident for word in shell_script_args(words)):
                     return ident, SCRIPT_LAUNCH

@@ -457,7 +457,6 @@ class GateTest(unittest.TestCase):
         for command in (
             f"bash run.sh {MISSING}",
             f"bash run.sh {IDENT} {OTHER}",
-            f"bash run.sh {IDENT} {IDENT}",
             f"bash run.sh {IDENT}; echo {OTHER}",
             f"ID={OTHER}; bash run.sh {IDENT}",
             f"bash run.sh {IDENT} > {OTHER}",
@@ -477,6 +476,28 @@ class GateTest(unittest.TestCase):
         ):
             with self.subTest(command=command):
                 self.assertIsNone(self.decide(command, "x", run_in_background=True))
+
+    def test_script_distinct_embedded_ids_make_no_decision(self):
+        for command in (f"bash cleanup.sh {IDENT} review-{OTHER}.md",
+                        f"bash run.sh {IDENT} > logs/{OTHER}-x.log",
+                        f"bash run.sh review-{IDENT}.md"):
+            with self.subTest(command=command):
+                self.assertIsNone(self.decide(command, "x", run_in_background=True))
+
+    def test_script_repeated_same_id_remains_eligible(self):
+        for command in (f"bash run.sh {IDENT} > logs/{IDENT}-slug.log",
+                        f"bash run.sh {IDENT} review-{IDENT}.md",
+                        f"bash run.sh {IDENT} {IDENT}"):
+            with self.subTest(command=command):
+                self.assertEqual(self.decide(command, "x", run_in_background=True),
+                                 run_name_gate.MESSAGE + run_name_gate.SCRIPT_SENTENCE +
+                                 f" Expected description: {self.label}.")
+                self.assertIsNone(self.decide(command, run_in_background=True))
+
+    def test_script_syntax_check_switch_makes_no_decision(self):
+        for flag in ("-n", "-xn"):
+            with self.subTest(flag=flag):
+                self.assertIsNone(self.decide(f"bash {flag} run.sh {IDENT}", "x", run_in_background=True))
 
     def test_script_ignores_finished_and_ended_records(self):
         for event in ("finish", "ended"):
