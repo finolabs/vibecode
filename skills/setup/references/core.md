@@ -76,7 +76,7 @@ In grant order, use each home's wording and preview for one neutral question onl
 | G2, G3 | `auto` mode; auto gate | `auto` requested; effective `auto` | `mode.md` |
 | G4 | Each new runtime variable's value | user names one | `features/delegation.md` |
 | G6, G7 | Load guard; heavy-job gate | macOS or Linux; Claude Code | `load-guard.md`, `heavy-gate.md` |
-| G8, G9 | Shared sandbox; Claude dispatch permissions (separate approval in Advanced) | macOS with `srt` | `sandbox.md` |
+| G8, G9 | Shared sandbox; Claude dispatch permissions and auto mode rule (separate approvals in Advanced) | macOS with `srt` | `sandbox.md` |
 | G10 | Instruction check | always | `features/instruction-check.md` |
 | G13 | Quota probe | helper family present | `features/quota.md` |
 | G14, G15 | Usage metrics; Antigravity hook | always; Antigravity and metrics on | `features/metrics.md` |

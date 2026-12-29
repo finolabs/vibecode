@@ -113,6 +113,15 @@ def desktop_paths(script, node, env):
     return [node, script]
 
 
+def check_writable(settings):
+    """Every run of this release is denied the `plugins` folders, but an older release that is still loaded reads the
+    same settings without that denial, so a grant that overlaps one is never recorded."""
+    plugins = sp.plugin_folders(dr.account_home())
+    if any(sp.inside(folder, item) or sp.inside(item, folder) for folder in settings['writable'] for item in plugins):
+        raise Refusal('--extra-writable cannot contain, be or lie in the plugins folder of a recorded Claude Code install: '
+                      'an older loaded release would let a run change the plugin there')
+
+
 def section(settings):
     lines = [sp.SECTION, '', f'- Shared sandbox: on ({datetime.date.today().isoformat()})',
              f'- srt: {settings["srt"]}, version {settings["version"]}', '- Network: ' + ', '.join(settings['hosts'])]
@@ -234,6 +243,7 @@ def preview(args):
                     raise ValueError
         except ValueError:
             raise Refusal('--extra-writable and --extra-read-denied take one literal absolute folder each') from None
+        check_writable(settings)
         settings['srt'] = find_srt(args.srt, settings, env)
         check_desktop(settings, root, env)
         settings['version'] = version_of(settings['srt'], env)
@@ -272,7 +282,7 @@ def preview(args):
         print('\nWhile it is on, a Codex, Claude Code or Antigravity command-line run started by delegate_env.py runs '
               'inside this policy or is refused; it never starts without it. FNL_SHARED_SANDBOX=off turns it off.')
     else:
-        print('Claude Code dispatch permissions remain in each install until removed. '
+        print('Claude Code dispatch permissions and the auto mode rule remain in each install until removed. '
               'Preview their removal with claude_rules_setup.py remove for each install that has them.')
     print('\nTarget: ' + str(root / ('settings.json' if update else 'host.md')))
     if result == raw:
@@ -332,6 +342,8 @@ def apply(value, yes):
             check_desktop(settings, root, env)
         with dr.root_folder(create=True) as folder:
             fcntl.flock(folder, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            if plan['on']:
+                check_writable(settings)  # under the lock: an install may have been recorded since the preview
             raw, mode = common.read_target(folder, 'host.md')
             if common.content_hash(raw) != plan['sha256'] or mode != plan['mode']:
                 raise Refusal('host.md changed; preview again')

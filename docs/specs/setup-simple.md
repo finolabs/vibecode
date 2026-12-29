@@ -165,7 +165,7 @@ New place: **D** detected, **A** the one approval, **G** own question (rule in "
 | `delegation.md` | named runtime settings per family | A row that lists names; G4 per new name, never the one approval |
 | `delegation.md` | each Antigravity test command | G5 (project) |
 | `load-guard.md`, `heavy-gate.md` | turn on | G6, G7 |
-| `sandbox.md` | extra folders and hosts (text); sandbox; Claude Code dispatch permissions | G8 (text inside its preview), G9 |
+| `sandbox.md` | extra folders and hosts (text); sandbox; Claude Code dispatch permissions; auto mode rule | G8 (text inside its preview), G9 |
 | `roles.md` | instruction check | G10 |
 | `roles.md` | review posting per family; Antigravity rules per rule; save rules | G11 (project) |
 | `security-fallback.md` | same-family fallback | G12 |
@@ -200,7 +200,7 @@ New place: **D** detected, **A** the one approval, **G** own question (rule in "
 | G5 | Antigravity test command | writes a permission into Antigravity's settings |
 | G6 | Load guard | [Load guard](../rules/exceptions.md#load-guard): own consent question and preview |
 | G7 | Heavy-job gate | [Heavy-job gate](../rules/exceptions.md#heavy-job-gate) |
-| G8, G9 | Shared sandbox; dispatch permissions | [Shared sandbox](../rules/exceptions.md#shared-sandbox); host permission write |
+| G8, G9 | Shared sandbox; dispatch permissions and auto mode rule | [Shared sandbox](../rules/exceptions.md#shared-sandbox); host permission write |
 | G10 | Instruction check | sends instruction lines to the provider |
 | G11 | Review posting | token or allow-rules; posts to GitHub |
 | G12 | Same-family security fallback | [Same-family security fallback](../rules/reviews.md#same-family-security-fallback): own neutral question and preview |
