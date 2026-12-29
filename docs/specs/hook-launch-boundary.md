@@ -49,7 +49,7 @@ All rows use exec form. The original handlers used shell form and `python3` thro
 | PreCompact | All | precompact.py | None |
 | PreToolUse | Write, Edit, MultiEdit, NotebookEdit, Bash, Monitor | auto_gate_hook.py | Tool name, cwd and command only for Bash. Monitor makes no decision. |
 | PreToolUse | AskUserQuestion | away_gate_hook.py | Tool name |
-| PreToolUse | Bash, Monitor | run_name_gate.py | Tool name, then command and description only for Bash. Monitor makes no decision. |
+| PreToolUse | Bash, Monitor | run_name_gate.py | Tool name, then command, description and `run_in_background` only for Bash. Monitor makes no decision. |
 | StopFailure | All | quota_limit_hook.py | Error category |
 | PreToolUse (installed by heavy_gate_setup.py) | Bash or Monitor | heavy_gate_hook.py | Tool name, then command only for Bash |
 
