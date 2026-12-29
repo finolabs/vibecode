@@ -26,12 +26,12 @@ SKILLS = ROOT / "skills"
 STARTUP_CEILINGS = {
     "model-invocable skill descriptions": 1239.7,    # 1,127
     "native agent descriptions (Claude Code)": 284.625,  # 258.75
-    "session_start.py stdout": 1074.7,               # 977
+    "session_start.py stdout": 1091.25,              # Includes the try-before-asking rule.
     "update_check.py stdout": 47.85,                 # 43.5
     "metrics_hook.py startup stdout (Claude Code)": 0,
     "metrics_hook.py --host codex startup stdout": 0,
     "proof_nudge.py start stdout (Claude Code)": 0,
-    "rules/AGENTS.md (Antigravity)": 853.325,        # 775.75
+    "rules/AGENTS.md (Antigravity)": 886.75,        # 775.75
 }
 SUBTOTAL_CEILINGS = {
     "Claude Code session start": 2646.875,  # 2,406.25
@@ -83,7 +83,7 @@ HOOK_CEILINGS = {
 # Task scenarios (spec "Task scenarios"): files under skills/ counted once per path; SKILL.md counts its body.
 SCENARIOS = {
     # Measured with the Markdown role, release scale and test scope guidance.
-    "small fix through coding-router": (6735.75, [
+    "small fix through coding-router": (6807.0, [
         "coding-router/SKILL.md",
         "coding-router/references/proportion.md",
         "coding-router/references/workflows/none.md",
@@ -92,7 +92,7 @@ SCENARIOS = {
     ]),
     # Combined 5-hour routing, handover, and host-role guidance.
     # Measured with the release scale, light-unit merge authority and host Markdown guidance.
-    "delegated code review through delegate, then review-gate": (44413.25, [
+    "delegated code review through delegate, then review-gate": (44493.0, [
         "delegate/SKILL.md",
         "delegate/references/entry.md",
         "delegate/references/delegation-mode.md",
@@ -131,7 +131,7 @@ CONDITIONAL_CEILINGS = {
     "coding-router/references/workflows/speckit.md": 1891.725,    # 1,719.75
     "coding-router/references/workflows/mattpocock.md": 724.25,  # Measured with the Markdown role.
     "coding-router/references/workflows/superpowers.md": 661.0,  # Measured with the Markdown role.
-    "coding-router/references/decisions.md": 187,                 # 170
+    "coding-router/references/decisions.md": 217.75,              # Includes the reason for an owner task.
     "coding-router/references/checkpoint.md": 269.775,            # 245.25
     "coding-router/references/pr-marker.md": 411.125,             # 373.75
     "verify/references/checks.md": 2578.675,
@@ -360,7 +360,7 @@ class TokenBudgetTest(unittest.TestCase):
     def test_compaction_with_five_saved_outputs_fits_the_stored_output_ceiling(self):
         event = {"source": "compact", "session_id": "00000000-0000-4000-8000-000000000001"}
         # At 5627b4cd, a 59-character command path fit five rows and a 99-character path fit three.
-        for directory_width, row_count, ceiling in ((40, 5, 1095.5), (80, 3, 1096.0)):
+        for directory_width, row_count, ceiling in ((40, 5, 1183.25), (80, 3, 1183.75)):
             output_store = Path("/fixture") / ("x" * directory_width) / "output_store.py"
             command_path = output_store.with_name("output.py")
             with self.subTest(command_path_length=len(str(command_path))):

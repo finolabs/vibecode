@@ -4,6 +4,10 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 ## [Unreleased]
 
+### Added
+
+- Agents are told to try setup, runs and tests themselves or delegate them before asking you, and to give a reason for any task marked as yours. This is a rule agents follow, not a lock.
+
 ### Fixed
 
 - The run-name gate now checks delegated launches in Claude Code's desktop app and other Code Mode sessions.

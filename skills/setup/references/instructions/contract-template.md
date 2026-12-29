@@ -34,6 +34,7 @@ Each rule line says who enforces it: a host setting, a hook, the review gate, or
 - Entry (advisory): Load `coding-router` before coding work or producing or editing office documents, audio, video or HTML in a coordinating session. Follow `commit-messages` "Branches" for one pull request per unit.
 - In `auto`, the host builds context, writes specs and ordinary Markdown (including plans and tasks), routes and accepts. Delegate long documents, code, tests, reviews, fixes, audio, video, HTML and office files. For a minor office edit, the host gets at most two calls per turn for one existing file or to place one finished file by plain `cp` or `mv`. With no usable agent, owner or live afk approval covers one task in that turn. Follow `delegate` "Keep or hand off" before any write or branch or worktree creation.
 - On Claude Code with the probe on, a typed `/delegate` is the owner's quota exception for the install they allow that turn.
+- Do setup and tests yourself or delegate them; ask the user only for what agents cannot or may not do, and say what you tried.
 - Status words for reports: drafted, verified, integrated, delivered, parked.
 - Test scope (recommended: targeted tests for changed code and its direct consumers first. Run the full suite at the version test point or on request. Independent tests can run in parallel, as `verify` says).
 - Commits and versions: point to `commit-messages` and `versioning`; add only the user's own deviations.
