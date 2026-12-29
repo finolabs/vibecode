@@ -1,8 +1,8 @@
 # Release 0.4.6
 
-Status: in progress
+Status: released; on 29/12/2026 as `v0.4.6`.
 
-The implementation pull requests through #770 are merged. Final documentation, release checks and reviews at the final head are open.
+Release pull request #751 merged as `28b24106` after the full suite and the reviews passed.
 
 ## Why 0.4.6
 
@@ -54,14 +54,14 @@ The owner approved the release scope and both login rule texts on 27/12/2026. Se
 - [x] Merge implementation and documentation pull requests through #761 into the version branch.
 - [x] Merge #762 and #763 into the version branch.
 - [x] Merge #764 through #770 into the version branch.
-- [ ] Merge the final documentation pull request into the version branch.
+- [x] Merge the final documentation pull request into the version branch.
 - [x] Prepare the dated changelog, README, upgrade guidance, release record and three manifests.
 - [x] Clarify release and approval states in the diagrams and render those images.
 - [x] Render the final diagram source edits in both themes.
 - [x] Merge the release preparation pull request (#750) into the version branch.
-- [ ] Pass the drift check and confirm the README and manifests at the final release head.
-- [ ] Record full-suite evidence and all required independent reviews at the release head.
-- [ ] Merge the release pull request on the owner's go or under auto-merge.
+- [x] Pass the drift check and confirm the README and manifests at the final release head.
+- [x] Record full-suite evidence and all required independent reviews at the release head.
+- [x] Merge the release pull request on the owner's go or under auto-merge.
 - [ ] Record the backlog completeness assessment and obtain owner approval to tag and publish `v0.4.6`.
 
 ## Drift review

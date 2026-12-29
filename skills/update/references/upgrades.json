@@ -968,6 +968,13 @@
         {"id": "0.4.6/claude-login-retry", "kind": "info", "text": "Claude can renew and retry. Desktop title refused? Queue one for next prompt. FNL_SESSION_TITLE=off."},
         {"id": "0.4.6/review-quota", "kind": "info", "text": "Update all installs together. 0.4.5 reads a 0.4.6 quota wait as damaged and delays every install 30 minutes."}
       ]
+    },
+    {
+      "version": "0.4.7",
+      "items": [
+        {"id": "0.4.7/afk-authority", "kind": "info", "text": "/afk start: repositories you tick get full authority, so name limits. Publishing needs a yes (a rule, not a lock)."},
+        {"id": "0.4.7/afk-overlay", "kind": "setup", "text": "Old AGENTS.afk.md stays until /setup afk reruns there.", "setup": "/setup afk"}
+      ]
     }
   ]
 }
