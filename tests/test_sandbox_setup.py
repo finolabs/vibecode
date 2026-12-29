@@ -209,9 +209,49 @@ class SandboxSetupTest(SandboxFixture):
                            # What host.md would read back as something else.
                            *((('--extra-read-denied', f'/a{text}'), 'literal absolute')
                              for text in (' ', '\u2028## Other', '\x85- x', '\xa0', '<!--b', '-->b')),
-                           (('--extra-writable', str(self.home)), 'writable path too wide')):
+                           (('--extra-writable', str(self.root)), 'writable path too wide')):
             with self.subTest(args=args):
                 self.assert_refused('preview', '--on', *args, says=says)
+
+    # The plugins folders: an older release that is still loaded would not deny writes there
+
+    PLUGINS = '--extra-writable cannot contain, be or lie in the plugins folder of a recorded Claude Code install'
+
+    def claude_install(self):
+        folder = self.base / 'installs/claudealt'
+        folder.mkdir(parents=True, mode=0o700)
+        return folder, ('## Quota probe\n\n- Quota probe: on\n- Date: 2026-12-03\n- Agents: claude\n'
+                        f'- Claude config: default: {self.home}/.claude\n- Claude config: alt: {folder}\n\n')
+
+    def test_an_extra_writable_folder_that_overlaps_a_plugins_folder_is_refused(self):
+        alt, quota = self.claude_install()
+        self.host.write_text(quota)
+        for folder in (self.home, self.home / '.claude', self.home / '.claude/plugins', self.home / '.claude/plugins/cache/x',
+                       alt.parent, alt, alt / 'plugins', alt / 'plugins/cache'):
+            with self.subTest(folder=str(folder.relative_to(self.base))):
+                error = self.assert_refused('preview', '--on', '--extra-writable', str(self.base / 'build'),
+                                            '--extra-writable', str(folder), says=self.PLUGINS)
+                self.assertNotIn(str(self.base), error)
+        self.assertEqual(self.rows('srt'), [])
+        for folder in (self.base / 'build', self.home / '.claude/plugins-old', alt.parent / 'claudealt-old'):
+            with self.subTest(accepted=str(folder.relative_to(self.base))):
+                self.preview('--on', '--extra-writable', str(folder))
+        self.preview('--on', '--extra-read-denied', str(alt / 'plugins'))
+
+    def test_apply_refuses_a_folder_that_an_install_recorded_after_the_preview_overlaps(self):
+        alt, quota = self.claude_install()
+        _, digest = self.preview('--on', '--extra-writable', str(alt.parent))
+        self.host.write_text(quota)
+        error = self.assert_refused('apply', '--digest', digest, '--yes', says=self.PLUGINS)
+        self.assertNotIn(str(self.base), error)
+
+    def test_a_recorded_overlapping_folder_can_be_removed_but_not_turned_on_again(self):
+        alt, quota = self.claude_install()
+        self.config(f'- Extra writable: {alt}\n', before=quota)
+        self.assert_refused('preview', '--on', '--extra-writable', str(alt), says=self.PLUGINS)
+        _, digest = self.preview('--remove')
+        self.assertEqual(self.run_setup('apply', '--digest', digest, '--yes')[0], 0)
+        self.assertNotIn('Extra writable', self.host.read_text())
 
     def test_outside_a_repository_and_on_an_unproved_platform_it_is_not_offered(self):
         os.chdir(self.base)
