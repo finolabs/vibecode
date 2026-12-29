@@ -1,8 +1,8 @@
 # Release 0.4.7
 
-Status: in progress
+Status: released; on 29/12/2026 as `v0.4.7`.
 
-The four changes are merged into `main`. The release checks are open.
+The four changes are merged into `main`. The owner approved tagging and publishing `v0.4.7` at `831b793f`.
 
 ## Why 0.4.7
 
@@ -29,7 +29,7 @@ These four pull requests went straight into `main`. Each had its own code and se
 - [ ] Pass the drift check and confirm the README and manifests at the final release head.
 - [ ] Record full-suite evidence and the required reviews at the release head.
 - [ ] Merge the release pull request on the owner's go or under auto-merge.
-- [ ] Record the backlog completeness assessment and obtain owner approval to tag and publish `v0.4.7`.
+- [x] Record the backlog completeness assessment and obtain owner approval to tag and publish `v0.4.7`.
 
 ## Not proven
 
