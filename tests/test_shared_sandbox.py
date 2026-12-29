@@ -499,6 +499,24 @@ class SharedSandboxTest(SandboxFixture):
         self.assertIn(str(self.home / '.gemini/settings.json'), agy['filesystem']['denyWrite'])
         self.assertIn(str(self.home / '.claude'), agy['filesystem']['denyRead'])
 
+    def test_every_run_is_denied_the_plugins_folder_of_each_recorded_claude_install(self):
+        alt = self.home / 'claudealt'
+        alt.mkdir(mode=0o700)
+        self.script(self.bin / 'claudealt', FAKE_AGENT)
+        folders = [str(self.home / '.claude/plugins'), str(alt / 'plugins')]
+        quota = ('## Quota probe\n\n- Quota probe: on\n- Date: 2026-12-03\n- Agents: claude\n'
+                 f'- Claude config: default: {self.home}/.claude\n- Claude config: alt: {alt}\n\n')
+        runs = (('codex', self.codex()), ('claude', [str(self.bin / 'claude'), '-p', 'a brief']),
+                ('claude', [str(self.bin / 'claudealt'), '-p', 'a brief']),
+                ('antigravity', [str(self.bin / 'agy'), '-p', 'a brief']))
+        for extra in ('', f'- Extra writable: {alt}\n', f'- Extra writable: {alt}/plugins/cache\n'):
+            self.config(extra, before=quota)
+            for family, command in runs:
+                with self.subTest(extra=extra, command=Path(command[0]).name):
+                    denied = self.policy(*command, family=family)['filesystem']['denyWrite']
+                    self.assertEqual([path for path in folders if path not in denied], [])
+        self.assertEqual(list(map(str, sp.plugin_folders(self.home))), folders)
+
     def agy_helper(self):
         folder = self.home / '.gemini/antigravity-cli/bin'
         folder.mkdir(parents=True)

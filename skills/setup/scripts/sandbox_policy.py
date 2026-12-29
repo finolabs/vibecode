@@ -475,6 +475,12 @@ def installs(family, home):
     return [home / DEFAULT_FOLDER[family], *(Path(folder) for folder in recorded.values() if folder)]
 
 
+def plugin_folders(home):
+    """The `plugins` folder of every recorded Claude Code install. No run of any family may write there, and the auto mode
+    rule accepts only a wrapper from there (`claude_rules_setup.auto_rule`): one list for both."""
+    return [folder / 'plugins' for folder in dict.fromkeys(installs('claude', home))]
+
+
 def shared_config(family, config, home):
     """The `config.toml` of another recorded Codex install that this install's own is a link to, or None. A run may read
     that one file; one that another user can write, or that has a second name, stays hidden with the rest."""
@@ -564,6 +570,7 @@ def policy(family, config, settings, home, root, found, temporary, dispatch=None
     # and anything below its name (`<name>/**` would deny the file itself).
     deny += [path / '*' for path in locks]
     deny += [config / name for name in WRITE_DENIED[family]]
+    deny += [folder for folder in plugin_folders(home) if folder not in deny]
     if receipt:
         # `srt` grants a path as a subtree; with nothing allowed below the pinned file the run can rewrite it but not
         # remove it or put a folder there (checked on srt 0.0.83: `<file>/**` would deny the file itself).
