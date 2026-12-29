@@ -2,12 +2,14 @@
 import hashlib
 import json
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from tests.data_root_fixture import account
 
@@ -51,8 +53,8 @@ class Fixture:
         self.host.write_text('\n'.join([*self.config, '', '## Sandbox', f'- Shared sandbox: {state}',
                                        '- srt: /synthetic/bin/srt, version 0.0.83', '']))
 
-    def invoke(self, *args):
-        return subprocess.run([sys.executable, '-I', str(SETUP), *args], cwd=self.home,
+    def invoke(self, *args, script=SETUP):
+        return subprocess.run([sys.executable, '-I', str(script), *args], cwd=self.home,
                               env=self.environment, capture_output=True, text=True, timeout=10)
 
     def preview(self, *args):
@@ -372,13 +374,74 @@ class AutoModeRuleTest(Fixture, unittest.TestCase):
         self.assertEqual(self.saved()['autoMode'], {'allow': 'malformed'})
         self.refused('preview', says='invalid arguments')
 
-    def test_malformed_auto_mode_settings_are_refused_untouched(self):
+    def test_adding_to_malformed_auto_mode_settings_is_refused_untouched(self):
         for value in (None, [], 'x', {'allow': None}, {'allow': {}}, {'allow': 'x'}, {'allow': ['x', 1]}):
             with self.subTest(value=value):
                 before = self.write({'autoMode': value})
-                for args in (self.ADD, ('remove',)):
-                    self.refused(*args, says='invalid auto mode')
+                self.refused(*self.ADD, says='invalid auto mode')
                 self.assertEqual(self.settings.read_bytes(), before)
+
+    def test_remove_takes_out_permissions_beside_malformed_auto_mode_settings(self):
+        for value in ('x', {'allow': 7}, None, {'allow': [self.RULE, 1], 'soft_deny': ['s']}):
+            with self.subTest(value=value):
+                self.write({'autoMode': value, 'permissions': {'allow': [OTHER, *self.expected('codex')]}})
+                output, digest = self.preview('remove')
+                self.assertIn('Remove: 2\n', output)
+                self.assertIn('The auto mode settings are invalid and were not checked.\n', output)
+                self.assertNotIn('Remove from autoMode.allow', output)
+                self.apply(digest)
+                self.assertEqual(self.saved(), {'autoMode': value, 'permissions': {'allow': [OTHER]}})
+
+    def test_apply_refuses_a_change_saved_after_its_first_read(self):
+        # In process, so the account fixture supplies the synthetic home.
+        sys.path.insert(0, str(SETUP.parent))
+        self.addCleanup(sys.path.remove, str(SETUP.parent))
+        import claude_rules_setup as setup
+        read = setup.cs.read_target
+        for change in ('{"model": "saved in between"}', 'mode'):
+            with self.subTest(change=change):
+                before = self.write(self.original)
+                self.settings.chmod(0o600)
+                _, digest = self.preview(*self.ADD)
+                calls = []
+
+                def changing(folder, name):
+                    result = read(folder, name)
+                    if not calls:
+                        self.settings.chmod(0o640) if change == 'mode' else self.settings.write_text(change)
+                    calls.append(name)
+                    return result
+
+                with mock.patch.object(setup.cs, 'read_target', changing):
+                    with self.assertRaisesRegex(setup.cs.Refusal, 'target changed; preview again'):
+                        setup.apply(digest, True)
+                self.assertEqual(self.settings.read_text(), before.decode() if change == 'mode' else change)
+                self.assertEqual(self.settings.stat().st_mode & 0o777, 0o640 if change == 'mode' else 0o600)
+
+    def test_adding_warns_when_the_wrapper_sits_in_a_git_checkout(self):
+        line = ('The wrapper is inside a Git checkout: anyone who can change that checkout can change what this rule '
+                'lets start. An installed release avoids this.\n')
+        copy = self.home / 'plugin'
+        for name in ('setup', 'delegate'):
+            shutil.copytree(ROOT / 'skills' / name / 'scripts', copy / 'skills' / name / 'scripts',
+                            ignore=shutil.ignore_patterns('__pycache__'))
+        script = copy / 'skills/setup/scripts/claude_rules_setup.py'
+        marker = copy / '.git'
+        for kind in ('none', 'file', 'folder'):
+            with self.subTest(kind=kind):
+                if kind == 'file':
+                    marker.write_text('gitdir: /synthetic\n')
+                elif kind == 'folder':
+                    marker.unlink()
+                    marker.mkdir()
+                result = self.invoke(*self.ADD, script=script)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn('Add to autoMode.allow: ', result.stdout)
+                self.assertEqual(result.stdout.count(line), 0 if kind == 'none' else 1)
+        for args in (('preview', '--family', 'codex'), ('remove',)):
+            result = self.invoke(*args, script=script)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertNotIn('Git checkout', result.stdout)
 
     def test_auto_rule_digest_binds_the_rule(self):
         before = self.settings.read_bytes()
@@ -439,7 +502,8 @@ class AutoModeRuleTest(Fixture, unittest.TestCase):
                                          'soft_deny': [self.RULE]}, **permissions})
                 output, digest = self.preview('remove')
                 self.assertIn(f'Remove: {2 if permissions else 0}\n', output)
-                self.assertIn('Remove from autoMode.allow: 3\n', output)
+                self.assertIn("Remove from autoMode.allow: 3 (every rule with exactly this plugin's text, for any "
+                              'wrapper path, also one pasted by hand)\n', output)
                 self.assertNotIn('Launching', output)
                 self.apply(digest)
                 expected = {'autoMode': {'allow': ['$defaults', *near], 'soft_deny': [self.RULE]}}

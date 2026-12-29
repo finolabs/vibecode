@@ -60,6 +60,10 @@ def current_wrapper(for_default):
     return wrapper
 
 
+def in_checkout():
+    return any(os.path.lexists(parent / '.git') for parent in WRAPPER.resolve().parents)
+
+
 def rules(families, *, for_default=False):
     if not families or len(set(families)) != len(families) or any(f not in FAMILIES for f in families):
         raise cs.Refusal('choose each supported family once')
@@ -144,12 +148,19 @@ def change(raw, families, remove, *, install='claude', auto_mode=False, for_defa
             raise cs.Refusal('removal covers all dispatch families in this install')
         selected = [rule for rule in allow if dispatch_family(rule)]
         updated = [rule for rule in allow if not dispatch_family(rule)]
-        auto = auto_allow(data) or []
+        unchecked = False
+        try:
+            auto = auto_allow(data) or []
+        except cs.Refusal:  # The permissions must stay removable; the malformed value is kept.
+            auto, unchecked = [], True
         auto_selected = [rule for rule in auto if is_auto_rule(rule)]
         auto_updated = [rule for rule in auto if not is_auto_rule(rule)]
         notes.append(f'Remove: {len(selected)}')
         if auto_selected:
-            notes.append(f'Remove from autoMode.allow: {len(auto_selected)}')
+            notes.append(f"Remove from autoMode.allow: {len(auto_selected)} (every rule with exactly this plugin's "
+                         'text, for any wrapper path, also one pasted by hand)')
+        if unchecked:
+            notes.append('The auto mode settings are invalid and were not checked.')
     else:
         selected = rules(families, for_default=for_default) if families or not auto_mode else []
         added = [rule for rule in selected if rule not in allow]
@@ -169,6 +180,9 @@ def change(raw, families, remove, *, install='claude', auto_mode=False, for_defa
             if auto_selected[0] not in auto_updated:
                 auto_updated = auto_updated + auto_selected
                 notes.append('Add to autoMode.allow: ' + auto_selected[0])
+                if in_checkout():
+                    notes.append('The wrapper is inside a Git checkout: anyone who can change that checkout can change '
+                                 'what this rule lets start. An installed release avoids this.')
     # Bind the exact selection without copying a potentially settings-sized list into the plan.
     selection = cs.digest([selected, auto_selected])
     if updated == allow and auto_updated == auto:
@@ -243,6 +257,9 @@ def apply(value, yes):
                     stream.write(raw)
                     stream.flush()
                     os.fsync(stream.fileno())
+            # Narrows the window for a change saved since the first read; the host takes no lock, so it stays open.
+            if cs.read_target(folder, path.name) != (raw, mode):
+                raise cs.Refusal('target changed; preview again')
             cs.write_target(folder, path.name, new, mode & 0o600)
         os.unlink('preview.json', dir_fd=state)
         os.fsync(state)
