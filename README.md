@@ -487,9 +487,9 @@ The [0.2.0 changes](CHANGELOG.md#020---2026-11-08) include [review roles, the na
 
 Release 0.4.7 ([release record](docs/specs/release-0.4.7.md)):
 
-- **Away mode authority.** `/afk start` gives each repository you tick full authority by default and asks only what to forbid there. Agents take the next backlog item when their list ends.
-- **Publishing while away.** A package, public release or post, or a tag or deploy that causes one, waits for your yes recorded in the lease. Run `/setup afk` again to refresh an `AGENTS.afk.md` overlay you approved earlier.
-- **No questions while away.** On Claude Code, the desktop app's next-step box cannot ask you a question during a lease. A recap alone still appears.
+- **Away mode authority.** `/afk start` gives each repository you tick full authority by default and asks only what to forbid there. Agents take the next backlog item when their list ends. Repository instructions and the host's own rules still apply to merges, deploys and tags there.
+- **Publishing while away.** A package, public release or post, or a tag or deploy that causes one, waits for your yes recorded in the lease. This is a rule agents follow, not a lock. Run `/setup afk` again to refresh an `AGENTS.afk.md` overlay you approved earlier.
+- **Next-step box while away.** During a lease on Claude Code, the question hook also denies the desktop app's next-step box when it carries a question or answer buttons; a recap alone passes. The box still appears if the hook is off or fails.
 - **Review posting.** A reviewer that cannot write files can pass its report straight to the posting command.
 
 Release 0.4.6 ([release record](docs/specs/release-0.4.6.md)):

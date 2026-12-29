@@ -8,7 +8,7 @@ The four changes are merged into `main`. The release checks are open.
 
 - **Stop asking what the owner already gave.** `/afk start` now treats a ticked repository as having full authority: agents merge, deploy and tag when the gates pass, and take more work from the backlog. You name only what to forbid.
 - **Keep publishing in your hands.** A package, public release or post, or a tag or deploy that causes one, still needs your yes recorded in the lease. This is a rule agents follow; `afk.py check` does not enforce it.
-- **No questions while you are away.** The Claude Code desktop wrap-up box could still ask you something. The question gate now denies that.
+- **The wrap-up box while you are away.** The Claude Code desktop wrap-up box could still ask you something. During a lease on Claude Code, the question hook now also denies that box when it carries a question or answer buttons; a recap alone passes.
 - **Post a review without a draft file.** A reviewer that cannot write files can pipe its report to the posting command.
 
 ## Pull requests
@@ -18,7 +18,7 @@ These four pull requests went straight into `main`. Each had its own code and se
 | PR | Merge | What users see |
 | --- | --- | --- |
 | #772 | `79293d77` | A reviewer that cannot write files can pass its report straight to the posting command. |
-| #773 | `c8e0db10` | During a lease on Claude Code, a desktop wrap-up with a question or answer buttons is denied. |
+| #773 | `c8e0db10` | During a lease on Claude Code, the question hook also denies a desktop wrap-up with a question or answer buttons; a recap alone passes. |
 | #774 | `96eae78b` | A ticked repository has full authority by default; publishing needs a recorded yes; an empty queue is refilled from the backlog. |
 | #775 | `5061bffc` | The `/setup` texts name the publishing exception, and the overlay draft keeps publishing rules. |
 
