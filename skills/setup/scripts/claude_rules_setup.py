@@ -9,6 +9,7 @@ import json
 import os
 from pathlib import Path
 import re
+import stat
 import sys
 import time
 
@@ -23,6 +24,7 @@ from agy_rules_setup import backup_name
 
 STATE = 'state/claude-rules-setup'
 WRAPPER = Path(__file__).resolve().parents[3] / 'skills/delegate/scripts/delegate_env.py'
+PLUGIN = Path(os.path.abspath(__file__)).parents[3]  # As it was started, so a link on the way still shows.
 FAMILIES = {'codex': ('codex', 'exec'), 'antigravity': ('agy', '-p')}
 PLAIN = re.compile(r'/[A-Za-z0-9._/-]+')
 DEFAULTS = '$defaults'  # Keeps the host's built-in rules in an auto mode list.
@@ -60,10 +62,6 @@ def current_wrapper(for_default):
     return wrapper
 
 
-def in_checkout():
-    return any(os.path.lexists(parent / '.git') for parent in WRAPPER.resolve().parents)
-
-
 def rules(families, *, for_default=False):
     if not families or len(set(families)) != len(families) or any(f not in FAMILIES for f in families):
         raise cs.Refusal('choose each supported family once')
@@ -92,11 +90,20 @@ def dispatch_family(rule):
     return None
 
 
-def auto_rule(*, for_default=False):
-    wrapper = current_wrapper(for_default)
-    if in_checkout():  # A delegated run may change a checkout, and the rule outlasts the hooks that guard it.
-        raise cs.Refusal('the wrapper sits in a Git checkout; run setup from an installed release to add the auto '
-                         'mode rule')
+def auto_rule(*, for_default=False, plugin=None):
+    """The rule for this wrapper. It outlasts the hooks that guard the wrapper, so nothing that a delegated run or
+    another user could have rewritten gets one: the same check as for `srt`, with the plugin folder as its package."""
+    wrapper, plugin = current_wrapper(for_default), plugin or PLUGIN
+    try:
+        # Without a recorded sandbox (--for-default) there are no extra folders yet; apply checks again with it on.
+        sandbox = sandbox_policy.machine_settings.sandbox(environment=False) or {'writable': []}
+        if plugin / 'skills/delegate/scripts/delegate_env.py' != wrapper:
+            raise ValueError('a link, not the file itself')
+        sandbox_policy.check_file(wrapper, plugin,
+                                  sandbox_policy.every_writable(sandbox, dr.account_home(), dr.consent_root()))
+    except (OSError, ValueError, TypeError):  # TypeError: an invalid data root is None.
+        raise cs.Refusal('the wrapper is not in a protected installed release; run setup from one to add the auto '
+                         'mode rule') from None
     return AUTO_RULE.format(wrapper=wrapper)
 
 
@@ -261,7 +268,16 @@ def apply(value, yes):
 
             def unchanged():
                 # The host takes no lock, so a change saved between this comparison and the rename is still lost.
-                if cs.read_target(folder, path.name) != (raw, mode):
+                try:
+                    current, info = dr.read_file_stat(folder, path.name, cs.LIMIT)
+                    named = os.stat(path.name, dir_fd=folder, follow_symlinks=False)
+                except FileNotFoundError:
+                    same = raw is None
+                else:  # The name must still be the file that gave the bytes, unchanged since it was opened.
+                    same = (current == raw and stat.S_IMODE(info.st_mode) == mode
+                            and (info.st_dev, info.st_ino, info.st_ctime_ns)
+                            == (named.st_dev, named.st_ino, named.st_ctime_ns))
+                if not same:
                     raise cs.Refusal('target changed; preview again')
 
             cs.write_target(folder, path.name, new, mode & 0o600, unchanged)

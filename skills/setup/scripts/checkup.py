@@ -1775,12 +1775,13 @@ def dispatch_rule_evidence(claude_home, sandbox):
         stale += len(found) - matches
         if family in present and not matches:
             missing.append(family)
-    auto_current = 0
-    if auto and sandbox == 'on':
+    auto_rule = None
+    if auto is not None and sandbox == 'on':
         try:
-            auto_current = auto.count(setup.auto_rule())
+            auto_rule = setup.auto_rule(plugin=Path(os.path.abspath(__file__)).parents[3])
         except (OSError, ValueError, RuntimeError):
-            pass  # No current rule can be generated.
+            pass  # No current rule can be generated, as for a wrapper that a delegated run could change.
+    auto_current = (auto or []).count(auto_rule)
     auto_stale = len(auto or ()) - auto_current
     reason = f'{current} current, {stale} stale'
     if auto:
@@ -1788,7 +1789,7 @@ def dispatch_rule_evidence(claude_home, sandbox):
     elif auto is None:
         reason += '. Auto mode rule: unverified (invalid settings)'
     elif sandbox == 'on':
-        how = ('only an installed release can add it, not this Git checkout' if setup.in_checkout() else
+        how = ('only a protected installed release can add it, not this folder' if auto_rule is None else
                '/setup delegation adds it, except for a gateway')
         reason += f'. Auto mode rule: missing (optional; {how})'
     if stale or auto_stale:

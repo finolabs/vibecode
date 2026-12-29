@@ -53,9 +53,9 @@ class Fixture:
                                 f'- Resolved digest {name}: {digest}'])
         self.record('on')
 
-    def record(self, state):
+    def record(self, state, *extra):
         self.host.write_text('\n'.join([*self.config, '', '## Sandbox', f'- Shared sandbox: {state}',
-                                       '- srt: /synthetic/bin/srt, version 0.0.83', '']))
+                                       '- srt: /synthetic/bin/srt, version 0.0.83', *extra, '']))
 
     def invoke(self, *args):
         return subprocess.run([sys.executable, '-I', str(self.SETUP), *args], cwd=self.home,
@@ -312,11 +312,13 @@ class AutoModeRuleTest(Fixture, unittest.TestCase):
             'the wrapper runs them inside its shared sandbox. It does not cover starting these agents without the '
             'wrapper, credentials, permission settings, pushes, merges, deployments or publishing.')
     ADD = ('preview', '--auto-mode-rule')
-    CHECKOUT = 'the wrapper sits in a Git checkout; run setup from an installed release to add the auto mode rule'
+    UNPROTECTED = ('the wrapper is not in a protected installed release; run setup from one to add the auto mode '
+                   'rule\n')
+    KINDS = ('git file', 'git folder', 'writable folder', 'link', 'wrapper mode', 'package mode')
 
     @classmethod
     def setUpClass(cls):
-        """The rule is refused inside a checkout, so these tests run a copy that stands for an installed release."""
+        """The rule needs a protected release, so these tests run a copy that stands for an installed one."""
         temporary = tempfile.TemporaryDirectory()
         cls.addClassCleanup(temporary.cleanup)
         cls.plugin = Path(temporary.name).resolve() / 'plugin'
@@ -334,21 +336,41 @@ class AutoModeRuleTest(Fixture, unittest.TestCase):
         sys.path.insert(0, str(SETUP.parent))
         self.addCleanup(sys.path.remove, str(SETUP.parent))
         import claude_rules_setup as setup
-        patch = mock.patch.object(setup, 'WRAPPER', self.WRAPPER)
-        patch.start()
-        self.addCleanup(patch.stop)
+        for name, value in (('WRAPPER', self.WRAPPER), ('PLUGIN', self.plugin)):
+            patch = mock.patch.object(setup, name, value, create=True)
+            patch.start()
+            self.addCleanup(patch.stop)
         return setup
 
     @contextmanager
-    def checkout(self, kind):
-        """Mark the copy as a checkout, with a `.git` file at its root or a `.git` folder further up."""
+    def unprotected(self, kind):
+        """Break one condition of a protected release, then restore it."""
         with self.subTest(kind=kind):
-            marker = (self.plugin if kind == 'file' else self.plugin.parent) / '.git'
-            marker.write_text('gitdir: /synthetic\n') if kind == 'file' else marker.mkdir()
+            if kind in ('git file', 'git folder'):  # At the copy's root, or a folder further up.
+                marker = (self.plugin if kind == 'git file' else self.plugin.parent) / '.git'
+                marker.write_text('gitdir: /synthetic\n') if kind == 'git file' else marker.mkdir()
+                undo = marker.unlink if kind == 'git file' else marker.rmdir
+            elif kind == 'writable folder':
+                self.record('on', f'- Extra writable: {self.plugin.parent}')
+                undo = lambda: self.record('on')
+            elif kind == 'link':
+                link = self.home / 'linked'
+                link.symlink_to(self.plugin)
+                self.SETUP, self.DOCTOR = link / SETUP.relative_to(ROOT), link / DOCTOR.relative_to(ROOT)
+
+                def undo():
+                    del self.SETUP, self.DOCTOR
+                    link.unlink()
+            else:
+                path = self.WRAPPER if kind == 'wrapper mode' else self.WRAPPER.with_name('ledger.py')
+                mode = path.stat().st_mode & 0o777
+                os.chown(path, -1, os.getgid())  # Not one of the system groups that macOS temporary folders may have.
+                path.chmod(mode | 0o020)
+                undo = lambda: path.chmod(mode)
             try:
                 yield
             finally:
-                marker.unlink() if kind == 'file' else marker.rmdir()
+                undo()
 
     def write(self, data):
         self.settings.write_text(json.dumps(data))
@@ -486,27 +508,51 @@ class AutoModeRuleTest(Fixture, unittest.TestCase):
                     self.assertEqual(self.settings.stat().st_mode & 0o777, 0o640)
                 self.assertEqual(list(self.default.glob('.compact-*')), [])
 
-    def test_adding_is_refused_when_the_wrapper_sits_in_a_git_checkout(self):
+    def test_apply_refuses_a_file_that_replaces_the_target_during_the_last_read(self):
+        setup = self.in_process()
+        read = os.read
+        self.settings.chmod(0o600)
+        _, digest = self.preview(*self.ADD)
+        text, replaced = '{"model": "saved in between"}', []
+
+        def replacing(descriptor, size):
+            data = read(descriptor, size)
+            if not replaced and list(self.default.glob('.compact-*')):
+                replaced.append(True)
+                other = self.default / 'other.json'
+                other.write_text(text)
+                other.chmod(0o600)
+                other.replace(self.settings)
+            return data
+
+        with mock.patch.object(setup.dr.os, 'read', replacing):
+            with self.assertRaisesRegex(setup.cs.Refusal, 'target changed; preview again'):
+                setup.apply(digest, True)
+        self.assertTrue(replaced)
+        self.assertEqual(self.settings.read_text(), text)
+        self.assertEqual(list(self.default.glob('.compact-*')), [])
+
+    def test_adding_is_refused_outside_a_protected_release(self):
         self.matrix(claudealt={'levels': [1, 5]})
         target = self.alt / 'settings.json'
         target.write_text(json.dumps(self.original))
         for install, path in (((), self.settings), (('--install', 'claudealt'), target)):
             before = path.read_bytes()
-            for kind in ('file', 'folder'):
-                with self.checkout(kind):
+            for kind in self.KINDS:
+                with self.unprotected(kind):
                     for extra in ((), ('--for-default',), ('--family', 'codex')):
-                        self.refused(*self.ADD, *install, *extra, says=self.CHECKOUT)
+                        self.refused(*self.ADD, *install, *extra, says=self.UNPROTECTED)
                     self.assertEqual(path.read_bytes(), before)
-            _, digest = self.preview(*self.ADD, *install)  # Previewed before the folder became a checkout.
-            for kind in ('file', 'folder'):
-                with self.checkout(kind):
-                    self.refused('apply', '--digest', digest, '--yes', says=self.CHECKOUT)
+            _, digest = self.preview(*self.ADD, *install)  # Previewed while the release was still protected.
+            for kind in self.KINDS:
+                with self.unprotected(kind):
+                    self.refused('apply', '--digest', digest, '--yes', says=self.UNPROTECTED)
                     self.assertEqual(path.read_bytes(), before)
                     self.assertEqual(list(path.parent.glob('*.bak-*')), [])
 
-    def test_a_checkout_still_adds_permissions_and_removes_both_kinds(self):
-        for kind in ('file', 'folder'):
-            with self.checkout(kind):
+    def test_an_unprotected_folder_still_adds_permissions_and_removes_both_kinds(self):
+        for kind in self.KINDS:
+            with self.unprotected(kind):
                 self.write({'autoMode': {'allow': ['$defaults', self.RULE]}, 'permissions': {'allow': [OTHER]}})
                 _, digest = self.preview('preview', '--family', 'codex')
                 self.apply(digest)
@@ -516,6 +562,22 @@ class AutoModeRuleTest(Fixture, unittest.TestCase):
                 self.assertIn('Remove from autoMode.allow: 1 ', output)
                 self.apply(digest)
                 self.assertEqual(self.saved(), {'autoMode': {'allow': ['$defaults']}, 'permissions': {'allow': [OTHER]}})
+
+    def test_a_release_in_the_plugin_cache_of_this_home_adds_the_rule(self):
+        release = self.default / 'plugins/cache/catalog/finolabs-vibecode/0.4.7'
+        shutil.copytree(self.plugin, release)
+        for name in ('skills/delegate/scripts/__pycache__/ledger.cpython-313.pyc', '.in_use/4242', '.installed'):
+            (release / name).parent.mkdir(exist_ok=True)
+            (release / name).write_text('synthetic')
+        self.SETUP, self.WRAPPER = release / SETUP.relative_to(ROOT), release / WRAPPER.relative_to(ROOT)
+        rule = self.TEXT.format(self.WRAPPER)
+        self.record('off')
+        output, _ = self.preview(*self.ADD, '--for-default')
+        self.assertIn(rule, output)
+        self.record('on', f'- Extra writable: {self.home / "scratch"}')
+        _, digest = self.preview(*self.ADD)
+        self.apply(digest)
+        self.assertEqual(self.saved(), {**self.original, 'autoMode': {'allow': ['$defaults', rule]}})
 
     def test_auto_rule_digest_binds_the_rule(self):
         before = self.settings.read_bytes()
@@ -618,18 +680,19 @@ class AutoModeRuleTest(Fixture, unittest.TestCase):
                 self.assertIn('4 current, 0 stale', reason)
                 self.assertIn(words, reason)
                 self.assertEqual('claude_rules_setup.py remove' in reason, status == 'warn')
-        for kind in ('file', 'folder'):
-            with self.checkout(kind):
+        for kind in self.KINDS:
+            with self.unprotected(kind):
                 self.write({'permissions': {'allow': allow}})
                 found, reason = row()
                 self.assertEqual(found, 'ok')
-                self.assertIn('missing (optional; only an installed release can add it, not this Git checkout)', reason)
+                self.assertIn('missing (optional; only a protected installed release can add it, not this folder)', reason)
                 self.assertNotIn('/setup delegation', reason)
                 self.write({'permissions': {'allow': allow}, 'autoMode': {'allow': [self.RULE]}})
                 found, reason = row()
                 self.assertEqual(found, 'warn')
                 self.assertIn('4 current, 0 stale. Auto mode rule: 0 current, 1 stale', reason)
                 self.assertIn('claude_rules_setup.py remove', reason)
+        self.assertEqual(row()[0], 'ok')  # The same rule is current again once its folder is protected.
         self.record('off')
         self.write({'autoMode': {'allow': [self.RULE]}})
         found, reason = row()
