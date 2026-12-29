@@ -1,6 +1,6 @@
 # Release 0.4.6
 
-Status: released on 29/12/2026 as `v0.4.6`
+Status: released; on 29/12/2026 as `v0.4.6`.
 
 Release pull request #751 merged as `28b24106` after the full suite and the reviews passed.
 

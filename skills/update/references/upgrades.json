@@ -972,8 +972,8 @@
     {
       "version": "0.4.7",
       "items": [
-        {"id": "0.4.7/afk-authority", "kind": "info", "text": "/afk start gives ticked repositories full authority: name limits. Publishing needs your yes."},
-        {"id": "0.4.7/afk-overlay", "kind": "setup", "text": "An approved AGENTS.afk.md keeps old wording until you run /setup afk in that repository.", "setup": "/setup afk"}
+        {"id": "0.4.7/afk-authority", "kind": "info", "text": "/afk start: full authority, so name limits. Publishing needs a yes."},
+        {"id": "0.4.7/afk-overlay", "kind": "setup", "text": "Old AGENTS.afk.md stays until /setup afk reruns there.", "setup": "/setup afk"}
       ]
     }
   ]
