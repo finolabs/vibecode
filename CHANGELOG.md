@@ -11,7 +11,7 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 ### Changed
 
-- `afk` gives a selected repository full authority by default: it asks only what to forbid, asks about publishing once, and agents take the next backlog item when their list ends.
+- `afk` gives a selected repository full authority by default: it asks only what to forbid, asks about publishing once and parks it without your yes, and agents take the next backlog item when their list ends.
 
 ## [0.4.6] - 2026-12-28
 
