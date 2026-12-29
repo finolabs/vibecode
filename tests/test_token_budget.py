@@ -92,7 +92,7 @@ SCENARIOS = {
     ]),
     # Combined 5-hour routing, handover, and host-role guidance.
     # Measured with the release scale, light-unit merge authority and host Markdown guidance.
-    "delegated code review through delegate, then review-gate": (44493.0, [
+    "delegated code review through delegate, then review-gate": (44508.0, [
         "delegate/SKILL.md",
         "delegate/references/entry.md",
         "delegate/references/delegation-mode.md",

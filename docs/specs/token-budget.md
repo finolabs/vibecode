@@ -201,7 +201,7 @@ The 0.4.4 note on the Default setup raises the release scenario ceiling from 17,
 
 The 0.4.4 note on ledger cause words raises it from 17,248.5 to 17,284.25, after the note on additional installs was shortened. The combined delegated code review scenario measures 44,413.25 tokens, and its ceiling matches that measurement.
 
-The owner-approved try-before-asking rule raises ceilings to the measured sizes: `session_start.py` stdout from 1,074.7 to 1,091.25 (with the output-health warning), the Antigravity `rules/AGENTS.md` from 853.325 to 886.75, the small fix scenario from 6,735.75 to 6,807.0, the delegated code review scenario from 44,413.25 to 44,493.0, `decisions.md` from 187 to 217.75, and the two compaction cases from 1,095.5 and 1,096.0 to 1,183.25 and 1,183.75. `COMPACT_CHAR_LIMIT` grows by the 351 characters of the new line, from 4,350 to 4,701, so the stored-output list keeps its rows.
+The owner-approved try-before-asking rule raises ceilings to the measured sizes: `session_start.py` stdout from 1,074.7 to 1,091.25 (with the output-health warning), the Antigravity `rules/AGENTS.md` from 853.325 to 886.75, the small fix scenario from 6,735.75 to 6,807.0, the delegated code review scenario from 44,413.25 to 44,508.0, `decisions.md` from 187 to 217.75, and the two compaction cases from 1,095.5 and 1,096.0 to 1,183.25 and 1,183.75. `COMPACT_CHAR_LIMIT` grows by the 351 characters of the new line, from 4,350 to 4,701, so the stored-output list keeps its rows.
 
 With the 0.4.4 matrix default upgrade notes in the same release entry, the combined release scenario measures 17,391.75 tokens. Its ceiling matches that measurement.
 
