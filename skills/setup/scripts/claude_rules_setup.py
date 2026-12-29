@@ -93,7 +93,11 @@ def dispatch_family(rule):
 
 
 def auto_rule(*, for_default=False):
-    return AUTO_RULE.format(wrapper=current_wrapper(for_default))
+    wrapper = current_wrapper(for_default)
+    if in_checkout():  # A delegated run may change a checkout, and the rule outlasts the hooks that guard it.
+        raise cs.Refusal('the wrapper sits in a Git checkout; run setup from an installed release to add the auto '
+                         'mode rule')
+    return AUTO_RULE.format(wrapper=wrapper)
 
 
 AUTO_WRITTEN = re.compile(PLAIN.pattern.join(map(re.escape, AUTO_RULE.split('{wrapper}'))))
@@ -168,8 +172,8 @@ def change(raw, families, remove, *, install='claude', auto_mode=False, for_defa
         notes += ['Add: ' + rule for rule in added]
         auto = auto_updated = auto_selected = []
         if auto_mode:
-            refuse_gateway(install)
             auto_selected = [auto_rule(for_default=for_default)]
+            refuse_gateway(install)
             auto = auto_allow(data)
             if auto is None:
                 notes.append(f'Create autoMode.allow with "{DEFAULTS}", which keeps the host\'s built-in rules.')
@@ -180,9 +184,6 @@ def change(raw, families, remove, *, install='claude', auto_mode=False, for_defa
             if auto_selected[0] not in auto_updated:
                 auto_updated = auto_updated + auto_selected
                 notes.append('Add to autoMode.allow: ' + auto_selected[0])
-                if in_checkout():
-                    notes.append('The wrapper is inside a Git checkout: anyone who can change that checkout can change '
-                                 'what this rule lets start. An installed release avoids this.')
     # Bind the exact selection without copying a potentially settings-sized list into the plan.
     selection = cs.digest([selected, auto_selected])
     if updated == allow and auto_updated == auto:
@@ -257,10 +258,13 @@ def apply(value, yes):
                     stream.write(raw)
                     stream.flush()
                     os.fsync(stream.fileno())
-            # Narrows the window for a change saved since the first read; the host takes no lock, so it stays open.
-            if cs.read_target(folder, path.name) != (raw, mode):
-                raise cs.Refusal('target changed; preview again')
-            cs.write_target(folder, path.name, new, mode & 0o600)
+
+            def unchanged():
+                # The host takes no lock, so a change saved between this comparison and the rename is still lost.
+                if cs.read_target(folder, path.name) != (raw, mode):
+                    raise cs.Refusal('target changed; preview again')
+
+            cs.write_target(folder, path.name, new, mode & 0o600, unchanged)
         os.unlink('preview.json', dir_fd=state)
         os.fsync(state)
     print('Claude dispatch rules saved.' if new != raw else 'No change.')

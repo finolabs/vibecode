@@ -1,6 +1,7 @@
 """Claude dispatch permissions use the selected account, a reviewed plan and a closed family list."""
 import hashlib
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -8,6 +9,7 @@ import sys
 import tempfile
 import time
 import unittest
+from contextlib import contextmanager
 from pathlib import Path
 from unittest import mock
 
@@ -21,6 +23,8 @@ OTHER = 'Bash(synthetic-tool --quiet)'
 
 
 class Fixture:
+    SETUP, DOCTOR, WRAPPER = SETUP, DOCTOR, WRAPPER
+
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
@@ -53,8 +57,8 @@ class Fixture:
         self.host.write_text('\n'.join([*self.config, '', '## Sandbox', f'- Shared sandbox: {state}',
                                        '- srt: /synthetic/bin/srt, version 0.0.83', '']))
 
-    def invoke(self, *args, script=SETUP):
-        return subprocess.run([sys.executable, '-I', str(script), *args], cwd=self.home,
+    def invoke(self, *args):
+        return subprocess.run([sys.executable, '-I', str(self.SETUP), *args], cwd=self.home,
                               env=self.environment, capture_output=True, text=True, timeout=10)
 
     def preview(self, *args):
@@ -72,12 +76,13 @@ class Fixture:
 
     def expected(self, family):
         child = "codex exec" if family == "codex" else "agy -p"
-        start = f"Bash(python3 -I {WRAPPER} --family {family} --dispatch-id * "
+        start = f"Bash(python3 -I {self.WRAPPER} --family {family} --dispatch-id * "
         return [start + cap + "-- " + child + " *)" for cap in ("", "--hard-cap-minutes * ")]
 
 
 class ClaudeRulesSetupTest(Fixture, unittest.TestCase):
-    NO_AUTO_RULE = '. Auto mode rule: missing (optional; /setup delegation adds it, except for a gateway)'
+    # The words in brackets depend on whether these tests run in a checkout; AutoModeRuleTest covers both.
+    NO_AUTO_RULE = r'\. Auto mode rule: missing \(optional; [^)]+\)'
 
     def test_documented_headless_forms_match_the_previewed_rules(self):
         output, _ = self.preview('preview', '--family', 'codex', '--family', 'antigravity')
@@ -277,14 +282,14 @@ class ClaudeRulesSetupTest(Fixture, unittest.TestCase):
 
         evidence = row()
         self.assertEqual(evidence['status'], 'warn')
-        self.assertEqual(evidence['reason'],
-                         '0 current, 0 stale' + self.NO_AUTO_RULE +
-                         '. No current rule for antigravity, codex. Run /setup delegation.')
+        self.assertRegex(evidence['reason'],
+                         '^0 current, 0 stale' + self.NO_AUTO_RULE +
+                         r'\. No current rule for antigravity, codex\. Run /setup delegation\.$')
         _, digest = self.preview('preview', '--family', 'codex', '--family', 'antigravity')
         self.apply(digest)
         evidence = row()
         self.assertEqual(evidence['status'], 'ok')
-        self.assertEqual(evidence['reason'], '4 current, 0 stale' + self.NO_AUTO_RULE)
+        self.assertRegex(evidence['reason'], '^4 current, 0 stale' + self.NO_AUTO_RULE + '$')
         data = json.loads(self.settings.read_bytes())
         current = data['permissions']['allow'][-1]
         stale = current.replace(str(WRAPPER), str(self.home / 'old/delegate_env.py'))
@@ -300,14 +305,50 @@ class ClaudeRulesSetupTest(Fixture, unittest.TestCase):
 
 class AutoModeRuleTest(Fixture, unittest.TestCase):
     """The auto mode rule travels through the same preview, digest and backup as the dispatch permissions."""
-    RULE = (f'Launching the coding agents codex, claude and agy through the finolabs-vibecode wrapper `{WRAPPER}`, with '
+    TEXT = ('Launching the coding agents codex, claude and agy through the finolabs-vibecode wrapper `{}`, with '
             'a dispatch id from its ledger, is allowed for implementing, fixing, testing and reviewing, including an '
             'agent that posts its own review. This includes codex with `--dangerously-bypass-approvals-and-sandbox`, '
             'claude with its own sandbox off in `--settings`, and agy with `--dangerously-skip-permissions`, because '
             'the wrapper runs them inside its shared sandbox. It does not cover starting these agents without the '
             'wrapper, credentials, permission settings, pushes, merges, deployments or publishing.')
-    OWN = f'Launching codex through `{WRAPPER}` is fine on weekdays.'
     ADD = ('preview', '--auto-mode-rule')
+    CHECKOUT = 'the wrapper sits in a Git checkout; run setup from an installed release to add the auto mode rule'
+
+    @classmethod
+    def setUpClass(cls):
+        """The rule is refused inside a checkout, so these tests run a copy that stands for an installed release."""
+        temporary = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(temporary.cleanup)
+        cls.plugin = Path(temporary.name).resolve() / 'plugin'
+        for name in ('setup', 'delegate'):
+            shutil.copytree(ROOT / 'skills' / name / 'scripts', cls.plugin / 'skills' / name / 'scripts',
+                            ignore=shutil.ignore_patterns('__pycache__'))
+        cls.SETUP = cls.plugin / SETUP.relative_to(ROOT)
+        cls.DOCTOR = cls.plugin / DOCTOR.relative_to(ROOT)
+        cls.WRAPPER = cls.plugin / 'skills/delegate/scripts/delegate_env.py'
+        cls.RULE = cls.TEXT.format(cls.WRAPPER)
+        cls.OWN = f'Launching codex through `{cls.WRAPPER}` is fine on weekdays.'
+
+    def in_process(self):
+        """The script as a module, with the synthetic wrapper; the account fixture supplies the synthetic home."""
+        sys.path.insert(0, str(SETUP.parent))
+        self.addCleanup(sys.path.remove, str(SETUP.parent))
+        import claude_rules_setup as setup
+        patch = mock.patch.object(setup, 'WRAPPER', self.WRAPPER)
+        patch.start()
+        self.addCleanup(patch.stop)
+        return setup
+
+    @contextmanager
+    def checkout(self, kind):
+        """Mark the copy as a checkout, with a `.git` file at its root or a `.git` folder further up."""
+        with self.subTest(kind=kind):
+            marker = (self.plugin if kind == 'file' else self.plugin.parent) / '.git'
+            marker.write_text('gitdir: /synthetic\n') if kind == 'file' else marker.mkdir()
+            try:
+                yield
+            finally:
+                marker.unlink() if kind == 'file' else marker.rmdir()
 
     def write(self, data):
         self.settings.write_text(json.dumps(data))
@@ -393,10 +434,7 @@ class AutoModeRuleTest(Fixture, unittest.TestCase):
                 self.assertEqual(self.saved(), {'autoMode': value, 'permissions': {'allow': [OTHER]}})
 
     def test_apply_refuses_a_change_saved_after_its_first_read(self):
-        # In process, so the account fixture supplies the synthetic home.
-        sys.path.insert(0, str(SETUP.parent))
-        self.addCleanup(sys.path.remove, str(SETUP.parent))
-        import claude_rules_setup as setup
+        setup = self.in_process()
         read = setup.cs.read_target
         for change in ('{"model": "saved in between"}', 'mode'):
             with self.subTest(change=change):
@@ -418,30 +456,66 @@ class AutoModeRuleTest(Fixture, unittest.TestCase):
                 self.assertEqual(self.settings.read_text(), before.decode() if change == 'mode' else change)
                 self.assertEqual(self.settings.stat().st_mode & 0o777, 0o640 if change == 'mode' else 0o600)
 
-    def test_adding_warns_when_the_wrapper_sits_in_a_git_checkout(self):
-        line = ('The wrapper is inside a Git checkout: anyone who can change that checkout can change what this rule '
-                'lets start. An installed release avoids this.\n')
-        copy = self.home / 'plugin'
-        for name in ('setup', 'delegate'):
-            shutil.copytree(ROOT / 'skills' / name / 'scripts', copy / 'skills' / name / 'scripts',
-                            ignore=shutil.ignore_patterns('__pycache__'))
-        script = copy / 'skills/setup/scripts/claude_rules_setup.py'
-        marker = copy / '.git'
-        for kind in ('none', 'file', 'folder'):
-            with self.subTest(kind=kind):
-                if kind == 'file':
-                    marker.write_text('gitdir: /synthetic\n')
-                elif kind == 'folder':
-                    marker.unlink()
-                    marker.mkdir()
-                result = self.invoke(*self.ADD, script=script)
-                self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertIn('Add to autoMode.allow: ', result.stdout)
-                self.assertEqual(result.stdout.count(line), 0 if kind == 'none' else 1)
-        for args in (('preview', '--family', 'codex'), ('remove',)):
-            result = self.invoke(*args, script=script)
-            self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertNotIn('Git checkout', result.stdout)
+    def test_apply_refuses_a_change_saved_while_the_replacement_is_staged(self):
+        setup = self.in_process()
+        fsync = os.fsync
+        text = '{"model": "saved in between"}'
+        for args, change in ((self.ADD, text), (self.ADD, 'mode'), (self.ADD, 'new file'),
+                             (('remove',), text), (('remove',), 'mode')):
+            with self.subTest(args=args, change=change):
+                self.write({**self.original, 'autoMode': {'allow': [] if args == self.ADD else [self.RULE]}})
+                self.settings.chmod(0o600)
+                before = self.settings.read_text()
+                if change == 'new file':
+                    self.settings.unlink()
+                _, digest = self.preview(*args)
+                changed = []
+
+                def saving(descriptor):
+                    fsync(descriptor)
+                    if not changed and list(self.default.glob('.compact-*')):
+                        changed.append(True)
+                        self.settings.chmod(0o640) if change == 'mode' else self.settings.write_text(text)
+
+                with mock.patch.object(setup.cs.os, 'fsync', saving):
+                    with self.assertRaisesRegex(setup.cs.Refusal, 'target changed; preview again'):
+                        setup.apply(digest, True)
+                self.assertTrue(changed)
+                self.assertEqual(self.settings.read_text(), before if change == 'mode' else text)
+                if change == 'mode':
+                    self.assertEqual(self.settings.stat().st_mode & 0o777, 0o640)
+                self.assertEqual(list(self.default.glob('.compact-*')), [])
+
+    def test_adding_is_refused_when_the_wrapper_sits_in_a_git_checkout(self):
+        self.matrix(claudealt={'levels': [1, 5]})
+        target = self.alt / 'settings.json'
+        target.write_text(json.dumps(self.original))
+        for install, path in (((), self.settings), (('--install', 'claudealt'), target)):
+            before = path.read_bytes()
+            for kind in ('file', 'folder'):
+                with self.checkout(kind):
+                    for extra in ((), ('--for-default',), ('--family', 'codex')):
+                        self.refused(*self.ADD, *install, *extra, says=self.CHECKOUT)
+                    self.assertEqual(path.read_bytes(), before)
+            _, digest = self.preview(*self.ADD, *install)  # Previewed before the folder became a checkout.
+            for kind in ('file', 'folder'):
+                with self.checkout(kind):
+                    self.refused('apply', '--digest', digest, '--yes', says=self.CHECKOUT)
+                    self.assertEqual(path.read_bytes(), before)
+                    self.assertEqual(list(path.parent.glob('*.bak-*')), [])
+
+    def test_a_checkout_still_adds_permissions_and_removes_both_kinds(self):
+        for kind in ('file', 'folder'):
+            with self.checkout(kind):
+                self.write({'autoMode': {'allow': ['$defaults', self.RULE]}, 'permissions': {'allow': [OTHER]}})
+                _, digest = self.preview('preview', '--family', 'codex')
+                self.apply(digest)
+                self.assertEqual(self.saved()['permissions']['allow'], [OTHER, *self.expected('codex')])
+                output, digest = self.preview('remove')
+                self.assertIn('Remove: 2\n', output)
+                self.assertIn('Remove from autoMode.allow: 1 ', output)
+                self.apply(digest)
+                self.assertEqual(self.saved(), {'autoMode': {'allow': ['$defaults']}, 'permissions': {'allow': [OTHER]}})
 
     def test_auto_rule_digest_binds_the_rule(self):
         before = self.settings.read_bytes()
@@ -492,7 +566,7 @@ class AutoModeRuleTest(Fixture, unittest.TestCase):
         self.assertEqual(json.loads(target.read_text()), {'autoMode': {'allow': ['$defaults', self.RULE]}})
 
     def test_remove_takes_out_every_written_auto_rule_and_no_other(self):
-        stale = self.RULE.replace(str(WRAPPER), '/old/skills/delegate/scripts/delegate_env.py')
+        stale = self.RULE.replace(str(self.WRAPPER), '/old/skills/delegate/scripts/delegate_env.py')
         near = [self.OWN, self.RULE + ' Also on weekends.', self.RULE.replace('delegate_env.py', 'another.py'),
                 self.RULE.replace(' merges,', '')]
         self.record('off')
@@ -522,17 +596,17 @@ class AutoModeRuleTest(Fixture, unittest.TestCase):
 
     def test_doctor_tells_current_stale_and_missing_auto_rules_by_count(self):
         def row():
-            result = subprocess.run([sys.executable, '-I', str(DOCTOR), '--json'], cwd=self.home,
+            result = subprocess.run([sys.executable, '-I', str(self.DOCTOR), '--json'], cwd=self.home,
                                     env=self.environment, capture_output=True, text=True, timeout=10, check=True)
             rows = [entry for entry in json.loads(result.stdout)['setup'] if entry['check'] == 'claude dispatch rules']
-            for private in (str(WRAPPER), str(self.home), '/old', 'Launching', 'weekdays'):
+            for private in (str(self.WRAPPER), str(self.home), '/old', 'Launching', 'weekdays'):
                 self.assertNotIn(private, json.dumps(rows))
             return (rows[0]['status'], rows[0]['reason']) if rows else None
 
-        stale = self.RULE.replace(str(WRAPPER), '/old/delegate_env.py')
+        stale = self.RULE.replace(str(self.WRAPPER), '/old/delegate_env.py')
         allow = self.expected('antigravity') + self.expected('codex')
         for listed, status, words in (
-                ([self.OWN], 'ok', 'Auto mode rule: missing (optional'),
+                ([self.OWN], 'ok', 'missing (optional; /setup delegation adds it, except for a gateway)'),
                 ([self.OWN, self.RULE], 'ok', 'Auto mode rule: 1 current, 0 stale'),
                 ([self.RULE, stale, stale], 'warn', 'Auto mode rule: 1 current, 2 stale'),
                 ([stale], 'warn', 'Auto mode rule: 0 current, 1 stale'),
@@ -544,6 +618,18 @@ class AutoModeRuleTest(Fixture, unittest.TestCase):
                 self.assertIn('4 current, 0 stale', reason)
                 self.assertIn(words, reason)
                 self.assertEqual('claude_rules_setup.py remove' in reason, status == 'warn')
+        for kind in ('file', 'folder'):
+            with self.checkout(kind):
+                self.write({'permissions': {'allow': allow}})
+                found, reason = row()
+                self.assertEqual(found, 'ok')
+                self.assertIn('missing (optional; only an installed release can add it, not this Git checkout)', reason)
+                self.assertNotIn('/setup delegation', reason)
+                self.write({'permissions': {'allow': allow}, 'autoMode': {'allow': [self.RULE]}})
+                found, reason = row()
+                self.assertEqual(found, 'warn')
+                self.assertIn('4 current, 0 stale. Auto mode rule: 0 current, 1 stale', reason)
+                self.assertIn('claude_rules_setup.py remove', reason)
         self.record('off')
         self.write({'autoMode': {'allow': [self.RULE]}})
         found, reason = row()

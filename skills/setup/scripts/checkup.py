@@ -1788,7 +1788,9 @@ def dispatch_rule_evidence(claude_home, sandbox):
     elif auto is None:
         reason += '. Auto mode rule: unverified (invalid settings)'
     elif sandbox == 'on':
-        reason += '. Auto mode rule: missing (optional; /setup delegation adds it, except for a gateway)'
+        how = ('only an installed release can add it, not this Git checkout' if setup.in_checkout() else
+               '/setup delegation adds it, except for a gateway')
+        reason += f'. Auto mode rule: missing (optional; {how})'
     if stale or auto_stale:
         reason += '. Preview removal with claude_rules_setup.py remove (add --install <name> for a listed install).'
     if missing:

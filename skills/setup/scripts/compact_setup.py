@@ -596,7 +596,8 @@ def preview_project(project, tokens, clear_models=False, model=None, bands=None)
     print("Digest: " + value)
 
 
-def write_target(folder, name, raw, mode):
+def write_target(folder, name, raw, mode, check=None):
+    """Replace the target atomically; `check` runs right before the rename and refuses by raising."""
     temporary = ".compact-" + os.urandom(12).hex()
     fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=folder)
     try:
@@ -605,6 +606,8 @@ def write_target(folder, name, raw, mode):
             stream.write(raw)
             stream.flush()
             os.fsync(stream.fileno())
+        if check is not None:
+            check()
         os.replace(temporary, name, src_dir_fd=folder, dst_dir_fd=folder)
         os.fsync(folder)
     finally:
