@@ -139,7 +139,7 @@ Paths below are relative to the full plugin root. There are two agent definition
 | `scripts/output_cut_hook.py` | Claude Code and Antigravity hook for the opt-in Token saver; any failure keeps the whole output. |
 | `scripts/output_secrets.py` | Masks found secrets before output is stored. |
 | `scripts/output_store.py` | Private store of cut output: 8 MiB per output, 256 MiB in all, 24 hours. |
-| `scripts/run_name_gate.py` | Claude Code run-name gate: denies a `delegate_env.py` dispatch whose Bash description or stdout log name does not match its open ledger record; no decision on every other path. |
+| `scripts/run_name_gate.py` | Run-name gate for Claude Code, including the desktop app. Checks a direct dispatch's Bash description and applicable log name. Checks only the description for a background shell script launch with one literal id for an open run. |
 | `scripts/run_names.py` | The run label and slug shared by `ledger.py`, `delegate_env.py` and the run-name gate. |
 | `scripts/away_gate_hook.py` | Claude Code question gate: denies `AskUserQuestion`, and a wrap-up with a question or buttons, only for a repository covered by a live lease, never reads the question text, allows on every error. |
 | `scripts/afk_overlay.py` | The afk overlay reader, trust anchor and Git index check shared by session start, afk and the instruction writer; `status` prints its state for `/setup doctor`. |

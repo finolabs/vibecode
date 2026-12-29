@@ -8,6 +8,11 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 - `/setup` can add one auto mode rule to a Claude Code install, so auto mode may start codex, claude and agy through the plugin's wrapper without asking. It is added only while the shared sandbox is on, and never to an install recorded as a gateway. Default shows it in the shared sandbox row; Advanced asks separately. It is guidance to Claude Code's classifier, so a launch can still be denied, and it covers every repository. `claude_rules_setup.py remove` takes it out with the dispatch permissions, and `/setup doctor` reports a current, stale or missing rule.
 
+### Fixed
+
+- The run-name gate now checks delegated launches in Claude Code's desktop app and other Code Mode sessions.
+- A delegated run launched through a background shell script now needs the ledger label as its Bash description when the script receives one literal dispatch ID for an open run.
+
 ## [0.4.7] - 2026-12-29
 
 ### Changed

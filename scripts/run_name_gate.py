@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Claude Code PreToolUse run-name gate (docs/specs/run-names.md part C); every other path prints nothing, exit 0.
 
-It may deny one Bash call that dispatches `delegate_env.py` for an open ledger record when the call's description is
-not the record's label, or its stdout log is not named after the record's log stem. The command is read lexically in
-memory only: never expanded, run, stored, logged, printed or sent. It never prints an allow.
+It checks the ledger label of a direct dispatch or a background shell script launch with a literal dispatch id.
+Direct dispatches also get the log name check. The command is read lexically in memory only: never expanded, run,
+stored, logged, printed or sent. It never prints an allow.
 """
 
 import os
@@ -16,11 +16,13 @@ INPUT_LIMIT = 64 * 1024
 LEDGER_LIMIT = 4 * 1024 * 1024
 LABEL_LIMIT = 120
 DISPATCH_ID = re.compile(r'd[0-9]{8}-[0-9]{6}-[0-9a-f]{4}')
+ID_IN_CALL = DISPATCH_ID
 SLUG = re.compile(r'[a-z0-9]+(?:-[a-z0-9]+)*')
 ASSIGNMENT = re.compile(r'[A-Za-z_][A-Za-z0-9_]*=')
 VARIABLE_FD = re.compile(r'\{[A-Za-z_][A-Za-z0-9_]*\}')
 MESSAGE = ('Run-name gate: a delegated run must carry its ledger label as the Bash description and write its log '
            'under the ledger log stem (delegate references/loop.md step 4).')
+SCRIPT_SENTENCE = ' A call that does not start the run belongs in the foreground, or after the run has ended.'
 OPERATORS = ('&&', '||', ';;', '|&', '&>>', '&>', '>>', '<<<', '<<-', '<<', '<>', '>|', '>&', '<&',
              '>', '<', ';', '&', '|', '(', ')')
 SEPARATORS = {';', '&&', '||', '&', '|', '|&', '\n'}
@@ -28,10 +30,13 @@ REDIRECTS = {'>', '>>', '<', '<<<', '<>', '>|', '>&', '<&', '&>', '&>>'}
 RESERVED = {'if', 'then', 'else', 'elif', 'fi', 'while', 'until', 'for', 'do', 'done', 'case', 'esac', 'function',
             'select', '{', '}', '[[', ']]', '!', 'time', 'coproc'}
 PYTHON = {'python', 'python3'}
+SHELLS = {'bash', 'sh', 'zsh'}
+SHELL_FLAGS = re.compile(r'-[efilnuvx]+')
 INTERPRETER_FLAGS = {'-I', '-B', '-E', '-s', '-S', '-u', '-IB', '-BI'}
 WRAPPER_OPTIONS = ('--family', '--dispatch-id', '--hard-cap-minutes', '--claude-config-dir', '--codex-home',
                    '--brief-file', '--save-log')  # in order
 SAVED_LOG = object()
+SCRIPT_LAUNCH = object()
 FAMILIES = {'claude', 'codex', 'antigravity', 'zcode'}
 UNCERTAIN_TARGET = set('$`~*?[')
 
@@ -211,10 +216,9 @@ def literal_id(word):
     return raw
 
 
-def dispatch_command(command):
+def dispatch_command(commands):
     """(words, redirects, piped, script index) of the one simple command that runs `delegate_env.py`: prefix
     assignments, a Python interpreter with its options, then the script word. Uncertain otherwise."""
-    commands = simple_commands(tokens(command))
     found = [(words, redirects, piped, index) for words, redirects, piped in commands
              for index, word in enumerate(words) if word.base() == 'delegate_env.py']
     if len(found) != 1:
@@ -238,10 +242,53 @@ def valid_cap(word):
     return re.fullmatch(r'0*[0-9]{1,4}', raw) is not None and 1 <= int(raw) <= 1440
 
 
-def dispatch(command):
+def shell_script_args(words):
+    """Arguments of a literal shell-script form, or no arguments if the script position is unclear."""
+    position = 0
+    while position < len(words) and ASSIGNMENT.match(words[position].raw):
+        position += 1
+    if position == len(words):
+        return ()
+    executable = words[position]
+    position += 1
+    if executable.text.endswith('.sh'):
+        return words[position:]
+    if executable.base() not in SHELLS:
+        return ()
+    while position < len(words) and SHELL_FLAGS.fullmatch(words[position].text):
+        if 'n' in words[position].text:
+            return ()  # syntax check does not run the script
+        position += 1
+    if position < len(words) and words[position].text == '--':
+        position += 1
+    elif position < len(words) and words[position].text.startswith(('-', '+')):
+        return ()  # includes command-string and stdin modes
+    if position == len(words):
+        return ()
+    path = words[position].text
+    if not path or path == '-' or (not path.endswith('.sh') and UNCERTAIN_TARGET.intersection(path)):
+        return ()
+    return words[position + 1:]
+
+
+def dispatch(command, *, script_background=False):
     """(id, stdout) of the dispatch. stdout is a target Word, None for no redirect, SAVED_LOG for a wrapper-opened
-    file or Ellipsis for an uncertain target. Raise Uncertain when there is no single readable dispatch."""
-    words, redirects, piped, script = dispatch_command(command)
+    file, SCRIPT_LAUNCH for a background shell script, or Ellipsis for an uncertain target.
+    Raise Uncertain when there is no single readable launch."""
+    items = tokens(command)
+    commands = simple_commands(items)
+    if script_background and not any('delegate_env.py' in word.text for kind, word in items if kind == 'word'):
+        last = next((item for item in reversed(items) if item != ('op', '\n')), None)
+        if last in (('op', '&&'), ('op', '||'), ('op', '|'), ('op', '|&')):
+            raise Uncertain()  # an unfinished chain or pipeline
+        ids = set(ID_IN_CALL.findall(command))
+        if len(ids) == 1:
+            ident = next(iter(ids))
+            for words, _, _ in commands:
+                if any(word.text == ident and literal_id(word) == ident for word in shell_script_args(words)):
+                    return ident, SCRIPT_LAUNCH
+        raise Uncertain()
+    words, redirects, piped, script = dispatch_command(commands)
     ids = []
     for word in words[:script]:
         if not ASSIGNMENT.match(word.raw):
@@ -361,7 +408,7 @@ def refuse_constant(name):
 
 
 def ledger_record(ident):
-    """The open start record of `ident`, kept to the six fields the gate reads; None for no decision."""
+    """The open start record of `ident`, kept to the fields the gate reads; None for no decision."""
     import json
     import data_root as dr
     with dr.root_folder() as folder:
@@ -431,7 +478,7 @@ def decide(event):
     if not isinstance(command, str) or not isinstance(description, str):
         return None
     try:
-        ident, stdout = dispatch(command)
+        ident, stdout = dispatch(command, script_background=tool_input.get('run_in_background') is True)
     except (Uncertain, IndexError, StopIteration):
         return None
     try:
@@ -446,10 +493,11 @@ def decide(event):
         agent = record['coordinator']
     fields = (agent, record['model'], record['project'], record['task'], record['install'])
     label = run_label(*fields, gateway=record['gateway'] is True)
-    checks_log = record['slug'] is not None and record['log'] is True
+    through_script = stdout is SCRIPT_LAUNCH
+    checks_log = not through_script and record['slug'] is not None and record['log'] is True
     if description == label and (not checks_log or log_ok(stdout, ident, record['slug'])):
         return None
-    reason = MESSAGE
+    reason = MESSAGE + SCRIPT_SENTENCE if through_script else MESSAGE
     # Only the formatter supplies the shape and separators. Check the source too, before whitespace is folded.
     if (len(label) <= LABEL_LIMIT and all(value is None or value.isascii() for value in fields)
             and all(' ' <= char <= '~' for char in label[1:].replace(SEPARATOR, ' '))):
@@ -464,9 +512,6 @@ def main():
         signal.signal(signal.SIGALRM, lambda *_: os._exit(0))
         signal.setitimer(signal.ITIMER_REAL, 1.0)
         if os.environ.get('FNL_RUN_NAME_GATE', '').lower() in {'off', '0', 'false', 'no'}:
-            return 0
-        # Code Mode is outside coverage: its fail-open is unverified (docs/specs/run-names.md, Coverage).
-        if os.environ.get('CLAUDE_CODE_EXPERIMENTAL_CODE_MODE'):
             return 0
         # Decide nothing unless this file is the plugin's own script (docs/specs/run-names.md, Launch).
         root = os.environ.get('CLAUDE_PLUGIN_ROOT')
