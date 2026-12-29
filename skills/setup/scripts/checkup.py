@@ -1742,9 +1742,9 @@ def dispatch_rule_evidence(claude_home, sandbox):
     try:
         with dr.relocated_folder(claude_home) as folder:
             raw, _ = setup.cs.read_target(folder, 'settings.json')
-        _, allow = setup.settings(raw)
+        data, allow = setup.settings(raw)
     except FileNotFoundError:
-        allow = []
+        data, allow = {}, []
     except (OSError, ValueError, RecursionError):
         return [item('claude dispatch rules', 'unverified', 'settings unreadable')]
     by_family = {}
@@ -1752,7 +1752,11 @@ def dispatch_rule_evidence(claude_home, sandbox):
         family = setup.dispatch_family(rule)
         if family:
             by_family.setdefault(family, []).append(rule)
-    if not by_family and sandbox != 'on':
+    try:
+        auto = [rule for rule in setup.auto_allow(data) or [] if setup.is_auto_rule(rule)]
+    except ValueError:
+        auto = None
+    if not by_family and not auto and sandbox != 'on':
         return []
     present = {family for family, (name, _) in setup.FAMILIES.items()
                if sandbox == 'on' and shutil.which(name) is not None}
@@ -1771,12 +1775,26 @@ def dispatch_rule_evidence(claude_home, sandbox):
         stale += len(found) - matches
         if family in present and not matches:
             missing.append(family)
+    auto_current = 0
+    if auto and sandbox == 'on':
+        try:
+            auto_current = auto.count(setup.auto_rule())
+        except (OSError, ValueError, RuntimeError):
+            pass  # No current rule can be generated.
+    auto_stale = len(auto or ()) - auto_current
     reason = f'{current} current, {stale} stale'
-    if stale:
+    if auto:
+        reason += f'. Auto mode rule: {auto_current} current, {auto_stale} stale'
+    elif auto is None:
+        reason += '. Auto mode rule: unverified (invalid settings)'
+    elif sandbox == 'on':
+        reason += '. Auto mode rule: missing (optional; /setup delegation adds it, except for a gateway)'
+    if stale or auto_stale:
         reason += '. Preview removal with claude_rules_setup.py remove (add --install <name> for a listed install).'
     if missing:
         reason += '. No current rule for ' + ', '.join(missing) + '. Run /setup delegation.'
-    return [item('claude dispatch rules', 'warn' if stale or missing else 'ok', reason)]
+    status = 'warn' if stale or auto_stale or missing else 'unverified' if auto is None else 'ok'
+    return [item('claude dispatch rules', status, reason)]
 
 
 def heading_check(status, text, snap):
