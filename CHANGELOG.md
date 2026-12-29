@@ -4,14 +4,17 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 ## [Unreleased]
 
-### Fixed
-
-- Reviewers can save their draft or pass it directly to the posting command when they cannot write files.
-- While you are away, agents no longer ask through the app's next-step box.
+## [0.4.7] - 2026-12-29
 
 ### Changed
 
-- `afk` gives a selected repository full authority by default: it asks only what to forbid, asks about publishing once and parks it without your yes (the setup texts say so too), and agents take the next backlog item when their list ends.
+- `/afk start` gives each repository you tick full authority by default: merges, deploys and tags go ahead when their gates pass, and agents take the next backlog item when their list ends. It asks only what to forbid there, so name your limits in that question.
+- Publishing (a package, public release or post, or a tag or deploy that causes one) needs your yes, recorded for that lease; it is asked once and parked without it. An `AGENTS.afk.md` overlay you approved earlier keeps its old wording until you run `/setup afk` again in that repository.
+
+### Fixed
+
+- A reviewer that cannot write files can pass its finished report straight to the posting command.
+- During an away lease on Claude Code, the desktop app's next-step box can no longer ask you a question or show answer buttons. A recap alone still appears.
 
 ## [0.4.6] - 2026-12-28
 

@@ -79,7 +79,7 @@ codex plugin add finolabs-vibecode@finolabs
 **Antigravity** (in a terminal):
 
 ```bash
-agy plugin install https://github.com/finolabs/vibecode/tree/v0.4.6
+agy plugin install https://github.com/finolabs/vibecode/tree/v0.4.7
 ```
 
 ## How a change flows
@@ -138,8 +138,8 @@ You were given this repository's link to install it for the user. Follow these s
    | --- | --- |
    | Claude Code | `claude plugin marketplace add finolabs/plugins`, then `claude plugin install finolabs-vibecode@finolabs` |
    | Codex | `codex plugin marketplace add finolabs/plugins`, then `codex plugin add finolabs-vibecode@finolabs` |
-   | Antigravity | `agy plugin install https://github.com/finolabs/vibecode/tree/v0.4.6` |
-   | Other agents | `npx skills add https://github.com/finolabs/vibecode/tree/v0.4.6 -a <agent>` |
+   | Antigravity | `agy plugin install https://github.com/finolabs/vibecode/tree/v0.4.7` |
+   | Other agents | `npx skills add https://github.com/finolabs/vibecode/tree/v0.4.7 -a <agent>` |
 
 5. **Verify** that `claude plugin list`, `codex plugin list` or `agy plugin list` shows `finolabs-vibecode`. Report the command output to the user, and report any failure as it is.
 6. **Hand over to the user.** Plugins load when a session starts. Tell the user, in one message and in this order: open a new session; type `/finolabs-vibecode:help` (`$help` on Codex); then `/setup` (`$setup` on Codex), and `/setup project` in a repository. Only the user can start these, because setup interviews them before it writes host config and instructions. Tell them `/setup instructions` (choose user scope for their working contract) comes after their first result, or right after setup on Codex.
@@ -167,7 +167,7 @@ On Claude Code, `/finolabs-vibecode:<name>` names a skill exactly; type `/finola
 | `update` | Showing installed and cached available versions, updating to the latest official release through the host after a clear yes (`dev` for the development build), then walking a checklist of what the new version adds; `whats-new` only shows that list. Also targets or pins a chosen version, skips a release, or stops update notices. |
 | `status` | Reporting this repository’s progress in chat: tasks done and total per feature, what unfinished work waits on, open pull requests, open delegated runs and seven days of delegation counts. The kept count needs usage metrics on. Ask about progress to let the agent run it, or type `/status`. The report writes and publishes nothing. |
 | `help` | Plugin help: you are new and do not know where to start, want to know what the plugin holds, or have a question about a skill, agent or script; it gives the first steps, lists the contents, explains the piece you name, or maps your situation to the next command, including companion skills from other packs. It answers questions; it does not ask another agent. |
-| `afk` | Start a time-boxed lease for the repositories you tick. `/afk start` gathers candidate work and interviews you about blockers before starting, then seeds each covered repository's queue and answers and wakes its coordinator where the host supports it. `/afk repos` lists the local registry. In a covered repository the agent checks each action with `afk.py check`, honours the credential floor and guards, and uses the away decision ladder. Claude Code's question, stop and permission hooks apply only there. The host owns command permissions and the sandbox. `/afk stop` ends the lease and groups merges, decisions and parked work by repository. See [afk](skills/help/references/skills/afk.md) for setup and the merge gate. |
+| `afk` | Start a time-boxed lease for the repositories you tick. `/afk start` gathers candidate work and interviews you about blockers before starting, then seeds each covered repository's queue and answers and wakes its coordinator where the host supports it. `/afk repos` lists the local registry. In a covered repository the agent checks each action with `afk.py check`, honours the credential floor and guards, and uses the away decision ladder. A repository you tick has full authority unless you name limits; publishing needs your recorded yes (a rule agents follow, not a lock). Claude Code's question, stop and permission hooks apply only there. The host owns command permissions and the sandbox. `/afk stop` ends the lease and groups merges, decisions and parked work by repository. See [afk](skills/help/references/skills/afk.md) for setup and the merge gate. |
 | `advisor` | Getting one second opinion from another model family, or convening two contrasting families for root-cause analysis and a plan when stuck or looping; both are read-only and spend quota, with approval governed by their procedure. `/advisor goal` checks whether work is on course for its goal, and answers the proportion question `coding-router` asks on an over signal with `continue`, `narrow` or `stop`. During an away lease its choose mode returns exactly one of the given options, or `none`. |
 | `shape` | Brainstorming, discussing or stress-testing an idea, plan or design, or unclear requirements before building: an interview in rounds where each question waits for the decisions it depends on and comes with a recommended answer, through the host's native question tool; nothing is acted on until you confirm the result. It runs first; `grilling` (`/grill-me`) runs when `shape` is missing or you ask for it by name. |
 | `tidy` | Keeping sessions healthy: naming the session, context pressure, phase changes, stale titles, delegated worktree and session cleanup, proactive handover saves at milestones and low quota, and remembering or recalling decisions, lessons and project state in the knowledge base you already use; code facts stay in the repository. Opt-in Claude Code/Antigravity context snapshots, or the on-request Claude Code/Codex context probe, feed the compaction steward; on Codex a single band (85% by default) prompts the agent to save a handover and continue while Codex handles compaction. Where the host has a switch, the agent turns a session's remote access off before archiving it; the coordinator archives eligible idle sessions it started in the repository. Nothing deletes a transcript. |
@@ -266,7 +266,7 @@ Codex runs a plugin's hooks only after you trust them: open `/hooks` once in a n
 ### Antigravity
 
 ```bash
-agy plugin install https://github.com/finolabs/vibecode/tree/v0.4.6
+agy plugin install https://github.com/finolabs/vibecode/tree/v0.4.7
 ```
 
 The following distinguishes shipped support from live delivery; local tests do not prove a host ran a hook.
@@ -290,7 +290,7 @@ See [context snapshot](docs/specs/context-snapshot.md), [compaction delivery](do
 ### Single skills, any agent
 
 ```bash
-npx skills add https://github.com/finolabs/vibecode/tree/v0.4.6
+npx skills add https://github.com/finolabs/vibecode/tree/v0.4.7
 ```
 
 The installer lists the skills to choose from; `--skill <name>` takes one directly and `-a <agent>` picks the agent. It copies editable files into your project (or, with `-g`, for every project); to move to a newer release, run the command again with its tag. The plugin path also carries the agents, the session hook and the Antigravity rule, which single-skill installs leave out.
@@ -484,6 +484,13 @@ The trigger cases check that each skill fires on a representative prompt and tha
 One engineering practice for AI coding agents, packaged as a single plugin with a focused skill set. It tells an agent how to route a change, how deep to go, how to delegate to other agents and accept their work, how to commit, version and release, and which review and verification gates a change must pass.
 
 The [0.2.0 changes](CHANGELOG.md#020---2026-11-08) include [review roles, the navigator and verification receipts](docs/specs/agent-roles.md), [setup modes and companions](docs/specs/setup-restructure.md), [run hygiene](docs/specs/run-hygiene.md), [work records](docs/specs/work-tracking.md), [quota on demand](docs/specs/quota-on-demand.md) and [parallel slots](docs/specs/parallel-instances.md). [`route_task.py`](scripts/route_task.py) prints the budget and run form for the tier and effort of the first candidate the resolver (`decision_matrix.py resolve` or `route_pick.py pick`) printed; the resolver alone decides models, efforts and order.
+
+Release 0.4.7 ([release record](docs/specs/release-0.4.7.md)):
+
+- **Away mode authority.** `/afk start` gives each repository you tick full authority by default and asks only what to forbid there. Agents take the next backlog item when their list ends.
+- **Publishing while away.** A package, public release or post, or a tag or deploy that causes one, waits for your yes recorded in the lease. Run `/setup afk` again to refresh an `AGENTS.afk.md` overlay you approved earlier.
+- **No questions while away.** On Claude Code, the desktop app's next-step box cannot ask you a question during a lease. A recap alone still appears.
+- **Review posting.** A reviewer that cannot write files can pass its report straight to the posting command.
 
 Release 0.4.6 ([release record](docs/specs/release-0.4.6.md)):
 
@@ -792,7 +799,7 @@ Start any of them with `/setup` (on Codex, also `$setup instructions` right afte
 
 Published by [FINOLABS](https://github.com/finolabs) and listed in its plugin catalog, [finolabs/plugins](https://github.com/finolabs/plugins). Maintained by [Fioenix](https://github.com/fioenix).
 
-It targets Claude Code, Codex and Antigravity from one `skills/` folder, and can hand tasks to ZCode. Release documented here: **0.4.6** (phase 0, under the `versioning` rules). See the [release record](docs/specs/release-0.4.6.md) for release evidence and [GitHub](https://github.com/finolabs/vibecode/releases) for published releases.
+It targets Claude Code, Codex and Antigravity from one `skills/` folder, and can hand tasks to ZCode. Release documented here: **0.4.7** (phase 0, under the `versioning` rules). See the [release record](docs/specs/release-0.4.7.md) for release evidence and [GitHub](https://github.com/finolabs/vibecode/releases) for published releases.
 
 ## Contributing
 

@@ -49,6 +49,7 @@ Read the shared rules in [map.md](map.md#rules). Match the user's problem to one
 | An opt-in turned off, or project progress turned on, after a plugin was rolled back on one host | An older plugin reads the converted `host.md`, finds no moved section and answers as for a missing one. Update the plugin on every host on this machine. |
 | `settings_setup.py` refuses with `preview stale`, `data root moved` or `no rollback target` | Preview again after `host.md`, the settings file or the data root changed; `rollback` needs a settings backup that passes its check or the `host.md` backup taken at conversion. |
 | `/afk start` lists parked work before the lease | Resolve the named blocker while you are present. "Start now" skips unanswered questions but still leaves unresolved work out of the initial queue. |
+| Under a lease the desktop wrap-up call is denied | It carried a question or answer buttons. The agent settles the choice through afk "Decide" and calls it again with the recap alone. |
 | `/afk start` stops and points to setup | Record the away rules first with `/setup afk`. |
 | `/afk start` says `strict` was removed, or that the limits were removed | The old mode and limit lines are ignored. `/setup afk` rewrites them. Use host deny rules for restrictions outside afk's guards. |
 | After upgrading, the lease is absent | Start again with `/afk start` and tick its repositories. If a pre-0.3.3 file is invalid, stop it first. |
