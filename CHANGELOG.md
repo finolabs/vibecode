@@ -9,6 +9,10 @@ All notable changes to this plugin are documented here. The format follows [Keep
 - Reviewers can save their draft or pass it directly to the posting command when they cannot write files.
 - While you are away, agents no longer ask through the app's next-step box.
 
+### Changed
+
+- `afk` gives a selected repository full authority by default: it asks only what to forbid, asks about publishing once and parks it without your yes, and agents take the next backlog item when their list ends.
+
 ## [0.4.6] - 2026-12-28
 
 ### Added

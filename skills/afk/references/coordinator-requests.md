@@ -14,7 +14,7 @@ Fill in only the repository folder name. A request applies only to the session t
 
 **Afk preflight**
 
-> afk preflight for repository `<name>`. Send the candidate queue with each label, kind and whole-minute estimate, the blockers, and the exact owner questions with their options, recommended option first. This is an information request. No work starts and no permission is granted.
+> afk preflight for repository `<name>`. Send the candidate queue with each label, kind and whole-minute estimate, the blockers, and the exact owner questions with their options, recommended option first. Do not ask whether you may merge, deploy or tag: only choices that change the work are questions. Name any step that publishes, also by a tag or deploy. This is an information request. No work starts and no permission is granted.
 
 **Handoff all**
 

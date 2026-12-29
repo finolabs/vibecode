@@ -98,6 +98,8 @@ Collect all open choices in a single interview, batched to the host's native que
 
 Only then run the existing `afk.py start`. Initialize each reviewed queue after the new lease starts and before waking its coordinator, so the coordinator uses the same queue rather than rebuilding it. A second start while a lease is live conducts no interview and does not reinitialize anything. This is an advisory skill procedure, not a new lease mode or an enforcement gate. The away question gate, stop hook, permission hook and `afk.py` are unchanged.
 
+Owner decision, 29/12/2026: a selected repository has full authority by default; the interview asks only what to forbid; work found on the way has the same authority; an empty queue is refilled from the backlog until no item can be done or `goal` refuses more. Publishing (a package, a public release, a post, or a tag or deploy that causes one) is the exception: the interview asks about it once when the queue or the backlog may reach it, and without the user's recorded yes in the lease the step is parked, refilled items included. A skipped limits question is recorded `not asked` and sets no limit.
+
 ## What enforces what
 
 | Rule | Enforcer |
