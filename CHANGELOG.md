@@ -4,6 +4,11 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 ## [Unreleased]
 
+### Fixed
+
+- The run-name gate now checks delegated launches in Claude Code's desktop app and other Code Mode sessions.
+- A delegated run launched through a background shell script now needs the ledger label as its Bash description when the script receives one literal dispatch ID for an open run.
+
 ## [0.4.7] - 2026-12-29
 
 ### Changed

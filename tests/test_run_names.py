@@ -83,9 +83,11 @@ class RunNamesTest(unittest.TestCase):
         text = " ".join(read("skills", "tidy", "SKILL.md").split())
         self.assertIn("**Background runs and agents.**", text)
         self.assertIn(FORMAT, text)
-        self.assertIn("On Claude Code the run-name gate checks a dispatch's description and log name, "
-                      "`delegate_env.py` refuses a different `-n` for a covered `claude -p` run, and everything "
-                      "else stays agent judgment, advisory.", text)
+        self.assertIn("On Claude Code, including the desktop app, the run-name gate checks a direct dispatch's "
+                      "description and applicable log name.", text)
+        self.assertIn("It checks only the description for a background shell script launch with one literal id "
+                      "for an open run.", text)
+        self.assertIn("`delegate_env.py` refuses a different `-n` for a covered `claude -p` run.", text)
         self.assertNotIn("no hook renames a tool call", text)
         self.assertIn("never copied from an issue or pull request title", text)
 
@@ -429,9 +431,81 @@ class GateTest(unittest.TestCase):
         self.ledger.write_text("".join(json.dumps(row) + "\n" for row in rows))
         self.ledger.chmod(0o600)
 
-    def decide(self, command, description=None, tool="Bash"):
+    def decide(self, command, description=None, tool="Bash", **flags):
         return run_name_gate.decide({"tool_name": tool, "tool_input": {
-            "command": command, "description": self.label if description is None else description}})
+            "command": command, "description": self.label if description is None else description, **flags}})
+
+    def test_background_script_denies_wrong_label_without_checking_log(self):
+        for command in (
+            f"bash run.sh {IDENT}",
+            f"zsh -x /a/run.sh code {IDENT}",
+            f"/a/run.sh {IDENT} x",
+            f"W=/a; bash $W/run-fix.sh $W b.md {IDENT} /l",
+            f"sh -- run '{IDENT}' > /l/wrong.log",
+        ):
+            with self.subTest(command=command):
+                self.assertEqual(self.decide(command, "x", run_in_background=True), run_name_gate.MESSAGE +
+                                 " A call that does not start the run belongs in the foreground, or after the run has "
+                                 f"ended. Expected description: {self.label}.")
+                self.assertIsNone(self.decide(command, run_in_background=True))
+
+    def test_script_needs_one_literal_id_as_an_argument_and_background(self):
+        command = f"bash run.sh {IDENT}"
+        self.assertIsNone(self.decide(command, "x"))
+        for flag in (False, "true", 1, None):
+            self.assertIsNone(self.decide(command, "x", run_in_background=flag))
+        for command in (
+            f"bash run.sh {MISSING}",
+            f"bash run.sh {IDENT} {OTHER}",
+            f"bash run.sh {IDENT} {IDENT}",
+            f"bash run.sh {IDENT}; echo {OTHER}",
+            f"ID={OTHER}; bash run.sh {IDENT}",
+            f"bash run.sh {IDENT} > {OTHER}",
+            f"bash run.sh T1:x:{IDENT}",
+            f"ID={IDENT} bash run.sh \"$ID\"",
+            f"bash run.sh; echo {IDENT}",
+            f"bash -c 'run.sh' {IDENT}",
+            f"zsh -xc 'run.sh' {IDENT}",
+            f"sh -s run.sh {IDENT}",
+            f"bash -c 'run.sh {IDENT}'",
+            f"bash {IDENT}",
+            "bash run.sh",
+            f"(bash run.sh {IDENT})",
+            f"if true; then bash run.sh {IDENT}; fi",
+            f"bash run.sh {IDENT} &&\n",
+            f'bash run.sh {IDENT} "unclosed',
+        ):
+            with self.subTest(command=command):
+                self.assertIsNone(self.decide(command, "x", run_in_background=True))
+
+    def test_script_ignores_finished_and_ended_records(self):
+        for event in ("finish", "ended"):
+            with self.subTest(event=event):
+                self.write(self.record, {"event": event, "id": IDENT})
+                self.assertIsNone(self.decide(f"bash run.sh {IDENT}", "x", run_in_background=True))
+
+    def test_script_fallback_preserves_direct_dispatch_decisions(self):
+        script = f"bash run.sh {IDENT}"
+        for redirect in (self.good, "> /l/wrong.log"):
+            direct = gate_command(redirect=redirect)
+            with self.subTest(redirect=redirect):
+                self.assertEqual(self.decide(f"{script}; {direct}", run_in_background=True), self.decide(direct))
+                self.assertEqual(self.decide(f"{script}; {direct}", "x", run_in_background=True),
+                                 self.decide(direct, "x"))
+        for unreadable in ("python3 -c 'import delegate_env.py'", "echo /p/delegate_env.py",
+                           "python3 /p/delegate_env.py --unknown"):
+            with self.subTest(unreadable=unreadable):
+                self.assertIsNone(self.decide(f"{script}; {unreadable}", "x", run_in_background=True))
+
+    def test_script_uses_bounded_label_and_never_accesses_script_path(self):
+        record = dict(run_name_gate.ledger_record(IDENT), task="x" * 130)
+        with mock.patch.object(run_name_gate, "ledger_record", return_value=record), \
+                mock.patch.object(run_name_gate, "os") as gate_os, mock.patch("builtins.open") as open_file:
+            self.assertEqual(self.decide(f"bash /a/run.sh {IDENT}", "x", run_in_background=True),
+                             run_name_gate.MESSAGE +
+                             " A call that does not start the run belongs in the foreground, or after the run has ended.")
+        self.assertEqual(gate_os.mock_calls, [])
+        open_file.assert_not_called()
 
     def test_grammar_fixtures(self):
         good = f"/r/.finolabs/logs/{IDENT}-pr-7-code-review.json"
@@ -699,7 +773,7 @@ class GateTest(unittest.TestCase):
 
     def run_main(self, stdin, environ=None):
         writes = []
-        with mock.patch.dict(os.environ, {"CLAUDE_PLUGIN_ROOT": str(ROOT), **(environ or {})}, clear=True), \
+        with mock.patch.object(os, "environ", {"CLAUDE_PLUGIN_ROOT": str(ROOT), **(environ or {})}), \
                 mock.patch.object(sys, "stdin", SimpleNamespace(buffer=io.BytesIO(stdin))), \
                 mock.patch.object(run_name_gate.signal, "setitimer"), \
                 mock.patch.object(run_name_gate.signal, "signal"), \
@@ -715,8 +789,6 @@ class GateTest(unittest.TestCase):
         self.assertEqual((fd, answer["hookEventName"], answer["permissionDecision"]), (1, "PreToolUse", "deny"))
         self.assertNotIn("allow", data.decode())
         self.assertEqual(self.run_main(event, {"FNL_RUN_NAME_GATE": "off"}), [])
-        self.assertEqual(self.run_main(event, {"CLAUDE_CODE_EXPERIMENTAL_CODE_MODE": "1"}), [])  # outside coverage
-        self.assertEqual(len(self.run_main(event, {"CLAUDE_CODE_EXPERIMENTAL_CODE_MODE": ""})), 1)
         self.assertEqual(self.run_main(event, {"CLAUDE_PLUGIN_ROOT": str(self.base)}), [])
         self.assertEqual(self.run_main(b" " * run_name_gate.INPUT_LIMIT + event), [])
         self.assertEqual(self.run_main(b"{not json"), [])
@@ -724,6 +796,13 @@ class GateTest(unittest.TestCase):
                                                                "description": self.label}}).encode()
         self.assertEqual(self.run_main(good), [])
         self.assertEqual(sorted(p.name for p in self.ledger.parent.iterdir()), before)  # writes no file
+
+    def test_main_denies_wrong_direct_label_with_or_without_code_mode(self):
+        event = json.dumps({"tool_name": "Bash", "tool_input": {
+            "command": gate_command(redirect=self.good), "description": "x"}}).encode()
+        without_code_mode = self.run_main(event)
+        self.assertEqual(len(without_code_mode), 1)
+        self.assertEqual(self.run_main(event, {"CLAUDE_CODE_EXPERIMENTAL_CODE_MODE": "1"}), without_code_mode)
 
 
 class GateManifestTest(unittest.TestCase):
