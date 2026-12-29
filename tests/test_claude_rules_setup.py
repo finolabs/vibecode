@@ -314,14 +314,15 @@ class AutoModeRuleTest(Fixture, unittest.TestCase):
     ADD = ('preview', '--auto-mode-rule')
     UNPROTECTED = ('the wrapper is not in a protected installed release; run setup from one to add the auto mode '
                    'rule\n')
-    KINDS = ('git file', 'git folder', 'writable folder', 'link', 'wrapper mode', 'package mode')
+    KINDS = ('git file', 'git folder', 'writable folder', 'link', 'wrapper mode', 'package mode', 'unrecorded install')
 
     @classmethod
     def setUpClass(cls):
         """The rule needs a protected release, so these tests run a copy that stands for an installed one."""
         temporary = tempfile.TemporaryDirectory()
         cls.addClassCleanup(temporary.cleanup)
-        cls.plugin = Path(temporary.name).resolve() / 'plugin'
+        cls.install = Path(temporary.name).resolve() / 'claudeshared'
+        cls.plugin = cls.install / 'plugins/cache/catalog/finolabs-vibecode/0.4.7'
         for name in ('setup', 'delegate'):
             shutil.copytree(ROOT / 'skills' / name / 'scripts', cls.plugin / 'skills' / name / 'scripts',
                             ignore=shutil.ignore_patterns('__pycache__'))
@@ -330,6 +331,11 @@ class AutoModeRuleTest(Fixture, unittest.TestCase):
         cls.WRAPPER = cls.plugin / 'skills/delegate/scripts/delegate_env.py'
         cls.RULE = cls.TEXT.format(cls.WRAPPER)
         cls.OWN = f'Launching codex through `{cls.WRAPPER}` is fine on weekdays.'
+
+    def setUp(self):
+        super().setUp()
+        self.config.append(f'- Claude config: shared: {self.install}')
+        self.record('on')
 
     def in_process(self):
         """The script as a module, with the synthetic wrapper; the account fixture supplies the synthetic home."""
@@ -353,6 +359,13 @@ class AutoModeRuleTest(Fixture, unittest.TestCase):
             elif kind == 'writable folder':
                 self.record('on', f'- Extra writable: {self.plugin.parent}')
                 undo = lambda: self.record('on')
+            elif kind == 'unrecorded install':  # Still protected now, but no run is denied writes there.
+                line = self.config.pop()
+                self.record('on')
+
+                def undo():
+                    self.config.append(line)
+                    self.record('on')
             elif kind == 'link':
                 link = self.home / 'linked'
                 link.symlink_to(self.plugin)
@@ -563,21 +576,35 @@ class AutoModeRuleTest(Fixture, unittest.TestCase):
                 self.apply(digest)
                 self.assertEqual(self.saved(), {'autoMode': {'allow': ['$defaults']}, 'permissions': {'allow': [OTHER]}})
 
-    def test_a_release_in_the_plugin_cache_of_this_home_adds_the_rule(self):
-        release = self.default / 'plugins/cache/catalog/finolabs-vibecode/0.4.7'
-        shutil.copytree(self.plugin, release)
-        for name in ('skills/delegate/scripts/__pycache__/ledger.cpython-313.pyc', '.in_use/4242', '.installed'):
-            (release / name).parent.mkdir(exist_ok=True)
-            (release / name).write_text('synthetic')
-        self.SETUP, self.WRAPPER = release / SETUP.relative_to(ROOT), release / WRAPPER.relative_to(ROOT)
-        rule = self.TEXT.format(self.WRAPPER)
-        self.record('off')
-        output, _ = self.preview(*self.ADD, '--for-default')
-        self.assertIn(rule, output)
-        self.record('on', f'- Extra writable: {self.home / "scratch"}')
-        _, digest = self.preview(*self.ADD)
-        self.apply(digest)
-        self.assertEqual(self.saved(), {**self.original, 'autoMode': {'allow': ['$defaults', rule]}})
+    def test_a_release_in_the_plugins_folder_of_a_recorded_install_adds_the_rule(self):
+        for install, args in ((self.default, ()), (self.alt, ('--for-default',))):
+            with self.subTest(install=install.name):
+                self.write(self.original)
+                release = install / 'plugins/cache/catalog/finolabs-vibecode/0.4.7'
+                shutil.copytree(self.plugin, release)
+                for name in ('skills/delegate/scripts/__pycache__/ledger.cpython-313.pyc', '.in_use/4242', '.installed'):
+                    (release / name).parent.mkdir(exist_ok=True)
+                    (release / name).write_text('synthetic')
+                self.SETUP, self.WRAPPER = release / SETUP.relative_to(ROOT), release / WRAPPER.relative_to(ROOT)
+                rule = self.TEXT.format(self.WRAPPER)
+                self.record('off')
+                output, _ = self.preview(*self.ADD, '--for-default')
+                self.assertIn(rule, output)
+                self.record('on', f'- Extra writable: {self.home / "scratch"}')
+                _, digest = self.preview(*self.ADD, *args)
+                self.apply(digest)
+                self.assertEqual(self.saved(), {**self.original, 'autoMode': {'allow': ['$defaults', rule]}})
+
+    def test_a_protected_release_outside_every_plugins_folder_is_refused(self):
+        before = self.settings.read_bytes()
+        for folder in (self.home / 'plugins', self.alt / 'releases', self.alt / 'plugins-old',
+                       self.home / '.codex/plugins'):
+            with self.subTest(folder=folder.name):
+                shutil.copytree(self.plugin, folder / '0.4.7')
+                self.SETUP = folder / '0.4.7' / SETUP.relative_to(ROOT)
+                for extra in ((), ('--for-default',)):
+                    self.refused(*self.ADD, *extra, says=self.UNPROTECTED)
+                self.assertEqual(self.settings.read_bytes(), before)
 
     def test_auto_rule_digest_binds_the_rule(self):
         before = self.settings.read_bytes()

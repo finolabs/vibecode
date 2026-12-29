@@ -92,15 +92,17 @@ def dispatch_family(rule):
 
 def auto_rule(*, for_default=False, plugin=None):
     """The rule for this wrapper. It outlasts the hooks that guard the wrapper, so nothing that a delegated run or
-    another user could have rewritten gets one: the same check as for `srt`, with the plugin folder as its package."""
-    wrapper, plugin = current_wrapper(for_default), plugin or PLUGIN
+    another user could have rewritten gets one: the same check as for `srt`, with the plugin folder as its package. A
+    folder can become writable later, so the wrapper must also lie where the sandbox denies every run to write."""
+    wrapper, plugin, home = current_wrapper(for_default), plugin or PLUGIN, dr.account_home()
     try:
         # Without a recorded sandbox (--for-default) there are no extra folders yet; apply checks again with it on.
         sandbox = sandbox_policy.machine_settings.sandbox(environment=False) or {'writable': []}
         if plugin / 'skills/delegate/scripts/delegate_env.py' != wrapper:
             raise ValueError('a link, not the file itself')
-        sandbox_policy.check_file(wrapper, plugin,
-                                  sandbox_policy.every_writable(sandbox, dr.account_home(), dr.consent_root()))
+        if not any(folder in plugin.parents for folder in sandbox_policy.plugin_folders(home)):
+            raise ValueError('outside the plugins folder of every recorded install')
+        sandbox_policy.check_file(wrapper, plugin, sandbox_policy.every_writable(sandbox, home, dr.consent_root()))
     except (OSError, ValueError, TypeError):  # TypeError: an invalid data root is None.
         raise cs.Refusal('the wrapper is not in a protected installed release; run setup from one to add the auto '
                          'mode rule') from None
