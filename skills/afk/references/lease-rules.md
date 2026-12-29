@@ -1,8 +1,8 @@
 # Work inside the lease
 
-`<script>` is `afk.py` from `delegate`. Covered repositories; [rules.md](rules.md) lists `check` results.
+`<script>` is `afk.py` from `delegate`. Follow this in covered repositories; [rules.md](rules.md) lists `check` results.
 
-- Before every action run `python3 -I <script> check --argv-json '<argv JSON array>'` for the exact command, or `check --paths <files...>` with every path of one change in one call, staged paths before a commit and changed paths before a merge included. Act only on Tier 1; `check ... && <command>` runs only an allowed command (exit 0 on Tier 1, 3 on Tier 3). Calling it and passing complete evidence are advisory. Check a push or GitHub mutation from its repository. On every host, Claude Code included, no hook runs `check` for you; the host's permission rules and sandbox block commands.
+- Before every action run `python3 -I <script> check --argv-json '<argv JSON array>'` for the exact command, or `check --paths <files...>` with every path of one change in one call, staged paths before a commit and changed paths before a merge included. Act only on Tier 1; `check ... && <command>` runs only an allowed command (exit 0 on Tier 1, 3 on Tier 3). Calling it and passing complete evidence are advisory. Check a push or GitHub mutation from its repository. On every host no hook runs `check` for you; the host's permission rules and sandbox block commands.
 - First run `goal --items-file <file in .finolabs/briefs/>` ([start.md](start.md) "Queue"); close each item with `log --item <n> --done` (action, merge) or `log --kind parked --item <n>`. A park closes the item, not the turn: take the next one.
 - Merges, deploys and tags whose gates pass are allowed, for queued work and work you find. Only the user's recorded limits and the repository's instructions narrow this; an unnamed step is not forbidden (advisory).
 - Publishing (a package, public release, post, or a tag or deploy causing one) needs the user's recorded yes in this lease; else park it before Decide, refilled items too (advisory).
