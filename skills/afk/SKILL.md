@@ -17,7 +17,7 @@ Dependency: `delegate`. <script> is <delegate folder>/scripts/afk.py; if it is a
 
 1. Start only on the user's invocation (no argument means `start`). Follow [references/start.md](references/start.md). Collect registered coordinators' preflight replies before asking the user for coverage, then interview one selected repository at a time. An explicit "start now" skips unanswered work questions. Summarize the work and parks before running `afk.py start`.
 2. After the lease starts, record each repository's answers, seed its queue, then wake the covered coordinators and set the host goal and loop as [references/start.md](references/start.md) says. The lease bounds actions and starts no turn. Stop the loop when `check` prints an `end` line (advisory, agent judgment).
-3. afk has one mode (`strict` was removed in 0.3.3). The credential floor and enabled guards still hold. A repository's approved guards win there (`afk.py effective`); the host owns its permissions, auto mode, deny rules and sandbox. Never extend the lease or change setup while away: `check` denies actions after a setup change.
+3. afk has one mode. The credential floor and enabled guards still hold. A repository's approved guards win there (`afk.py effective`); the host owns its permissions, auto mode, deny rules and sandbox. Never extend the lease or change setup while away: `check` denies actions after a setup change.
 4. In a covered repository, use "Decide" for questions while the lease is live. On Claude Code the away question gate, the afk stop hook and the afk permission hook enforce this ([references/stops.md](references/stops.md)); elsewhere it is advisory (agent judgment).
 
 ## Repositories
@@ -48,5 +48,3 @@ On the user's return or `/afk stop`:
 2. Report merges, decisions and parked work grouped by repository from `stop --all`. Lead with same-family merges. Record running delegates as orphaned for the user.
 3. List the decisions from your `log --kind decision` records, those with `--precedents 0` first, and ask the user to mark each `kept` or `reversed`. Record each with `python3 -I <script> review --decision <id> kept|reversed` (script: the id must exist).
 4. Write each reversal back as a decision with the user's reason through `tidy` (advisory (agent judgment)).
-
-The host schedules its loops. The script, merge gate and Claude Code hooks enforce the checks named here.
