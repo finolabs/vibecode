@@ -9,6 +9,7 @@ Status: in progress; the seven changes are merged into `main`, not tagged or pub
 - **Fewer test runs.** A delegated task runs the tests its brief names. With auto-merge on, a pull request into the default branch of a repository without hosted checks can, when no hosted check is reported or due, use a passing run of its approved list as its test proof; the other merge gates still apply.
 - **Delegated runs in auto mode.** `/setup` can add one auto mode rule, so Claude Code may start the other agents through the plugin's wrapper.
 - **Try before asking.** Agents are told to do setup and tests themselves before they ask you.
+- **UI reviews that cut first.** `ui-review-gate` judged each element alone and passed an overloaded screen. It now judges the whole screen first and lists what to remove.
 - **Smaller fixes.** A review that passes some comment links but too few is not finished, and the merge check blocks when the hosted checks cannot be read.
 
 ## Pull requests
@@ -25,7 +26,7 @@ These seven pull requests went straight into `main`. Each had its own code and s
 | #782 | `08fdc351` | With the quota probe on, every quota decision uses a live reading. |
 | #783 | `446b7ff6` | `ledger.py finish` refuses a review that passes some comment links but too few. |
 
-Release pull request #785 itself also carries the fix that keeps Token saver from shortening results read by Code Mode code.
+Release pull request #785 itself also carries the fix that keeps Token saver from shortening results read by Code Mode code, and the whole-screen pass of `ui-review-gate` with its counting script `density.js`.
 
 ## Release gate
 
