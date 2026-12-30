@@ -96,6 +96,18 @@ class HeavyRunBase(unittest.TestCase):
                 self.fail(description() if callable(description) else description)
             time.sleep(0.01)
 
+    def holder_record(self):
+        """The lock's record once it is whole: a wrapper first writes a `starting` mark, which is no JSON."""
+        found = []
+
+        def published():
+            with contextlib.suppress(ValueError):
+                found.append(json.loads(self.lock_path().read_text()))
+            return found
+
+        self.wait_for(published, 'holder record not published')
+        return found[0]
+
     def spawn(self, *cli, wait_held=True, cwd=None, extra_env=None, light=False, setup='', stderr=None):
         """A real second process running the wrapper, as another repository's agent would; `setup` is extra code
         run before it."""
@@ -401,11 +413,7 @@ class HeavyRunTest(HeavyRunBase):
         """Throughput C2: the first queue report comes at once and names the synthetic holder, the cause, the elapsed
         wait and the budget left; the timeout launches nothing and leaves the holder's runtime cap unchanged."""
         child = self.spawn('run', '--label', 'synthetic-holder', '--max-seconds', '30', '--', 'sleep', '5')
-        for _ in range(250):
-            if self.lock_path().read_text():
-                break
-            time.sleep(0.02)
-        before = json.loads(self.lock_path().read_text())
+        before = self.holder_record()
         marker = self.root / 'ran'
         # Without the memory gates the lock is the first cause; with them the memory window's first poll reports first.
         with mock.patch.object(heavy, 'memory_gates_available', return_value=False), \
@@ -424,10 +432,7 @@ class HeavyRunTest(HeavyRunBase):
 
     def test_a_dispatch_holder_is_named_by_its_dispatch_id(self):
         self.spawn('run', '--label', 'synthetic-holder', '--', 'sleep', '5', extra_env={'FNL_DISPATCH_ID': 'd-0001'})
-        for _ in range(250):
-            if self.lock_path().read_text():
-                break
-            time.sleep(0.02)
+        self.holder_record()
         with mock.patch.object(heavy, 'memory_gates_available', return_value=False), \
                 mock.patch.object(heavy, 'process_age', return_value=0):
             _, _, err = self.run_cli('run', '--wait-seconds', '0.1', '--', sys.executable, '-c', 'pass')
