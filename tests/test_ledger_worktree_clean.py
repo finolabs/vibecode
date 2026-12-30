@@ -301,6 +301,7 @@ class WorktreeCleanTest(unittest.TestCase):
         out = io.StringIO()
         # Routing authorization is tested separately. Exercise the real start/finish records here.
         with mock.patch.object(ledger, "pick_fields", return_value=({}, None)), \
+                mock.patch.dict(os.environ, {"FNL_WORKTREE_CLEAN": "manual"}), \
                 contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
             args.func(args)
         self.ledger_run("finish", out.getvalue().strip(), "--outcome", "cancelled", "--checkout", str(path))

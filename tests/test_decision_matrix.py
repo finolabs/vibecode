@@ -1319,7 +1319,8 @@ class LiveQuota(unittest.TestCase):
         import route_pick
 
         folder = self.enterContext(tempfile.TemporaryDirectory())
-        self.enterContext(mock.patch.object(os, "environ", {}))
+        # FNL_WORKTREE_CLEAN=manual keeps start from spawning a detached cleaner that races the temporary home.
+        self.enterContext(mock.patch.object(os, "environ", {"FNL_WORKTREE_CLEAN": "manual"}))
         self.home = account(self, Path(folder))
         self.now = datetime.now(timezone.utc)
         self.dr, self.review, self.pick, self.qp = dr, review_route, route_pick, dm.quota_probe

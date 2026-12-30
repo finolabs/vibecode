@@ -254,7 +254,8 @@ class LedgerTest(unittest.TestCase):
         args = ledger.build_parser().parse_args(['finish', dispatch, '--outcome', 'accepted',
                                                 '--log-path', str(path), '--head', 'a' * 40])
         count = len(self.records())
-        with mock.patch.object(log_scan, 'run_log_folder', return_value=logs), self.assertRaises(SystemExit):
+        with mock.patch.object(log_scan, 'run_log_folder', return_value=logs), self.assertRaises(SystemExit), \
+                mock.patch.dict(os.environ, {'FNL_WORKTREE_CLEAN': 'manual'}):
             args.func(args)
         self.assertEqual(len(self.records()), count)
 
@@ -270,7 +271,8 @@ class LedgerTest(unittest.TestCase):
         import log_scan
         args = ledger.build_parser().parse_args(['finish', 'missing', '--outcome', 'error', '--cause', 'other', '--log-path', str(path)])
         with mock.patch.object(log_scan, 'run_log_folder', return_value=logs), \
-                mock.patch.object(ledger, 'load') as load, self.assertRaises(SystemExit) as stopped:
+                mock.patch.object(ledger, 'load') as load, self.assertRaises(SystemExit) as stopped, \
+                mock.patch.dict(os.environ, {'FNL_WORKTREE_CLEAN': 'manual'}):
             args.func(args)
         load.assert_not_called()
         self.assertEqual(stopped.exception.code, 'ledger: log refused; ' + log_scan.FOLDER_REFUSED)
@@ -281,7 +283,8 @@ class LedgerTest(unittest.TestCase):
         alias = logs / 'alias.log'
         alias.symlink_to(logs / 'gone.log')
         args = ledger.build_parser().parse_args(['finish', 'missing', '--outcome', 'error', '--cause', 'other', '--log-path', str(alias)])
-        with mock.patch.object(log_scan, 'run_log_folder', return_value=logs), self.assertRaises(SystemExit) as stopped:
+        with mock.patch.object(log_scan, 'run_log_folder', return_value=logs), self.assertRaises(SystemExit) as stopped, \
+                mock.patch.dict(os.environ, {'FNL_WORKTREE_CLEAN': 'manual'}):
             args.func(args)
         self.assertEqual(stopped.exception.code, ledger.LOG_REFUSED)
         self.assertNotIn(str(logs), stopped.exception.code)
@@ -302,13 +305,15 @@ class LedgerTest(unittest.TestCase):
         for bad in (alias, outside):
             args = ledger.build_parser().parse_args(['finish', 'missing', '--outcome', 'error', '--cause', 'other', '--log-path', str(bad)])
             with mock.patch.object(log_scan, 'run_log_folder', return_value=logs), \
-                    mock.patch.object(ledger, 'load') as load, self.assertRaises(SystemExit):
+                    mock.patch.object(ledger, 'load') as load, self.assertRaises(SystemExit), \
+                    mock.patch.dict(os.environ, {'FNL_WORKTREE_CLEAN': 'manual'}):
                 args.func(args)
             load.assert_not_called()
         alias.unlink()
         os.link(path, alias)
         args = ledger.build_parser().parse_args(['finish', 'missing', '--outcome', 'error', '--cause', 'other', '--log-path', str(path)])
-        with mock.patch.object(log_scan, 'run_log_folder', return_value=logs), self.assertRaises(SystemExit):
+        with mock.patch.object(log_scan, 'run_log_folder', return_value=logs), self.assertRaises(SystemExit), \
+                mock.patch.dict(os.environ, {'FNL_WORKTREE_CLEAN': 'manual'}):
             args.func(args)
 
     def test_low_oversized_ledger_has_one_error_line(self):
