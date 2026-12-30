@@ -749,8 +749,8 @@ class Retry(unittest.TestCase):
         last = self.retry(data, "mechanical", 2, origin(lines), "run.c2.m0.e0", "claude", "claude-haiku-5-5", "low")
         self.assertEqual(last[1:], ["retry exhausted"])
         blocked = self.retry(data, "mechanical", 2, origin(lines), "run.c1.m0.e0", "codex", "gpt-6.1-terra", "low",
-                             outs=[("claude", "claude-haiku-5-5")])
-        self.assertEqual(blocked[1:], ["no eligible candidate", "drop claude: failed at dispatch"])
+                             outs=[("claude", "claude-haiku-5-5", "login")])
+        self.assertEqual(blocked[1:], ["no eligible candidate", "drop claude: failed at dispatch (login)"])
 
     def test_origin_changed_builds_fresh_without_the_failed_tuple(self):
         data = base()
@@ -922,30 +922,38 @@ class OutAtDispatch(unittest.TestCase):
         first = tuples(answer(data, "review.code", 3, authors={"claude": "claude-opus-5-5"}))
         self.assertEqual(first[0], ("codex", "gpt-6.2-sol", "medium"))
         again = answer(data, "review.code", 3, authors={"claude": "claude-opus-5-5"},
-                       outs=[("codex", "gpt-6.2-sol")])
-        self.assertIn("drop codex: failed at dispatch", again)
+                       outs=[("codex", "gpt-6.2-sol", "sandbox")])
+        self.assertIn("drop codex: failed at dispatch (sandbox)", again)
         self.assertEqual(tuples(again)[0][0], "antigravity")
         later = answer(data, "review.code", 3, authors={"claude": "claude-opus-5-5"},
-                       outs=[("codex", "gpt-6.2-sol"), ("antigravity", "gemini-4-neon")])
-        self.assertIn("drop antigravity: failed at dispatch", later)
+                       outs=[("codex", "gpt-6.2-sol", "sandbox"), ("antigravity", "gemini-4-neon", "unreachable")])
+        self.assertIn("drop antigravity: failed at dispatch (unreachable)", later)
         self.assertIn("drop claude: author family", later)
         self.assertEqual(tuples(later), [])
         self.assertFalse(any("needs-yes" in line for line in again))
 
-    def test_an_earlier_reading_is_no_exclusion(self):
-        for row in ("review.code", "implement.fix"):
-            with self.subTest(row=row), contextlib.redirect_stderr(io.StringIO()), \
+    def test_a_quota_verdict_is_no_exclusion(self):
+        install = "codex:gpt-6.2-sol"
+        for value in (f"reading:{install}", f"dispatch:{install}", f"dispatch:{install}:login", f"failed:{install}",
+                      f"failed:{install}:quota", f"failed:{install}:rate-limit", f"failed:{install}:refused",
+                      f"failed:{install}:other"):
+            with self.subTest(value=value), contextlib.redirect_stderr(io.StringIO()) as error, \
                     self.assertRaises(SystemExit) as refused:
-                dm.main(["resolve", "--row", row, "--level", "2", "--out", "reading:codex:gpt-6.2-sol"], today=TODAY)
+                dm.main(["resolve", "--row", "review.code", "--level", "2", "--out", value], today=TODAY)
             self.assertEqual(refused.exception.code, 2)
+            last = error.getvalue().splitlines()[-1]
+            self.assertIn("failed:<install>:<model>:<cause>", last)
+            self.assertIn("without --out", last)
+        for cause in dm.FAILED_CAUSES:
+            self.assertEqual(dm.parse_out(f"failed:{install}:{cause}"), ("codex", "gpt-6.2-sol", cause))
 
     def test_higher_tier_next_candidate_needs_yes_outside_a_lease(self):
         data = base()
         data["rows"]["implement.fix"]["1-4"] = [C("codex", "gpt-6.2-sol", "medium"),
                                                 C("claude", "claude-opus-5-5", "medium")]
-        found = runnable(answer(data, "implement.fix", 3, outs=[("codex", "gpt-6.2-sol")]))
+        found = runnable(answer(data, "implement.fix", 3, outs=[("codex", "gpt-6.2-sol", "launch")]))
         self.assertIn("needs-yes", found[0][2]["flags"])
-        leased = runnable(answer(data, "implement.fix", 3, outs=[("codex", "gpt-6.2-sol")],
+        leased = runnable(answer(data, "implement.fix", 3, outs=[("codex", "gpt-6.2-sol", "launch")],
                                  lease_hosts={"claude", "codex"}))
         self.assertNotIn("needs-yes", leased[0][2]["flags"])
 
@@ -1258,10 +1266,10 @@ class CommitteeSeats(unittest.TestCase):
 
     def test_the_next_candidate_takes_a_filtered_seat(self):
         data = json.loads(EXAMPLE.read_text())
-        lines = answer(data, "committee", 3, coordinator="claude", outs=[("codex", "gpt-6.2-astra")])
+        lines = answer(data, "committee", 3, coordinator="claude", outs=[("codex", "gpt-6.2-astra", "launch")])
         self.assertEqual([(i, f["seat"]) for i, _, f in runnable(lines)], [("claude", "coordinator"),
                                                                            ("antigravity", "other")])
-        self.assertIn("drop codex: failed at dispatch", lines)
+        self.assertIn("drop codex: failed at dispatch (launch)", lines)
 
 
 class OverrideRules(unittest.TestCase):
@@ -1418,6 +1426,9 @@ class LiveQuota(unittest.TestCase):
         self.assertEqual(runnable(spent)[0][0], "codexalt")
         self.replies()
         self.assertEqual(runnable(self.resolve(*row))[0][0], "antigravity")
+        failed = self.resolve(*row, "--out", f"failed:antigravity:{self.GEMINI}:sandbox")
+        self.assertIn("drop antigravity: failed at dispatch (sandbox)", failed)
+        self.assertEqual(runnable(failed)[0][0], "codexalt")
 
     def test_a_named_advisor_with_a_recent_block_is_asked_for_quota(self):
         spent = quota_fixture.groups("agy", five=0, week=.9)

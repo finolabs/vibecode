@@ -85,7 +85,7 @@ class Outcome(unittest.TestCase):
         self.each_row(text, matrix_file(schema=2), "unsupported+section")
 
     def test_matrix_with_every_candidate_out(self):
-        outs = [("dispatch", install, model) for install in ("claude", "codex", "antigravity", "zcode")
+        outs = [(install, model, "launch") for install in ("claude", "codex", "antigravity", "zcode")
                 for model in dm.FAM[dm.family_of(install)]["models"]]
         self.each_row(BARE, matrix_file(), "matrix, all out", outs)
 

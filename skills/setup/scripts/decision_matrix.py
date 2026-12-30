@@ -1701,9 +1701,9 @@ def author_ranks(authors):
 
 def out_reason(ctx, install, model, effort):
     """A candidate whose dispatch failed in this step for another reason than quota (`--out`)."""
-    for out_install, out_model in ctx.outs:
+    for out_install, out_model, cause in ctx.outs:
         if out_install == install and out_model in (model, printed(install, model, effort)):
-            return "failed at dispatch"
+            return f"failed at dispatch ({cause})"
     return None
 
 
@@ -2469,7 +2469,7 @@ def matrix_answer(ctx, row, level, work_type=None, ui=False):
     applied."""
     body, drops = [], []
     under_lease = ctx.lease_hosts is not None
-    out_tiers = [tier_of(family_of(i), m) for i, m in ctx.outs]
+    out_tiers = [tier_of(family_of(i), m) for i, m, _ in ctx.outs]
     staged = False
     for phase, cands, level_drops in configured_phases(ctx, row, level, work_type, ui):
         phase_row = "advisor" if phase == "check" else row
@@ -3317,11 +3317,16 @@ def parse_authors(value):
     return authors
 
 
+# Why a dispatch failed before the run could work. Quota is no cause here: only a live reply decides it.
+FAILED_CAUSES = ("unreachable", *BLOCK_CAUSES, "permission", "launch", "environment")
+
+
 def parse_out(value):
-    match = re.fullmatch(r"dispatch:([a-z0-9]+):([A-Za-z0-9][A-Za-z0-9._:/-]{0,95})", value)
+    match = re.fullmatch(r"failed:([a-z0-9]+):([A-Za-z0-9][A-Za-z0-9._:/-]{0,95}):(%s)" % "|".join(FAILED_CAUSES), value)
     if not match:
-        raise argparse.ArgumentTypeError("out")
-    return match[1], match[2]
+        raise argparse.ArgumentTypeError("use failed:<install>:<model>:<cause> with one of these causes: "
+                                         + ", ".join(FAILED_CAUSES) + "; after a quota failure resolve again without --out")
+    return match.groups()
 
 
 def build_parser():
@@ -3339,7 +3344,7 @@ def build_parser():
     p.add_argument("--named")
     p.add_argument("--third", action="store_true")
     p.add_argument("--retry-from", nargs=5, metavar=("ORIGIN", "STEP", "INSTALL", "MODEL", "EFFORT"))
-    p.add_argument("--out", action="append", type=parse_out, default=[], metavar="dispatch:INSTALL:MODEL",
+    p.add_argument("--out", action="append", type=parse_out, default=[], metavar="failed:INSTALL:MODEL:CAUSE",
                    help="a candidate whose dispatch failed in this step for another reason than quota")
     c = sub.add_parser("configured", allow_abbrev=False)
     group = c.add_mutually_exclusive_group(required=True)

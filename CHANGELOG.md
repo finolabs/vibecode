@@ -21,7 +21,7 @@ All notable changes to this plugin are documented here. The format follows [Keep
 - Session start shows no quota number. `/setup doctor` reads quota live.
 - `merge_check.py --fallback-family` takes the live readings it needs itself, so no `quota_probe.py read` is needed before it.
 - `quota_probe.py --max-age-minutes` is accepted and ignored. It goes away in a later release.
-- `decision_matrix.py resolve --out` takes only `dispatch:<install>:<model>`, for a dispatch that failed for another reason than quota. After a quota failure, resolve again without it: the live reply decides.
+- `decision_matrix.py resolve --out` takes only `failed:<install>:<model>:<cause>`, for a dispatch that failed for another cause than quota (`unreachable`, `login`, `sandbox`, `permission`, `launch` or `environment`), and the drop line shows the cause. The earlier `dispatch:` and `reading:` forms are refused. After a quota failure, or a start that `ledger.py` refused for quota, resolve again without it: the live reply decides.
 
 ### Removed
 
