@@ -22,7 +22,7 @@ At detection, preview and read, the best-effort guard refuses shells, launchers 
 With `checks.automatic` on (Check lists), an agent saves or updates a list with no preview or question: `checks_setup.py auto [--check '<name>=<JSON array>' ...]`. The script enforces the limits:
 
 - A first list holds only detected commands. Without `--check` it holds all; an agent may leave some out or reorder them.
-- An update may only add. Without `--check` the saved list stays as it is.
+- An update may only add, and an added command that repeats another one is refused. Without `--check` the saved list stays as it is.
 - A lost or changed saved command, or a first list with an undetected one, is refused by name and nothing is written. Ask the user one question that names it, then use the preview below.
 - A never approved file counts as new: every command must be detected.
 - An approved list that was edited or removed since is refused, because the script cannot tell what was lost. Ask and use the preview below.

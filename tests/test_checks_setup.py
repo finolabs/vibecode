@@ -987,6 +987,8 @@ class AutomaticSaveTest(unittest.TestCase):
         self.refused('check lint', unit)
         self.refused('check lint', unit, 'lint=["make","lint","-k"]')
         self.refused('check lint', unit, 'style=["make","lint"]')
+        self.refused('check style repeats check lint', unit, lint, 'style=["make","lint"]')
+        self.refused('check b repeats check a', unit, lint, 'a=["make","types"]', 'b=["make","types"]')
         code, _, err = self.auto(unit, lint, 'types=["make","types"]')
         self.assertEqual(code, 0, err)
         checks, receipt, light, reason = self.reader().read_project_full(self.code(), self.repo)

@@ -444,6 +444,14 @@ def automatic(found, wanted):
     for name, argv in saved:
         if [name, argv] not in checks:
             raise Said(f'check {name} would be lost or changed: {check_argv(argv)}; {ASK}')
+    names = {name for name, _ in saved}
+    known = list(saved)
+    for name, argv in checks:
+        if name not in names:
+            same = next((other for other, kept in known if kept == argv), None)
+            if same is not None:
+                raise Said(f'check {name} repeats check {same}: {check_argv(argv)}; leave it out')
+            known.append([name, argv])
     default = default_light(checks)
     if not approved:
         for name, argv in checks:
@@ -451,7 +459,7 @@ def automatic(found, wanted):
                 raise Said(f'check {name} was not detected in this repository: {check_argv(argv)}; {ASK}')
         light &= default
         mode = mode and not has_workflow(found) and not has_workflow(main)
-    light |= default - {name for name, _ in saved}
+    light |= default - names
     content = cl.render_project(checks, mode, light).decode()
     _, value = preview_file(found, 'save', content, previous, code, main, common, root)
     apply_file(value, True)
