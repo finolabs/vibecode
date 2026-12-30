@@ -10,17 +10,17 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 - Agents are told to try setup, runs and tests themselves or delegate them before asking you, and to say why a task is yours. This is a rule agents follow, not a lock.
 - `/setup` can add one auto mode rule to a Claude Code install with the shared sandbox on, so auto mode may start codex, claude and agy through the plugin's wrapper; a launch can still be denied. Before you add it, close sessions that still run an older release.
-- With Check lists on in `/setup` (off until you turn it on), agents save a repository's check list and add to it without asking, using only commands the repository already declares. Removing or changing a saved command still asks you.
+- With Check lists on in `/setup` (off until you turn it on), agents save a repository's check list and add to it without asking, using only commands declared in the main checkout and in the default branch last fetched from `origin`. A list tracked by Git, an edited or deleted approved list, and a removed or changed command still ask you. An approved list runs the checked-out code on your machine, so [run it only for code you trust](skills/verify/references/checks.md).
 
 ### Changed
 
-- The shared sandbox denies every delegated run writes to the `plugins` folders of your Claude Code installs. An extra writable folder that overlaps one is refused, so choose another.
-- With auto-merge on, a repository without hosted checks can merge, release pull requests included, on a passing run of its approved check list at that exact head. A failing, running or expected hosted check still decides.
+- The shared sandbox denies the delegated runs it wraps writes to the `plugins` folders of your Claude Code installs; the Antigravity desktop transport runs outside it and is not covered. An extra writable folder that overlaps one is refused, so choose another.
+- With auto-merge on, a repository without hosted checks can merge, release pull requests included, on a passing run of its approved check list at that exact head. A failing, running or expected hosted check still decides. The list runs that head's code on your machine, so run it only for code you trust.
 - With Check lists on, a list keeps counting when its repository folder moves on the same disk and its content is unchanged. A copy or a clone needs a new save.
-- Agents no longer ask you to type `/setup verify` to approve a check list again. Use it for the pre-push hook, the cloud workflow, or a list with fewer or changed commands.
+- Agents no longer ask you to type `/setup verify` to approve a check list again. Use it for the pre-push hook or the cloud workflow; a tracked or edited list, or one with fewer or changed commands, still needs your yes.
 - A delegated task proves itself with the tests its brief names. The whole check list runs only at the head of a pull request into the default branch.
-- A pull request into a release branch, in a repository without hosted checks, passes the merge check on its writer's accepted receipt at that head.
-- Quota is read live for every decision; a read that fails twice leaves that install out, with the reason, until the next command. Session start shows no quota number, so use `/setup doctor` to see it. [Live quota](docs/specs/quota-on-demand.md)
+- Outside auto-merge, a light unit's pull request into a release branch passes the merge check on its writer's accepted receipt at that head, when no hosted check is reported or due.
+- With the quota probe on, quota is read live for every decision; a read that fails twice leaves that install out, with the reason, until the next command. Session start shows no quota number, so use `/setup doctor` to see it. [Live quota](docs/specs/quota-on-demand.md)
 - `quota_probe.py --max-age-minutes` is accepted and ignored, and goes away in a later release. `merge_check.py --fallback-family` no longer needs a `quota_probe.py read` first.
 - `decision_matrix.py resolve --out` takes only `failed:<install>:<model>:<cause>`, for a failure other than quota; the `dispatch:` and `reading:` forms are refused. After a quota failure, resolve again without it.
 
@@ -31,7 +31,7 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 ### Fixed
 
-- `ledger.py finish` refuses an accepted review that names fewer comment links than the kinds it was routed for, and records no finish. Run it again with one `--review-url` per comment.
+- `ledger.py finish` refuses an accepted review whose `--review-url` links name fewer comments than the kinds it was routed for (docs beside code needs none of its own), and records no finish; run it again with one link per comment. With no link at all it still accepts, with a warning, but records no posted review and cannot be run again.
 - The merge check blocks when GitHub's answer about hosted checks is incomplete, instead of treating it as no checks.
 - The run-name gate now checks delegated launches in Claude Code's desktop app and other Code Mode sessions.
 - A delegated run started through a background shell script needs the ledger label as its Bash description when the script receives one literal dispatch ID of an open run.

@@ -979,9 +979,9 @@
     {
       "version": "0.4.8",
       "items": [
-        {"id": "0.4.8/check-lists", "kind": "info", "text": "Check lists: turn on in /setup (off if unset). No /setup verify to re-approve."},
+        {"id": "0.4.8/check-lists", "kind": "info", "text": "Check lists (/setup, off if unset): default-branch commands save, others ask. Run trusted code only."},
         {"id": "0.4.8/auto-mode", "kind": "info", "text": "Close older-release sessions before /setup adds the auto mode rule."},
-        {"id": "0.4.8/live-quota", "kind": "info", "text": "Quota is read live: no FNL_QUOTA_FEED. Old state/quota/ readings can go, not installs.json."},
+        {"id": "0.4.8/live-quota", "kind": "info", "text": "Probe reads live: no FNL_QUOTA_FEED. Old state/quota/ readings can go, not installs.json."},
         {"id": "0.4.8/api-billing", "kind": "info", "text": "Moved from plan to API billing? Turn /setup quota off, on."},
         {"id": "0.4.8/review-url", "kind": "info", "text": "Review finish: one --review-url per comment."}
       ]

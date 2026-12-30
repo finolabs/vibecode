@@ -4,12 +4,12 @@ Status: in progress; the seven changes are merged into `main`, not tagged or pub
 
 ## Why 0.4.8
 
-- **Quota you can trust.** Stored readings were sometimes wrong: an install with quota left was skipped. Every decision now asks the program live.
-- **Less asking about check lists.** With Check lists on, agents save and extend a repository's test commands from what it declares. A change that would weaken the list still asks you.
-- **Fewer test runs.** A delegated task runs the tests its brief names, and a repository without hosted checks can merge on a passing run of its approved list.
+- **Quota you can trust.** Stored readings were sometimes wrong: an install with quota left was skipped. With the quota probe on, every decision now asks the program live.
+- **Less asking about check lists.** With Check lists on, agents save and extend a repository's test commands without asking, using only those declared in the main checkout and in the default branch last fetched from `origin`. A tracked, edited or deleted list and a removed or changed command still ask you. Run a list only for code you trust.
+- **Fewer test runs.** A delegated task runs the tests its brief names, and with auto-merge on a repository without hosted checks can merge on a passing run of its approved list.
 - **Delegated runs in auto mode.** `/setup` can add one auto mode rule, so Claude Code may start the other agents through the plugin's wrapper.
 - **Try before asking.** Agents are told to do setup and tests themselves before they ask you.
-- **Smaller fixes.** A review is not finished with a comment link missing, and the merge check blocks when the hosted checks cannot be read.
+- **Smaller fixes.** A review that passes some comment links but too few is not finished, and the merge check blocks when the hosted checks cannot be read.
 
 ## Pull requests
 
@@ -18,12 +18,12 @@ These seven pull requests went straight into `main`. Each had its own code and s
 | PR | Merge | What users see |
 | --- | --- | --- |
 | #777 | `1d36a212` | The run-name gate checks delegated launches in desktop and Code Mode sessions and from background shell scripts. |
-| #778 | `acf4bcbb` | `/setup` can add one auto mode rule for delegated runs; the shared sandbox denies writes to the `plugins` folders. |
+| #778 | `acf4bcbb` | `/setup` can add one auto mode rule for delegated runs; the shared sandbox denies the runs it wraps writes to the `plugins` folders (not the Antigravity desktop transport). |
 | #779 | `17472b4a` | Agents try setup, runs and tests themselves before asking you. |
 | #780 | `5ac82dac` | A review that names a model its host cannot run is not posted; one odd usage reply no longer means "no plan limits". |
 | #781 | `cec938cc` | Automatic check lists, fewer test runs and merges without hosted checks; the merge-tree budget check is gone. |
-| #782 | `08fdc351` | Quota is read live for every decision. |
-| #783 | `446b7ff6` | `ledger.py finish` refuses a review that leaves out a comment link. |
+| #782 | `08fdc351` | With the quota probe on, quota is read live for every decision. |
+| #783 | `446b7ff6` | `ledger.py finish` refuses a review that passes some comment links but too few. |
 
 ## Release gate
 
