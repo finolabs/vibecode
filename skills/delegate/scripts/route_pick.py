@@ -332,14 +332,28 @@ def routing_evidence(text, *, environment=True):
 QUOTA_AGE_MINUTES = dm.QUOTA_AGE_MINUTES
 
 
+def overdue_no_limits(installs):
+    """Whether a Claude install among these has no plan limits by a reply old enough to read again."""
+    qp = dm.quota_probe
+    try:
+        with qp.state_folder(read_only=True) as folder:
+            labels = qp.no_limits(folder, overdue=True)
+    except (OSError, ValueError, TypeError, KeyError):
+        return False
+    return any(family(install) == "claude" and labels.intersection(dm.install_labels(install) or ("default",))
+               for install in installs)
+
+
 def refresh_quota(text, installs, evidence):
-    """Read each overdue probe family once, then judge the stored evidence, not the command's status."""
+    """Read each overdue probe family once, then judge the stored evidence, not the command's status. An install with no
+    plan limits is read again when its reply is a day old, and stays routable meanwhile."""
     qp = dm.quota_probe
 
     attempted = set()
     while True:
         due = dm.unread_quota(evidence[0], installs)
-        pending = dict.fromkeys(agent for agent in due.values() if agent not in attempted)
+        families = [*due.values(), *(["claude"] if overdue_no_limits(installs) else [])]
+        pending = dict.fromkeys(agent for agent in families if agent not in attempted)
         if not pending:
             return evidence, due
         for agent in pending:

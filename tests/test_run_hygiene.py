@@ -227,8 +227,8 @@ def unsafe_launches(source, filename=''):
 
 # The review gate keeps its pre-release byte limit. All documents use the general line limits.
 SIZE_LIMITS = {
-    'coding-router/SKILL.md': 10306,  # Measured with the expanded host Markdown role and release advisories.
-    'review-gate/SKILL.md': 11750,
+    'skills/coding-router/SKILL.md': 10306,  # Measured with the expanded host Markdown role and release advisories.
+    'skills/review-gate/SKILL.md': 11750,
 }
 
 
@@ -388,15 +388,16 @@ class RunHygieneTest(unittest.TestCase):
                         'brief_check.py copies differ')
 
     def test_touched_skill_documents_respect_setup_size_limits(self):
-        # Apply the spec's limits to touched skill bodies, feature docs and new reference text.
-        for relative in ('setup/SKILL.md', 'delegate/SKILL.md', 'handoff/SKILL.md', 'tidy/SKILL.md', 'verify/SKILL.md', 'setup/references/features/delegation.md',
-                         'plugin-packaging/SKILL.md', 'plugin-packaging/references/directories.md',
-                         'plugin-packaging/references/directory-anthropic.md', 'open-source-review/SKILL.md',
-                         'open-source-review/references/repository-settings.md',
-                         'open-source-review/references/plugin-packages.md',
-                         'open-source-review/references/community-files.md',
-                         'status/SKILL.md', 'review-gate/SKILL.md', 'coding-router/SKILL.md'):
-            path = ROOT / 'skills' / relative
+        # Apply the spec's limits to touched skill bodies, feature docs and new reference text. The full paths let
+        # `select_tests.py` choose this module when one of them changes.
+        for relative in ('skills/setup/SKILL.md', 'skills/delegate/SKILL.md', 'skills/handoff/SKILL.md', 'skills/tidy/SKILL.md', 'skills/verify/SKILL.md', 'skills/setup/references/features/delegation.md',
+                         'skills/plugin-packaging/SKILL.md', 'skills/plugin-packaging/references/directories.md',
+                         'skills/plugin-packaging/references/directory-anthropic.md', 'skills/open-source-review/SKILL.md',
+                         'skills/open-source-review/references/repository-settings.md',
+                         'skills/open-source-review/references/plugin-packages.md',
+                         'skills/open-source-review/references/community-files.md',
+                         'skills/status/SKILL.md', 'skills/review-gate/SKILL.md', 'skills/coding-router/SKILL.md'):
+            path = ROOT / relative
             text = path.read_text()
             skill = path.name == 'SKILL.md'
             size = SIZE_LIMITS.get(relative, 10000 if skill else 8000)

@@ -13,6 +13,8 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 - The run-name gate now checks delegated launches in Claude Code's desktop app and other Code Mode sessions.
 - A delegated run launched through a background shell script now needs the ledger label as its Bash description when the script receives one literal dispatch ID for an open run.
+- A Claude install with plan limits no longer counts as having none after one usage reply without usage lines. Such a reply is now a failed reading when it names a subscription or the last weekly window is still open, and an install shown with no plan limits is read again after 24 hours instead of 7 days. It stays routable until a reply shows otherwise.
+- Posting a review is refused when its `Reviewer:` line names a model that is neither the dispatched one nor another catalog model of its family, such as a shortened name, and the message names the expected one. Another catalog model of the family is posted and left to the merge check, which knows the model that really ran.
 
 ## [0.4.7] - 2026-12-29
 
