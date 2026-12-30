@@ -110,7 +110,7 @@ Enforcer: a test per listed script with a synthetic large case.
 - The output of a command that failed, since a checker may print only places (`src/a.py:3:1: F401`) with no word of the failure list: on Claude Code a Bash result with a non-zero exit, on Antigravity a status line with a non-zero code. On Codex the cutter cannot see the exit code, so the output of a command that names a checker (a linter, type checker, formatter, `check`, `verify`, `audit` and the like), compares files (`diff`, `cmp`, `kubectl diff`) or asks for an exit code (`git diff --exit-code`) is not cut, and any other output with a line that starts with a file name (a suffix, a folder, the form `Makefile`, or a name followed by a line and a colon, as `README:3:`) and a line number, or with shellcheck's `In a.sh line 3:`, stays whole, whatever the exit code was.
 - This plugin's commands that print rules, a brief or a handover.
 - Any read of a stored output.
-- The result of a call made from Code Mode code: the script reads it, not the model.
+- The result of a call made from Code Mode code. The script gets it whole and unmasked and chooses what it returns to the model; the hook does not handle the result of the code call itself.
 - MCP servers the user lists as protected, for example a knowledge base that holds rules.
 - Output of a command that commonly prints credentials, or that names a file which commonly holds them (D9).
 

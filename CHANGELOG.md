@@ -11,10 +11,12 @@ All notable changes to this plugin are documented here. The format follows [Keep
 - Agents are told to try setup, runs and tests themselves or delegate them before asking you, and to say why a task is yours. This is a rule agents follow, not a lock.
 - `/setup` can add one auto mode rule to a Claude Code install with the shared sandbox on, so auto mode may start codex, claude and agy through the plugin's wrapper; a launch can still be denied. Before you add it, close sessions that still run an older release.
 - With Check lists on in `/setup` (off until you turn it on), agents can save a repository's check list and add new commands to it without asking. Each new command must be declared in the main checkout exactly as in the default branch last fetched from `origin`, and the commands already approved stay as they are. When the automatic save refuses, for example for a list tracked by Git, an edited or deleted approved list, or a removed or changed command, agents ask you. An approved list runs the checked-out code on your machine, so [run it only for code you trust](skills/verify/references/checks.md).
+- `ui-review-gate` has `scripts/density.js`, a read-only page snippet that counts the controls, badges, icons, words, repeats and boxes a screen shows, with samples. It has no threshold and gives no verdict.
 
 ### Changed
 
-- The shared sandbox denies the delegated runs it wraps writes to the `plugins` folders of the default and recorded Claude Code installs. An install that is not recorded and the Antigravity desktop transport are not covered. An extra writable folder that overlaps a covered one is refused, so choose another.
+- `ui-review-gate` judges the whole screen before any element and lists what to remove first. An overloaded screen is a finding, badges are for exceptions, each fact appears once per view, and a fix that adds something names what it removes. A Reflex finding counts as `high` and stays blocking until it is fixed or waived with a reason. These are rules reviewers follow, not a lock.
+- The shared sandbox denies the delegated runs it wraps writes to the `plugins` folders of the default and recorded Claude Code installs. An unrecorded alternate install and the Antigravity desktop transport are not covered. An extra writable folder that overlaps a covered one is refused, so choose another.
 - With auto-merge on, a pull request into the default branch of a repository without hosted checks, release pull requests included, can use a passing run of its approved check list at that exact head as its test proof. Reviews and the other merge gates still apply, and a hosted check that is reported or due decides instead. The list runs that head's code on your machine, so run it only for code you trust.
 - With Check lists on, a list keeps counting when its repository folder moves on the same disk and its content is unchanged. A copy or a clone needs a new save.
 - Agents no longer ask you to type `/setup verify` to approve a check list again. Use it for the pre-push hook or the cloud workflow; a tracked or edited list, or one with fewer or changed commands, still needs your yes.
@@ -31,7 +33,7 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 ### Fixed
 
-- Token saver no longer shortens the result of a tool that Code Mode code calls in Claude Code, so a script gets the whole output. Results that go straight to the model are still shortened.
+- Token saver skips the results of tools that Code Mode code calls in Claude Code, so a script gets the whole output, without Token saver's masking. The script chooses what it returns to the model, and Token saver does not shorten that. Eligible results of direct tool calls are still shortened.
 - `ledger.py finish` refuses an accepted review whose `--review-url` links name fewer comments than the kinds it was routed for (docs beside code needs none of its own), and records no finish; run it again with one link per comment. With no link at all it still accepts, with a warning, but records no posted review and cannot be run again.
 - The merge check blocks when GitHub's answer about hosted checks is incomplete, instead of treating it as no checks.
 - The run-name gate now checks delegated launches in Claude Code's desktop app and other Code Mode sessions.

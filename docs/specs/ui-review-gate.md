@@ -38,7 +38,7 @@ The gate picks modes from the diff and says which it ran: every UI change runs *
 
 ### audit (`references/audit.md`)
 
-1. Report the five largest problems of visual hierarchy and information density, each with a screenshot reference.
+1. Start from the whole-screen pass below, then report what competes with the thing the eye should land on first, each problem with a screenshot reference.
 2. Read the spacing scale, type scale and colour set the code already uses; propose a system of at most five primary colours, not counting semantic colours (error, warning, success, info) and the neutral greys.
 3. Stop for the user's approval of that system. A redesign that uses only it is a separate, requested step.
 - "No gradients" is a default the repository or user can turn off, not a rule.
@@ -70,6 +70,16 @@ The gate picks modes from the diff and says which it ran: every UI change runs *
 - Automated checks catch only part of the failures, so this mode always includes one keyboard pass by hand (Tab through the touched UI) and says so in the report.
 - Output: a table of Issue, Before, After.
 
+## Whole screen first
+
+Added in 0.4.8. The gate judged each element alone and passed screens whose sum was too much. Now every changed screen gets one pass over the full view before any element finding ([anti-slop.md](../../skills/ui-review-gate/references/anti-slop.md) "Whole screen first"; advisory, agent judgment):
+
+- The reviewer names the user's task and lists what to remove, merge, reduce to plain text or show on demand. A screen whose rest hides the task or the exception is reported as overloaded, before any other finding.
+- Marks are for exceptions, each fact appears once per view, repeated row actions move off the rows, and a fix that adds a visible element names what it removes.
+- Tiers map to severity: Floor `blocking`, Reflex `high` and never Deferrable while unanswered, Finish `low`.
+- `density.js` gives counts to compare before and after. It has no threshold and no verdict, because density that serves the task is not a defect.
+- Rules that concern only slides, boards and charts live in [charts.md](../../skills/ui-review-gate/references/charts.md).
+
 ## Constraints and evidence
 
 Before any fix, the gate writes the constraint list for the run (from the mode, the user's words and the change's own goal). After a fix it proves each one:
@@ -91,6 +101,7 @@ A constraint it cannot prove is reported as unverified, never as kept.
 - `overflow.js`: whether `scrollWidth` exceeds `clientWidth` on the document and which elements cause it;
 - `fields.js`: the ordered form fields with their name, type, `autocomplete`, label and required state;
 - `clearance.js`: emphasis fills closer than 8 px to a rule, divider or neighbouring fill;
+- `density.js`: controls, pills and the rows that carry one, icons, words, repeats and boxes visible in the viewport, as counts with samples;
 - `grid.js`: boxes, spacing, line-heights, text edges, icons and chart parts off the grid profile ([UI review grid](ui-review-grid.md)).
 
 The snippets read the page only: no network call, no storage write, no navigation. Grid mode adds two tools apart from them: `grid-overlay.js`, which adds and removes one `data-fnl-grid` element (owner decision Q3, 09/12/2026), and `grid_pixels.py`, a local screenshot analyser that reads a PNG capture with the Python standard library only.

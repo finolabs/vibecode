@@ -505,8 +505,86 @@ class GridOverlayRules(unittest.TestCase):
         self.assertIn('const MARK = "data-fnl-grid"', code)
 
 
+INK = "; background-color: rgb(30, 90, 200)"
+BADGE = "; background-color: rgb(210, 240, 220); border-radius: 10px"
+EDGE = "".join(f"; border-{side}-width: 1px; border-{side}-style: solid" for side in ("top", "right", "bottom", "left"))
+
+
+def busy_row(i):
+    y = 200 + 40 * i
+    return node("tr", box(0, y, 1000, 40),
+                node("td", box(0, y, 300, 40), node("svg", box(4, y + 8, 16, 16)), text=f"Store {i}"),
+                node("td", box(400, y, 200, 40), node("span", box(400, y + 8, 80, 20) + BADGE, text="Running")),
+                node("td", box(700, y, 200, 40),
+                     node("button", box(700, y + 4, 80, 32) + INK, node("svg", box(704, y + 8, 16, 16)), text="Sync now")))
+
+
+def calm_row(i):
+    y = 200 + 40 * i
+    mark = [node("td", box(400, y, 200, 40), node("span", box(400, y + 8, 80, 20) + BADGE, text="Paused", id="paused"))]
+    return node("tr", box(0, y, 1000, 40), node("td", box(0, y, 300, 40), text=f"Store {i}"), *(mark if i == 2 else []))
+
+
+def density_page(busy):
+    """The same three stores: busy marks every row and repeats its action, calm marks the one exception."""
+    header = node("tr", box(0, 160, 1000, 40), node("th", box(0, 160, 300, 40), text="Name"))
+    above = [
+        node("section", box(0, 20, 300, 100) + EDGE, node("h2", box(10, 30, 200, 24), text="3 stores running"), id="tile"),
+        node("section", box(320, 20, 300, 100) + INK, node("p", box(330, 30, 200, 24), text="3 stores running"), id="tile-b"),
+        node("button", box(0, 40, 80, 32) + "; display: none" + INK, text="Sync now", id="gone"),
+        node("div", box(0, 40, 80, 32) + "; opacity: 0", node("button", box(0, 40, 80, 32), text="Sync now")),
+        node("div", box(700, 20, 100, 40) + "; overflow: hidden",
+             node("button", box(900, 20, 80, 32), text="Sync now", id="clipped"),
+             node("p", box(700, 20, 200, 20), text="half of these six words shows")),
+        node("div", box(0, 40, 1, 1) + "; overflow: hidden", node("span", box(0, 40, 90, 20), text="Screen reader words")),
+        node("button", box(0, 900, 80, 32) + INK, text="Sync now", id="below"),
+        node("span", box(0, 950, 80, 20) + BADGE, text="Running", id="below-badge"),
+    ] if busy else [node("button", box(0, 40, 80, 32) + INK, text="Add store", id="main")]
+    rows = [(busy_row if busy else calm_row)(i) for i in range(3)]
+    return node("html", "", node("body", "", *above, node("table", box(0, 160, 1000, 160), header, *rows, id="stores")))
+
+
+@unittest.skipUnless(NODE, "node is not installed")
+class DensitySnippet(unittest.TestCase):
+    """density.js counts what the viewport shows of a busy and a calm page, and judges neither."""
+
+    def run_density(self, busy):
+        with tempfile.TemporaryDirectory() as tmp:
+            tree = Path(tmp) / "tree.json"
+            tree.write_text(json.dumps(density_page(busy)), encoding="utf-8")
+            done = subprocess.run([NODE, str(RUNNER), str(SCRIPTS / "density.js"), str(tree), "1440"],
+                                  capture_output=True, text=True, timeout=30, env={})
+        self.assertEqual(done.returncode, 0, done.stderr)
+        return json.loads(done.stdout)
+
+    def test_a_busy_page_is_counted_without_its_hidden_clipped_and_off_screen_parts(self):
+        out = self.run_density(True)
+        self.assertEqual((out["controls"]["count"], out["filledControls"]["count"]), (3, 3))
+        self.assertEqual(out["sharedNames"]["samples"], [{"name": "sync now", "count": 3}])
+        self.assertEqual((out["pills"]["count"], out["pills"]["uncertain"]), (3, True))
+        self.assertEqual([(r["id"], r["rows"], r["rowsWithPill"]) for r in out["lists"]["samples"]], [("stores", 3, 3)])
+        self.assertEqual((out["icons"]["inControl"]["count"], out["icons"]["outside"]["count"]), (3, 3))
+        self.assertEqual({r["text"]: r["count"] for r in out["repeatedTexts"]["samples"]},
+                         {"3 stores running": 2, "running": 3, "sync now": 3})
+        self.assertEqual({r["id"] for r in out["boxes"]["samples"]}, {"tile", "tile-b"})
+        # "Name"; "Store n", "Running" and "Sync now" three times; two tiles of three words; half of a clipped line of six.
+        self.assertEqual(out["words"]["count"], 1 + 3 * 5 + 2 * 3 + 3)
+
+    def test_a_calm_page_shows_its_one_exception(self):
+        out = self.run_density(False)
+        self.assertEqual((out["controls"]["count"], out["sharedNames"]["count"], out["repeatedTexts"]["count"]), (1, 0, 0))
+        self.assertEqual([r["id"] for r in out["pills"]["samples"]], ["paused"])
+        self.assertEqual([(r["rows"], r["rowsWithPill"]) for r in out["lists"]["samples"]], [(3, 1)])
+        self.assertEqual((out["icons"]["outside"]["count"], out["boxes"]["count"]), (0, 0))
+
+    def test_the_output_has_samples_and_no_verdict(self):
+        out = self.run_density(True)
+        self.assertEqual(set(out["controls"]["samples"][0]), {"tag", "id", "text"})
+        self.assertNotRegex(json.dumps(out), r'"(pass|fail|blocking|severity|threshold|limit|score)"')
+
+
 class SnippetRules(unittest.TestCase):
-    SNIPPETS = ("contrast.js", "targets.js", "overflow.js", "fields.js", "clearance.js", "grid.js")
+    SNIPPETS = ("contrast.js", "targets.js", "overflow.js", "fields.js", "clearance.js", "grid.js", "density.js")
     # Page reads only: nothing that reaches the network, writes storage, navigates, changes the DOM or reads a value.
     FORBIDDEN = re.compile(r"\bfetch\b|XMLHttpRequest|WebSocket|sendBeacon|EventSource|\bimport\s*\(|localStorage|"
                            r"sessionStorage|indexedDB|document\.cookie|\blocation\b|\bhistory\b|window\.open|"
