@@ -12,6 +12,7 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 ### Changed
 
+- With auto-merge on, a repository without hosted checks can merge on a passing run of its approved check list at that exact head, also for the release pull request. A failing, running or expected hosted check still decides, and a check that failed before does not count.
 - With Check lists on, a list whose repository folder moved on the same disk keeps counting while its content is the same. A copy, a clone or another repository with the same list does not. With it off, the message says the approval belongs to another folder.
 - Agents no longer ask you to type `/setup verify` to approve a check list again. The command stays for the pre-push hook, the cloud workflow and a list with fewer or changed commands.
 - A delegated task proves itself with the tests its brief names, also when the repository has a check list. The whole list runs only at the head of a pull request into the default branch.

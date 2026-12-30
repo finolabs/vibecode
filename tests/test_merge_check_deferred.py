@@ -77,15 +77,52 @@ class DeferredLineTest(unittest.TestCase):
         failing = [{"name": "validate", "conclusion": "FAILURE"}]
         running = [{"name": "validate", "status": "IN_PROGRESS"}]
         cases = {"a red batch": (pr(checks=[]), red, {}), "a failing hosted check": (pr(checks=failing), none, {}),
-                 "a running hosted check": (pr(checks=running), none, {}),
-                 "auto-merge": (pr(checks=[]), none, {"need_success": True})}
+                 "a running hosted check": (pr(checks=running), none, {})}
         for name, (data, found, extra) in cases.items():
             with self.subTest(name):
                 self.assertFalse(self.evaluate(data, found, **passed, **extra)[0])
         self.assertFalse(self.evaluate(pr(checks=[]), none, local_receipt=lambda _head, _repo: (False, "no receipt"))[0])
         self.assertFalse(self.evaluate(pr(checks=[]), none, local_receipt=lambda _head, _repo: None)[0])
 
-    def test_auto_merge_still_needs_a_hosted_success(self):
+    def test_auto_merge_takes_the_local_receipt_only_where_no_hosted_check_is_reported_or_due(self):
+        def hosted(name="validate", **result):
+            return [dict({"name": name}, **result)]
+        old = [comment(report("code", "APPROVE", OLD), cid=101), comment(report("security", "APPROVE", OLD), cid=102)]
+        carried = {"carry": lambda: ([HEAD, OLD], None)}
+        batch, none, matches = f"batch {BATCH}", (False, False, mc.NO_RECEIPT, []), (True, "matches")
+        cases = (  # name, checks, batch evidence, local receipt, why hosted checks are due, passes, extra
+            ("deferred tests off", [], None, matches, None, True, {}),
+            ("no batch receipt", [], none, matches, None, True, {}),
+            ("a passing batch", [], (False, True, batch, []), matches, None, True, {}),
+            ("the gate's own status", hosted(mc.HOSTED_STATUS, conclusion="FAILURE"), None, matches, None, True, {}),
+            ("its own running status", hosted(mc.HOSTED_STATUS, status="QUEUED"), none, matches, None, True, {}),
+            ("a red batch", [], (False, False, f"{batch}: new failures in tests.test_x", []), matches, None, False, {}),
+            ("a blocking batch", [], (False, None, f"{batch}: baseline failures", []), matches, None, False, {}),
+            ("a masked batch", [], (False, True, batch, [MASKED]), matches, None, False, {}),
+            ("a failing check", hosted(conclusion="FAILURE"), None, matches, None, False, {}),
+            ("a running check", hosted(status="IN_PROGRESS"), None, matches, None, False, {}),
+            ("a skipped check", hosted(conclusion="SKIPPED"), None, matches, None, False, {}),
+            ("hosted checks due", [], None, matches, "`hosted-ci` is on", False, {}),
+            ("the mode off", [], None, None, None, False, {}),
+            ("no matching receipt", [], None, (False, "no local receipt"), None, False, {}),
+            ("earlier failures", [], None, (True, "failed before: lint"), None, False, {}),
+            ("a carried review", [], None, matches, None, False, carried),
+            ("a carried review, no batch", [], none, matches, None, False, carried),
+        )
+        for name, checks, evidence, receipt, due, passes, extra in cases:
+            with self.subTest(name), patch.object(mc, "hosted_expected", return_value=due):
+                data = pr(checks=checks, **({"comments": old} if extra else {}))
+                ok, lines = self.evaluate(data, evidence, local_receipt=lambda _head, _repo: receipt,
+                                          need_success=True, **extra)
+                self.assertEqual(ok, passes, lines)
+                if passes:
+                    self.assertEqual(line(lines), f"ok    checks: local receipt ({HEAD[:12]}) of the approved check list")
+                else:
+                    self.assertTrue(line(lines).startswith("BLOCK checks: "), lines)
+                if due:
+                    self.assertIn(due, line(lines))
+
+    def test_auto_merge_on_a_batch_alone_still_needs_a_hosted_success(self):
         skipped = [{"name": "validate", "conclusion": "SKIPPED"}]
         ok, lines = self.evaluate(pr(checks=skipped), (False, True, f"batch {BATCH}", []), need_success=True)
         self.assertFalse(ok)

@@ -53,7 +53,7 @@ The latest full run at each head decides whether it has a receipt. `checks.py ru
 
 One full run per repository at a time (script-enforced): a whole-list `checks.py run` takes an exclusive, non-blocking lock on `state/checks-receipts/<code>.lock`, a private file beside the repository's receipt folder, before it removes the old receipt and launches the first check, and holds it until the new receipt is written or declined. A second full run while it is held exits 2 with `refused: another full run of this repository's checks is in progress`. This lock is separate from the heavy-job lock and never taken inside it. `--changed` takes no lock.
 
-With the mode on, `review-gate`'s `merge_check.py` requires the receipt (Lightweight CI): a missing or mismatched receipt blocks even when hosted checks passed, and a matching one stands in for hosted checks that are missing or finished without passing, except under `--auto-merge` and for a carried review, which still need a hosted `SUCCESS`. Hosted CI stays optional and no CI log is fetched.
+With the mode on, `review-gate`'s `merge_check.py` requires the receipt (Lightweight CI): a missing or mismatched receipt blocks even when hosted checks passed, and a matching one stands in for hosted checks that are missing or finished without passing, except for a carried review. Under `--auto-merge` it does so only where no hosted checks exist and no check failed before. Hosted CI stays optional and no CI log is fetched.
 When merging with local receipts on, read [Local receipt matching](merge-receipt.md) for hosted status, origin validation and matching.
 The receipt is self-reported. It proves only that this machine ran the list at that head, so the mode suits a repository one person works on.
 

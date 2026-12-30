@@ -55,16 +55,18 @@ class AutoMergeFlagTest(unittest.TestCase):
         self.assertNotIn("auto-merge", out.lower())
         effective.assert_not_called()
 
-    def test_a_local_receipt_never_replaces_hosted_checks(self):
+    def test_a_local_receipt_stands_in_for_absent_hosted_checks_only(self):
         red = pr(checks=[{"name": "validate", "conclusion": "FAILURE"}])
-        self.assertEqual(self.main(red, receipt=(True, "match"))[0], 0)  # the ordinary check takes the receipt
-        for checks in ([{"name": "validate", "conclusion": "FAILURE"}], []):
-            with self.subTest(checks=checks):
-                code, out, effective = self.main(pr(checks=checks), "--auto-merge", receipt=(True, "match"))
-                self.assertEqual(code, 1, out)
-                self.assertIn("MERGE BLOCKED", out)
-                self.assertNotIn("local receipt", out)
-                effective.assert_not_called()
+        with patch.object(mc, "hosted_expected", return_value=None):
+            self.assertEqual(self.main(red, receipt=(True, "matches"))[0], 0)  # the ordinary check takes the receipt
+            code, out, effective = self.main(red, "--auto-merge", receipt=(True, "matches"))
+            self.assertEqual(code, 1, out)
+            self.assertIn("MERGE BLOCKED", out)
+            effective.assert_not_called()
+            code, out, _ = self.main(pr(checks=[]), "--auto-merge", receipt=(True, "matches"))
+        self.assertEqual(code, 0, out)
+        self.assertIn(f"ok    checks: local receipt ({HEAD[:12]}) of the approved check list", out)
+        self.assertIn("AUTO-MERGE OK", out)
 
     def test_an_incomplete_file_list_is_unknown(self):
         def fails(repo, base, head, number):

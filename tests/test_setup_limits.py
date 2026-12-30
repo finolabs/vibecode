@@ -1005,7 +1005,7 @@ class DefaultSetupTest(unittest.TestCase):
         guide, rows, _ = self.default_parts()
         wanted = {
             "Auto-merge into the default branch": (("without asking you", "`AUTO-MERGE OK`", "second model family that can review",
-                                                    "required reviews, tests and hosted checks at that exact head"), "/setup auto-merge"),
+                                                    "required reviews and passing tests at that exact head"), "/setup auto-merge"),
             "Review posting": (("post its own reviews", "each family", "`/setup project`"), "posting"),
             "Same-family security fallback": (("Needs auto-merge on", "every other family is shown out of quota"), "/setup"),
             "afk permissions": (("only when you type `/afk start`", "deny rules", "excerpts", "deploy", "delete"), "/setup afk"),
