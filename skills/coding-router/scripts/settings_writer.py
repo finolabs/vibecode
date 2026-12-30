@@ -61,7 +61,7 @@ def diagnostic(error):
     if message in ("data root changed", "data root moved; run again"):
         return str(SettingsWriteError("moved"))
     if message in ("preview stale", "afk digest changed", "already converted", "no rollback target", "host too large", "unsafe host file",
-                   "invalid data root", "quota cache refused", "data root inside a repository", "data root identity unknown",
+                   "invalid data root", "data root inside a repository", "data root identity unknown",
                    "not converted: data root inside a repository", "rollback refused: ambiguous marker",
                    "rollback refused: effective settings changed", "not converted; offer conversion or preview the legacy change"):
         return message

@@ -2,7 +2,7 @@
 
 ## Routing
 
-`review_route.py` reads canonical roles, presence, posting checks, commit authorship and quota status locally. The coordinator refreshes due candidate quota readings through `delegate` before routing. Pass the pull request arguments from [routing-and-posting.md](routing-and-posting.md) when routing for a pull request.
+`review_route.py` reads canonical roles, presence, posting checks, commit authorship locally, and reads quota live when it runs. Pass the pull request arguments from [routing-and-posting.md](routing-and-posting.md) when routing for a pull request.
 
 ## Engines per family
 

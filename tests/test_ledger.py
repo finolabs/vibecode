@@ -2787,10 +2787,6 @@ class DashboardMetricsLedgerTest(unittest.TestCase):
         second = self.run_ledger(*start).stdout.strip()
         self.run_ledger("finish", second, "--outcome", "rejected", "--cause", "other", "--retro")
         self.assertNotIn("quota_finish", self.records()[-1])
-        third = self.run_ledger(*START).stdout.strip()  # codex has no cached reading here
-        self.assertNotIn("quota_start", self.records()[-1])
-        self.run_ledger("finish", third, "--outcome", "rejected", "--cause", "other")
-        self.assertNotIn("quota_finish", self.records()[-1])
 
     def test_old_lines_load_and_summary_rows_is_unchanged_by_the_new_keys(self):
         new = measured_pair("d1", effort="medium") + measured_pair("d2", day=11)

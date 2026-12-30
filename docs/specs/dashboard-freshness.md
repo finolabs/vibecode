@@ -14,7 +14,7 @@ loop that runs while no session does) is not built in 0.2.0; it is a separate, o
   after `Stop`. Observed: `data.js` and the newest event had the same minute while a session ran.
 - Not current: Antigravity events (its hook is not asynchronous, so it never starts a rebuild); ledger writes
   (`ledger.py start` and `finish` start nothing); anything while no session runs a tool; Codex events while its
-  hooks are not trusted (no hook runs, so no event); quota readings (on demand before delegation, at least 15 minutes apart; see `quota-on-demand.md`); the new panels
+  hooks are not trusted (no hook runs, so no event); quota readings (taken live by the command that needs them, never shown here; see `quota-on-demand.md`); the new panels
   (processes, progress), which depend on a rebuild.
 - A hidden tab polls nothing; the page cannot tell the user that its data is old.
 

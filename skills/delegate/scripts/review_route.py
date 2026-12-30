@@ -958,7 +958,7 @@ class NoFallbackFamily(ValueError):
 
 
 class UnreadReviewQuota(NoFallbackFamily):
-    """The review is unavailable while candidates lack fresh quota readings."""
+    """The review is unavailable while candidates lack a live quota reading."""
 
 
 def family_run(found, family):

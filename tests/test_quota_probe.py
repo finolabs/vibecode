@@ -1654,21 +1654,21 @@ class CopiesTest(unittest.TestCase):
 
 
 class DocumentationTest(unittest.TestCase):
-    def test_routing_enforces_freshness_and_keeps_quota_limits(self):
+    def test_routing_reads_live_and_keeps_quota_limits(self):
         text = (ROOT / "skills/delegate/references/route.md").read_text()
         step = text.split("4. **Reachability and quota**", 1)[1].split("5. **Effort**", 1)[0]
-        for phrase in ("`route_pick.py pick`", "`ledger.py start`", "older than 30 minutes or missing",
-                       "`drop <install>: quota unread`", "no plan limits", "probe off or its settings unresolved",
-                       "Below its threshold", "reset time still ahead", "every group reset still ahead", "week-all",
+        for phrase in ("`route_pick.py pick`", "`ledger.py start`", "side by side",
+                       "`drop <install>: quota unread (<reason>)`", "no plan limits", "probe off or its settings unresolved",
+                       "below its threshold", "Nothing is reused from an earlier command", "week-all",
                        "typed `/delegate`", "--quota-exception <install>",
-                       "Zero, a live marker and a recorded quota finish still refuse"):
+                       "A live reading of 0% and a failed reading still refuse"):
             self.assertIn(phrase, step)
 
     def test_privacy_sentences(self):
         text = (ROOT / "PRIVACY.md").read_text()
         for phrase in ("For the quota probe, the plugin itself makes no network call.",
                        "The user's own `agy`, `claude` and `codex` programs contact their providers with the user's own accounts; the plugin sends nothing about the user.",
-                       "<data root>/state/quota/quota.json", "dated opt-in", "canonical `<data root>/host.md`"):
+                       "<data root>/state/quota/installs.json", "dated opt-in", "canonical `<data root>/host.md`"):
             self.assertIn(phrase, text)
 
     def test_setup_consent_and_displays(self):

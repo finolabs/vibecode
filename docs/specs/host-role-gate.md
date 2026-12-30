@@ -28,7 +28,7 @@ A role-policy sample of 13,014 main-session Bash calls and accompanying file too
 
 ## One-task exception
 
-`record.py exception --branch <name> --kind <kind> --level <n>` runs the routing matrix in process. It refuses while a candidate remains, names the first one and points the owner to `/delegate host <task>`. A yes in chat gives no permission. When a quota drop depends on a reading older than 15 minutes, it asks for a fresh `quota_probe.py read --family <family>`. An unexpired spent-run or rate-limit mark still counts. Once no candidate remains, the command prints a 12-hex code and each drop reason. The code expires in 15 minutes and is single-use.
+`record.py exception --branch <name> --kind <kind> --level <n>` runs the routing matrix in process. It refuses while a candidate remains, names the first one and points the owner to `/delegate host <task>`. A yes in chat gives no permission. It reads quota live and refuses while a reading failed, naming the install and the reason. Once no candidate remains, the command prints a 12-hex code and each drop reason. The code expires in 15 minutes and is single-use.
 
 The owner can choose `Host does it` in the host's single-choice question with header `Host role`, the code in its question text and exactly two labels, `Host does it` and `Hand off`. The hook consumes the native answer from the completed question response. It pairs the events by session, tool-use ID and question digest when the tool-use ID is present. This lets the same call finish if the prompt ID changes while the question is open. Approval applies to the prompt ID on completion. When both question events lack a tool-use ID, they must share a prompt ID. Free text and answers supplied as tool input confer no exception.
 

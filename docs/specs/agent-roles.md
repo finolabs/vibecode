@@ -82,11 +82,9 @@ coordinator's). The section never grants access or posting rights.
 `review_route.py` (script, no model tokens; one copy per skill that needs it, kept identical by CI) decides before any
 review starts:
 
-1. Inputs it reads locally, with no model and no network: the author family of the head (commit trailers, else the
-   ledger), `## Agent roles`, `## Agents on this machine`, `## Review posting` (part D) and the quota cache with its
-   rate-limit markers, through `quota_probe.py status` only. A reading is started by the coordinator before routing
-   (`quota_probe.py read --family <f>` when a candidate's cache is older than 15 minutes, as the quota rule in
-   `CLAUDE.md` allows), never by this script.
+1. Inputs it reads with no model: the author family of the head (commit trailers, else the
+   ledger), `## Agent roles`, `## Agents on this machine`, `## Review posting` (part D) and quota,
+   read live through `quota_probe.py` for each candidate install during that command.
 2. For each review kind it picks the assigned family if it differs from the author family, is present and not out of
    quota. Otherwise the next present family that differs from the author family, in the capability order of
    `delegate`. With none left it picks the author's family in a fresh context and prints `same-family` so the
@@ -321,7 +319,7 @@ Jev-to-host fallback. Receipts hold the answer and an identifier, not the criter
 Starting a task cannot be enforced; evidence at the end can. Three pieces:
 
 1. **Cheaper start.** The `SessionStart` hook already runs a script. It prints, from local files only, the state an agent
-   would otherwise call `delegate` to learn: delegation mode, the roles, the cached quota summary and the count of
+   would otherwise call `delegate` to learn: delegation mode, the roles, a note that quota is read when routing, and the count of
    open ledger entries, as fixed enumerated words and capped integers, never text read from a file (it runs in
    untrusted repositories). It never blocks and fails closed. Missing or invalid role sections, a missing host config
    or an invalid canonical data root print `unassigned` for code review, security review and navigator, and `host` for

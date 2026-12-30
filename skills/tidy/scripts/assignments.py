@@ -234,7 +234,7 @@ def choose_model(entry, kind='implement', work_type=None, level=None):
 
 
 def pool(model):
-    """The cached Antigravity quota pool (`quota_probe.parse_agy`) a model id reads. An Argon variant, named by the
+    """The Antigravity quota pool (`quota_probe.parse_agy`) a model id reads. An Argon variant, named by the
     word after the version, has a pool of its own; no model id is restated here (decision matrix part G4)."""
     if model.startswith('gemini-'):
         words = model.split('-')

@@ -17,16 +17,21 @@ All notable changes to this plugin are documented here. The format follows [Keep
 - Agents no longer ask you to type `/setup verify` to approve a check list again. The command stays for the pre-push hook, the cloud workflow and a list with fewer or changed commands.
 - A delegated task proves itself with the tests its brief names, also when the repository has a check list. The whole list runs only at the head of a pull request into the default branch.
 - A pull request into a release branch, in a repository without hosted checks, passes the merge check on its writer's accepted receipt at that head. With `hosted-ci` on, or a workflow file in the base commit, the merge check waits for the hosted checks instead.
+- Quota is read live for every decision. `route_pick.py`, `review_route.py`, `ledger.py start`, `quota_probe.py read` and `status` ask the programs of the installs they consider when they run, side by side, and use nothing from an earlier command. A failed read is tried once more; then that install is left out with its reason, and the next command asks again without a wait. [Live quota](docs/specs/quota-on-demand.md)
+- Session start shows no quota number. `/setup doctor` reads quota live.
+- `merge_check.py --fallback-family` takes the live readings it needs itself, so no `quota_probe.py read` is needed before it.
+- `quota_probe.py --max-age-minutes` is accepted and ignored. It goes away in a later release.
 
 ### Removed
 
+- The stored quota readings with their age limits and waits, the rate-limit marker and its Claude Code `StopFailure` hook, routing around a recorded quota failure, and Codex quota from session files with `FNL_QUOTA_FEED`. Old files in `state/quota/` are ignored and can be deleted.
 - The merge-tree budget check: `checks.py merge-tree`, `checks_setup.py merge-tree` and its block in the merge check. A mark saved in an older check list stays valid and is ignored.
 
 ### Fixed
 
 - The run-name gate now checks delegated launches in Claude Code's desktop app and other Code Mode sessions.
 - A delegated run launched through a background shell script now needs the ledger label as its Bash description when the script receives one literal dispatch ID for an open run.
-- A Claude install with plan limits no longer counts as having none after one usage reply without usage lines. Such a reply is now a failed reading when it names a subscription or the last weekly window is still open, and an install shown with no plan limits is read again after 24 hours instead of 7 days. It stays routable until a reply shows otherwise.
+- A Claude install with plan limits no longer counts as having none after one usage reply without usage lines. Such a reply means "no plan limits" only when it names no subscription and the install has never shown a plan limit; otherwise it is a failed reading.
 - Posting a review is refused when its `Reviewer:` line names a model that is neither the dispatched one nor another catalog model its host can run, such as a shortened name, and the message names the expected one. Another catalog model of that host is posted and left to the merge check, which knows the model that really ran.
 
 ## [0.4.7] - 2026-12-29

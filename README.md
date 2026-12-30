@@ -206,7 +206,7 @@ Delegated briefs tell the run to leave knowledge stores untouched and put decisi
 
 Review and rework briefs require `## Proportion`. Rework briefs also need `## Dispositions` and can list up to five immediate fixes by default.
 
-Assign review and planning roles through the matrix in `/setup delegation`. Use `/setup project` for review posting and same-family security fallback, or accept the Default screen that lists them. `review_route.py` chooses the review family before the run, prefers independence and discloses same-family fallbacks; `post_review.py` is the guarded posting path, and posting is marked verified only after observing the expected author and marker. On Claude Code and Codex, SessionStart prints fixed roles, judge and posting words alongside delegation, cached quota, open dispatch counts and parallel capacity; failures never block startup. Each family posts its own review, and `delegate_env.py` refuses a review run in the shared sandbox that lacks the flags it needs to post. See [roles and posting](docs/specs/agent-roles.md) and [verification receipts](skills/verify/SKILL.md#accepting-someone-elses-work).
+Assign review and planning roles through the matrix in `/setup delegation`. Use `/setup project` for review posting and same-family security fallback, or accept the Default screen that lists them. `review_route.py` chooses the review family before the run, prefers independence and discloses same-family fallbacks; `post_review.py` is the guarded posting path, and posting is marked verified only after observing the expected author and marker. On Claude Code and Codex, SessionStart prints fixed roles, judge and posting words alongside delegation, open dispatch counts and parallel capacity; failures never block startup. Each family posts its own review, and `delegate_env.py` refuses a review run in the shared sandbox that lacks the flags it needs to post. See [roles and posting](docs/specs/agent-roles.md) and [verification receipts](skills/verify/SKILL.md#accepting-someone-elses-work).
 
 When a pull request exists, route with `review_route.py --pr <n> --repo <owner/name>` so the owner can settle scope when a review kind stops converging or reviews hit the rework round cap (`Rework limit`, default 4); `--rounds` shows each kind's round, scope and open earlier findings. [Rework rounds](skills/review-gate/references/rework.md)
 
@@ -281,7 +281,7 @@ The following distinguishes shipped support from live delivery; local tests do n
 | PreCompact summary instructions | Stdout feeds summary instructions | Plain stdout does not reach the model | No declaration |
 | Merge notice and dispatch nudge | `PostToolUse` line after `gh pr merge`, which can also start the worktree cleaner used by `tidy`; `UserPromptSubmit` line for this session's runs with no outcome | No declaration | No declaration |
 | Compaction handover re-injection | Declared on compact SessionStart; live order unverified | Declared on compact SessionStart; live order unverified | No automatic re-injection |
-| Auto gate / rate-limit marker | Opt-in host role gate and quota StopFailure marker (quota delivery unverified) | Neither declared | Neither declared |
+| Auto gate | Opt-in host role gate | Not declared | Not declared |
 | Owner quota exception | Silent `UserPromptSubmit` hook with the probe on, in every delegation mode | afk grant under a live lease | afk grant under a live lease |
 | Update check / update command | Startup check/notice verified; native `plugin update` help checked | Check/notice unverified; update commands run in an empty profile; recheck hook trust after updates | No automatic check hook; update command run in an empty profile |
 
@@ -407,7 +407,7 @@ A home folder that other users can write to lets them swap folders under it, so 
 
 ## Host configuration
 
-Optional quota probing is off by default and independent of metrics. In `/setup quota`, approve the programs and account folders to probe. Routing and dispatch refresh missing readings or readings older than 30 minutes, subject to the probe's 15-minute minimum interval, backoff and one in-flight reading. For Codex, a reading first looks for the same numbers in Codex's own recent session files and starts the program only when they give none (`FNL_QUOTA_FEED=off` skips the files). A missing fresh reading drops the install from routing and normally refuses dispatch. Add missing installs in `/setup quota`. The routing threshold defaults to 5%. Optional per-install weekly floors override it for weekly pools. Among equally eligible installs of a family, routing prefers a fresh 5-hour window that meets the threshold over a fresh reading without one. Claude weekly-only readings leave 5-hour availability unknown. Scan and Check show the labels, times and pools. Claude Code can record a `rate_limit` marker on StopFailure. The programs contact their providers, and `FNL_QUOTA_PROBE=off` disables the probe. See [privacy](PRIVACY.md#quota-probe).
+Optional quota probing is off by default and independent of metrics. In `/setup quota`, approve the programs and account folders to probe. Every routing and dispatch command then asks the programs of the installs it considers, side by side, and decides on those replies alone. Nothing is stored for a later command. A failed reading is tried once more; then the install is left out of routing and refused at dispatch, and the next command asks again. Add missing installs in `/setup quota`. The routing threshold defaults to 5%. Optional per-install weekly floors override it for weekly pools. Among equally eligible installs of a family, routing prefers a 5-hour window that meets the threshold over a reading without one. Claude weekly-only readings leave 5-hour availability unknown. Scan and Check show the labels, times and pools. The programs contact their providers, and `FNL_QUOTA_PROBE=off` disables the probe. See [privacy](PRIVACY.md#quota-probe).
 
 <p align="center">
   <picture>
@@ -428,7 +428,7 @@ The judge is the small host model; `judge.py` screens each question and checks t
 
 ```text
 .claude-plugin/plugin.json        Claude Code manifest (the version's single source of truth)
-.claude-plugin/hooks.json         Claude Code hooks: the session reminder, the update notice, usage metrics, the dispatch nudge, the session title hook, the merge notice, the proof reminder, the PreCompact summary instructions, the opt-in auto gate, the run-name gate, the away question gate, the afk stop and permission hooks and the advisory StopFailure hook (the opt-in heavy-job gate is not in this file: `setup` writes it into your own Claude Code settings)
+.claude-plugin/hooks.json         Claude Code hooks: the session reminder, the update notice, usage metrics, the dispatch nudge, the session title hook, the merge notice, the proof reminder, the PreCompact summary instructions, the opt-in auto gate, the run-name gate, the away question gate, the afk stop and permission hooks (the opt-in heavy-job gate is not in this file: `setup` writes it into your own Claude Code settings)
 .claude-plugin/marketplace.json   Claude Code marketplace listing this repository
 .codex-plugin/plugin.json         Codex manifest, version kept equal
 .codex-plugin/hooks.json          Codex hooks for the session reminder, update notices, usage metrics, the compaction nudge, PreCompact and opt-in Token saver cutting of shell output (named by the manifest)
@@ -725,7 +725,7 @@ Claude Code compacts in the background and uses PreCompact to guide its summariz
 
 ### Who takes which work: an example
 
-[An example assignment matrix](docs/diagrams/assignment-matrix-light.html) ([dark](docs/diagrams/assignment-matrix-dark.html)) shows tiers for legacy assignments, including review and planning roles that setup now shows with the other assignment rows. A confirmed `decision-matrix.json` controls routing while the legacy section is absent or unchanged since conversion. Editing the legacy section makes it the routing source again. A recorded quota finish skips the exhausted install or affected Antigravity pool. [A worked assignment matrix](docs/assignment-matrix-example.md) shows how legacy lines resolve for example tasks.
+[An example assignment matrix](docs/diagrams/assignment-matrix-light.html) ([dark](docs/diagrams/assignment-matrix-dark.html)) shows tiers for legacy assignments, including review and planning roles that setup now shows with the other assignment rows. A confirmed `decision-matrix.json` controls routing while the legacy section is absent or unchanged since conversion. Editing the legacy section makes it the routing source again. Quota is read live and drops an exhausted install or Antigravity pool. [A worked assignment matrix](docs/assignment-matrix-example.md) shows how legacy lines resolve for example tasks.
 
 <p align="center">
   <picture>

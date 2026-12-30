@@ -2,7 +2,7 @@
 
 Status: implemented; for 0.4.1, with local fixtures and live delivery unverified.
 
-[Quota probe](../rules/exceptions.md#quota-probe) governs the exception. With the quota probe on, `route_pick.py pick --quota-exception <install>` and `ledger.py start --quota-exception <install> --route-by user --reason user-choice` can use the named install below its threshold (its weekly floor for a weekly window, otherwise the machine setting `quota_probe.reserve`, which defaults to 5%). Pass the exact tuple the pick returns. Zero quota, a live rate-limit marker and a recorded quota finish still refuse the run. Reviews, independence, same-family review fallback and merge authority keep their ordinary rules.
+[Quota probe](../rules/exceptions.md#quota-probe) governs the exception. With the quota probe on, `route_pick.py pick --quota-exception <install>` and `ledger.py start --quota-exception <install> --route-by user --reason user-choice` can use the named install below its threshold (its weekly floor for a weekly window, otherwise the machine setting `quota_probe.reserve`, which defaults to 5%). Pass the exact tuple the pick returns. A live reading of 0% left and a failed reading still refuse the run. Reviews, independence, same-family review fallback and merge authority keep their ordinary rules.
 
 ## Typed turn
 
@@ -12,8 +12,8 @@ The quota hook keeps only a session digest, a turn digest and a time under the p
 
 ## Away decision
 
-`afk.py log --kind decision --reason <why> --quota-install <install>` records a grant for a live lease and its covered repository. A pick can preview the grant. The first matching start spends it in the same ledger record that identifies the exception as `afk`. A typed start records `owner` and the mark can cover further runs on the allowed install in that turn. Turning probing off keeps cached delegation thresholds in force and prevents either source from being used.
+`afk.py log --kind decision --reason <why> --quota-install <install>` records a grant for a live lease and its covered repository. A pick can preview the grant. The first matching start spends it in the same ledger record that identifies the exception as `afk`. A typed start records `owner` and the mark can cover further runs on the allowed install in that turn. With the probe off there is no quota evidence, no threshold applies and neither source can be used.
 
-## Reading the cache
+## Comparing readings
 
 Identical windows, fractions and resets for installs of one family produce a same-account or workspace warning. It adds no stored data and leaves routing verdicts intact. Claude readings containing only weekly groups leave 5-hour availability unknown. A role without an explicit model pin is eligible for the ordinary preference among equal installs with comparable readings.
