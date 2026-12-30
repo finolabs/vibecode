@@ -485,11 +485,19 @@ def owner_review(pr, can_write):
 HOSTED_STATUS = "merge-check"  # the name the plugin's docs give the status a hosted run of this check posts
 
 
+def hosted_rollup(pr):
+    """The reported list of hosted checks, or Unknown when GitHub's answer is incomplete."""
+    rollup = pr.get("statusCheckRollup")
+    if not isinstance(rollup, list) or any(not isinstance(check, dict) for check in rollup):
+        raise Unknown("the hosted checks could not be read")
+    return rollup
+
+
 def checks(pr, need_success=False, carried=False):
     """(ok, detail) for the status check rollup; no checks at all blocks, and with `need_success` (auto-merge) so
     does a rollup in which no check concluded SUCCESS (every check skipped or neutral). For a carried review this
     gate's own hosted status is no such SUCCESS: it tests nothing of the merged tree."""
-    rollup = pr.get("statusCheckRollup") or []
+    rollup = hosted_rollup(pr)
     if not rollup:
         return False, "none reported"
     if need_success and not any((check.get("conclusion") or check.get("state") or "").upper() == "SUCCESS"
@@ -510,7 +518,7 @@ PENDING = {"QUEUED", "IN_PROGRESS", "PENDING", "WAITING", "REQUESTED", "EXPECTED
 
 def checks_pending(pr):
     """True when any hosted check has not finished: a run that is queued or in progress, or a status still pending."""
-    for check in pr.get("statusCheckRollup") or []:
+    for check in hosted_rollup(pr):
         if check.get("conclusion"):
             continue
         if (check.get("status") or check.get("state") or "").upper() in PENDING:
@@ -1084,7 +1092,7 @@ def hosted_blocks(pr):
     """Why a present hosted check blocks while deferred tests are on (one failed, or one still running), else None."""
     bad = [f"{check.get('name') or check.get('context') or '?'}="
            f"{check.get('conclusion') or check.get('state') or check.get('status')}"
-           for check in pr.get("statusCheckRollup") or []
+           for check in hosted_rollup(pr)
            if (check.get("conclusion") or check.get("state") or "").upper() not in CHECK_OK
            and (check.get("conclusion") or (check.get("status") or check.get("state") or "").upper() not in PENDING)]
     if bad:
@@ -1116,9 +1124,7 @@ def deferred_checks(pr, found, auto, carried):
 
 
 def unit_checks(pr, auto=False, carried=False):
-    rollup = pr.get("statusCheckRollup")
-    if not isinstance(rollup, list):
-        raise Unknown("the hosted checks could not be read")
+    rollup = hosted_rollup(pr)
     if not (rollup or auto or carried):
         return True, "no hosted checks reported"
     passed, detail = checks(pr)
@@ -1168,11 +1174,12 @@ def auto_receipt_problem(pr, found, batch=None, root=None):
     """Why the local receipt `found` (matched, reason) is no test proof for --auto-merge, or None when it is: no hosted
     check besides this gate's own status is reported or due, the receipt matches with no failure, not even one that
     failed before, and no `batch` evidence (matched, reason, masked ids) at the head says otherwise."""
+    rollup = hosted_rollup(pr)
     if found[0] is not True:
         return found[1]
     if found[1] != "matches":
         return f"{found[1]}, and auto-merge accepts no failure"
-    if any((check.get("name") or check.get("context")) != HOSTED_STATUS for check in pr.get("statusCheckRollup") or []):
+    if any((check.get("name") or check.get("context")) != HOSTED_STATUS for check in rollup):
         return "hosted checks are reported, so they decide"
     if batch is not None and batch[1] != NO_RECEIPT and (batch[0] is not True or batch[2]):
         return "the batch receipt at this head is not clean"
@@ -1184,9 +1191,7 @@ def auto_receipt_problem(pr, found, batch=None, root=None):
 
 def light_unit_checks(pr, repo, root, level, files, merge_base, receipt_reader, *, hosted_only=False):
     """Require positive evidence and keep a failing or pending hosted check blocking."""
-    rollup = pr.get("statusCheckRollup")
-    if not isinstance(rollup, list):
-        raise Unknown("the hosted checks could not be read")
+    rollup = hosted_rollup(pr)
     checks_pr = dict(pr, statusCheckRollup=[check for check in rollup
                                           if (check.get("name") or check.get("context")) != HOSTED_STATUS])
     blocked = hosted_blocks(checks_pr)
@@ -1221,10 +1226,13 @@ def version_tests(root, hosted, pr, files, merge_base, *, auto=False):
     """(clean, missing, failed or unknown, detail) for the full run at the reported head."""
     import checks_list
     import test_summary
+    try:
+        rollup = hosted_rollup(pr)
+    except Unknown as error:
+        return "unknown", str(error)
     code = test_summary.checkout_code(str(root))
-    rollup = pr.get("statusCheckRollup")
-    if code is None or not isinstance(rollup, list) or not all(isinstance(item, dict) for item in rollup):
-        return "unknown", "the repository code or hosted checks could not be read"
+    if code is None:
+        return "unknown", "the repository code could not be read"
     # The merge gate's own status proves no tests and may wait for the security review.
     tests = dict(pr, statusCheckRollup=[item for item in rollup if (item.get("name") or item.get("context")) != HOSTED_STATUS])
     try:
@@ -1759,6 +1767,7 @@ def evaluate(pr, can_write, lane_ok=None, *, adopted, independent=False, familie
     head = pr.get("headRefOid")
     if not head:
         raise Unknown("incomplete pull request data")
+    hosted_rollup(pr)
     check_review_pages(pr.get("comments"), pr.get("reviews"))
     lines = [f"head {head}"]
     floor = set(CODE) if required is None else set(required)

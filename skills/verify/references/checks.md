@@ -1,12 +1,10 @@
 # Running a repository's stored checks
 
-`setup`'s `checks_setup.py` stores each repository's checks in the main checkout's `.finolabs/vibecode/checks.json`: an ordered list of short names and JSON argument arrays, never shell strings.
-Each save records the SHA-256 of the exact file in the private state folder. A file that differs (edited, committed or checked out on a branch) or has no record runs nothing and turns the local receipt off, so a repository cannot change which commands run. With Check lists on, a list still counts after a move on the same disk.
-The project file is the only store: a missing file runs nothing. Undo is `checks_setup.py remove`. `scripts/checks.py` in this skill runs the list.
+`checks_setup.py` saves ordered names and JSON argv arrays to the main checkout's `.finolabs/vibecode/checks.json`. Only exact bytes matching the private SHA-256 approval can run or enable local receipts. Worktrees share the file. Undo with `checks_setup.py remove`.
 
 ## Save or update the list
 
-With Check lists on, run `setup`'s `checks_setup.py auto`: it saves a first list only when there is no list, local approval record or mark, or matching mark from an old path. An update only adds to equal approved bytes. A readable record at this path counts without a mark. If marks exist and the repository cannot be identified, ask. Pass the one-line save result to the user. The main checkout must declare each new command as at `refs/remotes/origin/HEAD`. If it cannot resolve, the refusal gives `git remote set-head origin --auto`; the script reads local Git data only. When it refuses, ask one question that names the command, then use `preview` and `apply`. With the setting off, ask before saving.
+With Check lists on, run `checks_setup.py auto` and pass on its one-line result. A first save requires no list, record or mark here and no matching mark at an old path. Only equal approved bytes can grow. A readable record here counts without a mark. If marks exist and identity cannot be established, ask. New declarations must match `refs/remotes/origin/HEAD`. If unresolved, the script names `git remote set-head origin --auto` and makes no network call. On refusal or with the setting off, ask before `preview` and `apply`.
 
 Save a first list only when the merge check of a pull request into the default branch needs test proof and the repository has no hosted checks; never at session start, setup or for a task (advisory, agent judgment).
 
@@ -53,7 +51,7 @@ The latest full run at each head decides whether it has a receipt. `checks.py ru
 
 One full run per repository at a time (script-enforced): a whole-list `checks.py run` takes an exclusive, non-blocking lock on `state/checks-receipts/<code>.lock`, a private file beside the repository's receipt folder, before it removes the old receipt and launches the first check, and holds it until the new receipt is written or declined. A second full run while it is held exits 2 with `refused: another full run of this repository's checks is in progress`. This lock is separate from the heavy-job lock and never taken inside it. `--changed` takes no lock.
 
-With the mode on, `review-gate`'s `merge_check.py` requires the receipt (Lightweight CI): a missing or mismatched receipt blocks even when hosted checks passed, and a matching one stands in for hosted checks that are missing or finished without passing, except for a carried review. Under `--auto-merge` it does so only where no hosted checks exist and no check failed before. Hosted CI stays optional and no CI log is fetched.
+With the mode on, a missing or mismatched receipt blocks even if hosted checks passed. A matching receipt can stand in when no hosted checks reported or they finished without passing, except with carried review. The hosted rollup must be a list of objects for either local or batch receipts to count. Auto-merge allows local proof only when no hosted checks are reported or due and the receipt shows no failures.
 When merging with local receipts on, read [Local receipt matching](merge-receipt.md) for hosted status, origin validation and matching.
 The receipt is self-reported. It proves only that this machine ran the list at that head, so the mode suits a repository one person works on.
 

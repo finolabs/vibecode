@@ -67,6 +67,8 @@ The project value is bound to one GitHub repository. Setting it (`on` or `off`) 
 - off: prints `auto-merge: off (<source>)` and `AUTO-MERGE NO: ask the owner`, exit 1;
 - a blocked or unknown check keeps its own lines and exit code (1 or 2).
 
+The ordinary, deferred and version merge checks require `statusCheckRollup` to be a list of objects before a local or batch receipt can count. A missing or malformed rollup makes the result `UNKNOWN` (exit 2), with or without `--auto-merge`. An empty list means no checks reported.
+
 Under `--auto-merge` the check implies `--independent`. It compares the reviewer family evidenced by the marker and ledger to the bound author families. A review from an author family needs a model that ranks above the author's ([higher-model-reviews.md](higher-model-reviews.md)), or the recorded fallback and `--fallback-family`. It needs at least one hosted check that concluded `SUCCESS` (skipped or neutral checks alone block). Where the repository has none, the local receipt of the approved check list is the test proof (owner decision, 30/12/2026): no hosted check besides `merge-check` is reported, `hosted-ci` is off, the base commit holds no file under `.github/workflows`, and the receipt matches the head and the current list with no failure, not even one that failed before. An unreadable answer, an unclean batch receipt or a carried review blocks. The release pull request follows the same rule. A changed-file list it cannot read in full (a failed compare, or one at the API's file cap) is `UNKNOWN` (exit 2) instead of the ordinary fallback to code and security, so a required kind is never lost.
 
 `--auto-merge` refuses `--kinds`, `--lane` and `--ci-context` (exit 2).

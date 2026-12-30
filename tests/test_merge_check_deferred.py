@@ -9,7 +9,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from tests.merge_check_fixture import HEAD, OLD, WRITERS, comment, mc, pr, report
 
@@ -35,6 +35,50 @@ class DeferredLineTest(unittest.TestCase):
                 ok, lines = self.evaluate(pr(checks=[]), (hosted, True, f"batch {BATCH}", [MASKED]))
                 self.assertTrue(ok, lines)
                 self.assertEqual(line(lines), f"ok    checks: batch {BATCH} ({HEAD[:12]}); baseline-masked: {MASKED}")
+
+    def test_unknown_hosted_data_blocks_before_any_receipt_can_count(self):
+        import checks_list
+        import test_summary
+
+        shapes = {"missing": None, "null": None, "object": {}, "false": False, "text": "",
+                  "invalid item": [{"name": "validate", "conclusion": "SUCCESS"}, None]}
+        message = "the hosted checks could not be read"
+        batch = (False, True, f"batch {BATCH}", [])
+        for shape, rollup in shapes.items():
+            data = dict(pr(), statusCheckRollup=rollup)
+            if shape == "missing":
+                del data["statusCheckRollup"]
+            for auto in (False, True):
+                with patch.object(mc, "hosted_expected", return_value=None):
+                    for route, deferred, version in (("ordinary", None, None), ("deferred", batch, None),
+                                                      ("version", None, "version")):
+                        with self.subTest(shape=shape, auto=auto, route=route):
+                            local = Mock(return_value=(True, "matches"))
+                            evidence = Mock(return_value=deferred)
+                            with self.assertRaisesRegex(mc.Unknown, message):
+                                mc.evaluate(data, lambda _: True, adopted=False, need_success=auto,
+                                            deferred=evidence, local_receipt=local, mode=version,
+                                            full_run=("clean", "matching batch"))
+                            evidence.assert_not_called()
+                            local.assert_not_called()
+                with self.subTest(shape=shape, auto=auto, route="version tests"), \
+                        patch.object(test_summary, "checkout_code", return_value="deadbeef"), \
+                        patch.object(mc, "batch_status", return_value=batch[1:]) as batch_status, \
+                        patch.object(checks_list, "receipt_status", return_value=(True, "matches")) as local:
+                    state, detail = mc.version_tests(Path("."), False, data, [], None, auto=auto)
+                    self.assertEqual(state, "unknown")
+                    self.assertIn("hosted checks could not be read", detail)
+                    batch_status.assert_not_called()
+                    local.assert_not_called()
+            with self.subTest(shape=shape, route="checks"):
+                with self.assertRaisesRegex(mc.Unknown, message):
+                    mc.checks(data)
+            with self.subTest(shape=shape, route="deferred checks"):
+                with self.assertRaisesRegex(mc.Unknown, message):
+                    mc.deferred_checks(data, batch, False, False)
+            with self.subTest(shape=shape, route="auto receipt"), patch.object(mc, "hosted_expected", return_value=None):
+                with self.assertRaisesRegex(mc.Unknown, message):
+                    mc.auto_receipt_problem(data, (True, "matches"), root=Path("."))
 
     def test_no_masked_ids_print_no_masked_list(self):
         ok, lines = self.evaluate(pr(), (False, True, f"batch {BATCH}", []))

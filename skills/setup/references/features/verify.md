@@ -42,7 +42,7 @@ Worktrees share the main checkout's file. Apply adds `.finolabs/` to `.git/info/
 ## Local receipt (a table row)
 
 Without working cloud CI the row shows the mode on, explained below, saved under the one approval (`core.md`). Preview `checks_setup.py receipt on` once a list is saved (after its `apply` for a new list) and apply it only when it matches the row.
-Effect: A passing whole-list `checks.py run` on a clean, fixed head writes a receipt for that head and check list. The local merge check can use it when hosted checks are missing. This self-reported proof suits a repository one person works on.
+Effect: A passing whole-list `checks.py run` on a clean, fixed head writes a receipt for that head and check list. The merge check can use it when a valid hosted rollup reports no checks. This self-reported proof suits a repository one person works on.
 With `--baseline <base sha>`, an unchanged check that fails with the same comparable exit code on the clean base can count as failed before. The merge check names and counts those checks when the base matches.
 Without it: Leave the mode off; a missing cloud check keeps blocking the merge.
 Undo: Run `checks_setup.py receipt off` and approve its preview. Removing the list also turns the mode off.
