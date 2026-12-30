@@ -27,6 +27,7 @@ For tool choice, follow the tool choice guidance in `coding-router`.
 
 ## Read the evidence
 
+- Before asking the user to set up, run, click or test anything, do it yourself or delegate it: command line, script, browser, app control, then official documentation or logs. Ask only for what the agents cannot or may not do: a sign-in, a secret, a payment, a physical action, an approval, or a judgment that is the user's. Then name what you tried and what blocked it, and ask for the smallest step. In a spec or task list, mark a task as the owner's only for these reasons, and write the reason beside it. Advisory (agent judgment).
 - Read the output, not the exit code alone: count what ran, what skipped and what was filtered out. A skipped or partially green run is not a pass.
 - If a wait gives up, report "no test ran". Before asking the user to sign in, approve or run something, reproduce the claim with one cheap command (advisory, agent judgment).
 - Missing setup, a missing API or credential is not a behavioral pass: report it as blocked.

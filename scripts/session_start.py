@@ -58,7 +58,7 @@ COMPACT_DELEGATION = (
     "Accept on receipts. Run verify_claim.py or checks.py run --dispatch only if the delegate's sandbox cannot. "
     "In suggest, offer before several independent tasks. Start runs in the host's background mode, never "
     "`( … ) &` or nohup; use the label from `ledger.py start`.\n")
-COMPACT_CHAR_LIMIT = 4350  # Allow for 52 additional characters in the shared host role rules.
+COMPACT_CHAR_LIMIT = 4701  # Includes the 351-character try-before-asking rule line.
 # Claude Code previews above about 10,000 characters; Codex spills above 2,500 tokens (UTF-8 bytes / 4).
 COMPACT_BYTE_LIMIT = 9500
 COMPACT_TITLE_FORMAT = "Session title format: `<emoji> <project> <scope>: <activity>`. Rules: `tidy`.\n"

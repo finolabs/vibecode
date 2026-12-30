@@ -383,7 +383,7 @@ class SessionStartTest(SyntheticStateTest):
         self.assertTrue(heading)
         excerpt, notice = rest.split("\n", 1)[1].rsplit("\nHandover incomplete: ", 1)
         shown = len(excerpt.encode())
-        self.assertEqual(shown, 4652)  # The excerpt gets the room that the session-start rules leave.
+        self.assertEqual(shown, 4299)  # The excerpt gets the room that the session-start rules leave.
         self.assertTrue(body.startswith(excerpt))
         self.assertEqual(notice, f"{shown} of 7020 bytes shown. Read all: {command}\n")
 
