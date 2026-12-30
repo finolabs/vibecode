@@ -132,7 +132,7 @@ class QuotaExceptionTest(unittest.TestCase):
         self.cache(first=0.80, alt=0.80)
         self.set_codex_reading_age(31)
         self.write("state/quota/backoff.json", {"claude": {"default": {
-            "retry_after": stamp(self.current + timedelta(days=6)), "error": "no-limits"}}})
+            "retry_after": stamp(self.current + timedelta(days=6, hours=1)), "error": "no-limits"}}})
         lines = self.in_process_pick()
         read.assert_called_once_with("codex", 30)
         self.assertIn("drop codex: quota unread", lines)
@@ -182,10 +182,24 @@ class QuotaExceptionTest(unittest.TestCase):
         read = self.fresh_quota_fixture()
         (self.root / "state/quota/quota.json").unlink()
         self.write("state/quota/backoff.json", {"claude": {"default": {
-            "retry_after": stamp(self.current + timedelta(days=6)), "error": "no-limits"}}})
+            "retry_after": stamp(self.current + timedelta(days=6, hours=1)), "error": "no-limits"}}})
         self.in_process_start(agent="claude", model="claude-sonnet-5-6")
         read.assert_not_called()
         self.assertEqual(self.starts()[-1]["agent"], "claude")
+
+    def test_pick_and_start_read_a_day_old_no_limits_install_and_keep_it_when_that_fails(self):
+        read = self.fresh_quota_fixture()
+        self.cache(first=0.80)
+        self.write("state/quota/backoff.json", {"claude": {"default": {
+            "retry_after": stamp(self.current + timedelta(days=6)), "error": "no-limits"}}})
+        self.assertTrue(any(line.startswith("claude ") for line in self.in_process_pick()))
+        read.assert_called_once_with("claude", 30)
+        read.reset_mock()
+        self.in_process_start(agent="claude", model="claude-sonnet-5-6")
+        read.assert_called_once_with("claude", 30)
+        read.reset_mock()
+        self.in_process_start()  # another family's start reads nothing for it
+        read.assert_not_called()
 
     def checkout(self, name):
         folder = self.home / name

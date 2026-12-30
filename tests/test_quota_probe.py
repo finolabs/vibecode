@@ -1903,13 +1903,13 @@ else:
                 record = qp.read_json(folder, "backoff.json")["agy"]["default"]
             self.assertEqual(record, dict(error="unverified", retry_after=qp.stamp(MEASURED + qp.timedelta(minutes=minutes))))
 
-    def test_no_limits_requires_configured_label_and_live_retry(self):
+    def test_no_limits_requires_a_configured_label_and_outlasts_its_deadline(self):
         import review_route
         self.configure({"claude": self.fake("claude")})
         self.ready()
         current = MEASURED
-        for label, minutes, expected in (("removed", 60, False), ("default", -1, False),
-                                          ("default", 0, False), ("default", 60, True)):
+        # A record stays the known state until a reply says otherwise, also past its stored deadline.
+        for label, minutes, expected in (("removed", 60, False), ("default", -1, True), ("default", 60, True)):
             with self.subTest(label=label, minutes=minutes):
                 with qp.state_folder() as folder:
                     qp.write_json(folder, "backoff.json", {"claude": {label: {
@@ -1928,7 +1928,7 @@ else:
         with qp.state_folder() as folder:
             qp.write_json(folder, "quota.json", {"claude": {"default": {
                 "measured": qp.stamp(MEASURED - qp.timedelta(hours=2)), "source": "claude-usage",
-                "groups": [qp.group("week-all", "weekly", .02, qp.stamp(MEASURED + qp.timedelta(days=1)))]}}})
+                "groups": [qp.group("week-all", "weekly", .02, qp.stamp(MEASURED - qp.timedelta(minutes=1)))]}}})
         reply = dict(type="result", subtype="success", is_error=False, num_turns=0, total_cost_usd=0, result="API billing")
         with mock.patch.object(qp, "now", return_value=MEASURED), mock.patch.object(qp, "command", return_value=json.dumps(reply)):
             qp.read_family("claude")
@@ -1937,6 +1937,133 @@ else:
             self.assertEqual(qp.read_json(folder, "backoff.json")["claude"]["default"],
                              dict(error="no-limits", retry_after=qp.stamp(MEASURED + qp.timedelta(days=7))))
             self.assertEqual(qp.read_cache(folder), {})
+
+    SUBSCRIBED = "You are currently using your subscription to power your Claude Code usage"
+    API_BILLED = "/usage is only available for subscription plans."
+
+    def reply_at(self, current, text=None, **options):
+        """One on-demand reading at `current`: a valid reply with this text, or the given `command` mock."""
+        reply = dict(type="result", subtype="success", is_error=False, num_turns=0, total_cost_usd=0, result=text)
+        options = options or {"return_value": json.dumps(reply)}
+        with mock.patch.object(qp, "now", return_value=current), mock.patch.object(qp, "command", **options) as command:
+            lines = qp.read_family("claude")
+            status = qp.status_lines()
+        with qp.state_folder() as folder:
+            record = qp.read_json(folder, "backoff.json")["claude"]["default"]
+            return lines, status, record, qp.read_cache(folder), command.call_count
+
+    def weekly_reading(self, current, reset):
+        return {"claude": {"default": {"measured": qp.stamp(current - qp.timedelta(hours=2)), "source": "claude-usage",
+                                       "groups": [qp.group("week-all", "weekly", .83, qp.stamp(reset))]}}}
+
+    def test_a_reply_without_usage_lines_is_a_failed_reading_when_plan_limits_are_known(self):
+        self.configure({"claude": self.fake("claude")})
+        opened = self.weekly_reading(MEASURED, MEASURED + qp.timedelta(days=1))
+        for text, cache in ((self.SUBSCRIBED, {}), (self.SUBSCRIBED, opened), ("API billing", opened)):
+            with self.subTest(text=text, cached=bool(cache)):
+                self.ready()
+                with qp.state_folder() as folder:
+                    qp.write_json(folder, "quota.json", cache)
+                _, status, record, kept, calls = self.reply_at(MEASURED, text)
+                self.assertEqual(calls, 1)  # no login renewal, so no model call
+                self.assertEqual(record, dict(error="execution",
+                                              retry_after=qp.stamp(MEASURED + qp.timedelta(minutes=30))))
+                self.assertEqual(kept, cache)
+                self.assertFalse(any("no plan limits" in line for line in status), status)
+                self.assertEqual(self.reply_at(MEASURED + qp.timedelta(minutes=29), text)[-1], 0)
+                self.assertEqual(self.reply_at(MEASURED + qp.timedelta(minutes=30), text)[-1], 1)
+
+    def test_a_reply_without_usage_lines_after_a_renewal_leaves_the_shape_wait(self):
+        self.configure({"claude": self.fake("claude")})
+        reply = dict(type="result", subtype="success", is_error=False, num_turns=0, total_cost_usd=0)
+        for text, cache in ((self.SUBSCRIBED, {}),
+                            ("API billing", self.weekly_reading(MEASURED, MEASURED + qp.timedelta(hours=9)))):
+            with self.subTest(text=text):
+                self.ready()
+                with qp.state_folder() as folder:
+                    qp.write_json(folder, "quota.json", cache)
+                record, kept = self.reply_at(MEASURED, side_effect=[
+                    "{}", b"", json.dumps({**reply, "result": text})])[2:4]
+                self.assertEqual((record["error"], record["retry_after"]),
+                                 ("shape", qp.stamp(MEASURED + qp.timedelta(hours=5))))
+                self.assertEqual(kept, cache)
+
+    def test_a_no_limits_record_is_read_again_after_a_day_and_heals(self):
+        self.configure({"claude": self.fake("claude")})
+        self.ready()
+        week, day = qp.timedelta(days=7), qp.timedelta(hours=24)
+        start = MEASURED - 2 * day
+        record = self.reply_at(start, self.API_BILLED)[2]
+        self.assertEqual(record, dict(error="no-limits", retry_after=qp.stamp(start + week)))
+        self.assertEqual(self.reply_at(start + day - qp.timedelta(seconds=1), self.API_BILLED)[-1], 0)
+        _, status, record, _, calls = self.reply_at(start + day, self.API_BILLED)
+        self.assertEqual((calls, record["retry_after"]), (1, qp.stamp(start + day + week)))
+        self.assertTrue(any("no plan limits" in line for line in status), status)
+        # The next daily reading shows plan limits: the wrong record is gone and the reading counts.
+        usage = (FIXTURES / "claude-usage.json").read_text()
+        # Some Linux systems have no `Asia/Saigon`, an old name that their time zone package leaves out.
+        with mock.patch.object(qp, "ZoneInfo", return_value=qp.timezone(qp.timedelta(hours=7))):
+            _, status, record, cache, _ = self.reply_at(MEASURED, return_value=usage)
+        self.assertEqual(record["error"], "")
+        self.assertIn("default", cache["claude"])
+        self.assertFalse(any("no plan limits" in line for line in status), status)
+
+    def test_a_busy_or_failed_daily_reading_keeps_an_api_billed_install_routable(self):
+        self.configure({"claude": self.fake("claude")})
+        seen = []
+
+        def failing(error):
+            def run(*args, **kwargs):
+                seen.append(qp.status_lines())  # what another process routes on during the reading
+                raise error
+            return run
+
+        for error, minutes, days in ((OSError("x"), 30, 1), (TimeoutError(), 30, 1), (qp.ShapeError("result"), 300, 1),
+                                     (qp.PromptError("prompt"), 300, 1), (qp.Refused("busy"), 30, 1),
+                                     (OSError("x"), 30, 9), (qp.Refused("busy"), 30, 9)):
+            due = MEASURED + qp.timedelta(days=days)
+            with self.subTest(error=repr(error), days=days):
+                self.ready()
+                self.reply_at(MEASURED, self.API_BILLED)
+                _, status, _, _, calls = self.reply_at(due, side_effect=failing(error))
+                self.assertEqual(calls, 1)
+                for lines in (seen[-1], status):
+                    self.assertIn("Quota claude/default: no plan limits (no reading)", lines)
+                before = due + qp.timedelta(minutes=minutes, seconds=-1)
+                _, status, _, _, calls = self.reply_at(before, self.API_BILLED)
+                self.assertEqual(calls, 0)
+                self.assertIn("Quota claude/default: no plan limits (no reading)", status)
+                self.assertEqual(self.reply_at(due + qp.timedelta(minutes=minutes), self.API_BILLED)[-1], 1)
+
+    def test_a_failed_daily_reading_never_overrides_a_live_rate_limit_marker(self):
+        self.configure({"claude": self.fake("claude")})
+        due = MEASURED + qp.timedelta(hours=24)
+        marked = due - qp.timedelta(seconds=1)
+        for error in (OSError("x"), TimeoutError(), OverflowError(), qp.ShapeError("result"), qp.PromptError("prompt"),
+                      qp.ProgramRefused("owner"), qp.Refused("busy")):
+            with self.subTest(error=repr(error)):
+                self.ready()
+                self.reply_at(MEASURED, self.API_BILLED)
+                record = self.reply_at(due, side_effect=error)[2]
+                self.assertEqual(record["error"], "no-limits")
+                # The marker lives at most 5 hours; the derived reply time stays before it for good.
+                self.assertLess(qp.replied_at(record), due - qp.timedelta(hours=5))
+                for minutes in (0, 59):
+                    current = due + qp.timedelta(minutes=minutes)
+                    self.assertIsNotNone(qp.limited_until("claude", qp.stamp(marked), {}, current,
+                                                          {"claude": {"default": record}}))
+
+    def test_a_daily_reading_that_shows_plan_limits_ends_the_no_limits_record(self):
+        self.configure({"claude": self.fake("claude")})
+        due = MEASURED + qp.timedelta(hours=24)
+        unreadable = "Current session: many% used"
+        for text, error in ((self.SUBSCRIBED, "execution"), (unreadable, "shape")):
+            with self.subTest(text=text):
+                self.ready()
+                self.reply_at(MEASURED, self.API_BILLED)
+                _, status, record, _, calls = self.reply_at(due, text)
+                self.assertEqual((calls, record["error"]), (1, error))
+                self.assertFalse(any("no plan limits" in line for line in status), status)
 
     def test_cache_display_safe_and_age(self):
         self.configure({"agy": self.fake("agy")})
