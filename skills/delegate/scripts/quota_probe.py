@@ -733,13 +733,14 @@ def install_records(folder):
         return None
 
 
-def update_record(folder, entry, label, **fields):
-    """Store one Claude install's facts under the exclusive lock, and drop installs that are no longer recorded. An
-    unreadable file proves nothing, so then every install counts as one that has shown a plan limit."""
-    records = install_records(folder)
+def update_record(folder, label, **fields):
+    """Store one Claude install's facts, and drop installs that are no longer recorded. The caller holds the exclusive
+    lock and has checked the install's binding under it (`ask`'s `admit`). An unreadable file proves nothing, so then
+    every install counts as one that has shown a plan limit."""
+    records, recorded = install_records(folder), config().get("claude", {}).get("configs", {})
     if records is None:
-        records = {known: {"limits": True} for known in entry["configs"]}
-    records = {known: record for known, record in records.items() if known in entry["configs"]}
+        records = {known: {"limits": True} for known in recorded}
+    records = {known: record for known, record in records.items() if known in recorded}
     if fields.items() <= records.get(label, {}).items():
         return
     records.setdefault(label, {}).update(fields)
@@ -752,10 +753,10 @@ def shown_limits(label):
     return records is None or "limits" in records.get(label, {})
 
 
-def note_limits(entry, label):
+def note_limits(label, admit):
     try:
-        with state_folder(create=True) as folder:
-            update_record(folder, entry, label, limits=True)
+        with admit(shared=False) as folder:
+            update_record(folder, label, limits=True)
     except (OSError, ValueError):
         pass  # the reading itself stands
 
@@ -770,7 +771,7 @@ def renew_login(entry, label, admit):
             record = (install_records(folder) or {}).get(label, {})
             if "renewed" in record and abs(current - timestamp(record["renewed"])) < RENEWAL_AGE:
                 raise ProgramRefused("renewed recently")
-            update_record(folder, entry, label, renewed=stamp(current))
+            update_record(folder, label, renewed=stamp(current))
             yield
 
     try:
@@ -794,7 +795,7 @@ def ask(agent, label, entry, selected):
             measured = now()
             groups = parse(agent, command(agent, entry, label, admit), measured)
             if agent == "claude":
-                note_limits(entry, label)
+                note_limits(label, admit)
             if fresh({"measured": stamp(measured), "groups": groups}, now()):
                 return Reply("read", "", stamp(measured), groups) if selected() else Reply("off")
             reason = "reset passed"
@@ -812,7 +813,10 @@ def ask(agent, label, entry, selected):
         except ShapeError as shape:
             reason = shape.args[0] if shape.args else "shape"
             if agent == "claude" and reason in USAGE_LINE_ERRORS:
-                note_limits(entry, label)  # usage lines this version cannot read still prove plan limits
+                try:
+                    note_limits(label, admit)  # usage lines this version cannot read still prove plan limits
+                except Unselected:
+                    return Reply("off")
             if agent == "claude" and not last and not isinstance(shape, PromptError):
                 renew_login(entry, label, admit)
         except (TimeoutError, subprocess.TimeoutExpired):
@@ -923,7 +927,8 @@ def workspace_warning(lines, family, labels):
 
 
 def fresh(entry, current):
-    """An install's reading expires at its earliest group reset, never by fixed age."""
+    """An install's reading expires at its earliest group reset, never by fixed age. A reset can pass while slower
+    installs still answer, so every use of the finished replies asks this again (`passed_reset`, `live_out`)."""
     return (timestamp(entry["measured"]) <= current and bool(entry["groups"])
             and all(timestamp(g["reset_time"]) > current
                     and reset_within_window(g, timestamp(entry["measured"])) for g in entry["groups"]))
@@ -956,6 +961,18 @@ def reading_thresholds(body):
     if not DEFAULT_THRESHOLD <= threshold <= 95 or floor is not None and not DEFAULT_THRESHOLD <= floor <= 95:
         raise ValueError("quota threshold")
     return groups, threshold, floor
+
+
+def passed_reset(lines, family, labels):
+    """Whether a reading of one of these labels has expired since its reply arrived."""
+    current = now()
+    for line in lines:
+        match = READING.fullmatch(line)
+        if match and match[1] == _agent(family) and match[2] in labels:
+            resets = [pool[4] for part in match[4].split("; ") if (pool := POOL.fullmatch(part))]
+            if any(timestamp(reset) <= current for reset in resets):
+                return True
+    return False
 
 
 def install_state(body, measured, family, pool=None, current=None, *, quota_exception=False):
@@ -1047,15 +1064,16 @@ def live_evidence(families=None):
 def live_out(evidence, family, pool=None, installs=()):
     """Whether `family` is shown out for a run that spends `pool` (Antigravity's model pool; None: every bucket must
     be spent): every install the config records for it answered with a pool the run spends below OUT_PERCENT of its
-    raw remaining fraction. `installs` holds one tuple of alternative quota labels per install the assignment matrix
-    can route to (`review_route.install_labels`); each must be recorded. Anything else is not out."""
+    raw remaining fraction, and no reset of that reply has passed since. `installs` holds one tuple of alternative
+    quota labels per install the assignment matrix can route to (`review_route.install_labels`); each must be recorded.
+    Anything else is not out."""
     agent = _agent(family)
     labels = (evidence["configs"].get(agent) or {}).get("configs") or {}
     if not labels or any(not any(label in labels for label in names) for names in installs):
         return False
     for label in labels:
         reply = evidence["replies"].get((agent, label), Reply("off"))
-        if reply.state != "read":
+        if reply.state != "read" or not fresh({"measured": reply.measured, "groups": reply.groups}, now()):
             return False
         if agent == "claude":
             spent = [g for g in reply.groups if g["name"] in CLAUDE_POOLS]

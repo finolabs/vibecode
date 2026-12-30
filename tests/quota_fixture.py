@@ -3,11 +3,12 @@
 `replies(home, {...})` writes what each install's program answers; the seam replaces only the program start and the
 parser, so selection, retries, the state folder and every decision run as shipped. A test that needs the parsers or a
 real process uses `test_quota_probe`'s fake programs instead."""
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 from datetime import datetime, timedelta, timezone
 import json
 from pathlib import Path
 import sys
+import threading
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -64,6 +65,29 @@ def seam(home, qp):
         return answer
 
     return mock.patch.multiple(qp, command=command, parse=parse)
+
+
+@contextmanager
+def reset_passes(qp, early, late, wait=timedelta(hours=3)):
+    """One command in which `early` answers first and the clock then moves by `wait` while `late` still answers, so a
+    reset that lay ahead when `early`'s reply arrived has passed when the finished replies are used."""
+    answered, passed = threading.Event(), threading.Event()
+    ask, now = qp.ask, qp.now
+
+    def slow(agent, label, entry, selected):
+        if (agent, label) == late:
+            answered.wait(10)
+        reply = ask(agent, label, entry, selected)
+        if (agent, label) == early:
+            answered.set()
+        if (agent, label) == late:
+            passed.set()
+        return reply
+
+    with mock.patch.multiple(qp, ask=slow, now=lambda: now() + (wait if passed.is_set() else timedelta(0))):
+        yield
+    if not answered.is_set() or not passed.is_set():
+        raise AssertionError("both installs must be asked")
 
 
 def nested(home):

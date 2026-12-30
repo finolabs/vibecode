@@ -6,7 +6,7 @@
 
 Classify the stopped run using the routed family's contract under [agents.md](agents.md) before applying this fallback (advisory, agent judgment).
 
-When a run exhausts quota, close it with `ledger.py finish --outcome quota` and rerun the route for the same row and level. Use the next eligible candidate the router prints. The recorded failure applies to that install, or its model pool on Antigravity. Moving to a weaker agent at the same tier, split the task smaller. A line marked `needs-yes` moves up a tier and spends more quota: ask first (a review row's next candidate, and any row's under an away lease, needs no yes). Moving down a tier is allowed only for easy and medium work; for hard work, wait for the reset or ask. When every reachable agent is out, report the earliest retry time and wait. Record the fallback as [ledger.md](ledger.md) says.
+When a run exhausts quota, close it with `ledger.py finish --outcome quota` and rerun the route for the same row and level. Use the next eligible candidate the router prints. The router asks for quota live and its reply decides; the recorded failure excludes nothing. Moving to a weaker agent at the same tier, split the task smaller. A line marked `needs-yes` moves up a tier and spends more quota: ask first (a review row's next candidate, and any row's under an away lease, needs no yes). Moving down a tier is allowed only for easy and medium work; for hard work, wait for the reset or ask. When every reachable agent is out, report the earliest reset time and wait. Record the fallback as [ledger.md](ledger.md) says.
 
 ## Host-refused launches
 

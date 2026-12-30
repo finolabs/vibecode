@@ -7,6 +7,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from tests import quota_fixture
 from tests.data_root_fixture import account
 from tests.merge_check_fixture import (
     RECORDED_FALLBACK, ROUTED, SCRIPT, WRITERS, comment, ev, fam, marker, mc, out_from, pr, recorded)
@@ -23,7 +24,7 @@ class SameFamilyFallbackTest(unittest.TestCase):
         from datetime import datetime, timedelta, timezone
         home = tempfile.TemporaryDirectory()
         self.addCleanup(home.cleanup)
-        account(self, Path(home.name))  # never this machine's own decision matrix or settings
+        self.home = account(self, Path(home.name))  # never this machine's own decision matrix or settings
         sys.path.insert(0, str(SCRIPT.parent))
         import away_lease
         import quota_probe
@@ -196,6 +197,22 @@ class SameFamilyFallbackTest(unittest.TestCase):
                     f"session 5h: 2% remaining, resets {(current + timedelta(hours=reset)).isoformat()}; "
                     f"week weekly: 2% remaining, resets {(current + timedelta(days=1)).isoformat()}")
             self.assertEqual(out_from([line], current, {"codex": {"default"}}), expected)
+
+    def test_a_reset_that_passes_while_a_slower_install_answers_proves_nothing(self):
+        import quota_probe
+        quota_fixture.use(self, self.home)
+        week = [*quota_fixture.groups("agy", week=.02), *quota_fixture.groups("agy", week=.02, pool="claude-gpt")]
+        quota_fixture.replies(self.home, {"codex/default": quota_fixture.groups("codex", five=.02, week=.9),
+                                          "agy/default": week})
+        with patch.object(quota_probe, "live_evidence", self.real_live_evidence), \
+                patch.object(quota_probe, "config", side_effect=lambda: self.installs):
+            ok, lines = self.evaluate()
+            self.assertTrue(ok, lines)
+            quota_probe.forget()
+            with quota_fixture.reset_passes(quota_probe, ("codex", "default"), ("agy", "default")):
+                ok, lines = self.evaluate()
+        self.assertFalse(ok)
+        self.assertTrue(any("no evidence that codex is out" in line for line in lines), lines)
 
     def test_claude_session_depletion_requires_live_evidence_for_every_install(self):
         from datetime import datetime, timedelta, timezone
@@ -784,6 +801,9 @@ class OpenLeaseFallbackTest(SameFamilyFallbackTest):
         pass
 
     def test_a_weekly_floor_suffix_neither_hides_nor_creates_evidence(self):
+        pass
+
+    def test_a_reset_that_passes_while_a_slower_install_answers_proves_nothing(self):
         pass
 
     def test_one_spent_window_is_evidence_as_it_is_for_routing(self):

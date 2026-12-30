@@ -1604,7 +1604,8 @@ else:
                     self.assertFalse(repeated)
                     evidence = {"configs": {"codex": {"configs": {"default": None}}}, "replies": {
                         ("codex", "default"): qp.Reply("read", "", qp.stamp(current), groups)}}
-                    self.assertTrue(qp.live_out(evidence, "codex"))  # 2% remaining in the first window
+                    with mock.patch.object(qp, "now", return_value=current):
+                        self.assertTrue(qp.live_out(evidence, "codex"))  # 2% remaining in the first window
 
 
 class AccountCommandTest(unittest.TestCase):

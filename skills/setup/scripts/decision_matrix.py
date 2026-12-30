@@ -473,9 +473,10 @@ QUOTA_UNREAD_PREFIX = "Unread quota install "
 MODEL_NOT_OFFERED = "model not offered"
 
 
-def live_quota(installs, families=()):
+def live_quota(installs, families=(), named=None):
     """(routing lines, configured labels) for these installs, from replies their programs give now, side by side. An
-    install without a reply gets an unread line with its reason. `families` are asked too, without one. With the probe
+    install without a reply gets an unread line with its reason. `families` are asked too, without one. A recently
+    blocked install is not asked, unless it is the `named` advisor, which its block does not drop. With the probe
     off no program is asked and only recent blocks are left."""
     blocks, labels = recent_blocks(), quota_probe.configured_labels()
     if not quota_probe.config():
@@ -483,7 +484,8 @@ def live_quota(installs, families=()):
     asked = {install: [(quota_probe._agent(family_of(install)), label) for label in install_labels(install) or ("default",)
                        if label in labels.get(family_of(install), ())]
              for install in installs
-             if quota_probe._agent(family_of(install)) in quota_probe.SOURCES and not recent_block_drop(blocks, install)}
+             if quota_probe._agent(family_of(install)) in quota_probe.SOURCES
+             and (install == named or not recent_block_drop(blocks, install))}
     replies = quota_probe.read_installs([pair for pairs in asked.values() for pair in pairs]
                                         + [(family, label) for family in families for label in labels.get(family, ())])
     unread = []
@@ -509,8 +511,12 @@ def recent_block_drop(lines, install):
 
 
 def unread_drop(lines, install):
+    """The drop of an install whose reading failed, or whose reply's reset has passed since it arrived."""
     prefix = f"{QUOTA_UNREAD_PREFIX}{install}: "
-    return next((f"{QUOTA_UNREAD} ({line[len(prefix):]})" for line in lines if line.startswith(prefix)), None)
+    drop = next((f"{QUOTA_UNREAD} ({line[len(prefix):]})" for line in lines if line.startswith(prefix)), None)
+    if drop is None and quota_probe.passed_reset(lines, family_of(install), install_labels(install) or ("default",)):
+        return f"{QUOTA_UNREAD} (reset passed)"
+    return drop
 
 
 def spread_key(lines, counts, order):
@@ -1697,9 +1703,10 @@ def author_ranks(authors):
 
 
 def out_reason(ctx, install, model, effort):
-    for source, out_install, out_model in ctx.outs:
+    """A candidate whose dispatch failed in this step for another reason than quota (`--out`)."""
+    for out_install, out_model in ctx.outs:
         if out_install == install and out_model in (model, printed(install, model, effort)):
-            return f"out of quota ({source})"
+            return "failed at dispatch"
     return None
 
 
@@ -2465,7 +2472,7 @@ def matrix_answer(ctx, row, level, work_type=None, ui=False):
     applied."""
     body, drops = [], []
     under_lease = ctx.lease_hosts is not None
-    out_tiers = [tier_of(family_of(i), m) for _, i, m in ctx.outs]
+    out_tiers = [tier_of(family_of(i), m) for i, m in ctx.outs]
     staged = False
     for phase, cands, level_drops in configured_phases(ctx, row, level, work_type, ui):
         phase_row = "advisor" if phase == "check" else row
@@ -3291,9 +3298,9 @@ def host_text():
     return config.host_text()
 
 
-def quota_lines(text, source):
+def quota_lines(text, source, named=None):
     """Live evidence for every install the text and its matrix name."""
-    return live_quota(recorded_installs(text, source))[0]
+    return live_quota(recorded_installs(text, source), named=named)[0]
 
 
 def load_source(text, today=None):
@@ -3314,10 +3321,10 @@ def parse_authors(value):
 
 
 def parse_out(value):
-    match = re.fullmatch(r"(dispatch|reading):([a-z0-9]+):([A-Za-z0-9][A-Za-z0-9._:/-]{0,95})", value)
+    match = re.fullmatch(r"dispatch:([a-z0-9]+):([A-Za-z0-9][A-Za-z0-9._:/-]{0,95})", value)
     if not match:
         raise argparse.ArgumentTypeError("out")
-    return match[1], match[2], match[3]
+    return match[1], match[2]
 
 
 def build_parser():
@@ -3335,7 +3342,8 @@ def build_parser():
     p.add_argument("--named")
     p.add_argument("--third", action="store_true")
     p.add_argument("--retry-from", nargs=5, metavar=("ORIGIN", "STEP", "INSTALL", "MODEL", "EFFORT"))
-    p.add_argument("--out", action="append", type=parse_out, default=[])
+    p.add_argument("--out", action="append", type=parse_out, default=[], metavar="dispatch:INSTALL:MODEL",
+                   help="a candidate whose dispatch failed in this step for another reason than quota")
     c = sub.add_parser("configured", allow_abbrev=False)
     group = c.add_mutually_exclusive_group(required=True)
     group.add_argument("--row", choices=list(ROWS))
@@ -3423,9 +3431,6 @@ def main(argv=None, today=None):
         position, reason = rank_of(ctx, source, args.row, args.level, args.install, args.model, args.effort)
         print(f"rank source={source.state} {position}" + (f" {reason}" if reason else ""))
         return 0
-    if any(source_kind == "reading" for source_kind, _, _ in args.out) and not args.row.startswith("review."):
-        print("--out reading applies to review rows only")
-        return 2
     if ROWS[args.row] is not None and args.level is None and args.row != "judge":
         print("--level is required for this row")
         return 2
@@ -3433,8 +3438,8 @@ def main(argv=None, today=None):
         print("--named names an install this machine has not recorded")
         return 2
     hosts = None if args.lease_hosts is None else {h for h in args.lease_hosts.split(",") if h}
-    ctx = Context(text, source.data, source.state, args.coordinator, quota_lines(text, source), ledger_counts, hosts,
-                  args.authors, args.named, args.third, args.out)
+    ctx = Context(text, source.data, source.state, args.coordinator, quota_lines(text, source, args.named),
+                  ledger_counts, hosts, args.authors, args.named, args.third, args.out)
     if args.repo and source.state == "matrix":
         ctx.override, note = read_override(args.repo, source.data, text)
         if note:

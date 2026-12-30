@@ -247,6 +247,30 @@ class OnDemandTest(unittest.TestCase):
             self.assertEqual(self.live("status"), "Quota claude/default: off\nQuota claude/other: off\n")
         self.assertEqual(self.calls, [])
 
+    def test_a_reply_from_a_removed_or_rebound_label_writes_nothing(self):
+        self.installs("claude", extra=("work", "next"))
+        listed, records = dr.read_data("host.md"), self.root / "state/quota/installs.json"
+        work, spare = (f"- Claude config: {name}: {self.home / f'.claude-{name}'}\n".encode() for name in ("work", "next"))
+        self.assertIn(work, listed)
+        self.assertIn(spare, listed)
+        host = listed.replace(spare, b"")
+        changes = {"removed": host.replace(work, b""),
+                   "rebound": host.replace(work, spare.replace(b" next:", b" work:"))}
+        for change, after in changes.items():
+            for shown in (claude_reply(), claude_reply(text="Current session: soon")):
+                with self.subTest(change=change, shown=shown[-60:]):
+                    dr.write_data("host.md", host)
+                    records.unlink(missing_ok=True)
+
+                    def answer():
+                        dr.write_data("host.md", after)
+                        return shown
+
+                    self.replies = {("claude", "default"): claude_reply(), ("claude", "work"): answer}
+                    self.assertIn("Quota claude/work: off\n", self.live("status"))
+                    self.assertEqual(json.loads(records.read_text()), {"claude": {"default": {"limits": True}}})
+                    self.assertNotIn(("claude", "work", "renew"), self.calls)
+
     def test_only_install_facts_are_stored(self):
         self.installs("claude", "codex", "agy")
         self.replies = {("claude", "default"): claude_reply(), ("codex", "default"): codex_reply(),

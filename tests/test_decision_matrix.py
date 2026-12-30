@@ -749,8 +749,8 @@ class Retry(unittest.TestCase):
         last = self.retry(data, "mechanical", 2, origin(lines), "run.c2.m0.e0", "claude", "claude-haiku-5-5", "low")
         self.assertEqual(last[1:], ["retry exhausted"])
         blocked = self.retry(data, "mechanical", 2, origin(lines), "run.c1.m0.e0", "codex", "gpt-6.1-terra", "low",
-                             outs=[("dispatch", "claude", "claude-haiku-5-5")])
-        self.assertEqual(blocked[1:], ["no eligible candidate", "drop claude: out of quota (dispatch)"])
+                             outs=[("claude", "claude-haiku-5-5")])
+        self.assertEqual(blocked[1:], ["no eligible candidate", "drop claude: failed at dispatch"])
 
     def test_origin_changed_builds_fresh_without_the_failed_tuple(self):
         data = base()
@@ -912,9 +912,9 @@ class Retry(unittest.TestCase):
 
 
 class OutAtDispatch(unittest.TestCase):
-    """Part D5, candidate out at dispatch: both sources survive a later resolve through the caller's list."""
+    """Part D5, candidate out at dispatch: the exclusion survives a later resolve through the caller's list."""
 
-    def test_dispatch_and_reading_exclusions(self):
+    def test_failed_dispatch_exclusions(self):
         data = base()
         data["rows"]["review.code"] = {"1-5": [C("codex", "gpt-6.2-sol", "medium"),
                                                C("antigravity", "gemini-4-neon", "medium"),
@@ -922,33 +922,30 @@ class OutAtDispatch(unittest.TestCase):
         first = tuples(answer(data, "review.code", 3, authors={"claude": "claude-opus-5-5"}))
         self.assertEqual(first[0], ("codex", "gpt-6.2-sol", "medium"))
         again = answer(data, "review.code", 3, authors={"claude": "claude-opus-5-5"},
-                       outs=[("dispatch", "codex", "gpt-6.2-sol")])
-        self.assertIn("drop codex: out of quota (dispatch)", again)
+                       outs=[("codex", "gpt-6.2-sol")])
+        self.assertIn("drop codex: failed at dispatch", again)
         self.assertEqual(tuples(again)[0][0], "antigravity")
         later = answer(data, "review.code", 3, authors={"claude": "claude-opus-5-5"},
-                       outs=[("dispatch", "codex", "gpt-6.2-sol"), ("reading", "antigravity", "gemini-4-neon")])
-        self.assertIn("drop antigravity: out of quota (reading)", later)
+                       outs=[("codex", "gpt-6.2-sol"), ("antigravity", "gemini-4-neon")])
+        self.assertIn("drop antigravity: failed at dispatch", later)
         self.assertIn("drop claude: author family", later)
         self.assertEqual(tuples(later), [])
         self.assertFalse(any("needs-yes" in line for line in again))
 
-    def test_reading_exclusion_refused_off_review_rows(self):
-        out = io.StringIO()
-        with mock.patch.object(dm, "host_text", return_value=BARE), \
-                mock.patch.object(dm, "read_file", return_value=(raw(base()), False)), \
-                contextlib.redirect_stdout(out):
-            code = dm.main(["resolve", "--row", "implement.fix", "--level", "2", "--out",
-                            "reading:codex:gpt-6.2-sol"], today=TODAY)
-        self.assertEqual(code, 2)
-        self.assertEqual(out.getvalue().strip(), "--out reading applies to review rows only")
+    def test_an_earlier_reading_is_no_exclusion(self):
+        for row in ("review.code", "implement.fix"):
+            with self.subTest(row=row), contextlib.redirect_stderr(io.StringIO()), \
+                    self.assertRaises(SystemExit) as refused:
+                dm.main(["resolve", "--row", row, "--level", "2", "--out", "reading:codex:gpt-6.2-sol"], today=TODAY)
+            self.assertEqual(refused.exception.code, 2)
 
     def test_higher_tier_next_candidate_needs_yes_outside_a_lease(self):
         data = base()
         data["rows"]["implement.fix"]["1-4"] = [C("codex", "gpt-6.2-sol", "medium"),
                                                 C("claude", "claude-opus-5-5", "medium")]
-        found = runnable(answer(data, "implement.fix", 3, outs=[("dispatch", "codex", "gpt-6.2-sol")]))
+        found = runnable(answer(data, "implement.fix", 3, outs=[("codex", "gpt-6.2-sol")]))
         self.assertIn("needs-yes", found[0][2]["flags"])
-        leased = runnable(answer(data, "implement.fix", 3, outs=[("dispatch", "codex", "gpt-6.2-sol")],
+        leased = runnable(answer(data, "implement.fix", 3, outs=[("codex", "gpt-6.2-sol")],
                                  lease_hosts={"claude", "codex"}))
         self.assertNotIn("needs-yes", leased[0][2]["flags"])
 
@@ -1261,10 +1258,10 @@ class CommitteeSeats(unittest.TestCase):
 
     def test_the_next_candidate_takes_a_filtered_seat(self):
         data = json.loads(EXAMPLE.read_text())
-        lines = answer(data, "committee", 3, coordinator="claude", outs=[("dispatch", "codex", "gpt-6.2-astra")])
+        lines = answer(data, "committee", 3, coordinator="claude", outs=[("codex", "gpt-6.2-astra")])
         self.assertEqual([(i, f["seat"]) for i, _, f in runnable(lines)], [("claude", "coordinator"),
                                                                            ("antigravity", "other")])
-        self.assertIn("drop codex: out of quota (dispatch)", lines)
+        self.assertIn("drop codex: failed at dispatch", lines)
 
 
 class OverrideRules(unittest.TestCase):
@@ -1393,6 +1390,77 @@ class LiveQuota(unittest.TestCase):
                 self.assertEqual(code, 0)
                 self.assertIn("codexalt", lines[0])
                 self.assertIn("drop antigravity: quota unread (timeout)", lines)
+
+    def resolve(self, *argv):
+        self.fresh()
+        with contextlib.redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(dm.main(["resolve", "--level", "3", "--coordinator", "claude", *argv]), 0)
+        return output.getvalue().splitlines()
+
+    def start(self, install, *argv):
+        """`ledger.py start` in this process: None, or its refusal."""
+        import ledger
+        self.fresh()
+        args = ledger.build_parser().parse_args([
+            "start", "--project", "demo", "--task", "synthetic", "--grade", "medium", "--budget", "40", "--level", "3",
+            "--coordinator", "claude", "--install", install, *argv])
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            try:
+                args.func(args)
+            except SystemExit as refusal:
+                return str(refusal)
+
+    def test_a_reviewer_out_in_an_earlier_resolve_is_offered_when_its_live_reply_shows_quota(self):
+        row = ("--row", "review.code", "--authors", "claude=claude-opus-5-5")
+        self.replies(agy_default=quota_fixture.groups("agy", five=0, week=.9))
+        spent = self.resolve(*row)
+        self.assertIn("drop antigravity: out of quota", spent)
+        self.assertEqual(runnable(spent)[0][0], "codexalt")
+        self.replies()
+        self.assertEqual(runnable(self.resolve(*row))[0][0], "antigravity")
+
+    def test_a_named_advisor_with_a_recent_block_is_asked_for_quota(self):
+        spent = quota_fixture.groups("agy", five=0, week=.9)
+        for cause in dm.BLOCK_CAUSES:
+            self.finish("antigravity", self.GEMINI, "blocked", blocked_by=cause)
+            for row in ("advisor", "advisor.goal", "advisor.choose"):
+                for reply, drop in ((self.good["agy/default"], None), (spent, "out of quota"),
+                                    ("timeout", "quota unread (timeout)")):
+                    with self.subTest(cause=cause, row=row, drop=drop):
+                        self.replies(agy_default=reply)
+                        quota_fixture.calls(self.home)
+                        lines = self.resolve("--row", row, "--named", "antigravity")
+                        self.assertIn("agy/default", quota_fixture.calls(self.home))
+                        offered = [entry[0] for entry in runnable(lines)]
+                        if drop:
+                            self.assertNotIn("antigravity", offered)
+                            self.assertIn(f"drop antigravity: {drop}", lines)
+                        else:
+                            self.assertEqual(offered[0], "antigravity")
+        refusal = self.start("antigravity", "--kind", "advise", "--agent", "antigravity", "--model",
+                             "gemini-4-neon-medium", "--effort", "medium", "--named", "antigravity")
+        self.assertIn("antigravity: quota unread (timeout)", refusal)
+
+    def test_a_reset_that_passes_while_a_slower_install_answers_is_a_failed_reading(self):
+        week = {f"{agent}_{label}": quota_fixture.groups(agent, week=.9)
+                for agent, label in (("codex", "default"), ("codex", "alt"), ("claude", "default"))}
+        drop = "antigravity: quota unread (reset passed)"
+
+        def passing():
+            return quota_fixture.reset_passes(self.qp, ("agy", "default"), ("codex", "alt"))
+        for left in (.9, 0):
+            self.replies(**week, agy_default=quota_fixture.groups("agy", five=left, week=.9))
+            for router in (self.pick, self.review):
+                with self.subTest(left=left, router=router.__name__), passing():
+                    code, lines, _ = self.cli(router)
+                    self.assertEqual(code, 0)
+                    self.assertIn("codexalt", lines[0])
+                    self.assertIn(f"drop {drop}", lines)
+            with self.subTest(left=left, router="resolve"), passing():
+                self.assertIn(f"drop {drop}", self.resolve("--row", "review.code", "--authors", "claude=unknown"))
+            with self.subTest(left=left, router="ledger start"), passing():
+                self.assertIn(drop, self.start("antigravity", "--kind", "review", "--review-kind", "code", "--agent",
+                                               "antigravity", "--author", "claude", "--model", "gemini-4-neon-medium"))
 
     def test_a_review_route_and_a_pick_in_one_process_share_one_reply_per_install(self):
         self.cli(self.review)

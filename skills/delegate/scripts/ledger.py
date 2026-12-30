@@ -544,7 +544,7 @@ def pick_fields(args):
                 kind=routed, shape=args.shape if kind == "implement" else None, source=source, author=authors,
                 retry=bool(args.retry), dispatcher=args.coordinator, repo=repo, ui=False))
         # The coordinator's own installs are asked beside them for the low-quota notice.
-        lines, configured = dm.live_quota([runner, *installs], (args.coordinator or "claude",))
+        lines, configured = dm.live_quota([runner, *installs], (args.coordinator or "claude",), args.named)
         unread = dm.unread_drop(lines, runner)
         if unread:
             sys.exit(f"ledger: refused: {runner}: {unread}; start again to ask again")

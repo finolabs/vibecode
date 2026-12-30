@@ -19,6 +19,7 @@ A live read takes one to eight seconds per install and no model turn, so the sto
 
 1. The command works out which installs it considers, then asks their programs side by side (`quota_probe.read_installs`). It waits for the slowest one, not for the sum.
 2. The replies live in the memory of that process. A review route and a pick in one process share them. The next command asks again.
+   A reset can pass while a slower install still answers. Routing, `ledger.py start` and the merge check therefore look at each reply's resets again when they use it: a passed one makes the reply a failed reading (`reset passed`), which neither offers the install nor shows a family out.
 3. A failed try is repeated once at once. After a second failure the install has no reading: routing prints `drop <install>: quota unread (<reason>)`, `ledger.py start` refuses it, and the next command asks again without a wait. The reason is a fixed word of the script, such as `timeout`, `execution`, `prompt` or the failed shape check, never provider text.
 4. Two sessions can read at the same time. Nothing marks a reading as in progress.
 
@@ -36,11 +37,11 @@ With the probe off, or its settings unreadable, no program starts and routing ha
 
 ## What is stored
 
-`state/quota/installs.json` in the data root holds, per Claude label, `renewed` (the time of the last login renewal) and `limits` (the install has shown a plan limit). Neither is a quota number. When the file cannot be read, every install counts as one that has shown a limit.
+`state/quota/installs.json` in the data root holds, per Claude label, `renewed` (the time of the last login renewal) and `limits` (the install has shown a plan limit). Neither is a quota number. Both are written only while the label still names the folder that was asked, checked under the lock that setup takes to change it. When the file cannot be read, every install counts as one that has shown a limit.
 
 The ledger keeps the reading a run started and ended with, for the reports; no decision reads it. State files of earlier releases (`quota.json`, `backoff.json`, `limits.json`, `models.json`, `inflight.json`) are ignored and can be deleted.
 
-A login or sandbox failure recorded in the ledger still keeps an install out for a while. That is a login fact, not a quota guess.
+A login or sandbox failure recorded in the ledger still keeps an install out for a while. That is a login fact, not a quota guess. An advisor the user names is kept through it, so that install is still asked for its quota.
 
 ## Routing thresholds, 18/12/2026
 
