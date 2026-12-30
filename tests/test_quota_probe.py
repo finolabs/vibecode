@@ -2001,7 +2001,9 @@ else:
         self.assertTrue(any("no plan limits" in line for line in status), status)
         # The next daily reading shows plan limits: the wrong record is gone and the reading counts.
         usage = (FIXTURES / "claude-usage.json").read_text()
-        _, status, record, cache, _ = self.reply_at(MEASURED, return_value=usage)
+        # Some Linux systems have no `Asia/Saigon`, an old name that their time zone package leaves out.
+        with mock.patch.object(qp, "ZoneInfo", return_value=qp.timezone(qp.timedelta(hours=7))):
+            _, status, record, cache, _ = self.reply_at(MEASURED, return_value=usage)
         self.assertEqual(record["error"], "")
         self.assertIn("default", cache["claude"])
         self.assertFalse(any("no plan limits" in line for line in status), status)
