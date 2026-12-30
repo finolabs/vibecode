@@ -41,7 +41,7 @@ At PR open, put the same depth and trigger in one `fnl-router` marker line in th
 
 ## 4. Work, then gate
 On every path:
-- A spec or plan asks the user the decisions the user can settle. Date settled answers and leave only what the user cannot settle yet open; a task for the owner needs a reason, as [references/decisions.md](references/decisions.md) says. Enforcer: agent judgment, advisory.
+- A spec or plan asks the user the decisions the user can settle. Date settled answers and leave only what they cannot settle yet open; owner tasks need reasons, as [references/decisions.md](references/decisions.md) says. Enforcer: agent judgment, advisory.
 - A behavior change starts from a genuine red: a test or reproducer that fails for the reason the change addresses. The change is the smallest that turns it green (see "Proportion").
 - Invoke `verify` before you report work as done, fixed or passing, and before you accept a delegated run. Check evidence and the delegate's receipt per criterion (advisory, agent judgment; receipt enforced by `ledger.py finish`).
 - Every pull request needs a posted review of each kind its content needs before merge (`review-gate` "Pull requests" rule 7: code and security for code, docs alone for docs-only, UI beside them); `security-review-gate` runs in full when its triggers hit. While a release branch is open, read [version-flow.md](references/version-flow.md) first: it orders reviews, tests and merges (advisory).
