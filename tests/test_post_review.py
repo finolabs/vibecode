@@ -831,13 +831,16 @@ else:
             with self.assertRaises(ValueError):
                 post.post(31, self.body, self.checkout, dispatch=dispatch)
 
-    def test_a_marker_names_the_model_its_dispatch_ran(self):
+    def test_a_marker_names_a_model_its_dispatch_could_have_run(self):
         codex = {"agent": "codex", "model": "gpt-6.2-sol", "review_kinds": ["code"]}
         body = MARKER + "\nReviewer: codex{}\nNo findings.\n"
         for start, fields, refused in (
                 (codex, " model=gpt-6", True), (codex, " model=gpt-6.2-sol model=gpt-6", True),
                 (codex, " model=gpt-6.2-sol", False), (codex, " model=GPT-6.2-Sol", False), (codex, "", False),
-                # The gate judges these by what really ran, which this script cannot know.
+                # The gate judges these by what really ran, which this script cannot know: the host can report
+                # another catalog model of the family than the dispatch asked for.
+                (codex, " model=gpt-6.3-astra", False), (codex, " model=GPT-6.3-Astra", False),
+                (codex, " model=claude-opus-5-6", True),
                 ({**codex, "agent": "subagent", "coordinator": "codex"}, " model=gpt-6", False),
                 ({**codex, "gateway": True}, " model=gpt-6", False),
                 ({**codex, "model": "app"}, " model=gpt-6.2-sol", False)):

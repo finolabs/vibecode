@@ -414,15 +414,19 @@ def dispatch_start(dispatch):
 
 
 def model_problem(start, second):
-    """Why the merge check would drop this second line for its model, or None, by its own comparison
-    (`review_route.marker_tied`). The gate compares the model that really ran, so a host subagent, a gateway or a
-    dispatch whose recorded model is no catalog id is left to it, as is an owner exception."""
+    """Why no run of this dispatch can have this second line's model, or None. The merge check compares the model that
+    really ran, which the host may report only when the run ends. So the dispatched model passes, and so does another
+    catalog id of its family, which is left to that check. A host subagent, a gateway, a dispatch whose recorded model
+    is no catalog id and an owner exception are left to it too."""
     import review_route
     model, family = start.get("model"), review_route.start_install(start)[1]
+    known = review_route.dm.catalog_family
+    named = [field.casefold() for field in review_route.MODEL_FIELD.findall(second)]
     if (start.get("gateway") is True or review_route.host_subagent(start) or not isinstance(model, str)
-            or family not in review_route.dm.FAM or review_route.dm.catalog_family(family, model) == "unknown"
+            or family not in review_route.dm.FAM or known(family, model) == "unknown"
             or review_pr.exception_field(second) != (None, None)
-            or review_route.marker_tied({(0, family): (model, None)}, 0, family, second)):
+            or review_route.marker_tied({(0, family): (model, None)}, 0, family, second)
+            or len(named) == 1 and known(family, named[0]) == known(family, model)):
         return None
     return f"the Reviewer line must name the dispatched model: model={model}"
 
