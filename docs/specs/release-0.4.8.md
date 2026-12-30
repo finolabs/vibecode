@@ -6,7 +6,7 @@ Status: in progress; the seven changes are merged into `main`, not tagged or pub
 
 - **Quota you can trust.** Stored readings were sometimes wrong: an install with quota left was skipped. With the quota probe on, every quota decision now uses a live reading.
 - **Less asking about check lists.** With Check lists on, agents can save a repository's test commands and add new ones without asking, when each new command is declared in the main checkout exactly as in the default branch last fetched from `origin`. When the automatic save refuses, they ask you. Run a list only for code you trust.
-- **Fewer test runs.** A delegated task runs the tests its brief names. With auto-merge on, a pull request into the default branch of a repository without hosted checks can use a passing run of its approved list as its test proof; the other merge gates still apply.
+- **Fewer test runs.** A delegated task runs the tests its brief names. With auto-merge on, a pull request into the default branch of a repository without hosted checks can, when no hosted check is reported or due, use a passing run of its approved list as its test proof; the other merge gates still apply.
 - **Delegated runs in auto mode.** `/setup` can add one auto mode rule, so Claude Code may start the other agents through the plugin's wrapper.
 - **Try before asking.** Agents are told to do setup and tests themselves before they ask you.
 - **Smaller fixes.** A review that passes some comment links but too few is not finished, and the merge check blocks when the hosted checks cannot be read.
