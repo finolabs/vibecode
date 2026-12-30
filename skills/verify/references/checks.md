@@ -6,7 +6,7 @@ The project file is the only store: a missing file runs nothing. Undo is `checks
 
 ## Save or update the list
 
-With Check lists on, run `setup`'s `checks_setup.py auto`: it saves detected commands, later only adds, and prints one line for the user. When it refuses, ask one question that names the command, then use `preview` and `apply`. With the setting off, ask before saving.
+With Check lists on, run `setup`'s `checks_setup.py auto`: it saves detected commands, later only adds, and prints one line for the user. Each new command must be declared in the main checkout by files that are the same as in the default branch last fetched from `origin`. When it refuses, ask one question that names the command, then use `preview` and `apply`. With the setting off, ask before saving.
 
 Save a first list only when the merge check of a pull request into the default branch needs test proof and the repository has no hosted checks; never at session start, setup or for a task (advisory, agent judgment).
 

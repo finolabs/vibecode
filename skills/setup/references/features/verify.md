@@ -21,9 +21,10 @@ At detection, preview and read, the best-effort guard refuses shells, launchers 
 
 With `checks.automatic` on (Check lists), an agent saves or updates a list with no preview or question: `checks_setup.py auto [--check '<name>=<JSON array>' ...]`. The script enforces the limits:
 
-- A first list holds only detected commands. Without `--check` it holds all; an agent may leave some out or reorder them.
+- A new command, in a first list or a later one, must be detected in the main checkout, and the files that declare it must be the same there as in the default branch last fetched from `origin`. Saved commands are not checked again.
+- Without `--check` a first list holds all detected commands; an agent may leave some out or reorder them.
 - An update may only add, and an added command that repeats another one is refused. Without `--check` the saved list stays as it is.
-- A lost or changed saved command, or a first list with an undetected one, is refused by name and nothing is written. Ask the user one question that names it, then use the preview below.
+- A lost or changed saved command, or a new one that fails the first rule, is refused by name and nothing is written. Ask the user one question that names it, then use the preview below.
 - A never approved file counts as new: every command must be detected.
 - An approved list that was edited or removed since, also after its folder moved, is refused, because the script cannot tell what was lost. Ask and use the preview below.
 - The local receipt turns on with a first list only where `.github/workflows` holds no workflow. An update keeps the mode.

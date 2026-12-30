@@ -3,16 +3,16 @@
 `checks.json` in the main checkout's project data folder with an approved digest in the private state folder, install
 or remove the optional git pre-push hook, and write one cheaper CI workflow file from the stored list
 (`ci preview|apply`, never committed or pushed). `auto` saves a list without a preview while `checks.automatic` is on,
-and only when no saved command is lost or changed and a first list holds only detected commands. Never read or write
-the host config for checks; make no network call.
+and only when no saved command is lost or changed and each new one is declared as on the default branch of `origin`.
+Never read or write the host config for checks; make no network call.
 
 A check is a short name and a JSON argument array, never a shell string. A check that names test modules
 (`<python> -m unittest <module>...`) is saved light by default (`"heavy": false`). `checks.py` sends every check
 through `heavy_run.py`, which enforces the machine-wide heavy-job lock. `--light NAME` and `--heavy NAME`
 override the default per check, and the preview shows the result before the approval. Only this script writes the
-check file and its approval. Detection, the list and the mode run no command but one fixed git query for the
-repository's root commits, which bind an approval to it; the hook commands run only fixed git queries, with no
-shell, to find where git reads hooks.
+check file and its approval. Detection runs no command. The list and the mode run only fixed local git queries, for the
+repository's root commits, which bind an approval to it, and for `auto` also its index and `origin`'s default branch;
+the hook commands run only fixed git queries, with no shell, to find where git reads hooks.
 """
 try:
     import fcntl
@@ -404,6 +404,22 @@ def has_workflow(root):
         return True
 
 
+def on_default_branch(main, files):
+    """Whether each file or folder exists in the default branch as last fetched from `origin` and is the same in the
+    main checkout. Reads local Git objects only; every doubt is no."""
+    for name in ('HEAD', 'main', 'master'):
+        status, commit = git_query(main, 'rev-parse', '--verify', '--quiet', f'refs/remotes/origin/{name}^{{commit}}')
+        if status == 0:
+            break
+    else:
+        return False
+    fixed = ('--no-replace-objects', '--literal-pathspecs')
+    if any(git_query(main, *fixed, 'rev-parse', '--verify', '--quiet', f'{commit}:{path}')[0] for path in files):
+        return False
+    return (git_query(main, *fixed, 'diff', '--quiet', '--no-ext-diff', '--no-textconv', commit, '--', *files)[0] == 0
+            and git_query(main, *fixed, 'ls-files', '--others', '--exclude-standard', '--', *files) == (0, ''))
+
+
 ASK = 'ask the user one question about it, then use preview and apply with their yes'
 
 
@@ -411,8 +427,9 @@ def automatic(found, wanted):
     """Save `wanted`, else the stored list, else every detected check, without a preview; refuse a weaker list.
 
     A stored list keeps every command and mark, and its mode. One that no longer matches its last approval, also from
-    before its folder moved, is never replaced here: what the edit lost is unknown. A first list, or one over a file that was never approved,
-    holds only detected commands, and its receipt is on only where the repository has no hosted workflow."""
+    before its folder moved, is never replaced here: what the edit lost is unknown. Each command that is not in an approved list yet
+    must be detected in the main checkout and declared there as on the default branch of `origin`. The receipt of a first
+    list, or of one over a file that was never approved, is on only where the repository has no hosted workflow."""
     if not cl.automatic():
         raise Said('automatic check lists are off (`checks.automatic`); use preview and apply with the user\'s yes')
     root = dr.consent_root()
@@ -427,7 +444,8 @@ def automatic(found, wanted):
         raise Said('the last approval of this list is missing or cannot be used; ' + ASK) from None
     if last is not None and last != cs.content_hash(previous):
         raise Said('the check list was edited or removed after it was approved; ' + ASK)
-    detected = [[item['name'], item['argv']] for item in detect(found)['checks']]
+    result, declared = detect_declared(main)
+    detected = [[item['name'], item['argv']] for item in result['checks']]
     saved, mode, light = [], True, frozenset()
     if previous is not None:
         try:
@@ -450,10 +468,14 @@ def automatic(found, wanted):
                 raise Said(f'check {name} repeats check {same}: {check_argv(argv)}; leave it out')
             known.append([name, argv])
     default = default_light(checks)
-    if last is None:
-        for name, argv in checks:
-            if argv not in [found_argv for _, found_argv in detected]:
+    for name, argv in checks:
+        if last is None or name not in names:
+            files = next((files for (_, kept), files in zip(detected, declared) if kept == argv), None)
+            if files is None:
                 raise Said(f'check {name} was not detected in this repository: {check_argv(argv)}; {ASK}')
+            if not on_default_branch(main, files):
+                raise Said(f'check {name} is not declared as on the default branch of origin: {check_argv(argv)}; {ASK}')
+    if last is None:
         light &= default
         mode = mode and not has_workflow(found) and not has_workflow(main)
     light |= default - names
@@ -1180,10 +1202,10 @@ def detect_package(root_fd, sources, checks, skipped):
     if not isinstance(scripts, dict):
         skipped.append({'where': 'package.json', 'reason': 'scripts is not a map'})
         return
-    manager = next((tool for lock, tool in LOCKFILES if exists(root_fd, lock)), 'npm')
+    lock, manager = next((item for item in LOCKFILES if exists(root_fd, item[0])), (None, 'npm'))
     for name in PACKAGE_SCRIPTS:
         if isinstance(scripts.get(name), str):
-            checks.append((f'{manager}-{name}', [manager, 'run', name]))
+            checks.append((f'{manager}-{name}', [manager, 'run', name], ['package.json', *([lock] if lock else [])]))
 
 
 def _table(value):
@@ -1215,26 +1237,26 @@ def pyproject_declares_pytest(data):
 
 
 def unittest_evidence(root_fd, skipped):
-    """True when a test module under tests/ imports unittest; reads at most MAX_TEST_FILES files."""
+    """The first test module under tests/ that imports unittest, else None; reads at most MAX_TEST_FILES files."""
     try:
         with _subdir(root_fd, 'tests') as fd:
             names = sorted(name for name in os.listdir(fd) if re.fullmatch(r'test[A-Za-z0-9_]{0,100}\.py', name))
     except OSError:
-        return False
+        return None
     for name in names[:MAX_TEST_FILES]:
         text = read_source(root_fd, f'tests/{name}', skipped)
         if text and re.search(r'^[ \t]*(?:import[ \t]+unittest\b|from[ \t]+unittest\b)', text, re.M):
-            return True
-    return False
+            return f'tests/{name}'
+    return None
 
 
 def detect_python(root_fd, sources, checks, skipped):
     """pytest only when declared, unittest only from explicit evidence, else a skip that says so."""
-    first, pytest = None, False
+    read, pytest = [], []  # the files present, and those that declare pytest
     text = read_source(root_fd, 'pyproject.toml', skipped)
     if text is not None:
         sources.append('pyproject.toml')
-        first = 'pyproject.toml'
+        read.append('pyproject.toml')
         try:
             import tomllib
             data = tomllib.loads(text)
@@ -1244,23 +1266,24 @@ def detect_python(root_fd, sources, checks, skipped):
         except ValueError:
             skipped.append({'where': 'pyproject.toml', 'reason': 'not valid TOML'})
             data = None
-        pytest = isinstance(data, dict) and pyproject_declares_pytest(data)
+        if isinstance(data, dict) and pyproject_declares_pytest(data):
+            pytest.append('pyproject.toml')
     for name, section in (('pytest.ini', 'pytest'), ('setup.cfg', 'tool:pytest')):
         text = read_source(root_fd, name, skipped)
         if text is None:
             continue
         sources.append(name)
-        first = first or name
+        read.append(name)
         if re.search(r'^\[' + re.escape(section) + r'\][ \t]*$', text, re.M):
-            pytest = True
-    if first is None:
+            pytest.append(name)
+    if not read:
         return
     if pytest:
-        checks.append(('pytest', ['python3', '-m', 'pytest']))
-    elif unittest_evidence(root_fd, skipped):
-        checks.append(('unittest', ['python3', '-m', 'unittest', 'discover', '-s', 'tests']))
+        checks.append(('pytest', ['python3', '-m', 'pytest'], pytest))
+    elif module := unittest_evidence(root_fd, skipped):
+        checks.append(('unittest', ['python3', '-m', 'unittest', 'discover', '-s', 'tests'], [*read, 'tests', module]))
     else:
-        skipped.append({'where': first, 'reason': 'test runner not declared'})
+        skipped.append({'where': read[0], 'reason': 'test runner not declared'})
 
 
 def detect_makefile(root_fd, sources, checks, skipped):
@@ -1271,20 +1294,25 @@ def detect_makefile(root_fd, sources, checks, skipped):
     targets = set(re.findall(r'^(test|lint|check)\s*:(?![:=])', text, re.M))
     for name in MAKE_TARGETS:
         if name in targets:
-            checks.append((f'make-{name}', ['make', name]))
+            checks.append((f'make-{name}', ['make', name], ['Makefile']))
 
 
 def detect_language(root_fd, sources, checks, skipped):
     """The standard test command of a manifest at the root, unless the project already names its own test check."""
-    if any(name.endswith('-test') or name in ('pytest', 'unittest') for name, _ in checks):
+    if any(name.endswith('-test') or name in ('pytest', 'unittest') for name, _, _ in checks):
         return
     for manifest, name, argv in TEST_COMMANDS:
         if exists(root_fd, manifest):
             sources.append(manifest)
-            checks.append((name, list(argv)))
+            checks.append((name, list(argv), [manifest]))
 
 
 def detect(root):
+    return detect_declared(root)[0]
+
+
+def detect_declared(root):
+    """(what `detect` reports, the files and folders that declare each of its checks, in the same order)."""
     found = pp.find_root(root or os.getcwd())
     if found is None:
         raise ValueError('no repository')
@@ -1293,8 +1321,8 @@ def detect(root):
         detect_workflows(root_fd, sources, ci, skipped)
         for reader in (detect_package, detect_python, detect_makefile, detect_language):
             reader(root_fd, sources, found_checks, skipped)
-    checks, names, seen = [], set(), []
-    for name, argv in found_checks:
+    checks, names, seen, declared = [], set(), [], []
+    for name, argv, files in found_checks:
         if argv in seen or len(checks) >= MAX_CHECKS:
             continue
         try:
@@ -1311,7 +1339,8 @@ def detect(root):
         names.add(unique)
         seen.append(argv)
         checks.append({'name': unique, 'argv': argv})
-    return {'sources': sources, 'checks': checks, 'ci': ci, 'skipped': skipped}
+        declared.append(files)
+    return {'sources': sources, 'checks': checks, 'ci': ci, 'skipped': skipped}, declared
 
 
 def print_detected(result):

@@ -102,8 +102,10 @@ class ChecksSetupTest(unittest.TestCase):
         out, err = io.StringIO(), io.StringIO()
         launch = subprocess.Popen
 
+        reads = {'ls-files', 'ls-tree', 'rev-parse', 'diff'} if args[0] == 'auto' else set()
+
         def only_the_root_query(argv, *rest, **options):
-            if argv[0] != 'git' or argv[-3:] != ['rev-list', '--max-parents=0', 'HEAD']:
+            if argv[0] != 'git' or argv[-3:] != ['rev-list', '--max-parents=0', 'HEAD'] and not reads & set(argv):
                 raise AssertionError('command run')
             return launch(argv, *rest, **options)
 
@@ -344,7 +346,7 @@ class ChecksSetupTest(unittest.TestCase):
         module = self.module()
 
         def planted(root_fd, sources, checks, skipped):
-            checks.extend(('c', argv) for argv in REFUSED + [['make', 'test']])
+            checks.extend(('c', argv, ['Makefile']) for argv in REFUSED + [['make', 'test']])
 
         with mock.patch.object(module, 'detect_makefile', planted):
             data = module.detect(str(self.repo))
@@ -955,6 +957,13 @@ class AutomaticSaveTest(unittest.TestCase):
 
     def makefile(self, *targets):
         (self.repo / 'Makefile').write_text(''.join(f'{name}:\n\ttrue\n' for name in targets))
+        self.publish('Makefile')
+
+    def publish(self, *paths):
+        """Commit the paths and make that commit the fetched default branch of `origin`."""
+        self.git('add', '-f', *paths)
+        self.git('commit', '-q', '--allow-empty', '-m', 'Publish')
+        self.git('update-ref', 'refs/remotes/origin/main', 'HEAD')
 
     def refused(self, text, *checks):
         before = self.project().read_bytes() if self.project().exists() else None
@@ -998,13 +1007,71 @@ class AutomaticSaveTest(unittest.TestCase):
         self.refused('check lint', unit, 'lint=["make","lint","-k"]')
         self.refused('check lint', unit, 'style=["make","lint"]')
         self.refused('check style repeats check lint', unit, lint, 'style=["make","lint"]')
-        self.refused('check b repeats check a', unit, lint, 'a=["make","types"]', 'b=["make","types"]')
-        code, _, err = self.auto(unit, lint, 'types=["make","types"]')
+        self.refused('check b repeats check a', unit, lint, 'a=["make","check"]', 'b=["make","check"]')
+        self.refused('check types was not detected', unit, lint, 'types=["make","types"]')
+        self.makefile('check')
+        code, _, err = self.auto(unit, lint, 'types=["make","check"]')
         self.assertEqual(code, 0, err)
         checks, receipt, light, reason = self.reader().read_project_full(self.code(), self.repo)
         self.assertEqual(([name for name, _ in checks], receipt, light, reason),
                          (['unit', 'lint', 'types'], False, {'unit'}, None))
         self.assertEqual(len(list(self.project().parent.glob('checks.json.bak-*'))), 1)
+
+    def test_an_added_command_is_declared_as_on_the_fetched_default_branch(self):
+        self.allow()
+        self.makefile('test')
+        untrusted = 'check make-lint is not declared as on the default branch of origin: ["make","lint"]; ask the user'
+        lint = 'make-lint=["make","lint"]'
+        (self.repo / 'Makefile').write_text('test:\n\ttrue\nlint:\n\ttrue\n')
+        self.refused(untrusted, lint)  # a first list
+        self.git('commit', '-qam', 'A branch')
+        self.refused(untrusted, lint)
+        self.git('checkout', '-q', 'HEAD~1', '--', 'Makefile')
+        self.assertEqual(self.auto()[0], 0)
+        (self.repo / 'Makefile').write_text('test:\n\ttrue\nlint:\n\ttrue\n')
+        test = 'make-test=["make","test"]'
+        self.refused(untrusted, test, lint)  # a later one
+        self.assertEqual(self.auto(test)[0], 0)  # the saved command is not checked again
+        self.publish('Makefile')
+        (self.repo / 'notes.txt').write_text('local\n')
+        self.git('update-ref', '-d', 'refs/remotes/origin/main')
+        self.refused(untrusted, test, lint)
+        self.git('update-ref', 'refs/remotes/origin/main', 'HEAD~1')
+        self.git('update-ref', 'refs/remotes/origin/trunk', 'HEAD')
+        self.git('symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/trunk')
+        self.assertEqual(self.auto(test, lint)[0], 0)  # the remote HEAD goes before main
+
+    def test_a_declaration_only_in_a_linked_worktree_is_not_detected(self):
+        self.allow()
+        self.makefile('test')
+        self.git('worktree', 'add', '-q', str(self.repo.parent / 'linked'))
+        main, self.repo = self.repo, self.repo.parent / 'linked'
+        (self.repo / 'Makefile').write_text('lint:\n\ttrue\n')
+        code, _, err = self.auto('make-lint=["make","lint"]')
+        self.assertEqual(code, 1)
+        self.assertIn('check make-lint was not detected', err)
+        self.assertEqual(self.auto()[0], 0)
+        self.assertEqual([name for name, _ in self.reader().checks_for(self.code(main), main)[0]], ['make-test'])
+
+    def test_every_file_and_folder_that_declares_a_command_counts(self):
+        self.allow()
+        (self.repo / 'tests').mkdir()
+        files = {'package.json': '{"scripts": {"test": "jest"}}', 'pnpm-lock.yaml': 'lockfileVersion: 9\n',
+                 'pyproject.toml': '[project]\nname = "x"\n', 'tests/test_a.py': 'import unittest\n'}
+        for name, text in files.items():
+            (self.repo / name).write_text(text)
+        self.publish('.')
+        cases = {'pnpm-test=["pnpm","run","test"]': ('package.json', 'pnpm-lock.yaml'),
+                 'unittest=["python3","-m","unittest","discover","-s","tests"]': ('pyproject.toml', 'tests/test_a.py',
+                                                                                  'tests/test_new.py')}
+        for check, names in cases.items():
+            for name in names:
+                with self.subTest(name=name):
+                    path = self.repo / name
+                    path.write_text(files.get(name, 'import unittest\n') + '\n')
+                    self.refused('is not declared as on the default branch', check)
+                    path.write_text(files[name]) if name in files else path.unlink()
+        self.assertEqual(self.auto()[0], 0)
 
     def test_an_unapproved_file_is_no_silent_baseline(self):
         self.allow()
