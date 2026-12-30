@@ -27,6 +27,7 @@ With `checks.automatic` on (Check lists), an agent saves or updates a list with 
 - A lost or changed saved command, or a new one that fails the first rule, is refused by name and nothing is written. Ask the user one question that names it, then use the preview below.
 - A never approved file counts as new: every command must be detected.
 - An approved list that was edited or removed since, also after its folder moved, is refused, because the script cannot tell what was lost. Ask and use the preview below.
+- A check list in the main checkout's Git index is refused.
 - The local receipt turns on with a first list only where `.github/workflows` holds no workflow. An update keeps the mode.
 
 Each save keeps a backup, touches no tracked file and prints one line with the repository and its commands: pass it on to the user. With the setting off or invalid, `auto` refuses and names the preview.

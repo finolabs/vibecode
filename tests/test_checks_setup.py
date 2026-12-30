@@ -1053,6 +1053,17 @@ class AutomaticSaveTest(unittest.TestCase):
         self.assertEqual(self.auto()[0], 0)
         self.assertEqual([name for name, _ in self.reader().checks_for(self.code(main), main)[0]], ['make-test'])
 
+    def test_a_list_in_the_main_checkouts_index_is_never_overwritten(self):
+        self.allow()
+        self.makefile('test')
+        self.save('make-test=["make","test"]')
+        self.git('add', '-f', '.finolabs/vibecode/checks.json')
+        self.refused('checks.json is tracked by Git')
+        self.git('commit', '-qm', 'Track the list')
+        self.refused('checks.json is tracked by Git, or the index cannot be read; ask the user')
+        self.git('rm', '-q', '--cached', '.finolabs/vibecode/checks.json')
+        self.assertEqual(self.auto()[0], 0)
+
     def test_every_file_and_folder_that_declares_a_command_counts(self):
         self.allow()
         (self.repo / 'tests').mkdir()
