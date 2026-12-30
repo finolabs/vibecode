@@ -228,6 +228,32 @@ class VersionFlowTest(unittest.TestCase):
         unit["statusCheckRollup"] = [{"name": "build", "conclusion": "SUCCESS"}]
         self.assert_gate(0, "LIGHT UNIT MERGE OK", 2)
 
+    def test_a_light_unit_without_hosted_checks_passes_on_the_writers_receipt_at_its_head(self):
+        import review_route
+
+        self.light_settings()
+        unit = self.repo.unit(2, {"code.py": "unit\n"})
+        unit["comments"] = []
+
+        def ledger(**change):
+            start = dict(event="start", id="w1", ts="2026-11-01T00:00:00Z", agent="codex",
+                         kind=change.pop("kind", "implement"))
+            finish = dict(dict(event="finish", id="w1", ts="2026-11-02T00:00:00Z", outcome="accepted",
+                               verified_head=unit["headRefOid"]), **change)
+            return patch.object(review_route, "read_ledger", return_value=json.dumps(start) + "\n" + json.dumps(finish))
+
+        with ledger():
+            self.assert_gate(0, "LIGHT UNIT MERGE OK", 2)
+            for conclusion in ("FAILURE", None):  # failing, then pending
+                unit["statusCheckRollup"] = [{"name": "build", "conclusion": conclusion, "status": "IN_PROGRESS"}]
+                self.assert_gate(1, "BLOCK checks", 2)
+            unit["statusCheckRollup"] = [{"name": "build", "conclusion": "SKIPPED"}]
+            self.assert_gate(1, "BLOCK checks", 2)
+            unit["statusCheckRollup"] = []
+        for change in (dict(verified_head=unit["baseRefOid"]), dict(outcome="rejected"), dict(kind="review")):
+            with self.subTest(change=change), ledger(**change):
+                self.assert_gate(1, "BLOCK checks", 2)
+
     def test_light_unit_keeps_explicit_kinds_and_reads_empty_context(self):
         self.light_settings()
         self.repo.commit({"AGENTS.md": ""})

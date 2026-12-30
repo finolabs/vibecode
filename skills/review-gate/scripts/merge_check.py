@@ -1128,6 +1128,19 @@ def receipt_baseline_note(reason):
     return "" if reason == "matches" else f"; {reason}"
 
 
+def writer_receipt(head):
+    """Whether an accepted implementation run proved `head`: `ledger.py finish` records `verified_head` only after it
+    checked that run's receipt (dispatch, checkout, head, passing tests and mechanics). Any doubt is no proof."""
+    try:
+        import review_route
+        records = review_route.ledger_index(review_route.ledger_records())
+        return any(start["kind"] == "implement" and records[position]["outcome"] == "accepted"
+                   and records[position].get("verified_head") == head
+                   for position, start in review_route.ledger_pairs(records).items())
+    except (ImportError, OSError, ValueError, TypeError, RecursionError):
+        return False
+
+
 def light_unit_checks(pr, repo, root, level, files, merge_base, receipt_reader, *, hosted_only=False):
     """Require positive evidence and keep a failing or pending hosted check blocking."""
     rollup = pr.get("statusCheckRollup")
@@ -1145,6 +1158,8 @@ def light_unit_checks(pr, repo, root, level, files, merge_base, receipt_reader, 
     receipt = receipt_reader(head, repo, base=pr.get("baseRefOid")) if receipt_reader is not None else None
     if receipt is not None and receipt[0] is True:
         return True, f"local receipt ({head[:12]}) of the approved check list" + receipt_baseline_note(receipt[1])
+    if not checks_pr["statusCheckRollup"] and writer_receipt(head):
+        return True, f"the writer's verification receipt ({head[:12]})"
     if level != "Tiny":
         from test_summary import checkout_code
         code = checkout_code(str(root))
