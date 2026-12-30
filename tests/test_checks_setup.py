@@ -991,12 +991,26 @@ class AutomaticSaveTest(unittest.TestCase):
         self.allow()
         self.makefile('test', 'lint')
         self.save('make-test=["make","test"]', 'other=["make","deploy"]')
-        self.project().write_bytes(self.project().read_bytes() + b'\n')
+        self.reader().remove_approved(self.code())
         self.refused('check other', 'make-test=["make","test"]')
         self.refused('check other')
         self.project().write_bytes(self.project().read_bytes().replace(b'deploy', b'lint'))
         self.assertEqual(self.auto()[0], 0)
         self.assertIsNone(self.reader().checks_for(self.code(), self.repo)[1])
+
+    def test_a_list_edited_or_removed_after_its_approval_needs_the_users_yes(self):
+        self.allow()
+        self.makefile('test', 'lint')
+        self.save('make-test=["make","test"]', 'other=["make","deploy"]')
+        raw = self.project().read_bytes()
+        self.project().write_bytes(raw.replace(b'deploy', b'lint'))
+        self.refused('edited or removed after it was approved; ask the user')
+        self.assertEqual(list(self.project().parent.glob('checks.json.bak-*')), [])
+        self.project().unlink()
+        self.refused('edited or removed after it was approved; ask the user')
+        self.project().write_bytes(raw)
+        self.project().chmod(0o600)
+        self.assertEqual(self.auto()[0], 0)
 
     def test_a_moved_folder_keeps_its_unchanged_list_only_with_the_setting_on(self):
         self.save('test=["make","test"]')

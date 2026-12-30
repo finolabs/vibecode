@@ -408,7 +408,8 @@ ASK = 'ask the user one question about it, then use preview and apply with their
 def automatic(found, wanted):
     """Save `wanted`, else the stored list, else every detected check, without a preview; refuse a weaker list.
 
-    A stored list keeps every command and mark, and its mode. A first list, or one over a file that is not approved,
+    A stored list keeps every command and mark, and its mode. One that no longer matches its own approval is never
+    replaced here: what the edit lost is unknown. A first list, or one over a file that was never approved,
     holds only detected commands, and its receipt is on only where the repository has no hosted workflow."""
     if not cl.automatic():
         raise Said('automatic check lists are off (`checks.automatic`); use preview and apply with the user\'s yes')
@@ -418,6 +419,14 @@ def automatic(found, wanted):
     code = pp.repository_code(found)
     main, common = cl.layout(found)
     previous = current_project(main)
+    try:
+        own = cl.read_approved(code, cl.store.identity_digest(main))
+    except FileNotFoundError:
+        own = None
+    except (OSError, ValueError, TypeError, UnicodeError, RecursionError):
+        raise Said('the approval kept for this list cannot be used; ' + ASK) from None
+    if own is not None and own != cs.content_hash(previous):
+        raise Said('the check list was edited or removed after it was approved; ' + ASK)
     detected = [[item['name'], item['argv']] for item in detect(found)['checks']]
     saved, mode, light = [], True, frozenset()
     if previous is not None:
