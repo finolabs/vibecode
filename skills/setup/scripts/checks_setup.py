@@ -3,8 +3,8 @@
 `checks.json` in the main checkout's project data folder with an approved digest in the private state folder, install
 or remove the optional git pre-push hook, and write one cheaper CI workflow file from the stored list
 (`ci preview|apply`, never committed or pushed). `auto` saves a list without a preview while `checks.automatic` is on,
-and only when no saved command is lost or changed and a first list holds only detected commands. Never read or write the host config for checks; make no network
-call.
+and only when no saved command is lost or changed and a first list holds only detected commands. Never read or write
+the host config for checks; make no network call.
 
 A check is a short name and a JSON argument array, never a shell string. A check that names test modules
 (`<python> -m unittest <module>...`) is saved light by default (`"heavy": false`). `checks.py` sends every check
