@@ -43,6 +43,7 @@ Release pull request #785 itself also carries the fix that keeps Token saver fro
 - A check list saved by an agent in a real repository.
 - A real expired login renewed during a quota read.
 - The auto mode rule on a second real install.
+- `density.js` on a real product page.
 
 ## Drift review
 
@@ -77,6 +78,7 @@ The rows compare `main` with `v0.4.7`. Rows that name this pull request give the
 | `skills/help/references/skills/setup.md` | changed in #782 |
 | `skills/help/references/skills/status.md` | checked: the status report and `status purge` did not change. |
 | `skills/help/references/skills/tidy.md` | changed in #782 |
+| `skills/help/references/skills/ui-review-gate.md` | checked: this pull request rewrites its line on repeated buttons for the whole-screen pass and `density.js`. |
 | `skills/help/references/skills/update.md` | checked: the update steps did not change. |
 | `skills/help/references/skills/verify.md` | changed in #781 |
 | `skills/help/references/tips.md` | checked: its low-quota warning is the ledger's, which still exists, and it says nothing about check lists. |
