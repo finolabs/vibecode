@@ -177,7 +177,7 @@ class ShortWindowFirst(unittest.TestCase):
 
     def test_no_plan_limits_keeps_matrix_order(self):
         self.host(("claude: levels 1-5", "claudealt: levels 1-5"), family="claude")
-        self.quota(family="claude", errors=("no-limits", ""))
+        self.quota(family="claude", errors=("no-limits", ""), delay=7 * 24 * 60)  # a reply from just now
         lines, _ = rp.routing_evidence(dm.host_text())
         self.assertIn("Quota claude/default: no plan limits (no reading)", lines)
         self.assert_winner(self.pick("implement", 4), "claude")

@@ -43,6 +43,10 @@ MAX_INSTALLS = 4
 MARKER_AGE = MAX_INSTALLS * TIMEOUT + 30
 CLAUDE_MARKER_AGE = 3 * MAX_INSTALLS * TIMEOUT + 30
 RENEWAL_AGE = timedelta(minutes=30)
+NO_LIMITS_STORED = timedelta(days=7)  # a `no-limits` record's `retry_after` is its reply's time plus this
+NO_LIMITS_AGE = timedelta(hours=24)  # and it is read again this long after the reply
+SUBSCRIPTION = re.compile(r"\byour subscription\b", re.I)  # not an API answer such as "only for subscription plans"
+USAGE_LINE_ERRORS = {"line", "zone", "hour", "date", "missing line", "reset beyond window"}
 CLAUDE_TEST_PROMPT = "Reply with OK."
 SOURCES = {"agy": "agy-usage", "claude": "claude-usage", "codex": "codex-rate-limits"}
 SESSION = "session"  # the source of a Codex reading taken from session files (docs/specs/quota-sources.md)
@@ -69,7 +73,7 @@ class PromptError(ShapeError):
 
 
 class NoLimitsError(ShapeError):
-    pass
+    """A valid reply without usage lines; its reason is `subscription` when it names one, else `no-limits`."""
 
 
 def now():
@@ -208,7 +212,7 @@ def parse_claude(data, measured=None):
         result.append(group(name, "5h" if name == "session" else "weekly",
                             remaining(float(used)), stamp(min(dates))))
     if not result and not unused:
-        raise NoLimitsError("no-limits")
+        raise NoLimitsError("subscription" if SUBSCRIPTION.search(data["result"]) else "no-limits")
     names = [item["name"] for item in result]
     if names.count("session") + unused > 1 or names.count("week-all") != 1 or names.count("week-model") < 1:
         raise ShapeError("missing line")
@@ -993,7 +997,7 @@ def due(configs, cache, delays, current, max_age=MIN_AGE):
         for label in entry["configs"]:
             saved = cache.get(agent, {}).get(label)
             retry = delays.get(agent, {}).get(label)
-            if retry and timestamp(retry["retry_after"]) > current:
+            if retry and retry_at(retry) > current:
                 continue
             if saved and not (retry and retry["error"] == "shape") and not overdue(saved, current, max_age):
                 continue
@@ -1147,7 +1151,14 @@ def command(agent, entry, label, admit=None, *, models=False, renew=False):
                 selector.close()
 
 
-def read_after_renewal(entry, label, admit):
+def has_plan_limits(reply, saved):
+    """Whether a reply without usage lines is a failed reading: it names a subscription, or the install's cached
+    weekly window is still open."""
+    return reply.args[0] == "subscription" or any(
+        g["window"] == "weekly" and timestamp(g["reset_time"]) > now() for g in (saved or {}).get("groups", ()))
+
+
+def read_after_renewal(entry, label, admit, saved):
     admitted = False
 
     @contextmanager
@@ -1168,7 +1179,9 @@ def read_after_renewal(entry, label, admit):
     measured = now()
     try:
         return parse("claude", command("claude", entry, label, admit), measured), measured
-    except NoLimitsError:
+    except NoLimitsError as reply:
+        if has_plan_limits(reply, saved):
+            return None
         raise  # a valid reading of an install with no plan limits
     except (OSError, OverflowError, ValueError, subprocess.TimeoutExpired):
         return None
@@ -1195,6 +1208,7 @@ def read_family(family, max_age_minutes=15):
     configs = {family: entry}
     cache, states, reasons, token = {}, {}, {}, None
     refresh_models = False
+    kept = set()  # installs whose live `no-limits` record outlasts a busy or failed re-read, so routing keeps them
     labels = entry["configs"]
     try:
         with state_folder(create=True) as folder:
@@ -1218,16 +1232,19 @@ def read_family(family, max_age_minutes=15):
                     if saved and saved["source"] == SESSION and not overdue(saved, current, max_age):
                         states[label] = "fresh"  # whatever wait the program's last run left
                         continue
-                    states[label] = ("backoff" if retry and timestamp(retry["retry_after"]) > current
+                    states[label] = ("backoff" if retry and retry_at(retry) > current
                                      and retry["error"] else "fresh" if saved else "unverified")
                 if jobs:
                     refresh_models = family == "agy" and offered_models(folder, current) is None
                     token = claim_marker(folder, current, family=family)
                     unlimited = {label for label, record in delays.get("claude", {}).items()
                                  if record["error"] == "no-limits"}
+                    if family == "claude":
+                        kept = {label for label in unlimited
+                                if timestamp(delays["claude"][label]["retry_after"]) > current}
                     for agent, label in jobs:
                         delays.setdefault(agent, {}).setdefault(label, {}).update(
-                            retry_after=stamp(current + timedelta(minutes=30)), error="unfinished")
+                            waiting(current + timedelta(minutes=30), "unfinished", label in kept))
                     write_json(folder, "backoff.json", delays)
         if token:
             for agent, label in jobs:
@@ -1270,7 +1287,7 @@ def read_family(family, max_age_minutes=15):
                         raise
                     except ShapeError:
                         failed = now()
-                        retried = (read_after_renewal(entry, label, admit)
+                        retried = (read_after_renewal(entry, label, admit, cache.get(agent, {}).get(label))
                                    if agent == "claude" and label not in unlimited else None)
                         if retried is None:
                             raise
@@ -1283,12 +1300,18 @@ def read_family(family, max_age_minutes=15):
                     error, seconds = "unverified", 1800
                 except PromptError:
                     error, seconds = "prompt", 7 * 86400
-                except NoLimitsError:
+                except NoLimitsError as reply:
                     # The reply's time is when it is recognized, not when the record is published under the lock:
                     # `no_limits_since` reads it back as `retry_after` minus 7 days against a newer rate-limit marker.
-                    error, retry_after = "no-limits", now() + timedelta(days=7)
+                    if has_plan_limits(reply, cache.get(agent, {}).get(label)):
+                        kept.discard(label)
+                        error, seconds = "execution", 1800
+                    else:
+                        error, retry_after = "no-limits", now() + NO_LIMITS_STORED
                 except ShapeError as shape:
                     reasons[label] = shape.args[0] if shape.args else ""
+                    if reasons[label] in USAGE_LINE_ERRORS:
+                        kept.discard(label)  # usage lines this version cannot read still prove plan limits
                     resets = [timestamp(g["reset_time"]) for g in cache.get(agent, {}).get(label, {}).get("groups", [])
                               if timestamp(g["reset_time"]) > failed]
                     retry_after = max(failed + timedelta(minutes=30),
@@ -1322,6 +1345,7 @@ def read_family(family, max_age_minutes=15):
                             del cache[agent]
                         write_json(folder, "quota.json", cache)
                     if groups is not None:
+                        kept.discard(label)
                         try:
                             cache = prune(read_cache(folder, repair=True), family, labels)
                             cache.setdefault(agent, {})[label] = {
@@ -1330,7 +1354,8 @@ def read_family(family, max_age_minutes=15):
                         except (OSError, ValueError):
                             error, seconds = "execution", 1800
                     delays.setdefault(agent, {}).setdefault(label, {}).update(
-                        retry_after=stamp(retry_after or now() + timedelta(seconds=seconds)), error=error)
+                        waiting(retry_after or now() + timedelta(seconds=seconds), error,
+                                label in kept and error != "no-limits"))
                     write_json(folder, "backoff.json", delays)
                     states[label] = "unverified" if error else "read"
                     if error and error not in ("unverified", "shape"):
@@ -1409,12 +1434,25 @@ def limit_markers(folder):
 
 
 def replied_at(record):
-    """When a `no-limits` record's reply came: 7 days before its `retry_after`. A time with no such reply raises
-    ValueError."""
+    """When a `no-limits` record's reply came: 7 days before its `retry_after` (`waiting` moves it after a failed
+    re-read). A time with no such reply raises ValueError."""
     try:
-        return timestamp(record["retry_after"]) - timedelta(days=7)
+        return timestamp(record["retry_after"]) - NO_LIMITS_STORED
     except OverflowError as error:
         raise ValueError("reply time") from error
+
+
+def retry_at(record):
+    """When a backoff record lets the install be read again."""
+    return replied_at(record) + NO_LIMITS_AGE if record["error"] == "no-limits" else timestamp(record["retry_after"])
+
+
+def waiting(deadline, error, keep=False):
+    """The backoff fields that allow the next reading at `deadline`. With `keep` they stay a `no-limits` record. Its
+    reply time then moves, but for waits up to 5 hours it stays older than any live rate-limit marker."""
+    if keep:
+        return {"retry_after": stamp(deadline - NO_LIMITS_AGE + NO_LIMITS_STORED), "error": "no-limits"}
+    return {"retry_after": stamp(deadline), "error": error}
 
 
 def no_limits_since(backoffs, agent, current):
@@ -1458,8 +1496,9 @@ def fresh(entry, current):
                     and reset_within_window(g, timestamp(entry["measured"])) for g in entry["groups"]))
 
 
-def no_limits(folder, snap=None):
-    """Claude installs whose last reply proved API billing, from existing backoff metadata."""
+def no_limits(folder, snap=None, *, overdue=False):
+    """Claude installs whose last reply proved API billing, from existing backoff metadata. `overdue` gives only those
+    whose reply is old enough to read again."""
     try:
         entries = read_json(folder, "backoff.json").get("claude", {})
         if not isinstance(entries, dict) or len(entries) > MAX_INSTALLS:
@@ -1469,7 +1508,7 @@ def no_limits(folder, snap=None):
         labels = set()
         for label, record in entries.items():
             if (label in configured and backoff_record(label, record)["error"] == "no-limits"
-                    and timestamp(record["retry_after"]) > current):
+                    and timestamp(record["retry_after"]) > current and (not overdue or retry_at(record) <= current)):
                 labels.add(label)
         return labels
     except (OSError, ValueError, TypeError, KeyError, AttributeError):
