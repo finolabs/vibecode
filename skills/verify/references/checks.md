@@ -6,7 +6,7 @@ The project file is the only store: a missing file runs nothing. Undo is `checks
 
 ## Save or update the list
 
-With Check lists on, run `setup`'s `checks_setup.py auto`: it saves detected commands, later only adds, and prints one line for the user. Each new command must be declared in the main checkout by files that are the same as in the default branch last fetched from `origin`. When it refuses, ask one question that names the command, then use `preview` and `apply`. With the setting off, ask before saving.
+With Check lists on, run `setup`'s `checks_setup.py auto`: it saves detected commands, later only adds, and prints one line for the user. The files in the main checkout that declare a new command must match the default branch last fetched from `origin`. When it refuses, ask one question that names the command, then use `preview` and `apply`. With the setting off, ask before saving.
 
 Save a first list only when the merge check of a pull request into the default branch needs test proof and the repository has no hosted checks; never at session start, setup or for a task (advisory, agent judgment).
 
@@ -14,12 +14,14 @@ Save a first list only when the merge check of a pull request into the default b
 
 Run the whole list at the head of a pull request into the default branch: a version, a hotfix, or work without a release branch. A task runs its brief's tests (advisory, agent judgment).
 
+Run it only on a pull request whose code the user trusts to run on this machine (advisory, agent judgment).
+
 ## Commands
 
 Run from inside the repository; `--full` on `run`, `show` or `usage` prints every line:
 
 - `python3 -I <this skill folder>/scripts/checks.py run` covers every check in the stored order and stops at the first failure, printing the failed check's name and exit code. The checks' own output streams through.
-- `checks.py run --changed [--base <ref>]` (default base `origin/main`) keeps only the checks the change since the base touches. Only `python -m unittest discover -s tests` (optionally with `-p test_*.py`, which the stored-list guard cannot hold today) is narrowed, and only while the `tests` folder is flat: no sub-folder holds a Python file, and no top-level file matches discovery's default `test*.py` without matching `test_*.py`. A bare `python -m unittest` or `discover` starts at the repository root and recurses into packages, so it runs whole.
+- `checks.py run --changed [--base <ref>]` (default base `origin/main`) keeps only the checks the change since the base touches. Only `python -m unittest discover -s tests` (optionally with `-p test_*.py`) is narrowed, and only while the `tests` folder is flat: no sub-folder holds a Python file, and no top-level file matches discovery's default `test*.py` without matching `test_*.py`. A bare `python -m unittest` or `discover` starts at the repository root and recurses into packages, so it runs whole.
   Such a check keeps its discovery and only changes the pattern: one `discover -s tests --pattern <file>` command per test module `select_tests.py` names, so imports behave as in the whole run. It is skipped when no module names a changed file. Every other unittest form (another directory or pattern, an explicit module list, any other option) and every other check (pytest, npm, make and the rest) runs whole. With no changed file every check is skipped. Each skipped check is printed with its reason.
 - `checks.py run --dispatch <ledger dispatch id>` is for a run whose task is the version check: it runs the whole list as `run` does and writes the receipt that `delegate`'s `ledger.py finish --outcome accepted` requires; see "The dispatch receipt". It refuses with `--changed` or an id that is not of the form `ledger.py start` prints.
 - `checks.py show` prints the stored list and whether the local-receipt mode is on.
@@ -32,7 +34,7 @@ Exits: 0 passed, 1 a check failed, 2 refused (no list, unknown base, outside a r
 Every check uses `python3 -I <path>/heavy_run.py run --label "check <name>" -- <argument array>`. A second heavy check can run only for another repository and after the extra memory and runtime checks. Light checks share slots. They can start beside one heavy job of another repository under the same checks, and otherwise wait while a heavy job runs or queues.
 `checks.py run` reuses a verified exact-argv pass when the wrapper returns exit 76 at the same clean checkout and head. `FNL_NO_RERUN=off` allows every check to run again.
 `heavy_run.py` reports the cause (`lock`, `load`, `memory`, `orphan` or `cap`), holder, elapsed wait and budget left at once and then at most once a minute. It includes the condition that held up a second heavy admission. When the wait cap ends, report `no test ran:` as no test ran. Choose a wait budget that leaves time for the report (advisory, agent judgment).
-A light check, one the approved `checks.json` marks `"heavy": false`, takes the same path: it waits for a held lock like any other check, and a wait that ends at the cap names the holder. `show` still marks it `(light)`. A save marks checks that name test modules (`python3 -m unittest tests.test_x`) light and every other check heavy; the mark is part of the approved bytes, so a hand-added one runs nothing. No shell is involved, and the environment is the allowlist from `run_env.py`. `checks.py` edits no repository file and makes no network call. The checks themselves run the repository's own code, as cloud CI does (advisory: run them only on code you are willing to run).
+A light check, one the approved `checks.json` marks `"heavy": false`, takes the same path: it waits for a held lock like any other check. `show` marks it `(light)`. A save marks checks that name test modules (`python3 -m unittest tests.test_x`) light and every other check heavy; the mark is part of the approved bytes, so a hand-added one runs nothing. No shell is involved, and the environment is the allowlist from `run_env.py`. `checks.py` edits no repository file and makes no network call.
 
 ## The local receipt
 
@@ -68,7 +70,7 @@ The receipt holds the dispatch id, the head, a hash of the checkout path, `tests
 
 ## The pre-push hook
 
-On request, `checks_setup.py hook install` previews a git `pre-push` hook that runs `checks.py run --changed` before every push. It is the user's own git hook, and `git push --no-verify` skips it. See `setup`'s checks feature.
+On request, `checks_setup.py hook install` previews a git `pre-push` hook that runs `checks.py run --changed` before every push. It is the user's own git hook, and `git push --no-verify` skips it.
 
 `checks.py` enforces order, stop on failure, `--changed` and writing receipts. `heavy_run.py` enforces admission, `merge_check.py` matches the receipt and the user's git hook runs before a push.
 
