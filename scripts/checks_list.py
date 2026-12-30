@@ -287,7 +287,7 @@ def folder_mark(main):
 
 
 def _marks(folder):
-    """{code: mark} of every readable mark file."""
+    """Every mark filename by repository code, with None for an unreadable mark."""
     marks = {}
     for name in os.listdir(folder):
         code = name.removesuffix(MARK)
@@ -295,7 +295,7 @@ def _marks(folder):
             try:
                 marks[code] = dr.read_file(folder, name, RECEIPT_LIMIT)
             except (OSError, ValueError):
-                continue
+                marks[code] = None
     return marks
 
 
@@ -312,8 +312,12 @@ def last_approval(code, main):
     try:
         with dr.data_folder(APPROVED, private=True) as folder:
             marks = _marks(folder)
-            mark = folder_mark(main) if marks else None
-            if marks and mark is None:
+            if code in marks:
+                raise ValueError('approval record missing')
+            if not marks:
+                return None, False
+            mark = folder_mark(main)
+            if mark is None:
                 raise ValueError('repository cannot be told')
             for other in (other for other, kept in marks.items() if kept == mark):
                 try:

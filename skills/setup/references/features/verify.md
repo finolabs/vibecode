@@ -19,14 +19,14 @@ At detection, preview and read, the best-effort guard refuses shells, launchers 
 
 ## Save a list without asking
 
-With `checks.automatic` on (Check lists), an agent runs `checks_setup.py auto [--check '<name>=<JSON array>' ...]`, with no preview or question. The script enforces the limits:
+With Check lists on, run `checks_setup.py auto [--check '<name>=<JSON array>' ...]` without a preview.
 
 - Each new command must be detected in the main checkout, in files that are the same as in the default branch last fetched from `origin`. Without `--check` a first list holds all detected commands.
-- An update only adds, and never a command that repeats another one.
-- Nothing is written when a saved command would be lost or changed, a new one fails these rules, an approved list was edited or removed (also after its folder moved), or Git tracks the file. Ask the user one question that names the command or cause, then use the preview below.
+- A first save requires no list, approval record or mark here and no matching mark from a move. If marks exist and the repository cannot be identified, ask.
+- Only a list with equal approved bytes can grow. A record here counts without a mark. After a move, the mark must match. Keep saved commands and refuse repeats. If any rule fails or Git tracks the file, ask one question and use the preview below.
 - The local receipt turns on with a first list only where `.github/workflows` holds no workflow. An update keeps the mode.
 
-Each save keeps a backup and prints one line with the repository and its commands: pass it on to the user. With the setting off or invalid, `auto` refuses.
+Pass the one-line save result to the user. With the setting off or invalid, `auto` refuses.
 Save a first list only when the merge check of a pull request into the default branch needs test proof and the repository has no hosted checks. Never at session start, setup or for a task (advisory, agent judgment).
 
 ## Save the list

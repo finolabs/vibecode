@@ -429,8 +429,7 @@ def automatic(found, wanted):
     A stored list keeps every command and mark, and its mode. One that no longer matches its last approval, also from
     before its folder moved, is never replaced here: what the edit lost is unknown. Each command that is not in an
     approved list yet must be detected in the main checkout and declared there as on the default branch of `origin`.
-    The receipt of a first list, or of one over a file that was never approved, is on only where the repository has no
-    hosted workflow."""
+    A first list requires no evidence of a prior list, and its receipt is on only where there is no hosted workflow."""
     if not cl.automatic():
         raise Said('automatic check lists are off (`checks.automatic`); use preview and apply with the user\'s yes')
     root = dr.consent_root()
@@ -442,16 +441,18 @@ def automatic(found, wanted):
     stored = '/'.join((*cl.PROJECT_FOLDERS, cl.PROJECT_FILE))
     if git_query(main, 'ls-files', '--cached', '--', ':(top,icase)' + stored) != (0, ''):
         raise Said(f'{cl.PROJECT_FILE} is tracked by Git, or the index cannot be read; ' + ASK)
-    previous = current_project(main)
     try:
+        previous = current_project(main)
         last, _ = cl.last_approval(code, main)
+    except Said as exc:
+        raise Said(f'{exc}; {ASK}') from None
     except (OSError, ValueError, TypeError, UnicodeError, RecursionError):
         raise Said('the last approval of this list is missing or cannot be used; ' + ASK) from None
-    if last is not None and last != cs.content_hash(previous):
-        raise Said('the check list was edited or removed after it was approved; ' + ASK)
+    if last != cs.content_hash(previous):
+        raise Said('the check list has no matching approval; ' + ASK)
     result, declared = detect_declared(main)
     detected = [[item['name'], item['argv']] for item in result['checks']]
-    saved, mode, light = [], True, frozenset()
+    saved, mode, light = [], False, frozenset()
     if previous is not None:
         try:
             saved, mode, light = cl.parse_project_full(previous)
@@ -472,19 +473,17 @@ def automatic(found, wanted):
             if same is not None:
                 raise Said(f'check {name} repeats check {same}: {check_argv(argv)}; leave it out')
             known.append([name, argv])
-    default = default_light(checks)
     for name, argv in checks:
-        if last is None or name not in names:
+        if name not in names:
             files = next((files for (_, kept), files in zip(detected, declared) if kept == argv), None)
             if files is None:
                 raise Said(f'check {name} was not detected in this repository: {check_argv(argv)}; {ASK}')
             if not on_default_branch(main, files):
                 raise Said(f'check {name} is not declared as on the default branch of origin: {check_argv(argv)}; '
                            + ASK)
-    if last is None:
-        light &= default
-        mode = mode and not has_workflow(found) and not has_workflow(main)
-    light |= default - names
+    if previous is None:
+        mode = not has_workflow(found) and not has_workflow(main)
+    light |= default_light(checks) - names
     content = cl.render_project(checks, mode, light).decode()
     _, value = preview_file(found, 'save', content, previous, code, main, common, root)
     apply_file(value, True)

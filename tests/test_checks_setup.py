@@ -1084,30 +1084,83 @@ class AutomaticSaveTest(unittest.TestCase):
                     path.write_text(files[name]) if name in files else path.unlink()
         self.assertEqual(self.auto()[0], 0)
 
-    def test_an_unapproved_file_is_no_silent_baseline(self):
+    def test_auto_saves_only_without_evidence_or_with_equal_approved_bytes(self):
         self.allow()
         self.makefile('test', 'lint')
-        self.save('make-test=["make","test"]', 'other=["make","deploy"]')
-        self.reader().remove_approved(self.code())
-        self.refused('check other', 'make-test=["make","test"]')
-        self.refused('check other')
-        self.project().write_bytes(self.project().read_bytes().replace(b'deploy', b'lint'))
-        self.assertEqual(self.auto()[0], 0)
-        self.assertIsNone(self.reader().checks_for(self.code(), self.repo)[1])
+        self.save('make-test=["make","test"]')
+        project = self.project()
+        raw = project.read_bytes()
+        record = ProjectFileTest.approved(self)
+        approval = record.read_bytes()
+        mark = record.with_suffix('.folder')
+        own = mark.read_bytes()
+        # In mark order: absent, own, older format, unreadable (over the read limit).
+        cases = (
+            # List     Record         At this path                 After a move
+            ('none',   'none',      ('save', 'ask', 'ask', 'ask'), ('save', 'ask',  'save', 'save')),
+            ('none',   'readable',  ('ask',  'ask', 'ask', 'ask'), ('save', 'ask',  'save', 'save')),
+            ('none',   'malformed', ('ask',  'ask', 'ask', 'ask'), ('save', 'ask',  'save', 'save')),
+            ('equal',  'none',      ('ask',  'ask', 'ask', 'ask'), ('ask',  'ask',  'ask',  'ask')),
+            ('equal',  'readable',  ('grow', 'grow', 'grow', 'grow'), ('ask', 'grow', 'ask', 'ask')),
+            ('equal',  'malformed', ('ask',  'ask', 'ask', 'ask'), ('ask',  'ask',  'ask',  'ask')),
+            ('edited', 'none',      ('ask',  'ask', 'ask', 'ask'), ('ask',  'ask',  'ask',  'ask')),
+            ('edited', 'readable',  ('ask',  'ask', 'ask', 'ask'), ('ask',  'ask',  'ask',  'ask')),
+            ('edited', 'malformed', ('ask',  'ask', 'ask', 'ask'), ('ask',  'ask',  'ask',  'ask')),
+        )
+        lists = {'none': None, 'equal': raw, 'edited': raw + b'\n'}
+        records = {'none': None, 'readable': approval, 'malformed': b'{}'}
+        marks = {'none': None, 'own': own, 'older': b'old-format', 'unreadable': b' ' * 65536}
+        test, lint = 'make-test=["make","test"]', 'make-lint=["make","lint"]'
 
-    def test_a_list_edited_or_removed_after_its_approval_needs_the_users_yes(self):
+        for moved in (False, True):
+            if moved:
+                self.repo = self.repo.rename(self.repo.parent / 'moved')
+            project = self.project()
+            current = ProjectFileTest.approved(self)
+            for list_state, record_state, here, there in cases:
+                for mark_state, expected in zip(marks, there if moved else here):
+                    with self.subTest(moved=moved, list=list_state, record=record_state, mark=mark_state):
+                        for path in (current, current.with_suffix('.folder')):
+                            path.unlink(missing_ok=True)
+                        for path, content in ((project, lists[list_state]), (record, records[record_state]),
+                                              (mark, marks[mark_state])):
+                            if content is None:
+                                path.unlink(missing_ok=True)
+                            else:
+                                path.write_bytes(content)
+                                path.chmod(0o600)
+                        if expected == 'ask':
+                            self.refused('ask the user', test, lint)
+                        else:
+                            code, _, err = self.auto(test, lint) if expected == 'grow' else self.auto(lint)
+                            self.assertEqual(code, 0, err)
+                            checks, mode, reason = self.reader().read_project(self.code(), self.repo)
+                            names = ['make-test', 'make-lint'] if expected == 'grow' else ['make-lint']
+                            self.assertEqual(([name for name, _ in checks], mode, reason),
+                                             (names, expected == 'save', None))
+                            self.assertEqual(current.with_suffix('.folder').read_bytes(), own)
+
+    def test_an_unreadable_list_needs_the_users_yes(self):
         self.allow()
-        self.makefile('test', 'lint')
-        self.save('make-test=["make","test"]', 'other=["make","deploy"]')
-        raw = self.project().read_bytes()
-        self.project().write_bytes(raw.replace(b'deploy', b'lint'))
-        self.refused('edited or removed after it was approved; ask the user')
-        self.assertEqual(list(self.project().parent.glob('checks.json.bak-*')), [])
-        self.project().unlink()
-        self.refused('edited or removed after it was approved; ask the user')
-        self.project().write_bytes(raw)
-        self.project().chmod(0o600)
-        self.assertEqual(self.auto()[0], 0)
+        self.makefile('lint')
+        self.project().parent.mkdir(parents=True)
+        self.project().symlink_to('missing')
+        code, _, err = self.auto()
+        self.assertEqual(code, 1)
+        self.assertIn('ask the user', err)
+        self.assertTrue(self.project().is_symlink())
+
+    def test_an_unreadable_mark_elsewhere_needs_yes_only_if_the_repository_cannot_be_identified(self):
+        self.allow()
+        self.makefile('lint')
+        folder = self.host.parent / 'state/checks-approved'
+        folder.mkdir(parents=True, mode=0o700)
+        other = '00000000' if self.code() != '00000000' else '00000001'
+        (folder / (other + '.folder')).symlink_to('missing')
+        with mock.patch.object(self.module().cl, 'folder_mark', return_value=None):
+            self.refused('ask the user')
+        code, _, err = self.auto()
+        self.assertEqual(code, 0, err)
 
     def saved_repository(self):
         """The approved list of the repository."""
@@ -1129,29 +1182,6 @@ class AutomaticSaveTest(unittest.TestCase):
         self.assertEqual(self.reader().checks_for(self.code(), moved), saved)
         self.project().write_bytes(self.project().read_bytes() + b'\n')
         self.assertEqual(self.reader().checks_for(self.code(), moved), ([], CHANGED))
-
-    def test_a_moved_list_that_was_edited_or_removed_or_lost_its_record_needs_the_users_yes(self):
-        self.allow()
-        self.makefile('test')
-        self.save('make-test=["make","test"]', 'other=["make","deploy"]')
-        record = self.host.parent / 'state/checks-approved' / (self.code() + '.json')
-        self.repo = self.repo.rename(self.repo.parent / 'moved')
-        raw, approval = self.project().read_bytes(), record.read_bytes()
-        self.project().write_bytes(raw.replace(b'deploy', b'test'))
-        self.refused('edited or removed after it was approved; ask the user')
-        self.project().unlink()
-        self.refused('edited or removed after it was approved; ask the user')
-        for broken in (b'{}', None):
-            record.unlink() if broken is None else record.write_bytes(broken)
-            self.refused('last approval of this list is missing or cannot be used; ask the user')
-        self.repo = self.repo.rename(self.repo.parent / 'repo')  # its own path, with the mark but no record
-        self.refused('last approval of this list is missing or cannot be used; ask the user')
-        self.repo = self.repo.rename(self.repo.parent / 'moved')
-        record.write_bytes(approval)
-        record.chmod(0o600)
-        self.project().write_bytes(raw)
-        self.project().chmod(0o600)
-        self.assertEqual(self.auto()[0], 0)
 
     def test_a_save_or_a_removal_after_a_move_retires_the_older_approval(self):
         self.allow()
