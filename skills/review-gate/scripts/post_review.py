@@ -413,6 +413,20 @@ def dispatch_start(dispatch):
     return found[0]
 
 
+def model_problem(start, second):
+    """Why the merge check would drop this second line for its model, or None, by its own comparison
+    (`review_route.marker_tied`). The gate compares the model that really ran, so a host subagent, a gateway or a
+    dispatch whose recorded model is no catalog id is left to it, as is an owner exception."""
+    import review_route
+    model, family = start.get("model"), review_route.start_install(start)[1]
+    if (start.get("gateway") is True or review_route.host_subagent(start) or not isinstance(model, str)
+            or family not in review_route.dm.FAM or review_route.dm.catalog_family(family, model) == "unknown"
+            or review_pr.exception_field(second) != (None, None)
+            or review_route.marker_tied({(0, family): (model, None)}, 0, family, second)):
+        return None
+    return f"the Reviewer line must name the dispatched model: model={model}"
+
+
 def history_eligibility(checkout, base, head):
     """The merge check's tie for the history walk (`review_route.history_eligibility`), from the local ledger read
     only; None when the ledger or the base cannot be read."""
@@ -580,6 +594,9 @@ def post(pr, path, checkout, dispatch=None):
             named, _ = review_pr.exception_field(second_line(section))
             if recorded != named:
                 raise Refused("the marker must name exactly the owner exception its review dispatch recorded")
+            problem = model_problem(start, second_line(section))
+            if problem:
+                raise Refused(problem)
         problem = review_pr.structure_problem(marker[3], section)
         if problem:
             raise Refused(problem)
