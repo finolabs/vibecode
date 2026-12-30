@@ -31,6 +31,7 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 ### Fixed
 
+- Token saver no longer shortens the result of a tool that Code Mode code calls in Claude Code, so a script gets the whole output. Results that go straight to the model are still shortened.
 - `ledger.py finish` refuses an accepted review whose `--review-url` links name fewer comments than the kinds it was routed for (docs beside code needs none of its own), and records no finish; run it again with one link per comment. With no link at all it still accepts, with a warning, but records no posted review and cannot be run again.
 - The merge check blocks when GitHub's answer about hosted checks is incomplete, instead of treating it as no checks.
 - The run-name gate now checks delegated launches in Claude Code's desktop app and other Code Mode sessions.
