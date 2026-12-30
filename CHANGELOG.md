@@ -4,37 +4,39 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 ## [Unreleased]
 
+## [0.4.8] - 2026-12-30
+
 ### Added
 
-- Agents are told to try setup, runs and tests themselves or delegate them before asking you, and to give a reason for any task marked as yours. This is a rule agents follow, not a lock.
-- `/setup` can add one auto mode rule to a Claude Code install, so auto mode may start codex, claude and agy through the plugin's wrapper without asking. It is added only while the shared sandbox is on, never to an install recorded as a gateway, and only from a protected installed release, one that no delegated run or other user could change, in the `plugins` folder of a recorded Claude Code install. The shared sandbox now denies every run writes to those folders, and its setup refuses an extra writable folder that overlaps one. Default shows it in the shared sandbox row; Advanced asks separately. It is guidance to Claude Code's classifier, so a launch can still be denied, and it covers every repository. `claude_rules_setup.py remove` takes it out with the dispatch permissions, and `/setup doctor` reports a current, stale or missing rule.
-- Agents can save and update a repository's check list without asking, once you turn on Check lists in `/setup` (part of Default; one row in Advanced). Each new command must be one the repository declares in its main checkout, in files that match the default branch last fetched from `origin`; an update may only add, and removing or changing a saved command, or saving over an approved list that was edited or deleted, also after its folder moved, still asks you, and so does a list that Git tracks. Each save keeps a backup and says in one line what it saved.
+- Agents are told to try setup, runs and tests themselves or delegate them before asking you, and to say why a task is yours. This is a rule agents follow, not a lock.
+- `/setup` can add one auto mode rule to a Claude Code install with the shared sandbox on, so auto mode may start codex, claude and agy through the plugin's wrapper; a launch can still be denied. Before you add it, close sessions that still run an older release.
+- With Check lists on in `/setup` (off until you turn it on), agents save a repository's check list and add to it without asking, using only commands the repository already declares. Removing or changing a saved command still asks you.
 
 ### Changed
 
-- With auto-merge on, a repository without hosted checks can merge on a passing run of its approved check list at that exact head, also for the release pull request. A failing, running or expected hosted check still decides, and a check that failed before does not count.
-- With Check lists on, a list whose repository folder moved on the same disk keeps counting while its content is the same. A copy, a clone or another repository with the same list does not. With it off, the message says the approval belongs to another folder.
-- Agents no longer ask you to type `/setup verify` to approve a check list again. The command stays for the pre-push hook, the cloud workflow and a list with fewer or changed commands.
-- A delegated task proves itself with the tests its brief names, also when the repository has a check list. The whole list runs only at the head of a pull request into the default branch.
-- A pull request into a release branch, in a repository without hosted checks, passes the merge check on its writer's accepted receipt at that head. With `hosted-ci` on, or a workflow file in the base commit, the merge check waits for the hosted checks instead.
-- Quota is read live for every decision. `route_pick.py`, `review_route.py`, `ledger.py start`, `quota_probe.py read` and `status` ask the programs of the installs they consider when they run, side by side, and use nothing from an earlier command. A failed read is tried once more; then that install is left out with its reason, and the next command asks again without a wait. [Live quota](docs/specs/quota-on-demand.md)
-- Session start shows no quota number. `/setup doctor` reads quota live.
-- `merge_check.py --fallback-family` takes the live readings it needs itself, so no `quota_probe.py read` is needed before it.
-- `quota_probe.py --max-age-minutes` is accepted and ignored. It goes away in a later release.
-- `decision_matrix.py resolve --out` takes only `failed:<install>:<model>:<cause>`, for a dispatch that failed for another cause than quota (`unreachable`, `login`, `sandbox`, `permission`, `launch` or `environment`), and the drop line shows the cause. The earlier `dispatch:` and `reading:` forms are refused. After a quota failure, or a start that `ledger.py` refused for quota, resolve again without it: the live reply decides.
+- The shared sandbox denies every delegated run writes to the `plugins` folders of your Claude Code installs. An extra writable folder that overlaps one is refused, so choose another.
+- With auto-merge on, a repository without hosted checks can merge, release pull requests included, on a passing run of its approved check list at that exact head. A failing, running or expected hosted check still decides.
+- With Check lists on, a list keeps counting when its repository folder moves on the same disk and its content is unchanged. A copy or a clone needs a new save.
+- Agents no longer ask you to type `/setup verify` to approve a check list again. Use it for the pre-push hook, the cloud workflow, or a list with fewer or changed commands.
+- A delegated task proves itself with the tests its brief names. The whole check list runs only at the head of a pull request into the default branch.
+- A pull request into a release branch, in a repository without hosted checks, passes the merge check on its writer's accepted receipt at that head.
+- Quota is read live for every decision; a read that fails twice leaves that install out, with the reason, until the next command. Session start shows no quota number, so use `/setup doctor` to see it. [Live quota](docs/specs/quota-on-demand.md)
+- `quota_probe.py --max-age-minutes` is accepted and ignored, and goes away in a later release. `merge_check.py --fallback-family` no longer needs a `quota_probe.py read` first.
+- `decision_matrix.py resolve --out` takes only `failed:<install>:<model>:<cause>`, for a failure other than quota; the `dispatch:` and `reading:` forms are refused. After a quota failure, resolve again without it.
 
 ### Removed
 
-- The stored quota readings with their age limits and waits, the rate-limit marker and its Claude Code `StopFailure` hook, routing around a recorded quota failure, and Codex quota from session files with `FNL_QUOTA_FEED`. Old files in `state/quota/` are ignored and can be deleted.
-- The merge-tree budget check: `checks.py merge-tree`, `checks_setup.py merge-tree` and its block in the merge check. A mark saved in an older check list stays valid and is ignored.
+- Stored quota readings, their waits, the rate-limit marker and its `StopFailure` hook, and Codex quota from session files with `FNL_QUOTA_FEED`. You can delete the old readings in `state/quota/`, but keep `installs.json`.
+- The merge-tree budget check (`checks.py merge-tree` and `checks_setup.py merge-tree`). A mark in an older check list is ignored.
 
 ### Fixed
 
-- `ledger.py finish` refuses an accepted review that names fewer comment links than the kinds it was routed for, and writes nothing, so you can run it again with every link.
+- `ledger.py finish` refuses an accepted review that names fewer comment links than the kinds it was routed for, and records no finish. Run it again with one `--review-url` per comment.
+- The merge check blocks when GitHub's answer about hosted checks is incomplete, instead of treating it as no checks.
 - The run-name gate now checks delegated launches in Claude Code's desktop app and other Code Mode sessions.
-- A delegated run launched through a background shell script now needs the ledger label as its Bash description when the script receives one literal dispatch ID for an open run.
-- A Claude install with plan limits no longer counts as having none after one usage reply without usage lines. Such a reply means "no plan limits" only when it names no subscription and the install has never shown a plan limit; otherwise it is a failed reading.
-- Posting a review is refused when its `Reviewer:` line names a model that is neither the dispatched one nor another catalog model its host can run, such as a shortened name, and the message names the expected one. Another catalog model of that host is posted and left to the merge check, which knows the model that really ran.
+- A delegated run started through a background shell script needs the ledger label as its Bash description when the script receives one literal dispatch ID of an open run.
+- One usage reply without usage lines no longer marks a Claude install with plan limits as having none. An install that moved from a plan to API billing stays unread until you turn `/setup quota` off and on.
+- Posting a review is refused when its `Reviewer:` line names a model its host cannot run, such as a shortened name. The message names the expected one.
 
 ## [0.4.7] - 2026-12-29
 
