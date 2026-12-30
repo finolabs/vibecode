@@ -407,13 +407,10 @@ def has_workflow(root):
 def on_default_branch(main, files):
     """Whether each file or folder exists in the default branch as last fetched from `origin` and is the same in the
     main checkout. Reads local Git objects only; every doubt is no."""
-    for name in ('HEAD', 'main', 'master'):
-        status, commit = git_query(main, 'rev-parse', '--verify', '--quiet', f'refs/remotes/origin/{name}^{{commit}}')
-        if status == 0:
-            break
-    else:
-        return False
     fixed = ('--no-replace-objects', '--literal-pathspecs')
+    status, commit = git_query(main, *fixed, 'rev-parse', '--verify', '--quiet', 'refs/remotes/origin/HEAD^{commit}')
+    if status:
+        raise Said('refs/remotes/origin/HEAD is missing or unresolved; run git remote set-head origin --auto; ' + ASK)
     if any(git_query(main, *fixed, 'rev-parse', '--verify', '--quiet', f'{commit}:{path}')[0] for path in files):
         return False
     return (git_query(main, *fixed, 'diff', '--quiet', '--no-ext-diff', '--no-textconv', commit, '--', *files)[0] == 0

@@ -964,6 +964,7 @@ class AutomaticSaveTest(unittest.TestCase):
         self.git('add', '-f', *paths)
         self.git('commit', '-q', '--allow-empty', '-m', 'Publish')
         self.git('update-ref', 'refs/remotes/origin/main', 'HEAD')
+        self.git('symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main')
 
     def refused(self, text, *checks):
         before = self.project().read_bytes() if self.project().exists() else None
@@ -1034,12 +1035,17 @@ class AutomaticSaveTest(unittest.TestCase):
         self.assertEqual(self.auto(test)[0], 0)  # the saved command is not checked again
         self.publish('Makefile')
         (self.repo / 'notes.txt').write_text('local\n')
+        missing = 'refs/remotes/origin/HEAD is missing or unresolved; run git remote set-head origin --auto'
+        self.git('symbolic-ref', '--delete', 'refs/remotes/origin/HEAD')
+        self.refused(missing, test, lint)  # origin/main has the declaration
+        self.git('update-ref', 'refs/remotes/origin/master', 'HEAD')
         self.git('update-ref', '-d', 'refs/remotes/origin/main')
-        self.refused(untrusted, test, lint)
+        self.git('symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main')
+        self.refused(missing, test, lint)  # a dangling origin/HEAD, with origin/master available
         self.git('update-ref', 'refs/remotes/origin/main', 'HEAD~1')
         self.git('update-ref', 'refs/remotes/origin/trunk', 'HEAD')
         self.git('symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/trunk')
-        self.assertEqual(self.auto(test, lint)[0], 0)  # the remote HEAD goes before main
+        self.assertEqual(self.auto(test, lint)[0], 0)  # only the remote HEAD decides
 
     def test_a_declaration_only_in_a_linked_worktree_is_not_detected(self):
         self.allow()

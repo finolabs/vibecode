@@ -21,7 +21,7 @@ At detection, preview and read, the best-effort guard refuses shells, launchers 
 
 With Check lists on, run `checks_setup.py auto [--check '<name>=<JSON array>' ...]` without a preview.
 
-- Each new command must be detected in the main checkout, in files that are the same as in the default branch last fetched from `origin`. Without `--check` a first list holds all detected commands.
+- New commands must be detected in the main checkout and match declarations at `refs/remotes/origin/HEAD`. If it cannot resolve, run `git remote set-head origin --auto`. A first list without `--check` saves all detected commands.
 - A first save requires no list, approval record or mark here and no matching mark from a move. If marks exist and the repository cannot be identified, ask.
 - Only a list with equal approved bytes can grow. A record here counts without a mark. After a move, the mark must match. Keep saved commands and refuse repeats. If any rule fails or Git tracks the file, ask one question and use the preview below.
 - The local receipt turns on with a first list only where `.github/workflows` holds no workflow. An update keeps the mode.
