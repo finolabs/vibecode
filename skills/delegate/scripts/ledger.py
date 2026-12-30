@@ -1123,6 +1123,15 @@ def finish_locked(args, status, thread=None, text=None):
             sys.exit("ledger: --review-url goes only with an accepted review dispatch")
         if len(args.review_url) > 8 or any(not REVIEW_URL.fullmatch(url) for url in args.review_url):
             sys.exit("ledger: invalid review URL")
+        import review_pr
+        routed = review_pr.routed_kinds(start) or frozenset()
+        # A code comment can serve the docs kind (review_pr.routed_for), so docs beside code needs none of its own.
+        needed = len(routed - {"docs"} if "code" in routed else routed)
+        missing = needed - len({int(url.rsplit("-", 1)[1]) for url in args.review_url})
+        if missing > 0:
+            sys.exit(f"ledger: {missing} more --review-url needed: the run was routed for "
+                     f"{', '.join(k for k in review_pr.SHARED_KINDS if k in routed)}; pass one --review-url per "
+                     "comment; nothing recorded")
     extra = {}
     if args.blocked_by is not None and args.outcome != "blocked":
         sys.exit("ledger: --blocked-by requires --outcome blocked")

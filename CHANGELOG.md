@@ -30,6 +30,7 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 ### Fixed
 
+- `ledger.py finish` refuses an accepted review that names fewer comment links than the kinds it was routed for, and writes nothing, so you can run it again with every link.
 - The run-name gate now checks delegated launches in Claude Code's desktop app and other Code Mode sessions.
 - A delegated run launched through a background shell script now needs the ledger label as its Bash description when the script receives one literal dispatch ID for an open run.
 - A Claude install with plan limits no longer counts as having none after one usage reply without usage lines. Such a reply means "no plan limits" only when it names no subscription and the install has never shown a plan limit; otherwise it is a failed reading.
