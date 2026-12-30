@@ -1462,6 +1462,46 @@ class LiveQuota(unittest.TestCase):
                 self.assertIn(drop, self.start("antigravity", "--kind", "review", "--review-kind", "code", "--agent",
                                                "antigravity", "--author", "claude", "--model", "gemini-4-neon-medium"))
 
+    def test_a_reset_after_the_last_reply_changes_no_later_check(self):
+        review = ("--kind", "review", "--review-kind", "code", "--agent", "antigravity", "--author", "claude",
+                  "--model", "gemini-4-neon-medium")
+        for left, drop in ((.9, None), (0, "antigravity: out of quota")):
+            self.replies(agy_default=quota_fixture.groups("agy", five=left, week=.9))
+            commands = {"pick": lambda: self.cli(self.pick)[1], "review": lambda: self.cli(self.review)[1],
+                        "resolve": lambda: self.resolve("--row", "review.code", "--authors", "claude=unknown")}
+            for name, command in commands.items():
+                with self.subTest(left=left, router=name), quota_fixture.resets_pass_after_replies(self.qp):
+                    lines = command()
+                    first = next(line for line in lines if "antigravity" in line or "codexalt" in line)
+                    self.assertIn("codexalt" if drop else "antigravity", first)
+                    self.assertFalse(any("quota unread" in line for line in lines), lines)
+                    if drop and name != "review":
+                        self.assertIn(f"drop {drop}", lines)
+            with self.subTest(left=left, router="ledger start"), \
+                    quota_fixture.resets_pass_after_replies(self.qp):
+                refusal = self.start("antigravity", *review)
+                self.assertNotIn("quota unread", refusal or "")
+                self.assertEqual(refusal is None, drop is None, refusal)
+
+    def test_an_expired_reply_under_one_label_keeps_the_install(self):
+        (self.home / "second").mkdir(mode=0o700)
+        self.host(f"- Claude config: claude: {self.home / 'second'}\n")
+        kept = quota_fixture.groups("claude", week=.9)
+        start = ("--kind", "implement", "--shape", "mechanical", "--agent", "claude",
+                 "--model", "claude-sonnet-5-6", "--effort", "medium")
+        for reply, drop in ((kept, None), ("timeout", "claude: quota unread (reset passed)")):
+            self.replies(claude_claude=reply)
+
+            def passing():
+                return quota_fixture.reset_passes(self.qp, ("claude", "default"), ("claude", "claude"))
+            with self.subTest(drop=drop, router="resolve"), passing():
+                lines = self.resolve("--row", "implement.mechanical")
+                self.assertEqual("claude" in [entry[0] for entry in runnable(lines)], not drop, lines)
+                self.assertEqual(f"drop {drop}" in lines, bool(drop))
+            with self.subTest(drop=drop, router="ledger start"), passing():
+                refusal = self.start("claude", *start)
+                self.assertIn(drop, refusal) if drop else self.assertIsNone(refusal)
+
     def test_a_review_route_and_a_pick_in_one_process_share_one_reply_per_install(self):
         self.cli(self.review)
         with contextlib.redirect_stdout(io.StringIO()):

@@ -214,6 +214,19 @@ class SameFamilyFallbackTest(unittest.TestCase):
         self.assertFalse(ok)
         self.assertTrue(any("no evidence that codex is out" in line for line in lines), lines)
 
+    def test_a_reset_after_the_last_reply_changes_no_part_of_the_verdict(self):
+        import quota_probe
+        quota_fixture.use(self, self.home)
+        pools = [group for pool in ("gemini", "claude-gpt")
+                 for group in quota_fixture.groups("agy", five=.02, week=.02, pool=pool)]
+        quota_fixture.replies(self.home, {"codex/default": quota_fixture.groups("codex", five=.02, week=.9),
+                                          "agy/default": pools})
+        with patch.object(quota_probe, "live_evidence", self.real_live_evidence), \
+                patch.object(quota_probe, "config", side_effect=lambda: self.installs), \
+                quota_fixture.resets_pass_after_replies(quota_probe):
+            ok, lines = self.evaluate()
+        self.assertTrue(ok, lines)
+
     def test_claude_session_depletion_requires_live_evidence_for_every_install(self):
         from datetime import datetime, timedelta, timezone
         current = datetime.now(timezone.utc)
@@ -782,6 +795,9 @@ class OpenLeaseFallbackTest(SameFamilyFallbackTest):
         self.assertTrue(ok, lines)
 
     # The outside-a-lease cases of the parent class do not apply under a lease.
+    def test_a_reset_after_the_last_reply_changes_no_part_of_the_verdict(self):
+        pass
+
     def test_an_enforcer_or_instruction_change_needs_two_models_of_each_kind(self):
         pass
 

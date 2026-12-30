@@ -19,7 +19,7 @@ A live read takes one to eight seconds per install and no model turn, so the sto
 
 1. The command works out which installs it considers, then asks their programs side by side (`quota_probe.read_installs`). It waits for the slowest one, not for the sum.
 2. The replies live in the memory of that process. A review route and a pick in one process share them. The next command asks again.
-   A reset can pass while a slower install still answers. Routing, `ledger.py start` and the merge check therefore look at each reply's resets again when they use it: a passed one makes the reply a failed reading (`reset passed`), which neither offers the install nor shows a family out.
+   A reset can pass while a slower install still answers. So when the last reply of the set has arrived, `read_installs` takes one instant and judges every reply at it. A reply whose reset has passed by then becomes a failed reading (`reset passed`) on its own, which neither offers an install nor shows a family out; another label of the same install keeps its usable reply. Routing, `ledger.py start`, review routing and the merge check all use that verdict and read no clock again, so a reset that passes between two of their checks changes nothing.
 3. A failed try is repeated once at once. After a second failure the install has no reading: routing prints `drop <install>: quota unread (<reason>)`, `ledger.py start` refuses it, and the next command asks again without a wait. The reason is a fixed word of the script, such as `timeout`, `execution`, `prompt` or the failed shape check, never provider text.
 4. Two sessions can read at the same time. Nothing marks a reading as in progress.
 

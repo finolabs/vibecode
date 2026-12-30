@@ -848,7 +848,11 @@ def list_models(entry, selected):
 
 def read_installs(wanted):
     """{(family, label): Reply} for every wanted install, from replies this process received. The programs not asked
-    yet run side by side, so the wait is that of the slowest one. An unselected install, or the off switch, is `off`."""
+    yet run side by side, so the wait is that of the slowest one. An unselected install, or the off switch, is `off`.
+
+    A reset can pass while a slower install still answers. So when the last reply is in, one instant judges the whole
+    set: a reply whose reset has passed by then becomes a failed reading, on its own. Every later check takes that
+    verdict and reads no clock again."""
     configs = config()
     wanted = list(dict.fromkeys((_agent(family), label) for family, label in wanted))
 
@@ -870,6 +874,10 @@ def read_installs(wanted):
                 REPLIES[key(*pair)] = answer.result()
             for listing in models:
                 MODELS["agy"] = listing.result()
+        decided = now()
+        for known, reply in REPLIES.items():
+            if reply.state == "read" and not fresh({"measured": reply.measured, "groups": reply.groups}, decided):
+                REPLIES[known] = Reply("unverified", "reset passed")
     return {pair: REPLIES[key(*pair)] if pair in chosen else Reply("off") for pair in wanted}
 
 
@@ -927,8 +935,8 @@ def workspace_warning(lines, family, labels):
 
 
 def fresh(entry, current):
-    """An install's reading expires at its earliest group reset, never by fixed age. A reset can pass while slower
-    installs still answer, so every use of the finished replies asks this again (`passed_reset`, `live_out`)."""
+    """An install's reading expires at its earliest group reset, never by fixed age. `read_installs` asks this once for
+    a command's whole set of replies."""
     return (timestamp(entry["measured"]) <= current and bool(entry["groups"])
             and all(timestamp(g["reset_time"]) > current
                     and reset_within_window(g, timestamp(entry["measured"])) for g in entry["groups"]))
@@ -963,26 +971,15 @@ def reading_thresholds(body):
     return groups, threshold, floor
 
 
-def passed_reset(lines, family, labels):
-    """Whether a reading of one of these labels has expired since its reply arrived."""
-    current = now()
-    for line in lines:
-        match = READING.fullmatch(line)
-        if match and match[1] == _agent(family) and match[2] in labels:
-            resets = [pool[4] for part in match[4].split("; ") if (pool := POOL.fullmatch(part))]
-            if any(timestamp(reset) <= current for reset in resets):
-                return True
-    return False
-
-
 def install_state(body, measured, family, pool=None, current=None, *, quota_exception=False):
     return install_decision(body, measured, family, pool, current, quota_exception=quota_exception)[0]
 
 
 def install_decision(body, measured, family, pool=None, current=None, *, quota_exception=False):
-    """The state and drop reason for one install's quota reading."""
-    current = current or now()
+    """The state and drop reason for one install's quota reading. Without `current` the reading stands as
+    `read_installs` decided it, and only its form is checked."""
     try:
+        current = current or timestamp(measured)
         groups, threshold, floor = reading_thresholds(body)
         pools = [POOL.fullmatch(part) for part in groups.split("; ")]
         if not pools or not all(pools) or not fresh({"measured": measured, "groups": [
@@ -1015,7 +1012,6 @@ def quota_state(lines, family, **options):
 
 def quota_decision(lines, family, *, pool=None, labels=None, configured=None, current=None, quota_exception=False):
     """The best expected install's state."""
-    current = current or now()
     agent = _agent(family)
     if agent not in SOURCES:
         return "unknown", None
@@ -1064,7 +1060,7 @@ def live_evidence(families=None):
 def live_out(evidence, family, pool=None, installs=()):
     """Whether `family` is shown out for a run that spends `pool` (Antigravity's model pool; None: every bucket must
     be spent): every install the config records for it answered with a pool the run spends below OUT_PERCENT of its
-    raw remaining fraction, and no reset of that reply has passed since. `installs` holds one tuple of alternative
+    raw remaining fraction (`read_installs` has already failed an expired reply). `installs` holds one tuple of alternative
     quota labels per install the assignment matrix can route to (`review_route.install_labels`); each must be recorded.
     Anything else is not out."""
     agent = _agent(family)
@@ -1073,7 +1069,7 @@ def live_out(evidence, family, pool=None, installs=()):
         return False
     for label in labels:
         reply = evidence["replies"].get((agent, label), Reply("off"))
-        if reply.state != "read" or not fresh({"measured": reply.measured, "groups": reply.groups}, now()):
+        if reply.state != "read":
             return False
         if agent == "claude":
             spent = [g for g in reply.groups if g["name"] in CLAUDE_POOLS]
@@ -1124,8 +1120,7 @@ def short_window_state(lines, family, labels, pool=None):
     """True for a usable 5h window, False for a reading without one, or None without either."""
     if not labels:
         return None
-    agent, current = _agent(family), now()
-    states = set()
+    agent, states = _agent(family), set()
     for line in lines:
         unlimited = UNLIMITED.fullmatch(line)
         if agent == "claude" and unlimited and unlimited[1] in labels:
@@ -1133,7 +1128,7 @@ def short_window_state(lines, family, labels, pool=None):
         match = READING.fullmatch(line)
         if not match or match[1] != agent or match[2] not in labels:
             continue
-        if install_state(match[4], match[3], family, pool, current) != "ok":
+        if install_state(match[4], match[3], family, pool) != "ok":
             return None
         body, threshold, _ = reading_thresholds(match[4])
         groups = [group for part in body.split("; ") if (group := POOL.fullmatch(part))]

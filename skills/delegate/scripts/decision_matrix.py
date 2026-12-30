@@ -511,12 +511,9 @@ def recent_block_drop(lines, install):
 
 
 def unread_drop(lines, install):
-    """The drop of an install whose reading failed, or whose reply's reset has passed since it arrived."""
+    """The drop of an install whose reading failed."""
     prefix = f"{QUOTA_UNREAD_PREFIX}{install}: "
-    drop = next((f"{QUOTA_UNREAD} ({line[len(prefix):]})" for line in lines if line.startswith(prefix)), None)
-    if drop is None and quota_probe.passed_reset(lines, family_of(install), install_labels(install) or ("default",)):
-        return f"{QUOTA_UNREAD} (reset passed)"
-    return drop
+    return next((f"{QUOTA_UNREAD} ({line[len(prefix):]})" for line in lines if line.startswith(prefix)), None)
 
 
 def spread_key(lines, counts, order):

@@ -90,6 +90,23 @@ def reset_passes(qp, early, late, wait=timedelta(hours=3)):
         raise AssertionError("both installs must be asked")
 
 
+@contextmanager
+def resets_pass_after_replies(qp, wait=timedelta(hours=3)):
+    """One command whose clock moves by `wait` once its set of replies is complete, so every later check of that set
+    runs after a reset the replies still had ahead."""
+    read, now, passed = qp.read_installs, qp.now, []
+
+    def finished(wanted):
+        found = read(wanted)
+        passed.append(True)
+        return found
+
+    with mock.patch.multiple(qp, read_installs=finished, now=lambda: now() + (wait if passed else timedelta(0))):
+        yield
+    if not passed:
+        raise AssertionError("no reply was asked for")
+
+
 def nested(home):
     """Use the seam in a child process when the test wrote replies."""
     if (Path(home) / REPLIES).exists():

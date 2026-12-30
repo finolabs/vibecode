@@ -2689,9 +2689,9 @@ class OnePullRequestPerSpecTest(ReviewRouteTestCase):
 UNREAD = ["Unread quota install codex: timeout"]
 
 
-def host_quota(family="codex", label="default", percent=80, age=0):
+def host_quota(family="codex", label="default", percent=80):
     current = qp.now()
-    measured = qp.stamp(current - timedelta(minutes=age))
+    measured = qp.stamp(current)
     reset = qp.stamp(current + timedelta(hours=1))
     return [f"Quota {family}/{label}: measured {measured}; session 5h: {percent}% remaining, resets {reset};"
             f" threshold 10%"]
@@ -2794,7 +2794,9 @@ class HostSubagentRouteTest(ReviewRouteTestCase):
         self.assertEqual(self.pick(host_quota(), unreachable), self.ROUTE)
 
     def test_requires_a_current_above_threshold_reading_on_the_hosts_install(self):
-        for lines in ([], host_quota(percent=10), host_quota(percent=0), host_quota(label="alt"), host_quota(age=-1)):
+        # A reply that is not current reaches the route as a failed reading (`quota_probe.read_installs`).
+        expired = ["Unread quota install codex: reset passed", "Quota codex/default: unverified; reason reset passed"]
+        for lines in ([], host_quota(percent=10), host_quota(percent=0), host_quota(label="alt"), expired):
             with self.subTest(lines=lines):
                 self.assertEqual(self.pick(lines), self.EXCEPTION)
 
