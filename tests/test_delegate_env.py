@@ -315,7 +315,7 @@ class EndedLineTest(unittest.TestCase):
         self.starts['codex']['quota_exception'] = 'owner'
         self.write_starts()
         with mock.patch.object(quota_probe, 'quota_state', side_effect=AssertionError('wrapper checked quota')), \
-                mock.patch.object(quota_probe, 'read_family', side_effect=AssertionError('wrapper ran a probe')):
+                mock.patch.object(quota_probe, 'ask', side_effect=AssertionError('wrapper ran a probe')):
             self.assertEqual(self.run_wrapper('pass', options=['--dispatch-id', DISPATCH]), 0)
         self.assertEqual(self.lines()[-1]['event'], 'ended')
 

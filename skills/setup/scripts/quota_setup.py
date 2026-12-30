@@ -18,8 +18,8 @@ import data_root as dr
 import quota_probe as qp
 
 ON_DEMAND_CONSENT = (
-    "When the coordinator is about to delegate, and a reading is older than 15 minutes, "
-    "it runs each agent's own read-only usage command (`agy`, `claude`, `codex`) once; "
+    "Each time the coordinator routes, reviews or starts delegated work, or you ask for the quota, "
+    "it runs the own read-only usage command (`agy`, `claude`, `codex`) of every install it considers; "
     "those programs contact their providers with your own accounts, and the plugin sends nothing about you."
 )
 
@@ -116,8 +116,8 @@ def listed(folders, default, family):
         if "default" in unique:
             raise ValueError("default label names another folder")
         unique = {"default": default, **unique}
-    if len(unique) > qp.MAX_INSTALLS:
-        raise ValueError(f"more than {qp.MAX_INSTALLS} {family} installs")
+    if len(unique) > qp.machine_settings.MAX_INSTALLS:
+        raise ValueError(f"more than {qp.machine_settings.MAX_INSTALLS} {family} installs")
     validate_folders(unique)
     return unique
 
@@ -150,8 +150,8 @@ def codex_homes(homes, default):
         identities[(info.st_dev, info.st_ino)] = label
         checked[label] = path
     result = {"default": default, **checked}
-    if len(result) > qp.MAX_INSTALLS:
-        raise ValueError(f"more than {qp.MAX_INSTALLS} Codex installs")
+    if len(result) > qp.machine_settings.MAX_INSTALLS:
+        raise ValueError(f"more than {qp.machine_settings.MAX_INSTALLS} Codex installs")
     return result
 
 
@@ -255,7 +255,7 @@ def apply(plan, supplied_digest, yes=False):
         raise ValueError("clear yes and full preview digest required")
     # The caller's JSON is only an optional consistency check; never authority.
     # No create here: a missing preview must leave even the state tree untouched.
-    with qp.state_folder(writer=True) as state:
+    with qp.state_folder() as state:
         saved = qp.read_json(state, "preview.json")
         if (not isinstance(saved, dict) or set(saved) != {"plan", "digest"}
                 or saved["digest"] != supplied_digest or digest(saved["plan"]) != supplied_digest
@@ -284,53 +284,15 @@ def apply(plan, supplied_digest, yes=False):
                 result = replace_section(text, render(plan)).encode()
                 if len(result) > 262144:
                     raise ValueError("host too large")
-                # Drop the readings of removed or rebound labels before the new section is visible, under the state lock
-                # that every cache writer takes: a reader sees the old section, or the new one with no stale reading. A
-                # failed invalidation raises here and leaves the host config unchanged.
-                invalidate(state, qp.section(text), plan)
+                # Forget removed and rebound installs before the new section is visible, under the state lock that every
+                # reader's launch takes. A failure here leaves the host config unchanged.
+                old = {("claude", match[1]): match[2] for match in BINDING.finditer(qp.section(text))}
+                settings_writer.invalidate(state, old, {("claude", k): v for k, v in plan["configs"].items()})
                 dr.atomic_write(folder, "host.md", result)
         os.unlink("preview.json", dir_fd=state)
 
 
-BINDING = re.compile(r"- (Claude config|Codex home): ([a-z0-9-]{1,20}): (.+)")
-
-
-def invalidate(state, old_section, plan):
-    """Drop readings and backoff of every install whose label is removed or now names another folder, so an old
-    reading never speaks for a rebound label. Runs under the state folder's lock. A reading in flight keeps its
-    reservation until its child exits; it rechecks the recorded installs before it writes, so it publishes nothing
-    for an install this changed."""
-    home = str(dr.account_home() / ".codex")
-    old = {"claude": {}, "codex": {}}
-    for line in old_section.splitlines():
-        match = BINDING.fullmatch(line)
-        if match:
-            old["claude" if match[1] == "Claude config" else "codex"][match[2]] = match[3]
-    # A section with no Codex home lines reads as the default home alone.
-    old["codex"] = old["codex"] or {"default": home}
-    new = {"claude": plan["configs"], "codex": plan["homes"] or {"default": home}}
-    agents = set(plan["agents"])
-    for name in ("quota.json", "backoff.json", "models.json"):
-        try:
-            data = qp.read_json(state, name)
-        except FileNotFoundError:
-            continue
-        except (OSError, ValueError):
-            data = None
-        if not isinstance(data, dict):
-            os.unlink(name, dir_fd=state)
-            continue
-        for agent in list(data):
-            labels = data[agent] if isinstance(data[agent], dict) else {}
-            if agent not in agents:
-                del data[agent]
-                continue
-            if agent in ("claude", "codex"):
-                data[agent] = {label: value for label, value in labels.items()
-                               if label in new[agent] and label in old[agent] and old[agent][label] == new[agent][label]}
-                if not data[agent]:
-                    del data[agent]
-        qp.write_json(state, name, data)
+BINDING = re.compile(r"^- Claude config: ([a-z0-9-]{1,20}): (.+)$", re.M)
 
 
 def main():

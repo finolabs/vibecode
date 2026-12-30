@@ -235,7 +235,6 @@ if case == "legacy":
     settings.LEGACY_ONLY = True
 root = Path(home) / '.finolabs/vibecode'
 mark = root / 'state/afk-stop' / MARK
-limit = root / 'state/quota/limits.json'
 opened = []
 real_open = os.open
 
@@ -243,7 +242,6 @@ def open_settings(name, *args, **kwargs):
     if name == 'settings.json':
         opened.append(True)
         assert mark.exists() == (kind == 'afk'), 'wrong afk mark order'
-        assert not limit.exists(), 'quota mark preceded the settings read'
         if case == 'unreadable':
             raise PermissionError('synthetic unreadable settings file')
         if case == 'swap':
@@ -313,11 +311,9 @@ class E2bHookBounds(unittest.TestCase):
                 home = Path(tmp).resolve() / "home"
                 root = home / ".finolabs/vibecode"
                 self.fixture(root, case)
-                event = payload
-                if kind == "afk":
-                    checkout = home / "repo"
-                    (checkout / ".git").mkdir(parents=True)
-                    event = dict(payload, cwd=str(checkout))
+                checkout = home / "repo"
+                (checkout / ".git").mkdir(parents=True)
+                event = dict(payload, cwd=str(checkout))
                 good = case in ("valid", "legacy")
                 before = {p.relative_to(root): p.read_bytes() for p in root.rglob("*") if p.is_file()}
                 if case == "swap":
@@ -328,36 +324,21 @@ class E2bHookBounds(unittest.TestCase):
                                         input=json.dumps(event), env={"PATH": os.defpath},
                                         capture_output=True, text=True, timeout=cap + 3)
                 self.assertEqual((result.returncode, result.stderr), (0, ""))
-                limit = root / "state/quota/limits.json"
                 mark = root / "state/afk-stop" / MARK
-                if kind == "quota":
-                    self.assertEqual(result.stdout, "")
-                    self.assertFalse(mark.exists())
-                    self.assertEqual(limit.exists(), good)
-                    if good:
-                        value = json.loads(limit.read_text())
-                        self.assertEqual(set(value), {"claude"})
-                        self.assertRegex(value["claude"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{6})?Z$")
-                        self.assertEqual(limit.stat().st_mode & 0o777, 0o600)
+                self.assertTrue(mark.exists())
+                self.assertEqual(mark.stat().st_mode & 0o777, 0o600)
+                self.assertEqual([p.name for p in mark.parent.iterdir()], [MARK])
+                self.assertRegex(mark.read_text(), r"^\d+\.\d{3}$")
+                if good:
+                    result = json.loads(result.stdout)
+                    self.assertEqual(set(result), {"decision", "reason"})
+                    self.assertEqual(result["decision"], "block")
+                    self.assertTrue(result["reason"].startswith(AFK_DECISION))
                 else:
-                    self.assertFalse(limit.exists())
-                    self.assertTrue(mark.exists())
-                    self.assertEqual(mark.stat().st_mode & 0o777, 0o600)
-                    self.assertEqual([p.name for p in mark.parent.iterdir()], [MARK])
-                    self.assertRegex(mark.read_text(), r"^\d+\.\d{3}$")
-                    if good:
-                        result = json.loads(result.stdout)
-                        self.assertEqual(set(result), {"decision", "reason"})
-                        self.assertEqual(result["decision"], "block")
-                        self.assertTrue(result["reason"].startswith(AFK_DECISION))
-                    else:
-                        self.assertEqual(result.stdout, "")
+                    self.assertEqual(result.stdout, "")
                 after = {p.relative_to(root): p.read_bytes() for p in root.rglob("*")
-                         if p.is_file() and p not in (limit, mark)}
+                         if p.is_file() and p != mark}
                 self.assertEqual(after, before)
-
-    def test_e2b_quota_hook_preserves_alarm_and_only_marks_when_enabled(self):
-        self.hooks("quota", "quota_limit_hook.py", 2, {"error": "rate_limit"})
 
     def test_e2b_afk_hook_preserves_alarm_and_marks_before_settings_read(self):
         self.hooks("afk", "afk_stop_hook.py", 3, {"hook_event_name": "Stop", "session_id": SESSION})

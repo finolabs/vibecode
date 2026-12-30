@@ -1,7 +1,7 @@
 """The end-to-end test of docs/specs/decision-matrix.md part G5 for the consumers moved onto the resolver.
 
-A temporary data root holds `host.md` (three standard installs and one extra Codex install, synthetic names), a quota
-cache and a `decision-matrix.json` the test places itself. Changing one cell (the first candidate of `review.code` at
+A temporary data root holds `host.md` (three standard installs and one extra Codex install, synthetic names), quota
+replies and a `decision-matrix.json` the test places itself. Changing one cell (the first candidate of `review.code` at
 level 3, separately of `implement.fix` at level 4, and separately of `advisor` at level 3) is reflected, with no other
 edit, by `route_pick.py pick` (also `--kind advisor`), `review_route.py`'s row, the rank `ledger.py start` records and
 the doctor grid (`decision_matrix.py show` and `checkup.py --grid`). Synthetic data only: no real install name, no
@@ -21,6 +21,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest import mock
 
+from tests import quota_fixture
 from tests.data_root_fixture import account
 from tests.decision_matrix_fixture import ROOT, machine, reach, rc, rp, rr, section, stamp
 
@@ -38,7 +39,7 @@ def C(install, model, effort):
     return {"install": install, "model": model, "effort": effort}
 
 
-EXTRA = C("codexalt", "gpt-6.2-sol", "medium")  # the extra Codex install, out of quota in the cache
+EXTRA = C("codexalt", "gpt-6.2-sol", "medium")  # the extra Codex install, out of quota by its live reply
 REVIEW_3 = [C("antigravity", "gemini-4-carbon", "medium"), C("codex", "gpt-6.2-sol", "medium"), EXTRA]
 FIX_4 = [C("claude", "claude-opus-5-5", "high"), C("codex", "gpt-6.2-astra", "medium")]
 ADVISOR_3 = [C("codex", "gpt-6.2-astra", "medium"), C("antigravity", "gemini-4-neon", "medium")]
@@ -65,11 +66,11 @@ class ShortWindowFirst(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         self.home = account(self, Path(folder.name) / "home")
         self.root = self.home / ".finolabs/vibecode"
-        (self.root / "state/quota").mkdir(parents=True, mode=0o700)
-        for path in (self.home / ".finolabs", self.root, self.root / "state"):
-            path.chmod(0o700)
+        self.root.mkdir(parents=True, mode=0o700)
+        self.root.parent.chmod(0o700)
         self.enterContext(mock.patch.object(qp, "now", return_value=self.NOW))
-        self.enterContext(mock.patch.object(qp, "read_family", side_effect=AssertionError("started a quota reading")))
+        self.enterContext(quota_fixture.seam(self.home, qp))
+        self.addCleanup(qp.forget)
         self.enterContext(mock.patch.dict(os.environ, {"HOME": str(self.home)}, clear=True))
         self.host()
         self.quota()
@@ -80,7 +81,7 @@ class ShortWindowFirst(unittest.TestCase):
         path.chmod(0o600)
         return path
 
-    def host(self, lines=("codex: levels 1-5", "codexalt: levels 1-5"), changed=-60, family="codex"):
+    def host(self, lines=("codex: levels 1-5", "codexalt: levels 1-5"), family="codex"):
         executable = f"/opt/synthetic/{family}"
         primary = self.home / (".codex" if family == "codex" else ".claude")
         entry = "Codex home" if family == "codex" else "Claude config"
@@ -90,25 +91,19 @@ class ShortWindowFirst(unittest.TestCase):
             f"- Resolved digest {family}: {hashlib.sha256(executable.encode()).hexdigest()}\n"
             f"- {entry}: default: {primary}\n- {entry}: alt: /opt/synthetic/alternate\n"
             f"- Weekly floor: {family}/alt=30\n")
-        path = self.write("host.md", self.text)
-        changed_at = (self.NOW + timedelta(minutes=changed)).timestamp()
-        os.utime(path, (changed_at, changed_at))
+        self.write("host.md", self.text)
 
-    def quota(self, *, short=(None, 0.1), weekly=(0.8, 0.8), age=(5, 5), errors=("", ""), delay=30,
-              family="codex"):
-        cache, backoffs = {}, {}
+    def quota(self, *, short=(None, 0.1), weekly=(0.8, 0.8), failed=(None, None), family="codex"):
+        """What the default and the alternate install answer; `failed` replaces an answer with its word."""
+        answers = {}
         week_name, short_name = ("codex", "codex") if family == "codex" else ("week-all", "session")
-        for label, five, week, minutes, error in zip(("default", "alt"), short, weekly, age, errors):
-            if minutes is None:
-                continue
+        for label, five, week, word in zip(("default", "alt"), short, weekly, failed):
             groups = [qp.group(week_name, "weekly", week, stamp(self.NOW + timedelta(days=2)))]
             if five is not None:
                 groups.append(qp.group(short_name, "5h", five, stamp(self.NOW + timedelta(hours=2))))
-            cache[label] = {"measured": stamp(self.NOW - timedelta(minutes=minutes)), "source": qp.SOURCES[family],
-                            "groups": groups}
-            backoffs[label] = {"retry_after": stamp(self.NOW + timedelta(minutes=delay)), "error": error}
-        self.write("state/quota/quota.json", {family: cache})
-        self.write("state/quota/backoff.json", {family: backoffs})
+            answers[f"{family}/{label}"] = word or groups
+        quota_fixture.replies(self.home, answers)
+        qp.forget()
 
     def matrix(self, **changes):
         first = C("codex", "gpt-6.2-sol", "medium")
@@ -136,6 +131,7 @@ class ShortWindowFirst(unittest.TestCase):
 
     def pick(self, kind="implement.fix", level=4, *args):
         output = io.StringIO()
+        qp.forget()
         with contextlib.redirect_stdout(output):
             self.assertEqual(rp.main(["pick", "--kind", kind, "--level", str(level), *args]), 0)
         return output.getvalue().splitlines()
@@ -177,9 +173,8 @@ class ShortWindowFirst(unittest.TestCase):
 
     def test_no_plan_limits_keeps_matrix_order(self):
         self.host(("claude: levels 1-5", "claudealt: levels 1-5"), family="claude")
-        self.quota(family="claude", errors=("no-limits", ""), delay=7 * 24 * 60)  # a reply from just now
-        lines, _ = rp.routing_evidence(dm.host_text())
-        self.assertIn("Quota claude/default: no plan limits (no reading)", lines)
+        self.quota(family="claude", failed=("no-limits", None))
+        self.assertIn("Quota claude/default: no plan limits (no reading)", qp.status_lines())
         self.assert_winner(self.pick("implement", 4), "claude")
 
     def test_no_plan_limits_keeps_its_slot_in_a_legacy_row(self):
@@ -193,34 +188,26 @@ class ShortWindowFirst(unittest.TestCase):
     def test_claude_weekly_only_is_unknown_for_short_window_preference(self):
         self.host(("claude: levels 1-5", "claudealt: levels 1-5"), family="claude")
         self.quota(family="claude")
-        evidence, _ = rp.routing_evidence(dm.host_text())
+        evidence = qp.status_lines()
         self.assertIsNone(qp.short_window_state(evidence, "claude", ("default",)))
         self.assertIs(qp.short_window_state(evidence, "claude", ("alt",)), True)
         self.assert_winner(self.pick("implement", 4), "claude")
 
     def test_matrix_order_without_two_usable_readings_and_only_one_short_window(self):
         self.matrix()
-        for reading in ({"age": (16, 5)}, {"age": (5, 16)}, {"short": (0.8, 0.1)},
-                        {"short": (None, None)}, {"weekly": (0.8, 0.2)}, {"short": (None, 0.049)},
-                        {"errors": ("timeout", "")}, {"errors": ("", "unfinished")},
-                        {"errors": ("", "timeout"), "delay": -1}):
+        for reading in ({"short": (0.8, 0.1)}, {"short": (None, None)}, {"weekly": (0.8, 0.2)},
+                        {"short": (None, 0.049)}):
             with self.subTest(reading=reading):
                 self.quota(**reading)
                 self.assert_winner(self.pick(), "codex")
-        for age in ((-1, 5), (5, -1), (None, 5), (5, None)):
-            with self.subTest(age=age):
-                self.quota(age=age)
+        for failed, unread, winner in ((("timeout", None), "codex", "codexalt"), ((None, "timeout"), "codexalt", "codex")):
+            with self.subTest(failed=failed):
+                self.quota(failed=failed)
                 with mock.patch.dict(os.environ, {"FNL_QUOTA_PROBE": "off"}):
                     self.assert_winner(self.pick(), "codex")
-                with mock.patch.object(qp, "read_family") as read_family:
-                    lines = self.pick()
-                read_family.assert_called_once_with("codex", 30)
-                unread, winner = ("codexalt", "codex") if age[0] == 5 else ("codex", "codexalt")
+                lines = self.pick()
                 self.assert_winner(lines, winner)
-                self.assertIn(f"drop {unread}: quota unread", lines)
-        self.quota()
-        self.host(changed=-5)
-        self.assert_winner(self.pick(), "codex")
+                self.assertIn(f"drop {unread}: quota unread (timeout)", lines)
 
     def test_the_next_install_takes_over_when_the_short_window_runs_out(self):
         self.matrix()
@@ -230,16 +217,14 @@ class ShortWindowFirst(unittest.TestCase):
         self.assert_winner(lines, "codex")
         self.assertIn("drop codexalt: out of quota", lines)
 
-    def test_a_recorded_quota_outcome_still_makes_the_short_window_install_ineligible(self):
+    def test_an_earlier_run_that_ended_on_quota_changes_nothing(self):
         self.matrix()
         self.assert_winner(self.pick(), "codexalt", promoted=True)
         start = {"id": "short", "event": "start", "agent": "codex", "install": "codexalt", "model": "gpt-6.2-sol",
                  "ts": stamp(self.NOW - timedelta(minutes=3))}
         finish = {"id": "short", "event": "finish", "outcome": "quota", "ts": stamp(self.NOW - timedelta(minutes=1))}
         self.write("ledger.jsonl", "\n".join(json.dumps(item) for item in (start, finish)) + "\n")
-        lines = self.pick()
-        self.assert_winner(lines, "codex")
-        self.assertTrue(any(line.startswith("drop codexalt: ") and "recorded" in line for line in lines))
+        self.assert_winner(self.pick(), "codexalt", promoted=True)
 
     def test_base_merge_uses_the_short_window_only_for_equal_installs(self):
         args = ("base-merge", 1, "--author", "codex")
@@ -256,7 +241,7 @@ class ShortWindowFirst(unittest.TestCase):
         self.host(("codex: levels 1-5; roles code-review", "codexalt: levels 1-5"))
         self.assert_winner(self.pick("review.code", 3, "--author", "claude"), "codexalt", promoted=True)
         text = dm.host_text()
-        lines, labels = rp.routing_evidence(text)
+        lines, labels = qp.status_lines(), qp.configured_labels()
         runs = rc.runs(text, lines, "code-review", 3, configured=labels)
         self.assertEqual(runs[0].agent, "codexalt")
         self.host(("codex: levels 1-5; models gpt-6.2-sol for code-review; roles code-review",
@@ -304,15 +289,20 @@ class OneCellEveryConsumer(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         self.home = account(self, Path(folder.name) / "home")
         self.root = self.home / ".finolabs/vibecode"
-        (self.root / "state/quota").mkdir(parents=True)
-        for path in (self.home / ".finolabs", self.root, self.root / "state", self.root / "state/quota"):
+        self.root.mkdir(parents=True)
+        for path in (self.home / ".finolabs", self.root):
             path.chmod(0o700)
         # Three standard installs and one extra Codex install (`codexalt`), recorded in the legacy section the file
         # was converted from, so the digest matches and the source is the file.
         self.text = machine() + reach() + section(["claude: levels 1-5", "codex: levels 1-5", "codexalt: levels 1-5",
-                                                   "antigravity: levels 1-5"])
+                                                   "antigravity: levels 1-5"]) + (
+            "\n## Quota probe\n\n- Quota probe: on\n- Date: 2026-12-14\n- Agents: codex, claude, agy\n"
+            "- Claude config: default: /opt/synthetic/claude\n"
+            f"- Codex home: default: {self.home / '.codex'}\n- Codex home: alt: /opt/synthetic/alternate\n")
         self.write("host.md", self.text.encode())
         self.quota()
+        self.enterContext(quota_fixture.seam(self.home, qp))
+        self.addCleanup(qp.forget)
         self.place()
 
     def write(self, name, data):
@@ -321,14 +311,12 @@ class OneCellEveryConsumer(unittest.TestCase):
         path.chmod(0o600)
 
     def quota(self, default=0.8, alt=0.0):
-        """A fresh cache: the default Codex login has quota, the extra install is out."""
-        now = datetime.now(timezone.utc)
-        def entry(fraction):
-            return {"measured": stamp(now - timedelta(minutes=5)), "source": qp.SOURCES["codex"],
-                    "groups": [{"name": "codex", "window": "5h", "remaining_fraction": fraction,
-                                "reset_time": stamp(now + timedelta(hours=2))}]}
-        self.write("state/quota/quota.json",
-                   json.dumps({"codex": {"default": entry(default), "alt": entry(alt)}}).encode())
+        """The default Codex login has quota, the extra install is out."""
+        quota_fixture.replies(self.home, {"codex/default": quota_fixture.groups("codex", five=default),
+                                          "codex/alt": quota_fixture.groups("codex", five=alt),
+                                          "claude/default": quota_fixture.groups("claude", five=.8),
+                                          "agy/default": quota_fixture.groups("agy", five=.8)})
+        qp.forget()
 
     def place(self, **cells):
         self.write("decision-matrix.json", json.dumps(matrix(self.text, **cells)).encode())
@@ -390,7 +378,7 @@ class OneCellEveryConsumer(unittest.TestCase):
         self.assertEqual(before["review_route"], [("antigravity", "headless", "assigned")])
         self.assertEqual(before["grid"], ["| review.code | 3 | antigravity gemini-4-carbon-medium medium > "
                                           "codex gpt-6.2-sol medium > codexalt gpt-6.2-sol medium |"])
-        self.assertIn("drop codexalt: out of quota", before["pick"])  # the quota cache is read
+        self.assertIn("drop codexalt: out of quota", before["pick"])  # its live reply is used
         self.place(review_3=[C("codex", "gpt-6.2-sol", "medium"), C("antigravity", "gemini-4-carbon", "medium"), EXTRA])
         after = self.consumers("review.code", 3)
         self.assertTrue(after["pick"][0].startswith("codex gpt-6.2-sol effort=medium "), after)

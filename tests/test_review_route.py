@@ -10,7 +10,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from datetime import datetime, timedelta, timezone
+from datetime import timedelta
 from types import SimpleNamespace
 from unittest import mock
 
@@ -414,14 +414,14 @@ class RouteTest(ReviewRouteTestCase):
         # An extra ZCode command keeps its family, for roles and for the listed families (code review of PR 332).
         text = host(present) + matrix(code="zcodework", security="codex")
         self.assertEqual(config.read_roles(text)["code review"], "zcode")
-        lines = ["Quota codex: rate-limit marker 2026-11-17T00:00:00Z; out of quota until 2999-01-01T00:00:00Z (advisory)"]
+        lines = host_quota("codex", percent=0)
         self.assertEqual([r[0] for r in route.route("codex", text, lines)], ["zcode", "zcode"])
 
     def test_a_present_family_without_a_matrix_line_never_reviews(self):
         # 17/11/2026: Antigravity left the matrix but stayed present, and took the reviews when Codex ran out.
         text = host() + "## Assignment matrix\n\n- Consent: yes (2026-11-09)\n- Judge: host\n" \
             "- claude: levels 1-5\n- codex: levels 1-4; roles code-review, security-review\n"
-        lines = ["Quota codex: rate-limit marker 2026-11-17T00:00:00Z; out of quota until 2999-01-01T00:00:00Z (advisory)"]
+        lines = host_quota("codex", percent=0)
         rows = route.route("claude", text, lines)
         self.assertEqual([r[0] for r in rows], ["claude", "claude"])
         self.assertTrue(all(r[2].startswith("same-family") for r in rows))
@@ -618,12 +618,8 @@ class ModelQuotaTest(ReviewRouteTestCase):
                                    "claude-opus-5-5-high for security-review")
         self.assertEqual(self.families(self.agy(claude_gpt=60, gemini=3), hydrogen), ("codex", "antigravity"))
 
-    def test_both_depleted_or_a_marker_drops_it(self):
+    def test_both_depleted_drops_it(self):
         self.assertEqual(self.families(self.agy(argon=3, gemini=3)), ("codex", "codex"))
-        now = qp.now()
-        marker = (f"Quota agy: rate-limit marker {qp.stamp(now - timedelta(minutes=5))}; "
-                  f"out of quota until {qp.stamp(now + timedelta(hours=1))} (advisory)")
-        self.assertEqual(self.families([marker] + self.agy(argon=60, gemini=60)), ("codex", "codex"))
 
     def test_default_choice_reads_the_review_cell_pool(self):
         text = ("## Assignment matrix\n\n- Consent: yes (2026-11-14)\n- Judge: host\n- codex: levels 1-5; roles advisor\n"
@@ -1067,7 +1063,6 @@ class SharedQuotaTest(ReviewRouteTestCase):
         self.assertIn(("antigravity", "out of quota"), result.drops)
 
     def test_expected_installs_need_every_reading(self):
-        now = qp.now()
         line = self.codex(50, 2)[0]
         self.assertEqual(qp.quota_state([line], "codex", configured={"default"}), "out")
         self.assertEqual(qp.quota_state([line], "codex", configured={"default", "other"}), "unknown")
@@ -1075,9 +1070,6 @@ class SharedQuotaTest(ReviewRouteTestCase):
         self.assertEqual(qp.quota_state([line], "zcode"), "unknown")
         self.assertEqual(qp.quota_state([line], "codex", configured=set()), "out")  # unconfigured: the status lines
         self.assertEqual(qp.quota_state([line], "codex", configured=None), "out")
-        marker = (f"Quota codex: rate-limit marker {qp.stamp(now - timedelta(minutes=5))}; "
-                  f"out of quota until {qp.stamp(now + timedelta(hours=1))} (advisory)")
-        self.assertEqual(qp.quota_state([marker], "codex", configured={"default"}), "out")
 
 
 class VersionAuthorEvidenceTest(ReviewRouteTestCase):
@@ -1754,37 +1746,6 @@ class LocalEvidenceTest(ReviewRouteTestCase):
         with self.assertRaises(ValueError):
             route.author_family(self.checkout, base=self.first)
 
-    def test_quota_cache_depletion_and_marker_route_away(self):
-        now = qp.now()
-        cache = {"codex": {"default": {"source": qp.SOURCES["codex"], "measured": qp.stamp(now),
-                 "groups": [{"name": "codex", "window": "5h", "remaining_fraction": .01,
-                             "reset_time": qp.stamp(now + timedelta(hours=1))}]}}}
-        # Fixture uses the probe's own allowed pool name, never provider output.
-        cache["codex"]["default"]["groups"][0]["name"] = next(iter(qp.NAMES["codex"]))
-        with qp.state_folder(create=True, writer=True) as folder:
-            qp.write_json(folder, "quota.json", cache)
-        rows = route.route("claude", host(roles="- code review: codex"), qp.status_lines())
-        self.assertEqual(rows[0][0], "antigravity")
-        with qp.state_folder(create=True, writer=True) as folder:
-            qp.write_json(folder, "quota.json", {})
-            qp.write_json(folder, "limits.json", {"claude": qp.stamp(now)})
-        rows = route.route("codex", host(roles="- code review: claude"), qp.status_lines())
-        self.assertEqual(rows[0][0], "antigravity")
-
-    def test_a_cache_with_a_repeated_key_is_no_evidence(self):
-        # Security review of PR 418: a repeated key would collapse silently; the cache is refused instead.
-        now = qp.now()
-        group = ('{"name": "codex", "window": "5h", "remaining_fraction": 0.01, "reset_time": "%s"}'
-                 % qp.stamp(now + timedelta(hours=1)))
-        raw = ('{"codex": {"default": {"source": "%s", "measured": "%s", "groups": [%s]}, "default": {}}}'
-               % (qp.SOURCES["codex"], qp.stamp(now), group)).encode()
-        with qp.state_folder(create=True, writer=True) as folder:
-            dr.atomic_write(folder, "quota.json", raw)
-            with self.assertRaisesRegex(ValueError, "duplicate"):
-                qp.read_json(folder, "quota.json")
-        self.assertEqual(qp.status_lines(), ["Quota: unverified (no reading)."])
-        self.assertEqual(qp.quota_state(qp.status_lines(), "codex"), "unknown")
-
     def test_canonical_reader_ignores_override_and_refuses_symlink(self):
         dr.write_data("host.md", (host() + matrix("jev")).encode())
         with mock.patch.dict(os.environ, {"ORCHESTRATION_HOST_CONFIG": str(self.base / "other.md")}):
@@ -1805,7 +1766,7 @@ class LocalEvidenceTest(ReviewRouteTestCase):
              mock.patch.object(socket, "socket", side_effect=AssertionError("socket forbidden")), \
              mock.patch.object(subprocess, "Popen", side_effect=AssertionError("process forbidden")), \
              mock.patch.object(os, "system", side_effect=AssertionError("shell forbidden")), \
-             mock.patch.object(qp, "read_family", side_effect=AssertionError("quota read forbidden")), \
+             mock.patch.object(qp, "ask", side_effect=AssertionError("quota read forbidden")), \
              contextlib.redirect_stdout(output):
             self.assertEqual(route.main(["--base", self.first]), 0)
         shared = ["claude agent capability-one-run-two-comments"] * 2 + ["dispatch claude review-kind=code,security"]
@@ -2473,7 +2434,7 @@ class VersionRouteTest(ReviewRouteTestCase):
         self.enterContext(mock.patch.object(route, "held_lines", return_value=([], set())))
         self.enterContext(mock.patch.object(route, "head_exceptions", return_value={}))
         self.enterContext(mock.patch.object(route, "author_evidence", return_value=(("codex",), {})))
-        self.enterContext(mock.patch.object(route.quota_probe, "routing_evidence", return_value=([], {})))
+        self.enterContext(mock.patch.object(route.dm, "live_quota", return_value=([], {})))
         self.enterContext(mock.patch.object(route, "route", return_value=[("claude", "agent", "capability")]))
         self.enterContext(mock.patch.object(route.review_pr, "gh", self.repo.gh))
         self.enterContext(mock.patch.multiple(gate, gh=self.repo.gh, permission=lambda *_: True,
@@ -2725,15 +2686,15 @@ class OnePullRequestPerSpecTest(ReviewRouteTestCase):
             route.author_families(self.checkout, tasks, base=self.main)
 
 
-def host_quota(family="codex", label="default", percent=80, age=0, corroborated=True):
+UNREAD = ["Unread quota install codex: timeout"]
+
+
+def host_quota(family="codex", label="default", percent=80, age=0):
     current = qp.now()
     measured = qp.stamp(current - timedelta(minutes=age))
     reset = qp.stamp(current + timedelta(hours=1))
-    lines = [f"Quota {family}/{label}: measured {measured}; session 5h: {percent}% remaining, resets {reset};"
-             f" threshold 10%"]
-    if corroborated:
-        lines.append(f"Fresh cached quota {family}/{label}: {measured}")
-    return lines
+    return [f"Quota {family}/{label}: measured {measured}; session 5h: {percent}% remaining, resets {reset};"
+            f" threshold 10%"]
 
 
 class QuotaAvailabilityTest(ReviewRouteTestCase):
@@ -2741,26 +2702,25 @@ class QuotaAvailabilityTest(ReviewRouteTestCase):
         "codex: levels 1-5; model gpt-6.2-sol; roles code-review",
         "codexalt: levels 1-5; model gpt-6.2-sol", "claude: levels 1-5; roles advisor")
 
-    def cli(self, text, lines, *, probe, source=None):
+    def cli(self, text, lines, *, source=None):
         with mock.patch.object(route, "routing_host_text", return_value=text), \
                 mock.patch.object(route, "author_evidence", return_value=(("claude",), {})), \
                 mock.patch.object(route.dm, "load_source", return_value=source or route.dm.source_state(text, None)), \
-                mock.patch.object(qp, "config", return_value={"codex": {}} if probe else {}), \
-                mock.patch.object(qp, "routing_evidence", return_value=(lines, {})), \
+                mock.patch.object(route.dm, "live_quota", return_value=(lines, {})), \
                 contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()) as err:
             result = route.main(["--base", HEAD, "--kind", "code", "--level", "3"])
         return result, out.getvalue().splitlines(), err.getvalue()
 
-    def test_unread_role_install_drops_to_the_next_install_only_with_probe_on(self):
+    def test_unread_role_install_drops_to_the_next_install(self):
         lines = host_quota(label="alt", percent=10)
-        before = self.cli(self.ALTERNATE, lines, probe=False)
+        before = self.cli(self.ALTERNATE, lines)
         self.assertEqual(before[0], 0)
         self.assertEqual(before[1][0].split()[3], "codex")
         self.assertEqual(len(before[1]), 1)
-        result, output, err = self.cli(self.ALTERNATE, lines, probe=True)
+        result, output, err = self.cli(self.ALTERNATE, UNREAD + lines)
         self.assertEqual((result, err), (0, ""))
         self.assertEqual(output[0].split()[3], "codexalt")
-        self.assertEqual(output[1:], ["drop codex: quota unread"])
+        self.assertEqual(output[1:], ["drop codex: quota unread (timeout)"])
 
     def test_ledger_review_pick_accepts_the_same_eligible_install(self):
         import ledger
@@ -2769,12 +2729,11 @@ class QuotaAvailabilityTest(ReviewRouteTestCase):
                                level=3, coordinator=None, agent="codex", selected_level=None, pick_kind=None,
                                model="gpt-6.2-sol", effort=None, retry_from=None)
         source = route.dm.source_state(self.ALTERNATE, None)
-        with mock.patch.object(qp, "config", return_value={"codex": {}}), \
-                mock.patch.object(route_pick, "routing_evidence", return_value=(host_quota(label="alt"), {})):
-            result, assignment = ledger.review_pick(args, "codex", "codexalt", self.ALTERNATE, source, None, dict)
+        result, assignment = ledger.review_pick(args, "codex", "codexalt", self.ALTERNATE, source, None, dict,
+                                                UNREAD + host_quota(label="alt"), {})
         self.assertEqual(assignment.run.agent, "codexalt")
         self.assertEqual(result.survivors[0][0], "codexalt")
-        self.assertIn(("codex", "quota unread"), result.drops)
+        self.assertIn(("codex", "quota unread (timeout)"), result.drops)
 
     def test_unread_reviewers_are_unavailable_in_matrix_and_default_routes(self):
         text = host(("claude", "codex"))
@@ -2782,12 +2741,12 @@ class QuotaAvailabilityTest(ReviewRouteTestCase):
             {"install": "codex", "model": "gpt-6.2-sol", "effort": "medium"}]}})
         for source in (None, confirmed):
             with self.subTest(confirmed=bool(source)):
-                code, out, err = self.cli(text, [], probe=True, source=source)
+                code, out, err = self.cli(text, UNREAD + ["Unread quota install claude: exit 1"], source=source)
                 self.assertEqual(code, 2)
                 self.assertIn("unavailable", err)
                 self.assertIn("quota unread", err)
-                self.assertIn("drop codex: quota unread", out)
-                self.assertTrue(all(row in ("drop codex: quota unread", "drop claude: quota unread") for row in out))
+                self.assertIn("drop codex: quota unread (timeout)", out)
+                self.assertTrue(all(row in ("drop codex: quota unread (timeout)", "drop claude: quota unread (exit 1)") for row in out))
 
     def test_an_unread_alternative_opens_no_same_family_or_owner_exception(self):
         text = host(("claude", "codex")) + matrix(code="codex", advisor="claude")
@@ -2795,20 +2754,19 @@ class QuotaAvailabilityTest(ReviewRouteTestCase):
             for level in (None, 3):
                 with self.subTest(reason=reason, level=level):
                     kwargs = dict(level=level, kinds=("code",), exceptions=exceptions)
-                    fresh = host_quota("claude") + host_quota("codex", percent=0)
-                    stale = host_quota("claude") + host_quota("codex", percent=0, age=31)
-                    self.assertEqual(route.route("claude", text, stale, **kwargs)[0][2], reason)
-                    self.assertEqual(route.route("claude", text, fresh, quota_enabled=True, **kwargs)[0][2], reason)
+                    spent = host_quota("claude") + host_quota("codex", percent=0)
+                    self.assertEqual(route.route("claude", text, spent, **kwargs)[0][2], reason)
                     with self.assertRaisesRegex(ValueError, "quota unread"):
-                        route.route("claude", text, stale, quota_enabled=True, **kwargs)
+                        route.route("claude", text, host_quota("claude") + UNREAD, **kwargs)
 
     def test_an_unread_alternative_opens_no_higher_model_exception(self):
         fixture = HigherModelRouteTest()
         text = fixture.work()
-        lines = host_quota("claude", label="alt") + host_quota("codex", age=31, percent=0)
-        self.assertEqual(fixture.pick(text, lines, kinds=("code",))[0][2], "assigned-higher-model")
+        lines = host_quota("claude", label="alt")
+        self.assertEqual(fixture.pick(text, lines + host_quota("codex", percent=0), kinds=("code",))[0][2],
+                         "assigned-higher-model")
         with self.assertRaisesRegex(ValueError, "quota unread"):
-            fixture.pick(text, lines, kinds=("code",), quota_enabled=True)
+            fixture.pick(text, lines + UNREAD, kinds=("code",))
 
 
 class HostSubagentRouteTest(ReviewRouteTestCase):
@@ -2836,8 +2794,7 @@ class HostSubagentRouteTest(ReviewRouteTestCase):
         self.assertEqual(self.pick(host_quota(), unreachable), self.ROUTE)
 
     def test_requires_a_current_above_threshold_reading_on_the_hosts_install(self):
-        for lines in ([], host_quota(age=16), host_quota(percent=10), host_quota(percent=0),
-                      host_quota(label="alt"), host_quota(corroborated=False), host_quota(age=-1)):
+        for lines in ([], host_quota(percent=10), host_quota(percent=0), host_quota(label="alt"), host_quota(age=-1)):
             with self.subTest(lines=lines):
                 self.assertEqual(self.pick(lines), self.EXCEPTION)
 
@@ -2846,7 +2803,7 @@ class HostSubagentRouteTest(ReviewRouteTestCase):
             account(self, Path(root) / "account")
             dr.write_data("host.md", self.MACHINE.encode())
             with mock.patch.object(route, "author_evidence", return_value=(("claude",), {})), \
-                    mock.patch.object(qp, "routing_evidence", return_value=(host_quota(), {})), \
+                    mock.patch.object(route.dm, "live_quota", return_value=(host_quota(), {})), \
                     contextlib.redirect_stdout(io.StringIO()) as out:
                 self.assertEqual(route.main(["--base", HEAD, "--kind", "code", "--level", "3"]), 0)
             self.assertEqual(out.getvalue().splitlines(), [" ".join(self.ROUTE)])

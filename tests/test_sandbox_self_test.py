@@ -16,7 +16,6 @@ import sandbox_policy as sp
 import sandbox_self_test as st
 import delegate_env
 import log_scan
-import quota_probe as qp
 
 MARK = 'synthetic-output-mark'
 OK = {'type': 'result', 'is_error': False, 'result': MARK}
@@ -285,111 +284,6 @@ while not Path('retry-started').exists() and time.monotonic() < deadline:
                 self.assertEqual((code, ended['exit']), (exit_code, stop or 3))
                 self.assertEqual([row['inside'] for row in rows if row['kind'] == 'call'], [True])
                 self.assertEqual(json.loads(path.read_text()), LOGIN)
-
-    def quota_installs(self, *labels):
-        configs = {'default': self.home / '.claude'}
-        for label in labels:
-            configs[label] = self.home / ('.claude-' + label)
-            configs[label].mkdir(mode=0o700)
-        lines = ''.join(f'- Claude config: {label}: {path}\n' for label, path in configs.items())
-        self.config(before='## Quota probe\n- Quota probe: on\n- Date: 2026-12-03\n- Agents: claude\n' + lines + '\n')
-
-    def quota_backoffs(self):
-        with qp.state_folder() as folder:
-            return qp.read_json(folder, 'backoff.json')['claude']
-
-    def test_only_the_checked_installs_shape_wait_ends_and_a_read_can_start(self):
-        self.quota_installs('secondary', 'other')
-        current = qp.timestamp('2026-11-05T09:00:00Z')
-        later = qp.stamp(current + qp.timedelta(hours=2))
-        attempted = qp.stamp(current - qp.timedelta(minutes=2))
-        shape = {'error': 'shape', 'retry_after': later, 'last_renewal': attempted}
-        initial = {'default': shape, 'secondary': shape, 'other': {'error': 'execution', 'retry_after': later}}
-        with qp.state_folder(create=True) as folder:
-            qp.write_json(folder, 'backoff.json', {'claude': initial})
-            qp.write_json(folder, 'quota.json', {'claude': {'default': {
-                'measured': qp.stamp(current - qp.timedelta(minutes=35)), 'source': 'claude-usage',
-                'groups': [qp.group('session', '5h', .5, later)]}}})
-        usage = (shared.ROOT / 'tests/fixtures/quota/claude-usage.json').read_bytes()
-        with mock.patch.object(qp, 'now', return_value=current), \
-                mock.patch.object(qp, 'ZoneInfo', return_value=qp.timezone(qp.timedelta(hours=7))), \
-                mock.patch.object(qp, 'command', return_value=usage) as command:
-            self.assert_refuses(st.OTHER, [True], OTHER)
-            self.assertEqual(self.quota_backoffs(), initial)
-            self.assertIn(': backoff;', qp.read_family('claude')[0])
-            command.assert_not_called()
-            self.assert_starts([True], OK)
-            self.assertEqual(self.quota_backoffs(), {**initial, 'default': {**shape, 'retry_after': qp.stamp(current)}})
-            lines = qp.read_family('claude', max_age_minutes=120)
-            self.assertTrue(any(line.startswith('Quota claude/default: read;') for line in lines), lines)
-            self.assertEqual([call.args[2] for call in command.call_args_list], ['default'])
-
-    def test_successful_run_renewal_ends_a_shape_wait_created_during_the_run(self):
-        self.quota_installs()
-        current = qp.now()
-        later = qp.stamp(current + qp.timedelta(hours=2))
-        waits = {'claude': {'default': {'error': 'shape', 'retry_after': later}}}
-        watched = []
-
-        def watch(child, guard, deadline, *, preserve_pid=False):
-            if preserve_pid:
-                st.exited(child.pid, None)
-            else:
-                child.wait()
-            if not watched:
-                with qp.state_folder(create=True) as folder:
-                    qp.write_json(folder, 'backoff.json', waits)
-            watched.append(deadline)
-
-        with mock.patch.object(delegate_env, 'watch_load', side_effect=watch), \
-                mock.patch.object(qp, 'now', return_value=current):
-            code, rows, _, _ = self.run_with_log([(1, LOGIN), (0, OK)], cap=('--hard-cap-minutes', '1'))
-        self.assertEqual(code, 0)
-        self.assertEqual([row['inside'] for row in rows if row['kind'] == 'call'], [True, False])
-        self.assertEqual(self.quota_backoffs()['default'], {'error': 'shape', 'retry_after': qp.stamp(current)})
-
-    def test_passing_check_releases_legacy_shape_wait_and_refreshes_recent_cache(self):
-        self.quota_installs()
-        current = qp.timestamp('2026-11-05T09:00:00Z')
-        later = qp.stamp(current + qp.timedelta(hours=4))
-        with mock.patch.dict(os.environ, self.source, clear=True), \
-                mock.patch.object(qp, 'now', return_value=current):
-            with qp.state_folder(create=True) as folder:
-                qp.write_json(folder, 'backoff.json', {'claude': {'default': {
-                    'error': 'unverified', 'retry_after': later}}})
-                qp.write_json(folder, 'quota.json', {'claude': {'default': {
-                    'measured': qp.stamp(current - qp.timedelta(minutes=5)), 'source': 'claude-usage',
-                    'groups': [qp.group('session', '5h', .5, later)]}}})
-            usage = (shared.ROOT / 'tests/fixtures/quota/claude-usage.json').read_bytes()
-            with mock.patch.object(qp, 'ZoneInfo', return_value=qp.timezone(qp.timedelta(hours=7))), \
-                    mock.patch.object(qp, 'command', return_value=usage) as command:
-                self.assertIn(': backoff;', qp.read_family('claude')[0])
-                command.assert_not_called()
-                self.assert_starts([True], OK)
-                with self.subTest('expired wait'):
-                    self.assertEqual(self.quota_backoffs()['default'],
-                                     {'error': 'shape', 'retry_after': qp.stamp(current)})
-                    self.assertIn('unknown: the last reading failed', qp.status_lines(display=True)[0])
-                with self.subTest('next read'):
-                    self.assertIn(': read;', qp.read_family('claude')[0])
-                    command.assert_called_once()
-
-    def test_shape_wait_release_leaves_other_backoffs_unchanged(self):
-        self.quota_installs()
-        current = qp.timestamp('2026-11-05T09:00:00Z')
-        cases = [('claude', 'unverified', 29), ('claude', 'unverified', 30), ('codex', 'unverified', 240),
-                 ('claude', 'prompt', 240), ('claude', 'timeout', 30), ('claude', 'no-limits', 7 * 24 * 60)]
-        with mock.patch.dict(os.environ, self.source, clear=True), \
-                mock.patch.object(qp, 'now', return_value=current):
-            for family, error, minutes in cases:
-                with self.subTest(family=family, error=error, minutes=minutes):
-                    initial = {family: {'default': {
-                        'error': error, 'retry_after': qp.stamp(current + qp.timedelta(minutes=minutes))}}}
-                    with qp.state_folder(create=True) as folder:
-                        qp.write_json(folder, 'backoff.json', initial)
-                    qp.end_shape_wait('default', self.home / '.claude')
-                    with qp.state_folder() as folder:
-                        self.assertEqual(qp.read_json(folder, 'backoff.json'), initial)
 
     def test_a_login_error_that_stays_refuses_the_run(self):
         self.assert_refuses(st.LOGIN, [True, False, True], LOGIN, LOGIN, LOGIN)

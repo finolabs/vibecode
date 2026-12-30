@@ -28,7 +28,7 @@ decisions, 30/11/2026 and 01/12/2026): both come from `MATRIX`, the owner's tabl
 below its level (on a Claude install, Fable from 4, Mythos from 5; `why=` then says `below-level-pin`), and its effort still comes from the cell; a model id that carries its own effort suffix (`-low` ... `-xhigh`) runs at that suffix,
 and Antigravity's app model at `app`. `why=` names where both came from; `reason-required` marks an effort above
 `medium` or a frontier-tier model, whose dispatch line and ledger label must say why.
-Only the first eligible install of each family survives after role precedence and any cached 5-hour preference among
+Only the first eligible install of each family survives after role precedence and any 5-hour preference among
 equals (`why=...,5h-window-first`, owner decision, 16/12/2026). Known quota can exclude an install. Other balances and
 open runs do not rank installs. `ledger.py start` enforces the returned install and model set.
 `--kind` also takes the resolver's row keys (`implement.<shape>`, `review.code`, `review.security`, `review.docs`,
@@ -227,9 +227,8 @@ def routed_pick(text, work_type, level, author=None, quota_lines=(), dispatcher=
                         configured=configured, source=source, open_runs=open_runs, independent=assignment.borrowed)
         selected.note = result.note
         selected.drops = dm.dedupe_drops([(install, reason) for install, reason in result.drops
-                                          if reason in (dm.QUOTA_UNREAD, dm.MODEL_NOT_OFFERED)
-                                          or reason.endswith(dm.RECORDED_SUFFIX)
-                                          or reason.startswith(dm.RECENT_BLOCK_DROP)]
+                                          if reason == dm.MODEL_NOT_OFFERED
+                                          or reason.startswith((dm.QUOTA_UNREAD, dm.RECENT_BLOCK_DROP))]
                                          + selected.drops)
         result = selected
     return review_result(assignment, result)
@@ -259,13 +258,13 @@ def review_result(assignment, result):
         result.survivors = [pair] + [other for other in result.survivors if other != pair]
         result.emitted[run.agent] = emitted
     result.drops = [(install, reason) for install, reason in result.drops
-                    if install != run.agent or reason == dm.MODEL_NOT_OFFERED or reason.endswith(dm.RECORDED_SUFFIX)
-                                          or reason.startswith(dm.RECENT_BLOCK_DROP)]
+                    if install != run.agent or reason == dm.MODEL_NOT_OFFERED
+                    or reason.startswith(dm.RECENT_BLOCK_DROP)]
     return result
 
 
 def with_workspace_warning(result, install, reason):
-    if reason == dm.QUOTA_UNREAD:
+    if reason.startswith(dm.QUOTA_UNREAD):
         return reason
     warning = dm.quota_probe.workspace_warning(result.quota_lines, family(install), install_labels(install))
     return f"{reason}; {warning}" if warning else reason
@@ -295,11 +294,9 @@ def lines(result, coordinator_install=None):
         answer.append(result.note)
     answer += [f"drop {agent}: {with_workspace_warning(result, agent, reason)}" for agent, reason in result.drops]
     if result.kind != "base-merge":
-        # Keep the ordinary output bound and report every install blocked by the freshness gate.
+        # Keep the ordinary output bound and report every install without a reading.
         answer = answer[:MAX_LINES] + [line for line in answer[MAX_LINES:]
-                                      if line.endswith(f": {dm.QUOTA_UNREAD}")]
-    if not rows and (wait := dm.recorded_wait(result.drops)):
-        answer.append(wait)
+                                      if f": {dm.QUOTA_UNREAD} (" in line]
     return answer
 
 
@@ -322,50 +319,12 @@ def rank(result, name, model):
     return 0, with_workspace_warning(result, name, f"{name} not listed for {result.work_type or result.kind}")
 
 
-def routing_evidence(text, *, environment=True):
-    import quota_probe
-    lines, labels = quota_probe.routing_evidence(snap=config.settings.snapshot_for(text), include_expired=True,
-                                                 environment=environment)
-    return dm.with_recorded_quota(lines), labels
-
-
-QUOTA_AGE_MINUTES = dm.QUOTA_AGE_MINUTES
-
-
-def overdue_no_limits(installs):
-    """Whether a Claude install among these has no plan limits by a reply old enough to read again."""
-    qp = dm.quota_probe
-    try:
-        with qp.state_folder(read_only=True) as folder:
-            labels = qp.no_limits(folder, overdue=True)
-    except (OSError, ValueError, TypeError, KeyError):
-        return False
-    return any(family(install) == "claude" and labels.intersection(dm.install_labels(install) or ("default",))
-               for install in installs)
-
-
-def refresh_quota(text, installs, evidence):
-    """Read each overdue probe family once, then judge the stored evidence, not the command's status. An install with no
-    plan limits is read again when its reply is a day old, and stays routable meanwhile."""
-    qp = dm.quota_probe
-
-    attempted = set()
-    while True:
-        due = dm.unread_quota(evidence[0], installs)
-        families = [*due.values(), *(["claude"] if overdue_no_limits(installs) else [])]
-        pending = dict.fromkeys(agent for agent in families if agent not in attempted)
-        if not pending:
-            return evidence, due
-        for agent in pending:
-            qp.read_family(agent, QUOTA_AGE_MINUTES)
-        attempted.update(pending)
-        evidence = routing_evidence(text)
-
-
 def quota_candidates(text, work_type, level, options):
     """The resolver's candidates before quota and same-family filtering."""
     kind = legacy_kind(options["kind"], options["shape"])
     source = options["source"]
+    if kind == "advisor":
+        return dm.recorded_installs(text, source)  # its order can fall through to any recorded install
     levels = (level,)
     kinds = (options["kind"],)
     if kind.endswith("-review") and options["author"] and work_type is None:
@@ -452,14 +411,7 @@ def answer(work_type, level, author=None, dispatcher=None, kind="implement", ret
     options = dict(author=author, dispatcher=dispatcher, kind=kind, retry=retry, author_model=author_model,
                    shape=shape, ui=ui, source=dm.load_source(text), open_runs=cache(dm.ledger_counts),
                    repo=repository("."), quota_exception=quota_exception)
-    evidence = routing_evidence(text)
-    unread = {}
-    if dm.quota_probe.config():
-        evidence, unread = refresh_quota(text, quota_candidates(text, work_type, level, options), evidence)
-    lines, configured = evidence
-    if unread and dm.quota_probe.config():
-        missing = [dm.QUOTA_UNREAD_PREFIX + install for install in unread if install != quota_exception]
-        lines = missing + list(lines)
+    lines, configured = dm.live_quota(quota_candidates(text, work_type, level, options))
     return routed_pick(text, work_type, level, quota_lines=lines, configured=configured, **options)
 
 

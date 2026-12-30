@@ -1038,7 +1038,8 @@ class MachineSettingsDiscovery(matrix_fixtures.Base):
                 self.assertEqual(self.cli('convert', '--yes', self.token(out))[0], 0)
                 if not settings_first:
                     self.convert_settings_fixture()
-                with mock.patch.object(self.writer.settings, 'load', wraps=self.writer.settings.load) as loader:
+                with mock.patch.object(self.writer.settings, 'load', wraps=self.writer.settings.load) as loader, \
+                        mock.patch.object(self.writer.dm.quota_probe, 'read_installs', return_value={}):
                     code, out, err = self.cli('discover')
                     self.assertEqual(code, 0, err)
                     loader.assert_called_once_with(canonical_only=True)

@@ -13,6 +13,7 @@ import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from tests import quota_fixture
 from tests.data_root_fixture import account
 from tests.merge_check_fixture import owner_answer
 from unittest import mock
@@ -577,7 +578,7 @@ class LedgerTest(unittest.TestCase):
             *START, "--kind", "review", "--review-kind", "code", "--agent", "subagent",
             "--coordinator", "codex", "--author", "claude", "--model", host.MODEL, "--level", "3"])
         with mock.patch.object(os, "environ", self.env), \
-                mock.patch.object(route_pick, "routing_evidence", return_value=(host_quota(), {})), \
+                mock.patch.object(route_pick.dm, "live_quota", return_value=(host_quota(), {})), \
                 contextlib.redirect_stdout(io.StringIO()) as output, contextlib.redirect_stderr(io.StringIO()):
             args.func(args)
         dispatch = output.getvalue().strip()
@@ -2588,9 +2589,23 @@ class DashboardMetricsLedgerTest(unittest.TestCase):
     def records(self):
         return [json.loads(line) for line in self.path.read_text().splitlines()]
 
-    def cache(self, data):
-        with self.qp.state_folder(create=True) as folder:
-            self.qp.write_json(folder, "quota.json", data)
+    def live(self, data):
+        """The recorded installs and what each answers in this process."""
+        answers = {(agent, label): self.qp.Reply("read", "", entry["measured"], entry["groups"])
+                   for agent, entries in data.items() for label, entry in entries.items()}
+        for name, value in (("canonical_config", {agent: {"configs": dict.fromkeys(entries)} for agent, entries in data.items()}),
+                            ("read_installs", None)):
+            patch = mock.patch.object(self.qp, name, **({"return_value": value} if value is not None else {
+                "side_effect": lambda wanted: {pair: answers[pair] for pair in wanted}}))
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def machine(self, answers, text=""):
+        """The recorded installs and what each answers in a child process."""
+        (self.root / "host.md").write_text(text + "\n## Quota probe\n- Quota probe: on\n- Date: 2026-12-01\n"
+                                           "- Agents: codex, claude\n- Claude config: default: /opt/synthetic/claude\n")
+        (self.root / "host.md").chmod(0o600)
+        quota_fixture.replies(self.home, answers)
 
     @staticmethod
     def entry(source, groups, measured="2026-11-10T00:59:00Z"):
@@ -2616,37 +2631,22 @@ class DashboardMetricsLedgerTest(unittest.TestCase):
         self.assertEqual(len(self.records()), len(fixed) + 1)
 
     # Quota snapshots.
-    def test_start_warns_at_coordinators_lowest_cached_pool_only(self):
-        current = self.qp.now()
-        measured = self.qp.stamp(current - timedelta(minutes=5))
-        reset = self.qp.stamp(current + timedelta(hours=1))
+    def test_start_warns_at_coordinators_lowest_live_pool_only(self):
         warning = "Save the handover now:"
         self.assertNotIn(warning, self.run_ledger(*START, "--coordinator", "codex").stderr)
         for fraction in (0.07, 0.05, 0.04):
-            self.cache({"codex": {"codex": self.entry("codex-rate-limits", [
-                ("codex", "5h", 0.8, reset), ("codex", "weekly", fraction, reset)], measured)}})
-            result = self.run_ledger(*START, "--coordinator", "codex")
+            self.machine({"codex/default": quota_fixture.groups("codex", 0.8, fraction)})
+            result = self.run_ledger(*START, "--agent", "zcode", "--coordinator", "codex")
             self.assertEqual(result.stderr.count(warning), int(fraction < 0.05))
         self.assertIn("handover_state.py write --repo . --session", result.stderr)
         self.assertIn("--host codex", result.stderr)
         self.assertNotIn(warning, self.run_ledger(*START, "--coordinator", "claude").stderr)
 
-    def test_start_warns_for_live_rate_limit_marker_without_quota_reading(self):
-        current = self.qp.now()
-        warning = "Save the handover now:"
-        for age in (90, 5):
-            with self.qp.state_folder(create=True) as folder:
-                self.qp.write_json(folder, "limits.json",
-                                   {"claude": self.qp.stamp(current - timedelta(minutes=age))})
-            result = self.run_ledger(*START, "--coordinator", "claude")
-            self.assertEqual(result.stderr.count(warning), int(age == 5))
-        self.assertNotIn(warning, self.run_ledger(*START, "--coordinator", "codex").stderr)
-
     def test_quota_snapshot_per_family_and_none_where_no_single_reading(self):
         agy = self.entry("agy-usage", [("gemini", "5h", 0.5, "2026-11-10T05:00:00Z"),
                                        ("claude-gpt", "weekly", 0.9, "2026-11-14T00:00:00Z")])
         codex = self.entry("codex-rate-limits", [("codex", "5h", 0.3, "2026-11-10T04:00:00Z")])
-        self.cache({"claude": {"default": self.claude_entry(), "alt": self.claude_entry(0.1)},
+        self.live({"claude": {"default": self.claude_entry(), "alt": self.claude_entry(0.1)},
                     "codex": {"default": codex}, "agy": {"default": agy}})
         snapshot = self.ledger.quota_snapshot
         self.assertEqual(snapshot("claude", None, "m"), {
@@ -2666,64 +2666,52 @@ class DashboardMetricsLedgerTest(unittest.TestCase):
         snapshot = self.ledger.quota_snapshot
         default = self.entry("codex-rate-limits", [("codex", "5h", 0.3, "2026-11-10T04:00:00Z")])
         spare = self.entry("codex-rate-limits", [("codex", "5h", 0.7, "2026-11-10T04:30:00Z")])
-        self.cache({"codex": {"default": default, "spare": spare}})
+        self.live({"codex": {"default": default, "spare": spare}})
         self.assertEqual(snapshot("codex", None, "m")["pools"]["codex/5h"]["remaining"], 0.3)
         self.assertEqual(snapshot("codex", "codex", "m")["pools"]["codex/5h"]["remaining"], 0.3)
         self.assertEqual(snapshot("codex", "codexspare", "m")["pools"]["codex/5h"],
                          {"remaining": 0.7, "reset": "2026-11-10T04:30:00Z"})
-        self.cache({"codex": {"default": default}})
+        self.live({"codex": {"default": default}})
         self.assertIsNone(snapshot("codex", "codexspare", "m"))  # never the default login's reading
         self.assertEqual(self.ledger.quota_labels("codex", "codexdefault"), ())
         self.assertNotEqual(self.ledger.quota_account("codex", "codexspare"), self.ledger.quota_account("codex", None))
 
-    def test_quota_snapshot_is_none_for_an_unsafe_or_corrupt_cache(self):
-        self.cache({"claude": {"default": self.claude_entry()}})
-        cache = self.root / "state/quota/quota.json"
-        cache.chmod(0o644)
-        self.assertIsNone(self.ledger.quota_snapshot("claude", None, "m"))
-        cache.chmod(0o600)
-        cache.write_text("{not json")
-        self.assertIsNone(self.ledger.quota_snapshot("claude", None, "m"))
-
     def test_claude_label_aliases_are_each_read_alone_and_both_present_is_none(self):
         snapshot = self.ledger.quota_snapshot
         for label in ("default", "claude"):
-            self.cache({"claude": {label: self.claude_entry(0.4)}})
+            self.live({"claude": {label: self.claude_entry(0.4)}})
             self.assertEqual(snapshot("claude", None, "m")["pools"]["session/5h"]["remaining"], 0.4, label)
             self.assertEqual(snapshot("claude", "claude", "m")["pools"]["session/5h"]["remaining"], 0.4, label)
         for label in ("alt", "claudealt"):
-            self.cache({"claude": {label: self.claude_entry(0.3)}})
+            self.live({"claude": {label: self.claude_entry(0.3)}})
             self.assertEqual(snapshot("claude-session", "claudealt", "m")["pools"]["session/5h"]["remaining"], 0.3)
-        self.cache({"claude": {"default": self.claude_entry(), "claude": self.claude_entry()}})
+        self.live({"claude": {"default": self.claude_entry(), "claude": self.claude_entry()}})
         self.assertIsNone(snapshot("claude", None, "m"))
-        self.cache({"claude": {"alt": self.claude_entry(), "claudealt": self.claude_entry()}})
+        self.live({"claude": {"alt": self.claude_entry(), "claudealt": self.claude_entry()}})
         self.assertIsNone(snapshot("claude", "claudealt", "m"))
 
     def test_a_label_two_installs_can_own_gives_neither_a_snapshot(self):
         # `claudealt` is install claudealt's full name and install claudeclaudealt's short alias.
         snapshot = self.ledger.quota_snapshot
-        configured = {"claude": {"claudealt", "claudeclaudealt"}}
-        self.cache({"claude": {"claudealt": self.claude_entry(0.3)}})  # only the other install has a reading
-        with mock.patch.object(self.qp, "configured_labels", return_value=configured):
-            self.assertIsNone(snapshot("claude", "claudeclaudealt", "m"))
-            self.assertIsNone(snapshot("claude", "claudealt", "m"))
-        with mock.patch.object(self.qp, "configured_labels", return_value={"claude": {"claudealt"}}):
-            self.assertEqual(snapshot("claude", "claudealt", "m")["pools"]["session/5h"]["remaining"], 0.3)
-        with mock.patch.object(self.qp, "configured_labels", side_effect=ValueError):
+        self.live({"claude": {"claudealt": self.claude_entry(0.3), "claudeclaudealt": self.claude_entry(0.5)}})
+        self.assertIsNone(snapshot("claude", "claudeclaudealt", "m"))
+        self.assertIsNone(snapshot("claude", "claudealt", "m"))
+        self.live({"claude": {"claudealt": self.claude_entry(0.3)}})
+        self.assertEqual(snapshot("claude", "claudealt", "m")["pools"]["session/5h"]["remaining"], 0.3)
+        with mock.patch.object(self.qp, "canonical_config", side_effect=ValueError):
             self.assertIsNone(snapshot("claude", "claudealt", "m"))  # an unreadable config never binds a label
 
     def test_the_default_accounts_labels_never_bind_another_install(self):
-        # PR 424 round 3: with only the default login's reading cached, `claudedefault` and `claudeclaude` (whose
+        # PR 424 round 3: with only the default login recorded, `claudedefault` and `claudeclaude` (whose
         # short labels are the default account's own) get no snapshot; the default account keeps its own.
         snapshot = self.ledger.quota_snapshot
         for label in ("default", "claude"):
-            self.cache({"claude": {label: self.claude_entry(0.4)}})
-            with mock.patch.object(self.qp, "configured_labels", return_value={"claude": set()}):
-                self.assertEqual(snapshot("claude", None, "m")["pools"]["session/5h"]["remaining"], 0.4, label)
-                self.assertIsNone(snapshot("claude", "claude" + label, "m"), label)
+            self.live({"claude": {label: self.claude_entry(0.4)}})
+            self.assertEqual(snapshot("claude", None, "m")["pools"]["session/5h"]["remaining"], 0.4, label)
+            self.assertIsNone(snapshot("claude", "claude" + label, "m"), label)
 
     def test_a_legacy_ledger_others_can_read_gets_no_quota_snapshot(self):
-        self.cache({"claude": {"default": self.claude_entry()}})
+        self.live({"claude": {"default": self.claude_entry()}})
         self.write([])
         self.path.chmod(0o644)
         from tests.test_route_pick import MACHINE
@@ -2742,13 +2730,13 @@ class DashboardMetricsLedgerTest(unittest.TestCase):
         groups = [("other", "weekly", 0.5, "2026-11-14T00:00:00Z"), ("other", "weekly", 0.2, "2026-11-15T00:00:00Z"),
                   ("gemini", "weekly", 0.4, "2026-11-15T00:00:00Z"), ("gemini", "weekly", 0.4, "2026-11-14T00:00:00Z"),
                   ("argon", "unknown", 0.1, "2026-11-14T00:00:00Z")]
-        self.cache({"agy": {"default": self.entry("agy-usage", groups)}})
+        self.live({"agy": {"default": self.entry("agy-usage", groups)}})
         pools = self.ledger.quota_snapshot("antigravity", None, "gemini-4-hydrogen")["pools"]
         self.assertEqual(pools, {"other/weekly": {"remaining": 0.2, "reset": "2026-11-15T00:00:00Z"},
                                  "gemini/weekly": {"remaining": 0.4, "reset": "2026-11-14T00:00:00Z"}})
         many = [(name, window, 0.5, "2026-11-10T05:00:00Z") for name in ("gemini", "argon", "claude-gpt", "other")
                 for window in ("5h", "weekly", "unknown")] * 6
-        self.cache({"agy": {"default": self.entry("agy-usage", many[:64])}})
+        self.live({"agy": {"default": self.entry("agy-usage", many[:64])}})
         pools = self.ledger.quota_snapshot("antigravity", None, "gemini-4-hydrogen")["pools"]
         self.assertEqual(len(pools), 8)
         self.assertTrue(self.ledger.valid_snapshot({"measured": "2026-11-10T00:59:00Z", "pools": pools}, "agy"))
@@ -2756,7 +2744,7 @@ class DashboardMetricsLedgerTest(unittest.TestCase):
     def test_stored_times_are_reserialized_not_copied(self):
         entry = self.entry("claude-usage", [("session", "5h", 0.5, "2026-11-10T05:00:00.000+00:00")],
                            measured="2026-11-10T00:59:00+00:00")
-        self.cache({"claude": {"default": entry}})
+        self.live({"claude": {"default": entry}})
         result = self.ledger.quota_snapshot("claude", None, "m")
         self.assertEqual(result["measured"], "2026-11-10T00:59:00Z")
         self.assertEqual(result["pools"]["session/5h"]["reset"], "2026-11-10T05:00:00Z")
@@ -2787,20 +2775,9 @@ class DashboardMetricsLedgerTest(unittest.TestCase):
         nine = {"measured": good["measured"], "pools": {f"other/{w}{i}": pool for i in range(9) for w in ("5h",)}}
         self.assertFalse(valid(nine, "agy"))
 
-    def test_the_ledger_never_runs_a_reading(self):
-        self.cache({"claude": {"default": self.claude_entry()}})
-        self.write(measured_pair("d1"))
-        with mock.patch.object(self.qp, "read_family", side_effect=AssertionError) as family, \
-                mock.patch.object(self.qp, "command", side_effect=AssertionError) as command:
-            self.assertIsNotNone(self.ledger.quota_snapshot("claude", None, "m"))
-            self.ledger.quota_rows()
-        family.assert_not_called()
-        command.assert_not_called()
-
     def test_quota_finish_is_written_at_finish_and_never_for_retro(self):
-        self.cache({"claude": {"default": self.claude_entry()}})
         from tests.test_route_pick import MACHINE
-        (self.root / "host.md").write_text(MACHINE)
+        self.machine({"claude/default": quota_fixture.groups("claude", 0.62, 0.8)}, MACHINE)
         start = ["start", "--project", "demo", "--task", "t", "--kind", "review", "--review-kind", "code",
                  "--author", "codex", "--grade", "easy", "--agent", "claude", "--budget", "10", "--level", "1"]
         first = self.run_ledger(*start).stdout.strip()
@@ -3020,9 +2997,9 @@ class DashboardMetricsLedgerTest(unittest.TestCase):
 
     def test_claude_aliases_overlap_by_account_not_label(self):
         # Two claudealt starts whose readings came from the `alt` and the `claudealt` label are one account.
-        self.cache({"claude": {"alt": self.claude_entry()}})
+        self.live({"claude": {"alt": self.claude_entry()}})
         first = self.ledger.quota_snapshot("claude", "claudealt", "m")
-        self.cache({"claude": {"claudealt": self.claude_entry(0.5, "2026-11-10T01:20:00Z")}})
+        self.live({"claude": {"claudealt": self.claude_entry(0.5, "2026-11-10T01:20:00Z")}})
         last = self.ledger.quota_snapshot("claude", "claudealt", "m")
         pair = [mstart("m", install="claudealt", quota_start=first), mfinish("m", quota_finish=last)]
         self.assertEqual(self.reasons(pair), (1, {}))

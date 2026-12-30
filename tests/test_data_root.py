@@ -2,7 +2,6 @@
 
 import contextlib
 import datetime
-import hashlib
 import importlib.util
 import io
 import json
@@ -520,47 +519,19 @@ class DataRootTest(unittest.TestCase):
         self.assertFalse((self.target / "settings.json").exists())
         self.assertEqual((self.default / "settings.json").read_bytes(), before)
 
-    def test_qualifying_quota_reading_survives_actual_move(self):
+    def test_the_known_plan_limits_of_an_install_survive_a_move(self):
         move = self.location()
         import quota_probe as quota
-        import settings_writer as writer
-        from tests.test_settings_states import DIGEST, HOST_ON, PROGRAM
 
         self.default.mkdir(parents=True)
-        host = self.default / "host.md"
-        program = self.home / "claude"
-        program.write_text("#!/bin/sh\nexit 1\n")
-        program.chmod(0o700)
-        config = self.home / "claudealt"
-        config.mkdir()
-        digest = hashlib.sha256(str(program).encode()).hexdigest()
-        host.write_text(HOST_ON.replace(PROGRAM, str(program)).replace(DIGEST, digest)
-                        .replace("/opt/synthetic/old", str(config)))
-        applied = quota.timestamp("2026-12-08T11:00:00.800000Z")
-        with mock.patch.object(writer, "now", return_value=applied):
-            writer.transact("convert", token=writer.transact("convert").token)
-        measured = applied + quota.timedelta(seconds=1)
-        entry = {"measured": quota.stamp(measured), "source": "claude-usage",
-                 "groups": [quota.group("week-all", "weekly", .01, quota.stamp(measured + quota.timedelta(days=1)))]}
-        backoff = {"error": "", "retry_after": quota.stamp(measured + quota.timedelta(minutes=15))}
-        with quota.state_folder(create=True, writer=True) as folder:
-            quota.write_json(folder, "quota.json", {"claude": {"claudealt": entry}})
-            quota.write_json(folder, "backoff.json", {"claude": {"claudealt": backoff}})
-        def evidence():
-            # The move preserves the quota record. Program lookup is a separate runtime check.
-            with mock.patch.object(quota, "checked_executable", return_value=[str(program)]):
-                result = quota.live_evidence(measured)
-            self.assertTrue(quota.live_out(result, "claude"))
-            self.assertEqual(result["config_changed"], applied)
-            return result
-
-        before = evidence()
-        host.write_text(host.read_text() + "\n## Quota probe\n- Quota probe: off\n")
-        self.assertEqual(evidence(), before)
+        with quota.state_folder(create=True) as folder:
+            quota.write_json(folder, "installs.json", {"claude": {"claudealt": {"limits": True}}})
+        self.assertTrue(quota.shown_limits("claudealt"))
         _, _, token = move.preview(self.target)
         move.apply(self.target, token, True)
         self.assertEqual(dr.data_root(), (self.target, "relocated"))
-        self.assertEqual(evidence(), before)
+        self.assertTrue(quota.shown_limits("claudealt"))
+        self.assertFalse(quota.shown_limits("default"))
 
     def test_instruction_payload_uses_relocated_consent(self):
         self.pointer_to()

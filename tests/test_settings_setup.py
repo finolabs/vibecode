@@ -8,6 +8,7 @@ from pathlib import Path
 import sys
 from unittest import mock
 
+from tests import quota_fixture
 from tests.settings_e2a_fixture import E2aRoot, REPO
 
 sys.path.insert(0, str(REPO / 'skills/setup/scripts'))
@@ -630,40 +631,7 @@ class SettingsTransactions(E2aRoot):
                 self.save('set', area='reviews', value={'fix_now_cap': cap})
         self.assertEqual(len(self.backups('settings.json')), 5)
 
-    def test_ordinary_routing_discards_captured_out_after_real_rebind(self):
-        import copy
-        import quota_probe as qp
-        import decision_matrix as dm
-        from tests.test_settings_states import QUOTA
-
-        self.save('convert')
-        value = copy.deepcopy(QUOTA)
-        self.save('set', area='quota_probe', value=value, approvals=['quota_probe.enabled'])
-        moment = qp.now()
-        entry = {'measured': qp.stamp(moment), 'source': 'claude-usage',
-                 'groups': [qp.group('week-all', 'weekly', .01, qp.stamp(moment + qp.timedelta(days=1)))]}
-        with qp.state_folder(create=True, writer=True) as folder:
-            qp.write_json(folder, 'quota.json', {'claude': {'claudealt': entry}})
-            qp.write_json(folder, 'backoff.json', {'claude': {'claudealt': {
-                'error': '', 'retry_after': qp.stamp(moment + qp.timedelta(minutes=30))}}})
-        rebound = copy.deepcopy(value)
-        rebound['claude_configs'][0]['folder'] = '/opt/synthetic/new'
-        read_cache = qp.read_cache
-
-        def after_capture(*args, **kwargs):
-            captured = read_cache(*args, **kwargs)
-            self.save('set', area='quota_probe', value=rebound)
-            return captured
-
-        with mock.patch.object(writer.settings, '_TEST_JSON_PATH', True):
-            self.assertEqual(qp.quota_state(dm.quota_lines(dm.host_text()), 'claude'), 'out')
-            with mock.patch.object(qp, 'read_cache', side_effect=after_capture):
-                self.assertEqual(qp.quota_state(dm.quota_lines(dm.host_text()), 'claude'), 'unknown')
-        with qp.state_folder(read_only=True) as folder:
-            for name in ('backoff.json', 'quota.json'):
-                self.assertEqual(qp.read_json(folder, name), {})
-
-    def test_both_rollback_targets_remove_rebound_quota_rows_before_publication(self):
+    def test_both_rollback_targets_forget_a_rebound_install_before_publication(self):
         import quota_probe as qp
         from tests.test_settings_states import DIGEST, PROGRAM
 
@@ -676,11 +644,10 @@ class SettingsTransactions(E2aRoot):
         changed['claude_configs'][0]['folder'] = '/opt/synthetic/new'
         real_publish = writer.publish
 
-        def assert_cache_then_publish(folder, plan):
-            with qp.state_folder(read_only=True) as state:
-                for name in ('quota.json', 'backoff.json'):
-                    self.assertEqual(qp.read_json(state, name), {'claude': {'claudeother': {'kept': True}}})
-            with self.assertRaises(BlockingIOError), qp.state_folder():
+        def assert_facts_then_publish(folder, plan):
+            stored = json.loads((self.root / 'state/quota/installs.json').read_text())
+            self.assertEqual(stored, {'claude': {'claudeother': {'limits': True}}})
+            with mock.patch.object(qp, 'LOCK_WAIT', 0), self.assertRaises(BlockingIOError), qp.state_folder():
                 self.fail('quota lock released before publication')
             real_publish(folder, plan)
 
@@ -688,16 +655,15 @@ class SettingsTransactions(E2aRoot):
             with self.subTest(target=target):
                 self.save('set', area='quota_probe', value=changed)
                 backup = self.backups('settings.json')[-1].name if target == 'settings' else 'host'
-                with qp.state_folder(create=True, writer=True) as state:
-                    for name in ('quota.json', 'backoff.json'):
-                        qp.write_json(state, name, {'claude': {'claudealt': {'stale': True},
-                                                             'claudeother': {'kept': True}}})
-                with mock.patch.object(writer, 'publish', side_effect=assert_cache_then_publish):
+                with qp.state_folder(create=True) as state:
+                    qp.write_json(state, 'installs.json', {'claude': {'claudealt': {'limits': True},
+                                                                      'claudeother': {'limits': True}}})
+                with mock.patch.object(writer, 'publish', side_effect=assert_facts_then_publish):
                     self.save('rollback', target=backup)
                 current = writer.settings.quota_probe(writer.settings.load(canonical_only=True))
                 self.assertEqual(current['claude']['configs']['claudealt'], '/opt/synthetic/old')
 
-    def test_inflight_result_cannot_publish_for_rebound_install(self):
+    def test_a_reply_for_a_rebound_install_is_no_reading(self):
         import copy
         import quota_probe as qp
         from tests.test_settings_states import QUOTA
@@ -707,76 +673,17 @@ class SettingsTransactions(E2aRoot):
         self.save('set', area='quota_probe', value=value, approvals=['quota_probe.enabled'])
         value['claude_configs'][0]['folder'] = '/opt/synthetic/new'
 
-        def rebind(*args):
+        def rebind(*args, **options):
             self.save('set', area='quota_probe', value=value)
             return b''
 
         with mock.patch.object(writer.settings, '_TEST_JSON_PATH', True), \
                 mock.patch.object(qp, 'command', side_effect=rebind) as command, \
-                mock.patch.object(qp, 'parse', return_value=[]):
-            self.assertIn(': off;', qp.read_family('claude')[0])
+                mock.patch.object(qp, 'parse', return_value=quota_fixture.groups('claude', five=.8)):
+            qp.forget()
+            self.addCleanup(qp.forget)
+            self.assertEqual(qp.status_lines('claude'), ['Quota claude/claudealt: off'])
             command.assert_called_once()
-        with qp.state_folder(read_only=True) as folder:
-            self.assertEqual(qp.read_cache(folder), {})
-            try:
-                remaining = qp.read_json(folder, 'backoff.json')
-            except FileNotFoundError:
-                remaining = {}
-            self.assertFalse(remaining.get('claude', {}).get('claudealt'))
-
-    def test_quota_freshness_uses_apply_microseconds_and_ignores_stale_host(self):
-        import copy
-        import quota_probe as qp
-        from tests.test_settings_states import QUOTA
-
-        def cache_reading(measured, current):
-            entry = {'measured': qp.stamp(measured), 'source': 'claude-usage',
-                     'groups': [qp.group('week-all', 'weekly', .01, qp.stamp(current + qp.timedelta(days=1)))]}
-            with qp.state_folder(create=True, writer=True) as folder:
-                qp.write_json(folder, 'quota.json', {'claude': {'claudealt': entry}})
-                qp.write_json(folder, 'backoff.json', {'claude': {'claudealt': {
-                    'error': '', 'retry_after': qp.stamp(current + qp.timedelta(minutes=15))}}})
-
-        def assert_fallback(expected, changed, measured, current):
-            with mock.patch.object(writer.settings, '_TEST_JSON_PATH', True), \
-                    mock.patch.object(qp, 'checked_executable', return_value=['/synthetic/claude']):
-                evidence = qp.live_evidence(current)
-                self.assertEqual(evidence['config_changed'], changed)
-                self.assertEqual(evidence['cache']['claude']['claudealt']['measured'], qp.stamp(measured))
-                self.assertEqual(qp.live_out(evidence, 'claude'), expected)
-
-        self.save('convert')
-        previous_apply = qp.timestamp('2026-12-01T00:08:58.000000Z')
-        value = copy.deepcopy(QUOTA)
-        with mock.patch.object(writer, 'now', return_value=previous_apply):
-            self.save('set', area='quota_probe', value=value, approvals=['quota_probe.enabled'])
-
-        # Change only the floor, so apply leaves the install's cached reading in place.
-        applied = qp.timestamp('2026-12-01T00:10:00.800000Z')
-        for label, lead in (('while waiting', qp.timedelta(seconds=1, microseconds=800000)),
-                            ('same second', qp.timedelta(microseconds=500000))):
-            opened = applied - qp.timedelta(seconds=3)
-            measured = applied - lead
-            current = applied + qp.timedelta(seconds=1)
-            value['weekly_floors']['claude/claudealt'] += 1
-            with mock.patch.object(writer, 'now', return_value=opened):
-                preview = self.plan('set', area='quota_probe', value=value)
-            cache_reading(measured, current)
-            assert_fallback(True, previous_apply, measured, current)
-            with mock.patch.object(writer, 'now', return_value=applied):
-                self.plan('set', token=preview.token, area='quota_probe', value=value)
-            with self.subTest(reading=label):
-                assert_fallback(False, applied, measured, current)
-            previous_apply = applied
-            applied += qp.timedelta(minutes=1)
-
-        self.host_path.write_bytes(self.host_path.read_bytes() + b'\n## Quota probe\n- Quota probe: off\n')
-        self.save('set', area='reviews', value={'rework_limit': 3})
-        for micros, expected in ((800000, False), (800001, True)):
-            with self.subTest(microsecond=micros):
-                measured = previous_apply.replace(microsecond=micros)
-                cache_reading(measured, current)
-                assert_fallback(expected, previous_apply, measured, current)
 
     def test_declined_mode_write_refuses_concurrent_edit_conversion_and_busy_root(self):
         import contextlib

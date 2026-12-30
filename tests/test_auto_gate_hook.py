@@ -1932,7 +1932,7 @@ raise SystemExit(0)
         event.pop("prompt_id")
         self.deny(self.hook(json.dumps(event)))
 
-    def test_record_exception_routes_against_candidates_and_quota_freshness(self):
+    def test_record_exception_routes_against_candidates_and_live_quota(self):
         from tests.test_route_pick import MACHINE
 
         self.config.write_text(self.config.read_text() + "\n" + MACHINE + "\n## Assignment matrix\n\n"
@@ -1945,34 +1945,26 @@ raise SystemExit(0)
                                 env=self.env, capture_output=True, text=True, timeout=8)
         self.assertEqual((shared.returncode, shared.stdout, shared.stderr),
                          (offered.returncode, offered.stdout, offered.stderr))
-        for measured, expected in (("11:00:00", 2), ("11:16:00", 0)):
-            reading = f"Quota codex/default: measured 2026-12-16T{measured}Z; main session: 1% remaining, resets 2026-12-16T13:00:00Z"
-            setup = f'''import quota_probe, route_pick
+        spent = ("Quota codex/default: measured 2026-12-16T11:16:00Z; main session: 1% remaining, "
+                 "resets 2026-12-16T13:00:00Z")
+        for line, expected in (("Unread quota install codex: timeout", 2), (spent, 0)):
+            setup = f'''import decision_matrix, quota_probe
 from datetime import datetime, timezone
 quota_probe.now = lambda: datetime(2026, 12, 16, 11, 30, tzinfo=timezone.utc)
-route_pick.routing_evidence = lambda text: ([{reading!r}], {{"codex": {{"default"}}}})
+decision_matrix.live_quota = lambda installs, families=(): ([{line!r}], {{"codex": {{"default"}}}})
 '''
             result = self.run_script("record.py", *args, setup=setup)
             self.assertEqual(result.returncode, expected, (result.stdout, result.stderr))
             if expected:
                 self.assertEqual(result.stdout, "")
-                self.assertIn("quota_probe.py read --family codex", result.stderr)
+                self.assertIn("a quota reading failed; route again", result.stderr)
+                self.assertIn("quota unread (timeout)", result.stderr)
             else:
                 code, reason = result.stdout.splitlines()
                 self.assertRegex(code, r"^[0-9a-f]{12}$")
                 self.assertEqual(reason, "drop codex: out of quota")
                 self.question(code, turn="fresh")
                 self.assertEqual(self.file(self.repo / "tracked.txt", turn="fresh"), {})
-        for evidence in ("Quota codex: rate-limit marker 2026-12-16T10:00:00Z; out of quota until 2026-12-16T13:00:00Z (advisory)",
-                         "Recorded quota codex - 2026-12-16T13:00:00Z"):
-            setup = f'''import quota_probe, route_pick
-from datetime import datetime, timezone
-quota_probe.now = lambda: datetime(2026, 12, 16, 11, 30, tzinfo=timezone.utc)
-route_pick.routing_evidence = lambda text: ([{evidence!r}], {{"codex": {{"default"}}}})
-'''
-            result = self.run_script("record.py", *args, setup=setup)
-            self.assertEqual(result.returncode, 0, (result.stdout, result.stderr))
-            self.assertIn("drop codex: out of quota", result.stdout)
 
     def test_record_exception_accepts_a_recent_sandbox_drop(self):
         from tests.test_route_pick import MACHINE

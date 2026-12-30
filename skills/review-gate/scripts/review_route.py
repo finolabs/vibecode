@@ -8,8 +8,8 @@ pull request, a review stop, the round cap or security-trigger same-family), 2 i
 --pr, a draft routes nothing (`draft: ...`), and a counted owner exception at the head (docs/specs/review-scope.md D)
 takes its kind to the family it names where no independent reviewer with quota exists (reason
 `owner-exception-<comment id>`), an author family included. With --pr, a due stop at the current head (`stop: ...`) or the round cap (`round cap: ...`) routes
-nothing until an --owner-scope continuation names its checkpoint; --rounds only reads (docs/specs/review-rounds.md). Quota uses quota_probe's status implementation only, in process.
-The coordinator starts any due quota reading before invoking this script.
+nothing until an --owner-scope continuation names its checkpoint; --rounds only reads (docs/specs/review-rounds.md). It asks
+the programs of the installs it considers for their quota, live, through quota_probe.
 
 build_packet builds an in-memory reviewer packet from local git objects plus
 coordinator-supplied criteria, decisions and known consumers. It is not an event
@@ -812,7 +812,7 @@ def posted_reviewers(head, ledger_text=None):
 
 
 def blocked_families(lines, current=None, configured=None):
-    """Families out of quota as a whole; a stale or missing reading gives no proof of depletion."""
+    """Families out of quota as a whole; a missing reading gives no proof of depletion."""
     configured = configured or {}
     return {f for f in ORDER if model_state(lines, f, None, current, configured=configured.get(f)) == "out"}
 
@@ -994,7 +994,7 @@ def lead_kind(kinds):
 
 
 def host_subagent_run(ctx, kind, level):
-    """A catalogued host model on the family's default install with corroborated, above-threshold quota."""
+    """A catalogued host model on the family's default install with a reading above every threshold."""
     family = ctx.coordinator
     if family not in ORDER or family in ctx.authors or dm.gateway(ctx.data, family):
         return None
@@ -1002,22 +1002,18 @@ def host_subagent_run(ctx, kind, level):
     if (dm.catalog_family(family, model) != family
             or not dm.serves(ctx.data, family, dm.base_model(family, model), effort, ctx.allowed)
             or dm.recent_block_drop(ctx.lines, family)
-            or dm.offered_model_drop(family, model) or dm.blocked_quota_drop(ctx.lines, family, model)):
+            or dm.offered_model_drop(family, model) or dm.unread_drop(ctx.lines, family)):
         return None
     if dm.quota_of(ctx.lines, family, model, ctx.configured.get(family)) != "ok":
         return None
     qp = quota_probe
     labels = dm.install_labels(family) or ("default",)
-    verified = {match.groups() for line in ctx.lines if (match := qp.FRESH_CACHED.fullmatch(line))}
-    current = qp.now()
     for line in ctx.lines:
         reading = qp.READING.fullmatch(line)
         if reading is None or reading[1] != qp._agent(family) or reading[2] not in labels:
             continue
-        if reading.groups()[:3] not in verified or qp.timestamp(reading[3]) < current - qp.FRESH_EVIDENCE:
-            continue
         pool = quota_pool(family, model)
-        if qp.install_state(reading[4], reading[3], family, pool, current) != "ok":
+        if qp.install_state(reading[4], reading[3], family, pool) != "ok":
             continue
         body, threshold, floor = qp.reading_thresholds(reading[4])
         spent = [p for part in body.split("; ") if (p := qp.POOL.fullmatch(part))
@@ -1059,18 +1055,16 @@ class ReviewAssignment:
         return row
 
 
-def with_unread_quota(text, source, lines):
-    """Add dispatch-only drops from the same freshness check as route_pick and ledger start."""
+def quota_installs(text, source):
+    """The installs a review can run on, whose quota the route needs."""
     assigned = source.data["installs"] if source.state == "matrix" else am.parse(text).agents
     present = config.present_families(text)
-    installs = dict.fromkeys(install for install in (*assigned, *ORDER) if dm.family_of(install) in present)
-    unread = dm.unread_quota(lines, installs)
-    return [*(dm.QUOTA_UNREAD_PREFIX + install for install in unread), *lines] if unread else lines
+    return dict.fromkeys(install for install in (*assigned, *ORDER) if dm.family_of(install) in present)
 
 
 def resolve_reviews(author, text, quota_lines, *, lane=False, kinds=("code", "security"), level=None, configured=None,
                     ranks=None, dispatcher=None, source=None, open_runs=dict, answer=None, exceptions=None,
-                    retry=False, recorded_drops=None, quota_enabled=False):
+                    retry=False, recorded_drops=None):
     """Assignments for each kind (`ReviewAssignment`). `author` is one family or every author family (`author_families`). None of them reviews
     independently, except through the install that holds that review's own role with a pinned model ranking above the
     family's authors (`ranks` from `author_evidence`; docs/specs/higher-model-reviews.md part F): its row also names the
@@ -1097,10 +1091,6 @@ def resolve_reviews(author, text, quota_lines, *, lane=False, kinds=("code", "se
     if not authors or authors - set(ORDER):
         raise ValueError("unverified author")
     source = source_of(text, source)
-    if quota_enabled:
-        quota_lines = with_unread_quota(text, source, quota_lines)
-    unread = {line.removeprefix(dm.QUOTA_UNREAD_PREFIX) for line in quota_lines
-              if line.startswith(dm.QUOTA_UNREAD_PREFIX)}
     confirmed = source.state == "matrix"
     # Part E7 state `none`: the default rows hold the owner-marked review pins (decision 37), read for the role-pin
     # test only, so the deferred family order of the default rows is not activated (code review B7 of PR 529).
@@ -1172,7 +1162,7 @@ def resolve_reviews(author, text, quota_lines, *, lane=False, kinds=("code", "se
     def unread_for(kind, families, at=None, *, independent=False):
         """Reachable candidates with an unread install, checked before offering any author or owner exception."""
         families = families & present - ctx.unreached
-        if not unread or not families:
+        if not families:
             return False
         if confirmed:
             installs = [entry.install for entry in candidates(text, source, kind, at)
@@ -1183,9 +1173,9 @@ def resolve_reviews(author, text, quota_lines, *, lane=False, kinds=("code", "se
             installs = [install for family, entries in listed.items() if family in families for install, _ in entries]
         else:
             installs = [family for family in ORDER if family in families]
-        drops = dict.fromkeys(install for install in installs if install in unread)
+        drops = {install: drop for install in installs if (drop := dm.unread_drop(quota_lines, install))}
         if recorded_drops is not None:
-            recorded_drops.extend((install, dm.QUOTA_UNREAD) for install in drops)
+            recorded_drops.extend(drops.items())
         return bool(drops)
 
     others = frozenset(present - authors)
@@ -1195,8 +1185,7 @@ def resolve_reviews(author, text, quota_lines, *, lane=False, kinds=("code", "se
         """Reachable independent candidates must be out, even at a level the matrix could borrow."""
         reachable = present - authors - ctx.unreached
         if confirmed:
-            return all(dm.recorded_quota_drop(quota_lines, entry.install, entry.model)
-                       or dm.quota_of(quota_lines, entry.install, entry.model, ctx.configured.get(entry.quota)) == "out"
+            return all(dm.quota_of(quota_lines, entry.install, entry.model, ctx.configured.get(entry.quota)) == "out"
                        for entry in candidates(text, source, kind)
                        if entry.quota in reachable and entry.family not in authors | {"unknown"})
         states = review_states(text, quota_lines, kind + "-review", level, configured=configured, source=source,
@@ -2076,13 +2065,12 @@ def main(argv=None):
             base_refusal(args.pr is not None)
             return 2
         authors, ranks = author_evidence(checkout, base=args.base)
-        lines, labels = quota_probe.routing_evidence(snap=config.settings.snapshot_for(text), include_expired=True)
-        lines = dm.with_recorded_quota(lines)
+        lines, labels = dm.live_quota(quota_installs(text, source))
         dispatches = []
         rows = route(authors, text, lines, lane=args.lane, kinds=kinds, level=args.level,
                      configured=labels, ranks=ranks, dispatcher=args.coordinator,
                      source=source, open_runs=dm.ledger_counts, exceptions=exceptions, details=True,
-                     dispatches=dispatches, recorded_drops=recorded_drops, quota_enabled=bool(quota_probe.config()))
+                     dispatches=dispatches, recorded_drops=recorded_drops)
         for oid in uncovered:
             print(f"uncovered commit: {oid[:12]}", file=sys.stderr)
         # The continuation's scope applies only where a named checkpoint lifted a current stop or the cap (6.2).
@@ -2104,8 +2092,6 @@ def main(argv=None):
         print(f"{reason}; dispatch nothing", file=sys.stderr)
         for install, reason in dm.dedupe_drops(recorded_drops):
             print(f"drop {install}: {reason}")
-        if wait := dm.recorded_wait(recorded_drops):
-            print(wait)
         return 2
     except UnboundHead as error:
         print("cannot route: the reviewed head has no bound writer in the ledger. "

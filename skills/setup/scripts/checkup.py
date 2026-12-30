@@ -577,9 +577,7 @@ def review_gap_rows(status, text):
         return []
     if not dm.config.review_families(text, source):
         return [item("review level gaps", "unverified", "no present review family")]
-    # One quota binding for the lines and the labels, read through the settings snapshot (Pillar E).
-    snap = dm.config.settings.snapshot_for(text) if isinstance(text, dm.config.settings.RoutingText) else None
-    lines, labels = dm.quota_probe.routing_evidence(snap=snap)
+    lines, labels = dm.live_quota(dm.recorded_installs(text, source))
     gaps = dm.review_gaps(text, source, lines, labels, dm.ledger_counts)
     return [item("review level gaps", "ok", "single-author preview: " + (" | ".join(gaps) or "no gaps"))]
 
@@ -1957,7 +1955,7 @@ def collect(payload=False):
         repository.extend(git_rows(root))
     data_path, data_source = dr.data_root()
     from quota_probe import status_lines
-    quota = item("quota", "unverified", "advisory cache; " + " | ".join(status_lines()))
+    quota = item("quota", "unverified", "asked now; " + " | ".join(status_lines()))
     configured = quota_config()
     if configured:
         quota["reason"] += " | " + configured[0]
