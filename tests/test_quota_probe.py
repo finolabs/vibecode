@@ -2010,7 +2010,6 @@ else:
 
     def test_a_busy_or_failed_daily_reading_keeps_an_api_billed_install_routable(self):
         self.configure({"claude": self.fake("claude")})
-        due = MEASURED + qp.timedelta(hours=24)
         seen = []
 
         def failing(error):
@@ -2019,9 +2018,10 @@ else:
                 raise error
             return run
 
-        for error, minutes in ((OSError("x"), 30), (TimeoutError(), 30), (qp.ShapeError("result"), 300),
-                               (qp.PromptError("prompt"), 7 * 24 * 60), (qp.Refused("busy"), 30)):
-            with self.subTest(error=repr(error)):
+        for error, minutes, days in ((OSError("x"), 30, 1), (TimeoutError(), 30, 1), (qp.ShapeError("result"), 300, 1),
+                                     (qp.PromptError("prompt"), 300, 1), (qp.Refused("busy"), 30, 1)):
+            due = MEASURED + qp.timedelta(days=days)
+            with self.subTest(error=repr(error), days=days):
                 self.ready()
                 self.reply_at(MEASURED, self.API_BILLED)
                 _, status, _, _, calls = self.reply_at(due, side_effect=failing(error))
@@ -2036,15 +2036,21 @@ else:
 
     def test_a_failed_daily_reading_never_overrides_a_live_rate_limit_marker(self):
         self.configure({"claude": self.fake("claude")})
-        self.ready()
-        self.reply_at(MEASURED, self.API_BILLED)
         due = MEASURED + qp.timedelta(hours=24)
-        with qp.state_folder() as folder:
-            qp.write_json(folder, "limits.json", {"claude": qp.stamp(due - qp.timedelta(minutes=10))})
-        for error in (OSError("x"), qp.ShapeError("result")):
-            status = self.reply_at(due, side_effect=error)[1]
-            self.assertTrue(any("rate-limit marker" in line for line in status), status)
-            due += qp.timedelta(minutes=30)
+        marked = due - qp.timedelta(seconds=1)
+        for error in (OSError("x"), TimeoutError(), OverflowError(), qp.ShapeError("result"), qp.PromptError("prompt"),
+                      qp.ProgramRefused("owner"), qp.Refused("busy")):
+            with self.subTest(error=repr(error)):
+                self.ready()
+                self.reply_at(MEASURED, self.API_BILLED)
+                record = self.reply_at(due, side_effect=error)[2]
+                self.assertEqual(record["error"], "no-limits")
+                # The marker lives at most 5 hours; the derived reply time stays before it for good.
+                self.assertLess(qp.replied_at(record), due - qp.timedelta(hours=5))
+                for minutes in (0, 59):
+                    current = due + qp.timedelta(minutes=minutes)
+                    self.assertIsNotNone(qp.limited_until("claude", qp.stamp(marked), {}, current,
+                                                          {"claude": {"default": record}}))
 
     def test_a_daily_reading_that_shows_plan_limits_ends_the_no_limits_record(self):
         self.configure({"claude": self.fake("claude")})

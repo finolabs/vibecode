@@ -1353,6 +1353,8 @@ def read_family(family, max_age_minutes=15):
                             write_json(folder, "quota.json", cache)
                         except (OSError, ValueError):
                             error, seconds = "execution", 1800
+                    if label in kept:
+                        seconds = min(seconds, 5 * 3600)  # the longest wait `waiting` allows a kept record
                     delays.setdefault(agent, {}).setdefault(label, {}).update(
                         waiting(retry_after or now() + timedelta(seconds=seconds), error,
                                 label in kept and error != "no-limits"))
@@ -1449,7 +1451,8 @@ def retry_at(record):
 
 def waiting(deadline, error, keep=False):
     """The backoff fields that allow the next reading at `deadline`. With `keep` they stay a `no-limits` record. Its
-    reply time then moves, but for waits up to 5 hours it stays older than any live rate-limit marker."""
+    reply time then moves, so the caller waits at most 5 hours: the time stays 19 hours or more before the failure,
+    older than any rate-limit marker still live (at most 5 hours)."""
     if keep:
         return {"retry_after": stamp(deadline - NO_LIMITS_AGE + NO_LIMITS_STORED), "error": "no-limits"}
     return {"retry_after": stamp(deadline), "error": error}
