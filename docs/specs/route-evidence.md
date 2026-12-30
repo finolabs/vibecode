@@ -111,7 +111,7 @@ And in the ledger section: "An allowed keep adds one local ledger line: time, pr
 
 ## Small work
 
-A one-line fix needs one command before the first write: `record.py keep --tasks 1 --level 1 --reason <reason>`. It routes in process from cached quota, starts nothing and writes the branch decision. Decision D3 accepts `brief-costs-more` for exactly one task at level 1 against any route. A coordinator making a small correction to handed-off work records this keep first.
+A one-line fix needs one command before the first write: `record.py keep --tasks 1 --level 1 --reason <reason>`. It routes in process on live quota replies and writes the branch decision. Decision D3 accepts `brief-costs-more` for exactly one task at level 1 against any route. A coordinator making a small correction to handed-off work records this keep first.
 
 ## Cases
 

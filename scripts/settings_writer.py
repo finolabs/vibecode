@@ -61,7 +61,7 @@ def diagnostic(error):
     if message in ("data root changed", "data root moved; run again"):
         return str(SettingsWriteError("moved"))
     if message in ("preview stale", "afk digest changed", "already converted", "no rollback target", "host too large", "unsafe host file",
-                   "invalid data root", "quota cache refused", "data root inside a repository", "data root identity unknown",
+                   "invalid data root", "data root inside a repository", "data root identity unknown",
                    "not converted: data root inside a repository", "rollback refused: ambiguous marker",
                    "rollback refused: effective settings changed", "not converted; offer conversion or preview the legacy change"):
         return message
@@ -438,24 +438,13 @@ def prepare(folder, root, operation, *, area=None, value=None, target=None, day=
 
 
 def invalidate(folder, before, after):
+    """Forget what is known of every Claude install that is removed or now names another folder."""
     import quota_probe as qp
-    for filename in ("quota.json", "backoff.json"):
-        try:
-            rows = qp.read_json(folder, filename)
-        except FileNotFoundError:
-            continue
-        if not isinstance(rows, dict):
-            raise ValueError("quota cache refused")
-        kept = {}
-        for agent, labels in rows.items():
-            if not isinstance(labels, dict):
-                raise ValueError("quota cache refused")
-            remaining = {label: entry for label, entry in labels.items()
-                         if (agent, label) in before and before[(agent, label)] == after.get((agent, label))}
-            if remaining:
-                kept[agent] = remaining
-        if kept != rows:
-            qp.write_json(folder, filename, kept)
+    records = qp.install_records(folder)
+    kept = {label: record for label, record in (records or {}).items()
+            if ("claude", label) in before and before["claude", label] == after.get(("claude", label))}
+    if records and kept != records:
+        qp.write_json(folder, "installs.json", {"claude": kept})
 
 
 def publish(folder, plan):
@@ -506,7 +495,7 @@ def transact(operation, *, token=None, approvals=(), root=None, **kwargs):
             return plan
     # Quota setup and in-flight readings acquire the quota lock first. Rebuild and authorize under both locks.
     import quota_probe
-    with quota_probe.state_folder(create=True, writer=True) as state, locked_root(root) as folder:
+    with quota_probe.state_folder(create=True) as state, locked_root(root) as folder:
         plan = rebuild(folder)
         authorize(plan, token, approvals)
         invalidate(state, plan.old_bindings, plan.new_bindings)

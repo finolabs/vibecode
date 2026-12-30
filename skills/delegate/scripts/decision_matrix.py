@@ -6,9 +6,10 @@ of part E7: `decision-matrix.json` in the data root (state `matrix`), today's `#
 `run_choice.runs` and `route_pick.pick` read it (state `legacy`), or neither (state `none`). The built-in table and
 the catalog come from `matrix_defaults.json` beside this file, generated once from `run_choice.MATRIX`.
 
-Pure apart from reading its inputs: the canonical host config, the matrix file, the defaults file, the cached quota
-status, the ledger's open dispatches and, with `--repo`, the repository's approved project settings. It runs no
-program, makes no network call, writes nothing and never prints a path or the text of a rejected file.
+Pure apart from reading its inputs: the canonical host config, the matrix file, the defaults file, the
+ledger's open dispatches and, with `--repo`, the repository's approved project settings. `resolve` asks the agents'
+programs for their quota through `quota_probe`. It writes nothing else and never prints a path or the text of a
+rejected file.
 """
 import argparse
 import copy
@@ -388,25 +389,16 @@ def ledger_counts():
 RECORDED_BLOCK = "Recorded block"
 RECENT_BLOCK_DROP = "recent run blocked ("
 BLOCK_CAUSES = ("login", "sandbox")
-RECORDED_QUOTA = "Recorded quota"
-RECORDED_DROP = "out of quota until "
-RECORDED_SUFFIX = " (recorded run)"
 
 
-def quota_outcomes(raw, current, latest=None):
-    """Latest quota outcomes by install and pool, and optionally the latest finish by install.
-
-    An accepted or rejected run says what it met when it ended, not when it was accepted: its `ended` line gives that
-    time, and one that ended on quota (`ledger.py finish --ended-on-quota`) counts as a quota outcome."""
-    starts, ended, outcomes = {}, {}, {}
+def latest_finishes(raw, current):
+    """{install: (time, `blocked_by` cause or None)} of each install's latest finished run."""
+    starts, latest = {}, {}
     for line in raw.decode("utf-8").split("\n"):
         try:
             record = json.loads(line, object_pairs_hook=quota_probe.unique_keys)
             if record["event"] == "start":
                 starts.setdefault(record["id"], record)
-                continue
-            if record["event"] == "ended":
-                ended[record["id"]] = quota_probe.timestamp(record["ts"])
                 continue
             outcome = record["outcome"] if record["event"] == "finish" else None
             if not isinstance(outcome, str):
@@ -417,52 +409,13 @@ def quota_outcomes(raw, current, latest=None):
             if not am.NAME.fullmatch(install) or family_of(install) != family or start.get("quota") not in (None, family):
                 continue
             finished = quota_probe.timestamp(record["ts"])
-            started = quota_probe.timestamp(start["ts"])
-            if not started <= finished <= current:
+            if not quota_probe.timestamp(start["ts"]) <= finished <= current:
                 continue
-            if latest is not None and (install not in latest or finished >= latest[install][0]):
-                cause = record.get("blocked_by") if outcome == "blocked" else None
-                latest[install] = finished, cause
-            if outcome not in ("quota", "accepted", "rejected"):
-                continue
-            pool = quota_pool(family, record.get("actual_model") or start.get("model"))
-            if family == "antigravity" and pool is None:
-                continue
-            if outcome != "quota":
-                if started <= ended.get(record["id"], finished) <= finished:
-                    finished = ended.get(record["id"], finished)
-                if record.get("ended_on_quota") is True:
-                    outcome = "quota"
+            if install not in latest or finished >= latest[install][0]:
+                latest[install] = finished, record.get("blocked_by") if outcome == "blocked" else None
         except (ValueError, TypeError, KeyError, AttributeError, OverflowError, RecursionError):
             continue
-        key = install, pool
-        if key not in outcomes or finished >= outcomes[key][0]:
-            outcomes[key] = finished, outcome
-    return outcomes
-
-
-def recorded_until(readings, family, pool, finished, current):
-    """Use the earliest limiting reset after the finish, or five hours from the finish."""
-    resets = []
-    for match in readings:
-        measured = quota_probe.timestamp(match[3])
-        if measured > current:
-            continue
-        body = match[4].removesuffix(" (unverified: reset passed or future measurement)")
-        if measured > finished and quota_probe.install_state(body, match[3], family, pool, measured) == "ok":
-            return None
-        groups, threshold, floor = quota_probe.reading_thresholds(body)
-        for part in groups.split("; "):
-            group = quota_probe.POOL.fullmatch(part)
-            if not group or (family == "antigravity" and group[1] != pool) or (
-                    family == "claude" and group[1] not in quota_probe.CLAUDE_POOLS):
-                continue
-            limit = quota_probe.routing_limit(group[2], threshold, floor)
-            reset = quota_probe.timestamp(group[4])
-            if float(group[3]) < limit and reset > max(measured, finished) and quota_probe.reset_within_window(
-                    {"window": group[2], "reset_time": group[4]}, measured):
-                resets.append(reset)
-    return min(resets, default=finished + timedelta(hours=5))
+    return latest
 
 
 def passed_block_check(install, cause, finished, current):
@@ -502,32 +455,17 @@ def passed_block_check(install, cause, finished, current):
     return False
 
 
-def with_recorded_quota(lines):
-    """Add routing-only facts to the snapshot. Quota status and the merge proof read their own inputs."""
+def recent_blocks():
+    """One line per install whose latest run ended blocked by its login or sandbox within the last hour."""
     import data_root as dr
     try:
         current = quota_probe.now()
-        latest = {}
-        outcomes = quota_outcomes(dr.read_data("ledger.jsonl", LEDGER_LIMIT), current, latest)
-        blocks = [f"{RECORDED_BLOCK} {install} {cause}" for install, (finished, cause) in latest.items()
-                  if cause in BLOCK_CAUSES and current - finished < timedelta(minutes=60)
-                  and not passed_block_check(install, cause, finished, current)]
-        if not outcomes:
-            return [*lines, *blocks] if blocks else lines
-        readings = [match for line in lines if (match := quota_probe.READING.fullmatch(line))]
-        recorded = []
-        for (install, pool), (finished, outcome) in outcomes.items():
-            if outcome != "quota":
-                continue
-            family = family_of(install)
-            labels = install_labels(install) or ("default",)
-            selected = [match for match in readings if match[1] == quota_probe._agent(family) and match[2] in labels]
-            end = recorded_until(selected, family, pool, finished, current)
-            if end is not None and end > current:
-                recorded.append(f"{RECORDED_QUOTA} {install} {pool or '-'} {quota_probe.stamp(end)}")
-        return [*lines, *blocks, *recorded]
+        return [f"{RECORDED_BLOCK} {install} {cause}" for install, (finished, cause) in
+                latest_finishes(dr.read_data("ledger.jsonl", LEDGER_LIMIT), current).items()
+                if cause in BLOCK_CAUSES and current - finished < timedelta(minutes=60)
+                and not passed_block_check(install, cause, finished, current)]
     except (OSError, ValueError, TypeError, KeyError, AttributeError, OverflowError, RecursionError):
-        return lines
+        return []
 
 
 QUOTA_UNREAD = "quota unread"
@@ -535,18 +473,27 @@ QUOTA_UNREAD_PREFIX = "Unread quota install "
 MODEL_NOT_OFFERED = "model not offered"
 
 
-def unread_quota(lines, installs):
-    """Installs that still need a fresh reading, and the probe family for each."""
-    current = quota_probe.now()
-    cutoff = current - timedelta(minutes=QUOTA_AGE_MINUTES)
-    fresh = {(match[1], match[2]) for line in lines
-             if (match := quota_probe.READING.fullmatch(line)) and "unverified" not in match[4]
-             and cutoff <= quota_probe.timestamp(match[3]) <= current}
-    fresh.update(("claude", match[1]) for line in lines if (match := quota_probe.UNLIMITED.fullmatch(line)))
-    return {install: agent for install in installs
-            if not recent_block_drop(lines, install)
-            and (agent := quota_probe._agent(family_of(install))) in quota_probe.SOURCES
-            and all((agent, label) not in fresh for label in install_labels(install) or ("default",))}
+def live_quota(installs, families=(), named=None):
+    """(routing lines, configured labels) for these installs, from replies their programs give now, side by side. An
+    install without a reply gets an unread line with its reason. `families` are asked too, without one. A recently
+    blocked install is not asked, unless it is the `named` advisor, which its block does not drop. With the probe
+    off no program is asked and only recent blocks are left."""
+    blocks, labels = recent_blocks(), quota_probe.configured_labels()
+    if not quota_probe.config():
+        return blocks, labels
+    asked = {install: [(quota_probe._agent(family_of(install)), label) for label in install_labels(install) or ("default",)
+                       if label in labels.get(family_of(install), ())]
+             for install in installs
+             if quota_probe._agent(family_of(install)) in quota_probe.SOURCES
+             and (install == named or not recent_block_drop(blocks, install))}
+    replies = quota_probe.read_installs([pair for pairs in asked.values() for pair in pairs]
+                                        + [(family, label) for family in families for label in labels.get(family, ())])
+    unread = []
+    for install, pairs in asked.items():
+        found = [replies[pair] for pair in pairs]
+        if all(reply.state not in ("read", "no-limits") for reply in found):
+            unread.append(f"{QUOTA_UNREAD_PREFIX}{install}: " + next((r.reason for r in found if r.reason), "off"))
+    return [*unread, *quota_probe.reply_lines(replies), *blocks], labels
 
 
 def offered_model_drop(install, model):
@@ -559,41 +506,14 @@ def offered_model_drop(install, model):
 
 def recent_block_drop(lines, install):
     prefix = f"{RECORDED_BLOCK} {install} "
-    for line in reversed(lines):
-        if line.startswith(RECORDED_QUOTA):
-            continue
-        if not line.startswith(RECORDED_BLOCK + " "):
-            break
-        if line.startswith(prefix) and line[len(prefix):] in BLOCK_CAUSES:
-            return f"{RECENT_BLOCK_DROP}{line[len(prefix):]})"
-    return None
+    return next((f"{RECENT_BLOCK_DROP}{line[len(prefix):]})" for line in lines
+                 if line.startswith(prefix) and line[len(prefix):] in BLOCK_CAUSES), None)
 
 
-def blocked_quota_drop(lines, install, model):
-    if QUOTA_UNREAD_PREFIX + install in lines:
-        return QUOTA_UNREAD
-    return recorded_quota_drop(lines, install, model)
-
-
-def recorded_quota_drop(lines, install, model):
-    if not isinstance(lines, (list, tuple)) or not lines or not lines[-1].startswith(RECORDED_QUOTA):
-        return None
-    pool = quota_pool(family_of(install), model)
-    prefix = f"{RECORDED_QUOTA} {install} {pool or '-'} "
-    for line in reversed(lines):
-        if not line.startswith(RECORDED_QUOTA):
-            break
-        if line.startswith(prefix):
-            return f"{RECORDED_DROP}{line[len(prefix):]}{RECORDED_SUFFIX}"
-    return None
-
-
-def recorded_wait(drops):
-    times = [reason[len(RECORDED_DROP):-len(RECORDED_SUFFIX)] for _, reason in drops
-             if reason.endswith(RECORDED_SUFFIX)]
-    if times:
-        return f"wait until {min(times, key=quota_probe.timestamp)}"
-    return None
+def unread_drop(lines, install):
+    """The drop of an install whose reading failed."""
+    prefix = f"{QUOTA_UNREAD_PREFIX}{install}: "
+    return next((f"{QUOTA_UNREAD} ({line[len(prefix):]})" for line in lines if line.startswith(prefix)), None)
 
 
 def spread_key(lines, counts, order):
@@ -639,7 +559,7 @@ def legacy_runs(text, lines, kind, level, work_type=None, dispatcher=None, retry
                                if reach else None)
                 if option.drop and model_drops is not None:
                     model_drops.append((agent, option.drop))
-                option.drop = option.drop or blocked_quota_drop(lines, agent, option.model)
+                option.drop = option.drop or unread_drop(lines, agent)
                 if option.drop:
                     option.state = "out"
                 else:
@@ -650,8 +570,7 @@ def legacy_runs(text, lines, kind, level, work_type=None, dispatcher=None, retry
             if left and offered[0].drop == MODEL_NOT_OFFERED:
                 run.fell_back = False
             if not left:
-                waits = [option.drop for option in offered if option.drop.endswith(RECORDED_SUFFIX)]
-                run.drop = min(waits) if waits else quota_slot_drop(option.drop for option in offered)
+                run.drop = quota_slot_drop(option.drop for option in offered)
         found.append(run)
     holder = matrix.roles.get(kind) if kind == "plan" or kind.endswith("-review") else None
     found.sort(key=lambda run: not (run.agent == holder and run.drop is None and (kind == "plan" or run.pinned)))
@@ -1781,9 +1700,10 @@ def author_ranks(authors):
 
 
 def out_reason(ctx, install, model, effort):
-    for source, out_install, out_model in ctx.outs:
+    """A candidate whose dispatch failed in this step for another reason than quota (`--out`)."""
+    for out_install, out_model, cause in ctx.outs:
         if out_install == install and out_model in (model, printed(install, model, effort)):
-            return f"out of quota ({source})"
+            return f"failed at dispatch ({cause})"
     return None
 
 
@@ -1819,9 +1739,9 @@ def member_drop(ctx, row, cand, member, first_explicit, quota=False, authors=Tru
         if ctx.coordinator and family == ctx.coordinator and not named:
             return "coordinator family"
     if quota:
-        recorded = blocked_quota_drop(ctx.lines, member, shown)
-        if recorded:
-            return recorded
+        unread = unread_drop(ctx.lines, member)
+        if unread:
+            return unread
         _, reason = install_quota(ctx.lines, member, shown, ctx.configured.get(family),
                                   quota_exception=ctx.quota_exception)
         if reason:
@@ -1870,25 +1790,11 @@ def quota_slot_drop(reasons):
     return min(reasons, key=lambda reason: reason != "out of quota")
 
 
-QUOTA_AGE_MINUTES = 30
-
-
 def prefer_metered(runnable, lines, describe, configured=None, data=None):
-    """In a row, put usable fresh readings ahead of no-limits gateway installs in their existing slots."""
+    """In a row, put usable readings ahead of no-limits gateway installs in their existing slots."""
     unlimited = {match[1] for line in lines if (match := quota_probe.UNLIMITED.fullmatch(line))}
     if not unlimited:
         return runnable
-    current = quota_probe.now()
-    cutoff = current - timedelta(minutes=QUOTA_AGE_MINUTES)
-    fresh = []
-    for line in lines:
-        if match := quota_probe.READING.fullmatch(line):
-            try:
-                measured = quota_probe.timestamp(match[3])
-            except ValueError:
-                continue
-            if cutoff <= measured <= current:
-                fresh.append(line)
     ordered, positions, metered, no_limits = list(runnable), [], [], []
     for index, item in enumerate(runnable):
         run = describe(item)
@@ -1899,7 +1805,7 @@ def prefer_metered(runnable, lines, describe, configured=None, data=None):
             if not gateway(data, member):
                 continue
             no_limits.append(item)
-        elif quota_of(fresh, member, model, (configured or {}).get(family_of(member))) == "ok":
+        elif quota_of(lines, member, model, (configured or {}).get(family_of(member))) == "ok":
             metered.append(item)
         else:
             continue
@@ -1910,9 +1816,7 @@ def prefer_metered(runnable, lines, describe, configured=None, data=None):
 
 
 def prefer_short_window(runnable, lines, describe):
-    """Keep the family's slot and use a later, equal install if cached readings favor its 5-hour window."""
-    if not any(quota_probe.FRESH_CACHED.fullmatch(line) for line in lines):
-        return runnable, set()
+    """Keep the family's slot and use a later, equal install if the readings favor its 5-hour window."""
     ordered, first, promoted = list(runnable), {}, set()
     for index, item in enumerate(runnable):
         candidate = describe(item)
@@ -1991,8 +1895,7 @@ def dispatch(ctx, row, cands):
             reasons = [member_drop(ctx, row, c, member, e, quota=True, authors=False)
                        for c, e in zip(slot, explicit)]
             recorded = [(member, reason) for reason in reasons if reason and
-                        (reason == MODEL_NOT_OFFERED or reason.endswith(RECORDED_SUFFIX)
-                         or reason.startswith(RECENT_BLOCK_DROP))]
+                        (reason == MODEL_NOT_OFFERED or reason.startswith(RECENT_BLOCK_DROP))]
             drops.extend(recorded)
             ready = [i for i, reason in enumerate(reasons) if reason is None]
             if ready:
@@ -2271,10 +2174,10 @@ def legacy_entries(ctx, row, level, work_type, retry=False, reach=True):
 
 def quota_drop(lines, install, model, *, quota_exception=None, named=False):
     """`named`: the user named this agent, so a recent login or sandbox block does not drop it."""
-    recorded = ((None if named else recent_block_drop(lines, install)) or offered_model_drop(install, model)
-                or blocked_quota_drop(lines, install, model))
-    if recorded:
-        return recorded
+    unusable = ((None if named else recent_block_drop(lines, install)) or offered_model_drop(install, model)
+                or unread_drop(lines, install))
+    if unusable:
+        return unusable
     return install_quota(lines, install, model, quota_exception=quota_exception)[1]
 
 
@@ -2566,7 +2469,7 @@ def matrix_answer(ctx, row, level, work_type=None, ui=False):
     applied."""
     body, drops = [], []
     under_lease = ctx.lease_hosts is not None
-    out_tiers = [tier_of(family_of(i), m) for _, i, m in ctx.outs]
+    out_tiers = [tier_of(family_of(i), m) for i, m, _ in ctx.outs]
     staged = False
     for phase, cands, level_drops in configured_phases(ctx, row, level, work_type, ui):
         phase_row = "advisor" if phase == "check" else row
@@ -2716,10 +2619,9 @@ def review_states(text, lines, kind, level=None, current=None, configured=None, 
     def state(family, install, model):
         reason = (None if ignore_recent_blocks else recent_block_drop(lines, install or family))
         if reason is None and install is not None:
-            reason = offered_model_drop(install, model) or blocked_quota_drop(lines, install, model)
-        if reason is None and QUOTA_UNREAD_PREFIX + (install or family) in lines:
-            reason = QUOTA_UNREAD
-        if reason == QUOTA_UNREAD and ignore_recent_blocks:
+            reason = offered_model_drop(install, model)
+        reason = reason or unread_drop(lines, install or family)
+        if reason and reason.startswith(QUOTA_UNREAD) and ignore_recent_blocks:
             return "unknown"  # A dispatch drop supplies no evidence of depletion.
         if reason:
             if recorded_drops is not None:
@@ -2745,18 +2647,6 @@ def review_states(text, lines, kind, level=None, current=None, configured=None, 
             states[family] = min(found, key=quota_probe.STATES.index) if found else "out"
         else:
             states[family] = state(family, None, None)
-    if source.state == "none" and isinstance(lines, (list, tuple)) and lines and lines[-1].startswith(RECORDED_QUOTA):
-        defaults = Source("matrix", default_data(text))
-        row = ROLE_ROWS[kind].split(".", 1)[1]
-        candidates = {}
-        for entry in review_candidates(text, defaults, row, level):
-            candidates.setdefault(entry.quota, set()).add((entry.install, entry.model))
-        for family, entries in candidates.items():
-            reasons = [(install, recorded_quota_drop(lines, install, model)) for install, model in sorted(entries)]
-            if recorded_drops is not None:
-                recorded_drops.extend((install, reason) for install, reason in reasons if reason)
-            if all(reason for _, reason in reasons):
-                states[family] = "out"
     return states
 
 
@@ -2840,9 +2730,8 @@ def independent_review(ctx, source, row, level, *, retry=False, recorded_drops=N
                 holder = listed[0].quota if listed else None
             if recorded_drops is not None:
                 recorded_drops.extend(drop for drop in drops
-                                      if drop[1] == MODEL_NOT_OFFERED or drop[1].endswith(RECORDED_SUFFIX)
-                                      or drop[1].startswith(RECENT_BLOCK_DROP)
-                                      or (drop[1] == QUOTA_UNREAD and family_of(drop[0]) not in authors))
+                                      if drop[1] == MODEL_NOT_OFFERED or drop[1].startswith(RECENT_BLOCK_DROP)
+                                      or (drop[1].startswith(QUOTA_UNREAD) and family_of(drop[0]) not in authors))
             for entry in entries:
                 if entry.quota not in present_families or entry.quota in authors:
                     continue
@@ -2907,8 +2796,7 @@ def review_alternatives_out(ctx, source, row, families, configured=None):
                 if family in models and line["levels"][0] <= at <= line["levels"][1]:
                     models[family].update((install, run.model) for run in
                                           legacy_options(install, line, LEGACY_KIND[row], at))
-    return all(entries and all(recorded_quota_drop(ctx.lines, install, model) or
-                               quota_of(ctx.lines, install, model, (configured or {}).get(family)) == "out"
+    return all(entries and all(quota_of(ctx.lines, install, model, (configured or {}).get(family)) == "out"
                                for install, model in entries) for family, entries in models.items())
 
 
@@ -3407,19 +3295,9 @@ def host_text():
     return config.host_text()
 
 
-def snapshot_floors(text):
-    """The weekly floors recorded in the canonical host config's `## Quota probe`, read whatever the process
-    environment says: an off switch for the probe stops readings, while cached readings still use the configured floors."""
-    return config.settings.weekly_floors(config.settings.snapshot_for(text), environment=False)
-
-
-def quota_lines(text=""):
-    """Read cached evidence for a stable binding, using the canonical weekly floors. Only a `RoutingText` carries
-    its snapshot here; plain text (or none) reads this machine's own canonical settings, as the CLI caller wants."""
-    snap = config.settings.snapshot_for(text) if isinstance(text, config.settings.RoutingText) else None
-    lines, _ = quota_probe.routing_evidence(environment=False, snap=snap, include_expired=True)
-    lines = with_recorded_quota(lines)
-    return [] if lines == ["Quota: unverified (no reading)."] else lines
+def quota_lines(text, source, named=None):
+    """Live evidence for every install the text and its matrix name."""
+    return live_quota(recorded_installs(text, source), named=named)[0]
 
 
 def load_source(text, today=None):
@@ -3439,11 +3317,16 @@ def parse_authors(value):
     return authors
 
 
+# Why a dispatch failed before the run could work. Quota is no cause here: only a live reply decides it.
+FAILED_CAUSES = ("unreachable", *BLOCK_CAUSES, "permission", "launch", "environment")
+
+
 def parse_out(value):
-    match = re.fullmatch(r"(dispatch|reading):([a-z0-9]+):([A-Za-z0-9][A-Za-z0-9._:/-]{0,95})", value)
+    match = re.fullmatch(r"failed:([a-z0-9]+):([A-Za-z0-9][A-Za-z0-9._:/-]{0,95}):(%s)" % "|".join(FAILED_CAUSES), value)
     if not match:
-        raise argparse.ArgumentTypeError("out")
-    return match[1], match[2], match[3]
+        raise argparse.ArgumentTypeError("use failed:<install>:<model>:<cause> with one of these causes: "
+                                         + ", ".join(FAILED_CAUSES) + "; after a quota failure resolve again without --out")
+    return match.groups()
 
 
 def build_parser():
@@ -3461,7 +3344,8 @@ def build_parser():
     p.add_argument("--named")
     p.add_argument("--third", action="store_true")
     p.add_argument("--retry-from", nargs=5, metavar=("ORIGIN", "STEP", "INSTALL", "MODEL", "EFFORT"))
-    p.add_argument("--out", action="append", type=parse_out, default=[])
+    p.add_argument("--out", action="append", type=parse_out, default=[], metavar="failed:INSTALL:MODEL:CAUSE",
+                   help="a candidate whose dispatch failed in this step for another reason than quota")
     c = sub.add_parser("configured", allow_abbrev=False)
     group = c.add_mutually_exclusive_group(required=True)
     group.add_argument("--row", choices=list(ROWS))
@@ -3549,9 +3433,6 @@ def main(argv=None, today=None):
         position, reason = rank_of(ctx, source, args.row, args.level, args.install, args.model, args.effort)
         print(f"rank source={source.state} {position}" + (f" {reason}" if reason else ""))
         return 0
-    if any(source_kind == "reading" for source_kind, _, _ in args.out) and not args.row.startswith("review."):
-        print("--out reading applies to review rows only")
-        return 2
     if ROWS[args.row] is not None and args.level is None and args.row != "judge":
         print("--level is required for this row")
         return 2
@@ -3559,8 +3440,8 @@ def main(argv=None, today=None):
         print("--named names an install this machine has not recorded")
         return 2
     hosts = None if args.lease_hosts is None else {h for h in args.lease_hosts.split(",") if h}
-    ctx = Context(text, source.data, source.state, args.coordinator, quota_lines(text), ledger_counts, hosts,
-                  args.authors, args.named, args.third, args.out)
+    ctx = Context(text, source.data, source.state, args.coordinator, quota_lines(text, source, args.named),
+                  ledger_counts, hosts, args.authors, args.named, args.third, args.out)
     if args.repo and source.state == "matrix":
         ctx.override, note = read_override(args.repo, source.data, text)
         if note:

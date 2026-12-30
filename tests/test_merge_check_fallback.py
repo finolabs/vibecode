@@ -7,6 +7,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from tests import quota_fixture
 from tests.data_root_fixture import account
 from tests.merge_check_fixture import (
     RECORDED_FALLBACK, ROUTED, SCRIPT, WRITERS, comment, ev, fam, marker, mc, out_from, pr, recorded)
@@ -23,7 +24,7 @@ class SameFamilyFallbackTest(unittest.TestCase):
         from datetime import datetime, timedelta, timezone
         home = tempfile.TemporaryDirectory()
         self.addCleanup(home.cleanup)
-        account(self, Path(home.name))  # never this machine's own decision matrix or settings
+        self.home = account(self, Path(home.name))  # never this machine's own decision matrix or settings
         sys.path.insert(0, str(SCRIPT.parent))
         import away_lease
         import quota_probe
@@ -31,22 +32,21 @@ class SameFamilyFallbackTest(unittest.TestCase):
         now = datetime.now(timezone.utc)
         iso = lambda delta: (now + delta).isoformat(timespec="seconds")
         self.out = [f"Quota codex/default: measured {iso(timedelta(minutes=-5))}; week 7d: 2% remaining, resets {iso(timedelta(days=1))}",
-                    f"Quota agy: rate-limit marker {iso(timedelta(minutes=-5))}; out of quota until {iso(timedelta(hours=1))} (advisory)"]
+                    f"Quota agy/default: measured {iso(timedelta(minutes=-5))}; gemini 5h: 2% remaining, resets {iso(timedelta(hours=1))}; "
+                    f"claude-gpt 5h: 2% remaining, resets {iso(timedelta(hours=1))}"]
         self.iso = iso
         self.quota = list(self.out)
         self.lease = patch.object(away_lease, "covered_lease", return_value=None)
         self.present = patch.object(review_config, "present_families", return_value={"claude", "codex", "antigravity"})
         self.host = patch.object(review_config, "host_text", return_value=RECORDED_FALLBACK)
-        self.real_status_lines = quota_probe.status_lines
-        self.status = patch.object(quota_probe, "status_lines", side_effect=lambda strict=False: self.out)
         self.installs = {agent: {"configs": {"default": None}} for agent in ("agy", "claude", "codex")}
         self.real_config = quota_probe.canonical_config
         self.config = patch.object(quota_probe, "canonical_config", side_effect=lambda **kw: self.installs)
         self.real_live_evidence = quota_probe.live_evidence
-        self.evidence = patch.object(quota_probe, "live_evidence", side_effect=lambda current=None: ev(
+        self.evidence = patch.object(quota_probe, "live_evidence", side_effect=lambda families=None: ev(
             self.out, None, {agent: set(entry["configs"]) for agent, entry in
                              quota_probe.canonical_config(inventory=True, strict=True).items()}))
-        for p in (self.lease, self.present, self.host, self.status, self.config, self.evidence):
+        for p in (self.lease, self.present, self.host, self.config, self.evidence):
             p.start()
             self.addCleanup(p.stop)
         self.files = [{"filename": "docs/notes.md"}]
@@ -192,13 +192,40 @@ class SameFamilyFallbackTest(unittest.TestCase):
     def test_fallback_evidence_follows_earliest_reset(self):
         from datetime import datetime, timedelta, timezone
         current = datetime.now(timezone.utc)
-        # A reading counts only when measured within 15 minutes and not in the future (routing-resolver.md 12).
-        for minutes, reset, expected in ((5, -1, set()), (5, 1, {"codex"}), (14, 1, {"codex"}), (20, 1, set()),
-                                         (-5, 1, set())):
+        for minutes, reset, expected in ((0, -1, set()), (0, 1, {"codex"}), (-5, 1, set())):
             line = (f"Quota codex/default: measured {(current - timedelta(minutes=minutes)).isoformat()}; "
                     f"session 5h: 2% remaining, resets {(current + timedelta(hours=reset)).isoformat()}; "
                     f"week weekly: 2% remaining, resets {(current + timedelta(days=1)).isoformat()}")
             self.assertEqual(out_from([line], current, {"codex": {"default"}}), expected)
+
+    def test_a_reset_that_passes_while_a_slower_install_answers_proves_nothing(self):
+        import quota_probe
+        quota_fixture.use(self, self.home)
+        week = [*quota_fixture.groups("agy", week=.02), *quota_fixture.groups("agy", week=.02, pool="claude-gpt")]
+        quota_fixture.replies(self.home, {"codex/default": quota_fixture.groups("codex", five=.02, week=.9),
+                                          "agy/default": week})
+        with patch.object(quota_probe, "live_evidence", self.real_live_evidence), \
+                patch.object(quota_probe, "config", side_effect=lambda: self.installs):
+            ok, lines = self.evaluate()
+            self.assertTrue(ok, lines)
+            quota_probe.forget()
+            with quota_fixture.reset_passes(quota_probe, ("codex", "default"), ("agy", "default")):
+                ok, lines = self.evaluate()
+        self.assertFalse(ok)
+        self.assertTrue(any("no evidence that codex is out" in line for line in lines), lines)
+
+    def test_a_reset_after_the_last_reply_changes_no_part_of_the_verdict(self):
+        import quota_probe
+        quota_fixture.use(self, self.home)
+        pools = [group for pool in ("gemini", "claude-gpt")
+                 for group in quota_fixture.groups("agy", five=.02, week=.02, pool=pool)]
+        quota_fixture.replies(self.home, {"codex/default": quota_fixture.groups("codex", five=.02, week=.9),
+                                          "agy/default": pools})
+        with patch.object(quota_probe, "live_evidence", self.real_live_evidence), \
+                patch.object(quota_probe, "config", side_effect=lambda: self.installs), \
+                quota_fixture.resets_pass_after_replies(quota_probe):
+            ok, lines = self.evaluate()
+        self.assertTrue(ok, lines)
 
     def test_claude_session_depletion_requires_live_evidence_for_every_install(self):
         from datetime import datetime, timedelta, timezone
@@ -213,37 +240,7 @@ class SameFamilyFallbackTest(unittest.TestCase):
         configured = {"claude": {"default", "alt"}}
         self.assertEqual(out_from([default, line("alt", 5, 0)], current, configured), {"claude"})
         self.assertEqual(out_from([default, line("alt", 5, 50)], current, configured), set())
-        self.assertEqual(out_from([default, line("alt", 20, 0)], current, configured), set())
         self.assertEqual(out_from([default], current, configured), set())
-
-    def test_real_status_forms_are_not_out_evidence(self):
-        import quota_probe as qp
-        from contextlib import nullcontext
-        current = qp.timestamp("2026-11-19T08:00:00Z")
-        def entry(measured, reset):
-            return {"measured": qp.stamp(measured), "source": "claude-usage", "groups": [
-                qp.group("week-all", "weekly", .02, qp.stamp(reset))]}
-        for kind in ("passed", "future", "no-limits"):
-            cache = {"claude": {"work": entry(current, current + qp.timedelta(days=1))}}
-            if kind != "no-limits":
-                cache["claude"]["default"] = entry(
-                    current + qp.timedelta(hours=1) if kind == "future" else current - qp.timedelta(hours=1),
-                    current - qp.timedelta(minutes=1) if kind == "passed" else current + qp.timedelta(days=1))
-            with self.subTest(kind=kind), patch.object(qp, "now", return_value=current), \
-                    patch.object(qp, "state_folder", return_value=nullcontext(None)), \
-                    patch.object(qp, "read_cache", return_value=cache), \
-                    patch.object(qp, "limit_markers", return_value={}), \
-                    patch.object(qp, "weekly_floors", return_value={}), \
-                    patch.object(qp, "no_limits", return_value={"default"} if kind == "no-limits" else set()):
-                lines = self.real_status_lines()
-                joined = "\n".join(lines)
-                if kind == "passed":
-                    self.assertIn("reset passed at ", joined)
-                elif kind == "future":
-                    self.assertTrue(any(line.endswith(" (unverified: reset passed or future measurement)") for line in lines))
-                else:
-                    self.assertIn("Quota claude/default: no plan limits (no reading)", lines)
-                self.assertEqual(out_from(lines, current, {"claude": {"default", "work"}}), set())
 
     def test_far_future_resets_are_not_out_evidence(self):
         from datetime import datetime, timedelta, timezone
@@ -260,7 +257,7 @@ class SameFamilyFallbackTest(unittest.TestCase):
                       [self.out[0]],  # antigravity has no evidence
                       [f"Quota codex/default: measured {iso(timedelta(hours=1))}; week 7d: 2% remaining, resets {iso(timedelta(days=1))}", self.out[1]],
                       [f"Quota codex/default: measured {iso(timedelta(minutes=-5))}; week 7d: 2% remaining, resets {iso(timedelta(hours=-1))}", self.out[1]],
-                      [f"Quota agy: rate-limit marker {iso(timedelta(hours=-3))}; out of quota until {iso(timedelta(hours=-1))} (advisory)", self.out[0]],
+                      ["Quota agy/default: unverified; reason timeout", self.out[0]],
                       ["Quota: unverified (no reading)."]):
             with self.subTest(lines=[line[:40] for line in lines]):
                 self.out = lines
@@ -282,103 +279,52 @@ class SameFamilyFallbackTest(unittest.TestCase):
                       "no other family reachable (antigravity, codex)", lines)
 
     def test_live_evidence_refuses_every_state_it_cannot_read_as_a_success(self):
-        # Owner decision 01/12/2026 (routing-resolver.md 12): only a successful reading within 15 minutes, taken after
-        # the config changed, of every recorded install shows a family out; every other state leaves it not out.
+        # Only a live reading of every recorded install shows a family out (routing-resolver.md 12).
         import quota_probe as qp
         from datetime import datetime, timezone, timedelta
         current = datetime.now(timezone.utc)
-        line = (f"Quota codex/default: measured {(current - timedelta(minutes=5)).isoformat()}; codex weekly: "
+        line = (f"Quota codex/default: measured {current.isoformat()}; codex weekly: "
                 f"2% remaining, resets {(current + timedelta(days=1)).isoformat()}")
         evidence = ev([line], current, {"codex": {"default"}})
         self.assertTrue(qp.live_out(evidence, "codex"))
-        for error in ("unfinished", "unverified", "timeout", "execution", "prompt"):
-            with self.subTest(error=error):
-                broken = {**evidence, "backoffs": {"codex": {"default": {"retry_after": "x", "error": error}}}}
-                self.assertFalse(qp.live_out(broken, "codex"))
-        self.assertFalse(qp.live_out({**evidence, "backoffs": {}}, "codex"))  # no record of a successful reading
-        self.assertFalse(qp.live_out({**evidence, "config_changed": current - timedelta(minutes=1)}, "codex"))
-        self.assertTrue(qp.live_out({**evidence, "config_changed": current - timedelta(minutes=10)}, "codex"))
-        # Round-5 review of PR 418: strictly after the change, and a change time must be known.
-        measured = qp.timestamp(evidence["cache"]["codex"]["default"]["measured"])
-        self.assertFalse(qp.live_out({**evidence, "config_changed": measured}, "codex"))
-        self.assertFalse(qp.live_out({**evidence, "config_changed": None}, "codex"))
-        # Round-6 review of PR 418: a family whose live read this request refuses (probe off, unconfirmed or changed
-        # program) is not out, whatever earlier success the cache holds; a live marker still is.
-        self.assertFalse(qp.live_out({**evidence, "refused": {"codex"}}, "codex"))
-        # Round-7 review of PR 418: 90% used parses to 0.09999999999999998 remaining, which is exactly 10%, not out;
-        # 90.1% used is out. Codex and Claude shapes.
-        for agent, family, pool in (("codex", "codex", "codex"), ("claude", "claude", "week-all")):
+        for reply in (qp.Reply("unverified", "timeout"), qp.Reply("no-limits"), qp.Reply("off")):
+            with self.subTest(state=reply.state):
+                self.assertFalse(qp.live_out({**evidence, "replies": {("codex", "default"): reply}}, "codex"))
+        self.assertFalse(qp.live_out({**evidence, "replies": {}}, "codex"))
+        # Round-7 review of PR 418: 90% used is exactly 10% left, not out; 90.1% used is out. Round-8 and round-9: a
+        # raw fraction just below 10%, however close, is out, because nothing is rounded.
+        reading = evidence["replies"]["codex", "default"]
+
+        def spent(agent, family, name, fraction):
+            groups = [{**reading.groups[0], "name": name, "remaining_fraction": fraction}]
+            return qp.live_out({"configs": {agent: {"configs": {"default": None}}},
+                                "replies": {(agent, "default"): reading._replace(groups=groups)}}, family)
+
+        for agent, family, name in (("codex", "codex", "codex"), ("claude", "claude", "week-all")):
             for used, expected in ((90, False), (90.1, True)):
                 with self.subTest(family=family, used=used):
-                    shaped = {**evidence, "configs": {agent: {"configs": {"default": None}}},
-                              "backoffs": {agent: {"default": {"retry_after": "x", "error": ""}}},
-                              "cache": {agent: {"default": {**evidence["cache"]["codex"]["default"], "groups": [
-                                  {**evidence["cache"]["codex"]["default"]["groups"][0], "name": pool,
-                                   "remaining_fraction": qp.remaining(used)}]}}}}
-                    self.assertIs(qp.live_out(shaped, family), expected)
+                    self.assertIs(spent(agent, family, name, qp.remaining(used)), expected)
                     self.assertEqual(qp.percent_text(qp.remaining(used)), "10%" if used == 90 else "9.9%")
-        # Round-8 review of PR 418: a raw fraction just below 10% (an Antigravity reading of 0.099999999) is out;
-        # rounding must not lift it to 10.
-        self.assertLess(qp.exact_percent(0.099999999), 10)
-        self.assertEqual(qp.exact_percent(qp.remaining(90)), 10)
-        # Round-9 review of PR 418: no rounding at all; the parsers store 90% used as exactly 0.1, and a raw fraction
-        # just below it, however close, is below 10 and out.
-        self.assertEqual(qp.remaining(90), 0.1)
-        self.assertEqual(qp.remaining(90.1), 0.099)
-        self.assertLess(qp.exact_percent(0.0999999999999), 10)
-        self.assertLess(qp.exact_percent(0.09999999999999998), 10)
-        near = {**evidence, "cache": {"codex": {"default": {**evidence["cache"]["codex"]["default"], "groups": [
-            {**evidence["cache"]["codex"]["default"]["groups"][0], "remaining_fraction": 0.099999999}]}}}}
-        self.assertTrue(qp.live_out(near, "codex"))
-        from contextlib import contextmanager
-        @contextmanager
-        def no_folder(**kw):
-            yield None
-        def snapshot(refusal):
-            with patch.object(qp, "config", return_value={"codex": {"executable": "/x", "resolved": "/y"}}), \
-                    patch.object(qp, "checked_executable", side_effect=refusal), \
-                    patch.object(qp, "canonical_config", return_value={"codex": {"configs": {"default": None}}}), \
-                    patch.object(qp, "state_folder", no_folder), \
-                    patch.object(qp, "read_cache", return_value=evidence["cache"]), \
-                    patch.object(qp, "read_json", return_value=evidence["backoffs"]), \
-                    patch.object(qp, "limit_markers", return_value={}):
-                return self.real_live_evidence(current)
-        self.assertEqual(snapshot(qp.ProgramRefused("mode"))["refused"], {"codex"})
-        self.assertEqual(snapshot(None)["refused"], set())
-        refused = {**snapshot(qp.ProgramRefused("mode")), "config_changed": current - timedelta(hours=1)}
-        self.assertFalse(qp.live_out(refused, "codex"))
-        self.assertTrue(qp.live_out({**refused, "refused": set()}, "codex"))
+        for fraction in (0.099999999, 0.0999999999999, 0.09999999999999998):
+            self.assertLess(qp.exact_percent(fraction), 10)
+            self.assertTrue(spent("codex", "codex", "codex", fraction))
+        self.assertEqual((qp.remaining(90), qp.remaining(90.1)), (0.1, 0.099))
         self.assertFalse(qp.live_out(ev([line], current, {"codex": {"default", "work"}}), "codex"))  # one of two
         self.assertFalse(qp.live_out(ev([line], current, {}), "codex"))  # the config records no codex install
-        self.assertFalse(qp.live_out(ev([line.replace("2%", "10%")], current, {"codex": {"default"}}), "codex"))
-        self.assertTrue(qp.live_out(ev([line.replace("2%", "9.9%")], current, {"codex": {"default"}}), "codex"))
-        # The real reader refuses a malformed backoff file instead of reading it as empty.
-        from contextlib import contextmanager
-        @contextmanager
-        def folder(**kw):
-            yield None
-        def files(folder, name):
-            if name == "backoff.json":
-                return {"claude": {"default": {"error": "no-limits"}}}
-            raise FileNotFoundError(name)
-        with patch.object(qp, "state_folder", folder), patch.object(qp, "read_cache", return_value={}), \
-                patch.object(qp, "read_json", side_effect=files), self.assertRaises(ValueError):
-            self.real_live_evidence(current)
+        # The real reader asks only the families it is given, and every install recorded for them.
+        asked = []
+        with patch.object(qp, "read_installs", side_effect=lambda wanted: asked.extend(wanted) or {}):
+            self.real_live_evidence({"codex", "antigravity"})
+        self.assertEqual(asked, [("agy", "default"), ("codex", "default")])
 
-    def test_strict_quota_failures_and_the_shared_inventory(self):
-        # Round-3 review of PR 418: unreadable or malformed quota state refuses the fallback even when no other family
-        # is present; a live "no plan limits" record wins over a depleted cached reading of the same install; and
-        # routing and the merge check expect the same installs of an incomplete config.
+    def test_a_config_that_cannot_be_read_and_the_shared_inventory(self):
+        # Round-3 review of PR 418: a broken quota config refuses the fallback even when no other family is present,
+        # and routing and the merge check expect the same installs.
         import quota_probe
         import review_config
         import review_route
-        from contextlib import contextmanager
-        @contextmanager
-        def folder(**kw):
-            yield None
         with patch.object(quota_probe, "live_evidence", self.real_live_evidence), \
-                patch.object(quota_probe, "state_folder", folder), \
-                patch.object(quota_probe, "read_cache", side_effect=ValueError("cache shape")), \
+                patch.object(quota_probe, "canonical_config", side_effect=ValueError("config")), \
                 patch.object(review_config, "present_families", return_value={"claude"}):
             ok, lines = self.evaluate()
         self.assertFalse(ok)
@@ -387,11 +333,6 @@ class SameFamilyFallbackTest(unittest.TestCase):
         current = datetime.now(timezone.utc)
         spent = (f"Quota claude/default: measured {current.isoformat()}; week-all weekly: 2% remaining, resets "
                  f"{(current + timedelta(days=1)).isoformat()}")
-        for lines in ([f"Quota claude/default: no plan limits (no reading)", spent],
-                      [spent, f"Quota claude/default: no plan limits (no reading)"]):
-            with self.subTest(order=lines[0][:30]):
-                self.assertEqual(quota_probe.quota_state(lines, "claude", current=current), "ok")
-                self.assertNotIn("claude", out_from(lines, current, {"claude": {"default"}}))
         # One snapshot for both: an unconfirmed Claude install with two labels and one depleted reading is not out.
         expected = {"claude": {"default", "work"}}
         with patch.object(quota_probe, "canonical_config", side_effect=lambda **kw: {
@@ -507,32 +448,6 @@ class SameFamilyFallbackTest(unittest.TestCase):
             self.assertEqual(set(quota_probe.canonical_config()), {"codex", "agy"})
             self.assertEqual(quota_probe.configured_labels(strict=True),
                              {"codex": {"default"}, "antigravity": {"default"}})
-        # A strict read takes a cache of the wrong shape as a failure; a status read still takes it as no reading.
-        with patch.object(quota_probe, "read_json", return_value={"codex": []}):
-            self.assertEqual(quota_probe.read_cache(None), {})
-            with self.assertRaises(ValueError):
-                quota_probe.read_cache(None, strict=True)
-        # Round-10 review of PR 418: a cache that breaks what the parser guarantees (Claude: one `session` and one
-        # `week-all`; Codex: one pool per window) is contradictory, so a strict read refuses it; legitimate repeats
-        # (Claude `week-model`, Codex's 5h and weekly pools, Antigravity buckets) stay valid.
-        later = "2999-01-01T00:00:00Z"
-        def entry(agent, groups):
-            return {agent: {"default": {"measured": "2026-01-01T00:00:00Z", "source": quota_probe.SOURCES[agent],
-                                        "groups": [{"name": n, "window": w, "remaining_fraction": f, "reset_time": later}
-                                                   for n, w, f in groups]}}}
-        for bad in (entry("claude", [("week-all", "weekly", .05), ("week-all", "weekly", .9)]),
-                    entry("claude", [("session", "5h", .05), ("session", "5h", .9)]),
-                    entry("codex", [("codex", "weekly", .05), ("codex", "weekly", .9)])):
-            with self.subTest(bad=bad), patch.object(quota_probe, "read_json", return_value=bad):
-                self.assertEqual(quota_probe.read_cache(None), {})
-                with self.assertRaises(ValueError):
-                    quota_probe.read_cache(None, strict=True)
-        for good in (entry("claude", [("session", "5h", .5), ("week-all", "weekly", .5),
-                                      ("week-model", "weekly", .5), ("week-model", "weekly", .4)]),
-                     entry("codex", [("codex", "5h", .05), ("codex", "weekly", .9)]),
-                     entry("agy", [("gemini", "weekly", .05), ("gemini", "weekly", .9)])):
-            with self.subTest(good=good), patch.object(quota_probe, "read_json", return_value=good):
-                self.assertEqual(quota_probe.read_cache(None, strict=True), good)
 
     def test_a_weekly_floor_suffix_neither_hides_nor_creates_evidence(self):
         iso = self.iso
@@ -546,15 +461,13 @@ class SameFamilyFallbackTest(unittest.TestCase):
     def test_the_fallback_runs_whatever_routing_picks(self):
         from datetime import timedelta
         import data_root
-        from decision_matrix import recorded_quota_drop, with_recorded_quota
 
-        # Codex has a recorded quota failure but no live quota evidence.
+        # An earlier run ended on quota, but no live reply says that Codex is out.
         stamp = self.iso(timedelta(minutes=-1))
         data_root.write_data("ledger.jsonl", "\n".join(map(json.dumps, (
             {"event": "start", "id": "synthetic", "agent": "codex", "model": "gpt-6.2-sol", "ts": stamp},
             {"event": "finish", "id": "synthetic", "outcome": "quota", "ts": stamp},
         ))).encode())
-        self.assertIsNotNone(recorded_quota_drop(with_recorded_quota([]), "codex", "gpt-6.2-sol"))
         self.out = [self.out[1]]
         ok, lines = self.evaluate(families=fam("claude", posted={"codex"}))
         self.assertFalse(ok)
@@ -882,6 +795,9 @@ class OpenLeaseFallbackTest(SameFamilyFallbackTest):
         self.assertTrue(ok, lines)
 
     # The outside-a-lease cases of the parent class do not apply under a lease.
+    def test_a_reset_after_the_last_reply_changes_no_part_of_the_verdict(self):
+        pass
+
     def test_an_enforcer_or_instruction_change_needs_two_models_of_each_kind(self):
         pass
 
@@ -894,13 +810,16 @@ class OpenLeaseFallbackTest(SameFamilyFallbackTest):
     def test_live_evidence_refuses_every_state_it_cannot_read_as_a_success(self):
         pass
 
-    def test_strict_quota_failures_and_the_shared_inventory(self):
+    def test_a_config_that_cannot_be_read_and_the_shared_inventory(self):
         pass
 
     def test_only_positive_evidence_counts_as_out(self):
         pass
 
     def test_a_weekly_floor_suffix_neither_hides_nor_creates_evidence(self):
+        pass
+
+    def test_a_reset_that_passes_while_a_slower_install_answers_proves_nothing(self):
         pass
 
     def test_one_spent_window_is_evidence_as_it_is_for_routing(self):

@@ -75,7 +75,6 @@ class ManifestTest(unittest.TestCase):
             ("PreToolUse", "Write|Edit|MultiEdit|NotebookEdit|Bash|Monitor|Skill|AskUserQuestion", "auto_gate_hook.py", (), 5, None),
             ("PreToolUse", "AskUserQuestion|mcp__ccd_turn__wrap_up", "away_gate_hook.py", (), 5, None),
             ("PreToolUse", "Bash|Monitor", "run_name_gate.py", (), 5, None),
-            ("StopFailure", None, "quota_limit_hook.py", (), 5, None),
         ])
 
     def test_only_the_inventoried_hook_configurations_ship(self):

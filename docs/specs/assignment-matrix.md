@@ -125,7 +125,7 @@ Models per kind of work (the `models` field, `route_pick.py pick --kind`, and qu
 
 `route_pick.py pick --type <type> --level <1-5> [--author <family>] [--coordinator <family>]` in `skills/delegate/scripts/` prints the ordered
 candidates for a task, at most five lines, from the matrix and local state only: an agent whose levels do not contain the
-level is dropped, an agent the host config marks unreachable from this coordinator is dropped, one whose cached quota
+level is dropped, an agent the host config marks unreachable from this coordinator is dropped, one whose live quota
 reading says out of quota is dropped, with `--author` the independent-review rule drops the author's own family, and
 each survivor prints as `<agent> <model> effort=<level> why=<reason>[ reason-required][ quota-fallback]` in preference
 order with the reason for every drop on one short line each. No answer (nothing survives or the matrix is missing) prints `no preference: use the strength table`. It runs no

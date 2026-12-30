@@ -112,10 +112,9 @@ when the canonical host config's `## Reviews` section records
 `- Same-family security fallback: yes (YYYY-MM-DD)` (set in setup; owner decision
 17/11/2026, `review-gate` "Who reviews") and all of these hold
 (docs/specs/afk-per-project.md D): <family> is one of the author families; every other present
-family has positive evidence of being out by the shared quota decision routing uses
-(quota_probe.quota_state through review_route.review_states: a live rate-limit marker, or a
-fresh reading for every configured install (measured no later than now, with every group reset
-still ahead) with a pool its review of that kind would spend below 10%; no reading or a partial
+family has positive evidence of being out from replies its programs give during this command
+(quota_probe.live_evidence and live_out: a reading for every configured install with a pool its
+review of that kind would spend below 10%; a failed reading, no reading or a partial
 one supplies no evidence, and a weekly floor supplies no evidence); and each counted
 marker's second line starts with the exact fallback reviewer line. When an
 enforcer script or instruction file changed, each kind also needs approvals at
@@ -691,12 +690,12 @@ def reviewer_family(second):
 
 def out_families(evidence, text=None, kinds=("code", "security"), source=None):
     """Families shown out for every review kind in `kinds` at every level by live evidence (`quota_probe.live_out`
-    over a `quota_probe.live_evidence` snapshot; routing-resolver.md decision 12): a live rate-limit marker, or a
-    successful reading of every install the config records, taken within 15 minutes, with a pool the review would
+    over a `quota_probe.live_evidence` snapshot; routing-resolver.md decision 12): a live
+    reading of every install the config records, with a pool the review would
     spend below 10%. The merge check does not know the reviewed work's level, so a family counts as out only when it
     is out at every level, for every install and model the row could run (`decision_matrix.py potential`). A
     docs or ui review can route as a code review, so it needs the family out on both routes. Anything else is not
-    out; neither cached quota nor a ledger login or sandbox block supplies live quota evidence."""
+    out; a ledger login or sandbox block supplies no quota evidence."""
     from pathlib import Path
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     import decision_matrix as dm
@@ -773,7 +772,7 @@ def fallback(pr, family, families, files, verdicts_found, markers=None, kinds=("
         if family not in present:
             return False, f"{family} is not a present family"
         others = present - set(families["authors"])
-        out = out_families(quota_probe.live_evidence(), text=machine, kinds=tuple(kinds), source=source)
+        out = out_families(quota_probe.live_evidence(others), text=machine, kinds=tuple(kinds), source=source)
         reachable = sorted(others - out)
         if reachable:
             return False, f"no evidence that {', '.join(reachable)} is out"

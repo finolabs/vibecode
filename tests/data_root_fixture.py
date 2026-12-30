@@ -59,6 +59,7 @@ def account(test, home):
             "from tests.data_root_fixture import account; "
             "role is None or os.environ.__setitem__('FNL_RUN_ROLE', role); "
             f"account(unittest.TestCase(), {str(home)!r}); "
+            f"from tests import quota_fixture; quota_fixture.nested({str(home)!r}); "
             "sys.argv=sys.argv[1:]; runpy.run_path(sys.argv[0],run_name='__main__')")
 
     def run(command, *args, **kwargs):

@@ -350,15 +350,14 @@ def review_kind_arg(value):
     return value
 
 
-def review_pick(args, family, runner, text, source, repo, open_runs):
+def review_pick(args, family, runner, text, source, repo, open_runs, lines, configured):
     """Resolve the requested review first, then rank the install for its effective kind, every step on the one
-    resolver source the standalone router reads (`text`, `source`)."""
+    resolver source the standalone router reads (`text`, `source`) and this start's one set of quota replies."""
     import review_route
     import route_pick
     import review_pr
     requested = args.review_kind
     kinds = review_pr.review_kinds(requested)
-    lines, configured = route_pick.routing_evidence(text)
     authors = args.author
     # --author-model ranks the author family whose model id it is; another author family's rank stays unknown.
     ranks = {author: (rank, True) for author in authors
@@ -374,8 +373,6 @@ def review_pick(args, family, runner, text, source, repo, open_runs):
                                configured=configured, source=source, open_runs=open_runs, repo=repo), None
     if source.state == "matrix" and args.retry:
         sys.exit("ledger: refused: " + route_pick.RETRY_FROM)
-    if route_pick.dm.quota_probe.config():
-        lines = review_route.with_unread_quota(text, source, lines)
     # The router's one answer for this dispatcher: the family, the kind whose route it took and the level it selected
     # (code review B1 of PR 529; review-merge-throughput.md B); nothing below derives them again, and the pick below
     # resolves that kind at that level for the same dispatcher.
@@ -534,14 +531,23 @@ def pick_fields(args):
         import route_pick
         # One resolver snapshot for the routing answer, the review route and the recorded rank (part G2).
         text = route_pick.host_text()
-        probe = dm.quota_probe
-        if (args.agent != "subagent" and runner.startswith(family)
-                and probe._agent(family) in probe.SOURCES and probe.config()):
-            _, unread = route_pick.refresh_quota(text, (runner,), route_pick.routing_evidence(text))
-            if runner in unread and quota_exception is None and probe.config():
-                sys.exit(f"ledger: refused: quota unread; run quota_probe.py read --family {unread[runner]}")
         source = dm.load_source(text)
         repo = route_pick.repository(args.checkout)
+        authors = author if len(args.author) == 1 else args.author or None
+        if args.kind == "review":
+            import review_route
+            installs = review_route.quota_installs(text, source)
+        elif args.retry_from:
+            installs = dm.recorded_installs(text, source)
+        else:
+            installs = route_pick.quota_candidates(text, args.work_type, args.level, dict(
+                kind=routed, shape=args.shape if kind == "implement" else None, source=source, author=authors,
+                retry=bool(args.retry), dispatcher=args.coordinator, repo=repo, ui=False))
+        # The coordinator's own installs are asked beside them for the low-quota notice.
+        lines, configured = dm.live_quota([runner, *installs], (args.coordinator or "claude",), args.named)
+        unread = dm.unread_drop(lines, runner)
+        if unread:
+            sys.exit(f"ledger: refused: {runner}: {unread}; start again to ask again")
         local = dm.local_gateway(source.data, runner)
 
         @cache
@@ -553,7 +559,8 @@ def pick_fields(args):
             return counts
 
         if args.kind == "review":
-            result, assignment = review_pick(args, family, runner, text, source, repo, open_runs)
+            result, assignment = review_pick(args, family, runner, text, source, repo, open_runs, lines,
+                                             configured)
             if args.agent == "subagent":
                 query.update(kind=assignment.effective + "-review", review_kind=args.review_kind,
                              requested_level=args.level, selected_level=assignment.selected, nearest_level=False,
@@ -569,8 +576,6 @@ def pick_fields(args):
                 if assignment.run:
                     query["selected_effort"] = assignment.run.effort
         else:
-            authors = author if len(args.author) == 1 else args.author or None
-            lines, configured = route_pick.routing_evidence(text)
             result = route_pick.pick(text, args.work_type, args.level, author=authors,
                                      quota_lines=lines, configured=configured, dispatcher=args.coordinator, kind=routed,
                                      retry=bool(args.retry), author_model=args.author_model,
@@ -1057,9 +1062,18 @@ def cmd_finish(args):
             if folder is not None and isinstance(error, folder):
                 sys.exit("ledger: log refused; " + str(error))
             sys.exit(LOG_REFUSED)
+    if not args.retro:
+        starts, finishes = reader_load()[:2]
+        if args.id in starts and args.id not in finishes:
+            finish_snapshot(starts[args.id])  # asked before the lock; the finish reuses this process's reply
     with finish_lock():
         finish_locked(args, status, thread, text)
     spawn_cleanup(args.checkout)
+
+
+def finish_snapshot(start):
+    from review_route import dispatch_family
+    return quota_snapshot(dispatch_family(start), start.get("install"), start.get("model"))
 
 
 def verified_head(dispatch, checkout, start, head=None):
@@ -1168,10 +1182,9 @@ def finish_locked(args, status, thread=None, text=None):
         bound = {"head": args.head, "agent": starts[args.id]["agent"]}
     else:
         bound = {"reviewed_head": args.head}
-    # A --retro finish is written after the fact, so the cache says nothing about the run's end.
+    # A --retro finish is written after the fact, so a reading says nothing about the run's end.
     evidence = finish_evidence(start, actual)
-    from review_route import dispatch_family
-    snapshot = None if args.retro else quota_snapshot(dispatch_family(start), start.get("install"), start.get("model"))
+    snapshot = None if args.retro else finish_snapshot(start)
     append({
         **extra,
         **bound,
@@ -1816,7 +1829,7 @@ DISPLAY_MODEL = re.compile(r"[a-z0-9][a-z0-9.\[\]-]{0,63}")
 QUOTA_FAMILY = {"claude": "claude", "claude-session": "claude", "subagent": "claude", "codex": "codex",
                 "antigravity": "agy", "zcode": "zcode"}
 QUOTA_WINDOWS = {"5h": timedelta(hours=5), "weekly": timedelta(days=7)}
-QUOTA_SLACK = timedelta(minutes=15)  # the quota cache's freshness bound past one window
+QUOTA_SLACK = timedelta(minutes=15)  # how far a reset may lie past one window
 QUOTA_START_AGE = timedelta(minutes=30)  # a start reading older than this says nothing about the start
 RESET_TOLERANCE = 120  # seconds two readings of one pool's reset may differ and still be one window
 MAX_REWORK_READ = 999
@@ -2014,7 +2027,7 @@ def quota_account(family, install):
 
 
 def quota_labels(family, account):
-    """The quota cache labels one account may be stored under, in lookup order. A named Codex install reads only its
+    """The quota config labels one account may be recorded under, in lookup order. A named Codex install reads only its
     own key, never the default login's (`review_route.install_labels`, codex-installs.md)."""
     if family == "codex":
         if account == "default":
@@ -2042,14 +2055,13 @@ def claude_label_owners(label):
     return owners
 
 
-def claude_label_owned(account, labels, entries, qp):
+def claude_label_owned(account, labels, known):
     """True when the one label a Claude account found binds to that account alone. A label can be two installs'
     alias (`claudealt` is install `claudealt`'s full name and install `claudeclaudealt`'s short one): it is
-    ambiguous when this account's other label, or another owner's other label, is recorded in the quota config or
-    the cache. The default account's labels (`default`, `claude`) bind only to it: install `claudedefault` never
-    reads the default login's reading. A config that cannot be read raises, so the caller omits the snapshot."""
-    known = set(entries) | set(qp.configured_labels(strict=True).get("claude", ()))
-    label = next(item for item in labels if item in entries)
+    ambiguous when this account's other label, or another owner's other label, is recorded in the quota config.
+    The default account's labels (`default`, `claude`) bind only to it: install `claudedefault` never
+    reads the default login's reading."""
+    label = next(item for item in labels if item in known)
     if account != "claude" and label in quota_labels("claude", "claude"):
         return False  # the default account always exists, so its own labels never bind another install
     if any(other in known for other in labels if other != label):
@@ -2061,41 +2073,24 @@ def claude_label_owned(account, labels, entries, qp):
 
 
 def low_coordinator_quota(coordinator):
-    """Use the coordinator family's cached pools and rate-limit marker without probing."""
+    """Whether a live reading of the coordinator family's installs is below a limit."""
     agent = QUOTA_FAMILY.get(coordinator)
-    if agent is None:
-        return False
     try:
         import quota_probe as qp
-        current = qp.now()
-        with qp.state_folder(read_only=True) as folder:
-            cache = qp.read_cache(folder)
-            settings = qp.machine_settings.load(canonical_only=True)
-            threshold = qp.machine_settings.quota_threshold(settings)
-            floors = qp.weekly_floors(settings, environment=False)
-            for label, entry in cache.get(agent, {}).items():
-                floor = floors.get(f"{agent}/{label}")
-                if qp.fresh(entry, current) and any(
-                    qp.exact_percent(pool["remaining_fraction"]) < qp.routing_limit(pool["window"], threshold, floor)
-                    for pool in entry["groups"]
-                ):
-                    return True
-            marked = qp.limit_markers(folder).get(agent)
-            if marked:
-                try:
-                    backoffs = qp.read_json(folder, "backoff.json")
-                except FileNotFoundError:
-                    backoffs = {}
-                return qp.limited_until(agent, marked, cache, current, backoffs) is not None
+        labels = qp.config().get(agent, {}).get("configs", ())
+        threshold, floors = qp.machine_settings.quota_threshold(), qp.weekly_floors()
+        return any(qp.exact_percent(pool["remaining_fraction"])
+                   < qp.routing_limit(pool["window"], threshold, floors.get(f"{agent}/{label}"))
+                   for (_, label), reply in qp.read_installs((agent, label) for label in labels).items()
+                   for pool in reply.groups)
     except Exception:
-        pass
-    return False
+        return False
 
 
 def quota_snapshot(agent, install, model):
-    """The cached quota reading of the install a dispatch spends: `{"measured", "pools"}` with each `5h` or `weekly`
-    pool's remaining fraction and reset time, re-serialized. Reads the cache only, runs nothing; None when there is
-    no single reading for the account, and on any error."""
+    """The live reading of the install a dispatch spends, for the record only: `{"measured", "pools"}` with each `5h`
+    or `weekly` pool's remaining fraction and reset time, re-serialized. None when there is no single recorded install
+    for the account, no reading, and on any error. A config that cannot be read leaves it out."""
     try:
         family = QUOTA_FAMILY.get(agent)
         if family is None:
@@ -2103,17 +2098,15 @@ def quota_snapshot(agent, install, model):
         import quota_probe as qp
         account = quota_account(family, install)
         labels = quota_labels(family, account)
-        with qp.state_folder(read_only=True) as folder:
-            cache = qp.read_cache(folder)
-        entries = cache.get(family) or {}
-        found = [entries[label] for label in labels if label in entries]
+        recorded = qp.canonical_config(inventory=True, strict=True).get(family, {}).get("configs", {})
+        found = [label for label in labels if label in recorded]
         if len(found) != 1:
             return None  # none, or two labels of one account with no way to tell which is current
-        if family == "claude" and not claude_label_owned(account, labels, entries, qp):
+        if family == "claude" and not claude_label_owned(account, labels, set(recorded)):
             return None
-        entry = found[0]
+        reply = qp.read_installs([(family, found[0])])[family, found[0]]
         best = {}
-        for item in entry["groups"]:
+        for item in reply.groups:
             window, fraction = item["window"], item["remaining_fraction"]
             if window not in QUOTA_WINDOWS or item["name"] not in qp.NAMES[family]:
                 continue
@@ -2125,7 +2118,7 @@ def quota_snapshot(agent, install, model):
                 best[key] = (fraction, reset)
         if not best:
             return None
-        return {"measured": qp.stamp(qp.timestamp(entry["measured"])),
+        return {"measured": qp.stamp(qp.timestamp(reply.measured).replace(microsecond=0)),  # as `ts`, which follows it
                 "pools": {key: {"remaining": fraction, "reset": qp.stamp(reset)}
                           for key, (fraction, reset) in sorted(best.items())}}
     except Exception:
@@ -3255,7 +3248,7 @@ def build_parser(*, full_start_help=False):
     f.add_argument("--blocked-by", choices=BLOCKED_BY,
                    help="with --outcome blocked, the same as --cause; routing keeps the install out for a while")
     f.add_argument("--ended-on-quota", action="store_true",
-                   help="the accepted or rejected run also hit its quota; routing keeps the install out")
+                   help="the accepted or rejected run also hit its quota; a record only, routing never reads it")
     f.add_argument("--rework-rounds", type=int, default=0)
     f.add_argument("--tests", default="not-run", choices=TESTS)
     f.add_argument("--note", default="")

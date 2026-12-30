@@ -7,9 +7,9 @@ The agent passes preview tokens and digests between commands. Never ask the user
 Every question follows [interview.md](../interview.md): native question tool, neutral approvals, explicit yes; fallback only as stated there (advisory, agent judgment).
 
 Ask as a separate consent, with neutral Yes and No, none preselected or recommended: "Let this plugin check your AI usage limits before sharing work with helpers?"
-Yes: After approval of the configuration preview, save the local quota opt-in. When about to hand off work, read limits older than 15 minutes using agy, claude or codex; those programs contact their providers with your accounts. For Codex, first look for the limits in its own recent session files, keeping only the limit numbers and their time. The plugin sends nothing about you.
+Yes: After approval of the configuration preview, save the local quota opt-in. Each time work is routed or handed off, ask agy, claude or codex for the current limits; those programs contact their providers with your accounts. The plugin sends nothing about you.
 No: Leave usage checks off; ask later.
-Undo: Preview --off and approve it, or use FNL_QUOTA_PROBE=off. FNL_QUOTA_FEED=off stops only the Codex session files.
+Undo: Preview --off and approve it, or use FNL_QUOTA_PROBE=off.
 Choices: "Yes, enable usage checks" / "No, leave checks off".
 For Claude add:
 "The probe starts each Claude Code install with its usual configuration; the default install runs without `CLAUDE_CONFIG_DIR` and listed extra folders with it set; its hooks, plugins and servers run." A default or timeout is not consent; a No leaves probing off. Asking is advisory (agent judgment).
@@ -23,7 +23,7 @@ With probing on, an install missing from quota settings gets no reading. Routing
 Ask no threshold question. Without one the preview keeps the current routing threshold or saves 5% in `quota_probe.reserve`; show it in the preview. If the user asks for a different threshold in plain words, pass `--threshold <percent>` (5 to 95).
 If they ask to keep some quota for one account, such as “keep 15% for my work account”, match the account to the preview and pass `--weekly-floor <family>/<label>=<percent>` yourself (5 to 95); the script accepts recorded installs only. Show the resulting threshold for each account before the save question. Implementation and review routing both apply these settings.
 
-Applying a new section drops the cached readings and backoff of every install whose label it removes or points at another folder. Show the selected command names and config folders, then ask for approval to save the quota configuration.
+Show the selected command names and config folders, then ask for approval to save the quota configuration.
 Yes: Apply the stored plan to the canonical quota configuration, saving the selected commands and installs. Saving runs no usage command; later checks contact their providers.
 No: Leave the saved settings unchanged; ask later with a new plan.
 Undo: Preview --off and approve it.
@@ -31,6 +31,6 @@ Choices: "Save quota settings" / "No, leave settings unchanged".
 The preview saves its plan, creation time and digest privately in `<data root>/state/quota/preview.json` (mode 0600).
 Apply only that stored preview with `quota_setup.py apply --digest <full Digest> --yes`; a successful apply removes it. The script refuses previews older than 60 minutes and enforces the digest, current host content, canonical root, owner/mode/ancestor checks and folder validation. Setup runs no usage command. Each probe finds the selected command on PATH and checks it before launch. To withdraw, preview `--off` and confirm its apply the same way.
 
-Enforcers: the on-demand reader enforces the separate opt-in, the 15-minute minimum age and backoff; `FNL_QUOTA_PROBE=off` disables it. It also checks the Codex session files it opens (owner, links, folder modes, age) and starts the program when they give no reading; `FNL_QUOTA_FEED=off` skips them. Before routing the coordinator runs `quota_probe.py read --family <agy|claude|codex>`; with neither cache nor backoff the first reading starts at once. The command reserves a 30-minute retry before invoking each install and waits for its own commands. Hooks start no reading.
+Enforcers: the reader enforces the separate opt-in; `FNL_QUOTA_PROBE=off` disables it. Each routing or dispatch command asks the installs it considers when it runs, side by side, and waits for the slowest. No quota number is kept for a later command. Hooks start no reading.
 The context probe (`context_snapshot.py probe` in `tidy`, reading the current session's size on request) uses the same PATH lookup and executable checks for the Claude Code and Codex families enabled here.
-Claude Code alone has a StopFailure hook that records only the family and time of an exact `rate_limit` error when probing is on; this advisory marker is overridden by a newer successful reading and the user's statement wins. Scan and Check show cached readings, not runtime proof.
+Scan and Check read live too, and their numbers hold for that moment only.

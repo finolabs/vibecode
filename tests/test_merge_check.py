@@ -632,7 +632,7 @@ class VersionFlowTest(unittest.TestCase):
                                      author_evidence=lambda *_, **_kw: (("codex",), {}), route=route_rows,
                                      at_pull_request_head=lambda *_: True),
                       patch.object(review_route.review_pr, "gh", self.repo.gh),
-                      patch.object(review_route.quota_probe, "routing_evidence", return_value=([], {}))):
+                      patch.object(review_route.dm, "live_quota", return_value=([], {}))):
                     code = review_route.main(["--pr", "1", "--repo", self.repo.slug, "--base", self.repo.base])
                 self.assertEqual(code, 0, out.getvalue())
                 self.assertEqual({line.split()[-1] for line in out.getvalue().splitlines()}, expected)

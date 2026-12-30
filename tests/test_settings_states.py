@@ -195,7 +195,6 @@ class SettingsStatesE2a(E2aRoot):
 
 """E2b source states at the reader wrappers (settings-file.md parts 5 and 8.3)."""
 # select-tests: reads tests/fixtures/settings/
-import copy
 import hashlib
 import json
 import os
@@ -427,38 +426,6 @@ class E2bStates(unittest.TestCase):
             after, converted_notices = afk.read_settings()
             self.assertEqual(afk.digest(before), afk.digest(after))
             self.assertEqual(notices, converted_notices)
-
-    def test_e2b_routing_evidence_discards_out_captured_before_rebind(self):
-        current = qp.timestamp("2026-12-01T00:10:00Z")
-        cached = {"claude": {"claudealt": {
-            "measured": qp.stamp(current), "source": "claude-usage",
-            "groups": [qp.group("week-all", "weekly", 0.01, qp.stamp(current + qp.timedelta(days=1)))],
-        }}}
-        self.host.write_text(MARKER)
-        self.write({**HEADER, "quota_probe": QUOTA})
-        with qp.state_folder(create=True) as folder:
-            qp.write_json(folder, "quota.json", cached)
-        real_read = qp.read_cache
-
-        def publish_after_capture(*args, **kwargs):
-            old = real_read(*args, **kwargs)
-            rebound = copy.deepcopy(QUOTA)
-            rebound["claude_configs"][0]["folder"] = "/opt/synthetic/new"
-            rebound["changed"] = "2026-12-01T00:10:00.123456Z"
-            replacement = self.root / "next.json"
-            replacement.write_text(json.dumps({**HEADER, "quota_probe": rebound}))
-            replacement.chmod(0o600)
-            os.replace(replacement, self.file)
-            return old
-
-        with mock.patch.object(settings, "_TEST_JSON_PATH", True), mock.patch.object(qp, "now", return_value=current):
-            lines, labels = qp.routing_evidence(environment=False)
-            self.assertEqual(qp.quota_state(lines, "claude", configured=labels["claude"]), "out")
-            with mock.patch.object(qp, "read_cache", side_effect=publish_after_capture):
-                lines, labels = qp.routing_evidence(environment=False)
-            self.assertEqual(labels["claude"], {"claudealt"})
-            self.assertEqual(qp.config()["claude"]["configs"], {"claudealt": "/opt/synthetic/new"})
-            self.assertEqual(qp.quota_state(lines, "claude", configured=labels["claude"]), "unknown")
 
 
 """E2c-1 reader states (settings-file.md parts 5 and 8.3 item 4)."""

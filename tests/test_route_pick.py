@@ -129,7 +129,7 @@ class PickTest(RoutePickTestCase):
                 import data_root
                 with mock.patch.object(data_root, 'read_data', return_value=raw), \
                         mock.patch.object(dm.quota_probe, 'now', return_value=current):
-                    lines = dm.with_recorded_quota([])
+                    lines = dm.recent_blocks()
                 pick = route.pick(MACHINE + MATRIX, 'frontend', 3, quota_lines=lines)
                 self.assertEqual(pick.survivors[0][0], expected)
                 self.assertEqual(('claude', 'recent run blocked (login)') in pick.drops, expected == 'claudealt')
@@ -163,7 +163,7 @@ class PickTest(RoutePickTestCase):
                 with data_root.data_folder("state/sandbox-self-test", create=True, private=True) as folder:
                     data_root.atomic_write(folder, f"{label}.{suffix}", json.dumps(record).encode())
                     with mock.patch.object(dm.quota_probe, "now", return_value=current):
-                        self.assertEqual(dm.recent_block_drop(dm.with_recorded_quota([]), "claude"),
+                        self.assertEqual(dm.recent_block_drop(dm.recent_blocks(), "claude"),
                                          None if clears else f"recent run blocked ({cause})")
                     os.unlink(f"{label}.{suffix}", dir_fd=folder)
 
@@ -287,7 +287,7 @@ class PickTest(RoutePickTestCase):
             output = io.StringIO()
             with self.subTest(quota=quota, want=want), contextlib.redirect_stdout(output), \
                     mock.patch.object(self.rp, "host_text", return_value=host(matrix)), \
-                    mock.patch.object(self.rp, "routing_evidence", return_value=(quota, {})):
+                    mock.patch.object(self.rp.dm, "live_quota", return_value=(quota, {})):
                 self.assertEqual(self.rp.main(argv), 0)
                 offered = [line.split()[0] for line in output.getvalue().splitlines()
                            if line.startswith(("codex ", "codexalt "))]
@@ -306,14 +306,6 @@ class PickTest(RoutePickTestCase):
         self.assertEqual(self.rp.install_labels("claude"), ("default", "claude"))
         self.assertEqual(self.rp.install_labels("claudealt"), ("alt", "claudealt"))
         self.assertIsNone(self.rp.install_labels("antigravity"))
-
-    def test_a_rate_limit_marker_covers_every_claude_install(self):
-        now = datetime.now(timezone.utc)
-        marked = (now - timedelta(minutes=5)).strftime("%Y-%m-%dT%H:%M:%SZ")
-        until = (now + timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
-        result = self.pick(quota=[f"Quota claude: rate-limit marker {marked}; out of quota until {until} (advisory)"])
-        self.assertEqual(result.survivors, [("codex", None)])
-        self.assertEqual(result.drops, [("claude", "out of quota"), ("claudealt", "out of quota")])
 
     def test_the_dispatching_coordinator_decides_reachability(self):
         for own, kept in (("codex", True), ("claude", False), (None, False)):
@@ -386,7 +378,7 @@ class PickTest(RoutePickTestCase):
         with mock.patch.object(subprocess, "run", guard), mock.patch.object(subprocess, "Popen", guard), \
                 mock.patch.object(os, "system", guard), mock.patch.object(socket, "socket", guard), \
                 mock.patch.object(self.rp, "host_text", return_value=host()), \
-                mock.patch.object(self.rp, "routing_evidence", return_value=([], {})):
+                mock.patch.object(self.rp.dm, "live_quota", return_value=([], {})):
             output = io.StringIO()
             with contextlib.redirect_stdout(output):
                 code = self.rp.main(["pick", "--type", "frontend", "--level", "3"])
@@ -567,7 +559,7 @@ class ModelsTest(RoutePickTestCase):
 
     def test_pick_without_type_runs_from_the_command_line(self):
         with mock.patch.object(self.rp, "host_text", return_value=host(OWNER)), \
-                mock.patch.object(self.rp, "routing_evidence", return_value=(agy(claude_gpt=3, gemini=60), {})):
+                mock.patch.object(self.rp.dm, "live_quota", return_value=(agy(claude_gpt=3, gemini=60), {})):
             output = io.StringIO()
             with contextlib.redirect_stdout(output):
                 code = self.rp.main(["pick", "--kind", "security-review", "--level", "3"])
@@ -587,12 +579,6 @@ class ModelsTest(RoutePickTestCase):
         # With no rule, quota is judged on the model the line prints (the advisor cell, Neon, in the gemini pool).
         self.assertIn("drop antigravity: out of quota", self.lines("advisor", quota=agy(claude_gpt=60, gemini=2)))
         self.assertIn("antigravity default", self.lines("advisor", quota=agy(claude_gpt=2, gemini=60)))
-
-    def test_rate_limit_marker_drops_whatever_the_pools_say(self):
-        now = datetime.now(timezone.utc)
-        marker = (f"Quota agy: rate-limit marker {stamp(now - timedelta(minutes=5))}; "
-                  f"out of quota until {stamp(now + timedelta(hours=1))} (advisory)")
-        self.assertIn("drop antigravity: out of quota", self.lines("security-review", quota=[marker] + agy(claude_gpt=60, gemini=60)))
 
     def test_then_never_applies_to_other_families(self):
         matrix = ("## Assignment matrix\n\n- Consent: yes (2026-11-14)\n- Judge: host\n"
@@ -757,7 +743,7 @@ class ModelsTest(RoutePickTestCase):
 
     def test_mechanical_kind_runs_from_the_command_line(self):
         with mock.patch.object(self.rp, "host_text", return_value=host(OWNER)), \
-                mock.patch.object(self.rp, "routing_evidence", return_value=([], {})):
+                mock.patch.object(self.rp.dm, "live_quota", return_value=([], {})):
             output = io.StringIO()
             with contextlib.redirect_stdout(output):
                 code = self.rp.main(["pick", "--kind", "mechanical", "--level", "1"])
@@ -924,7 +910,7 @@ class PlanKindTest(RoutePickTestCase):
 
     def test_command_line_accepts_plan(self):
         with mock.patch.object(self.rp, "host_text", return_value=host(PLAN)), \
-                mock.patch.object(self.rp, "routing_evidence", return_value=([], {})):
+                mock.patch.object(self.rp.dm, "live_quota", return_value=([], {})):
             output = io.StringIO()
             with contextlib.redirect_stdout(output):
                 code = self.rp.main(["pick", "--kind", "plan", "--level", "4"])

@@ -1647,9 +1647,9 @@ def discover():
         fcntl.flock(folder, fcntl.LOCK_SH | fcntl.LOCK_NB)
         _, text, _, source = state_of(folder)
         snap = settings.snapshot_for(text)
-        quota = dm.quota_probe.status_lines(snap=snap, environment=False)
-        if quota == ["Quota: unverified (no reading)."]:
-            quota = []
+    probe = dm.quota_probe
+    quota = probe.reply_lines(probe.read_installs((agent, label) for agent, entry in probe.config(snap).items()
+                                                  for label in entry['configs']), snap)
     picked = choices(snap)
     allowed = dm.host_allowed(text)
     filed = (source.data or {}).get('installs', {}) if source.state == 'matrix' else {}

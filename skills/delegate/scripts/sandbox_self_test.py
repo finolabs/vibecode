@@ -237,7 +237,6 @@ def renew(sandbox, launch, outside, *, label, deadline):
         passed = verdict(reply) is None
         if passed:
             record_login(folder, label)
-            quota_probe.end_shape_wait(label or 'default', sandbox.config)
         return passed
 
 
@@ -257,8 +256,6 @@ def check(sandbox, launch, inside, outside):
                 dr.atomic_write(folder, label + '.json', json.dumps(record).encode())
             if renewed:
                 record_login(folder, label)
-        if cause is None or renewed:
-            quota_probe.end_shape_wait(label or 'default', sandbox.config)
     if cause is not None:
         raise sandbox_policy.Unavailable(cause)
     return label

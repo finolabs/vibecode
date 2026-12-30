@@ -10,7 +10,7 @@ An extra Claude Code install (a command such as `claudealt`: a shell function th
 
 Treat `codex<suffix>` exactly as `claude<suffix>` is treated, nothing more.
 
-One install per family (owner decision, 08/12/2026, replacing quota-based spreading of 07/12/2026). See [Choose one install per family](../../skills/delegate/references/parallel-dispatch.md#choose-one-install-per-family). `route_pick.py` uses the resolver's eligible order after role precedence, with a fresh 5-hour window with quota left first among equals when the other fresh reading has no such window. `ledger.py start` enforces the survivor set.
+One install per family (owner decision, 08/12/2026, replacing quota-based spreading of 07/12/2026). See [Choose one install per family](../../skills/delegate/references/parallel-dispatch.md#choose-one-install-per-family). `route_pick.py` uses the resolver's eligible order after role precedence, with a 5-hour window with quota left first among equals when the other live reading has no such window. `ledger.py start` enforces the survivor set.
 
 ## Acceptance
 
@@ -46,7 +46,7 @@ No new command, network call, stored field or hook. The default install keeps wo
 The Codex code and security reviews of PR 420 asked for these, now part of the acceptance:
 
 - One key per install: the default Codex home is exactly `~/.codex` (checked with no-follow, so a symlink is refused) under the label `default`, and no other label names it; `codex` reads `Quota codex/default`, `codex<suffix>` reads `Quota codex/<suffix>`, and `codexdefault` reads nothing. Claude keys keep their earlier form.
-- Removed or rebound installs: `quota_setup.py apply` deletes the cached readings and backoff of every label it removes or points at another folder, and any in-flight reading; a reading in flight rechecks the recorded installs before it writes; `read --family` prunes labels that are no longer recorded before it reserves or writes, so the four-install cap never discards the cache; `status` lists only recorded installs. No path, digest or account id is stored.
+- Removed or rebound installs: readings are never stored, so a removed or rebound label leaves none behind; `status` lists only recorded installs. No path, digest or account id is stored.
 - Evidence for every install: `status` lists a recorded Claude or Codex install with no reading as `unverified (no reading)`, and `review_route.py` counts a family as out only when every recorded install has a fresh depleted reading (`merge_check.py` already did).
 - A reading checks only its own folder: one broken extra folder no longer fails the other installs; the count and labels of the whole map are still checked when the section is read.
 - Legacy rows: a `## Delegate environment` row `- codex: CODEX_HOME` (which once passed the variable through unchecked) no longer makes the section invalid for every family; for Codex it now selects the inherited folder through the checked `--codex-home` form, and other families ignore it. A `## Quota probe` section with no `Codex home` lines still reads as the default home alone.
@@ -54,8 +54,8 @@ The Codex code and security reviews of PR 420 asked for these, now part of the a
 ## Review round 2 (01/12/2026)
 
 - Review routing with a matrix in force: a Claude or Codex family reviews only through its own matrix lines that fit the level, and is available when one of them has quota on its own install; a healthy default home with no matrix line never makes Codex available (`review_route.review_blocked`, which now holds the per-install key mapping `route_pick` uses).
-- Setup and readings: `apply` drops the readings of removed or rebound labels before it publishes the new section, under the state lock every cache writer takes, and a failed invalidation leaves the section unchanged; a reading in flight keeps its reservation until its child exits and stores nothing for an install that changed.
-- One coherent view: `quota_probe.status_snapshot()` reads the recorded installs before and after the cache and returns nothing as evidence when they differ; `merge_check.py`'s same-family fallback takes its lines and recorded installs from that one snapshot.
+- Setup and readings: `apply` drops what is known of removed or rebound labels (`installs.json`) before it publishes the new section, under the state lock, and a failed invalidation leaves the section unchanged; a reply that arrives for an install that changed counts as `off` and stores nothing.
+- One coherent view: `merge_check.py`'s same-family fallback takes the recorded installs and their live replies from one call, `quota_probe.live_evidence()`.
 - A missing default folder no longer fails the listed extras; the same folder under two spellings is one install (a later label naming an earlier one's folder is refused); a symlink at `~/.codex` itself is refused.
 - Names: a Codex suffix is 1 to 20 characters, the length of a quota label, so every Codex helper has its own quota key.
 - The session-start quota word is per recorded install: the family is `out` only when every recorded install is out.
@@ -64,11 +64,11 @@ The Codex code and security reviews of PR 420 asked for these, now part of the a
 
 ## Review round 3 and the routing resolver (01/12/2026)
 
-PR 418's routing resolver (`quota_probe.quota_state`, `docs/specs/routing-resolver.md`) merged first, so this pull request takes it as the one quota decision and drops its own (`status_snapshot`, the `quota_view` and `session_start` changes, the merge-check changes). The same-family fallback needs a live successful reading of every expected install from the last 15 minutes, read after the host config last changed, so a rebound home's older reading is no evidence there. This pull request keeps install identity and lifecycle:
+PR 418's routing resolver (`quota_probe.quota_state`, `docs/specs/routing-resolver.md`) merged first, so this pull request takes it as the one quota decision and drops its own (`status_snapshot`, the `quota_view` and `session_start` changes, the merge-check changes). The same-family fallback needs a live reading of every expected install during the merge check, so a rebound home's older reading cannot count. This pull request keeps install identity and lifecycle:
 
 - Keys: `review_route.install_labels` maps `codex` to `default` and `codex<suffix>` to `<suffix>` beside the Claude mapping; `codexdefault` is reserved.
 - Review eligibility: with a matrix in force, a Claude or Codex family is judged only on its matrix lines that fit the level; with none, it is out, so family selection and the follow-up picker agree.
-- Launch admission: each reading's process starts inside the state lock, after the reservation and the recorded installs are checked again; setup apply takes the same lock while it invalidates and publishes, so a withdrawal or rebind applied before the launch starts no process, and a result for an install that changed is never stored.
-- SessionStart reads the recorded installs, the cache and the status lines under a shared lock, so a setup change cannot pair a rebound install with its previous home's reading.
+- Launch admission: each reading's process starts inside the state lock, after the recorded installs are checked again; setup apply takes the same lock while it invalidates and publishes, so a withdrawal or rebind applied before the launch starts no process, and a result for an install that changed is never stored.
+- SessionStart shows no quota, so a setup change cannot pair a rebound install with its previous home's reading.
 - Folder identities come from folders that pass the no-follow checks; a missing or broken folder names no install and never fails another one, at setup or at read time.
 

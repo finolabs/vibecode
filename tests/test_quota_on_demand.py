@@ -1,249 +1,305 @@
-"""Synthetic on-demand and StopFailure acceptance.
-
-The StopFailure payload fixture is NOT verified against a live Claude Code event.
-Capture and compare a real event before release; these tests pin the assumed shape.
-"""
+"""Every quota decision rests on replies received during the same command: synthetic homes and fake programs only."""
+import contextlib
 import io
-import importlib.util
 import json
-import multiprocessing
 import os
 from pathlib import Path
-import signal
 import stat
+import subprocess
 import sys
+import threading
 import time
 import unittest
+from datetime import datetime, timedelta, timezone
 from unittest import mock
 
+from tests import quota_fixture
 from tests import test_quota_probe as tq
 
 qp, dr = tq.qp, tq.dr
-ROOT, MEASURED = tq.ROOT, tq.MEASURED
+ROOT = tq.ROOT
+NO_USAGE_LINES = "API billing"
+
+
+def claude_reply(session=17, week=10, *, text=None, turns=0):
+    """One `/usage` reply; `session` and `week` are used percents, `text` replaces the usage lines."""
+    current = datetime.now(timezone.utc)
+
+    def line(name, used, delta):
+        reset = current + delta
+        return (f"Current {name}: {used}% used · resets {tq.month(reset)} {reset.day} at "
+                f"{reset.hour % 12 or 12}:{reset.minute:02d}{'am' if reset.hour < 12 else 'pm'} (UTC)")
+    if text is None:
+        text = "\n".join((line("session", session, timedelta(hours=2)), line("week (all models)", week, timedelta(days=3)),
+                          line("week (Fable)", week, timedelta(days=3))))
+    return json.dumps({"type": "result", "subtype": "success", "is_error": False, "num_turns": turns,
+                       "total_cost_usd": 0, "result": text}).encode()
+
+
+def codex_reply(five=17, week=10):
+    current = time.time()
+    return json.dumps({"id": 2, "result": {"rateLimits": {
+        "primary": {"usedPercent": five, "windowDurationMins": 300, "resetsAt": int(current + 7200)},
+        "secondary": {"usedPercent": week, "windowDurationMins": 10080, "resetsAt": int(current + 3 * 86400)}}}}).encode()
 
 
 class OnDemandTest(unittest.TestCase):
-    setUp = tq.QuotaTest.setUp
     fake = tq.QuotaTest.fake
     configure = tq.QuotaTest.configure
-    ready = tq.QuotaTest.ready
 
-    @mock.patch.object(qp, "now", lambda: MEASURED)
-    def test_concurrent_reads_run_once(self):
-        sentinel = self.base / "started"
-        entry = self.fake("agy", f"import time\nfrom pathlib import Path\nPath({str(sentinel)!r}).write_text('started')\ntime.sleep(.5)\nprint({(tq.FIXTURES / 'agy-usage.json').read_text()!r})\n")
-        self.configure({"agy": entry, "codex": self.fake("codex")})
-        ctx = multiprocessing.get_context("fork")
-        child = ctx.Process(target=qp.read_family, args=("agy",))
-        child.start()
-        self.addCleanup(lambda: child.kill() if child.is_alive() else None)
-        deadline = time.monotonic() + 5
-        while not sentinel.exists() and time.monotonic() < deadline:
-            time.sleep(.01)
-        self.assertTrue(sentinel.exists())
-        with mock.patch.object(qp, "command") as command:
-            self.assertIn(": busy;", qp.read_family("agy")[0])
-            self.assertIn(": busy;", qp.read_family("codex")[0])
-            command.assert_not_called()
-        child.join(5)
-        self.assertEqual(child.exitcode, 0)
-        self.assertIn(": fresh;", qp.read_family("agy")[0])
+    def setUp(self):
+        tq.QuotaTest.setUp(self)
+        self.calls, self.lock = [], threading.Lock()
+        self.replies = {}
 
-    def test_killed_reader_marker_expires_without_retry_early(self):
-        self.configure({"agy": self.fake("agy")})
-        ctx = multiprocessing.get_context("fork")
-        started = ctx.Event()
-        def blocked(*args):
-            started.set()
-            signal.pause()
-        def run():
-            with mock.patch.object(qp, "command", side_effect=blocked):
-                qp.read_family("agy")
-        child = ctx.Process(target=run)
-        child.start()
-        self.addCleanup(lambda: child.kill() if child.is_alive() else None)
-        self.assertTrue(started.wait(5))
-        child.kill()
-        child.join(5)
-        with qp.state_folder() as folder:
-            old = qp.marker(folder, qp.now())
-            self.assertIsNotNone(old)
-        self.assertIn(": busy;", qp.read_family("agy")[0])
-        after = qp.timestamp(old["started"]) + qp.timedelta(seconds=150)
-        with mock.patch.object(qp, "now", return_value=after), mock.patch.object(qp, "command") as command:
-            self.assertIn(": backoff;", qp.read_family("agy")[0])
-            command.assert_not_called()
-        with mock.patch.object(qp, "now", return_value=after + qp.timedelta(minutes=30)):
-            self.assertIn(": read;", qp.read_family("agy")[0])
-        self.assertFalse((self.root / "state/quota/inflight.json").exists())
-
-    def test_four_installs_sequential_and_only_requested_family(self):
-        entry = self.fake("claude")
-        for index in range(3):
-            folder = self.home / str(index)
+    def installs(self, *agents, extra=()):
+        entries = {agent: self.fake(agent) for agent in agents}
+        for name in extra:
+            folder = self.home / f".claude-{name}"
             folder.mkdir(mode=0o700)
-            entry["configs"][f"extra-{index}"] = str(folder)
-        self.configure({"claude": entry, "agy": self.fake("agy")})
-        raw = (tq.FIXTURES / "claude-usage.json").read_bytes()
-        with mock.patch.object(qp, "command", return_value=raw) as command, \
-             mock.patch.object(qp, "now", return_value=MEASURED), \
-             mock.patch.object(qp, "ZoneInfo", return_value=qp.timezone(qp.timedelta(hours=7))):
-            labels = list(entry["configs"])
-            readings = [f"Quota claude/{label}: read; age 0s" for label in labels]
-            warning = ("Quota workspace warning: claude/default, claude/extra-0, claude/extra-1, claude/extra-2"
-                       " look like the same account or workspace")
-            self.assertEqual(qp.read_family("claude"), readings + [warning])
-            self.assertEqual([c.args[2] for c in command.call_args_list], labels)
-            self.assertEqual({c.args[0] for c in command.call_args_list}, {"claude"})
-            self.assertEqual(qp.read_family("claude"), [line.replace(": read;", ": fresh;") for line in readings]
-                             + [warning])
-            self.assertEqual(command.call_count, 4)
+            entries["claude"]["configs"][name] = str(folder)
+        self.configure(entries)
 
-    def test_off_and_custom_max_age(self):
-        with mock.patch.object(qp, "command") as command:
-            self.assertIn(": off;", qp.read_family("agy")[0])
-            self.configure({"agy": self.fake("agy")})
-            with mock.patch.dict(os.environ, {"FNL_QUOTA_PROBE": "off"}):
-                self.assertIn(": off;", qp.read_family("agy")[0])
-            command.assert_not_called()
-        with mock.patch.object(qp, "now", return_value=MEASURED):
-            qp.read_family("agy")
-        with mock.patch.object(qp, "now", return_value=MEASURED + qp.timedelta(minutes=16)), \
-             mock.patch.object(qp, "command") as command:
-            self.assertIn(": fresh;", qp.read_family("agy", 60)[0])
-            command.assert_not_called()
+    def command(self, agent, entry, label, admit=None, *, models=False, renew=False):
+        """The program seam: answers from `self.replies` and records each call."""
+        with admit() if admit else contextlib.nullcontext():
+            with self.lock:
+                self.calls.append((agent, label, "models" if models else "renew" if renew else "usage"))
+                answers = self.replies.get((agent, label, "models") if models else (agent, label), [])
+                answer = answers.pop(0) if isinstance(answers, list) and answers else answers
+        if models and not answer:
+            raise OSError("no list")
+        if renew:
+            return b"OK"
+        if isinstance(answer, Exception):
+            raise answer
+        if callable(answer):
+            return answer()
+        if not answer:
+            raise OSError("execution")
+        return answer
 
-    def test_child_update_check_makes_no_request(self):
-        # Execute the actual update-check hook in the fake Claude child. Any
-        # request or detached launch emits a sentinel, making its output invalid.
-        body = (f"import sys\nsys.path.insert(0,{str(ROOT / 'scripts')!r})\n"
-                "import update_check, urllib.request, subprocess\n"
-                "def forbidden(*a,**k):\n print('UNEXPECTED REQUEST OR PROCESS')\n raise RuntimeError()\n"
-                "urllib.request.urlopen=forbidden\nurllib.request.build_opener=forbidden\nsubprocess.Popen=forbidden\n"
-                "update_check.main([])\n"
-                f"print({(tq.FIXTURES / 'claude-usage.json').read_text()!r})\n")
-        entry = self.fake("claude", body)
-        result = qp.command("claude", entry, "default")
-        self.assertNotIn(b"UNEXPECTED", result)
-        self.assertEqual(json.loads(result)["type"], "result")
-        self.assertEqual(qp.environment("agy", [self.interpreter, str(self.bin / "agy")])["FNL_UPDATE_CHECK"], "off")
-        self.assertEqual(qp.environment("agy", [self.interpreter, str(self.bin / "agy")])["FNL_METRICS"], "off")
+    def live(self, *argv):
+        """Run one probe command as its own process would: with no reply remembered."""
+        qp.forget()
+        self.calls.clear()
+        with mock.patch.object(qp, "command", self.command), mock.patch.object(sys, "argv", ["quota_probe.py", *argv]), \
+                contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(qp.main(), 0)
+        return out.getvalue()
 
-    def hook(self, raw=None):
-        spec = importlib.util.spec_from_file_location("quota_limit_test", ROOT / "scripts/quota_limit_hook.py")
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
-        if raw is None:
-            raw = (tq.FIXTURES / "stop-failure.json").read_bytes()
-        with mock.patch.object(sys, "stdin", type("Input", (), {"buffer": io.BytesIO(raw)})()), \
-             mock.patch.object(sys, "stdout", new_callable=io.StringIO) as out, \
-             mock.patch.object(qp, "now", return_value=MEASURED):
-            self.assertEqual(module.main(), 0)
-            self.assertEqual(out.getvalue(), "")
+    def contradict(self, *, spent):
+        """Old state of every removed kind, each saying the opposite of the live reply."""
+        current = datetime.now(timezone.utc)
+        ago, ahead = qp.stamp(current - timedelta(minutes=2)), qp.stamp(current + timedelta(hours=4))
+        left = .01 if spent else .99
+        entry = {"measured": ago, "source": "claude-usage", "groups": [
+            qp.group("session", "5h", left, ahead), qp.group("week-all", "weekly", left, ahead),
+            qp.group("week-model", "weekly", left, ahead)]}
+        backoff = ({"retry_after": ahead, "error": "execution"} if spent else
+                   {"retry_after": qp.stamp(current + timedelta(days=6, hours=23)), "error": "no-limits"})
+        with qp.state_folder(create=True) as folder:
+            qp.write_json(folder, "quota.json", {"claude": {"default": entry}})
+            qp.write_json(folder, "backoff.json", {"claude": {"default": backoff}})
+            qp.write_json(folder, "limits.json", {"claude": ago} if spent else {})
+        if spent:
+            started = qp.stamp(current - timedelta(minutes=20))
+            dr.write_data("ledger.jsonl", "".join(json.dumps(row) + "\n" for row in (
+                {"event": "start", "id": "d1", "ts": started, "agent": "claude", "install": "claude", "model": "opus"},
+                {"event": "finish", "id": "d1", "ts": ago, "status": "partial", "ended_on": "quota",
+                 "quota_end": {"measured": ago, "groups": entry["groups"]}})).encode())
 
-    def test_hook_exact_error_consent_and_private_atomic_marker(self):
-        self.configure({"claude": self.fake("claude")})
-        self.ready()
-        target = self.root / "state/quota/limits.json"
-        for raw in (b"{}", b"null", b"[]", b"{", b" " * (qp.LIMIT + 1),
-                    b'{"error":"rate_limit_extra"}', b'{"error":true}', b'{"error":"RATE_LIMIT"}'):
-            self.hook(raw)
-            self.assertFalse(target.exists())
+    def test_old_state_never_beats_the_live_reply(self):
+        self.installs("claude")
+        for spent in (True, False):
+            self.contradict(spent=spent)
+            reply = claude_reply(17, 10) if spent else claude_reply(99, 10)
+            left = "83%" if spent else "1%"
+            for argv in (("status",), ("read", "--family", "claude"), ("read", "--family", "claude", "--max-age-minutes", "600")):
+                with self.subTest(old_state_spent=spent, argv=argv):
+                    self.replies = {("claude", "default"): reply}
+                    out = self.live(*argv)
+                    self.assertIn(f"session 5h: {left} remaining", out)
+                    self.assertNotIn("no plan limits", out)
+                    self.assertNotIn("rate-limit marker", out)
+                    self.assertEqual(self.calls, [("claude", "default", "usage")])
+
+    def test_installs_are_read_side_by_side_once_per_command(self):
+        self.installs("claude", "codex", extra=("work",))
+        together = threading.Barrier(3, timeout=10)  # breaks, and fails the reads, unless all three run at once
+
+        def after(reply):
+            def answer():
+                together.wait()
+                return reply
+            return answer
+
+        self.replies = {("claude", "default"): after(claude_reply()), ("claude", "work"): after(claude_reply(50)),
+                        ("codex", "default"): after(codex_reply())}
+        out = self.live("status")
+        self.assertEqual(out.count(": measured "), 3, out)
+        self.assertEqual(len(self.calls), 3)
+        with mock.patch.object(qp, "command", self.command):
+            qp.read_installs([("claude", "default"), ("codex", "default")])  # the same process asks nothing again
+        self.assertEqual(len(self.calls), 3)
+
+    def test_a_failed_read_is_tried_twice_and_the_next_command_asks_again(self):
+        self.installs("codex", "agy")
+        for failure, reason in ((OSError("synthetic /private/path"), "execution"), (TimeoutError("timeout"), "timeout"),
+                                (OverflowError("output-limit"), "output-limit"), (b"not json", "parse"),
+                                (qp.ProgramRefused("mode"), "mode")):
+            with self.subTest(reason=reason):
+                self.replies = {("codex", "default"): [failure, failure]}
+                self.assertEqual(self.live("read", "--family", "codex"), f"Quota codex/default: unverified; reason {reason}\n")
+                self.assertEqual(self.calls, [("codex", "default", "usage")] * 2)
+                self.replies = {("codex", "default"): codex_reply()}
+                self.assertIn("codex 5h: 83% remaining", self.live("read", "--family", "codex"))
+                self.assertEqual(self.calls, [("codex", "default", "usage")])
+        self.replies = {("codex", "default"): [OSError("once"), codex_reply()]}
+        self.assertIn("codex 5h: 83% remaining", self.live("read", "--family", "codex"))
+        self.assertEqual(len(self.calls), 2)
+
+    def test_two_sessions_reading_at_once_both_get_their_answer(self):
+        self.installs("claude")
+        together, results = threading.Barrier(2, timeout=10), []
+        entry = qp.config()["claude"]
+
+        def command(*args, **options):
+            raw = self.command(*args, **options)
+            together.wait()
+            return raw
+
+        self.replies = {("claude", "default"): claude_reply()}
+        with mock.patch.object(qp, "command", command):
+            # `ask` lies below the per-process memory, so two threads stand for two sessions.
+            threads = [threading.Thread(target=lambda: results.append(
+                qp.ask("claude", "default", entry, lambda: True))) for _ in range(2)]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join(20)
+        self.assertEqual([reply.state for reply in results], ["read", "read"])
+        self.assertEqual(len(self.calls), 2)
+
+    def test_a_lock_held_by_another_session_is_waited_for(self):
+        self.installs("codex")
+        self.replies = {("codex", "default"): codex_reply()}
+        held, release = threading.Event(), threading.Event()
+
+        def hold():
+            with qp.state_folder(create=True):
+                held.set()
+                release.wait(10)
+
+        holder = threading.Thread(target=hold)
+        holder.start()
+        held.wait(10)
+        threading.Timer(.3, release.set).start()
+        try:
+            self.assertIn(": measured ", self.live("status"))
+        finally:
+            release.set()
+            holder.join(10)
+
+    def test_a_claude_reply_without_usage_lines(self):
+        self.installs("claude")
+        pair = ("claude", "default")
+        unlimited = "Quota claude/default: no plan limits (no reading)\n"
+        failed = "Quota claude/default: unverified; reason no usage lines\n"
+        # An install that has never shown plan limits is billed through the API.
+        self.replies = {pair: claude_reply(text=NO_USAGE_LINES)}
+        self.assertEqual(self.live("status"), unlimited)
+        self.assertEqual(len(self.calls), 1)
+        # A reply that names a subscription is a failed reading, also after its second try.
+        self.replies = {pair: claude_reply(text="You are using your subscription")}
+        self.assertEqual(self.live("status"), failed)
+        self.assertEqual(self.calls, [(*pair, "usage"), (*pair, "usage")])
+        # Usage lines this version cannot read prove plan limits as well as readable ones do.
+        for shown in (claude_reply(text="Current session: soon"), claude_reply()):
+            with self.subTest(shown=shown[-60:]):
+                (self.root / "state/quota/installs.json").unlink(missing_ok=True)
+                self.replies = {pair: shown}
+                self.live("status")
+                self.replies = {pair: claude_reply(text=NO_USAGE_LINES)}
+                self.assertEqual(self.live("status"), failed)
+        # A record that cannot be read proves nothing, so the reply stays a failed reading.
+        dr.write_data("state/quota/installs.json", b"{broken")
+        self.assertEqual(self.live("status"), failed)
+
+    def test_a_reply_that_ran_a_prompt_is_never_a_reading_and_never_renews(self):
+        self.installs("claude")
+        self.replies = {("claude", "default"): claude_reply(turns=1)}
+        self.assertEqual(self.live("status"), "Quota claude/default: unverified; reason prompt\n")
+        self.assertEqual({kind for *_, kind in self.calls}, {"usage"})
+
+    def test_a_removed_install_and_the_off_switch_answer_off(self):
+        self.installs("claude", extra=("work",))
+
+        def withdraw():
+            dr.write_data("host.md", dr.read_data("host.md").replace(b"- Claude config: work:", b"- Claude config: other:"))
+            return claude_reply()
+
+        self.replies = {("claude", "default"): claude_reply(), ("claude", "work"): withdraw}
+        out = self.live("status")
+        self.assertIn("Quota claude/default: measured", out)
+        self.assertIn("Quota claude/work: off\n", out)  # setup removed it while its program ran
         with mock.patch.dict(os.environ, {"FNL_QUOTA_PROBE": "off"}):
-            self.hook()
-            self.assertFalse(target.exists())
-        with mock.patch.dict(os.environ, {"HOME": str(self.base), "FNL_STATE_DIR": str(self.base), "XDG_STATE_HOME": str(self.base)}):
-            self.hook()
-        self.assertEqual(json.loads(target.read_text()), {"claude": qp.stamp(MEASURED)})
-        self.assertEqual(stat.S_IMODE(target.stat().st_mode), 0o600)
-        self.assertEqual(stat.S_IMODE(target.parent.stat().st_mode), 0o700)
-        self.assertFalse((self.base / "limits.json").exists())
+            self.assertEqual(self.live("status"), "Quota claude/default: off\nQuota claude/other: off\n")
+        self.assertEqual(self.calls, [])
 
-    def test_hook_no_consent_missing_folder_symlinks_and_failed_write(self):
-        self.hook()
-        self.assertFalse(self.root.exists())
-        self.configure({"claude": self.fake("claude")})
-        self.hook()
-        self.assertFalse((self.root / "state").exists())
-        self.ready()
-        target = self.root / "state/quota/limits.json"
-        with mock.patch.object(qp, "write_json", side_effect=OSError("failed")):
-            self.hook()
-        self.assertFalse(target.exists())
-        outside = self.base / "outside"
-        outside.write_text("untouched")
-        target.symlink_to(outside)
-        self.hook()
-        self.assertTrue(target.is_symlink())
-        self.assertEqual(outside.read_text(), "untouched")
-        target.unlink()
-        host = self.root / "host.md"
-        original = host.read_bytes()
-        host.unlink()
-        host.symlink_to(outside)
-        self.hook()
-        self.assertFalse(target.exists())
-        host.unlink()
-        dr.write_data("host.md", original)
-        folder = target.parent
-        moved = folder.with_name("saved")
-        folder.rename(moved)
-        folder.symlink_to(moved, target_is_directory=True)
-        self.hook()
-        self.assertFalse((moved / "limits.json").exists())
+    def test_a_reply_from_a_removed_or_rebound_label_writes_nothing(self):
+        self.installs("claude", extra=("work", "next"))
+        listed, records = dr.read_data("host.md"), self.root / "state/quota/installs.json"
+        work, spare = (f"- Claude config: {name}: {self.home / f'.claude-{name}'}\n".encode() for name in ("work", "next"))
+        self.assertIn(work, listed)
+        self.assertIn(spare, listed)
+        host = listed.replace(spare, b"")
+        changes = {"removed": host.replace(work, b""),
+                   "rebound": host.replace(work, spare.replace(b" next:", b" work:"))}
+        for change, after in changes.items():
+            for shown in (claude_reply(), claude_reply(text="Current session: soon")):
+                with self.subTest(change=change, shown=shown[-60:]):
+                    dr.write_data("host.md", host)
+                    records.unlink(missing_ok=True)
 
-    def test_hook_unsafe_file_owner_mode_and_lock_write_nothing(self):
-        self.configure({"claude": self.fake("claude")})
-        self.ready()
-        target = self.root / "state/quota/limits.json"
-        target.write_text("{}")
-        target.chmod(0o644)
-        self.hook()
-        self.assertEqual(target.read_text(), "{}")
-        target.chmod(0o600)
-        with mock.patch.object(qp.fcntl, "flock", side_effect=BlockingIOError):
-            self.hook()
-        self.assertEqual(target.read_text(), "{}")
-        original = dr.read_file
-        def refuse(folder, name, limit):
-            if name == "host.md":
-                raise ValueError("foreign owner")
-            return original(folder, name, limit)
-        with mock.patch.object(dr, "read_file", side_effect=refuse):
-            self.hook()
-        self.assertEqual(target.read_text(), "{}")
+                    def answer():
+                        dr.write_data("host.md", after)
+                        return shown
 
-    def cache(self, reset, remaining=.05, measured=None):
-        return {"claude": {"default": {"measured": qp.stamp(measured or MEASURED - qp.timedelta(minutes=1)),
-                                     "source": qp.SOURCES["claude"], "groups": [
-                                         qp.group("session", "5h", remaining, qp.stamp(reset))]}}}
+                    self.replies = {("claude", "default"): claude_reply(), ("claude", "work"): answer}
+                    self.assertIn("Quota claude/work: off\n", self.live("status"))
+                    self.assertEqual(json.loads(records.read_text()), {"claude": {"default": {"limits": True}}})
+                    self.assertNotIn(("claude", "work", "renew"), self.calls)
 
-    def test_marker_reset_fallback_cap_earliest_pool_and_override(self):
-        marked = qp.stamp(MEASURED)
-        current = MEASURED + qp.timedelta(minutes=5)
-        reset = MEASURED + qp.timedelta(hours=2)
-        cache = self.cache(reset)
-        self.assertEqual(qp.limited_until("claude", marked, cache, current), reset)
-        cache["claude"]["default"]["groups"].append(qp.group("week-all", "weekly", .02, qp.stamp(reset + qp.timedelta(hours=1))))
-        self.assertEqual(qp.limited_until("claude", marked, cache, current), reset)
-        for hours, remaining in ((6, .05), (2, .5), (-1, .05), (2, .1), (2, qp.remaining(90))):
-            self.assertEqual(qp.limited_until("claude", marked, self.cache(MEASURED + qp.timedelta(hours=hours), remaining), current), MEASURED + qp.timedelta(hours=1))
-        self.assertEqual(qp.limited_until("claude", marked, self.cache(MEASURED + qp.timedelta(hours=5)), current), MEASURED + qp.timedelta(hours=5))
-        # Round-10 review of PR 418: a raw fraction just below 10% is depleted and keeps the marker to its reset.
-        self.assertEqual(qp.limited_until("claude", marked, self.cache(reset, 0.0999999999999), current), reset)
-        self.assertIsNone(qp.limited_until("claude", marked, cache, MEASURED + qp.timedelta(hours=5, seconds=1)))
-        self.assertEqual(qp.limited_until("claude", marked, self.cache(reset, measured=MEASURED), current), reset)
-        self.assertIsNone(qp.limited_until("claude", marked, self.cache(reset, measured=current), current))
-        self.ready()
-        with qp.state_folder() as folder:
-            qp.write_json(folder, "quota.json", cache)
-            qp.write_json(folder, "limits.json", {"claude": marked})
-        with mock.patch.object(qp, "now", return_value=current):
-            self.assertIn("out of quota until", "\n".join(qp.status_lines()))
-        with qp.state_folder() as folder:
-            qp.write_json(folder, "quota.json", self.cache(reset, measured=current))
-        with mock.patch.object(qp, "now", return_value=current):
-            self.assertNotIn("rate-limit marker", "\n".join(qp.status_lines()))
+    def test_only_install_facts_are_stored(self):
+        self.installs("claude", "codex", "agy")
+        self.replies = {("claude", "default"): claude_reply(), ("codex", "default"): codex_reply(),
+                        ("agy", "default"): b"synthetic private reply"}
+        out = self.live("status")
+        self.assertNotIn("private", out)
+        self.assertEqual(os.listdir(self.root / "state/quota"), ["installs.json"])
+        self.assertEqual(json.loads((self.root / "state/quota/installs.json").read_text()),
+                         {"claude": {"default": {"limits": True}}})
+        self.assertEqual(stat.S_IMODE((self.root / "state/quota/installs.json").stat().st_mode), 0o600)
+
+    def test_doctor_and_the_agent_scan_show_the_reply_of_their_own_run(self):
+        self.installs("claude")
+        self.contradict(spent=True)
+        for left in (0.42, 0.63):
+            quota_fixture.replies(self.home, {"claude/default": quota_fixture.groups("claude", five=left)})
+            for script, args in (("agent_scan.py", ["--host", "codex"]), ("checkup.py", ["--json"])):
+                with self.subTest(script=script, left=left):
+                    result = subprocess.run([sys.executable, "-I", str(ROOT / "skills/setup/scripts" / script), *args],
+                                            cwd=self.base, env={"HOME": str(self.home), "PATH": ""}, text=True,
+                                            capture_output=True, timeout=20)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertIn(f"session 5h: {left:.0%} remaining", result.stdout)
+
+    def test_a_subagent_or_delegated_run_reads_nothing(self):
+        self.installs("codex")
+        with mock.patch("run_env.refuse_in_worker_mode", side_effect=SystemExit(2)), self.assertRaises(SystemExit):
+            self.live("status")
+        self.assertEqual(self.calls, [])
 
     def test_homebrew_numeric_admin_permissions_and_boundaries(self):
         prefix = self.base / "brew"
@@ -353,39 +409,6 @@ class OnDemandTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 qp.checked_executable("codex")
 
-    def test_off_displays_each_recorded_install_and_cached_age(self):
-        entry = self.fake("claude")
-        second = self.home / "second"
-        second.mkdir(mode=0o700)
-        entry["configs"]["work"] = str(second)
-        self.configure({"claude": entry})
-        self.ready()
-        with qp.state_folder() as folder:
-            qp.write_json(folder, "quota.json", self.cache(MEASURED + qp.timedelta(hours=1), measured=MEASURED))
-        with mock.patch.dict(os.environ, {"FNL_QUOTA_PROBE": "off"}), \
-             mock.patch.object(qp, "now", return_value=MEASURED), \
-             mock.patch.object(qp, "command") as command:
-            self.assertEqual(qp.read_family("claude"), ["Quota claude/default: off; age 0s", "Quota claude/work: off; age unknown"])
-            command.assert_not_called()
-
-    @mock.patch.object(qp, "now", lambda: MEASURED)
-    def test_cli_reads_only_selected_family_without_provider_text(self):
-        self.configure({"agy": self.fake("agy"), "codex": self.fake("codex")})
-        with mock.patch.object(sys, "argv", ["quota_probe.py", "read", "--family", "agy", "--max-age-minutes", "0"]), \
-             mock.patch.object(sys, "stdout", new_callable=io.StringIO) as out, \
-             mock.patch.object(qp, "command", wraps=qp.command) as command:
-            self.assertEqual(qp.main(), 0)
-            self.assertEqual(len(out.getvalue().splitlines()), 1)
-            self.assertRegex(out.getvalue(), r"^Quota agy/default: read; age [0-9]+s\n$")
-            calls = [(call.args[0], call.kwargs.get("models", False)) for call in command.call_args_list]
-            self.assertEqual(calls, [("agy", True), ("agy", False)])
-        with mock.patch.object(sys, "argv", ["quota_probe.py", "read", "--family", "agy"]), \
-             mock.patch.object(sys, "stdout", new_callable=io.StringIO) as out, \
-             mock.patch.object(qp, "command") as command:
-            self.assertEqual(qp.main(), 0)
-            self.assertIn(": fresh;", out.getvalue())
-            command.assert_not_called()
-
     def test_setup_preview_discloses_on_demand_cadence(self):
         setup = tq.QuotaTest.setup_module(self)
         with mock.patch.object(sys, "argv", ["quota_setup.py", "preview", "--agents", "agy"]), \
@@ -396,39 +419,3 @@ class OnDemandTest(unittest.TestCase):
         self.assertNotIn(str(self.bin / "agy"), out.getvalue())
         self.assertNotIn("4 hours", out.getvalue())
         self.assertFalse((self.root / "host.md").exists())
-
-    def test_hook_cap_boundary_and_limits_foreign_owner(self):
-        self.configure({"claude": self.fake("claude")})
-        self.ready()
-        raw = (tq.FIXTURES / "stop-failure.json").read_bytes()
-        self.hook(raw + b" " * (qp.LIMIT - len(raw)))
-        target = self.root / "state/quota/limits.json"
-        self.assertEqual(json.loads(target.read_text()), {"claude": qp.stamp(MEASURED)})
-        with mock.patch.object(qp, "write_json") as write:
-            self.hook(raw + b" " * (qp.LIMIT + 1 - len(raw)))
-            write.assert_not_called()
-        inode = target.stat().st_ino
-        original = os.fstat
-        def foreign(fd):
-            info = original(fd)
-            if info.st_ino == inode:
-                fields = list(info)
-                fields[4] = os.getuid() + 1
-                return os.stat_result(fields)
-            return info
-        with mock.patch.object(os, "fstat", side_effect=foreign), mock.patch.object(qp, "write_json") as write:
-            self.hook()
-            write.assert_not_called()
-        target.parent.chmod(0o755)
-        with mock.patch.object(qp, "write_json") as write:
-            self.hook()
-            write.assert_not_called()
-
-    def test_old_snapshot_stays_unverified_when_caller_sets_long_age(self):
-        self.configure({"agy": self.fake("agy")})
-        with mock.patch.object(qp, "now", return_value=MEASURED):
-            qp.read_family("agy")
-        with mock.patch.object(qp, "now", return_value=MEASURED + qp.timedelta(hours=9)), \
-             mock.patch.object(qp, "command") as command:
-            self.assertIn(": unverified; age 32400s", qp.read_family("agy", 600)[0])
-            command.assert_not_called()

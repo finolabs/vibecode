@@ -21,6 +21,7 @@ import time
 import unittest
 from unittest import mock
 
+from tests import quota_fixture
 from tests.data_root_fixture import account
 from tests.decision_matrix_fixture import ROOT, dm, host, reading, rp, stamp
 
@@ -54,21 +55,15 @@ class QuotaExceptionTest(unittest.TestCase):
         self.ledger = self.root / "ledger.jsonl"
         self.mark = self.state / "quota-turn" / (hashlib.sha256(SESSION.encode()).hexdigest() + ".json")
         self.host()
-        self.cache()
+        self.answers()
 
-    def fresh_quota_fixture(self):
+    def in_process(self):
         self.enterContext(mock.patch.dict(os.environ, self.env, clear=True))
-        self.enterContext(mock.patch.object(dm.quota_probe, "now", return_value=self.current))
         self.enterContext(mock.patch.object(rp, "repository", return_value=None))
-        return self.enterContext(mock.patch.object(dm.quota_probe, "read_family"))
-
-    def set_codex_reading_age(self, age, label="default"):
-        path = "state/quota/quota.json"
-        data = json.loads((self.root / path).read_text())
-        data["codex"][label]["measured"] = stamp(self.current - timedelta(minutes=age))
-        self.write(path, data)
+        self.fresh = quota_fixture.use(self, self.home)
 
     def in_process_pick(self, *args):
+        self.fresh()
         output = io.StringIO()
         with contextlib.redirect_stdout(output):
             self.assertEqual(rp.main(["pick", "--level", "2", *args]), 0)
@@ -82,6 +77,7 @@ class QuotaExceptionTest(unittest.TestCase):
             "--grade", "medium", "--agent", agent, "--model", model, "--level", "2",
             "--budget", "20", "--checkout", str(self.repo), *CHOICE, *flags,
         ])
+        self.fresh()
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
             ledger.cmd_start(args)
 
@@ -98,23 +94,14 @@ class QuotaExceptionTest(unittest.TestCase):
         self.assertTrue(fresh.exists())
         self.assertTrue(self.mark.exists())
 
-    def test_pick_refreshes_stale_family_before_choosing_and_keeps_boundary_reading(self):
-        read = self.fresh_quota_fixture()
-        self.cache(first=0.05, alt=0.80)
-        self.set_codex_reading_age(31)
-        self.set_codex_reading_age(30, "alt")
-
-        def refresh(*_):
-            self.cache(first=0.80, alt=0.80)
-
-        read.side_effect = refresh
+    def test_pick_asks_each_considered_install_once_and_drops_a_failed_one_with_its_reason(self):
+        self.in_process()
+        self.answers(first=0.80, alt=0.80, claude="timeout")
         lines = self.in_process_pick()
-        read.assert_called_once_with("codex", 30)
+        self.assertEqual(sorted(quota_fixture.calls(self.home)),
+                         ["claude/default", "claude/default", "codex/alt", "codex/default"])
+        self.assertIn("drop claude: quota unread (timeout)", lines)
         self.assertTrue(any(line.startswith(f"codex {MODEL} ") for line in lines))
-        read.reset_mock()
-        self.set_codex_reading_age(30)
-        self.in_process_pick()
-        read.assert_not_called()
 
         text = (self.root / "host.md").read_text()
         cell = [{"install": "codex", "model": MODEL, "effort": "medium"}]
@@ -122,84 +109,47 @@ class QuotaExceptionTest(unittest.TestCase):
                    "source": {"legacy_digest": dm.legacy_digest(text), "converted": "2026-12-01"},
                    "installs": {install: {"levels": [1, 5]} for install in ("codex", "codexalt", "claude")},
                    "rows": {"implement.fix": {"1-4": cell, "5": {"plan": True, "run": cell}}}})
-        self.set_codex_reading_age(31, "alt")
         self.assertTrue(any(line.startswith(f"codex {MODEL} ") for line in
                             self.in_process_pick("--kind", "implement.fix")))
-        read.assert_not_called()
+        self.assertEqual(quota_fixture.calls(self.home), ["codex/default"])
 
-    def test_pick_drops_stale_install_and_keeps_other_install_and_no_limits(self):
-        read = self.fresh_quota_fixture()
-        self.cache(first=0.80, alt=0.80)
-        self.set_codex_reading_age(31)
-        self.write("state/quota/backoff.json", {"claude": {"default": {
-            "retry_after": stamp(self.current + timedelta(days=6, hours=1)), "error": "no-limits"}}})
-        lines = self.in_process_pick()
-        read.assert_called_once_with("codex", 30)
-        self.assertIn("drop codex: quota unread", lines)
-        self.assertTrue(any(line.startswith(f"codexalt {MODEL} ") for line in lines))
-        self.assertTrue(any(line.startswith("claude ") for line in lines))
-
-    def test_start_refuses_stale_install_until_refresh_or_owner_exception(self):
-        read = self.fresh_quota_fixture()
-        self.cache(first=0.80)
-        self.set_codex_reading_age(31)
+    def test_the_next_command_asks_again_after_a_failed_reading(self):
+        self.in_process()
+        self.answers(first="execution")
         with self.assertRaises(SystemExit) as refused:
             self.in_process_start()
         self.assertEqual(str(refused.exception),
-                         "ledger: refused: quota unread; run quota_probe.py read --family codex")
-        read.assert_called_once_with("codex", 30)
+                         "ledger: refused: codex: quota unread (execution); start again to ask again")
         self.assertFalse(self.ledger.exists())
+        self.answers(first=0.80)
+        self.in_process_start()
+        self.assertEqual(set(self.starts()[-1]["quota_start"]["pools"]), {"codex/weekly"})
+
+    def test_an_exception_never_passes_a_failed_reading(self):
         self.prompt("/delegate allow this install")
-        self.in_process_start("--quota-exception", "codex")
-        self.assertEqual(self.starts()[-1]["quota_exception"], "owner")
-        read.reset_mock()
-        read.side_effect = lambda *_: self.cache(first=0.80)
-        self.in_process_start()
-        read.assert_called_once_with("codex", 30)
-        self.assertEqual(self.starts()[-1]["quota_start"]["measured"],
-                         stamp(self.current - timedelta(minutes=2)))
-        read.reset_mock()
-        self.in_process_start()
-        read.assert_not_called()
+        self.answers(first="timeout")
+        self.assertIn("drop codex: quota unread (timeout)", self.pick("--quota-exception", "codex").stdout)
+        self.assertIn("codex: quota unread (timeout)", self.start("--quota-exception", "codex").stderr)
+        self.assertFalse(self.ledger.exists())
 
-    def test_missing_reading_and_probe_off_or_unresolved(self):
-        read = self.fresh_quota_fixture()
-        (self.root / "state/quota/quota.json").unlink()
-        self.assertIn("drop codex: quota unread", self.in_process_pick())
-        with self.assertRaisesRegex(SystemExit, "quota unread"):
-            self.in_process_start()
-        read.reset_mock()
-        self.host(probe=False)
-        self.assertTrue(any(line.startswith(f"codex {MODEL} ") for line in self.in_process_pick()))
-        self.in_process_start()
-        self.host()
-        self.write("settings.json", "{")
-        self.assertNotIn("drop codex: quota unread", self.in_process_pick())
-        self.in_process_start()
-        read.assert_not_called()
+    def test_probe_off_or_unresolved_asks_nothing_and_drops_nothing(self):
+        self.in_process()
+        for case in ("off", "invalid"):
+            with self.subTest(case=case):
+                if case == "off":
+                    self.host(probe=False)
+                else:
+                    self.host()
+                    self.write("settings.json", "{")
+                self.assertTrue(any(line.startswith(f"codex {MODEL} ") for line in self.in_process_pick()))
+                self.in_process_start()
+                self.assertEqual(quota_fixture.calls(self.home), [])
 
-    def test_start_accepts_no_plan_limits_without_reading(self):
-        read = self.fresh_quota_fixture()
-        (self.root / "state/quota/quota.json").unlink()
-        self.write("state/quota/backoff.json", {"claude": {"default": {
-            "retry_after": stamp(self.current + timedelta(days=6, hours=1)), "error": "no-limits"}}})
+    def test_start_accepts_a_live_no_plan_limits_reply(self):
+        self.in_process()
+        self.answers(claude="no-limits")
         self.in_process_start(agent="claude", model="claude-sonnet-5-6")
-        read.assert_not_called()
         self.assertEqual(self.starts()[-1]["agent"], "claude")
-
-    def test_pick_and_start_read_a_day_old_no_limits_install_and_keep_it_when_that_fails(self):
-        read = self.fresh_quota_fixture()
-        self.cache(first=0.80)
-        self.write("state/quota/backoff.json", {"claude": {"default": {
-            "retry_after": stamp(self.current + timedelta(days=6)), "error": "no-limits"}}})
-        self.assertTrue(any(line.startswith("claude ") for line in self.in_process_pick()))
-        read.assert_called_once_with("claude", 30)
-        read.reset_mock()
-        self.in_process_start(agent="claude", model="claude-sonnet-5-6")
-        read.assert_called_once_with("claude", 30)
-        read.reset_mock()
-        self.in_process_start()  # another family's start reads nothing for it
-        read.assert_not_called()
 
     def checkout(self, name):
         folder = self.home / name
@@ -229,20 +179,15 @@ class QuotaExceptionTest(unittest.TestCase):
                       "- Claude config: default: /opt/synthetic/claude-home\n- Weekly floor: codex/default=25\n")
         self.write("host.md", host(lines) + quota + f"\n## Delegation mode\n{mode}\n\n## afk\n- Hosts: Claude Code\n")
 
-    def cache(self, *, first=0.05, alt=0.05, claude=0.75):
-        time = stamp(self.current - timedelta(minutes=2))
-        reset = stamp(self.current + timedelta(hours=2))
+    def answers(self, *, first=0.05, alt=0.05, claude=0.75):
+        """What each install's program answers from now on: weekly for Codex, 5-hour for Claude, or a word."""
+        def answer(agent, **left):
+            value, = left.values()
+            return value if isinstance(value, str) else quota_fixture.groups(agent, **left)
 
-        def entry(source, name, window, remaining, end):
-            return {"measured": time, "source": source, "groups": [
-                {"name": name, "window": window, "remaining_fraction": remaining, "reset_time": end}]}
-
-        week = stamp(self.current + timedelta(days=2))
-        self.write("state/quota/quota.json", {
-            "codex": {label: entry("codex-rate-limits", "codex", "weekly", left, week)
-                      for label, left in (("default", first), ("alt", alt))},
-            "claude": {"default": entry("claude-usage", "session", "5h", claude, reset)},
-        })
+        quota_fixture.replies(self.home, {"codex/default": answer("codex", week=first),
+                                          "codex/alt": answer("codex", week=alt),
+                                          "claude/default": answer("claude", five=claude)})
 
     def run_cli(self, script, *args, cwd=None, stdin="", env=None):
         return subprocess.run([sys.executable, "-I", str(script), *args], input=stdin, text=True, capture_output=True,
@@ -379,7 +324,7 @@ class QuotaExceptionTest(unittest.TestCase):
         self.assertFalse(self.mark.exists())
 
     def test_router_and_ledger_pass_only_the_named_install_and_pass_the_weekly_floor(self):
-        self.cache(first=0.15, alt=0.04)
+        self.answers(first=0.15, alt=0.04)
         self.assertIn("typed /delegate", self.pick("--quota-exception", "codex").stderr)
         standard = self.pick()
         self.assertIn("drop codex: below weekly floor", standard.stdout)
@@ -394,7 +339,7 @@ class QuotaExceptionTest(unittest.TestCase):
         self.assert_started(self.start("--quota-exception", "codex"), "owner")
 
     def test_confirmed_matrix_picks_the_same_routed_tuple_as_the_ledger(self):
-        self.cache(alt=0.04)
+        self.answers(alt=0.04)
         text = (self.root / "host.md").read_text()
         cell = [{"install": install, "model": MODEL, "effort": "medium"} for install in ("codex", "codexalt")]
         self.write("decision-matrix.json", {"schema": 1, "consent": "2026-12-01",
@@ -411,12 +356,12 @@ class QuotaExceptionTest(unittest.TestCase):
         self.assertEqual(self.starts()[-1]["step"], "run.c1.m0.e0")
         self.assertIn("effort not listed", self.start("--shape", "fix", "--effort", "high", *flags).stderr)
 
-    def test_zero_and_recorded_quota_still_refuse_both_paths(self):
+    def test_a_live_zero_refuses_both_paths_and_an_earlier_run_does_not(self):
         self.prompt("/delegate proceed")
-        self.cache(first=0)
+        self.answers(first=0)
         self.assertIn("drop codex: out of quota", self.pick("--quota-exception", "codex").stdout)
         self.assertIn("codex: out of quota", self.start("--quota-exception", "codex").stderr)
-        self.cache(first=0.0001)  # A positive fraction below the display precision is still positive.
+        self.answers(first=0.0001)  # A positive fraction below the display precision is still positive.
         self.assertIn(f"codex {MODEL} ", self.pick("--quota-exception", "codex").stdout)
         first = dict(event="start", id="older-run", agent="codex", install="codex", model=MODEL,
                      ts=stamp(self.current - timedelta(minutes=3)), project="demo", task="older task",
@@ -424,19 +369,29 @@ class QuotaExceptionTest(unittest.TestCase):
         finish = dict(event="finish", id=first["id"], outcome="quota", rework_rounds=0,
                       ts=stamp(self.current - timedelta(minutes=1)))
         self.write("ledger.jsonl", "".join(json.dumps(row) + "\n" for row in (first, finish)))
-        for result in (self.pick("--quota-exception", "codex"), self.start("--quota-exception", "codex")):
-            self.assertIn("(recorded run)", result.stdout + result.stderr)
-        self.assertEqual(len(self.starts()), 1)
+        self.assert_started(self.start("--quota-exception", "codex"), "owner")  # an earlier run excludes nothing
 
-    def test_live_rate_limit_marker_still_refuses_both_paths(self):
-        self.cache(claude=0.05)
-        self.prompt("/delegate proceed")
-        flags = ("--quota-exception", "claude")
-        self.write("state/quota/limits.json", {"claude": stamp(self.current - timedelta(minutes=1))})
-        self.assertIn("drop claude: out of quota", self.pick(*flags).stdout)
-        result = self.start("--agent", "claude", "--model", "claude-sonnet-5-5", *flags)
-        self.assertIn("claude: out of quota", result.stderr)
-        self.assertFalse(self.ledger.exists())
+    def test_a_start_decides_on_the_live_reply_whatever_old_state_says(self):
+        ago, ahead = stamp(self.current - timedelta(minutes=2)), stamp(self.current + timedelta(hours=4))
+        run = dict(event="start", id="older-run", agent="codex", install="codex", model=MODEL, ts=ago, project="demo",
+                   task="older task", kind="implement", grade="medium", reason="routing")
+        ended = dict(event="finish", id="older-run", outcome="quota", rework_rounds=0, ts=ago, ended_on="quota")
+        quota_probe = dm.quota_probe
+        for left, live in ((0.01, 0.9), (0.99, 0.01)):  # the old state says the opposite of the live reply
+            with self.subTest(live=live):
+                spent = left < 0.5
+                with quota_probe.state_folder(create=True) as folder:
+                    quota_probe.write_json(folder, "quota.json", {"codex": {"default": {
+                        "measured": ago, "source": "codex-rate-limits", "groups": quota_fixture.groups("codex", week=left)}}})
+                    quota_probe.write_json(folder, "backoff.json", {"codex": {"default": {
+                        "error": "execution" if spent else "no-limits", "retry_after": ahead}}})
+                    quota_probe.write_json(folder, "limits.json", {"codex": ago} if spent else {})
+                self.write("ledger.jsonl", "".join(json.dumps(row) + "\n" for row in (run, ended) if spent))
+                self.answers(first=live)
+                result = self.start()
+                self.assertEqual(result.returncode == 0, spent, result.stderr)
+                if not spent:
+                    self.assertIn("codex: below weekly floor", self.start().stderr + result.stderr)
 
     def test_committee_coordinator_seat_with_an_exception_still_checks_zero(self):
         text = (self.root / "host.md").read_text()
@@ -450,7 +405,7 @@ class QuotaExceptionTest(unittest.TestCase):
                  "--effort", "medium", "--quota-exception", "codex")
         self.assert_started(self.start(*flags), "owner")
         self.assertEqual(self.starts()[-1]["seat"], "coordinator")
-        self.cache(first=0)
+        self.answers(first=0)
         result = self.start(*flags)
         self.assertIn("codex: out of quota", result.stderr)
         self.assertEqual(len(self.starts()), 1)
@@ -482,7 +437,7 @@ class QuotaExceptionTest(unittest.TestCase):
         self.assertNotIn("quota_exception", self.starts()[-1])
 
     def test_disabled_probe_preserves_standard_routing_below_the_weekly_floor(self):
-        self.cache(first=0.15)
+        self.answers(first=0.15)
         self.assertIn("drop codex: below weekly floor", self.pick().stdout)
         self.assertIn("codex: below weekly floor", self.start().stderr)
         off = dict(self.env, FNL_QUOTA_PROBE="off")
@@ -548,15 +503,12 @@ class QuotaExceptionTest(unittest.TestCase):
         self.assert_started(result, "owner")
 
     def test_shared_workspace_warning_names_the_installs_without_changing_verdicts(self):
-        quota = self.state / "quota"
-        before = {path.name: path.read_bytes() for path in quota.iterdir()}
         status = self.run_cli(ROOT / "scripts/quota_probe.py", "status")
         warning = "codex/alt, codex/default look like the same account or workspace"
         self.assertEqual(status.stdout.count(warning), 1)
         self.assertIn(f"drop codex: below weekly floor; {warning}", self.pick().stdout)
         self.assertIn(f"codex: below weekly floor; {warning}", self.start().stderr)
-        self.assertEqual({path.name: path.read_bytes() for path in quota.iterdir()}, before)
-        self.cache(alt=0.06)
+        self.answers(alt=0.06)
         self.assertNotIn(warning, self.pick().stdout)
         self.assertIn("drop codex: below weekly floor", self.pick().stdout)
 

@@ -95,44 +95,38 @@ def fam(*authors, posted=()):
 
 
 def ev(lines, current=None, configured=None):
-    """A `quota_probe.live_evidence` snapshot from status-line fixtures: each fresh reading line is a cached entry with
-    a successful backoff record, a marker line a rate-limit marker, a "no plan limits" line a `no-limits` record.
+    """A `quota_probe.live_evidence` snapshot from status-line fixtures: the reply behind each install's line; a reply
+    `ask` would refuse (a passed reset, a future measurement) is a failed reading, as it is there.
     `configured`: {agent: labels} the config records; None takes the agents and labels the lines name."""
-    from datetime import datetime, timezone, timedelta
+    from datetime import datetime, timezone
     import quota_probe as qp
     current = current or datetime.now(timezone.utc)
-    cache, backoffs, markers, unlimited = {}, {}, {}, []
+    replies = {}
     for line in lines:
-        marked = qp.MARKED.fullmatch(line)
-        if marked:
-            markers[marked[1]] = marked[2]
-            continue
         free = qp.UNLIMITED.fullmatch(line)
         if free:
-            unlimited.append(free[1])
+            replies["claude", free[1]] = qp.Reply("no-limits")
             continue
         match = qp.READING.fullmatch(line)
-        if not match or "unverified" in line or "reset passed" in line:
+        if not match:
             continue
         groups = []
         for part in re.sub(r"; weekly floor \d+%", "", match[4]).split("; "):
             pool = qp.POOL.fullmatch(part)
             if not pool:
-                groups = None
+                groups = []
                 break
             groups.append({"name": pool[1], "window": pool[2], "remaining_fraction": float(pool[3]) / 100,
                            "reset_time": pool[4]})
-        if groups:
-            cache.setdefault(match[1], {})[match[2]] = {"measured": match[3], "groups": groups}
-            backoffs.setdefault(match[1], {})[match[2]] = {"retry_after": match[3], "error": ""}
-    for label in unlimited:
-        backoffs.setdefault("claude", {})[label] = {"retry_after": current.isoformat(), "error": "no-limits"}
+        entry = {"measured": match[3], "groups": groups}
+        replies[match[1], match[2]] = (qp.Reply("read", "", match[3], groups) if qp.fresh(entry, current)
+                                       else qp.Reply("unverified", "reset passed"))
     if configured is None:
-        configured = {agent: set(labels) for agent, labels in cache.items()}
-    configs = {("agy" if agent == "antigravity" else agent): {"configs": dict.fromkeys(labels)}
-               for agent, labels in configured.items()}
-    return {"current": current, "configs": configs, "cache": cache, "backoffs": backoffs, "markers": markers,
-            "config_changed": current - timedelta(hours=1)}
+        configured = {}
+        for agent, label in replies:
+            configured.setdefault(agent, set()).add(label)
+    return {"configs": {("agy" if agent == "antigravity" else agent): {"configs": dict.fromkeys(labels)}
+                        for agent, labels in configured.items()}, "replies": replies}
 
 
 def out_from(lines, current=None, configured=None, text=None, kinds=("code", "security"), authors=None):

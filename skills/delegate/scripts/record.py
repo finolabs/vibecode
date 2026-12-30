@@ -6,7 +6,7 @@ after it runs and records only the receipt's metadata with the session.
 
 The verify command writes private local metadata, never a usage event; so do the test receipts heavy_run.py writes
 through append_test_run in a delegated run (docs/specs/worker-mode.md).
-For keep, the command first answers the routing query in process (route_pick, cached quota only): a keep
+For keep, the command first answers the routing query in process (route_pick, live quota): a keep
 that overrides another install's top candidate needs reason needs-context, never-delegated or user-choice
 with --route-by user, else it is refused with exit 2 (docs/specs/auto-gate-start-of-work.md). When the
 auto gate is enabled, an allowed keep also writes its local repository decision file. A routing error or a
@@ -374,49 +374,16 @@ def keep_route(args):
 
 
 def exception_route(args):
-    """Take one routing snapshot. Retest quota exclusions with fresh readings; ledger blocks still apply."""
-    from collections import Counter
-    from functools import cache
-    import quota_probe
+    """Take one routing answer on live quota replies."""
     import route_pick
 
-    route_pick.legacy_kind(args.kind)  # validate the kind before reading routing state
-    text = route_pick.host_text()
-    quota, configured = route_pick.routing_evidence(text)
-    source = route_pick.dm.load_source(text)
-    repository = route_pick.repository(".")
-    open_runs = cache(route_pick.dm.ledger_counts)
-
-    def pick(lines):
-        return route_pick.routed_pick(text, None, args.level, quota_lines=lines, configured=configured,
-                                      kind=args.kind, source=source, open_runs=open_runs,
-                                      repo=repository)
-
-    result = pick(quota)
+    result = route_pick.answer(None, args.level, kind=args.kind)
     if result.state != "valid":
         raise ValueError("routing unavailable")
     if result.survivors:
         agent = result.survivors[0][0]
-        return agent, result.emitted[agent][0], (), ()
-
-    now = quota_probe.now()
-    fresh = []
-    for line in quota:
-        measured = quota_probe.READING.fullmatch(line)
-        if not measured or now - quota_probe.timestamp(measured[3]) <= quota_probe.FRESH_EVIDENCE:
-            fresh.append(line)
-    stale = ()
-    if len(fresh) != len(quota):
-        def quota_drops(answer):
-            return Counter(agent for agent, reason in answer.drops
-                           if reason in ("out of quota", "below weekly floor"))
-
-        current = pick(fresh)
-        if current.state != "valid":
-            raise ValueError("routing unavailable")
-        stale = sorted({quota_probe._agent(route_pick.family(agent))
-                        for agent in quota_drops(result) - quota_drops(current)})
-    return None, None, result.drops, stale
+        return agent, result.emitted[agent][0], ()
+    return None, None, result.drops
 
 
 def plugin_root():
@@ -446,13 +413,13 @@ def exception_command(parser, args):
         branch = bucket(".", args.branch, symbolic=True)
         if branch is None:
             raise ValueError("invalid checkout")
-        agent, model, drops, stale = exception_route(args)
+        agent, model, drops = exception_route(args)
         if agent:
             parser.exit(2, f"record: exception refused: the route picks {agent} {model}. "
                            f"{gate_handoff(args.kind)} {GATE_OWNER}\n")
-        if stale:
-            commands = "".join(f"quota_probe.py read --family {family}\n" for family in stale)
-            parser.exit(2, "record: exception refused: refresh quota evidence and route again\n" + commands)
+        unread = [f"{install}: {reason}\n" for install, reason in drops if reason.startswith("quota unread")]
+        if unread:
+            parser.exit(2, "record: exception refused: a quota reading failed; route again\n" + "".join(unread))
         code = issue_code(branch)
     except Exception:
         parser.exit(2, "record: exception refused: the checkout, gate or route is unavailable. "

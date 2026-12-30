@@ -3,7 +3,7 @@
 
 In worker mode (a run `delegate_env.py` launched; docs/specs/worker-mode.md) it prints one fixed line and nothing else.
 After the reminder it prints the plugin's state from local files only: the
-delegation mode, roles and posting state, cached quota and this project's open ledger
+delegation mode, roles and posting state, a fixed line on when quota is read, and this project's open ledger
 dispatches (per-family words only for the families the host config lists as present), a fixed warning when the repository's main checkout is off its default
 branch and, when available, this session's fresh context counts. The coordinator advisory prints a validated host and
 UTC timestamp, age and stale status for another session's holder record. The state summary uses fixed words and capped integers because
@@ -17,7 +17,6 @@ write and remove a built-in sample. On macOS, creating the store can call tmutil
 """
 
 import json
-import math
 import os
 import re
 import shlex
@@ -25,11 +24,8 @@ import sys
 from pathlib import Path
 
 MODES = ("manual", "suggest", "auto")
-# Cache key in `quota_probe.py` -> the family name printed.
-FAMILIES = (("claude", "claude-code"), ("codex", "codex"), ("agy", "antigravity"), ("zcode", "zcode"))
 # Family names in fixed order; per-family words print only for the families `present_families` returns.
 ALL_FAMILIES = ("claude", "codex", "antigravity", "zcode")
-QUOTA_FAMILY = {"claude": "claude", "codex": "codex", "agy": "antigravity", "zcode": "zcode"}
 # The only id shape printed for the context probe; anything else prints nothing.
 SESSION_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 OPEN_CAP = 99
@@ -148,62 +144,6 @@ def assignments_line(text=None):
     except Exception:
         pass
     return ""
-
-
-# The word printed for each state of `quota_probe.quota_state`, the one quota decision routing and the merge check use.
-QUOTA_WORDS = {"ok": "ok", "unknown": "unverified", "out": "out"}
-
-
-def family_quota(probe, agent, labels, lines, configured, current):
-    """One fixed word from the shared quota decision and, when measured, the lowest remaining percent (display only).
-
-    `limited` is a live rate-limit marker; the percent is the lowest pool of the fresh readings, never the decision."""
-    family = QUOTA_FAMILY[agent]
-    markers = [line for line in lines if probe.MARKED.fullmatch(line)]
-    if markers and probe.quota_state(markers, family, current=current) == "out":
-        return "limited", None
-    word = QUOTA_WORDS[probe.quota_state(lines, family, configured=configured.get(family), current=current)]
-    fractions = []
-    for entry in labels.values():
-        if not probe.fresh(entry, current):
-            continue
-        for group in entry["groups"]:
-            fraction = group["remaining_fraction"]
-            if not isinstance(fraction, (int, float)) or isinstance(fraction, bool) or not math.isfinite(fraction):
-                raise ValueError("fraction")
-            fractions.append(fraction)
-    if word == "unverified" or not fractions:
-        return word, None
-    return word, min(100, max(0, int(min(fractions) * 100)))
-
-
-def quota_words(families=ALL_FAMILIES):
-    try:
-        import quota_probe as probe
-        # One coherent view (codex-installs.md): the recorded installs and the cache are read under a shared lock,
-        # so a setup change cannot pair a rebound install with its previous home's reading.
-        with probe.state_folder(shared=True) as folder:
-            configured = probe.configured_labels()
-            cache = probe.read_cache(folder)
-            limits = probe.limit_markers(folder)
-            unlimited = probe.no_limits(folder)
-            lines = probe.status_lines()
-        if not isinstance(cache, dict) or not isinstance(limits, dict):
-            return "unknown"
-        current = probe.now()
-        parts = []
-        for agent, name in FAMILIES:
-            labels = cache.get(agent)
-            no_plan = agent == "claude" and bool(unlimited)
-            if QUOTA_FAMILY[agent] not in families or (not labels and agent not in limits and not no_plan):
-                continue
-            word, percent = family_quota(probe, agent, labels or {}, lines, configured, current)
-            parts.append(f"{name} {word}" + (f" {percent}%" if percent is not None else ""))
-        return ", ".join(parts) or "no reading"
-    except FileNotFoundError:
-        return "no reading"
-    except Exception:
-        return "unknown"
 
 
 def capped(count):
@@ -327,7 +267,7 @@ def state_block(cwd=None, *, away=None):
             f"Delegation mode: {delegation_word()}\n"
             f"Roles: {roles_words(families, text)}\n"
             f"{assignments_line(text)}"
-            f"Quota (cached): {quota_words(families)}\n"
+            "Quota: read when routing\n"
             f"Open ledger dispatches: {open_dispatches()}\n"
             f"Parallel slots: {parallel_words(families)}\n"
             f"{away_line() + overlay_lines() if away is None else away}"

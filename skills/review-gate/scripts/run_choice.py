@@ -6,7 +6,7 @@ functions others import (`runs`, `options`, `choice`, `install_labels`) and the 
 the resolver and its defaults file, until the last reader of part G2 moves (spec pull request 5 removes them).
 `route_pick.py` prints `runs`, `review_route.py` routes reviews on it and `merge_check.py`'s fallback evidence reads its
 quota pools, so none of them predicts another (docs/specs/higher-model-reviews.md part F).
-It uses only the host text and cached quota status lines it is given.
+It uses only the host text and live quota status lines it is given.
 """
 import sys
 from pathlib import Path
@@ -61,7 +61,7 @@ def option_state(lines, run, configured=None):
 
 def runs(text, lines, kind, level, work_type=None, dispatcher=None, retry=False, configured=None, *, author=None):
     """`decision_matrix.legacy_runs`: assignment order with plan and pinned review precedence, quota handoff and a
-    cached 5-hour window first among equally eligible installs."""
+    5-hour window first among equally eligible installs."""
     return _pooled(dm.legacy_runs(text, lines, kind, level, work_type, dispatcher, retry, configured, author=author))
 
 
