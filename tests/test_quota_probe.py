@@ -1903,13 +1903,13 @@ else:
                 record = qp.read_json(folder, "backoff.json")["agy"]["default"]
             self.assertEqual(record, dict(error="unverified", retry_after=qp.stamp(MEASURED + qp.timedelta(minutes=minutes))))
 
-    def test_no_limits_requires_configured_label_and_live_retry(self):
+    def test_no_limits_requires_a_configured_label_and_outlasts_its_deadline(self):
         import review_route
         self.configure({"claude": self.fake("claude")})
         self.ready()
         current = MEASURED
-        for label, minutes, expected in (("removed", 60, False), ("default", -1, False),
-                                          ("default", 0, False), ("default", 60, True)):
+        # A record stays the known state until a reply says otherwise, also past its stored deadline.
+        for label, minutes, expected in (("removed", 60, False), ("default", -1, True), ("default", 60, True)):
             with self.subTest(label=label, minutes=minutes):
                 with qp.state_folder() as folder:
                     qp.write_json(folder, "backoff.json", {"claude": {label: {
@@ -2019,7 +2019,8 @@ else:
             return run
 
         for error, minutes, days in ((OSError("x"), 30, 1), (TimeoutError(), 30, 1), (qp.ShapeError("result"), 300, 1),
-                                     (qp.PromptError("prompt"), 300, 1), (qp.Refused("busy"), 30, 1)):
+                                     (qp.PromptError("prompt"), 300, 1), (qp.Refused("busy"), 30, 1),
+                                     (OSError("x"), 30, 9), (qp.Refused("busy"), 30, 9)):
             due = MEASURED + qp.timedelta(days=days)
             with self.subTest(error=repr(error), days=days):
                 self.ready()

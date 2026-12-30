@@ -1208,7 +1208,7 @@ def read_family(family, max_age_minutes=15):
     configs = {family: entry}
     cache, states, reasons, token = {}, {}, {}, None
     refresh_models = False
-    kept = set()  # installs whose live `no-limits` record outlasts a busy or failed re-read, so routing keeps them
+    kept = set()  # installs whose `no-limits` record outlasts a busy or failed re-read, so routing keeps them
     labels = entry["configs"]
     try:
         with state_folder(create=True) as folder:
@@ -1237,11 +1237,8 @@ def read_family(family, max_age_minutes=15):
                 if jobs:
                     refresh_models = family == "agy" and offered_models(folder, current) is None
                     token = claim_marker(folder, current, family=family)
-                    unlimited = {label for label, record in delays.get("claude", {}).items()
-                                 if record["error"] == "no-limits"}
-                    if family == "claude":
-                        kept = {label for label in unlimited
-                                if timestamp(delays["claude"][label]["retry_after"]) > current}
+                    kept = {label for label, record in delays.get("claude", {}).items()
+                            if record["error"] == "no-limits"}
                     for agent, label in jobs:
                         delays.setdefault(agent, {}).setdefault(label, {}).update(
                             waiting(current + timedelta(minutes=30), "unfinished", label in kept))
@@ -1288,7 +1285,7 @@ def read_family(family, max_age_minutes=15):
                     except ShapeError:
                         failed = now()
                         retried = (read_after_renewal(entry, label, admit, cache.get(agent, {}).get(label))
-                                   if agent == "claude" and label not in unlimited else None)
+                                   if agent == "claude" and label not in kept else None)
                         if retried is None:
                             raise
                         groups, measured = retried
@@ -1500,8 +1497,8 @@ def fresh(entry, current):
 
 
 def no_limits(folder, snap=None, *, overdue=False):
-    """Claude installs whose last reply proved API billing, from existing backoff metadata. `overdue` gives only those
-    whose reply is old enough to read again."""
+    """Claude installs whose last reply proved API billing, from existing backoff metadata, however old: only another
+    reply ends that state. `overdue` gives only those whose reply is old enough to read again."""
     try:
         entries = read_json(folder, "backoff.json").get("claude", {})
         if not isinstance(entries, dict) or len(entries) > MAX_INSTALLS:
@@ -1511,7 +1508,7 @@ def no_limits(folder, snap=None, *, overdue=False):
         labels = set()
         for label, record in entries.items():
             if (label in configured and backoff_record(label, record)["error"] == "no-limits"
-                    and timestamp(record["retry_after"]) > current and (not overdue or retry_at(record) <= current)):
+                    and (not overdue or retry_at(record) <= current)):
                 labels.add(label)
         return labels
     except (OSError, ValueError, TypeError, KeyError, AttributeError):
