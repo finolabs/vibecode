@@ -52,7 +52,7 @@ Before you change one of these features, its script or its setup question, read 
 | [Run-name gate](docs/rules/exceptions.md#run-name-gate) | Yes: a delegated run started under a wrong name | `FNL_RUN_NAME_GATE=off` |
 | [Load guard](docs/rules/exceptions.md#load-guard) | Yes: stops a delegated run that overloads the machine | `FNL_LOAD_GUARD=off` |
 | [Shared sandbox](docs/rules/exceptions.md#shared-sandbox) | Yes: refuses a delegated run it covers but cannot wrap | `FNL_SHARED_SANDBOX=off` |
-| [Quota probe](docs/rules/exceptions.md#quota-probe) | Its hooks: no. Routing and `ledger.py start` refuse an install without a fresh reading | `FNL_QUOTA_PROBE=off` |
+| [Quota probe](docs/rules/exceptions.md#quota-probe) | Its hooks: no. Routing and `ledger.py start` refuse an install without a live reading | `FNL_QUOTA_PROBE=off` |
 | [Update check](docs/rules/exceptions.md#update-check) | No | `FNL_UPDATE_CHECK=off` |
 | [Context probe](docs/rules/exceptions.md#context-probe) | No | `FNL_CONTEXT_PROBE=off` |
 | [Compaction nudge](docs/rules/exceptions.md#compaction-nudge) | No | `FNL_COMPACT_NUDGE=off` |
