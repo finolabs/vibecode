@@ -6,9 +6,11 @@ Open the rendered images first, and say what the result already does well. Use l
 
 ## Whole screen first
 
-Before judging any element, open the full view at its normal size. Write down the user's task here, what the eye lands on first, and what on the screen does not serve that task. List what to remove, merge, reduce to plain text or show only on demand, in that order; an empty list needs a reason. When the rest hides the task or the exception, report the screen as **overloaded**: Reflex, or Floor when the user cannot find essential information or the main action. Counts from `scripts/density.js` support the finding; no number decides it. Many things that serve the task are not overload.
+Before judging any element, open the full view at its normal size. Write down the user's task here, what the eye lands on first, and what on the screen does not serve that task. List what to remove, merge, reduce to plain text or show only on demand, in that order; an empty list needs a reason. Judge each class of element with its count (a status pill in table cells, 36), not each instance. When the rest hides the task or the exception, report the screen as **overloaded**: Reflex, or Floor when the user cannot find essential information or the main action. Counts from `scripts/density.js` support the finding; no number decides it. A count that fell proves nothing until the first look confirms it, since marks can change form and escape the count. Many things that serve the task are not overload.
 
 Report an overloaded screen before any other finding. Hold back Reflex and Finish findings on elements in the remove list, since the cut settles them. Floor defects and accessibility failures are always reported.
+
+A cut keeps information needed for a decision, accessible names, error recovery and required notices. A mark that stays can be read without memory: by a word, a legend, or a name reachable by keyboard and touch. A picture cannot show such a name, so check the source before you report it missing, and mark it unverified when you cannot. Two states that lead to different actions stay distinguishable.
 
 ## Tiers
 
@@ -25,8 +27,8 @@ Report an overloaded screen before any other finding. Hold back Reflex and Finis
 - **Words.** Remove a sentence the user can act without, and implementation facts such as hashes, raw sizes and internal names. An explanation that prevents a mistake stays. Flag copy that could fit any product and stock calls to action without a clear destination.
 - **Proof.** Trace proof points, numbers and endorsements to their sources. A success message proves only what was displayed. Check the actual outcome before claiming that a form sent anything or that its confirmation was false.
 - **Row actions.** An action repeated on every row or card moves to the row itself, a menu or a bulk action, and stays reachable by keyboard and touch. One filled main action per view.
-- **Cards and icons.** Use rows before cards. Keep a card for a separate object, and an icon for a control, a state or a type. Flag sections that take space without adding information.
-- **Number tiles.** Keep a number tile only when its number changes a decision.
+- **Cards and icons.** Use rows before cards. Keep a card for a separate object, and an icon for a control, a state or a type. An icon that only repeats the text beside it goes, unless it is the cue besides colour of a state. Flag sections that take space without adding information.
+- **Numbers.** Keep a count, time or tile only when it changes a decision. Hide a part that does not apply, such as an empty batch bar or a zero count on every row.
 - **Product representation.** Flag fake browser or device frames and mock product screens that add the appearance of substance without showing it. A clearly labelled mock can explain a concept. A mock presented as proof of a real capability is a Floor defect when the misrepresentation is confirmed.
 - **Hierarchy.** Look for a label above every heading, widely tracked capitals used as default chrome, or one coloured word in a headline drawing attention without adding meaning. A real category, a design-system convention or an emphasis that clarifies meaning can justify the choice.
 
