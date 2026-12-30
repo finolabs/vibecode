@@ -742,6 +742,13 @@ class SimpleSetupContractTests(unittest.TestCase):
                       (REFS / "mode.md").read_text())
 
 
+def _root_commit_query(argv, *args, **kwargs):
+    """Answer only the root-commit query of an empty repository (Git exits 128); every other command raises."""
+    if isinstance(argv, list) and argv[:1] == ["git"] and "rev-list" in argv and "--max-parents=0" in argv:
+        return subprocess.CompletedProcess(argv, 128, stdout="", stderr="")
+    raise AssertionError("command run")
+
+
 class DocumentedCommandTests(unittest.TestCase):
     """The command forms core.md and its files document parse and work in a temporary data root and repository."""
 
@@ -767,7 +774,7 @@ class DocumentedCommandTests(unittest.TestCase):
         spec.loader.exec_module(module)
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err), \
-                mock.patch("subprocess.run", side_effect=AssertionError("command run")), \
+                mock.patch("subprocess.run", side_effect=_root_commit_query), \
                 mock.patch("subprocess.Popen", side_effect=AssertionError("command run")):
             try:
                 code = module.main(list(args))
