@@ -253,6 +253,22 @@ class VersionFlowTest(unittest.TestCase):
         for change in (dict(verified_head=unit["baseRefOid"]), dict(outcome="rejected"), dict(kind="review")):
             with self.subTest(change=change), ledger(**change):
                 self.assert_gate(1, "BLOCK checks", 2)
+        refused = "the writer's verification receipt does not count: "
+        with ledger(), patch.object(mc, "release_objects", side_effect=mc.Unknown("unreadable")):
+            self.assertEqual(mc.hosted_expected(self.repo.root, unit["baseRefOid"]),
+                             "the workflow files of the base commit could not be read")
+        with ledger():
+            self.repo.settings(hosted=True)
+            self.assert_gate(1, refused + "`hosted-ci` is on", 2)
+            self.repo.settings()
+            import project_store
+            project_store.write_setting(self.repo.root, "hosted-ci", "off")
+            self.assert_gate(0, "LIGHT UNIT MERGE OK", 2)
+        self.repo.commit({".github/workflows/ci.yml": "on: pull_request\n"})
+        unit = self.repo.unit(3, {"code.py": "other unit\n"})
+        unit["comments"] = []
+        with ledger():
+            self.assert_gate(1, refused + "the base commit holds files under .github/workflows", 3)
 
     def test_light_unit_keeps_explicit_kinds_and_reads_empty_context(self):
         self.light_settings()

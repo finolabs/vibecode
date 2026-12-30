@@ -1141,6 +1141,28 @@ def writer_receipt(head):
         return False
 
 
+def hosted_expected(root, base):
+    """Why hosted checks are still due although none is reported yet, or None. Doubt counts as due."""
+    import project_store
+    try:
+        value, source = project_store.release_settings(root)["hosted-ci"]
+    except (OSError, ValueError, TypeError, KeyError, RecursionError):
+        value, source = None, "unreadable"
+    if value == "on":
+        return "`hosted-ci` is on"
+    if value != "off" or source in ("unreadable", "unapproved"):
+        return "the `hosted-ci` setting could not be read"
+    try:
+        if not isinstance(base, str) or not SHA.fullmatch(base):
+            raise Unknown("no base commit")
+        with release_objects(root) as git:
+            found = git.run("ls-tree", "-r", "-z", "--name-only", "--full-tree", base, "--",
+                            ":(literal).github/workflows")[1]
+    except Unknown:
+        return "the workflow files of the base commit could not be read"
+    return "the base commit holds files under .github/workflows" if found else None
+
+
 def light_unit_checks(pr, repo, root, level, files, merge_base, receipt_reader, *, hosted_only=False):
     """Require positive evidence and keep a failing or pending hosted check blocking."""
     rollup = pr.get("statusCheckRollup")
@@ -1159,7 +1181,10 @@ def light_unit_checks(pr, repo, root, level, files, merge_base, receipt_reader, 
     if receipt is not None and receipt[0] is True:
         return True, f"local receipt ({head[:12]}) of the approved check list" + receipt_baseline_note(receipt[1])
     if not checks_pr["statusCheckRollup"] and writer_receipt(head):
-        return True, f"the writer's verification receipt ({head[:12]})"
+        due = hosted_expected(root, pr.get("baseRefOid"))
+        if due is None:
+            return True, f"the writer's verification receipt ({head[:12]})"
+        detail += f"; the writer's verification receipt does not count: {due}"
     if level != "Tiny":
         from test_summary import checkout_code
         code = checkout_code(str(root))
