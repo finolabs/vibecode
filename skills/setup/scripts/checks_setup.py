@@ -380,7 +380,7 @@ def apply_file(value, yes, *, filename=cl.PROJECT_FILE, state_dir=STATE, approva
         else:
             write_project(plan, main, code, filename=filename, approvals=approvals)
         if removing:
-            cl.remove_approved(code, approvals=approvals)
+            cl.remove_approved(code, approvals=approvals, main=main if approvals == cl.APPROVED else None)
         os.unlink('preview.json', dir_fd=state)
         os.fsync(state)
         if plan['add_exclude']:
@@ -410,8 +410,8 @@ ASK = 'ask the user one question about it, then use preview and apply with their
 def automatic(found, wanted):
     """Save `wanted`, else the stored list, else every detected check, without a preview; refuse a weaker list.
 
-    A stored list keeps every command and mark, and its mode. One that no longer matches its own approval is never
-    replaced here: what the edit lost is unknown. A first list, or one over a file that was never approved,
+    A stored list keeps every command and mark, and its mode. One that no longer matches its last approval, also from
+    before its folder moved, is never replaced here: what the edit lost is unknown. A first list, or one over a file that was never approved,
     holds only detected commands, and its receipt is on only where the repository has no hosted workflow."""
     if not cl.automatic():
         raise Said('automatic check lists are off (`checks.automatic`); use preview and apply with the user\'s yes')
@@ -422,12 +422,10 @@ def automatic(found, wanted):
     main, common = cl.layout(found)
     previous = current_project(main)
     try:
-        own = cl.read_approved(code, cl.store.identity_digest(main))
-    except FileNotFoundError:
-        own = None
+        last, _ = cl.last_approval(code, main)
     except (OSError, ValueError, TypeError, UnicodeError, RecursionError):
-        raise Said('the approval kept for this list cannot be used; ' + ASK) from None
-    if own is not None and own != cs.content_hash(previous):
+        raise Said('the last approval of this list is missing or cannot be used; ' + ASK) from None
+    if last is not None and last != cs.content_hash(previous):
         raise Said('the check list was edited or removed after it was approved; ' + ASK)
     detected = [[item['name'], item['argv']] for item in detect(found)['checks']]
     saved, mode, light = [], True, frozenset()
@@ -436,7 +434,6 @@ def automatic(found, wanted):
             saved, mode, light = cl.parse_project_full(previous)
         except (ValueError, TypeError, UnicodeError, RecursionError):
             raise Said('the stored check file is invalid; ' + ASK) from None
-    approved = previous is not None and cl.approved_bytes(code, found)[0] == previous
     checks = wanted or saved or detected
     if not checks:
         raise Said('no command was detected; nothing was saved')
@@ -453,7 +450,7 @@ def automatic(found, wanted):
                 raise Said(f'check {name} repeats check {same}: {check_argv(argv)}; leave it out')
             known.append([name, argv])
     default = default_light(checks)
-    if not approved:
+    if last is None:
         for name, argv in checks:
             if argv not in [found_argv for _, found_argv in detected]:
                 raise Said(f'check {name} was not detected in this repository: {check_argv(argv)}; {ASK}')

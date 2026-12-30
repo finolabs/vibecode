@@ -930,9 +930,19 @@ class ProjectFileTest(unittest.TestCase):
 class AutomaticSaveTest(unittest.TestCase):
     """`checks_setup.py auto`: a save without a yes, only where the list does not get weaker."""
 
-    setUp, module, cli, code = ChecksSetupTest.setUp, ChecksSetupTest.module, ChecksSetupTest.cli, ChecksSetupTest.code
+    module, cli, code = ChecksSetupTest.module, ChecksSetupTest.cli, ChecksSetupTest.code
     preview, reader, project, save = (ChecksSetupTest.preview, ProjectFileTest.reader, ProjectFileTest.project,
                                       ProjectFileTest.save)
+
+    def setUp(self):
+        ChecksSetupTest.setUp(self)
+        self.git('init', '-q')
+        self.git('commit', '-q', '--allow-empty', '-m', 'Start')
+
+    def git(self, *argv):
+        subprocess.run(['git', '-c', 'user.name=Synthetic', '-c', 'user.email=synthetic@example.com', *argv],
+                       cwd=self.repo, capture_output=True, check=True,
+                       env={'HOME': str(self.home), 'PATH': os.defpath, 'GIT_CONFIG_NOSYSTEM': '1'})
 
     def allow(self, on=True):
         path = self.host.parent / 'settings.json'
@@ -1021,15 +1031,8 @@ class AutomaticSaveTest(unittest.TestCase):
         self.project().chmod(0o600)
         self.assertEqual(self.auto()[0], 0)
 
-    def git(self, *argv):
-        subprocess.run(['git', '-c', 'user.name=Synthetic', '-c', 'user.email=synthetic@example.com', *argv],
-                       cwd=self.repo, capture_output=True, check=True,
-                       env={'HOME': str(self.home), 'PATH': os.defpath, 'GIT_CONFIG_NOSYSTEM': '1'})
-
     def saved_repository(self):
-        """A repository with one commit and an approved list."""
-        self.git('init', '-q')
-        self.git('commit', '-q', '--allow-empty', '-m', 'Start')
+        """The approved list of the repository."""
         self.save('test=["make","test"]')
         return self.reader().checks_for(self.code(), self.repo)
 
@@ -1048,6 +1051,45 @@ class AutomaticSaveTest(unittest.TestCase):
         self.assertEqual(self.reader().checks_for(self.code(), moved), saved)
         self.project().write_bytes(self.project().read_bytes() + b'\n')
         self.assertEqual(self.reader().checks_for(self.code(), moved), ([], CHANGED))
+
+    def test_a_moved_list_that_was_edited_or_removed_or_lost_its_record_needs_the_users_yes(self):
+        self.allow()
+        self.makefile('test')
+        self.save('make-test=["make","test"]', 'other=["make","deploy"]')
+        record = self.host.parent / 'state/checks-approved' / (self.code() + '.json')
+        self.repo = self.repo.rename(self.repo.parent / 'moved')
+        raw, approval = self.project().read_bytes(), record.read_bytes()
+        self.project().write_bytes(raw.replace(b'deploy', b'test'))
+        self.refused('edited or removed after it was approved; ask the user')
+        self.project().unlink()
+        self.refused('edited or removed after it was approved; ask the user')
+        for broken in (b'{}', None):
+            record.unlink() if broken is None else record.write_bytes(broken)
+            self.refused('last approval of this list is missing or cannot be used; ask the user')
+        self.repo = self.repo.rename(self.repo.parent / 'repo')  # its own path, with the mark but no record
+        self.refused('last approval of this list is missing or cannot be used; ask the user')
+        self.repo = self.repo.rename(self.repo.parent / 'moved')
+        record.write_bytes(approval)
+        record.chmod(0o600)
+        self.project().write_bytes(raw)
+        self.project().chmod(0o600)
+        self.assertEqual(self.auto()[0], 0)
+
+    def test_a_save_or_a_removal_after_a_move_retires_the_older_approval(self):
+        self.allow()
+        folder = self.host.parent / 'state/checks-approved'
+        self.save('test=["make","test"]')
+        old = self.project().read_bytes()
+        self.repo = self.repo.rename(self.repo.parent / 'moved')
+        self.save('test=["make","test"]', 'lint=["make","lint"]')
+        self.assertEqual({path.name for path in folder.iterdir()}, {self.code() + '.json', self.code() + '.folder'})
+        self.repo = self.repo.rename(self.repo.parent / 'again')
+        self.assertIsNone(self.reader().checks_for(self.code(), self.repo)[1])
+        self.project().write_bytes(old)
+        self.assertEqual(self.reader().checks_for(self.code(), self.repo), ([], CHANGED))
+        _, out, _ = self.cli('remove', '--root', str(self.repo))
+        self.assertEqual(self.cli('apply', '--yes', '--digest', out.split('Digest: ')[1].splitlines()[0])[0], 0)
+        self.assertEqual(list(folder.iterdir()), [])
 
     def test_a_copy_or_another_repository_with_the_same_bytes_keeps_no_approval(self):
         self.saved_repository()

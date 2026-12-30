@@ -269,8 +269,8 @@ def read_approved(code, identity=None, *, approvals=APPROVED):
     return record['sha256']
 
 
-def folder_mark(main, sha256):
-    """A digest of approved bytes and the repository they were approved in, or None when it cannot be read.
+def folder_mark(main):
+    """The digest that names this repository wherever its folder is, as bytes, or None when it cannot be read.
 
     The inode number of the common Git folder survives a rename and differs in a copy or a clone; the root commits tell
     a repository from a later one that got the same number. No device number: it can change at a restart."""
@@ -283,31 +283,48 @@ def folder_mark(main, sha256):
                                     'rev-list', '--max-parents=0', 'HEAD')
     if status or not roots.split():
         return None
-    return hashlib.sha256(json.dumps([sha256, inode, sorted(roots.split())]).encode()).hexdigest()
+    return hashlib.sha256(json.dumps([inode, sorted(roots.split())]).encode()).hexdigest().encode()
 
 
-def approved_elsewhere(sha256, main):
-    """True when an approval record of this data root holds exactly these bytes for this same repository, kept under the
-    path its folder had before it moved. A record without a readable mark file never counts."""
-    mark = None
+def _marks(folder):
+    """{code: mark} of every readable mark file."""
+    marks = {}
+    for name in os.listdir(folder):
+        code = name.removesuffix(MARK)
+        if code != name and CODE.fullmatch(code):
+            try:
+                marks[code] = dr.read_file(folder, name, RECEIPT_LIMIT)
+            except (OSError, ValueError):
+                continue
+    return marks
+
+
+def last_approval(code, main):
+    """(the last approved SHA-256 of this repository's list or None, whether its folder moved since).
+
+    The record of this path decides, else the one whose mark names this same repository. ValueError when there was an
+    approval, or may have been, and it cannot be used: only the user's yes replaces it."""
+    try:
+        return read_approved(code, store.identity_digest(main)), False
+    except FileNotFoundError:
+        pass
+    digests = set()
     try:
         with dr.data_folder(APPROVED, private=True) as folder:
-            for name in os.listdir(folder):
+            marks = _marks(folder)
+            mark = folder_mark(main) if marks else None
+            if marks and mark is None:
+                raise ValueError('repository cannot be told')
+            for other in (other for other, kept in marks.items() if kept == mark):
                 try:
-                    if not name.endswith('.json') or not CODE.fullmatch(name[:-5]) \
-                            or read_record(folder, name[:-5])['sha256'] != sha256:
-                        continue
-                    kept = dr.read_file(folder, name[:-5] + MARK, RECEIPT_LIMIT)
-                    mark = mark or folder_mark(main, sha256)
-                    if mark is None:
-                        return False
-                    if kept == mark.encode():
-                        return True
-                except (OSError, ValueError, TypeError, RecursionError):
-                    continue
-    except (OSError, ValueError):
-        pass
-    return False
+                    digests.add(read_record(folder, other)['sha256'])
+                except FileNotFoundError:
+                    raise ValueError('approval record missing') from None
+    except FileNotFoundError:
+        return None, False
+    if len(digests) > 1:
+        raise ValueError('approvals differ')
+    return (digests.pop(), True) if digests else (None, False)
 
 
 def automatic():
@@ -321,17 +338,19 @@ def automatic():
 
 def write_approved(code, sha256, identity, *, approvals=APPROVED, main=None):
     """Record the approved digest. With `main`, the main checkout root, also keep the mark that lets the approval follow
-    the folder when it moves; without one, or when it cannot be read, an earlier mark is removed."""
+    the folder when it moves, and remove what this same repository left under earlier paths; without one, or when it
+    cannot be read, an earlier mark is removed."""
     if not isinstance(code, str) or not CODE.fullmatch(code) or not isinstance(sha256, str) \
             or not DIGEST.fullmatch(sha256) or not isinstance(identity, str) or not DIGEST.fullmatch(identity) \
             or identity[:8] != code:
         raise ValueError('invalid approval')
     record = {'sha256': sha256, 'approved': int(time.time()), 'identity': identity}
-    mark = None if main is None else folder_mark(main, sha256)
+    mark = None if main is None else folder_mark(main)
     with dr.data_folder(approvals, create=True, private=True) as folder:
         dr.atomic_write(folder, code + '.json', json.dumps(record, sort_keys=True).encode())
         if mark is not None:
-            dr.atomic_write(folder, code + MARK, mark.encode())
+            dr.atomic_write(folder, code + MARK, mark)
+            _drop_moved(folder, mark, code)
         else:
             _drop(folder, code + MARK)
 
@@ -343,14 +362,26 @@ def _drop(folder, name):
         pass
 
 
-def remove_approved(code, *, approvals=APPROVED):
-    """Remove this repository's approved digest and its mark, if any; a missing record or folder is fine."""
+def _drop_moved(folder, mark, code):
+    """Remove the records and marks this same repository left under other paths."""
+    for other, kept in _marks(folder).items():
+        if kept == mark and other != code:
+            _drop(folder, other + '.json')
+            _drop(folder, other + MARK)
+
+
+def remove_approved(code, *, approvals=APPROVED, main=None):
+    """Remove this repository's approved digest and its mark, if any, and with `main` also those it left under earlier
+    paths; a missing record or folder is fine."""
     if not isinstance(code, str) or not CODE.fullmatch(code):
         raise ValueError('invalid code')
     try:
         with dr.data_folder(approvals, private=True) as folder:
+            mark = None if main is None else folder_mark(main)
             _drop(folder, code + '.json')
             _drop(folder, code + MARK)
+            if mark is not None:
+                _drop_moved(folder, mark, code)
             os.fsync(folder)
     except FileNotFoundError:
         return
@@ -379,9 +410,9 @@ def read_project_full(code, root):
 
 
 def approved_bytes(code, root, *, filename=PROJECT_FILE, approvals=APPROVED):
-    """(the project file's bytes, None) when they match the approved digest, else (None, reason). A check list with no
-    approval of its own also counts, with automatic check lists on, when an earlier approval holds the same bytes for
-    this same repository: its folder moved. Off, the reason is MOVED."""
+    """(the project file's bytes, None) when they match the approved digest, else (None, reason). A check list is matched
+    with its last approval (`last_approval`); one from before the folder moved counts only with automatic check lists
+    on, and off the reason is MOVED."""
     main, _ = layout(root)
     if code_of(main) != code:
         return None, 'invalid code'
@@ -392,13 +423,13 @@ def approved_bytes(code, root, *, filename=PROJECT_FILE, approvals=APPROVED):
     except (OSError, ValueError):
         return None, 'unreadable'
     try:
-        approved = read_approved(code, store.identity_digest(main), approvals=approvals)
+        approved, moved = (last_approval(code, main) if approvals == APPROVED else
+                           (read_approved(code, store.identity_digest(main), approvals=approvals), False))
     except (OSError, ValueError, TypeError, UnicodeError, RecursionError):
-        approved = None
-    digest = hashlib.sha256(raw).hexdigest()
-    if approved is None and approvals == APPROVED and approved_elsewhere(digest, main):
-        return (raw, None) if automatic() else (None, MOVED)
-    return (raw, None) if approved == digest else (None, CHANGED)
+        return None, CHANGED
+    if approved != hashlib.sha256(raw).hexdigest():
+        return None, CHANGED
+    return (None, MOVED) if moved and not automatic() else (raw, None)
 
 
 def checks_for(repository_code, root):
