@@ -511,12 +511,12 @@ class LedgerTest(unittest.TestCase):
 
     REVIEW_URL = "https://github.com/example-org/demo-app/pull/12#issuecomment-345678"
 
-    def start_kind(self, kind):
+    def start_kind(self, kind, review_kind="code"):
         args = [kind if a == "implement" else a for a in START]
         if kind == "review":
             from tests.test_route_pick import MACHINE
             (self.path.parent / "host.md").write_text(MACHINE)
-            args += ["--author", "claude", "--review-kind", "code"]
+            args += ["--author", "claude", "--review-kind", review_kind]
         return self.run_ledger(*args).stdout.strip()
 
     def test_a_task_label_with_unicode_line_separators_still_finishes(self):
@@ -644,6 +644,40 @@ class LedgerTest(unittest.TestCase):
                                 *UNVERIFIED, check=False)
         self.assertIn("only with an accepted review", other.stderr)
         self.assertEqual([r["event"] for r in self.records()], ["start", "start"])
+
+    def accept_review(self, dispatch, comments, *args):
+        urls = [a for n in comments for a in ("--review-url", self.REVIEW_URL.replace("345678", str(n)))]
+        return self.run_ledger("finish", dispatch, "--outcome", "accepted", "--head", "b" * 40, *urls,
+                               "--actual-model", "gpt-6.2-sol", *args, check=False)
+
+    def test_a_review_missing_a_comment_link_is_refused_and_can_be_finished_again(self):
+        for review_kind, comments, missing in (("both", (1,), "1 more"), ("code,security,docs", (1,), "1 more"),
+                                               ("security,docs", (1, 1), "1 more")):
+            for args in ((), tuple(UNVERIFIED)):
+                with self.subTest(review_kind=review_kind, args=args):
+                    review = self.start_kind("review", review_kind)
+                    before = self.path.read_bytes()
+                    refused = self.accept_review(review, comments, *args)
+                    self.assertNotEqual(refused.returncode, 0)
+                    self.assertEqual(self.path.read_bytes(), before)
+                    for text in (missing, *review_kind.replace("both", "code,security").split(","),
+                                 "one --review-url per comment"):
+                        self.assertIn(text, refused.stderr)
+                    done = self.accept_review(review, (1, 2), *args)
+                    self.assertEqual(done.returncode, 0, done.stderr)
+
+    def test_enough_links_or_no_recorded_kinds_finish_as_before(self):
+        for review_kind, comments in (("code", (1,)), ("code,docs", (1,)), ("both", (1, 2, 3)), ("both", ()),
+                                      (None, (1,))):
+            with self.subTest(review_kind=review_kind, comments=comments):
+                review = self.start_kind("review", review_kind or "both")
+                if review_kind is None:  # a start written before routed kinds were recorded
+                    rows = self.records()
+                    del rows[-1]["review_kinds"]
+                    rows[-1].get("pick_query", {}).pop("review_kind", None)
+                    self.path.write_text("".join(json.dumps(row) + "\n" for row in rows))
+                done = self.accept_review(review, comments)
+                self.assertEqual(done.returncode, 0, done.stderr)
 
     def test_other_kinds_still_need_a_receipt_to_be_accepted(self):
         for kind in ("implement", "advise", "committee"):
