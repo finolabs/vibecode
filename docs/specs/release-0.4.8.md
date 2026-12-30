@@ -4,9 +4,9 @@ Status: in progress; the seven changes are merged into `main`, not tagged or pub
 
 ## Why 0.4.8
 
-- **Quota you can trust.** Stored readings were sometimes wrong: an install with quota left was skipped. With the quota probe on, every decision now asks the program live.
-- **Less asking about check lists.** With Check lists on, agents save and extend a repository's test commands without asking, using only those declared in the main checkout and in the default branch last fetched from `origin`. A tracked, edited or deleted list and a removed or changed command still ask you. Run a list only for code you trust.
-- **Fewer test runs.** A delegated task runs the tests its brief names, and with auto-merge on a repository without hosted checks can merge on a passing run of its approved list.
+- **Quota you can trust.** Stored readings were sometimes wrong: an install with quota left was skipped. With the quota probe on, every quota decision now uses a live reading.
+- **Less asking about check lists.** With Check lists on, agents can save a repository's test commands and add new ones without asking, when each new command is declared in the main checkout exactly as in the default branch last fetched from `origin`. When the automatic save refuses, they ask you. Run a list only for code you trust.
+- **Fewer test runs.** A delegated task runs the tests its brief names. With auto-merge on, a pull request into the default branch of a repository without hosted checks can use a passing run of its approved list as its test proof; the other merge gates still apply.
 - **Delegated runs in auto mode.** `/setup` can add one auto mode rule, so Claude Code may start the other agents through the plugin's wrapper.
 - **Try before asking.** Agents are told to do setup and tests themselves before they ask you.
 - **Smaller fixes.** A review that passes some comment links but too few is not finished, and the merge check blocks when the hosted checks cannot be read.
@@ -18,11 +18,11 @@ These seven pull requests went straight into `main`. Each had its own code and s
 | PR | Merge | What users see |
 | --- | --- | --- |
 | #777 | `1d36a212` | The run-name gate checks delegated launches in desktop and Code Mode sessions and from background shell scripts. |
-| #778 | `acf4bcbb` | `/setup` can add one auto mode rule for delegated runs; the shared sandbox denies the runs it wraps writes to the `plugins` folders (not the Antigravity desktop transport). |
+| #778 | `acf4bcbb` | `/setup` can add one auto mode rule for delegated runs; the shared sandbox denies the runs it wraps writes to the `plugins` folders of the default and recorded Claude Code installs (not the Antigravity desktop transport). |
 | #779 | `17472b4a` | Agents try setup, runs and tests themselves before asking you. |
-| #780 | `5ac82dac` | A review that names a model its host cannot run is not posted; one odd usage reply no longer means "no plan limits". |
-| #781 | `cec938cc` | Automatic check lists, fewer test runs and merges without hosted checks; the merge-tree budget check is gone. |
-| #782 | `08fdc351` | With the quota probe on, quota is read live for every decision. |
+| #780 | `5ac82dac` | A review from an ordinary delegated run that names a model its host cannot run is refused before it is posted; one odd usage reply no longer means "no plan limits". |
+| #781 | `cec938cc` | Automatic check lists, fewer test runs and local test proof for repositories without hosted checks; the merge-tree budget check is gone. |
+| #782 | `08fdc351` | With the quota probe on, every quota decision uses a live reading. |
 | #783 | `446b7ff6` | `ledger.py finish` refuses a review that passes some comment links but too few. |
 
 ## Release gate
@@ -47,11 +47,11 @@ The rows compare `main` with `v0.4.7`. Rows that name this pull request give the
 
 | Place | Result |
 | --- | --- |
-| `CLAUDE.md: ## Agent skills` | checked: the block names routing, pull request reviews and help, none of which changed. |
+| `CLAUDE.md: ## Agent skills` | checked: the wording of the block did not change and still holds; the live quota reading changes how a route is picked, not these instructions. |
 | `PRIVACY.md` | changed in #782 |
 | `README.md` | checked: this pull request adds the 0.4.8 section and moves the version, install and release record links. |
 | `docs/diagrams/afk-mechanism.html` | checked: it shows lease intake, the decision ladder, a quota grant below a threshold and the stop report; this version changes none of them. |
-| `docs/diagrams/assignment-matrix.html` | checked: updated for this version; the routing drawing shows quota read live for every pick and no stored readings; the images are rendered again. |
+| `docs/diagrams/assignment-matrix.html` | checked: updated for this version; the routing drawing shows quota read live for each install considered and no stored readings; the images are rendered again. |
 | `docs/diagrams/away-decision-sequence.html` | checked: it shows intake, `check`, the decision ladder and named quota grants, which did not change. |
 | `docs/diagrams/delegation-sequence.html` | checked: updated for this version; the sequence shows the live quota reading and no stored readings; the images are rendered again. |
 | `docs/diagrams/host-vs-vibecode.html` | checked: unit, version and release proof as drawn still holds; it names no quota reading or check list approval. |

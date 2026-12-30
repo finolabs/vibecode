@@ -10,17 +10,17 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 - Agents are told to try setup, runs and tests themselves or delegate them before asking you, and to say why a task is yours. This is a rule agents follow, not a lock.
 - `/setup` can add one auto mode rule to a Claude Code install with the shared sandbox on, so auto mode may start codex, claude and agy through the plugin's wrapper; a launch can still be denied. Before you add it, close sessions that still run an older release.
-- With Check lists on in `/setup` (off until you turn it on), agents save a repository's check list and add to it without asking, using only commands declared in the main checkout and in the default branch last fetched from `origin`. A list tracked by Git, an edited or deleted approved list, and a removed or changed command still ask you. An approved list runs the checked-out code on your machine, so [run it only for code you trust](skills/verify/references/checks.md).
+- With Check lists on in `/setup` (off until you turn it on), agents can save a repository's check list and add new commands to it without asking. Each new command must be declared in the main checkout exactly as in the default branch last fetched from `origin`, and the commands already approved stay as they are. When the automatic save refuses, for example for a list tracked by Git, an edited or deleted approved list, or a removed or changed command, agents ask you. An approved list runs the checked-out code on your machine, so [run it only for code you trust](skills/verify/references/checks.md).
 
 ### Changed
 
-- The shared sandbox denies the delegated runs it wraps writes to the `plugins` folders of your Claude Code installs; the Antigravity desktop transport runs outside it and is not covered. An extra writable folder that overlaps one is refused, so choose another.
-- With auto-merge on, a repository without hosted checks can merge, release pull requests included, on a passing run of its approved check list at that exact head. A failing, running or expected hosted check still decides. The list runs that head's code on your machine, so run it only for code you trust.
+- The shared sandbox denies the delegated runs it wraps writes to the `plugins` folders of the default and recorded Claude Code installs. An install that is not recorded and the Antigravity desktop transport are not covered. An extra writable folder that overlaps a covered one is refused, so choose another.
+- With auto-merge on, a pull request into the default branch of a repository without hosted checks, release pull requests included, can use a passing run of its approved check list at that exact head as its test proof. Reviews and the other merge gates still apply, and a hosted check that is reported or due decides instead. The list runs that head's code on your machine, so run it only for code you trust.
 - With Check lists on, a list keeps counting when its repository folder moves on the same disk and its content is unchanged. A copy or a clone needs a new save.
 - Agents no longer ask you to type `/setup verify` to approve a check list again. Use it for the pre-push hook or the cloud workflow; a tracked or edited list, or one with fewer or changed commands, still needs your yes.
 - A delegated task proves itself with the tests its brief names. The whole check list runs only at the head of a pull request into the default branch.
-- Outside auto-merge, a light unit's pull request into a release branch passes the merge check on its writer's accepted receipt at that head, when no hosted check is reported or due.
-- With the quota probe on, quota is read live for every decision; a read that fails twice leaves that install out, with the reason, until the next command. Session start shows no quota number, so use `/setup doctor` to see it. [Live quota](docs/specs/quota-on-demand.md)
+- Outside auto-merge, a light unit's pull request into a release branch can use its writer's accepted receipt at that head as its test proof, when no hosted check is reported or due. The other merge gates still apply.
+- With the quota probe on, every quota decision uses a live reading, never a stored one; a read that fails twice leaves that install out, with the reason, until the next command. Session start shows no quota number, so use `/setup doctor` to see it. [Live quota](docs/specs/quota-on-demand.md)
 - `quota_probe.py --max-age-minutes` is accepted and ignored, and goes away in a later release. `merge_check.py --fallback-family` no longer needs a `quota_probe.py read` first.
 - `decision_matrix.py resolve --out` takes only `failed:<install>:<model>:<cause>`, for a failure other than quota; the `dispatch:` and `reading:` forms are refused. After a quota failure, resolve again without it.
 
@@ -36,7 +36,7 @@ All notable changes to this plugin are documented here. The format follows [Keep
 - The run-name gate now checks delegated launches in Claude Code's desktop app and other Code Mode sessions.
 - A delegated run started through a background shell script needs the ledger label as its Bash description when the script receives one literal dispatch ID of an open run.
 - One usage reply without usage lines no longer marks a Claude install with plan limits as having none. An install that moved from a plan to API billing stays unread until you turn `/setup quota` off and on.
-- Posting a review is refused when its `Reviewer:` line names a model its host cannot run, such as a shortened name. The message names the expected one.
+- Posting a review from an ordinary delegated run is refused early when its `Reviewer:` line names a model its host cannot run, such as a shortened name. The message names the expected one, and the merge check still judges every other case.
 
 ## [0.4.7] - 2026-12-29
 
