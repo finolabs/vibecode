@@ -349,7 +349,7 @@ class VersionFlowTest(unittest.TestCase):
 
     def test_unit_checks_code_docs_ui_and_hosted_checks_without_receipts(self):
         self.repo.settings()
-        self.repo.approved_checks(merge_tree={"first"})
+        self.repo.approved_checks()
         unit = self.repo.unit(2, {"code.py": "unit\n"})
         cases = (("code.py", True, "security: at the version"),
                  ("guide.md", False, "BLOCK docs review"), ("widget.tsx", False, "BLOCK ui review"))
@@ -828,19 +828,6 @@ class VersionFlowTest(unittest.TestCase):
         self.assert_gate(1, "; local receipt: no local receipt")
         checks_list.write_receipt(code, head, checks_list.list_digest(checks))
         self.assert_gate(0, "MERGE OK")
-
-    def test_version_requires_the_configured_merge_tree_receipt_with_a_clean_batch(self):
-        import checks_list
-
-        self.repo.settings()
-        head = self.repo.land(self.repo.unit(2, {"code.py": "unit\n"}))
-        self.repo.release()
-        self.repo.receipt()
-        code, checks = self.repo.approved_checks(receipt=False, merge_tree={"first"})
-        self.assert_gate(1, "BLOCK checks: merge-tree: no merge-tree receipt")
-        tree = self.repo.git("rev-parse", f"{head}^{{tree}}")
-        checks_list.write_merge_receipt(code, self.repo.base, head, tree, checks_list.list_digest(checks[:1]))
-        self.assert_gate(0, "ok    checks: merge-tree: first passed")
 
 
 class MergeCheckTest(unittest.TestCase):

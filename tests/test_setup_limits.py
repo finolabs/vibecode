@@ -781,7 +781,7 @@ class DocumentedCommandTests(unittest.TestCase):
         return out.split("Digest: ")[1].splitlines()[0]
 
     def test_checks_order_works_on_a_fresh_and_an_existing_repository(self):
-        # Fresh: the receipt and merge-tree previews exist only after the list is saved.
+        # Fresh: the receipt preview exists only after the list is saved.
         self.assertEqual(self.run_script("checks_setup.py", "receipt", "on")[0], 1)
         for round_ in ("fresh", "existing"):
             with self.subTest(repository=round_):
@@ -789,10 +789,10 @@ class DocumentedCommandTests(unittest.TestCase):
                 digest = self.digest("preview", *[a for item in lists for a in ("--check", item)])
                 self.assertEqual(self.run_script("checks_setup.py", "apply", "--yes", "--digest", digest)[0], 0)
                 receipt = self.digest("receipt", "on")
-                mark = self.digest("merge-tree", "on", "--check", "test")
                 # Each preview replaces the last: only the latest digest applies.
+                off = self.digest("receipt", "off")
                 self.assertEqual(self.run_script("checks_setup.py", "apply", "--yes", "--digest", receipt)[0], 1)
-                self.assertEqual(self.run_script("checks_setup.py", "apply", "--yes", "--digest", mark)[0], 0)
+                self.assertEqual(self.run_script("checks_setup.py", "apply", "--yes", "--digest", off)[0], 0)
                 receipt = self.digest("receipt", "on")
                 self.assertEqual(self.run_script("checks_setup.py", "apply", "--yes", "--digest", receipt)[0], 0)
         verify = (REFS / "features/verify.md").read_text()
@@ -800,7 +800,6 @@ class DocumentedCommandTests(unittest.TestCase):
         self.assertIn("once a list is saved", verify)
         stored = json.loads((self.repo / ".finolabs/vibecode/checks.json").read_text())
         self.assertIn("local_receipt", json.dumps(stored))
-        self.assertIn('"merge_tree": true', json.dumps(stored))
 
     def test_hiding_files_after_the_list_preview_makes_it_stale(self):
         listed = ("preview", "--check", 'test=["make","test"]')
@@ -896,7 +895,7 @@ class ReadOnlyTableDisplayTests(unittest.TestCase):
         ("matrix_setup.py", "show"),                         # assignment and roles
         ("matrix_setup.py", "recommend", "--detected", "claude:claude,codex"),
         ("setup_features.py", "show"),                       # host config, runtime, bands, release default
-        ("checks_setup.py", "show"),                         # checks, receipt, merge-tree
+        ("checks_setup.py", "show"),                         # checks, receipt
         ("project_progress.py", "settings", "--show", "release"),  # parallel runs, ledger, deferred tests
         ("parallel_slots.py", "check-config"),
     ]

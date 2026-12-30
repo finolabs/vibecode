@@ -54,17 +54,6 @@ does not apply to `--repo` and hosted checks decide, and when it is missing,
 ambiguous or unreadable the line says `local receipt: checkout is not
 <owner/name>`. The receipt is self-reported. With the mode off nothing changes.
 
-Merge-tree gate (review-merge-throughput part D): when the approved check list
-of that checkout marks a check `"merge_tree": true`, the merge also needs the
-merge-tree receipt `checks.py merge-tree` wrote for the pull request's current
-base and head: this clone computes the merged tree from local objects (no
-network read) and the receipt must name the same base, head, tree and
-marked-check digest, with every marked check passed. A conflict, an object this
-clone lacks, a failed check, or a missing, stale or mismatched receipt prints
-`BLOCK checks: merge-tree: <cause>`; a head receipt never stands in. A base that
-advances after this check, or a merge outside the plugin, is not covered. The
-gate applies in every mode except --ci-context.
-
 Deferred tests (docs/specs/review-scope.md I2, I4.4): when the current checkout's `origin` names `--repo` and its
 project settings leave `deferred-tests` on (absent means on, but then a head with no batch receipt keeps the hosted
 rule; an unreadable or unapproved file means off), the checks
@@ -917,30 +906,6 @@ def local_receipt(head, repo, *, base=None):
         return None
 
 
-def merge_tree_receipt(base, head, repo):
-    """None when the current checkout configures no merge-tree check, cannot be read, or its `origin` is not `repo`;
-    else (matched, reason) from `checks_list.merge_tree_status`. Any error is a non-match, never a pass."""
-    from pathlib import Path
-    sys.path.insert(0, str(Path(__file__).resolve().parent))
-    try:
-        import checks_list
-        import project_progress
-        root = project_progress.find_root(Path.cwd())
-        if root is None:
-            return None
-        code = project_progress.repository_code(root)
-        checks, reason = checks_list.merge_tree_for(code, root=root)
-        target = tuple(repo.lower().split("/")) if isinstance(repo, str) and re.fullmatch(r"[\w.-]+/[\w.-]+", repo) else None
-        if reason or not checks or target is None or checkout_origin(root) != target:
-            return None
-    except (ImportError, OSError, ValueError, TypeError, KeyError, UnicodeError, RecursionError):
-        return None
-    try:
-        return checks_list.merge_tree_status(code, base, head, root)
-    except (OSError, ValueError, TypeError, KeyError, UnicodeError, RecursionError):
-        return False, "merge-tree receipt could not be checked"
-
-
 RELEASE_BRANCH = re.compile(r"dev/v[0-9]+\.[0-9]+\.[0-9]+")
 TEST_ID = re.compile(r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*", re.ASCII)
 NO_RECEIPT = "no batch receipt at this head"
@@ -1706,7 +1671,7 @@ def light_review_problem(pr, can_write, kinds):
 
 def evaluate(pr, can_write, lane_ok=None, *, adopted, independent=False, families=None, local_receipt=None,
              repo=None, fallback_family=None, changed_files=None, blocked_ok=False, ui_adopted=False,
-             required=None, reasons=None, need_success=False, carry=None, merge_tree=None,
+             required=None, reasons=None, need_success=False, carry=None,
              owner_exceptions=None, deferred=None, history=None, mode=None, full_run=None, version_root=None,
              light_check=None, hosted=False):
     """Return (ok, lines). `can_write(login)` answers write access; `lane_ok` and `ui_adopted` are read no
@@ -1716,8 +1681,7 @@ def evaluate(pr, can_write, lane_ok=None, *, adopted, independent=False, familie
     `adopted` whether the base commit adopted the gate, which makes the router marker required; a valid
     marker may add kinds, never remove one.
     `local_receipt(head, repo)` is required when it answers (the mode is on) and stands in for hosted checks only when
-    they are missing or not passing and `need_success` is off; `merge_tree(base, head, repo)` is the merge-tree gate;
-    `repo` is the owner/name the pull request was fetched from.
+    they are missing or not passing and `need_success` is off; `repo` is the owner/name the pull request was fetched from.
     `carry()` gives (the heads a review may name, why the walk stopped); it is asked only when the head lacks a
     verdict the pull request needs (docs/specs/review-carry.md).
     `owner_exceptions()` gives the counted owner exceptions, {comment id: (kind, head, family)}; by default it reads
@@ -1806,10 +1770,6 @@ def evaluate(pr, can_write, lane_ok=None, *, adopted, independent=False, familie
     if found is not None and found[0] is True and found[1] not in detail:
         detail += receipt_baseline_note(found[1])
     lines.append(f"{'ok   ' if passed else 'BLOCK'} checks: {detail}")
-    gate = merge_tree(pr.get("baseRefOid"), head, repo) if merge_tree is not None else None
-    if gate is not None:
-        ok = ok and gate[0] is True
-        lines.append(f"{'ok   ' if gate[0] is True else 'BLOCK'} checks: merge-tree: {gate[1]}")
     state = pr.get("mergeStateStatus")
     if blocked_ok and state == "BLOCKED":
         lines.append("ok    merge state: BLOCKED (accepted for the hosted status; GitHub enforces its own rules)")
@@ -2653,7 +2613,6 @@ def run_gate(args):
                              repo=args.repo, fallback_family=args.fallback_family, changed_files=changed_files,
                              blocked_ok=args.ci_context is not None, need_success=args.auto_merge,
                              carry=None if mode == "version" or light_level else carry,
-                             merge_tree=None if mode == "unit" or args.ci_context is not None else merge_tree_receipt,
                              deferred=None if mode or args.ci_context is not None else deferred,
                              history=None if args.independent or args.ci_context is not None else
                              history if mode else ledger_walk(args.repo), mode=mode, full_run=full_run,

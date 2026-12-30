@@ -708,8 +708,7 @@ class DataRootCopiesTest(unittest.TestCase):
         import ast
         import re
         scripts = [*(ROOT / "scripts").glob("*.py"), *(ROOT / "skills").glob("*/scripts/*.py")]
-        scratch_functions = {"skills/verify/scripts/checks.py": (None, "merge_tree_run"),
-                             "skills/review-gate/scripts/merge_check.py": (None, "release_objects"),
+        scratch_functions = {"skills/review-gate/scripts/merge_check.py": (None, "release_objects"),
                              "skills/setup/scripts/git_setup.py": ("Repository", "ignored_after")}
         bad = []
         for path in scripts:
@@ -750,7 +749,7 @@ class DataRootCopiesTest(unittest.TestCase):
                         allowed.update(range(node.lineno, node.end_lineno + 1))
             scratch = set()
             if target := scratch_functions.get(path.relative_to(ROOT).as_posix()):
-                # The isolated merge tree and scratch Git repositories hold no plugin data. Only the import and
+                # Scratch Git repositories hold no plugin data. Only the import and
                 # one TemporaryDirectory call may name tempfile; both data-path rules stay in force.
                 owner, function = target
                 nodes = ast.parse(source).body
