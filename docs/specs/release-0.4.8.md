@@ -30,7 +30,7 @@ These seven pull requests went straight into `main`. Each had its own code and s
 - [x] Merge the seven implementation pull requests, each with code and security reviews and a full hosted test run.
 - [x] Prepare the dated changelog, README, upgrade notes, release record and three manifests.
 - [ ] Pass the drift check and confirm the README and manifests at the final release head.
-- [ ] Update the diagrams that still describe stored quota readings (separate pull request), and the `settings-scopes` label on approved digests.
+- [x] Update the diagrams: `assignment-matrix` and `delegation-sequence` describe live quota, and `settings-scopes` names Check lists; all three are updated.
 - [ ] Record full-suite evidence and the required reviews at the release head.
 - [ ] Merge the release pull request on the owner's go or under auto-merge.
 - [ ] Obtain owner approval to tag and publish `v0.4.8`.
@@ -51,13 +51,13 @@ The rows compare `main` with `v0.4.7`. Rows that name this pull request give the
 | `PRIVACY.md` | changed in #782 |
 | `README.md` | checked: this pull request adds the 0.4.8 section and moves the version, install and release record links. |
 | `docs/diagrams/afk-mechanism.html` | checked: it shows lease intake, the decision ladder, a quota grant below a threshold and the stop report; this version changes none of them. |
-| `docs/diagrams/assignment-matrix.html` | checked: the 0.4.8 diagram pull request removes stored quota readings |
+| `docs/diagrams/assignment-matrix.html` | checked: updated for this version; the routing drawing shows quota read live for every pick and no stored readings; the images are rendered again. |
 | `docs/diagrams/away-decision-sequence.html` | checked: it shows intake, `check`, the decision ladder and named quota grants, which did not change. |
-| `docs/diagrams/delegation-sequence.html` | checked: the 0.4.8 diagram pull request removes stored quota readings |
+| `docs/diagrams/delegation-sequence.html` | checked: updated for this version; the sequence shows the live quota reading and no stored readings; the images are rendered again. |
 | `docs/diagrams/host-vs-vibecode.html` | checked: unit, version and release proof as drawn still holds; it names no quota reading or check list approval. |
 | `docs/diagrams/request-to-merge.html` | checked: routing, receipts, reviews and merge steps as drawn still hold; it does not say where full-suite proof comes from. |
 | `docs/diagrams/session-health.html` | checked: it draws handover saves at milestones and on the ledger's low-quota warning, which still happen. |
-| `docs/diagrams/settings-scopes.html` | checked: outdated in one label, which says an approved digest is written only after your yes; with Check lists on, a saved list is approved without one. Not edited in this pull request. |
+| `docs/diagrams/settings-scopes.html` | checked: updated for this version; the approved-digest label names Check lists and the rule sentence no longer says you approved every digest; the images are rendered again. |
 | `docs/diagrams/skills-architecture.html` | checked: it shows which skill calls which and the files they keep; no skill, call or file it names was removed. |
 | `docs/diagrams/task-lifecycle.html` | checked: its states hold; quota on demand still means a reading taken when routing needs it. |
 | `docs/how-it-compares.md` | changed in #782 |

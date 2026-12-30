@@ -532,7 +532,7 @@ Release 0.4.4 ([release record](docs/specs/release-0.4.4.md)):
 Release 0.4.3 ([release record](docs/specs/release-0.4.3.md)):
 
 - **Claude Code models.** The defaults are Opus and Sonnet 5.6. Saved matrices keep their model selections. Run `/setup scan` and then `/setup delegation` to switch.
-- **Delegation.** Wrapped Claude Code runs check that the install works inside the shared sandbox before launch. After a login error, Claude Code gets one chance to renew its login outside the sandbox. Routing skips recently blocked installs and moves only no-limits gateways behind installs with fresh usable quota.
+- **Delegation.** Wrapped Claude Code runs check that the install works inside the shared sandbox before launch. After a login error, Claude Code gets one chance to renew its login outside the sandbox. Every pick reads quota live, skips blocked installs and puts installs with a reading before no-limits gateways.
 - **Reviews.** Each reviewer family posts its own review; nobody posts one for another family, and a relayed comment counts for no review kind. A review run in the shared sandbox that lacks a flag it needs to post is refused before it starts.
 - **Run evidence.** The ledger confirms recorded finishes even when a log scan has warnings. Log commands use the same run-log folders, and verification refusals name the cause.
 - **Release checks.** The release pull request’s `checks` job runs [`drift_check.py`](scripts/drift_check.py). The release record needs one row per fixed product surface, diagram across both themes, and help page for each skill changed since the previous tag. See the [release drift check spec](docs/specs/release-drift-check.md) for the row format.
@@ -540,7 +540,7 @@ Release 0.4.3 ([release record](docs/specs/release-0.4.3.md)):
 Release 0.4.2 ([release record](docs/specs/release-0.4.2.md)):
 
 - **Compaction.** Claude Code compacts in the background with PreCompact summary guidance. Use `/setup compaction` to preview `autoCompactWindow`. Codex gives one handover reminder before automatic compaction.
-- **Routing and review.** Prefer installs with fresh usable quota over no-limits gateways in the same row. Skip Antigravity models absent from a fresh CLI offer. Version code review can run in parts. An independent host subagent can review when regular independent routes are unavailable.
+- **Routing and review.** Each pick reads quota and Antigravity's offers live. In a row, installs with a reading go before no-limits gateways. Version code review can run in parts. An independent host subagent can review when regular independent routes are unavailable.
 - **Setup and delegation.** Open Token saver with `/setup shorten`. Settings readers ignore unknown keys. The Claude Code start gate accounts for literal Git `-C` paths. Shared-sandbox runs leave project settings edits and worktree creation to the coordinator or an authorized run outside that sandbox.
 
 Release 0.4.1 ([release record](docs/specs/release-0.4.1.md)):
