@@ -1,6 +1,6 @@
 # Feature: verify (project scope)
 
-Needs: a git repository; run it from inside the repository whose checks you set. Optional; nothing is stored before a yes.
+Needs: a git repository; run it from inside the repository whose checks you set. Optional.
 
 The agent passes preview tokens and digests itself; never ask the user to type one.
 
@@ -11,7 +11,7 @@ Every question follows [interview.md](../interview.md) (advisory, agent judgment
 Run `python3 -I <this skill folder>/scripts/checks_setup.py detect`. It proposes checks from `package.json` lint, test, typecheck and build scripts, the Python runner, and `Makefile` test, lint and check targets. With no test found, it proposes Go, Rust, Swift, Elixir, Dart or Maven's runner. Detection runs no checks.
 It chooses pytest only when declared: as a dependency in `pyproject.toml` (project, optional, dependency-group or Poetry tables), a `[tool.pytest]` table, a `pytest.ini` `[pytest]` or a `setup.cfg` `[tool:pytest]` section. It chooses unittest only when a test module in `tests/` imports `unittest`; with neither it lists the Python project as skipped with "test runner not declared".
 CI workflows in `.github/workflows` are evidence, not checks: under `found in CI, add with --check if you want it` it lists the first line of each job's `run:` keys (at most 120 characters, control characters replaced, with the job name when plainly readable) and converts none. One may be an action's input.
-It prints sources, ordered proposed names and JSON argv arrays, reasons for skips, and CI evidence. It never converts shell strings.
+It prints sources, ordered names, JSON argv arrays, skip reasons and CI evidence.
 
 Show this in plain language. The user may drop, reorder or add checks in any language. For a CI step use `--check "<name>=<JSON array>"` item, never a shell string. Use up to 20 checks per repository. Each name takes up to 32 lowercase letters, digits or dashes, and each argv array up to 1 KB. CI actions and service containers are omitted.
 
@@ -19,18 +19,14 @@ At detection, preview and read, the best-effort guard refuses shells, launchers 
 
 ## Save a list without asking
 
-With `checks.automatic` on (Check lists), an agent saves or updates a list with no preview or question: `checks_setup.py auto [--check '<name>=<JSON array>' ...]`. The script enforces the limits:
+With `checks.automatic` on (Check lists), an agent runs `checks_setup.py auto [--check '<name>=<JSON array>' ...]`, with no preview or question. The script enforces the limits:
 
-- A new command, in a first list or a later one, must be detected in the main checkout, and the files that declare it must be the same there as in the default branch last fetched from `origin`. Saved commands are not checked again.
-- Without `--check` a first list holds all detected commands; an agent may leave some out or reorder them.
-- An update may only add, and an added command that repeats another one is refused. Without `--check` the saved list stays as it is.
-- A lost or changed saved command, or a new one that fails the first rule, is refused by name and nothing is written. Ask the user one question that names it, then use the preview below.
-- A never approved file counts as new: every command must be detected.
-- An approved list that was edited or removed since, also after its folder moved, is refused, because the script cannot tell what was lost. Ask and use the preview below.
-- A check list in the main checkout's Git index is refused.
+- Each new command must be detected in the main checkout, in files that are the same as in the default branch last fetched from `origin`. Without `--check` a first list holds all detected commands.
+- An update only adds, and never a command that repeats another one.
+- Nothing is written when a saved command would be lost or changed, a new one fails these rules, an approved list was edited or removed (also after its folder moved), or Git tracks the file. Ask the user one question that names the command or cause, then use the preview below.
 - The local receipt turns on with a first list only where `.github/workflows` holds no workflow. An update keeps the mode.
 
-Each save keeps a backup, touches no tracked file and prints one line with the repository and its commands: pass it on to the user. With the setting off or invalid, `auto` refuses and names the preview.
+Each save keeps a backup and prints one line with the repository and its commands: pass it on to the user. With the setting off or invalid, `auto` refuses.
 Save a first list only when the merge check of a pull request into the default branch needs test proof and the repository has no hosted checks. Never at session start, setup or for a task (advisory, agent judgment).
 
 ## Save the list
@@ -67,4 +63,4 @@ New hooks use a hard link and refuse a hook that appeared since preview. Replace
 
 G24, asked in `/setup project` on GitHub with checks and no workflow, else on request: for an optional cloud workflow after saving the list, follow [Cloud workflow](../verify-cloud.md#cloud-workflow-optional-its-own-question).
 
-`checks_setup.py` enforces argv, limits, preview and approval digests, the limits of an automatic save, mode, hook resolution and `core.hooksPath` refusal, plus backups and overwrite consent for hooks and workflows. Only hook operations run Git queries. No network calls. Check selection is advisory (agent judgment).
+`checks_setup.py` enforces argv, limits, preview and approval digests, the limits of an automatic save, mode, hook resolution and `core.hooksPath` refusal, plus backups and overwrite consent for hooks and workflows. Its Git queries are fixed and local. No network calls. Check selection is advisory (agent judgment).
