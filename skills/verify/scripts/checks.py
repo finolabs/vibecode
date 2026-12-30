@@ -311,12 +311,13 @@ def run(changed, base, dispatch=None, *, report=None, baseline=None):
         except (OSError, ValueError):
             raise Refused('the earlier verification receipt could not be removed; nothing was run') from None
     checks, _light, reason = cl.light_for(code, root=root)
-    if reason == cl.CHANGED:
-        print(f'Repository {code}: no checks (the check file {reason}); nothing was run. To use it, {cl.AGAIN}.',
+    if reason in cl.UNAPPROVED:
+        print(f'Repository {code}: no checks ({reason}); nothing was run. To use the check file, {cl.AGAIN}.',
               file=sys.stderr)
         return 3
     if reason:
-        print(f'Repository {code}: no checks ({reason}); nothing was run. Set them with /setup verify.',
+        print(f'Repository {code}: no checks ({reason}); nothing was run. An agent saves them with the setup skill\'s '
+              '`checks_setup.py auto`.',
               file=sys.stderr)
         return 3 if reason in ('invalid', 'unreadable') else 2
     mode = cl.receipt_mode(code, root=root)
@@ -497,8 +498,8 @@ def show(*, full=False):
     checks, light, reason = cl.light_for(code, root=root)
     if reason:
         print(f'Repository {code}: no checks ({reason}).' + (f' Nothing runs; {cl.AGAIN}.'
-                                                              if reason == cl.CHANGED else ''))
-        return 3 if reason in ('invalid', 'unreadable', cl.CHANGED) else 0
+                                                              if reason in cl.UNAPPROVED else ''))
+        return 3 if reason in ('invalid', 'unreadable', *cl.UNAPPROVED) else 0
     items = [(f'Repository {code}:', True)]
     items.extend((f'{name} = {cl.check_argv(list(argv))}' + (' (light)' if name in light else ''), False)
                  for name, argv in checks)

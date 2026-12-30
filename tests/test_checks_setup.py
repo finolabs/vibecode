@@ -811,7 +811,8 @@ class ProjectFileTest(unittest.TestCase):
                 self.assertIsNone(reader.receipt_status(code_, 'a' * 40, root=self.repo))
                 code, out, _ = self.cli('show', '--root', str(self.repo))
                 self.assertIn(CHANGED, out)
-                self.assertIn('/setup verify', out)
+                self.assertIn('checks_setup.py auto', out)
+                self.assertNotIn('/setup verify', out)
 
     def test_receipt_mode_lives_in_the_file(self):
         self.save('test=["make","test"]')
@@ -918,6 +919,106 @@ class ProjectFileTest(unittest.TestCase):
         self.assertFalse(self.project().exists())
         self.assertNotIn('host.md', SCRIPT.read_text())
 
+
+class AutomaticSaveTest(unittest.TestCase):
+    """`checks_setup.py auto`: a save without a yes, only where the list does not get weaker."""
+
+    setUp, module, cli, code = ChecksSetupTest.setUp, ChecksSetupTest.module, ChecksSetupTest.cli, ChecksSetupTest.code
+    preview, reader, project, save = (ChecksSetupTest.preview, ProjectFileTest.reader, ProjectFileTest.project,
+                                      ProjectFileTest.save)
+
+    def allow(self, on=True):
+        path = self.host.parent / 'settings.json'
+        path.write_text(json.dumps({'schema': 1, 'converted': '2026-11-01',
+                                    'checks': {'automatic': on, 'date': '2026-11-01'}}))
+        path.chmod(0o600)
+
+    def auto(self, *checks):
+        return self.cli('auto', '--root', str(self.repo), *[arg for item in checks for arg in ('--check', item)])
+
+    def makefile(self, *targets):
+        (self.repo / 'Makefile').write_text(''.join(f'{name}:\n\ttrue\n' for name in targets))
+
+    def refused(self, text, *checks):
+        before = self.project().read_bytes() if self.project().exists() else None
+        code, out, err = self.auto(*checks)
+        self.assertEqual((code, out), (1, ''))
+        self.assertIn(text, err)
+        self.assertEqual(self.project().read_bytes() if self.project().exists() else None, before)
+
+    def test_the_setting_off_refuses_and_names_the_preview_path(self):
+        self.makefile('test')
+        for on in (None, False):
+            if on is not None:
+                self.allow(on)
+            self.refused('preview and apply')
+
+    def test_a_first_list_holds_only_detected_commands_and_prints_one_line(self):
+        self.allow()
+        self.refused('no command was detected')
+        self.makefile('test', 'lint')
+        self.refused('check extra', 'make-test=["make","test"]', 'extra=["make","deploy"]')
+        code, out, err = self.auto('make-test=["make","test"]')
+        self.assertEqual(code, 0, err)
+        self.assertEqual(len(out.splitlines()), 1)
+        for text in (str(self.repo), 'make-test = ["make","test"]', 'local receipt on'):
+            self.assertIn(text, out)
+        self.assertEqual(self.reader().checks_for(self.code(), self.repo), ([('make-test', ['make', 'test'])], None))
+
+    def test_a_first_save_leaves_the_receipt_off_beside_a_workflow_file(self):
+        self.allow()
+        self.makefile('test')
+        (self.repo / '.github/workflows').mkdir(parents=True)
+        (self.repo / '.github/workflows/my ci.yaml').write_text('on: push\n')
+        self.assertEqual(self.auto()[0], 0)
+        self.assertFalse(self.reader().receipt_mode(self.code(), self.repo))
+
+    def test_an_update_only_adds_and_keeps_the_mode_and_the_marks(self):
+        self.save('unit=["python3","-m","unittest","tests.test_a"]', 'lint=["make","lint"]')
+        self.allow()
+        unit, lint = 'unit=["python3","-m","unittest","tests.test_a"]', 'lint=["make","lint"]'
+        self.refused('check lint', unit)
+        self.refused('check lint', unit, 'lint=["make","lint","-k"]')
+        self.refused('check lint', unit, 'style=["make","lint"]')
+        code, _, err = self.auto(unit, lint, 'types=["make","types"]')
+        self.assertEqual(code, 0, err)
+        checks, receipt, light, reason = self.reader().read_project_full(self.code(), self.repo)
+        self.assertEqual(([name for name, _ in checks], receipt, light, reason),
+                         (['unit', 'lint', 'types'], False, {'unit'}, None))
+        self.assertEqual(len(list(self.project().parent.glob('checks.json.bak-*'))), 1)
+
+    def test_an_unapproved_file_is_no_silent_baseline(self):
+        self.allow()
+        self.makefile('test', 'lint')
+        self.save('make-test=["make","test"]', 'other=["make","deploy"]')
+        self.project().write_bytes(self.project().read_bytes() + b'\n')
+        self.refused('check other', 'make-test=["make","test"]')
+        self.refused('check other')
+        self.project().write_bytes(self.project().read_bytes().replace(b'deploy', b'lint'))
+        self.assertEqual(self.auto()[0], 0)
+        self.assertIsNone(self.reader().checks_for(self.code(), self.repo)[1])
+
+    def test_a_moved_folder_keeps_its_unchanged_list_only_with_the_setting_on(self):
+        self.save('test=["make","test"]')
+        moved = self.repo.parent / 'moved'
+        self.repo.rename(moved)
+        self.repo = moved
+        code, out, _ = self.cli('show', '--root', str(moved))
+        self.assertEqual(code, 3)
+        self.assertIn('approved for another folder', out)
+        self.assertNotIn('changed', out)
+        self.allow()
+        self.assertEqual(self.reader().checks_for(self.code(), moved), ([('test', ['make', 'test'])], None))
+        self.project().write_bytes(self.project().read_bytes() + b'\n')
+        self.assertEqual(self.reader().checks_for(self.code(), moved), ([], CHANGED))
+
+    def test_a_list_marked_for_the_removed_merge_tree_check_stays_approved(self):
+        self.save('test=["make","test"]')
+        data = json.loads(self.project().read_text())
+        data['checks'][0]['merge_tree'] = True
+        self.project().write_text(json.dumps(data))
+        ProjectFileTest.approve(self)
+        self.assertEqual(self.reader().checks_for(self.code(), self.repo), ([('test', ['make', 'test'])], None))
 
 class HookTest(unittest.TestCase):
     """The optional pre-push hook: resolved hooks folder, preview, digest, backup, no silent overwrite."""

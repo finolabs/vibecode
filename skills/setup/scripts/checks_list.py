@@ -52,7 +52,10 @@ MODULE_NAME = re.compile(r'[A-Za-z_][A-Za-z0-9_]{0,99}(?:\.[A-Za-z_][A-Za-z0-9_]
 APPROVED = 'state/checks-approved'
 APPROVED_KEYS = {'sha256', 'approved'}  # plus 'identity', the full digest of the main checkout, since 0.3.1
 CHANGED = 'changed since it was approved'
-AGAIN = 'run /setup verify again'
+MOVED = 'approved for another folder: the repository folder moved'
+UNAPPROVED = (CHANGED, MOVED)
+AGAIN = ("save it again with the setup skill's `checks_setup.py auto`, and ask the user one question only when that "
+         "refuses")
 
 
 # The stored argument form
@@ -239,6 +242,16 @@ def render_project(checks, receipt, light=frozenset()):
     return (json.dumps(data, indent=2, ensure_ascii=True) + '\n').encode()
 
 
+def read_record(folder, code):
+    record = json.loads(dr.read_file(folder, code + '.json', RECEIPT_LIMIT), object_pairs_hook=_object)
+    if (not isinstance(record, dict) or set(record) - {'identity'} != APPROVED_KEYS
+            or not isinstance(record['sha256'], str) or not DIGEST.fullmatch(record['sha256'])
+            or type(record['approved']) is not int or record['approved'] < 0
+            or 'identity' in record and not (isinstance(record['identity'], str) and DIGEST.fullmatch(record['identity']))):
+        raise ValueError('invalid approval')
+    return record
+
+
 def read_approved(code, identity=None, *, approvals=APPROVED):
     """The approved SHA-256 of this repository's project file; FileNotFoundError when none, ValueError when invalid.
 
@@ -248,15 +261,35 @@ def read_approved(code, identity=None, *, approvals=APPROVED):
     if not isinstance(code, str) or not CODE.fullmatch(code):
         raise ValueError('invalid code')
     with dr.data_folder(approvals, private=True) as folder:
-        record = json.loads(dr.read_file(folder, code + '.json', RECEIPT_LIMIT), object_pairs_hook=_object)
-    if (not isinstance(record, dict) or set(record) - {'identity'} != APPROVED_KEYS
-            or not isinstance(record['sha256'], str) or not DIGEST.fullmatch(record['sha256'])
-            or type(record['approved']) is not int or record['approved'] < 0
-            or 'identity' in record and not (isinstance(record['identity'], str) and DIGEST.fullmatch(record['identity']))):
-        raise ValueError('invalid approval')
+        record = read_record(folder, code)
     if ('identity' in record or approvals != APPROVED) and record.get('identity') != identity:
         raise ValueError('approval of another checkout')
     return record['sha256']
+
+
+def approved_elsewhere(sha256):
+    """True when an approval record of this data root, whatever its folder, holds exactly these bytes."""
+    try:
+        with dr.data_folder(APPROVED, private=True) as folder:
+            for name in os.listdir(folder):
+                try:
+                    if name.endswith('.json') and CODE.fullmatch(name[:-5]) \
+                            and read_record(folder, name[:-5])['sha256'] == sha256:
+                        return True
+                except (OSError, ValueError, TypeError, RecursionError):
+                    continue
+    except (OSError, ValueError):
+        pass
+    return False
+
+
+def automatic():
+    """Whether the user turned automatic check lists on (`checks.automatic`); every doubt is off."""
+    try:
+        import settings
+        return settings.automatic_checks()
+    except (ImportError, OSError, ValueError):
+        return False
 
 
 def write_approved(code, sha256, identity, *, approvals=APPROVED):
@@ -293,7 +326,7 @@ def read_project(code, root):
 def read_project_full(code, root):
     """(checks, receipt, light names, reason): no file reads as 'no entry'.
 
-    A file whose bytes do not match the approved digest, or with none, reads as unset with CHANGED: this is what stops
+    A file whose bytes do not match the approved digest, or with none, reads as unset (CHANGED or MOVED): this is what stops
     a committed or branch-supplied file from choosing commands. Never repaired here.
     """
     raw, reason = approved_bytes(code, root)
@@ -307,7 +340,9 @@ def read_project_full(code, root):
 
 
 def approved_bytes(code, root, *, filename=PROJECT_FILE, approvals=APPROVED):
-    """(the project file's bytes, None) when they match the approved digest, else (None, reason)."""
+    """(the project file's bytes, None) when they match the approved digest, else (None, reason). A check list with no
+    approval of its own also counts, with automatic check lists on, when an earlier approval holds the same bytes: its
+    folder moved. Off, the reason is MOVED."""
     main, _ = layout(root)
     if code_of(main) != code:
         return None, 'invalid code'
@@ -321,9 +356,10 @@ def approved_bytes(code, root, *, filename=PROJECT_FILE, approvals=APPROVED):
         approved = read_approved(code, store.identity_digest(main), approvals=approvals)
     except (OSError, ValueError, TypeError, UnicodeError, RecursionError):
         approved = None
-    if approved is None or approved != hashlib.sha256(raw).hexdigest():
-        return None, CHANGED
-    return raw, None
+    digest = hashlib.sha256(raw).hexdigest()
+    if approved is None and approvals == APPROVED and approved_elsewhere(digest):
+        return (raw, None) if automatic() else (None, MOVED)
+    return (raw, None) if approved == digest else (None, CHANGED)
 
 
 def checks_for(repository_code, root):

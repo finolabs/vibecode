@@ -2,7 +2,8 @@
 """Detect, preview and apply one repository's check list and local-receipt mode in its own
 `checks.json` in the main checkout's project data folder with an approved digest in the private state folder, install
 or remove the optional git pre-push hook, and write one cheaper CI workflow file from the stored list
-(`ci preview|apply`, never committed or pushed); never read or write the host config for checks; make no network
+(`ci preview|apply`, never committed or pushed). `auto` saves a list without a preview while `checks.automatic` is on,
+and only when no saved command is lost or changed and a first list holds only detected commands. Never read or write the host config for checks; make no network
 call.
 
 A check is a short name and a JSON argument array, never a shell string. A check that names test modules
@@ -46,8 +47,7 @@ EXCLUDE_LINE = b'.finolabs/\n'
 EXCLUDE_FORMS = {'.finolabs/', '.finolabs', '/.finolabs/', '/.finolabs', '.finolabs/*', '/.finolabs/*'}
 APPROVAL_NOTICE = ("Apply records the SHA-256 of these exact bytes as approved in your private state folder. A file "
                    "that differs from it (edited by hand, committed or checked out on a branch) or has no approval "
-                   "reads as unset: nothing runs and the local receipt is off until you run /setup verify "
-                   "again.")
+                   "reads as unset: nothing runs and the local receipt is off until it is saved again.")
 HOOK_KEYS = {'action', 'repo', 'hooks', 'content', 'existing', 'ours', 'backup', 'root', 'created'}
 HOOK_MARK = '# fnl-checks pre-push hook'  # kept: hooks installed before 0.2.5 carry it
 HOOK_LIMIT = 65536
@@ -391,6 +391,63 @@ def apply_file(value, yes, *, filename=cl.PROJECT_FILE, state_dir=STATE, approva
     return removing
 
 
+def has_workflow(root):
+    """Whether the repository holds a hosted workflow file; a folder that cannot be read counts as one."""
+    try:
+        with pp.open_dir(root) as root_fd, _subdir(root_fd, '/'.join(CI_FOLDERS)) as fd:
+            return any(name.endswith(('.yml', '.yaml')) for name in os.listdir(fd))
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True
+
+
+ASK = 'ask the user one question about it, then use preview and apply with their yes'
+
+
+def automatic(found, wanted):
+    """Save `wanted`, else the stored list, else every detected check, without a preview; refuse a weaker list.
+
+    A stored list keeps every command and mark, and its mode. A first list, or one over a file that is not approved,
+    holds only detected commands, and its receipt is on only where the repository has no hosted workflow."""
+    if not cl.automatic():
+        raise Said('automatic check lists are off (`checks.automatic`); use preview and apply with the user\'s yes')
+    root = dr.consent_root()
+    if root is None:
+        raise ValueError('invalid data root')
+    code = pp.repository_code(found)
+    main, common = cl.layout(found)
+    previous = current_project(main)
+    detected = [[item['name'], item['argv']] for item in detect(found)['checks']]
+    saved, mode, light = [], True, frozenset()
+    if previous is not None:
+        try:
+            saved, mode, light = cl.parse_project_full(previous)
+        except (ValueError, TypeError, UnicodeError, RecursionError):
+            raise Said('the stored check file is invalid; ' + ASK) from None
+    approved = previous is not None and cl.approved_bytes(code, found)[0] == previous
+    checks = wanted or saved or detected
+    if not checks:
+        raise Said('no command was detected; nothing was saved')
+    check_list(checks)
+    for name, argv in saved:
+        if [name, argv] not in checks:
+            raise Said(f'check {name} would be lost or changed: {check_argv(argv)}; {ASK}')
+    default = default_light(checks)
+    if not approved:
+        for name, argv in checks:
+            if argv not in [found_argv for _, found_argv in detected]:
+                raise Said(f'check {name} was not detected in this repository: {check_argv(argv)}; {ASK}')
+        light &= default
+        mode = mode and not has_workflow(found) and not has_workflow(main)
+    light |= default - {name for name, _ in saved}
+    content = cl.render_project(checks, mode, light).decode()
+    _, value = preview_file(found, 'save', content, previous, code, main, common, root)
+    apply_file(value, True)
+    print(f'Check list of {main} saved: ' + ', '.join(f'{name} = {check_argv(argv)}' for name, argv in checks)
+          + f'; local receipt {"on" if mode else "off"}; no command was run.')
+
+
 def apply(value, yes):
     removing = apply_file(value, yes)
     print('Check file removed; no command was run.' if removing
@@ -405,8 +462,8 @@ def show(root):
     checks, light, reason = cl.light_for(code, root=found)
     if reason:
         print(f'Repository {code}: no checks ({reason}).' + (f' Nothing runs; {cl.AGAIN}.'
-                                                              if reason == cl.CHANGED else ''))
-        return 3 if reason in ('invalid', 'unreadable', cl.CHANGED) else 0
+                                                              if reason in cl.UNAPPROVED else ''))
+        return 3 if reason in ('invalid', 'unreadable', *cl.UNAPPROVED) else 0
     print(f'Repository {code}:')
     for name, argv in checks:
         print(f'{name} = {check_argv(argv)}' + (' (light)' if name in light else ''))
@@ -1272,6 +1329,9 @@ def main(argv=None):
         pre.add_argument('--check', action='append', default=[], metavar='NAME=JSON_ARRAY')
         pre.add_argument('--light', action='append', default=[], metavar='NAME')
         pre.add_argument('--heavy', action='append', default=[], metavar='NAME')
+        auto = commands.add_parser('auto')
+        auto.add_argument('--root')
+        auto.add_argument('--check', action='append', default=[], metavar='NAME=JSON_ARRAY')
         app = commands.add_parser('apply')
         app.add_argument('--yes', action='store_true')
         app.add_argument('--digest', required=True)
@@ -1330,6 +1390,8 @@ def main(argv=None):
             checks = [parse_check(item) for item in args.check]
             check_list(checks)
             preview(repository(args.root), 'save', checks, light=default_light(checks, args.light, args.heavy))
+        elif args.action == 'auto':
+            automatic(repository(args.root), [parse_check(item) for item in args.check])
         elif args.action == 'remove':
             preview(repository(args.root), 'remove')
         else:
