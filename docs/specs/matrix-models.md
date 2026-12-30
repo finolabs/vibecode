@@ -68,7 +68,7 @@ Example (the owner's rules):
 ## Acceptance
 
 1. The owner's example parses, and `assignments.py render` writes it back unchanged; `matrix_setup.py show` lists its five rules in order (tests).
-2. `route_pick.py pick --kind security-review --level 3` prints `antigravity gemini-4-argon-high`, and `antigravity gemini-3.8-flash-high quota-fallback` when the cached `argon` pool is out of quota while `gemini` is not (tests).
+2. `route_pick.py pick --kind security-review --level 3` prints `antigravity gemini-4-argon-high`, and `antigravity gemini-3.8-flash-high quota-fallback` when the live reply shows the `argon` pool out of quota while `gemini` is not (tests).
 3. `--kind implement --level 4` gives Argon; `--kind advisor --level 3` on a line with only kindless rules gives the line's `model` or `default`, never a rule's model; `--kind code-review --level 3` prints a family that holds no review role; `--type design --level 4` gives Hydrogen; `--kind code-review --level 2` gives Flash; `--level 2` with no type and no matching rule gives the line's `model` or `default`; `pick` without `--type` runs (tests).
 4. A bad kind, type, level range or model id, a rule without `for`, an empty rule or selector, a second `models` field, a ninth rule or a second `then` makes the matrix invalid with that reason, and `route_pick.py` and `review_route.py` then do not route (tests).
 5. With the owner's example line: a depleted `argon` pool alone leaves Antigravity routable for code review (Flash) and for security review (its `then`, Flash); a depleted `gemini` pool alone moves code review to another family and leaves security review on Argon; both depleted drops it; a `default` choice with any depleted pool drops it; without rules, behavior is unchanged (tests).

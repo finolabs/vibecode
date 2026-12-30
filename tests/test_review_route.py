@@ -97,7 +97,7 @@ def matrix(judge="host", **roles):
 
 def setUpModule():
     """One synthetic account root for the whole module: no test reads this machine's data root (its ledger, its
-    quota cache or its offered Antigravity models). A test that needs its own root nests one and keeps it."""
+    quota settings or its offered Antigravity models). A test that needs its own root nests one and keeps it."""
     folder = tempfile.TemporaryDirectory()
     unittest.addModuleCleanup(folder.cleanup)
     holder = unittest.TestCase()

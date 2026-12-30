@@ -6,7 +6,7 @@ after it runs and records only the receipt's metadata with the session.
 
 The verify command writes private local metadata, never a usage event; so do the test receipts heavy_run.py writes
 through append_test_run in a delegated run (docs/specs/worker-mode.md).
-For keep, the command first answers the routing query in process (route_pick, cached quota only): a keep
+For keep, the command first answers the routing query in process (route_pick, live quota): a keep
 that overrides another install's top candidate needs reason needs-context, never-delegated or user-choice
 with --route-by user, else it is refused with exit 2 (docs/specs/auto-gate-start-of-work.md). When the
 auto gate is enabled, an allowed keep also writes its local repository decision file. A routing error or a

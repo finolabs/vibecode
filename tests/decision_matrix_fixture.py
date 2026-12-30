@@ -61,7 +61,7 @@ def stamp(value):
 
 
 def reading(family, label, five=None, week=None, floor=None, pool=None):
-    """One cached status line: `five` and `week` are remaining percents (None leaves the window out)."""
+    """One status line: `five` and `week` are remaining percents (None leaves the window out)."""
     now = datetime.now(timezone.utc)
     agent = "agy" if family == "antigravity" else family
     soon, later = stamp(now + timedelta(hours=2)), stamp(now + timedelta(days=3))
