@@ -186,6 +186,8 @@ def opt_ins(data):
                  "instruction_check", "project_progress", "output_cut"):
         if name in data and data[name].get("enabled", name == "project_progress"):
             found.add(name + ".enabled")
+    if data.get("checks", {}).get("automatic"):
+        found.add("checks.automatic")
     if data.get("delegation", {}).get("auto_gate") == "on":
         found.add("delegation.auto_gate")
     for key, on in (("auto_merge", "on"), ("same_family_security_fallback", "yes")):
@@ -544,6 +546,7 @@ def rollback_answers(document):
         **({"release_flow": release_flow} if release_flow else {}),
         "output_cut": {"enabled": output_cut.get("enabled", False),
                        "protected_servers": output_cut.get("protected_servers", [])},
+        "checks": {"automatic": settings.automatic_checks(snap)},
     }
 
 

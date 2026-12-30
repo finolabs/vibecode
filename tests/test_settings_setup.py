@@ -290,6 +290,22 @@ class SettingsTransactions(E2aRoot):
                 self.assertEqual(settings_setup.main(args + [raw]), 1)
                 self.assertEqual(error.getvalue(), 'settings invalid: ' + word + '; run /setup doctor\n')
 
+    def test_automatic_checks_is_off_without_its_own_approval_and_reads_only_a_valid_dated_area(self):
+        self.save('convert')
+        on = {'automatic': True, 'date': self.day.isoformat()}
+        self.assertFalse(writer.settings.automatic_checks())
+        plan = self.plan('set', area='checks', value=on)
+        self.assertEqual(plan.consent, ['checks.automatic'])
+        with self.assertRaisesRegex(ValueError, 'separate consent required'):
+            self.plan('set', token=plan.token, area='checks', value=on)
+        self.assertFalse(writer.settings.automatic_checks())
+        self.save('set', area='checks', value=on, approvals=['checks.automatic'])
+        self.assertTrue(writer.settings.automatic_checks())
+        with self.assertRaisesRegex(writer.settings.Refused, 'required'):
+            self.plan('set', area='checks', value={'automatic': True})
+        self.path.write_bytes(self.path.read_bytes().replace(b'"automatic": true', b'"automatic": "yes"'))
+        self.assertFalse(writer.settings.automatic_checks())
+
     def test_manual_set_output_cut_previews_applies_and_refuses_invalid_values(self):
         import settings_setup
 
