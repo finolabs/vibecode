@@ -79,7 +79,7 @@ The skill folders and their purposes match the README.
 | Remembering a decision or lesson, or finding what was decided before | `tidy` | `obsidian-cli` from kepano/obsidian-skills for an Obsidian vault |
 | Project drift, a story or spec completing, a release being prepared, or work growing past its goal | `advisor` (`/advisor goal`), sent by `coding-router` "Over signals" | |
 | Confirm outcome anchors, work records or project settings | `/setup instructions` for conventions/anchors; `/setup project` for settings, local by default | |
-| Save which checks a repository runs before a push (read from its CI, `package.json`, `pyproject.toml` or `Makefile`) | Nothing with Check lists on: agents save it when a merge needs it. `/setup verify` adds the hook or a cloud workflow | |
+| Save which checks a repository runs before a push (read from `package.json`, `pyproject.toml`, `Makefile` and the like; CI steps are only shown) | Nothing with Check lists on: agents save it when a merge needs it. `/setup verify` adds the hook or a cloud workflow | |
 | Preview Git excludes, local config, shared ignore removals or stale hook repair | Git in `/setup project` or `/setup git` | `/setup doctor` reports Git findings |
 | Assign review or planning roles, or set the rework limit | `/setup delegation` | |
 | Allow the provider to review saved instructions during setup checks | `/setup allow instruction checks` | Its own approval |

@@ -43,6 +43,8 @@ Separate work, cross-reference only:
 
 ## C. Run Lightweight CI locally and count the receipt
 
+**Changed on 30/12/2026** (owner decision): the merge-tree budget check was removed, with its runner, receipt and merge gate. What this part says about D or a merge-tree receipt records the 0.4.0 design; the exact-head receipt stays.
+
 **Cost.** Runs waited past ten minutes for the heavy-job lock and stopped. Sandboxed runs reported roughly 47–108 fixture errors per run, including `git init` exit 128 and permission failures creating fixture caches. Real failures were lost in the noise and the coordinator repeatedly fell back to hosted CI.
 
 **Plugin behavior and enforcers.**
