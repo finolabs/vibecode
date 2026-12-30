@@ -57,7 +57,6 @@ MECHANICAL = {
     # The route note's bounded reads: the same empty repository and environment as review carry (docs/specs/route-evidence.md C).
     ('merge_check.py', 'route_git'): ("['git', f'--git-dir={objects.folder}', '-c', 'core.commitGraph=false', *argv]", 'objects.env'),
     # Lightweight CI's fixed local Git query, with PATH and HOME only (2fd4d5d2).
-    ('checks_list.py', 'git_query'): ("['git', '-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=" + '/' + "dev/null', '-C', str(root), *args]", 'env'),
     # The up-to-date doctor's read-only `gh api` GET (b78dcea7).
     ('uptodate_doctor.py', 'run_gh'): ('["gh", "api", *args]', None),
     # The A/B helper: Git on the owner's checkout for its export (docs/specs/ab-eval.md).

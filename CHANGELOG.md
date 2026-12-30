@@ -8,13 +8,26 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 - Agents are told to try setup, runs and tests themselves or delegate them before asking you, and to give a reason for any task marked as yours. This is a rule agents follow, not a lock.
 - `/setup` can add one auto mode rule to a Claude Code install, so auto mode may start codex, claude and agy through the plugin's wrapper without asking. It is added only while the shared sandbox is on, never to an install recorded as a gateway, and only from a protected installed release, one that no delegated run or other user could change, in the `plugins` folder of a recorded Claude Code install. The shared sandbox now denies every run writes to those folders, and its setup refuses an extra writable folder that overlaps one. Default shows it in the shared sandbox row; Advanced asks separately. It is guidance to Claude Code's classifier, so a launch can still be denied, and it covers every repository. `claude_rules_setup.py remove` takes it out with the dispatch permissions, and `/setup doctor` reports a current, stale or missing rule.
+- Agents can save and update a repository's check list without asking, once you turn on Check lists in `/setup` (part of Default; one row in Advanced). Each new command must be one the repository declares in its main checkout, in files that match the default branch last fetched from `origin`; an update may only add, and removing or changing a saved command, or saving over an approved list that was edited or deleted, also after its folder moved, still asks you, and so does a list that Git tracks. Each save keeps a backup and says in one line what it saved.
+
+### Changed
+
+- With auto-merge on, a repository without hosted checks can merge on a passing run of its approved check list at that exact head, also for the release pull request. A failing, running or expected hosted check still decides, and a check that failed before does not count.
+- With Check lists on, a list whose repository folder moved on the same disk keeps counting while its content is the same. A copy, a clone or another repository with the same list does not. With it off, the message says the approval belongs to another folder.
+- Agents no longer ask you to type `/setup verify` to approve a check list again. The command stays for the pre-push hook, the cloud workflow and a list with fewer or changed commands.
+- A delegated task proves itself with the tests its brief names, also when the repository has a check list. The whole list runs only at the head of a pull request into the default branch.
+- A pull request into a release branch, in a repository without hosted checks, passes the merge check on its writer's accepted receipt at that head. With `hosted-ci` on, or a workflow file in the base commit, the merge check waits for the hosted checks instead.
+
+### Removed
+
+- The merge-tree budget check: `checks.py merge-tree`, `checks_setup.py merge-tree` and its block in the merge check. A mark saved in an older check list stays valid and is ignored.
 
 ### Fixed
 
 - The run-name gate now checks delegated launches in Claude Code's desktop app and other Code Mode sessions.
 - A delegated run launched through a background shell script now needs the ledger label as its Bash description when the script receives one literal dispatch ID for an open run.
 - A Claude install with plan limits no longer counts as having none after one usage reply without usage lines. Such a reply is now a failed reading when it names a subscription or the last weekly window is still open, and an install shown with no plan limits is read again after 24 hours instead of 7 days. It stays routable until a reply shows otherwise.
-- Posting a review is refused when its `Reviewer:` line names a model that is neither the dispatched one nor another catalog model of its family, such as a shortened name, and the message names the expected one. Another catalog model of the family is posted and left to the merge check, which knows the model that really ran.
+- Posting a review is refused when its `Reviewer:` line names a model that is neither the dispatched one nor another catalog model its host can run, such as a shortened name, and the message names the expected one. Another catalog model of that host is posted and left to the merge check, which knows the model that really ran.
 
 ## [0.4.7] - 2026-12-29
 

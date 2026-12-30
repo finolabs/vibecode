@@ -6,8 +6,6 @@ Usage, from inside the repository:
   checks.py run --baseline <sha>           compare eligible failures with that base for a local receipt
   checks.py run --dispatch <ledger id>       the same whole run; a pass writes that dispatch's verification receipt
   checks.py show                             print the stored list and the local-receipt mode
-  checks.py merge-tree --base <sha> --head <sha>
-                                             run the checks marked "merge_tree" on the clean merge of base and head
   checks.py usage --from <runs.json> [--files-from <paths.json>] [--limit-minutes N]
                                              summarise CI runs and minutes from files; no network, no process
 
@@ -32,13 +30,6 @@ that could not run at either commit still fails the run.
 `--dispatch <id>` (never with `--changed`, whatever the local-receipt mode) first retires that dispatch's earlier
 verification receipt, then, when the whole list passed on a clean tree whose head and list did not move, writes the
 record.py verification receipt for this checkout and head that `ledger.py finish --outcome accepted` requires.
-`merge-tree` (review-merge-throughput part D) takes the commands and policy from the approved list, never from the
-candidate: it computes the clean merge of the current base and the reviewed head with `git merge-tree` from local
-objects, extracts that tree with `git archive` into a private temporary folder outside the checkout (the caller's
-working tree and index are never touched; a path an archive's `export-ignore` drops is not in the candidate), runs each
-marked check there through `heavy_run.py`, and writes one merge-tree receipt for that head (base, head, tree, marked-check
-digest, result, the failing check). It first removes the head's earlier merge-tree receipt; a conflict, an unavailable
-object, a check that did not run (heavy_run's exit 75, 76 or 77) or a policy change during the run writes none.
 It edits no file of the
 repository and makes no network call. Exits: 0 passed, 1 a check failed, 2 refused or unknown, 3 invalid list or malformed
 usage input.
@@ -50,8 +41,6 @@ from pathlib import Path
 import re
 import subprocess
 import sys
-import tarfile
-import tempfile
 import time
 
 sys.dont_write_bytecode = True
@@ -322,12 +311,13 @@ def run(changed, base, dispatch=None, *, report=None, baseline=None):
         except (OSError, ValueError):
             raise Refused('the earlier verification receipt could not be removed; nothing was run') from None
     checks, _light, reason = cl.light_for(code, root=root)
-    if reason == cl.CHANGED:
-        print(f'Repository {code}: no checks (the check file {reason}); nothing was run. To use it, {cl.AGAIN}.',
+    if reason in cl.UNAPPROVED:
+        print(f'Repository {code}: no checks ({reason}); nothing was run. To use the check file, {cl.AGAIN}.',
               file=sys.stderr)
         return 3
     if reason:
-        print(f'Repository {code}: no checks ({reason}); nothing was run. Set them with /setup verify.',
+        print(f'Repository {code}: no checks ({reason}); nothing was run. An agent saves them with the setup skill\'s '
+              '`checks_setup.py auto`.',
               file=sys.stderr)
         return 3 if reason in ('invalid', 'unreadable') else 2
     mode = cl.receipt_mode(code, root=root)
@@ -503,80 +493,13 @@ def run_list(root, code, checks, changed, base, dispatch=None, *, mode, report=N
     return 0
 
 
-def materialize(root, tree, target):
-    """Extract `tree` from the clone's objects into the new folder `target`; the data filter refuses links and paths
-    that would leave it."""
-    target.mkdir(mode=0o700)
-    archive = subprocess.Popen(['git', '-c', 'core.fsmonitor=false', '-C', str(root), 'archive', '--format=tar', tree],
-                               stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL,
-                               env=run_env.environment())
-    try:
-        with tarfile.open(fileobj=archive.stdout, mode='r|') as stream:
-            stream.extractall(target, filter='data')
-    finally:
-        archive.stdout.close()
-        code = archive.wait(timeout=60)
-    if code != 0:
-        raise ValueError('git archive failed')
-
-
-def merge_tree_run(base, head, *, report=None):
-    root, code = repository()
-    checks, reason = cl.merge_tree_for(code, root)
-    if reason or not checks:
-        print(f'Repository {code}: no merge-tree check ({reason or "none is marked in the approved list"}); nothing was '
-              'run. Set it with /setup verify.', file=sys.stderr)
-        return 3 if reason in ('invalid', 'unreadable', cl.CHANGED) else 2
-    try:
-        cl.remove_merge_receipt(code, head)
-    except (OSError, ValueError):
-        raise Refused('the earlier merge-tree receipt could not be removed; nothing was run') from None
-    tree, why = cl.merged_tree(root, base, head)
-    if why:
-        write_line(report, f'no merge-tree receipt: {why}; nothing was run')
-        return 1
-    digest = cl.list_digest(checks)
-    failed = None
-    with tempfile.TemporaryDirectory(prefix='fnl-merge-tree-') as scratch:
-        candidate = Path(scratch).resolve() / 'tree'
-        if root.resolve() == candidate or root.resolve() in candidate.parents:
-            raise Refused('the temporary folder lies inside the checkout; nothing was run')
-        try:
-            materialize(root, tree, candidate)
-        except (OSError, ValueError, TypeError, tarfile.TarError, subprocess.SubprocessError):
-            write_line(report, 'no merge-tree receipt: the merged tree could not be extracted to scratch; nothing was run')
-            return 2
-        for name, argv in checks:
-            write_line(report, f'check {name} on the merged tree {tree[:12]}: {cl.check_argv(list(argv))}', required=False, flush=True)
-            result = run_one(name, argv, candidate, report=report)
-            if result in RESERVED:
-                write_line(report, f'no merge-tree receipt: check {name} did not run (exit {result}); no test ran')
-                return 1
-            if result != 0:
-                failed = name
-                write_line(report, f'check {name} failed on the merged tree with exit code {result}; later checks were not run.')
-                break
-    current, reason = cl.merge_tree_for(code, root)
-    if reason or cl.list_digest(current) != digest:
-        write_line(report, 'no merge-tree receipt: the check policy changed during the run')
-        return 1
-    try:
-        cl.write_merge_receipt(code, base, head, tree, digest, failed)
-    except (OSError, ValueError):
-        write_line(report, 'no merge-tree receipt: the private state folder could not be written')
-        return 2
-    write_line(report, f'merge-tree receipt written for base {base[:12]} and head {head[:12]} (tree {tree[:12]}): '
-          + (f'check {failed} failed.' if failed else 'every marked check passed.'))
-    return 1 if failed else 0
-
-
 def show(*, full=False):
     root, code = repository()
     checks, light, reason = cl.light_for(code, root=root)
     if reason:
         print(f'Repository {code}: no checks ({reason}).' + (f' Nothing runs; {cl.AGAIN}.'
-                                                              if reason == cl.CHANGED else ''))
-        return 3 if reason in ('invalid', 'unreadable', cl.CHANGED) else 0
+                                                              if reason in cl.UNAPPROVED else ''))
+        return 3 if reason in ('invalid', 'unreadable', *cl.UNAPPROVED) else 0
     items = [(f'Repository {code}:', True)]
     items.extend((f'{name} = {cl.check_argv(list(argv))}' + (' (light)' if name in light else ''), False)
                  for name, argv in checks)
@@ -743,14 +666,11 @@ def main(argv=None):
     runner.add_argument('--baseline', help='full base commit id for comparing failures in a local receipt run')
     runner.add_argument('--dispatch', help='ledger dispatch id: a passing whole run writes its verification receipt')
     listing = commands.add_parser('show')
-    merger = commands.add_parser('merge-tree')
-    merger.add_argument('--base', required=True, help='the current base commit')
-    merger.add_argument('--head', required=True, help='the reviewed head commit')
     counter = commands.add_parser('usage')
     counter.add_argument('--from', dest='source', required=True)
     counter.add_argument('--files-from')
     counter.add_argument('--limit-minutes', type=int)
-    for command in (runner, listing, merger, counter):
+    for command in (runner, listing, counter):
         command.add_argument('--full', action='store_true', help='print every report line')
     args = parser.parse_args(argv)
     report = None if args.full else []
@@ -766,11 +686,6 @@ def main(argv=None):
                 return 3
         if args.action == 'show':
             return show(full=args.full)
-        if args.action == 'merge-tree':
-            if not (cl.HEAD.fullmatch(args.base) and cl.HEAD.fullmatch(args.head)):
-                raise Refused('--base and --head take full commit ids')
-            code = merge_tree_run(args.base, args.head, report=report)
-            return code
         if args.base != DEFAULT_BASE and not args.changed:
             raise Refused('--base needs --changed')
         if args.baseline is not None and (args.changed or args.dispatch or not cl.HEAD.fullmatch(args.baseline)):

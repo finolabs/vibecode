@@ -2035,6 +2035,20 @@ else:
                 self.assertIn("Quota claude/default: no plan limits (no reading)", status)
                 self.assertEqual(self.reply_at(due + qp.timedelta(minutes=minutes), self.API_BILLED)[-1], 1)
 
+    def test_only_a_claude_install_keeps_a_no_limits_record_through_a_failed_reading(self):
+        self.configure({"codex": self.fake("codex")})
+        self.ready()
+        record = {"default": {"error": "no-limits", "retry_after": qp.stamp(MEASURED)}}
+        with qp.state_folder() as folder:
+            qp.write_json(folder, "backoff.json", {"claude": record, "codex": record})
+        with mock.patch.object(qp, "now", return_value=MEASURED), \
+                mock.patch.object(qp, "command", side_effect=qp.Refused("busy")):
+            qp.read_family("codex")
+        with qp.state_folder() as folder:
+            saved = qp.read_json(folder, "backoff.json")
+        self.assertEqual(saved["codex"]["default"]["error"], "unfinished")
+        self.assertEqual(saved["claude"], record)
+
     def test_a_failed_daily_reading_never_overrides_a_live_rate_limit_marker(self):
         self.configure({"claude": self.fake("claude")})
         due = MEASURED + qp.timedelta(hours=24)
@@ -2057,7 +2071,8 @@ else:
         self.configure({"claude": self.fake("claude")})
         due = MEASURED + qp.timedelta(hours=24)
         unreadable = "Current session: many% used"
-        for text, error in ((self.SUBSCRIBED, "execution"), (unreadable, "shape")):
+        beyond = "Current session: 101% used · resets Jan 1 at 1pm (UTC)"
+        for text, error in ((self.SUBSCRIBED, "execution"), (unreadable, "shape"), (beyond, "shape")):
             with self.subTest(text=text):
                 self.ready()
                 self.reply_at(MEASURED, self.API_BILLED)

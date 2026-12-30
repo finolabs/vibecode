@@ -46,7 +46,7 @@ RENEWAL_AGE = timedelta(minutes=30)
 NO_LIMITS_STORED = timedelta(days=7)  # a `no-limits` record's `retry_after` is its reply's time plus this
 NO_LIMITS_AGE = timedelta(hours=24)  # and it is read again this long after the reply
 SUBSCRIPTION = re.compile(r"\byour subscription\b", re.I)  # not an API answer such as "only for subscription plans"
-USAGE_LINE_ERRORS = {"line", "zone", "hour", "date", "missing line", "reset beyond window"}
+USAGE_LINE_ERRORS = {"line", "percent", "zone", "hour", "date", "missing line", "reset beyond window"}
 CLAUDE_TEST_PROMPT = "Reply with OK."
 SOURCES = {"agy": "agy-usage", "claude": "claude-usage", "codex": "codex-rate-limits"}
 SESSION = "session"  # the source of a Codex reading taken from session files (docs/specs/quota-sources.md)
@@ -189,6 +189,8 @@ def parse_claude(data, measured=None):
         if not match:
             raise ShapeError("line")
         period, family, used, month, day, printed_year, hour, minute, half, zone = match.groups()
+        if float(used) > 100:
+            raise ShapeError("percent")
         try:
             zone = ZoneInfo(zone)
         except (KeyError, ValueError, OSError) as error:  # unknown key or no time zone database
@@ -1237,8 +1239,8 @@ def read_family(family, max_age_minutes=15):
                 if jobs:
                     refresh_models = family == "agy" and offered_models(folder, current) is None
                     token = claim_marker(folder, current, family=family)
-                    kept = {label for label, record in delays.get("claude", {}).items()
-                            if record["error"] == "no-limits"}
+                    kept = {label for label, record in delays.get(family, {}).items()
+                            if family == "claude" and record["error"] == "no-limits"}
                     for agent, label in jobs:
                         delays.setdefault(agent, {}).setdefault(label, {}).update(
                             waiting(current + timedelta(minutes=30), "unfinished", label in kept))

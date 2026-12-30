@@ -892,7 +892,7 @@ class CheckupTest(unittest.TestCase):
         row = self.setup_item("legacy host settings")
         self.assertEqual(row["status"], "missing")
         self.assertEqual(row["reason"], "no longer read: ## Checks, Ledger project:/Task file: lines; set again per "
-                         "repository (/setup project, /setup verify), then delete by hand")
+                         "repository (/setup project), then delete by hand")
         self.assertNotIn("zq-", json.dumps(self.data()))
         self.write(config, "## Routing\n- on\n")
         self.assertFalse([r for r in self.data()["setup"] if r["check"] == "legacy host settings"])
@@ -908,7 +908,7 @@ class CheckupTest(unittest.TestCase):
         self.write(config, "## Checks\n- repo: zq-check\n\n## Agent roles\n- judge: jev\n\n" + matrix)
         self.assertEqual(self.setup_item("legacy host settings")["reason"],
                          "no longer read: ## Checks, ## Agent roles beside the matrix; set again per repository "
-                         "(/setup project, /setup verify), then delete by hand; the matrix holds roles and "
+                         "(/setup project), then delete by hand; the matrix holds roles and "
                          "the judge, so delete Agent roles by hand")
         self.assertNotIn("zq-", json.dumps(self.data()))
         # Without a matrix the host config row reports it with the conversion, not this row.

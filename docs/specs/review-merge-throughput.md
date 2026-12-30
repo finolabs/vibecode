@@ -43,6 +43,8 @@ Separate work, cross-reference only:
 
 ## C. Run Lightweight CI locally and count the receipt
 
+**Changed on 30/12/2026** (owner decision): the merge-tree budget check was removed, with its runner, receipt and merge gate. What this part says about D or a merge-tree receipt records the 0.4.0 design; the exact-head receipt stays.
+
 **Cost.** Runs waited past ten minutes for the heavy-job lock and stopped. Sandboxed runs reported roughly 47–108 fixture errors per run, including `git init` exit 128 and permission failures creating fixture caches. Real failures were lost in the noise and the coordinator repeatedly fell back to hosted CI.
 
 **Plugin behavior and enforcers.**
@@ -61,6 +63,8 @@ Separate work, cross-reference only:
 **Q3 (settled, owner decision, 09/12/2026).** Ship Lightweight CI. Run scoped checks on the exact head or its merge-tree with the base. `heavy_run.py` names the lock holder when known. Fixtures live in the worktree's temporary folder. The ledger and `merge_check.py` count the receipt. Hosted CI is optional and never required by this feature. No evidence means BLOCKED. `act` and Dagger are companions, not dependencies.
 
 ## D. Check budgets on the tree that would actually land
+
+**Removed on 30/12/2026** (owner decision; [checks](checks.md#automatic-check-lists-30122026)). The text below records the 0.4.0 design.
 
 **Cost.** Twice, individually green pull requests combined to break the token budget on the base branch after the up-to-date requirement was removed. PR #495 added hosted ceilings and PR #512 rebaselined ceilings after #504 and #506, but a passing head or an older synthetic merge is not proof of the new base/head pair.
 

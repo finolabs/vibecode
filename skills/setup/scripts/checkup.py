@@ -1364,7 +1364,7 @@ def legacy_evidence(status, text):
     from upgrade_state import headings, legacy
     import assignments
     found = legacy(text) if status == "ok" else []
-    fixes = ["set again per repository (/setup project, /setup verify), then delete by hand"] if found else []
+    fixes = ["set again per repository (/setup project), then delete by hand"] if found else []
     # Without a matrix the host config row reports Agent roles and Agent levels with their conversion instead.
     if status == "ok" and has_agent_roles(text) and assignments.parse(text).state != "absent":
         found.append("## Agent roles beside the matrix")

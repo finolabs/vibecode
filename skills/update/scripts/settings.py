@@ -48,6 +48,7 @@ AREAS = {
     "instruction_check": ("## Instruction check",),
     "release_flow": (),
     "output_cut": (),
+    "checks": (),
 }
 
 # Test-only injection (docs/specs/settings-file.md part 5): tests set this to True to reach the JSON read path
@@ -451,6 +452,14 @@ def _check_output_cut(area, today, obj=_obj):
     _unique(names)
 
 
+def _check_checks(area, today, obj=_obj):
+    obj(area, ("automatic", "date"))
+    if not {"automatic", "date"} <= set(area):
+        raise Refused("required")
+    _bool(area["automatic"])
+    _date(area["date"], today, not_future=True)
+
+
 def _check_release_flow(area, today, obj=_obj):
     keys = ("release_branch", "dev_build")
     obj(area, (*keys, "unit_review"))
@@ -505,6 +514,7 @@ CHECKS = {
     "project_progress": _check_enabled, "compaction_stop": _check_compaction_stop,
     "setup_features": _check_setup_features, "instruction_check": _check_instruction_check,
     "release_flow": _check_release_flow, "output_cut": _check_output_cut,
+    "checks": _check_checks,
 }
 
 
@@ -1890,6 +1900,12 @@ def release_flow(snap=None):
     """The explicitly stored user defaults, with no legacy or environment form."""
     current, area = _area(snap or load(canonical_only=True), "release_flow")
     return dict(area) if current == "settings" else {}
+
+
+def automatic_checks(snap=None):
+    """Whether agents may save a repository's check list without asking; only a valid settings file turns it on."""
+    current, area = _area(snap or load(canonical_only=True), "checks")
+    return current == "settings" and area["automatic"]
 
 
 def project_progress(snap=None):

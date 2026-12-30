@@ -242,7 +242,7 @@ class LedgerTest(unittest.TestCase):
                     contextlib.redirect_stderr(warning):
                 args.func(args)
             self.assertEqual(output.getvalue(), '')
-            unverified = 'ledger: warning: accepted without a verify receipt; run checks.py run --dispatch '
+            unverified = 'ledger: warning: accepted without a verify receipt; run verify_claim.py with --ledger-id '
             lines = [line for line in warning.getvalue().splitlines() if not line.startswith(unverified)]
             self.assertEqual(lines, [] if status == 'no_findings' else ['ledger: recorded; log_scan: ' + status])
             done = self.records()[-1]
@@ -383,7 +383,7 @@ class LedgerTest(unittest.TestCase):
             ids[grade] = self.run_ledger(*args).stdout.strip()
         self.assertNotEqual(self.run_ledger(*[a if a != "medium" else "extreme" for a in START], check=False).returncode, 0)
         result = self.run_ledger("finish", ids["ultra-hard"], "--outcome", "accepted", *UNVERIFIED)  # a summary counts finished runs only
-        self.assertIn("ledger: warning: accepted without a verify receipt; run checks.py run --dispatch " + ids["ultra-hard"], result.stderr)
+        self.assertIn("ledger: warning: accepted without a verify receipt; run verify_claim.py with --ledger-id " + ids["ultra-hard"], result.stderr)
         rows = json.loads(self.run_ledger("summary", "--json").stdout)
         self.assertEqual([(r["grade"], r["n"]) for r in rows], [("ultra-hard", 1)])
         self.assertIn("ultra-hard", self.run_ledger("summary").stdout)

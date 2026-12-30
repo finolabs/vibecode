@@ -45,25 +45,15 @@ this checkout's repository, the pull request head and the current list. A receip
 with checks that failed before also requires the pull request's current base. A
 missing or mismatched receipt blocks even when hosted checks passed (the line
 names why); a matching one stands in for hosted checks that are missing or not
-passing, except while they are still running, with --auto-merge (which also
-needs a hosted SUCCESS) and for a carried review; the line then reads
+passing, except while they are still running and for a carried review (with
+--auto-merge only where no hosted check is reported or due, and with no check
+that failed before: `auto_receipt_problem`); the line then reads
 `checks: local receipt (<head>)`. The receipt is consulted only when the
 checkout's `origin` remote (read with git; a github.com https or ssh URL) names
 the `--repo` repository; when it names another github.com repository the mode
 does not apply to `--repo` and hosted checks decide, and when it is missing,
 ambiguous or unreadable the line says `local receipt: checkout is not
 <owner/name>`. The receipt is self-reported. With the mode off nothing changes.
-
-Merge-tree gate (review-merge-throughput part D): when the approved check list
-of that checkout marks a check `"merge_tree": true`, the merge also needs the
-merge-tree receipt `checks.py merge-tree` wrote for the pull request's current
-base and head: this clone computes the merged tree from local objects (no
-network read) and the receipt must name the same base, head, tree and
-marked-check digest, with every marked check passed. A conflict, an object this
-clone lacks, a failed check, or a missing, stale or mismatched receipt prints
-`BLOCK checks: merge-tree: <cause>`; a head receipt never stands in. A base that
-advances after this check, or a merge outside the plugin, is not covered. The
-gate applies in every mode except --ci-context.
 
 Deferred tests (docs/specs/review-scope.md I2, I4.4): when the current checkout's `origin` names `--repo` and its
 project settings leave `deferred-tests` on (absent means on, but then a head with no batch receipt keeps the hosted
@@ -75,7 +65,7 @@ changed files at the head (every test module for a head branch `dev/vX.Y.Z`); th
 `checks: batch <id> (<head>)` and lists the baseline-masked test ids after `baseline-masked:`. A present hosted check
 that failed blocks whatever `hosted-ci` says, and one still running holds the line; without a matching receipt,
 hosted checks stand in only where `hosted-ci` is on. A carried review takes the receipt at the final head the same
-way; --auto-merge still needs a hosted SUCCESS; a required local receipt must still match. --ci-context reads no
+way; --auto-merge still needs a hosted SUCCESS or that local receipt; a required local receipt must still match. --ci-context reads no
 receipt, so the hosted rule stands there.
 
 With --independent during a live away lease, MERGE OK also writes a receipt
@@ -495,11 +485,19 @@ def owner_review(pr, can_write):
 HOSTED_STATUS = "merge-check"  # the name the plugin's docs give the status a hosted run of this check posts
 
 
+def hosted_rollup(pr):
+    """The reported list of hosted checks, or Unknown when GitHub's answer is incomplete."""
+    rollup = pr.get("statusCheckRollup")
+    if not isinstance(rollup, list) or any(not isinstance(check, dict) for check in rollup):
+        raise Unknown("the hosted checks could not be read")
+    return rollup
+
+
 def checks(pr, need_success=False, carried=False):
     """(ok, detail) for the status check rollup; no checks at all blocks, and with `need_success` (auto-merge) so
     does a rollup in which no check concluded SUCCESS (every check skipped or neutral). For a carried review this
     gate's own hosted status is no such SUCCESS: it tests nothing of the merged tree."""
-    rollup = pr.get("statusCheckRollup") or []
+    rollup = hosted_rollup(pr)
     if not rollup:
         return False, "none reported"
     if need_success and not any((check.get("conclusion") or check.get("state") or "").upper() == "SUCCESS"
@@ -520,7 +518,7 @@ PENDING = {"QUEUED", "IN_PROGRESS", "PENDING", "WAITING", "REQUESTED", "EXPECTED
 
 def checks_pending(pr):
     """True when any hosted check has not finished: a run that is queued or in progress, or a status still pending."""
-    for check in pr.get("statusCheckRollup") or []:
+    for check in hosted_rollup(pr):
         if check.get("conclusion"):
             continue
         if (check.get("status") or check.get("state") or "").upper() in PENDING:
@@ -917,30 +915,6 @@ def local_receipt(head, repo, *, base=None):
         return None
 
 
-def merge_tree_receipt(base, head, repo):
-    """None when the current checkout configures no merge-tree check, cannot be read, or its `origin` is not `repo`;
-    else (matched, reason) from `checks_list.merge_tree_status`. Any error is a non-match, never a pass."""
-    from pathlib import Path
-    sys.path.insert(0, str(Path(__file__).resolve().parent))
-    try:
-        import checks_list
-        import project_progress
-        root = project_progress.find_root(Path.cwd())
-        if root is None:
-            return None
-        code = project_progress.repository_code(root)
-        checks, reason = checks_list.merge_tree_for(code, root=root)
-        target = tuple(repo.lower().split("/")) if isinstance(repo, str) and re.fullmatch(r"[\w.-]+/[\w.-]+", repo) else None
-        if reason or not checks or target is None or checkout_origin(root) != target:
-            return None
-    except (ImportError, OSError, ValueError, TypeError, KeyError, UnicodeError, RecursionError):
-        return None
-    try:
-        return checks_list.merge_tree_status(code, base, head, root)
-    except (OSError, ValueError, TypeError, KeyError, UnicodeError, RecursionError):
-        return False, "merge-tree receipt could not be checked"
-
-
 RELEASE_BRANCH = re.compile(r"dev/v[0-9]+\.[0-9]+\.[0-9]+")
 TEST_ID = re.compile(r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*", re.ASCII)
 NO_RECEIPT = "no batch receipt at this head"
@@ -1118,7 +1092,7 @@ def hosted_blocks(pr):
     """Why a present hosted check blocks while deferred tests are on (one failed, or one still running), else None."""
     bad = [f"{check.get('name') or check.get('context') or '?'}="
            f"{check.get('conclusion') or check.get('state') or check.get('status')}"
-           for check in pr.get("statusCheckRollup") or []
+           for check in hosted_rollup(pr)
            if (check.get("conclusion") or check.get("state") or "").upper() not in CHECK_OK
            and (check.get("conclusion") or (check.get("status") or check.get("state") or "").upper() not in PENDING)]
     if bad:
@@ -1128,7 +1102,7 @@ def hosted_blocks(pr):
 
 def deferred_checks(pr, found, auto, carried):
     """(ok, detail) of the checks line while deferred tests are on: a failing or running hosted check blocks; else a
-    matching batch receipt passes (auto-merge still needs a hosted SUCCESS), and without one hosted checks stand in
+    matching batch receipt passes (auto-merge still needs a hosted SUCCESS or `auto_receipt_problem`'s local receipt), and without one hosted checks stand in
     only where hosted CI is on."""
     hosted, matched, reason, masked = found
     blocked = hosted_blocks(pr)
@@ -1150,9 +1124,7 @@ def deferred_checks(pr, found, auto, carried):
 
 
 def unit_checks(pr, auto=False, carried=False):
-    rollup = pr.get("statusCheckRollup")
-    if not isinstance(rollup, list):
-        raise Unknown("the hosted checks could not be read")
+    rollup = hosted_rollup(pr)
     if not (rollup or auto or carried):
         return True, "no hosted checks reported"
     passed, detail = checks(pr)
@@ -1163,11 +1135,63 @@ def receipt_baseline_note(reason):
     return "" if reason == "matches" else f"; {reason}"
 
 
+def writer_receipt(head):
+    """Whether an accepted implementation run proved `head`: `ledger.py finish` records `verified_head` only after it
+    checked that run's receipt (dispatch, checkout, head, passing tests and mechanics). Any doubt is no proof."""
+    try:
+        import review_route
+        records = review_route.ledger_index(review_route.ledger_records())
+        return any(start["kind"] == "implement" and records[position]["outcome"] == "accepted"
+                   and records[position].get("verified_head") == head
+                   for position, start in review_route.ledger_pairs(records).items())
+    except (ImportError, OSError, ValueError, TypeError, RecursionError):
+        return False
+
+
+def hosted_expected(root, base):
+    """Why hosted checks are still due although none is reported yet, or None. Doubt counts as due."""
+    import project_store
+    try:
+        value, source = project_store.release_settings(root)["hosted-ci"]
+    except (OSError, ValueError, TypeError, KeyError, RecursionError):
+        value, source = None, "unreadable"
+    if value == "on":
+        return "`hosted-ci` is on"
+    if value != "off" or source in ("unreadable", "unapproved"):
+        return "the `hosted-ci` setting could not be read"
+    try:
+        if not isinstance(base, str) or not SHA.fullmatch(base):
+            raise Unknown("no base commit")
+        with release_objects(root) as git:
+            found = git.run("ls-tree", "-r", "-z", "--name-only", "--full-tree", base, "--",
+                            ":(literal).github/workflows")[1]
+    except Unknown:
+        return "the workflow files of the base commit could not be read"
+    return "the base commit holds files under .github/workflows" if found else None
+
+
+def auto_receipt_problem(pr, found, batch=None, root=None):
+    """Why the local receipt `found` (matched, reason) is no test proof for --auto-merge, or None when it is: no hosted
+    check besides this gate's own status is reported or due, the receipt matches with no failure, not even one that
+    failed before, and no `batch` evidence (matched, reason, masked ids) at the head says otherwise."""
+    rollup = hosted_rollup(pr)
+    if found[0] is not True:
+        return found[1]
+    if found[1] != "matches":
+        return f"{found[1]}, and auto-merge accepts no failure"
+    if any((check.get("name") or check.get("context")) != HOSTED_STATUS for check in rollup):
+        return "hosted checks are reported, so they decide"
+    if batch is not None and batch[1] != NO_RECEIPT and (batch[0] is not True or batch[2]):
+        return "the batch receipt at this head is not clean"
+    if root is None:
+        import project_progress
+        root = project_progress.find_root(Path.cwd())
+    return hosted_expected(root, pr.get("baseRefOid")) if root is not None else "the checkout could not be read"
+
+
 def light_unit_checks(pr, repo, root, level, files, merge_base, receipt_reader, *, hosted_only=False):
     """Require positive evidence and keep a failing or pending hosted check blocking."""
-    rollup = pr.get("statusCheckRollup")
-    if not isinstance(rollup, list):
-        raise Unknown("the hosted checks could not be read")
+    rollup = hosted_rollup(pr)
     checks_pr = dict(pr, statusCheckRollup=[check for check in rollup
                                           if (check.get("name") or check.get("context")) != HOSTED_STATUS])
     blocked = hosted_blocks(checks_pr)
@@ -1180,6 +1204,11 @@ def light_unit_checks(pr, repo, root, level, files, merge_base, receipt_reader, 
     receipt = receipt_reader(head, repo, base=pr.get("baseRefOid")) if receipt_reader is not None else None
     if receipt is not None and receipt[0] is True:
         return True, f"local receipt ({head[:12]}) of the approved check list" + receipt_baseline_note(receipt[1])
+    if not checks_pr["statusCheckRollup"] and writer_receipt(head):
+        due = hosted_expected(root, pr.get("baseRefOid"))
+        if due is None:
+            return True, f"the writer's verification receipt ({head[:12]})"
+        detail += f"; the writer's verification receipt does not count: {due}"
     if level != "Tiny":
         from test_summary import checkout_code
         code = checkout_code(str(root))
@@ -1197,10 +1226,13 @@ def version_tests(root, hosted, pr, files, merge_base, *, auto=False):
     """(clean, missing, failed or unknown, detail) for the full run at the reported head."""
     import checks_list
     import test_summary
+    try:
+        rollup = hosted_rollup(pr)
+    except Unknown as error:
+        return "unknown", str(error)
     code = test_summary.checkout_code(str(root))
-    rollup = pr.get("statusCheckRollup")
-    if code is None or not isinstance(rollup, list) or not all(isinstance(item, dict) for item in rollup):
-        return "unknown", "the repository code or hosted checks could not be read"
+    if code is None:
+        return "unknown", "the repository code could not be read"
     # The merge gate's own status proves no tests and may wait for the security review.
     tests = dict(pr, statusCheckRollup=[item for item in rollup if (item.get("name") or item.get("context")) != HOSTED_STATUS])
     try:
@@ -1221,16 +1253,18 @@ def version_tests(root, hosted, pr, files, merge_base, *, auto=False):
             return "clean", detail
     else:
         detail = f"batch receipt: {reason}"
-    if not auto and reason == NO_RECEIPT:
+    if auto or reason == NO_RECEIPT:
         head = pr["headRefOid"]
         try:
             local = checks_list.receipt_status(code, head, root, base=pr.get("baseRefOid"))
         except (OSError, ValueError, TypeError, RecursionError):
             return "unknown", "the local check list receipt could not be read"
         if local is not None:
-            if local[0]:
+            problem = (auto_receipt_problem(tests, local, (matched, reason, masked), root) if auto
+                       else None if local[0] else local[1])
+            if problem is None:
                 return "clean", f"local receipt ({head[:12]}) of the approved check list" + receipt_baseline_note(local[1])
-            detail += f"; local receipt: {local[1]}"
+            detail += f"; local receipt: {problem}"
     return "missing", detail
 
 
@@ -1706,7 +1740,7 @@ def light_review_problem(pr, can_write, kinds):
 
 def evaluate(pr, can_write, lane_ok=None, *, adopted, independent=False, families=None, local_receipt=None,
              repo=None, fallback_family=None, changed_files=None, blocked_ok=False, ui_adopted=False,
-             required=None, reasons=None, need_success=False, carry=None, merge_tree=None,
+             required=None, reasons=None, need_success=False, carry=None,
              owner_exceptions=None, deferred=None, history=None, mode=None, full_run=None, version_root=None,
              light_check=None, hosted=False):
     """Return (ok, lines). `can_write(login)` answers write access; `lane_ok` and `ui_adopted` are read no
@@ -1716,8 +1750,8 @@ def evaluate(pr, can_write, lane_ok=None, *, adopted, independent=False, familie
     `adopted` whether the base commit adopted the gate, which makes the router marker required; a valid
     marker may add kinds, never remove one.
     `local_receipt(head, repo)` is required when it answers (the mode is on) and stands in for hosted checks only when
-    they are missing or not passing and `need_success` is off; `merge_tree(base, head, repo)` is the merge-tree gate;
-    `repo` is the owner/name the pull request was fetched from.
+    they are missing or not passing and `need_success` is off, or under `need_success` where `auto_receipt_problem`
+    finds none; `repo` is the owner/name the pull request was fetched from.
     `carry()` gives (the heads a review may name, why the walk stopped); it is asked only when the head lacks a
     verdict the pull request needs (docs/specs/review-carry.md).
     `owner_exceptions()` gives the counted owner exceptions, {comment id: (kind, head, family)}; by default it reads
@@ -1733,6 +1767,7 @@ def evaluate(pr, can_write, lane_ok=None, *, adopted, independent=False, familie
     head = pr.get("headRefOid")
     if not head:
         raise Unknown("incomplete pull request data")
+    hosted_rollup(pr)
     check_review_pages(pr.get("comments"), pr.get("reviews"))
     lines = [f"head {head}"]
     floor = set(CODE) if required is None else set(required)
@@ -1789,7 +1824,7 @@ def evaluate(pr, can_write, lane_ok=None, *, adopted, independent=False, familie
             pass
         elif carried and not passed:
             pass  # hosted checks already block a carried review, and a receipt never stands in for them
-        elif not passed and local_receipt is not None and checks_pending(pr):
+        elif not passed and not auto and local_receipt is not None and checks_pending(pr):
             detail += "; local receipt: not used while hosted checks are still running"
         elif local_receipt is not None:
             found = local_receipt(head, repo)  # None: the mode is off, so nothing changes
@@ -1802,14 +1837,15 @@ def evaluate(pr, can_write, lane_ok=None, *, adopted, independent=False, familie
                     detail += f"; local receipt ({head[:12]})"
                 elif not need_success:
                     passed, detail = True, f"local receipt ({head[:12]})"
+        if auto and not passed and not carried and found is not None and found[0] is True:
+            problem = auto_receipt_problem(pr, found, evidence and evidence[1:])
+            passed = problem is None
+            detail = (f"local receipt ({head[:12]}) of the approved check list" if passed
+                      else detail + f"; local receipt: {problem}")
     ok = ok and passed
     if found is not None and found[0] is True and found[1] not in detail:
         detail += receipt_baseline_note(found[1])
     lines.append(f"{'ok   ' if passed else 'BLOCK'} checks: {detail}")
-    gate = merge_tree(pr.get("baseRefOid"), head, repo) if merge_tree is not None else None
-    if gate is not None:
-        ok = ok and gate[0] is True
-        lines.append(f"{'ok   ' if gate[0] is True else 'BLOCK'} checks: merge-tree: {gate[1]}")
     state = pr.get("mergeStateStatus")
     if blocked_ok and state == "BLOCKED":
         lines.append("ok    merge state: BLOCKED (accepted for the hosted status; GitHub enforces its own rules)")
@@ -2653,7 +2689,6 @@ def run_gate(args):
                              repo=args.repo, fallback_family=args.fallback_family, changed_files=changed_files,
                              blocked_ok=args.ci_context is not None, need_success=args.auto_merge,
                              carry=None if mode == "version" or light_level else carry,
-                             merge_tree=None if mode == "unit" or args.ci_context is not None else merge_tree_receipt,
                              deferred=None if mode or args.ci_context is not None else deferred,
                              history=None if args.independent or args.ci_context is not None else
                              history if mode else ledger_walk(args.repo), mode=mode, full_run=full_run,

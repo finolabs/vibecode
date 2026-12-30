@@ -228,6 +228,48 @@ class VersionFlowTest(unittest.TestCase):
         unit["statusCheckRollup"] = [{"name": "build", "conclusion": "SUCCESS"}]
         self.assert_gate(0, "LIGHT UNIT MERGE OK", 2)
 
+    def test_a_light_unit_without_hosted_checks_passes_on_the_writers_receipt_at_its_head(self):
+        import review_route
+
+        self.light_settings()
+        unit = self.repo.unit(2, {"code.py": "unit\n"})
+        unit["comments"] = []
+
+        def ledger(**change):
+            start = dict(event="start", id="w1", ts="2026-11-01T00:00:00Z", agent="codex",
+                         kind=change.pop("kind", "implement"))
+            finish = dict(dict(event="finish", id="w1", ts="2026-11-02T00:00:00Z", outcome="accepted",
+                               verified_head=unit["headRefOid"]), **change)
+            return patch.object(review_route, "read_ledger", return_value=json.dumps(start) + "\n" + json.dumps(finish))
+
+        with ledger():
+            self.assert_gate(0, "LIGHT UNIT MERGE OK", 2)
+            for conclusion in ("FAILURE", None):  # failing, then pending
+                unit["statusCheckRollup"] = [{"name": "build", "conclusion": conclusion, "status": "IN_PROGRESS"}]
+                self.assert_gate(1, "BLOCK checks", 2)
+            unit["statusCheckRollup"] = [{"name": "build", "conclusion": "SKIPPED"}]
+            self.assert_gate(1, "BLOCK checks", 2)
+            unit["statusCheckRollup"] = []
+        for change in (dict(verified_head=unit["baseRefOid"]), dict(outcome="rejected"), dict(kind="review")):
+            with self.subTest(change=change), ledger(**change):
+                self.assert_gate(1, "BLOCK checks", 2)
+        refused = "the writer's verification receipt does not count: "
+        with ledger(), patch.object(mc, "release_objects", side_effect=mc.Unknown("unreadable")):
+            self.assertEqual(mc.hosted_expected(self.repo.root, unit["baseRefOid"]),
+                             "the workflow files of the base commit could not be read")
+        with ledger():
+            self.repo.settings(hosted=True)
+            self.assert_gate(1, refused + "`hosted-ci` is on", 2)
+            self.repo.settings()
+            import project_store
+            project_store.write_setting(self.repo.root, "hosted-ci", "off")
+            self.assert_gate(0, "LIGHT UNIT MERGE OK", 2)
+        self.repo.commit({".github/workflows/ci.yml": "on: pull_request\n"})
+        unit = self.repo.unit(3, {"code.py": "other unit\n"})
+        unit["comments"] = []
+        with ledger():
+            self.assert_gate(1, refused + "the base commit holds files under .github/workflows", 3)
+
     def test_light_unit_keeps_explicit_kinds_and_reads_empty_context(self):
         self.light_settings()
         self.repo.commit({"AGENTS.md": ""})
@@ -349,7 +391,7 @@ class VersionFlowTest(unittest.TestCase):
 
     def test_unit_checks_code_docs_ui_and_hosted_checks_without_receipts(self):
         self.repo.settings()
-        self.repo.approved_checks(merge_tree={"first"})
+        self.repo.approved_checks()
         unit = self.repo.unit(2, {"code.py": "unit\n"})
         cases = (("code.py", True, "security: at the version"),
                  ("guide.md", False, "BLOCK docs review"), ("widget.tsx", False, "BLOCK ui review"))
@@ -775,7 +817,7 @@ class VersionFlowTest(unittest.TestCase):
         release["statusCheckRollup"].append({"name": "suite", "conclusion": "SUCCESS"})
         self.assert_gate(1, "1 open unit pull request")
 
-    def test_full_approved_check_list_counts_only_at_the_head_and_for_manual_merge(self):
+    def test_full_approved_check_list_counts_only_at_the_head(self):
         import checks_list
 
         self.repo.settings()
@@ -785,13 +827,61 @@ class VersionFlowTest(unittest.TestCase):
         digest = checks_list.list_digest(checks)
         checks_list.write_receipt(code, head, digest)
         self.assert_gate(0, "local receipt")
-        with patch.object(mc, "independent_families", return_value=fam("claude", posted={"codex"})):
-            self.assert_gate(1, "BLOCK checks: batch receipt", options=("--auto-merge",))
         checks_list.write_receipt(code, head, checks_list.list_digest(checks[:1]))
         self.assert_gate(1, "another check list")
         checks_list.remove_receipt(code, head)
         checks_list.write_receipt(code, self.repo.base, digest)
         self.assert_gate(1, "no local receipt")
+
+    def test_version_auto_merge_takes_the_check_list_only_where_no_hosted_check_is_reported_or_due(self):
+        import checks_list
+
+        self.repo.settings()
+        head = self.repo.land(self.repo.unit(2, {"code.py": "unit\n"}))
+        release = self.repo.release()
+        code, checks = self.repo.approved_checks()
+        digest = checks_list.list_digest(checks)
+        checks_list.write_receipt(code, head, digest)
+
+        def auto(status, phrase):
+            with patch.multiple(mc, independent_families=lambda *_, **__: fam("claude", posted={"codex"}),
+                                auto_merge_setting=lambda *_: ("on", "project"), merge_order_notes=lambda *_, **__: []):
+                self.assert_gate(status, phrase, options=("--auto-merge",))
+
+        auto(0, f"ok    checks: local receipt ({head[:12]}) of the approved check list")
+        for check in ({"conclusion": "FAILURE"}, {"status": "IN_PROGRESS"}, {"conclusion": "SKIPPED"}):
+            with self.subTest(check=check):
+                release["statusCheckRollup"] = [dict(check, name="suite")]
+                auto(1, "BLOCK checks: ")
+        release["statusCheckRollup"] = []
+        with patch.object(checks_list, "receipt_status", return_value=(True, "failed before: lint")):
+            auto(1, "BLOCK checks: ")
+        self.repo.settings(hosted=True)
+        auto(1, "`hosted-ci` is on")
+        self.repo.settings()
+        import project_store
+        project_store.write_setting(self.repo.root, "hosted-ci", "off")
+        with patch.object(mc, "release_objects", wraps=mc.release_objects) as objects:
+            auto(0, "AUTO-MERGE OK")
+            self.assertTrue(objects.called)
+        checks_list.remove_receipt(code, head)
+        auto(1, "no local receipt")
+
+    def test_version_auto_merge_waits_for_the_workflows_of_the_base_commit(self):
+        import checks_list
+
+        self.repo.settings()
+        self.repo.git("switch", "-q", "main")
+        self.repo.base = self.repo.commit({".github/workflows/ci.yml": "on: pull_request\n"})
+        self.repo.git("switch", "-q", self.repo.branch)
+        self.repo.git("merge", "-q", "--ff-only", "main")
+        head = self.repo.land(self.repo.unit(2, {"code.py": "unit\n"}))
+        self.repo.release()
+        code, checks = self.repo.approved_checks()
+        checks_list.write_receipt(code, head, checks_list.list_digest(checks))
+        self.assert_gate(0, "local receipt")
+        with patch.object(mc, "independent_families", return_value=fam("claude", posted={"codex"})):
+            self.assert_gate(1, "the base commit holds files under .github/workflows", options=("--auto-merge",))
 
     def test_full_approved_check_list_cannot_replace_an_incomplete_batch(self):
         import checks_list
@@ -828,19 +918,6 @@ class VersionFlowTest(unittest.TestCase):
         self.assert_gate(1, "; local receipt: no local receipt")
         checks_list.write_receipt(code, head, checks_list.list_digest(checks))
         self.assert_gate(0, "MERGE OK")
-
-    def test_version_requires_the_configured_merge_tree_receipt_with_a_clean_batch(self):
-        import checks_list
-
-        self.repo.settings()
-        head = self.repo.land(self.repo.unit(2, {"code.py": "unit\n"}))
-        self.repo.release()
-        self.repo.receipt()
-        code, checks = self.repo.approved_checks(receipt=False, merge_tree={"first"})
-        self.assert_gate(1, "BLOCK checks: merge-tree: no merge-tree receipt")
-        tree = self.repo.git("rev-parse", f"{head}^{{tree}}")
-        checks_list.write_merge_receipt(code, self.repo.base, head, tree, checks_list.list_digest(checks[:1]))
-        self.assert_gate(0, "ok    checks: merge-tree: first passed")
 
 
 class MergeCheckTest(unittest.TestCase):

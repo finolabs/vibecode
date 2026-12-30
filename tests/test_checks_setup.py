@@ -5,6 +5,7 @@ import io
 import json
 import os
 from pathlib import Path
+import shutil
 import stat
 import subprocess
 import tempfile
@@ -99,9 +100,17 @@ class ChecksSetupTest(unittest.TestCase):
     def cli(self, *args):
         writer = self.module()
         out, err = io.StringIO(), io.StringIO()
+        launch = subprocess.Popen
+
+        reads = {'ls-files', 'ls-tree', 'rev-parse', 'diff'} if args[0] == 'auto' else set()
+
+        def only_the_root_query(argv, *rest, **options):
+            if argv[0] != 'git' or argv[-3:] != ['rev-list', '--max-parents=0', 'HEAD'] and not reads & set(argv):
+                raise AssertionError('command run')
+            return launch(argv, *rest, **options)
+
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err), \
-                mock.patch('subprocess.run', side_effect=AssertionError('command run')), \
-                mock.patch('subprocess.Popen', side_effect=AssertionError('command run')), \
+                mock.patch('subprocess.Popen', side_effect=only_the_root_query), \
                 mock.patch('os.system', side_effect=AssertionError('command run')):
             code = writer.main(list(args))
         return code, out.getvalue(), err.getvalue()
@@ -337,7 +346,7 @@ class ChecksSetupTest(unittest.TestCase):
         module = self.module()
 
         def planted(root_fd, sources, checks, skipped):
-            checks.extend(('c', argv) for argv in REFUSED + [['make', 'test']])
+            checks.extend(('c', argv, ['Makefile']) for argv in REFUSED + [['make', 'test']])
 
         with mock.patch.object(module, 'detect_makefile', planted):
             data = module.detect(str(self.repo))
@@ -452,35 +461,6 @@ class ChecksSetupTest(unittest.TestCase):
         code, out, _ = self.cli('receipt', 'off', '--root', str(self.repo))
         self.assertEqual(self.cli('apply', '--yes', '--digest', out.split('Digest: ')[1].splitlines()[0])[0], 0)
         self.assertFalse(reader.receipt_mode(code_, root=self.repo))
-
-    def test_merge_tree_mark_is_its_own_previewed_yes_off_by_default_and_kept_by_later_saves(self):
-        reader = load('checks_list_merge_tree', SCRIPTS / 'checks_list.py')
-        digest = self.preview('budget=["make","budget"]', 'lint=["make","lint"]')
-        self.assertEqual(self.cli('apply', '--yes', '--digest', digest)[0], 0)
-        self.assertEqual(reader.merge_tree_for(self.code(), self.repo), ([], None))
-        code, out, err = self.cli('merge-tree', 'on', '--root', str(self.repo))
-        self.assertEqual(code, 1)
-        self.assertNotIn('Digest', out)
-        code, out, err = self.cli('merge-tree', 'on', '--check', 'nope', '--root', str(self.repo))
-        self.assertEqual(code, 1)
-        code, out, err = self.cli('merge-tree', 'on', '--check', 'budget', '--root', str(self.repo))
-        self.assertEqual(code, 0, err)
-        for phrase in ('budget: ["make", "budget"]', 'once more', 'blocks the merge', 'git 2.38 or later'):
-            self.assertIn(phrase, out)
-        self.assertEqual(reader.merge_tree_for(self.code(), self.repo), ([], None))  # nothing before the yes
-        self.assertEqual(self.cli('apply', '--yes', '--digest', out.split('Digest: ')[1].splitlines()[0])[0], 0)
-        self.assertEqual(reader.merge_tree_for(self.code(), self.repo), ([('budget', ['make', 'budget'])], None))
-        # The receipt mode and a later save keep the mark of a check that stays in the list.
-        _, out, _ = self.cli('receipt', 'on', '--root', str(self.repo))
-        self.cli('apply', '--yes', '--digest', out.split('Digest: ')[1].splitlines()[0])
-        self.assertEqual(reader.merge_tree_for(self.code(), self.repo), ([('budget', ['make', 'budget'])], None))
-        self.assertTrue(reader.receipt_mode(self.code(), root=self.repo))
-        self.cli('apply', '--yes', '--digest', self.preview('budget=["make","budget"]'))
-        self.assertEqual(reader.merge_tree_for(self.code(), self.repo), ([('budget', ['make', 'budget'])], None))
-        code, out, err = self.cli('merge-tree', 'off', '--root', str(self.repo))
-        self.assertEqual(code, 0, err)
-        self.assertEqual(self.cli('apply', '--yes', '--digest', out.split('Digest: ')[1].splitlines()[0])[0], 0)
-        self.assertEqual(reader.merge_tree_for(self.code(), self.repo), ([], None))
 
     def test_receipt_mode_is_off_by_default_and_needs_a_list(self):
         reader = load('checks_list_default', SCRIPTS / 'checks_list.py')
@@ -840,7 +820,8 @@ class ProjectFileTest(unittest.TestCase):
                 self.assertIsNone(reader.receipt_status(code_, 'a' * 40, root=self.repo))
                 code, out, _ = self.cli('show', '--root', str(self.repo))
                 self.assertIn(CHANGED, out)
-                self.assertIn('/setup verify', out)
+                self.assertIn('checks_setup.py auto', out)
+                self.assertNotIn('/setup verify', out)
 
     def test_receipt_mode_lives_in_the_file(self):
         self.save('test=["make","test"]')
@@ -947,6 +928,321 @@ class ProjectFileTest(unittest.TestCase):
         self.assertFalse(self.project().exists())
         self.assertNotIn('host.md', SCRIPT.read_text())
 
+
+class AutomaticSaveTest(unittest.TestCase):
+    """`checks_setup.py auto`: a save without a yes, only where the list does not get weaker."""
+
+    module, cli, code = ChecksSetupTest.module, ChecksSetupTest.cli, ChecksSetupTest.code
+    preview, reader, project, save = (ChecksSetupTest.preview, ProjectFileTest.reader, ProjectFileTest.project,
+                                      ProjectFileTest.save)
+
+    def setUp(self):
+        ChecksSetupTest.setUp(self)
+        self.git('init', '-q')
+        self.git('commit', '-q', '--allow-empty', '-m', 'Start')
+
+    def git(self, *argv):
+        subprocess.run(['git', '-c', 'user.name=Synthetic', '-c', 'user.email=synthetic@example.com', *argv],
+                       cwd=self.repo, capture_output=True, check=True,
+                       env={'HOME': str(self.home), 'PATH': os.defpath, 'GIT_CONFIG_NOSYSTEM': '1'})
+
+    def allow(self, on=True):
+        path = self.host.parent / 'settings.json'
+        path.write_text(json.dumps({'schema': 1, 'converted': '2026-11-01',
+                                    'checks': {'automatic': on, 'date': '2026-11-01'}}))
+        path.chmod(0o600)
+
+    def auto(self, *checks):
+        return self.cli('auto', '--root', str(self.repo), *[arg for item in checks for arg in ('--check', item)])
+
+    def makefile(self, *targets):
+        (self.repo / 'Makefile').write_text(''.join(f'{name}:\n\ttrue\n' for name in targets))
+        self.publish('Makefile')
+
+    def publish(self, *paths):
+        """Commit the paths and make that commit the fetched default branch of `origin`."""
+        self.git('add', '-f', *paths)
+        self.git('commit', '-q', '--allow-empty', '-m', 'Publish')
+        self.git('update-ref', 'refs/remotes/origin/main', 'HEAD')
+        self.git('symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main')
+
+    def refused(self, text, *checks):
+        before = self.project().read_bytes() if self.project().exists() else None
+        code, out, err = self.auto(*checks)
+        self.assertEqual((code, out), (1, ''))
+        self.assertIn(text, err)
+        self.assertEqual(self.project().read_bytes() if self.project().exists() else None, before)
+
+    def test_the_setting_off_refuses_and_names_the_preview_path(self):
+        self.makefile('test')
+        for on in (None, False):
+            if on is not None:
+                self.allow(on)
+            self.refused('preview and apply')
+
+    def test_a_first_list_holds_only_detected_commands_and_prints_one_line(self):
+        self.allow()
+        self.refused('no command was detected')
+        self.makefile('test', 'lint')
+        self.refused('check extra', 'make-test=["make","test"]', 'extra=["make","deploy"]')
+        code, out, err = self.auto('make-test=["make","test"]')
+        self.assertEqual(code, 0, err)
+        self.assertEqual(len(out.splitlines()), 1)
+        for text in (str(self.repo), 'make-test = ["make","test"]', 'local receipt on'):
+            self.assertIn(text, out)
+        self.assertEqual(self.reader().checks_for(self.code(), self.repo), ([('make-test', ['make', 'test'])], None))
+
+    def test_a_first_save_leaves_the_receipt_off_beside_a_workflow_file(self):
+        self.allow()
+        self.makefile('test')
+        (self.repo / '.github/workflows').mkdir(parents=True)
+        (self.repo / '.github/workflows/my ci.yaml').write_text('on: push\n')
+        self.assertEqual(self.auto()[0], 0)
+        self.assertFalse(self.reader().receipt_mode(self.code(), self.repo))
+
+    def test_an_update_only_adds_and_keeps_the_mode_and_the_marks(self):
+        self.save('unit=["python3","-m","unittest","tests.test_a"]', 'lint=["make","lint"]')
+        self.allow()
+        unit, lint = 'unit=["python3","-m","unittest","tests.test_a"]', 'lint=["make","lint"]'
+        self.refused('check lint', unit)
+        self.refused('check lint', unit, 'lint=["make","lint","-k"]')
+        self.refused('check lint', unit, 'style=["make","lint"]')
+        self.refused('check style repeats check lint', unit, lint, 'style=["make","lint"]')
+        self.refused('check b repeats check a', unit, lint, 'a=["make","check"]', 'b=["make","check"]')
+        self.refused('check types was not detected', unit, lint, 'types=["make","types"]')
+        self.makefile('check')
+        code, _, err = self.auto(unit, lint, 'types=["make","check"]')
+        self.assertEqual(code, 0, err)
+        checks, receipt, light, reason = self.reader().read_project_full(self.code(), self.repo)
+        self.assertEqual(([name for name, _ in checks], receipt, light, reason),
+                         (['unit', 'lint', 'types'], False, {'unit'}, None))
+        self.assertEqual(len(list(self.project().parent.glob('checks.json.bak-*'))), 1)
+
+    def test_an_added_command_is_declared_as_on_the_fetched_default_branch(self):
+        self.allow()
+        self.makefile('test')
+        untrusted = 'check make-lint is not declared as on the default branch of origin: ["make","lint"]; ask the user'
+        lint = 'make-lint=["make","lint"]'
+        (self.repo / 'Makefile').write_text('test:\n\ttrue\nlint:\n\ttrue\n')
+        self.refused(untrusted, lint)  # a first list
+        self.git('commit', '-qam', 'A branch')
+        self.refused(untrusted, lint)
+        self.git('checkout', '-q', 'HEAD~1', '--', 'Makefile')
+        self.assertEqual(self.auto()[0], 0)
+        (self.repo / 'Makefile').write_text('test:\n\ttrue\nlint:\n\ttrue\n')
+        test = 'make-test=["make","test"]'
+        self.refused(untrusted, test, lint)  # a later one
+        self.assertEqual(self.auto(test)[0], 0)  # the saved command is not checked again
+        self.publish('Makefile')
+        (self.repo / 'notes.txt').write_text('local\n')
+        missing = 'refs/remotes/origin/HEAD is missing or unresolved; run git remote set-head origin --auto'
+        self.git('symbolic-ref', '--delete', 'refs/remotes/origin/HEAD')
+        self.refused(missing, test, lint)  # origin/main has the declaration
+        self.git('update-ref', 'refs/remotes/origin/master', 'HEAD')
+        self.git('update-ref', '-d', 'refs/remotes/origin/main')
+        self.git('symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main')
+        self.refused(missing, test, lint)  # a dangling origin/HEAD, with origin/master available
+        self.git('update-ref', 'refs/remotes/origin/main', 'HEAD~1')
+        self.git('update-ref', 'refs/remotes/origin/trunk', 'HEAD')
+        self.git('symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/trunk')
+        self.assertEqual(self.auto(test, lint)[0], 0)  # only the remote HEAD decides
+
+    def test_a_declaration_only_in_a_linked_worktree_is_not_detected(self):
+        self.allow()
+        self.makefile('test')
+        self.git('worktree', 'add', '-q', str(self.repo.parent / 'linked'))
+        main, self.repo = self.repo, self.repo.parent / 'linked'
+        (self.repo / 'Makefile').write_text('lint:\n\ttrue\n')
+        code, _, err = self.auto('make-lint=["make","lint"]')
+        self.assertEqual(code, 1)
+        self.assertIn('check make-lint was not detected', err)
+        self.assertEqual(self.auto()[0], 0)
+        self.assertEqual([name for name, _ in self.reader().checks_for(self.code(main), main)[0]], ['make-test'])
+
+    def test_a_list_in_the_main_checkouts_index_is_never_overwritten(self):
+        self.allow()
+        self.makefile('test')
+        self.save('make-test=["make","test"]')
+        self.git('add', '-f', '.finolabs/vibecode/checks.json')
+        self.refused('checks.json is tracked by Git')
+        self.git('commit', '-qm', 'Track the list')
+        self.refused('checks.json is tracked by Git, or the index cannot be read; ask the user')
+        self.git('rm', '-q', '--cached', '.finolabs/vibecode/checks.json')
+        self.assertEqual(self.auto()[0], 0)
+
+    def test_every_file_and_folder_that_declares_a_command_counts(self):
+        self.allow()
+        (self.repo / 'tests').mkdir()
+        files = {'package.json': '{"scripts": {"test": "jest"}}', 'pnpm-lock.yaml': 'lockfileVersion: 9\n',
+                 'pyproject.toml': '[project]\nname = "x"\n', 'tests/test_a.py': 'import unittest\n'}
+        for name, text in files.items():
+            (self.repo / name).write_text(text)
+        self.publish('.')
+        cases = {'pnpm-test=["pnpm","run","test"]': ('package.json', 'pnpm-lock.yaml'),
+                 'unittest=["python3","-m","unittest","discover","-s","tests"]': ('pyproject.toml', 'tests/test_a.py',
+                                                                                  'tests/test_new.py')}
+        for check, names in cases.items():
+            for name in names:
+                with self.subTest(name=name):
+                    path = self.repo / name
+                    path.write_text(files.get(name, 'import unittest\n') + '\n')
+                    self.refused('is not declared as on the default branch', check)
+                    path.write_text(files[name]) if name in files else path.unlink()
+        self.assertEqual(self.auto()[0], 0)
+
+    def test_auto_saves_only_without_evidence_or_with_equal_approved_bytes(self):
+        self.allow()
+        self.makefile('test', 'lint')
+        self.save('make-test=["make","test"]')
+        project = self.project()
+        raw = project.read_bytes()
+        record = ProjectFileTest.approved(self)
+        approval = record.read_bytes()
+        mark = record.with_suffix('.folder')
+        own = mark.read_bytes()
+        # In mark order: absent, own, older format, unreadable (over the read limit).
+        cases = (
+            # List     Record         At this path                 After a move
+            ('none',   'none',      ('save', 'ask', 'ask', 'ask'), ('save', 'ask',  'save', 'save')),
+            ('none',   'readable',  ('ask',  'ask', 'ask', 'ask'), ('save', 'ask',  'save', 'save')),
+            ('none',   'malformed', ('ask',  'ask', 'ask', 'ask'), ('save', 'ask',  'save', 'save')),
+            ('equal',  'none',      ('ask',  'ask', 'ask', 'ask'), ('ask',  'ask',  'ask',  'ask')),
+            ('equal',  'readable',  ('grow', 'grow', 'grow', 'grow'), ('ask', 'grow', 'ask', 'ask')),
+            ('equal',  'malformed', ('ask',  'ask', 'ask', 'ask'), ('ask',  'ask',  'ask',  'ask')),
+            ('edited', 'none',      ('ask',  'ask', 'ask', 'ask'), ('ask',  'ask',  'ask',  'ask')),
+            ('edited', 'readable',  ('ask',  'ask', 'ask', 'ask'), ('ask',  'ask',  'ask',  'ask')),
+            ('edited', 'malformed', ('ask',  'ask', 'ask', 'ask'), ('ask',  'ask',  'ask',  'ask')),
+        )
+        lists = {'none': None, 'equal': raw, 'edited': raw + b'\n'}
+        records = {'none': None, 'readable': approval, 'malformed': b'{}'}
+        marks = {'none': None, 'own': own, 'older': b'old-format', 'unreadable': b' ' * 65536}
+        test, lint = 'make-test=["make","test"]', 'make-lint=["make","lint"]'
+
+        for moved in (False, True):
+            if moved:
+                self.repo = self.repo.rename(self.repo.parent / 'moved')
+            project = self.project()
+            current = ProjectFileTest.approved(self)
+            for list_state, record_state, here, there in cases:
+                for mark_state, expected in zip(marks, there if moved else here):
+                    with self.subTest(moved=moved, list=list_state, record=record_state, mark=mark_state):
+                        for path in (current, current.with_suffix('.folder')):
+                            path.unlink(missing_ok=True)
+                        for path, content in ((project, lists[list_state]), (record, records[record_state]),
+                                              (mark, marks[mark_state])):
+                            if content is None:
+                                path.unlink(missing_ok=True)
+                            else:
+                                path.write_bytes(content)
+                                path.chmod(0o600)
+                        if expected == 'ask':
+                            self.refused('ask the user', test, lint)
+                        else:
+                            code, _, err = self.auto(test, lint) if expected == 'grow' else self.auto(lint)
+                            self.assertEqual(code, 0, err)
+                            checks, mode, reason = self.reader().read_project(self.code(), self.repo)
+                            names = ['make-test', 'make-lint'] if expected == 'grow' else ['make-lint']
+                            self.assertEqual(([name for name, _ in checks], mode, reason),
+                                             (names, expected == 'save', None))
+                            self.assertEqual(current.with_suffix('.folder').read_bytes(), own)
+
+    def test_an_unreadable_list_needs_the_users_yes(self):
+        self.allow()
+        self.makefile('lint')
+        self.project().parent.mkdir(parents=True)
+        self.project().symlink_to('missing')
+        code, _, err = self.auto()
+        self.assertEqual(code, 1)
+        self.assertIn('ask the user', err)
+        self.assertTrue(self.project().is_symlink())
+
+    def test_an_unreadable_mark_elsewhere_needs_yes_only_if_the_repository_cannot_be_identified(self):
+        self.allow()
+        self.makefile('lint')
+        folder = self.host.parent / 'state/checks-approved'
+        folder.mkdir(parents=True, mode=0o700)
+        other = '00000000' if self.code() != '00000000' else '00000001'
+        (folder / (other + '.folder')).symlink_to('missing')
+        with mock.patch.object(self.module().cl, 'folder_mark', return_value=None):
+            self.refused('ask the user')
+        code, _, err = self.auto()
+        self.assertEqual(code, 0, err)
+
+    def saved_repository(self):
+        """The approved list of the repository."""
+        self.save('test=["make","test"]')
+        return self.reader().checks_for(self.code(), self.repo)
+
+    def test_a_moved_folder_keeps_its_unchanged_list_only_with_the_setting_on(self):
+        saved = self.saved_repository()
+        self.git('commit', '-q', '--allow-empty', '-m', 'Later')
+        moved = self.repo.parent / 'moved'
+        self.repo.rename(moved)
+        self.repo = moved
+        code, out, _ = self.cli('show', '--root', str(moved))
+        self.assertEqual(code, 3)
+        self.assertIn('approved for another folder', out)
+        self.assertNotIn('changed', out)
+        self.allow()
+        self.assertEqual(saved, ([('test', ['make', 'test'])], None))
+        self.assertEqual(self.reader().checks_for(self.code(), moved), saved)
+        self.project().write_bytes(self.project().read_bytes() + b'\n')
+        self.assertEqual(self.reader().checks_for(self.code(), moved), ([], CHANGED))
+
+    def test_a_save_or_a_removal_after_a_move_retires_the_older_approval(self):
+        self.allow()
+        folder = self.host.parent / 'state/checks-approved'
+        self.save('test=["make","test"]')
+        old = self.project().read_bytes()
+        self.repo = self.repo.rename(self.repo.parent / 'moved')
+        self.save('test=["make","test"]', 'lint=["make","lint"]')
+        self.assertEqual({path.name for path in folder.iterdir()}, {self.code() + '.json', self.code() + '.folder'})
+        self.repo = self.repo.rename(self.repo.parent / 'again')
+        self.assertIsNone(self.reader().checks_for(self.code(), self.repo)[1])
+        self.project().write_bytes(old)
+        self.assertEqual(self.reader().checks_for(self.code(), self.repo), ([], CHANGED))
+        _, out, _ = self.cli('remove', '--root', str(self.repo))
+        self.assertEqual(self.cli('apply', '--yes', '--digest', out.split('Digest: ')[1].splitlines()[0])[0], 0)
+        self.assertEqual(list(folder.iterdir()), [])
+
+    def test_a_copy_or_another_repository_with_the_same_bytes_keeps_no_approval(self):
+        self.saved_repository()
+        self.allow()
+        copy, clone = self.repo.parent / 'copy', self.repo.parent / 'clone'
+        shutil.copytree(self.repo, copy)
+        self.git('clone', '-q', str(self.repo), str(clone))
+        shutil.copytree(self.repo / '.finolabs', clone / '.finolabs')
+        for root in (copy, clone):
+            with self.subTest(root=root.name):
+                self.assertEqual(self.reader().checks_for(self.code(root), root), ([], CHANGED))
+
+    def test_an_approval_without_its_own_folder_mark_does_not_follow(self):
+        self.saved_repository()
+        self.allow()
+        folder = self.host.parent / 'state/checks-approved'
+        old = self.code()
+        mark = folder / (old + '.folder')
+        self.assertEqual(stat.S_IMODE(mark.stat().st_mode), 0o600)
+        self.assertEqual(set(json.loads((folder / (old + '.json')).read_text())), {'sha256', 'approved', 'identity'})
+        self.repo = self.repo.rename(self.repo.parent / 'moved')
+        self.assertIsNone(self.reader().checks_for(self.code(), self.repo)[1])
+        text = mark.read_bytes()
+        for wrong in (b'0' * 64, text + b' ' * 5000, None):  # another repository, over the size limit, absent
+            mark.unlink() if wrong is None else mark.write_bytes(wrong)
+            self.assertEqual(self.reader().checks_for(self.code(), self.repo), ([], CHANGED))
+        mark.write_bytes(text)
+        self.git('commit', '-q', '--amend', '--allow-empty', '-m', 'Another history')  # same folder, other root commit
+        self.assertEqual(self.reader().checks_for(self.code(), self.repo), ([], CHANGED))
+        self.reader().remove_approved(old)
+        self.assertEqual(list(folder.iterdir()), [])
+
+    def test_a_list_marked_for_the_removed_merge_tree_check_stays_approved(self):
+        self.save('test=["make","test"]')
+        data = json.loads(self.project().read_text())
+        data['checks'][0]['merge_tree'] = True
+        self.project().write_text(json.dumps(data))
+        ProjectFileTest.approve(self)
+        self.assertEqual(self.reader().checks_for(self.code(), self.repo), ([('test', ['make', 'test'])], None))
 
 class HookTest(unittest.TestCase):
     """The optional pre-push hook: resolved hooks folder, preview, digest, backup, no silent overwrite."""

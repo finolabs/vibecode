@@ -1141,8 +1141,8 @@ def finish_locked(args, status, thread=None, text=None):
                 extra.update({"review_posted": True, "review_comments": sorted(
                     {int(url.rsplit("-", 1)[1]) for url in args.review_url})})
             # P5 (owner, 15/11/2026): accepted anyway, but said out loud each time.
-            print("ledger: warning: accepted without a verify receipt; run checks.py run --dispatch " + args.id
-                  + " on the run's head to record one next time", file=sys.stderr)
+            print("ledger: warning: accepted without a verify receipt; run verify_claim.py with --ledger-id " + args.id
+                  + " over the brief's tests on the run's head to record one next time", file=sys.stderr)
         elif kind == "review":
             # A review produces a posted review, not a test receipt; the URL is checked by pattern and only the
             # comment's number is kept, so merge_check.py can tie each counted marker to this dispatch.
