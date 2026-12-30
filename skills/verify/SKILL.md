@@ -17,7 +17,7 @@ Pairs with `tdd` and `diagnosing-bugs` from [mattpocock/skills](https://github.c
 - At checkpoints, run **targeted tests** for changed code and, from level 2, traced consumers. Include package lint and unit checks. Use end-to-end tests only for changed user-facing paths. Report coverage gaps and propose a test for changed runtime behavior. Advisory (agent judgment): `scripts/select_tests.py [--base <ref>]` lists modules from the diff.
 - **While fixing**, rerun failing or `select_tests.py --full` suggested classes, then its direct modules; mention-only modules run in the full suite (advisory, agent judgment). `heavy_run.py` returns 76 for a recorded pass. `verify_claim.py` reuses passes and defaults to the worker dispatch.
 - Run the **full suite** on owner request or at `version-test` after all units merge (see `coding-router`). Gate tests are targeted. CI follows an authorized push. Propose the full suite if consumers cannot be traced.
-- Run a stored list (`/setup verify`, any language) with `<this skill folder>/scripts/checks.py run [--changed] [--base <ref>]`; see [references/checks.md](references/checks.md) for `--changed`, lock, light checks, local receipt and pre-push hook, and [references/ci.md](references/ci.md) for a cheaper cloud workflow and `checks.py usage`.
+- Run the stored list only at the head of a pull request into the default branch, with `<this skill folder>/scripts/checks.py run [--changed] [--base <ref>]`; see [references/checks.md](references/checks.md) to save it, and [references/ci.md](references/ci.md) for a cheaper cloud workflow and `checks.py usage`.
 - For test counts, regression coverage, timing, UI iteration, browsers and fixtures, read [Proportion](references/proportion.md).
 - **Every local test and heavy job**, light tests included, runs through `scripts/heavy_run.py` (`checks.py` and `verify_claim.py` use it). Heavy jobs use `Load limit`, and a run that asks for over 15 minutes is one. Limits and light slots (`delegate` skill’s “Heavy jobs” section) default from the logical cores, with saved overrides per key.
 
@@ -48,7 +48,7 @@ Never print, dump, log or assert on the process environment; test synthetic mapp
 
 ## Accepting someone else's work
 
-Before accepting, verify branch, base, criteria per hunk, delegate test output and receipt without rerunning tests (advisory, agent judgment). The delegate writes the receipt `ledger.py finish` checks with `checks.py run --dispatch <id>` for approved lists or `<this skill folder>/scripts/verify_claim.py`. The host runs either command only for a check the delegate's sandbox cannot run (advisory, agent judgment). See [references/accepting.md](references/accepting.md).
+Before accepting, verify branch, base, criteria per hunk, delegate test output and receipt without rerunning tests (advisory, agent judgment). The delegate writes the receipt `ledger.py finish` checks with `<this skill folder>/scripts/verify_claim.py` over the brief's tests, or `checks.py run --dispatch <id>` when the task is the version check. The host runs either command only for a check the delegate's sandbox cannot run (advisory, agent judgment). See [references/accepting.md](references/accepting.md).
 
 ## Claims
 

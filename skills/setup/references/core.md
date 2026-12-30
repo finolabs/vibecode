@@ -26,6 +26,7 @@ Columns: Setting, Recommended, Why or source, Saved in. Keep saved values; resho
 | Compaction | Native threshold and Codex handover band | Preview for its own approval: [Compaction](features/compaction.md). |
 | Release branch and unit review defaults | recorded, else off and full | `release-flow.md`, `features/release.md` |
 | Rework limit; blocking findings | recorded; show current review rules | `features/delegation.md`; review briefs |
+| Check lists | recorded or off (`features/verify.md`) | `settings_setup.py set checks` |
 | Companions | missing (`companions.md`): print install lines | nothing stored |
 | Instruction files | presence; "no draft now" | none; `instructions/procedure.md` on request |
 | Setup notes | inert facts, through the access the user's instructions approve (`tidy`) | that store; report a failed write |
@@ -35,7 +36,7 @@ Columns: Setting, Recommended, Why or source, Saved in. Keep saved values; resho
 | Git | local excludes/config, shared ignore removals, hook repair | [Git setup](features/git.md) |
 | Agent skills block | `AGENTS.md` (`CLAUDE.md` keeps import) or lone `CLAUDE.md`. Show block and current text | `instructions_write.py` (below) |
 | Workflow | detected; ask "How does this repository keep its building plan and task progress?" only when two fit | the block's line |
-| Checks; local receipt; merge-tree budget | `checks_setup.py detect`; on without hosted CI; off unless user names a budget check | `features/verify.md` |
+| Checks; local receipt | `checks_setup.py detect`; on without hosted CI; no row with Check lists on | `features/verify.md` |
 | Parallel runs; family caps | 3; none | `project_progress.py settings` (`features/delegation.md`) |
 | Ledger link; task file | newest tasks file; pending without metrics consent | `features/project.md` |
 | Test policy; release branch; unit reviews | deferred tests on; release branch off unless found; reviews full unless set | `features/release.md`, `release-flow.md` |
@@ -64,7 +65,7 @@ No: Save and record nothing; still ask the grants below.
 Undo: each writer's backup or removal preview.
 Choices: "Yes, save these settings" / "No, keep current settings".
 User scope, fresh data root: right before the first approved write, the table's or a later grant's, run `update_check.py onboard first` (in `update`).
-One yes covers only the exact values shown. In table order (storage first; matrix after scan; checks after Git; receipt and merge-tree after checks), each writer previews, compares with the value shown and applies only a match using its own token or digest; `project_progress.py settings` has no preview. One that differs, changes, expires or is refused needs a new yes; others stand.
+One yes covers only the exact values shown. In table order (storage first; matrix after scan; checks after Git; receipt after checks), each writer previews, compares with the value shown and applies only a match using its own token or digest; `project_progress.py settings` has no preview. One that differs, changes, expires or is refused needs a new yes; others stand.
 
 ## 4. Grants
 

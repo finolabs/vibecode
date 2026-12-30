@@ -970,7 +970,7 @@ class DefaultSetupTest(unittest.TestCase):
         self.assertEqual(rows, [
             "Unit reviews and tests", "Version checks and review", "Release branches", "Git", "Blocking findings",
             "Fix rounds", "Model choice", "Parallel runs", "Planning", "Delegation and auto gate",
-            "Quota probe", "Load guard", "Heavy-job gate", "Instruction check", "Project progress",
+            "Quota probe", "Load guard", "Heavy-job gate", "Instruction check", "Project progress", "Check lists",
             "Shared sandbox", "Compaction stop", "Token saver",
             "Auto-merge into the default branch", "Review posting", "Same-family security fallback", "afk permissions",
         ])
@@ -1044,7 +1044,7 @@ class DefaultSetupTest(unittest.TestCase):
             "The same yes covers auto-merge into the default branch, review posting, the same-family security fallback and "
             "the afk permissions, with their Claude Code deny rules and the consent to send short screened excerpts of past "
             "decisions to the host's or advisor's AI provider, when the screen lists them, each with what it allows and how to "
-            "turn it off (owner decision, 26/12/2026). The yes never covers what the screen does not list, nor usage metrics. An afk lease still starts "
+            "turn it off (owner decision, 26/12/2026). The same yes covers automatic check lists when the screen lists them (owner decision, 30/12/2026). The yes never covers what the screen does not list, nor usage metrics. An afk lease still starts "
             "only when the user types it.",
             "with its own consent question and a shown preview or with the one yes of the Default setup",
             "asked in `setup` with its own neutral question and a preview or with the one yes of the Default setup",

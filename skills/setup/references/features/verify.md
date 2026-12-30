@@ -17,15 +17,28 @@ Show this in plain language. The user may drop, reorder or add checks in any lan
 
 At detection, preview and read, the best-effort guard refuses shells, launchers (env, xargs, sudo, timeout) and interpreters with inline code. One such entry unsets the list. Checks run repository code and can start shells (npm run, find -exec). Only the exact arrays the user approved count.
 
+## Save a list without asking
+
+With `checks.automatic` on (Check lists), an agent saves or updates a list with no preview or question: `checks_setup.py auto [--check '<name>=<JSON array>' ...]`. The script enforces the limits:
+
+- A first list holds only detected commands. Without `--check` it holds all; an agent may leave some out or reorder them.
+- An update may only add. Without `--check` the saved list stays as it is.
+- A lost or changed saved command, or a first list with an undetected one, is refused by name and nothing is written. Ask the user one question that names it, then use the preview below.
+- A never approved file counts as new: every command must be detected.
+- The local receipt turns on with a first list only where `.github/workflows` holds no workflow. An update keeps the mode.
+
+Each save keeps a backup, touches no tracked file and prints one line with the repository and its commands: pass it on to the user. With the setting off or invalid, `auto` refuses and names the preview.
+Save a first list only when the merge check of a pull request into the default branch needs test proof and the repository has no hosted checks. Never at session start, setup or for a task (advisory, agent judgment).
+
 ## Save the list
 
 Show any warning that the list lacks a recognized test command. Custom commands can run tests and the list can still be approved.
 
-Show the detected argv as the checks row of the `/setup project` table, saved under the one approval (`core.md`): the list goes to this repository's .finolabs/vibecode/checks.json and its approval to your private state folder. Only after that yes run `checks_setup.py preview --check '<name>=<JSON array>'`, one `--check` per check, safely quoted. Named unittest modules save light (a mark; all take the heavy-job lock); `--heavy <name>` overrides.
+For Check lists off, or a list `auto` refused. Show the detected argv as the checks row of the `/setup project` table, saved under the one approval (`core.md`): the list goes to this repository's .finolabs/vibecode/checks.json and its approval to your private state folder. Only after that yes run `checks_setup.py preview --check '<name>=<JSON array>'`, one `--check` per check, safely quoted. Named unittest modules save light (a mark; all take the heavy-job lock); `--heavy <name>` overrides.
 The checks run this repository's own code on your computer, as cloud CI does; use them only on code you are willing to run. Nothing runs now. Undo: `checks_setup.py remove` and approve its preview.
 Run `checks_setup.py apply --yes --digest <Digest>` only when the preview's list equals the argv shown; else ask again. It refuses a stale or superseded preview, a link on the path and anything the limits above refuse.
 
-Worktrees share the main checkout's file. Apply adds `.finolabs/` to `.git/info/exclude` and backs up a replaced file as `checks.json.bak-<date>`. An edited or branch-supplied file needs renewed approval before checks or receipts work. An invalid file reads as unset for that repository. Resave a legacy host.md `## Checks` list before removing the section.
+Worktrees share the main checkout's file. Apply adds `.finolabs/` to `.git/info/exclude` and backs up a replaced file as `checks.json.bak-<date>`. An edited or branch-supplied file needs a new save before checks or receipts work. With Check lists on, a moved folder's list still counts while its bytes match. An invalid file reads as unset for that repository. Resave a legacy host.md `## Checks` list before removing the section.
 
 ## Local receipt (a table row)
 
@@ -36,15 +49,7 @@ Without it: Leave the mode off; a missing cloud check keeps blocking the merge.
 Undo: Run `checks_setup.py receipt off` and approve its preview. Removing the list also turns the mode off.
 After that yes run `checks_setup.py apply --yes --digest <Digest>`. The mode is `local_receipt` in the check file, written only by this script.
 
-## Merge-tree budget check (a table row)
-
-Off by default. For a saved list, offer only when the user names an additive budget check (tokens, size or count) that PRs can break together. The row names the checks to mark, with each command, the rerun cost and that missing proof blocks the merge; saved under the one approval. Preview `checks_setup.py merge-tree on --check <name>` (one per check) once the list and receipt are applied; apply it only when it matches the row.
-Effect: The check is also run on the clean merge of the current base and a pull request head, with `checks.py merge-tree --base <sha> --head <sha>`. What could go wrong: it reruns that check for every head and every base change, and `merge_check.py` blocks the merge until its receipt matches, whatever hosted checks or the local receipt say. It needs git 2.38 or later; with older git it can never pass.
-Without it: Mark no check; the merge check ignores the merge-tree.
-Undo: Run `checks_setup.py merge-tree off` and approve its preview. Saving a new list keeps the marks of checks that stay in it; removing the list drops them.
-After that yes run `checks_setup.py apply --yes --digest <Digest>`. The mark is `"merge_tree": true` on the check in the check file, written only by this script; it names no new command.
-
-Apply the Git row first if approved. Then run list `preview`, `apply`; `receipt`, `apply`; `merge-tree`, `apply`. Each preview replaces the last.
+Apply the Git row first if approved. Then run list `preview`, `apply`; `receipt`, `apply`. Each preview replaces the last.
 
 ## Pre-push hook (G23, on request)
 
@@ -59,4 +64,4 @@ New hooks use a hard link and refuse a hook that appeared since preview. Replace
 
 G24, asked in `/setup project` on GitHub with checks and no workflow, else on request: for an optional cloud workflow after saving the list, follow [Cloud workflow](../verify-cloud.md#cloud-workflow-optional-its-own-question).
 
-`checks_setup.py` enforces argv, limits, preview and approval digests, mode, merge-tree marks, hook resolution and `core.hooksPath` refusal, plus backups and overwrite consent for hooks and workflows. Only hook operations run Git queries. No network calls. Check selection is advisory (agent judgment).
+`checks_setup.py` enforces argv, limits, preview and approval digests, the limits of an automatic save, mode, hook resolution and `core.hooksPath` refusal, plus backups and overwrite consent for hooks and workflows. Only hook operations run Git queries. No network calls. Check selection is advisory (agent judgment).

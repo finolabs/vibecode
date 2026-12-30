@@ -40,7 +40,7 @@ These words work as the sentences they name, with no notice.
 | `scan` | detect again; the helper rows | `scan.md` |
 | `project` | `/setup project` | `core.md` |
 | `git` | project Git changes | `features/git.md` |
-| `verify` | check, receipt and merge-tree rows, then G23, G24 | `features/verify.md` |
+| `verify` | check and receipt rows, then G23, G24 | `features/verify.md` |
 | `release` | the release rows of both scopes, then G25, G26 | `features/release.md` |
 | `auto-merge` | G27 | `features/auto-merge.md` |
 | `doctor` | `/setup doctor` | `check.md` |

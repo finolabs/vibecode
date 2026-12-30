@@ -62,6 +62,8 @@ Separate work, cross-reference only:
 
 ## D. Check budgets on the tree that would actually land
 
+**Removed on 30/12/2026** (owner decision; [checks](checks.md#automatic-check-lists-30122026)). The text below records the 0.4.0 design.
+
 **Cost.** Twice, individually green pull requests combined to break the token budget on the base branch after the up-to-date requirement was removed. PR #495 added hosted ceilings and PR #512 rebaselined ceilings after #504 and #506, but a passing head or an older synthetic merge is not proof of the new base/head pair.
 
 **Plugin behavior and enforcers.** Before a plugin merge with a configured additive budget (token ceilings or other counts), Lightweight CI runs the named, repository-approved budget command on a clean candidate from `git merge-tree` for the current base SHA and reviewed head SHA. Materialize that tree in isolated scratch from available objects, never in the caller's checkout. The runner uses the approved command and policy from the trusted base or another approved revision and treats the candidate as input. Any approved execution of candidate code uses the repository's test isolation, not a privileged coordinator or a secret-bearing runner. `heavy_run.py` enforces C's admission limits.

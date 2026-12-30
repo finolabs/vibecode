@@ -8,6 +8,18 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 - Agents are told to try setup, runs and tests themselves or delegate them before asking you, and to give a reason for any task marked as yours. This is a rule agents follow, not a lock.
 - `/setup` can add one auto mode rule to a Claude Code install, so auto mode may start codex, claude and agy through the plugin's wrapper without asking. It is added only while the shared sandbox is on, never to an install recorded as a gateway, and only from a protected installed release, one that no delegated run or other user could change, in the `plugins` folder of a recorded Claude Code install. The shared sandbox now denies every run writes to those folders, and its setup refuses an extra writable folder that overlaps one. Default shows it in the shared sandbox row; Advanced asks separately. It is guidance to Claude Code's classifier, so a launch can still be denied, and it covers every repository. `claude_rules_setup.py remove` takes it out with the dispatch permissions, and `/setup doctor` reports a current, stale or missing rule.
+- Agents can save and update a repository's check list without asking, once you turn on Check lists in `/setup` (part of Default; one row in Advanced). A first list holds only commands the repository declares, an update may only add, and removing or changing a saved command still asks you. Each save keeps a backup and says in one line what it saved.
+
+### Changed
+
+- With Check lists on, a list whose repository folder moved keeps counting while its content is the same. With it off, the message says the approval belongs to another folder.
+- Agents no longer ask you to type `/setup verify` to approve a check list again. The command stays for the pre-push hook, the cloud workflow and a list with fewer or changed commands.
+- A delegated task proves itself with the tests its brief names, also when the repository has a check list. The whole list runs only at the head of a pull request into the default branch.
+- A pull request into a release branch, in a repository without hosted checks, passes the merge check on its writer's accepted receipt at that head.
+
+### Removed
+
+- The merge-tree budget check: `checks.py merge-tree`, `checks_setup.py merge-tree` and its block in the merge check. A mark saved in an older check list stays valid and is ignored.
 
 ### Fixed
 

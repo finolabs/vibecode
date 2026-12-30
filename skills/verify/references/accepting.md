@@ -2,7 +2,7 @@
 
 Test once per layer (advisory). The delegate proves red then green on touched modules and writes the scoped receipt. The host reads it and reruns verification only for sandbox blocks. Run one integrated check after the last PR lands.
 
-With no approved check list, the delegate runs the brief's tests with the self-contained command:
+The delegate runs the brief's own tests with the self-contained command, also when the repository has a check list:
 
 ```text
 python3 -I <this skill folder>/scripts/verify_claim.py --brief <json> --base <full commit id> --head <reported full commit id> --ledger-id <dispatch id> --checkout <task checkout> --requests-out <new private local file>
@@ -25,6 +25,6 @@ For a two-document criterion, use `{"id":"C2","documents":[{"path":"docs/first.m
 
 Read [judgments.md](judgments.md) for each semantic check, host-answer completion, fallback and validation.
 
-After the coordinator decides to accept, `delegate`'s `ledger.py finish --outcome accepted --checkout <task checkout>` requires a passing receipt of that dispatch for that checkout and its current head; a missing, foreign, older-head or changed-checkout receipt is refused (script-enforced). The delegate writes it with `checks.py run --dispatch <dispatch id>` (approved check list) or else `verify_claim.py`; `delegate` `references/accept.md` has the full gate.
+After the coordinator decides to accept, `delegate`'s `ledger.py finish --outcome accepted --checkout <task checkout>` requires a passing receipt of that dispatch for that checkout and its current head; a missing, foreign, older-head or changed-checkout receipt is refused (script-enforced). The delegate writes it with `verify_claim.py`, or with `checks.py run --dispatch <dispatch id>` when its task is the version check; `delegate` `references/accept.md` has the full gate.
 `verify_claim.py` verifies an implementation head and its test receipt; it does not read the dispatch kind. A review dispatch produces a posted review, not a receipt: after reading the posted marker (advisory, agent judgment), accept it with `ledger.py finish <id> --outcome accepted --head <reviewed head> --review-url <comment URL>`, which needs no receipt, checks the URL by pattern only and records `review_posted` (script-enforced).
 This gate covers delegated work in the ledger only; the coordinator's own work stays under the review gate and an agent bypassing the ledger is not blocked.

@@ -45,6 +45,18 @@ The project file is the only store. Two review rounds showed that keeping the `#
 
 Setup preview and doctor warn when an approved or proposed list contains no recognized test invocation. They recognize standard command forms from the argument arrays. Custom wrappers may run tests and the warning does not block approval or use.
 
+## Automatic check lists (30/12/2026)
+
+Owner decision, 30/12/2026. The rule is [Automatic check lists](../rules/exceptions.md#automatic-check-lists). It replaces the typed approval described above wherever `checks.automatic` is on; with it off, preview and apply stay the only way to save.
+
+- **Setting.** `checks` in the canonical machine settings: `automatic` (boolean) and `date`. `settings_setup.py` writes it with the approval key `checks.automatic`. Missing or invalid means off.
+- **Save.** `checks_setup.py auto [--check NAME=JSON_ARRAY ...]` has no preview. A first list, or one over a file that was never approved, holds only detected commands. An update keeps every saved command, its arguments, its weight and the receipt mode, and may add. Anything weaker is refused by name and nothing is written.
+- **Receipt.** A first save turns the local receipt on only with no workflow file under `.github/workflows`.
+- **Moved folder.** A list with no approval at its new path counts when its bytes match another approval on this machine. The script cannot prove that the folder moved: a second repository with the same bytes also counts. With the setting off, the reader says the approval belongs to another folder.
+- **When.** An agent saves a first list only when the merge check of a pull request into the default branch needs test proof and no hosted checks exist. The whole list runs only at the head of such a pull request. A delegated task's receipt comes from the brief's own tests; `checks.py run --dispatch` is for a run whose task is the version check. These are advisory (agent judgment).
+- **Units.** A light unit without hosted checks passes the merge check when the ledger holds an accepted implementation run verified at its exact head.
+- **Removed.** The merge-tree budget check of 0.4.0. A saved `"merge_tree": true` stays valid, approved and ignored.
+
 ## Compare failed checks on the base (0.4.6)
 
 With local receipts on, `checks.py run --baseline <base sha>` runs the approved list at the head. After an eligible failure it runs the same command once in a clean detached checkout of the specified base. A change to a named check input or conventional test or build definition, a passing base, a different exit code or an unavailable base result keeps the check failing. For unittest, both failure lists must be readable and every test failing at the head must already fail at the base. Matching failures are named and counted in the run and the merge check. Receipts with such failures match only the recorded base, the exact head and the approved list.

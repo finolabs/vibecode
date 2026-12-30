@@ -1,20 +1,27 @@
 # Running a repository's stored checks
 
 `setup`'s `checks_setup.py` stores each repository's checks in the main checkout's `.finolabs/vibecode/checks.json`: an ordered list of short names and JSON argument arrays, never shell strings.
-Apply records the SHA-256 of the exact file in the private state folder; a file that differs from it (edited, or committed or checked out on a branch) or has none runs nothing, turns the local receipt off, and says to run `/setup verify` again, so a repository cannot change which commands run.
-The project file is the only store: a missing file runs nothing, and a list saved with 0.2.4 in `## Checks` of the canonical host config is never read, so run `/setup verify` again and delete that section by hand. Undo is `checks_setup.py remove` for this repository. `scripts/checks.py` in this skill runs the list.
+Each save records the SHA-256 of the exact file in the private state folder. A file that differs (edited, committed or checked out on a branch) or has no record runs nothing and turns the local receipt off, so a repository cannot change which commands run. After the folder moved, the same bytes still count with Check lists on.
+The project file is the only store: a missing file runs nothing. Undo is `checks_setup.py remove`. `scripts/checks.py` in this skill runs the list.
 
+## Save or update the list
 
-Large reports may omit passing output and routine detail. Use `--full` on `run`, `show`, `merge-tree` or `usage` to see every line. A full run streams check output as it arrives.
+With Check lists on, run `setup`'s `checks_setup.py auto`: it saves detected commands, later only adds, and prints one line for the user. When it refuses, ask one question that names the command, then use `preview` and `apply`. With the setting off, ask before saving.
+
+Save a first list only when the merge check of a pull request into the default branch needs test proof and the repository has no hosted checks; never at session start, setup or for a task (advisory, agent judgment).
+
+## When the list runs
+
+Run the whole list at the head of a pull request into the default branch: a version, a hotfix, or work without a release branch. A task runs its brief's tests (advisory, agent judgment).
 
 ## Commands
 
-Run from inside the repository:
+Run from inside the repository; `--full` on `run`, `show` or `usage` prints every line:
 
 - `python3 -I <this skill folder>/scripts/checks.py run` covers every check in the stored order and stops at the first failure, printing the failed check's name and exit code. The checks' own output streams through.
 - `checks.py run --changed [--base <ref>]` (default base `origin/main`) keeps only the checks the change since the base touches. Only `python -m unittest discover -s tests` (optionally with `-p test_*.py`, which the stored-list guard cannot hold today) is narrowed, and only while the `tests` folder is flat: no sub-folder holds a Python file, and no top-level file matches discovery's default `test*.py` without matching `test_*.py`. A bare `python -m unittest` or `discover` starts at the repository root and recurses into packages, so it runs whole.
-  Such a check keeps its discovery and only changes the pattern: one `discover -s tests --pattern <file>` command per test module `select_tests.py` names, so imports behave as in the whole run. It is skipped when no module names a changed file. Every other unittest form (another directory or pattern, an explicit module list, any other option) and every other check (pytest, npm, make and the rest) runs whole. With no changed file every check is skipped. Each skipped check is printed with its reason. An unknown base refuses.
-- `checks.py run --dispatch <ledger dispatch id>` runs the whole list as `run` does and writes the receipt that `delegate`'s `ledger.py finish --outcome accepted` requires; see "The dispatch receipt". It refuses with `--changed` or an id that is not of the form `ledger.py start` prints.
+  Such a check keeps its discovery and only changes the pattern: one `discover -s tests --pattern <file>` command per test module `select_tests.py` names, so imports behave as in the whole run. It is skipped when no module names a changed file. Every other unittest form (another directory or pattern, an explicit module list, any other option) and every other check (pytest, npm, make and the rest) runs whole. With no changed file every check is skipped. Each skipped check is printed with its reason.
+- `checks.py run --dispatch <ledger dispatch id>` is for a run whose task is the version check: it runs the whole list as `run` does and writes the receipt that `delegate`'s `ledger.py finish --outcome accepted` requires; see "The dispatch receipt". It refuses with `--changed` or an id that is not of the form `ledger.py start` prints.
 - `checks.py show` prints the stored list and whether the local-receipt mode is on.
 - `checks.py usage --from <file>` summarises hosted CI runs and minutes from a file; see [ci.md](ci.md).
 
@@ -25,11 +32,11 @@ Exits: 0 passed, 1 a check failed, 2 refused (no list, unknown base, outside a r
 Every check uses `python3 -I <path>/heavy_run.py run --label "check <name>" -- <argument array>`. A second heavy check can run only for another repository and after the extra memory and runtime checks. Light checks share slots. They can start beside one heavy job of another repository under the same checks, and otherwise wait while a heavy job runs or queues.
 `checks.py run` reuses a verified exact-argv pass when the wrapper returns exit 76 at the same clean checkout and head. `FNL_NO_RERUN=off` allows every check to run again.
 `heavy_run.py` reports the cause (`lock`, `load`, `memory`, `orphan` or `cap`), holder, elapsed wait and budget left at once and then at most once a minute. It includes the condition that held up a second heavy admission. When the wait cap ends, report `no test ran:` as no test ran. Choose a wait budget that leaves time for the report (advisory, agent judgment).
-A light check, one the approved `checks.json` marks `"heavy": false`, takes the same path: it waits for a held lock like any other check, and a wait that ends at the cap names the holder. `show` still marks it `(light)`. `/setup verify` saves checks that name test modules (`python3 -m unittest tests.test_x`) light and every other check heavy; the mark is part of the approved bytes, so a hand-added one runs nothing. No shell is involved, and the environment is the allowlist from `run_env.py`. `checks.py` edits no repository file and makes no network call. The checks themselves run the repository's own code, as cloud CI does (advisory: run them only on code you are willing to run).
+A light check, one the approved `checks.json` marks `"heavy": false`, takes the same path: it waits for a held lock like any other check, and a wait that ends at the cap names the holder. `show` still marks it `(light)`. A save marks checks that name test modules (`python3 -m unittest tests.test_x`) light and every other check heavy; the mark is part of the approved bytes, so a hand-added one runs nothing. No shell is involved, and the environment is the allowlist from `run_env.py`. `checks.py` edits no repository file and makes no network call. The checks themselves run the repository's own code, as cloud CI does (advisory: run them only on code you are willing to run).
 
 ## The local receipt
 
-The local receipt is off by default. The user turns it on per repository through `checks_setup.py receipt on`, which asks its own question in `/setup verify`. When the mode is on, `checks.py run` writes a receipt only when all of these hold (script-enforced):
+The local receipt is off by default. A first automatic save turns it on where the repository has no hosted workflow; otherwise the user does, through `checks_setup.py receipt on`. When the mode is on, `checks.py run` writes a receipt only when all of these hold (script-enforced):
 
 - the run covered the whole stored list (never `--changed`) and every check passed or was reported as failed before;
 - the working tree was clean (no changed or untracked file) before and after the run;
@@ -46,11 +53,11 @@ One full run per repository at a time (script-enforced): a whole-list `checks.py
 
 With the mode on, `review-gate`'s `merge_check.py` requires the receipt (Lightweight CI): a missing or mismatched receipt blocks even when hosted checks passed, and a matching one stands in for hosted checks that are missing or finished without passing, except under `--auto-merge` and for a carried review, which still need a hosted `SUCCESS`. Hosted CI stays optional and no CI log is fetched.
 When merging with local receipts on, read [Local receipt matching](merge-receipt.md) for hosted status, origin validation and matching.
-The receipt is self-reported. It proves only that this machine ran the list at that head and gives a reviewer nothing they can check, so the mode is meant for a repository one person works on.
+The receipt is self-reported. It proves only that this machine ran the list at that head, so the mode suits a repository one person works on.
 
 ## The dispatch receipt
 
-Accepting a delegated run in the ledger needs a verification receipt for the dispatch, its checkout and that checkout's current head. Run `checks.py run --dispatch <id>` in the task checkout (a linked worktree uses the main checkout's list and gets a receipt for the worktree itself). Before the first check it removes any earlier verification receipt of that dispatch (refusing, with nothing run, when it cannot), so the latest run decides. It writes the receipt through this skill's `record.py`, independent of the local-receipt mode: a dispatch run never writes or removes the local merge receipt and takes no full-run lock, so it also runs inside the shared sandbox. It writes the receipt only when all of these hold (script-enforced):
+Accepting a delegated run in the ledger needs a verification receipt for the dispatch, its checkout and that checkout's current head. For a task, `verify_claim.py` writes it from the brief's own tests, also when the repository has a list. When the task is the version check, run `checks.py run --dispatch <id>` in the task checkout. Before the first check it removes any earlier verification receipt of that dispatch (refusing, with nothing run, when it cannot), so the latest run decides. It writes the receipt through this skill's `record.py`, independent of the local-receipt mode: a dispatch run never writes or removes the local merge receipt and takes no full-run lock, so it also runs inside the shared sandbox. It writes the receipt only when all of these hold (script-enforced):
 
 - every check of the whole stored list passed;
 - the working tree was clean before and after the run;
@@ -61,13 +68,9 @@ The receipt holds the dispatch id, the head, a hash of the checkout path, `tests
 
 ## The pre-push hook
 
-`checks_setup.py hook install` installs a git `pre-push` hook that runs `checks.py run --changed` before every push. Like every setup step, it previews first, then needs a digest and a yes. It is the user's own git hook, not a plugin hook, and `git push --no-verify` skips it. See `setup`'s checks feature for the preview, the backup, the refusal when `core.hooksPath` is set, and the removal.
+On request, `checks_setup.py hook install` previews a git `pre-push` hook that runs `checks.py run --changed` before every push. It is the user's own git hook, and `git push --no-verify` skips it. See `setup`'s checks feature.
 
-`checks.py` enforces order, stop on failure, `--changed` and writing receipts. `heavy_run.py` enforces admission, `merge_check.py` matches the receipt and the user's git hook runs before a push. Without a hook, running `checks.py run` before a push is agent judgment (advisory).
-
-## The merge-tree budget check
-
-For marked additive checks, use [Merge-tree budget check](merge-tree.md).
+`checks.py` enforces order, stop on failure, `--changed` and writing receipts. `heavy_run.py` enforces admission, `merge_check.py` matches the receipt and the user's git hook runs before a push.
 
 `act` ([install](https://nektosact.com/installation/index.html), `brew install act`) and Dagger ([source](https://github.com/dagger/dagger), `brew install dagger/tap/dagger`) are optional companions for running workflow jobs or containerized pipelines locally. Neither is installed, run or required; an approved check that uses one follows the same revision, isolation and receipt rules.
 
