@@ -39,7 +39,7 @@ For Check lists off, or a list `auto` refused. Show the detected argv as the che
 The checks run this repository's own code on your computer, as cloud CI does; use them only on code you are willing to run. Nothing runs now. Undo: `checks_setup.py remove` and approve its preview.
 Run `checks_setup.py apply --yes --digest <Digest>` only when the preview's list equals the argv shown; else ask again. It refuses a stale or superseded preview, a link on the path and anything the limits above refuse.
 
-Worktrees share the main checkout's file. Apply adds `.finolabs/` to `.git/info/exclude` and backs up a replaced file as `checks.json.bak-<date>`. An edited or branch-supplied file needs a new save before checks or receipts work. With Check lists on, a moved folder's list still counts while its bytes match. An invalid file reads as unset for that repository. Resave a legacy host.md `## Checks` list before removing the section.
+Worktrees share the main checkout's file. Apply adds `.finolabs/` to `.git/info/exclude` and backs up a replaced file as `checks.json.bak-<date>`. An edited or branch-supplied file needs a new save before checks or receipts work. With Check lists on, the list of a folder moved on the same disk still counts while its bytes match; a copy or a clone needs a new save. An invalid file reads as unset for that repository. Resave a legacy host.md `## Checks` list before removing the section.
 
 ## Local receipt (a table row)
 

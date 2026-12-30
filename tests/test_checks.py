@@ -327,7 +327,7 @@ class ChecksRunTest(unittest.TestCase):
                 {'sha256': hashlib.sha256(raw).hexdigest(), 'approved': 1, 'identity': other}).encode())
         status, out, err = self.run_cli(self.module(), 'run')
         self.assertEqual(status, 3)
-        self.assertIn('approved for another folder', out + err)
+        self.assertIn('changed since it was approved', out + err)
         with reader.dr.data_folder(reader.APPROVED, private=True) as folder:
             # A record written before 0.3.1 has no binding and still counts.
             reader.dr.atomic_write(folder, code + '.json', _json.dumps(

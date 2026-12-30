@@ -10,7 +10,8 @@ A check is a short name and a JSON argument array, never a shell string. A check
 (`<python> -m unittest <module>...`) is saved light by default (`"heavy": false`). `checks.py` sends every check
 through `heavy_run.py`, which enforces the machine-wide heavy-job lock. `--light NAME` and `--heavy NAME`
 override the default per check, and the preview shows the result before the approval. Only this script writes the
-check file and its approval. Detection, the list and the mode run no command; the hook commands run only fixed git queries, with no
+check file and its approval. Detection, the list and the mode run no command but one fixed git query for the
+repository's root commits, which bind an approval to it; the hook commands run only fixed git queries, with no
 shell, to find where git reads hooks.
 """
 try:
@@ -349,7 +350,8 @@ def write_project(plan, main, code, *, filename=cl.PROJECT_FILE, approvals=cl.AP
         else:
             raw = plan['content'].encode()
             dr.atomic_write(fd, filename, raw)
-            cl.write_approved(code, cs.content_hash(raw), cl.store.identity_digest(main), approvals=approvals)
+            cl.write_approved(code, cs.content_hash(raw), cl.store.identity_digest(main), approvals=approvals,
+                              main=main if approvals == cl.APPROVED else None)
 
 
 def apply_file(value, yes, *, filename=cl.PROJECT_FILE, state_dir=STATE, approvals=cl.APPROVED,

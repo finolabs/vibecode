@@ -5,6 +5,7 @@ import io
 import json
 import os
 from pathlib import Path
+import shutil
 import stat
 import subprocess
 import tempfile
@@ -99,9 +100,15 @@ class ChecksSetupTest(unittest.TestCase):
     def cli(self, *args):
         writer = self.module()
         out, err = io.StringIO(), io.StringIO()
+        launch = subprocess.Popen
+
+        def only_the_root_query(argv, *rest, **options):
+            if argv[0] != 'git' or argv[-3:] != ['rev-list', '--max-parents=0', 'HEAD']:
+                raise AssertionError('command run')
+            return launch(argv, *rest, **options)
+
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err), \
-                mock.patch('subprocess.run', side_effect=AssertionError('command run')), \
-                mock.patch('subprocess.Popen', side_effect=AssertionError('command run')), \
+                mock.patch('subprocess.Popen', side_effect=only_the_root_query), \
                 mock.patch('os.system', side_effect=AssertionError('command run')):
             code = writer.main(list(args))
         return code, out.getvalue(), err.getvalue()
@@ -1012,8 +1019,21 @@ class AutomaticSaveTest(unittest.TestCase):
         self.project().chmod(0o600)
         self.assertEqual(self.auto()[0], 0)
 
-    def test_a_moved_folder_keeps_its_unchanged_list_only_with_the_setting_on(self):
+    def git(self, *argv):
+        subprocess.run(['git', '-c', 'user.name=Synthetic', '-c', 'user.email=synthetic@example.com', *argv],
+                       cwd=self.repo, capture_output=True, check=True,
+                       env={'HOME': str(self.home), 'PATH': os.defpath, 'GIT_CONFIG_NOSYSTEM': '1'})
+
+    def saved_repository(self):
+        """A repository with one commit and an approved list."""
+        self.git('init', '-q')
+        self.git('commit', '-q', '--allow-empty', '-m', 'Start')
         self.save('test=["make","test"]')
+        return self.reader().checks_for(self.code(), self.repo)
+
+    def test_a_moved_folder_keeps_its_unchanged_list_only_with_the_setting_on(self):
+        saved = self.saved_repository()
+        self.git('commit', '-q', '--allow-empty', '-m', 'Later')
         moved = self.repo.parent / 'moved'
         self.repo.rename(moved)
         self.repo = moved
@@ -1022,9 +1042,41 @@ class AutomaticSaveTest(unittest.TestCase):
         self.assertIn('approved for another folder', out)
         self.assertNotIn('changed', out)
         self.allow()
-        self.assertEqual(self.reader().checks_for(self.code(), moved), ([('test', ['make', 'test'])], None))
+        self.assertEqual(saved, ([('test', ['make', 'test'])], None))
+        self.assertEqual(self.reader().checks_for(self.code(), moved), saved)
         self.project().write_bytes(self.project().read_bytes() + b'\n')
         self.assertEqual(self.reader().checks_for(self.code(), moved), ([], CHANGED))
+
+    def test_a_copy_or_another_repository_with_the_same_bytes_keeps_no_approval(self):
+        self.saved_repository()
+        self.allow()
+        copy, clone = self.repo.parent / 'copy', self.repo.parent / 'clone'
+        shutil.copytree(self.repo, copy)
+        self.git('clone', '-q', str(self.repo), str(clone))
+        shutil.copytree(self.repo / '.finolabs', clone / '.finolabs')
+        for root in (copy, clone):
+            with self.subTest(root=root.name):
+                self.assertEqual(self.reader().checks_for(self.code(root), root), ([], CHANGED))
+
+    def test_an_approval_without_its_own_folder_mark_does_not_follow(self):
+        self.saved_repository()
+        self.allow()
+        folder = self.host.parent / 'state/checks-approved'
+        old = self.code()
+        mark = folder / (old + '.folder')
+        self.assertEqual(stat.S_IMODE(mark.stat().st_mode), 0o600)
+        self.assertEqual(set(json.loads((folder / (old + '.json')).read_text())), {'sha256', 'approved', 'identity'})
+        self.repo = self.repo.rename(self.repo.parent / 'moved')
+        self.assertIsNone(self.reader().checks_for(self.code(), self.repo)[1])
+        text = mark.read_bytes()
+        for wrong in (b'0' * 64, text + b' ' * 5000, None):  # another repository, over the size limit, absent
+            mark.unlink() if wrong is None else mark.write_bytes(wrong)
+            self.assertEqual(self.reader().checks_for(self.code(), self.repo), ([], CHANGED))
+        mark.write_bytes(text)
+        self.git('commit', '-q', '--amend', '--allow-empty', '-m', 'Another history')  # same folder, other root commit
+        self.assertEqual(self.reader().checks_for(self.code(), self.repo), ([], CHANGED))
+        self.reader().remove_approved(old)
+        self.assertEqual(list(folder.iterdir()), [])
 
     def test_a_list_marked_for_the_removed_merge_tree_check_stays_approved(self):
         self.save('test=["make","test"]')

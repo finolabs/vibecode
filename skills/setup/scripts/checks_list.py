@@ -7,7 +7,8 @@ Shared, read-mostly: `checks_setup.py` writes the file and its approval, `checks
 `merge_check.py` reads both. A check is a short name and a JSON argument array, never a shell string, and may carry
 `"heavy": false` to mark it light (no key means heavy); light is a mark only, and every check takes the machine-wide
 heavy-job lock. A saved `"merge_tree": true`, from the removed merge-tree budget check, stays valid and is ignored. An
-invalid file counts as unset and is never repaired here. It runs no command and makes no network call.
+invalid file counts as unset and is never repaired here. It runs one fixed Git query, for a repository's root commits,
+and no other command, and makes no network call.
 """
 import hashlib
 import json
@@ -51,6 +52,7 @@ MERGE_TREE = 'merge_tree'  # ignored: only ever `"merge_tree": true`, in a file 
 MODULE_NAME = re.compile(r'[A-Za-z_][A-Za-z0-9_]{0,99}(?:\.[A-Za-z_][A-Za-z0-9_]{0,99}){0,9}')
 APPROVED = 'state/checks-approved'
 APPROVED_KEYS = {'sha256', 'approved'}  # plus 'identity', the full digest of the main checkout, since 0.3.1
+MARK = '.folder'  # beside the record, which older releases refuse with an unknown key
 CHANGED = 'changed since it was approved'
 MOVED = 'approved for another folder: the repository folder moved'
 UNAPPROVED = (CHANGED, MOVED)
@@ -267,14 +269,39 @@ def read_approved(code, identity=None, *, approvals=APPROVED):
     return record['sha256']
 
 
-def approved_elsewhere(sha256):
-    """True when an approval record of this data root, whatever its folder, holds exactly these bytes."""
+def folder_mark(main, sha256):
+    """A digest of approved bytes and the repository they were approved in, or None when it cannot be read.
+
+    The inode number of the common Git folder survives a rename and differs in a copy or a clone; the root commits tell
+    a repository from a later one that got the same number. No device number: it can change at a restart."""
+    _, common = layout(main)
+    try:
+        inode = os.stat(common, follow_symlinks=False).st_ino
+    except OSError:
+        return None
+    status, roots = store.git_query(main, '--no-replace-objects', '-c', 'protocol.allow=never', f'--git-dir={common}',
+                                    'rev-list', '--max-parents=0', 'HEAD')
+    if status or not roots.split():
+        return None
+    return hashlib.sha256(json.dumps([sha256, inode, sorted(roots.split())]).encode()).hexdigest()
+
+
+def approved_elsewhere(sha256, main):
+    """True when an approval record of this data root holds exactly these bytes for this same repository, kept under the
+    path its folder had before it moved. A record without a readable mark file never counts."""
+    mark = None
     try:
         with dr.data_folder(APPROVED, private=True) as folder:
             for name in os.listdir(folder):
                 try:
-                    if name.endswith('.json') and CODE.fullmatch(name[:-5]) \
-                            and read_record(folder, name[:-5])['sha256'] == sha256:
+                    if not name.endswith('.json') or not CODE.fullmatch(name[:-5]) \
+                            or read_record(folder, name[:-5])['sha256'] != sha256:
+                        continue
+                    kept = dr.read_file(folder, name[:-5] + MARK, RECEIPT_LIMIT)
+                    mark = mark or folder_mark(main, sha256)
+                    if mark is None:
+                        return False
+                    if kept == mark.encode():
                         return True
                 except (OSError, ValueError, TypeError, RecursionError):
                     continue
@@ -292,26 +319,38 @@ def automatic():
         return False
 
 
-def write_approved(code, sha256, identity, *, approvals=APPROVED):
+def write_approved(code, sha256, identity, *, approvals=APPROVED, main=None):
+    """Record the approved digest. With `main`, the main checkout root, also keep the mark that lets the approval follow
+    the folder when it moves; without one, or when it cannot be read, an earlier mark is removed."""
     if not isinstance(code, str) or not CODE.fullmatch(code) or not isinstance(sha256, str) \
             or not DIGEST.fullmatch(sha256) or not isinstance(identity, str) or not DIGEST.fullmatch(identity) \
             or identity[:8] != code:
         raise ValueError('invalid approval')
     record = {'sha256': sha256, 'approved': int(time.time()), 'identity': identity}
+    mark = None if main is None else folder_mark(main, sha256)
     with dr.data_folder(approvals, create=True, private=True) as folder:
         dr.atomic_write(folder, code + '.json', json.dumps(record, sort_keys=True).encode())
+        if mark is not None:
+            dr.atomic_write(folder, code + MARK, mark.encode())
+        else:
+            _drop(folder, code + MARK)
+
+
+def _drop(folder, name):
+    try:
+        os.unlink(name, dir_fd=folder)
+    except FileNotFoundError:
+        pass
 
 
 def remove_approved(code, *, approvals=APPROVED):
-    """Remove this repository's approved digest, if any; a missing record or folder is fine."""
+    """Remove this repository's approved digest and its mark, if any; a missing record or folder is fine."""
     if not isinstance(code, str) or not CODE.fullmatch(code):
         raise ValueError('invalid code')
     try:
         with dr.data_folder(approvals, private=True) as folder:
-            try:
-                os.unlink(code + '.json', dir_fd=folder)
-            except FileNotFoundError:
-                return
+            _drop(folder, code + '.json')
+            _drop(folder, code + MARK)
             os.fsync(folder)
     except FileNotFoundError:
         return
@@ -341,8 +380,8 @@ def read_project_full(code, root):
 
 def approved_bytes(code, root, *, filename=PROJECT_FILE, approvals=APPROVED):
     """(the project file's bytes, None) when they match the approved digest, else (None, reason). A check list with no
-    approval of its own also counts, with automatic check lists on, when an earlier approval holds the same bytes: its
-    folder moved. Off, the reason is MOVED."""
+    approval of its own also counts, with automatic check lists on, when an earlier approval holds the same bytes for
+    this same repository: its folder moved. Off, the reason is MOVED."""
     main, _ = layout(root)
     if code_of(main) != code:
         return None, 'invalid code'
@@ -357,7 +396,7 @@ def approved_bytes(code, root, *, filename=PROJECT_FILE, approvals=APPROVED):
     except (OSError, ValueError, TypeError, UnicodeError, RecursionError):
         approved = None
     digest = hashlib.sha256(raw).hexdigest()
-    if approved is None and approvals == APPROVED and approved_elsewhere(digest):
+    if approved is None and approvals == APPROVED and approved_elsewhere(digest, main):
         return (raw, None) if automatic() else (None, MOVED)
     return (raw, None) if approved == digest else (None, CHANGED)
 

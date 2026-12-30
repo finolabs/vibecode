@@ -1,7 +1,7 @@
 # Running a repository's stored checks
 
 `setup`'s `checks_setup.py` stores each repository's checks in the main checkout's `.finolabs/vibecode/checks.json`: an ordered list of short names and JSON argument arrays, never shell strings.
-Each save records the SHA-256 of the exact file in the private state folder. A file that differs (edited, committed or checked out on a branch) or has no record runs nothing and turns the local receipt off, so a repository cannot change which commands run. After the folder moved, the same bytes still count with Check lists on.
+Each save records the SHA-256 of the exact file in the private state folder. A file that differs (edited, committed or checked out on a branch) or has no record runs nothing and turns the local receipt off, so a repository cannot change which commands run. After the folder moved on the same disk, the same bytes still count with Check lists on; in a copy or a clone they do not.
 The project file is the only store: a missing file runs nothing. Undo is `checks_setup.py remove`. `scripts/checks.py` in this skill runs the list.
 
 ## Save or update the list
