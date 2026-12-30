@@ -9,7 +9,7 @@ Status: in progress; the seven changes are merged into `main`, not tagged or pub
 - **Fewer test runs.** A delegated task runs the tests its brief names. With auto-merge on, a pull request into the default branch of a repository without hosted checks can, when no hosted check is reported or due, use a passing run of its approved list as its test proof; the other merge gates still apply.
 - **Delegated runs in auto mode.** `/setup` can add one auto mode rule, so Claude Code may start the other agents through the plugin's wrapper.
 - **Try before asking.** Agents are told to do setup and tests themselves before they ask you.
-- **UI reviews that cut first.** `ui-review-gate` judged each element alone and passed an overloaded screen. It now judges the whole screen first and lists what to remove.
+- **UI reviews that judge the whole screen.** `ui-review-gate` judged each element alone and passed an overloaded screen. It now judges the whole screen first and asks what to trim and what must stay readable.
 - **Smaller fixes.** A review that passes some comment links but too few is not finished, and the merge check blocks when the hosted checks cannot be read.
 
 ## Pull requests

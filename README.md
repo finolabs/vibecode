@@ -492,7 +492,7 @@ Release 0.4.8 ([release record](docs/specs/release-0.4.8.md)):
 - **Fewer test runs, merges without hosted CI.** A delegated task runs the tests its brief names. With auto-merge on, a pull request into the default branch of a repository without hosted checks can, when no hosted check is reported or due, use a passing run of its approved check list as its test proof; reviews and the other merge gates still apply.
 - **Auto mode rule.** `/setup` can add one rule so Claude Code's auto mode may start delegated runs through the plugin's wrapper, with the shared sandbox on. A launch can still be denied; close sessions on an older release before you add it. Its scope and removal: [auto mode rule](docs/specs/claude-dispatch-rule.md).
 - **Try before asking.** Agents are told to do setup, runs and tests themselves or delegate them. This is a rule agents follow, not a lock.
-- **UI reviews that cut first.** `ui-review-gate` judges the whole screen before any element and lists what to remove. A read-only script counts what the screen shows, before and after a fix. Reviewers judge; no number decides.
+- **UI reviews that judge the whole screen.** `ui-review-gate` judges the whole screen before any element and asks what to trim and what must stay readable. A read-only script counts what the screen shows, before and after a fix. Reviewers judge; no number decides.
 
 Release 0.4.7 ([release record](docs/specs/release-0.4.7.md)):
 

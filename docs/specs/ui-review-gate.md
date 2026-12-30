@@ -74,8 +74,8 @@ The gate picks modes from the diff and says which it ran: every UI change runs *
 
 Added in 0.4.8. The gate judged each element alone and passed screens whose sum was too much. Now every changed screen gets one pass over the full view before any element finding ([anti-slop.md](../../skills/ui-review-gate/references/anti-slop.md) "Whole screen first"; advisory, agent judgment):
 
-- The reviewer names the user's task and lists what to remove, merge, reduce to plain text or show on demand. A screen whose rest hides the task or the exception is reported as overloaded, before any other finding; a cut keeps what a decision, access or recovery needs, and a mark that stays is readable without memory.
-- Marks are for exceptions, each fact appears once per view, repeated row actions move off the rows, and a fix that adds a visible element names what it removes.
+- The reviewer names the user's task and what the screen already does well, then answers what does not serve the task and what must stay readable at a glance. A screen is overloaded when the rest hides the task or the exception, and underbuilt when a glance question needs a click, a guess or memory, groups or controls have no visible boundary, or two states look the same. Either is a Finish note, and Floor only when the user cannot find essential information or the main action. A suggested change is a trim in steps, not a new layout; a cut keeps each item's state and what a decision, access or recovery needs, and a mark that stays is readable without memory.
+- State in words and colour is content where users scan for it, normal states included; each fact appears once per view, repeated row actions move off the rows, and a fix names what it removes or adds and what stays readable at a glance.
 - Tiers map to severity: Floor `blocking`, Reflex `high` and never Deferrable while unanswered, Finish `low`.
 - `density.js` gives counts to compare before and after. It has no threshold and no verdict, because density that serves the task is not a defect.
 - Rules that concern only slides, boards and charts live in [charts.md](../../skills/ui-review-gate/references/charts.md).

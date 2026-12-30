@@ -88,7 +88,7 @@ In every other case report the axe pass as skipped, with the reason. The plugin 
 
 ## Report
 
-First the remove list of "Whole screen first", then one table per mode run:
+First the two answers of "Whole screen first", then one table per mode run:
 
 | Severity | Criterion or rule | Element and file | Issue | Before | After | Screenshot |
 | --- | --- | --- | --- | --- | --- | --- |
