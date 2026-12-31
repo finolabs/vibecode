@@ -634,6 +634,111 @@ class GluedPrefixTest(unittest.TestCase):
             with self.subTest(words=ascii(glue)):
                 self.assertTrue(sp.findings(glue + lead + 'plain-words-as-a-key'))
 
+
+class FalseFindingTest(unittest.TestCase):
+    """Text that only looks like a key is no finding, and its key-shaped twin still is. Synthetic values only."""
+
+    def kinds(self, text):
+        return [hit['kind'] for hit in sp.findings(text)]
+
+    def test_a_public_npm_variable_with_a_short_plain_value_is_no_finding(self):
+        names = ('npm' + '_config_offline', 'npm' + '_config_prefer_offline', 'npm' + '_package_bin_count',
+                 'npm' + '_lifecycle_event_count')
+        for name in names:
+            for value in ('true', 'false', '0', '86400', '10.2.3'):
+                for index, text in enumerate((f'{name}={value}', f'{name}="{value}"', f'{name}: {value}\n',
+                                              f'"{name}": "{value}",', f'{{\\"{name}\\": \\"{value}\\"}}',
+                                              f'set {name}={value}. Next', f'{name}={value}\\nnext')):
+                    with self.subTest(name=name[4:], value=value, form=index):
+                        self.assertNotIn('key', self.kinds(text))
+        self.assertEqual(self.kinds('npm' + '_package_private=true'), [])
+
+    def test_a_key_like_value_after_a_public_npm_name_and_a_real_token_stay_found(self):
+        name = 'npm' + '_config_script_shell'
+        opaque = 'q7Zf' * 6
+        for index, text in enumerate((f'{name}={opaque}', f'{name}="{opaque}"', f'{name}=true{opaque}', f'{name}=fixture',
+                                      f'{name}=' + '1' * 20, f'{name}=true-{opaque}', f'{name}=true..{opaque}',
+                                      'npm' + '_config_user_password=12345678',  # a sensitive name keeps its finding
+                                      'npm' + '_Config_script_shell=true', 'npm' + '_other_script_shell=true')):
+            with self.subTest(case=index):
+                self.assertIn('key', self.kinds(text))
+        token = 'npm' + '_' + 'aB3dE6gH9j' * 3 + 'kL2mN5'  # 36 letters and digits, the shape of a real token
+        for index, text in enumerate((token, token + '=true', 'a' + token, 'npm' + '_config_' + token[4:] + '=true',
+                                      f'{name}={token}')):
+            with self.subTest(token=index):
+                self.assertIn('key', self.kinds(text))
+
+    def test_paths_and_run_names_after_a_word_ending_in_sk_are_no_finding(self):
+        tail = 'sk' + '-'
+        names = ('ta' + tail + '0012ab-fix-parser', 'ta' + tail + 'd20261231-211520-988b-scan',
+                 'ta' + tail + '20261231211520/out.log', '/tmp/demo/ta' + tail + '1a2b3c/notes/README.md',
+                 'di' + tail + '01_backup.2026.12.31', 'ta' + tail + 'm3x9k2ab/Report.v2.json',
+                 'Ta' + tail + '7-of-12-review-round-2')
+        for index, name in enumerate(names):
+            for form in (name, f'see "{name}" now', f'\x1b[1m{name}\x1b[0m\n', name + '...'):
+                with self.subTest(case=index):
+                    self.assertEqual(self.kinds(form), [])
+
+    def test_key_shapes_after_a_letter_stay_found(self):
+        """Kept as keys behind a letter: one unbroken run of 16 or more characters; the `ant-api03-`, `proj-` and
+        `or-v1-` forms with a long or mixed-case body; base64url bodies cut by `-` and `_`; a UUID body; and any key
+        after an escaped line break, whose last letter is no part of a word."""
+        lead = 'sk' + '-'
+        mixed = 'aB3dE6gH9jkL2mN5'
+        bodies = (mixed * 3, 'f' * 16, '0a1b2c3d' * 4, 'ant-api03-' + mixed * 5 + 'AA', 'proj-' + mixed * 3,
+                  'or-v1-' + '0a1b' * 16, 'aB3-dE6_gH9-jkL2_mN5q', '12345678-90ab-cdef-1234-567890abcdef',
+                  '0012ab/' + mixed * 2)
+        for index, body in enumerate(bodies):
+            for before in ('ta', 'di', 'x', '\\n', '%3D', ''):
+                with self.subTest(case=index, before=ascii(before)):
+                    self.assertIn('key', self.kinds(before + lead + body))
+        for before in ('\\n', '\\t', ''):
+            with self.subTest(escaped=ascii(before)):
+                self.assertIn('key', self.kinds(before + lead + '0012ab-34cd56-78ef90'))
+        self.assertIn('key', self.kinds('ta' + lead + '0012ab/' + 'gh' + 'p_' + mixed * 2))
+
+    HEADER = '-----' + 'BEGIN RSA PRIVATE KEY-----'
+    FOOTER = '-----' + 'END RSA PRIVATE KEY-----'
+    BODY = 'aB3dE6gH9jkL2mN5' * 4
+
+    def private(self, text):
+        return [(h['start'], h['end']) for h in sp.findings(text) if h['kind'] == 'private_key']
+
+    def test_a_private_key_header_without_a_body_is_found_alone(self):
+        for index, after in enumerate((
+                '', '\n', '` marks a key file.\nstep 2: ok\n', '\nThe scan reads the next line.\n',
+                '\\nThe scan reads the next line.\\n', '", "step 2: ok"]\n', ' and ' + self.FOOTER + ' are markers\n',
+                '...' + self.FOOTER + '\nstep 2: ok\n', '\nskills/delegate/scripts/demo.py:12: ok\n',
+                "'\n    return marker\n")):
+            with self.subTest(case=index):
+                self.assertEqual(self.private('see ' + self.HEADER + after), [(4, 4 + len(self.HEADER))])
+        tail = '\nThe rest stays readable.\nACCOUNT_' + 'TOKEN=' + 'fixture' * 4 + '\n'
+        self.assertEqual([h['kind'] for h in sp.findings(self.HEADER + tail)], ['private_key', 'named_token'])
+
+    def test_a_private_key_header_with_a_body_is_found_to_its_end(self):
+        rest = '\nstep 2: ok\n'
+        for index, (joint, body) in enumerate((
+                ('\n', self.BODY), ('\r\n', self.BODY), ('\\n', self.BODY), ('\\\\n', self.BODY), (' ', self.BODY),
+                ('\n\n', self.BODY), ('",\n  "', self.BODY), ('\n     2\t', self.BODY), ('\n+', self.BODY),
+                ('\n> ', self.BODY), ('\n2026-12-31T10:00:00Z demo ', self.BODY),
+                ('\nProc-Type: 4,ENCRYPTED\nDEK-Info: AES-128-CBC,00\n\n', self.BODY),
+                ('\n', self.BODY + '\n' + self.BODY[:7]), ('\n', 'fixture'), ('\\n', 'fixture'))):
+            with self.subTest(case=index):
+                closed = self.HEADER + joint + body + joint + self.FOOTER
+                self.assertEqual(self.private(closed + rest), [(0, len(closed))])
+                if body != 'fixture':  # a cut block hides the rest of the log
+                    cut = self.HEADER + joint + body + rest
+                    self.assertEqual(self.private(cut), [(0, len(cut))])
+        self.assertEqual(self.private(self.HEADER + '\nfixture\n'), [(0, len(self.HEADER) + 9)])
+
+    def test_a_second_key_after_an_escaped_line_break_keeps_its_own_finding(self):
+        block = self.HEADER + '\\n' + self.BODY + '\\n' + self.FOOTER
+        self.assertEqual(self.private(block + '\\n' + block),
+                         [(0, len(block)), (len(block) + 2, 2 * len(block) + 2)])
+        mention = 'a `' + self.HEADER + '` mention\n'
+        self.assertEqual(self.private(mention + block),
+                         [(3, 3 + len(self.HEADER)), (len(mention), len(mention + block))])
+
 if __name__ == '__main__':
     unittest.main()
 

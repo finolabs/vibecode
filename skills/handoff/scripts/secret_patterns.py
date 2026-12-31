@@ -20,15 +20,28 @@ INVISIBLE = frozenset(map(chr, (0x034f, 0x115f, 0x1160, 0x3164, 0xffa0, 0x17b4, 
 NEWLINE = re.compile(r'\n')
 TOKEN = r'[A-Za-z0-9+/_=.-]'
 PREFIX = re.compile(r'(?:sk-ant-|sk-|sk_live_|sk_test_|ghp_|gho_|ghu_|ghs_|github_pat_|glpat-|xoxb-|xoxp-|npm_|AKIA|ASIA|AIza)' + TOKEN + r'{16,}')
-# A name, not a key: a letter comes before `sk-` and only words of at most 15 letters, with no digit but in a file ending, follow.
-WORDS = re.compile(r'sk-[A-Z]?[a-z]{1,15}(?:[-._/]+[A-Z]?[a-z]{1,15})*(?:\.[a-z]{1,5}[0-9])?[-._/]*')
+# A path or run name, not a key: a letter of the same word comes before `sk-` and only short groups follow. A longer
+# group, or one that mixes upper case with digits, keeps the finding.
+GROUP = re.compile(r'[A-Z][a-z]{1,15}|[a-z]{1,15}|[A-Z]{1,10}|[a-z0-9]{1,10}|[0-9]{1,14}')
+SEPARATORS = re.compile(r'[-._/]+')
+# The names npm gives every script, with a value too plain to be a key.
+NPM = re.compile(r'npm_(?:config|package|lifecycle)(?P<name>(?:_[a-z]{1,20}){1,6})(?:\\?["\'])?[ \t]*[=:][ \t]*'
+                 r'(?:\\?["\'])?(?:true|false|(?P<number>[0-9]{1,8})(?:\.[0-9]{1,8}){0,2})(?=\.?(?!' + TOKEN + r'))')
 BEARER = re.compile(r'Authorization[ \t]*:[ \t]*Bearer[ \t]+' + TOKEN + r'{16,}', re.I)
 SECRET_NAME = re.compile(r'(?:[A-F0-9]{20,}|[A-Z2-7]{20,})')
 MAX_MATCHES = 1000
 MAX_PAIRS = 250000
 # Fixed header windows bound work at each marker on hostile single-line input.
-PRIVATE = re.compile('-----' r'BEGIN[^\r\n]{0,80}PRIVATE KEY[^\r\n]{0,80}-----')
-PRIVATE_END = re.compile('-----' r'END[^\r\n]{0,80}PRIVATE KEY[^\r\n]{0,80}-----')
+PRIVATE = re.compile('-----' r'BEGIN[^\r\n]{0,80}?PRIVATE KEY[^\r\n]{0,80}?-----')
+# What may follow a header: a first body line at once (`LEADIN`), an armor field, or a full-width line close by.
+WINDOW = 400
+LEADIN = re.compile(r'(?:\\+[nrt]|[0-9]{1,6}(?=[\s:|.)\\])|[^A-Za-z0-9/=])*')
+BREAK = re.compile(r'[\r\n]|\\+[nr]')
+ARMOR = re.compile(r'(?:Proc-Type|DEK-Info):')
+RUN = re.compile(r'[A-Za-z0-9+/=]{16,}')
+WIDE = re.compile(r'[A-Za-z0-9+/=]{41,}')
+LAST = re.compile(r'[A-Za-z0-9+/=]+(?:\s|\\+[nrt]|["\',+])*(?:-----' r'END|\Z)')
+PRIVATE_END = re.compile('-----' r'END[^\r\n]{0,80}?PRIVATE KEY[^\r\n]{0,80}?-----')
 # Keep the complete candidate name, so an attacker cannot cause a valid suffix to be printed.
 PAIR = re.compile(r'''(?<![^\s=:,'"{}\[\]])(?P<quote>['"]?)(?P<name>[^\s=:,'"{}\[\]]+)(?P=quote)[ \t]*[=:][ \t]*(?:"(?P<double>(?:\\.|[^"\\\r\n])*)"|'(?P<single>(?:\\.|[^'\\\r\n])*)'|(?P<bare>[^\s,}\]'" ]*))''')
 
@@ -92,9 +105,35 @@ def safe_name(name):
     return name if NAME.fullmatch(name) and not PREFIX.search(name) and not SECRET_NAME.fullmatch(name) else None
 
 
+def short_groups(text):
+    return all(not group or GROUP.fullmatch(group) for group in SEPARATORS.split(text))
+
+
 def plain_words(text, match):
-    before = text[match.start() - 1:match.start()]
-    return before.isascii() and before.isalpha() and WORDS.fullmatch(match[0]) is not None
+    """True for a match of `PREFIX` that is a public npm setting, or a path or run name such as a task folder."""
+    start = match.start()
+    if match[0].startswith('npm_'):
+        public = NPM.match(text, start)
+        # A number under a name such as `_password` may be the secret itself.
+        return public is not None and not (public['number'] and SENSITIVE.search(public['name']))
+    before = text[max(0, start - 2):start]
+    return (match[0].startswith('sk-') and before[-1:].isascii() and before[-1:].isalpha()
+            and before[:-1] != '\\' and short_groups(match[0][3:]))
+
+
+def key_body(text, start):
+    """True when a key body follows the private key header that ends at `start`; in doubt, True."""
+    end = start + WINDOW
+    first = LEADIN.match(text, start, end).end()
+    if ARMOR.match(text, first, end):
+        return True
+    marker = text.find('-----', start, end)  # a full-width line past the next marker belongs to that one
+    runs = [RUN.match(text, first, end), *WIDE.finditer(text, start, end if marker < 0 else marker)]
+    if any(run and not ('/' in run[0] and short_groups(run[0])) for run in runs):
+        return True
+    # A shorter line is a body only as the last one: on its own line, before the end marker or the end of the text.
+    last = LAST.match(text, first, end) if BREAK.search(text, start, first) else None
+    return last is not None and (last.end() < end or len(text) <= end)
 
 
 class MatchLimit(Exception):
@@ -150,8 +189,10 @@ def findings(text, *, allow_format=False, log_metadata=False):
         for match in matches(PRIVATE):
             if match.start() < private_end:
                 continue
-            end_match = PRIVATE_END.search(clean, match.end())
-            end = end_match.end() if end_match else len(clean)
+            end = match.end()
+            if key_body(clean, end):
+                end_match = PRIVATE_END.search(clean, end)
+                end = end_match.end() if end_match else len(clean)
             add('private_key', match.start(), end)
             private_end = end
         constants = {m.start(m.lastgroup) for m in SOURCE_CONSTANT.finditer(clean)}
