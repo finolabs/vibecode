@@ -403,6 +403,17 @@ def brief(pr, kinds, entries, files, commits, can_write, text, version_root=None
         out.append("Earlier findings: none recorded")
     for kind, ids in found:
         out += [f"- {kind}: {open_id} {url}" for open_id, url in ids]
+    ready = [(kind, [f"- {open_id}: <status>; <severity>; <disposition>; <evidence>" for open_id, _ in ids
+                     if re.fullmatch(r"[0-9]+#B[0-9]+", open_id)]) for kind, ids in found]
+    if any(rows for _, rows in ready):
+        words = [", ".join(f"`{word}`" for word in group)
+                 for group in (review_pr.STATUSES, review_pr.SEVERITIES, review_pr.DISPOSITIONS)]
+        out += ["", "Copy every line of a kind under `### Earlier findings` in its report and fill the fields. "
+                f"Status: {words[0]} (the last only for a finding raised at this same head). Severity: {words[1]}. "
+                f"Disposition: {words[2]}. These words stay in English whatever the report's language."]
+        for kind, rows in ready:
+            if rows:
+                out += ["", f"{kind}:", "```text", *rows, "```"]
 
     out += ["", "## Budget",
             f"- At most {review_test_modules(text)} test modules, only through heavy_run.py, at most two per command.",
@@ -429,7 +440,7 @@ def brief(pr, kinds, entries, files, commits, can_write, text, version_root=None
             f'python3 -I "$REVIEW_GATE_DIR/scripts/post_review.py" {number} --body-brief review-body.md', "```", "",
             "- Without a tool that may write files, pass the same report once through a here-document with a quoted "
             f'delimiter from the checkout root: `python3 -I "$REVIEW_GATE_DIR/scripts/post_review.py" {number} --body-stdin <<\'FNL_END_{head[:12]}\'`; no report line may equal the delimiter.',
-            "- If the refusal lists missing or extra finding IDs, correct the draft and run the same command once more. "
+            "- If the refusal lists missing, extra or malformed finding lines, correct the draft and run the same command once more. "
             "Report any other failure, or a refusal after the retry.",
             "", "## Coordinator notes", "(what the pull request changes and where to look first)"]
     return out
