@@ -126,6 +126,7 @@ class NotesSchemaTest(unittest.TestCase):
             '0.4.1/delegate-knowledge': ('info', None, None),
             '0.4.2/claude-background-compaction': ('setup', '/setup compaction', None),
             '0.4.2/codex-hook-trust': ('hook', None, None),
+            '0.5.0/review-paths': ('migration', None, None),
         }
         for ident, (kind, setup, check) in expected.items():
             with self.subTest(item=ident):

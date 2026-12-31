@@ -14,7 +14,7 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 ### Changed
 
-- **Breaking:** `/review` replaces `/review-gate`, `/security-review-gate` and `/ui-review-gate`. Use `/review` (`$review` on Codex) with an optional `code`, `security`, `ui` or `docs` argument. Update saved allow-rules and host config from `skills/review-gate/scripts/` to `skills/review/scripts/`; `/setup doctor` finds them and offers the correction. Existing review markers and legacy adoption lines still count. If you installed individual skills, replace the three old skill copies with `review`.
+- **Breaking:** `/review` replaces `/review-gate`, `/security-review-gate` and `/ui-review-gate`. Use `/review` (`$review` on Codex) with an optional `code`, `security`, `ui` or `docs` argument. Update saved allow-rules and host config from `skills/review-gate/scripts/` to `skills/review/scripts/` (`/setup doctor` offers the correction). Update UI script paths from `skills/ui-review-gate/scripts/` to `skills/review/scripts/ui/`. Existing review markers and legacy adoption lines still count. If you installed individual skills, replace the three old skill copies with `review`.
 - `checks.py run` waits up to 9 minutes for another full run of the same repository, and exits 75 with `checks: WAIT:` if that run still holds the lock. `verify_claim.py` explains why it waited, includes the holder’s elapsed time when available, and tells you how to retry. It checks that `--head` matches the checkout before running tests.
 - Advisory guidance tells an agent that lacks a permission to give you one command for granting it and explain what the command allows. You decide whether to run it.
 

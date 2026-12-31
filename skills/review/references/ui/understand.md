@@ -4,7 +4,7 @@ Who comes here, for what, and what that asks of the design. Read it when a reque
 
 ## Steps
 
-1. **Collect, then ask.** Read the product documents and specs, the real data, the code of this screen, the other screens, the brand, and what the user or owner said about earlier versions. Mark each fact **seen**, with its source, or **assumed**. Ask the user only what no source answers and what would change the design: at most three questions, in one message. When nobody can answer, go on with the assumption and report it.
+1. **Collect, then ask.** Read the product docs, seed or fixture data (or real records with personal data masked), screen code, neighbouring screens, brand and feedback on earlier versions. Mark each fact **seen**, with its source, or **assumed**. Ask only what no source answers and would change the design, up to three questions in one message. If unanswered, proceed with the stated assumption.
    Done when every fact has its mark and each open question is asked or assumed.
 2. **Write the design brief.** One or two lines each:
    - **Kind.** **Working**: people come back to operate, compare or decide. **Story**: people read or watch it once, such as a landing page, slides, a cover or a report. A product screen is working unless a source says otherwise.
@@ -16,7 +16,7 @@ Who comes here, for what, and what that asks of the design. Read it when a reque
    - **Limits.** Brand, technology, neighbouring screens.
 
    Done when every line holds a marked fact.
-3. **Walk through it.** Take two or three concrete visits with the real data, such as an ordinary day, a bad day and a first visit. For each, write what the person looks for first, decides and does, and where the present screen makes them search, guess, remember or worry. For a new screen, walk the way they do it today. This is your reasoning; report it as that, not as research with users.
+3. **Walk through it.** Take two or three concrete visits with that data, such as an ordinary day, a bad day and a first visit. For each, write what the person looks for first, decides and does, and where the present screen makes them search, guess, remember or worry. For a new screen, walk the way they do it today. This is your reasoning; report it as that, not as research with users.
    Done when each visit ends in an action and names its stops on the way, or says there are none.
 4. **Critique the present screen.** Judge each part against the brief and the visits, and run the slide test below. Name each part that fails them or looks generated, why it does, and what a designer who knows this product would do there. A new screen skips this step.
    Done when every region is named with those answers or passed as sound.

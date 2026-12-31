@@ -36,7 +36,7 @@ For other subagents, copy the whole-file read rule into the prompt.
 - [ ] [Checkable criterion]
 
 ## Dispositions
-the Rework only. Give each finding one disposition. List Fix now (at most the Fix-now cap, default five), Defer (name the task or follow-up), and Reject (give a reason). A `cross-cutting` finding's disposition links its local work item ([Findings section of `review`’s `references/code.md`).]
+[Rework only. Give each finding one disposition. List Fix now (at most the Fix-now cap, default five), Defer (name the task or follow-up), and Reject (give a reason). A `cross-cutting` finding's disposition links its local work item (Findings section of `review`’s `references/code.md`).]
 
 ## Tests to run
 Level: 1

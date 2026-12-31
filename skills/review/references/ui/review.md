@@ -2,7 +2,7 @@
 
 Enforcer: agent judgment, advisory, for every rule below.
 
-Use native questions for axe-core and audit colour. Put the recommendation first and keep plain yes/no neutral.
+Use the host's question tool for adding axe-core and for a proposed colour system. Put the recommended choice first. For yes/no, recommend neither.
 
 ## When it runs
 
@@ -24,13 +24,13 @@ Choose after step 2 from the captures and "Whole screen first". For design or im
 
 | State of the screen | Sign | Route |
 | --- | --- | --- |
-| Only a verdict is wanted | The request asks for a review, not a change | **Assess**: report, no fix |
+| Only a verdict is wanted | The request asks for a review only | **Assess**: report the route a change would take and its sign. Leave the screen as is. |
 | Structure and look are sound, details are off | What the task needs first leads, the screen is recognisably this product, and each fault is an edge, gap, width, size or badge | **Polish**: [improve.md](improve.md) (order, grid, spacing, emphasis) |
 | Structure is sound, the look is generic | What the task needs first leads, but under another logo the screen would pass for that product | **New look**: [look.md](look.md) (moodboard, one visual idea, mock), then Polish |
 | Structure is wrong, or it is a new screen | The eye lands elsewhere than the task needs, or one kind of box holds every kind of content, or no screen exists | **New structure**: [structure.md](structure.md) (references, wireframes), then New look |
 
 - **Check the choice.** Imagine every gap, width and badge corrected. If the screen would still look like any other product, Polish is the wrong route. When the owner calls a version generated, or Polish did not help, the next try takes a deeper route.
-- **Fixed cases.** A named defect or visual finding takes Polish, for that fault only. A landing page, slide deck or cover takes New look, also when it is new: there the look is the point.
+- **Fixed cases.** A named defect or visual finding takes Polish for that fault alone. A landing page, slide deck or cover takes at least New look. Start with New structure if it is new or wrongly ordered.
 - **Propose.** To improve or build a screen, give two or three options, each with what it changes, costs and risks, and recommend one. The user or the brief chooses.
 
 Done when the report names the route, its sign and who chose it.

@@ -172,6 +172,36 @@ class LogScanTest(unittest.TestCase):
         status = timed_scan(self, lambda: log_scan.scan(self.log)['status'])
         self.assertEqual(status, 'findings')
 
+    def test_private_key_footer_covers_unusual_body_layouts(self):
+        header = '-----' + 'BEGIN RSA PRIVATE KEY' + '-----'
+        footer = '-----' + 'END RSA PRIVATE KEY' + '-----'
+        body = 'aB3d' * 10
+        layouts = {
+            'delayed': 'status: waiting\n' * 30 + body,
+            'prefixed': 'stderr: ' + body + '\nstderr: ' + body[::-1],
+            'short': body[:12] + '\n' + body[12:24][::-1],
+        }
+        for layout, lines in layouts.items():
+            block = '\n'.join((header, lines, footer))
+            text = block + '\nstep 2: ok\n'
+            with self.subTest(layout=layout, check='span'):
+                self.assertFalse(sp.key_body(text, len(header)))
+                self.assertEqual(sp.redaction_spans(text, sp.findings(text)), [(0, len(block))])
+            with self.subTest(layout=layout, check='redact'):
+                self.write(text)
+                preview = log_scan.redact(self.log)
+                log_scan.redact(self.log, yes=True, digest=preview['digest'])
+                self.assert_output(self.log.read_text(), '[REDACTED]\nstep 2: ok\n')
+                self.assertEqual(log_scan.scan(self.log)['status'], 'no_findings')
+
+    def test_private_key_mention_without_footer_preserves_tail(self):
+        header = '-----' + 'BEGIN RSA PRIVATE KEY' + '-----'
+        tail = '` marks a key header.\nstep 2: ok\n'
+        self.write('see `' + header + tail)
+        preview = log_scan.redact(self.log)
+        log_scan.redact(self.log, yes=True, digest=preview['digest'])
+        self.assert_output(self.log.read_text(), 'see `[REDACTED]' + tail)
+
     def test_thresholds_all_prefixes_and_short_values(self):
         for prefix in ('sk' + '-', 'sk' + '-ant-', 'gh' + 'p_', 'gh' + 'o_', 'gh' + 'u_', 'gh' + 's_',
                        'github' + '_pat_', 'glpat' + '-', 'xox' + 'b-', 'xox' + 'p-', 'npm' + '_',
@@ -668,6 +698,9 @@ class FalseFindingTest(unittest.TestCase):
             with self.subTest(token=index):
                 self.assertIn('key', self.kinds(text))
 
+    def test_a_numeric_npm_otp_is_a_finding(self):
+        self.assertEqual(self.kinds('npm' + '_config_otp=' + str(654000 + 321)), ['key'])
+
     def test_paths_and_run_names_after_a_word_ending_in_sk_are_no_finding(self):
         tail = 'sk' + '-'
         names = ('ta' + tail + '0012ab-fix-parser', 'ta' + tail + 'd20261231-211520-988b-scan',
@@ -707,8 +740,7 @@ class FalseFindingTest(unittest.TestCase):
     def test_a_private_key_header_without_a_body_is_found_alone(self):
         for index, after in enumerate((
                 '', '\n', '` marks a key file.\nstep 2: ok\n', '\nThe scan reads the next line.\n',
-                '\\nThe scan reads the next line.\\n', '", "step 2: ok"]\n', ' and ' + self.FOOTER + ' are markers\n',
-                '...' + self.FOOTER + '\nstep 2: ok\n', '\nskills/delegate/scripts/demo.py:12: ok\n',
+                '\\nThe scan reads the next line.\\n', '", "step 2: ok"]\n', '\nskills/delegate/scripts/demo.py:12: ok\n',
                 "'\n    return marker\n")):
             with self.subTest(case=index):
                 self.assertEqual(self.private('see ' + self.HEADER + after), [(4, 4 + len(self.HEADER))])
@@ -736,8 +768,7 @@ class FalseFindingTest(unittest.TestCase):
         self.assertEqual(self.private(block + '\\n' + block),
                          [(0, len(block)), (len(block) + 2, 2 * len(block) + 2)])
         mention = 'a `' + self.HEADER + '` mention\n'
-        self.assertEqual(self.private(mention + block),
-                         [(3, 3 + len(self.HEADER)), (len(mention), len(mention + block))])
+        self.assertEqual(self.private(mention + block), [(3, len(mention + block))])
 
 if __name__ == '__main__':
     unittest.main()
