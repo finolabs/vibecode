@@ -20,6 +20,6 @@ Each mode file lists its constraints; the user and the change's goal may add mor
 | --- | --- |
 | Desktop layout unchanged | Screenshots at 1440 CSS px before and after, compared |
 | API calls unchanged | Network requests before and after the same user steps with the same synthetic inputs, compared by method, path, query parameter names and values, request body field names and values, and the number of each request. Compare values in memory; the evidence keeps only names, counts and an equal or different result per field, never values, cookies or headers |
-| Field order unchanged | The ordered list of form field names from `scripts/fields.js`, before and after |
+| Field order unchanged | The ordered list of form field names from `scripts/ui/fields.js`, before and after |
 
 A constraint the gate cannot prove is reported as **unverified**, never as kept.

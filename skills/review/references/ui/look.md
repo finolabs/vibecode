@@ -1,6 +1,6 @@
 # New look
 
-Gives a sound structure a look of its own. Read it when the route in `SKILL.md` is **New look**, or after [structure.md](structure.md) has chosen a wireframe; a look chosen before the structure only repaints the old skeleton. The limits in [change.md](change.md) hold here. Enforcer for every rule here: agent judgment (advisory).
+Gives a sound structure a look of its own. Read it when the route in `review.md` is **New look**, or after [structure.md](structure.md) has chosen a wireframe; a look chosen before the structure only repaints the old skeleton. The limits in [change.md](change.md) hold here. Enforcer for every rule here: agent judgment (advisory).
 
 ## Steps
 

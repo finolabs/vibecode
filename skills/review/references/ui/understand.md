@@ -23,7 +23,7 @@ Who comes here, for what, and what that asks of the design. Read it when a reque
 5. **Turn it into decisions.** Give each fact its consequence for the design: "They check it on a phone between two jobs, so the one open decision comes first and works with a thumb." Drop a fact that has none. Then put another product's name on top. If the brief would still be true, it is too general: go back to step 1 for what is particular here. When no source or answer has more, report that limit and go on.
    Done when every fact left has a consequence and the brief fits only this product, or the limit is reported.
 
-Then choose the route in `SKILL.md`, and show the user the brief with the options.
+Then choose the route in `review.md`, and show the user the brief with the options.
 
 ## Check the design against it
 

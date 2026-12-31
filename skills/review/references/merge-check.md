@@ -1,6 +1,6 @@
 # Merge check, batching, other reviewers and review kinds
 
-Detail behind `SKILL.md` "Pull requests" rules 4 to 7 and its "Cannot post" merge sentence. Enforcer: `merge_check.py`; the manual check below is advisory (agent judgment) and applies when the script exits 2 or is unavailable.
+Detail behind [Pull requests](pull-requests.md) rules 4 to 7 and its "Cannot post" merge sentence. Enforcer: `merge_check.py`; the manual check below is advisory (agent judgment) and applies when the script exits 2 or is unavailable.
 
 ## Merge check
 
@@ -72,7 +72,7 @@ When several pull requests wait for review at once, send each reviewer one packe
 
 ## Other reviewers
 
-Rule 6. Without the plugin's agents, two independent reviewers as `SKILL.md` "Who reviews" defines run the same reviews and post the same markers. Where scoped policy lets one reviewer cover both, it posts both markers, one comment each.
+Rule 6. Without the plugin's agents, two independent reviewers as [Who reviews](code.md#who-reviews) defines run the same reviews and post the same markers. Where scoped policy lets one reviewer cover both, it posts both markers, one comment each.
 
 ## Review kinds
 

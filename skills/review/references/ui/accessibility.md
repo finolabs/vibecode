@@ -4,10 +4,10 @@ Runs on every UI change. Standard: WCAG 2.2 level AA from W3C (A and AA success 
 
 ## What to check
 
-- **Contrast** (`scripts/contrast.js`): 4.5:1 for normal text; 3:1 for large text (at least 24 CSS px, or 18.66 CSS px and bold), UI components and focus indicators. A reading marked uncertain is checked by eye.
+- **Contrast** (`scripts/ui/contrast.js`): 4.5:1 for normal text; 3:1 for large text (at least 24 CSS px, or 18.66 CSS px and bold), UI components and focus indicators. A reading marked uncertain is checked by eye.
 - **Keyboard pass, by hand, every run**: Tab and Shift+Tab through the touched UI. Every control is reachable and usable by keyboard, in a sensible order, with no trap, and the focus indicator is visible and not hidden behind a sticky header, banner or dialog. Automated checks catch only part of the failures, so the report always says this pass was done by hand, and what it covered.
 - **Accessible names**: every icon-only control has a name (`aria-label`, `aria-labelledby` or visually hidden text), and a visible label's words appear in the name (2.5.3).
-- **Target size**: per `scripts/targets.js` and the decision in `SKILL.md` "Measurements".
+- **Target size**: per `scripts/ui/targets.js` and the decision in `review.md` "Measurements".
 - **Reduced motion**: `prefers-reduced-motion` honoured for animation the change adds. This is 2.3.3, level AAA: report a miss as `low`, never as blocking.
 
 ## WCAG 2.2 A and AA criteria
@@ -76,4 +76,4 @@ Runs on every UI change. Standard: WCAG 2.2 level AA from W3C (A and AA success 
 
 ## Output
 
-The mode's table in the report (Issue, Before, After per `SKILL.md` "Report"), each row naming its criterion; then the keyboard pass: what was tabbed through, and what it found.
+The mode's table in the report (Issue, Before, After per `review.md` "Report"), each row naming its criterion; then the keyboard pass: what was tabbed through, and what it found.

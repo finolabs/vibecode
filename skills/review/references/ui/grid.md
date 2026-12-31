@@ -2,7 +2,7 @@
 
 Enforcer for every rule in this file: agent judgment (advisory), except where a script is named as the evidence. Grid findings never block a merge on their own.
 
-The grid is measured, not guessed: an overlay on the real rendered page, `scripts/grid.js` on the computed boxes, and `scripts/grid_pixels.py` on the real screenshot. A vision model from another family judges the captures with those measurements, and the reviewer combines the readings into one verdict.
+The grid is measured, not guessed: an overlay on the real rendered page, `scripts/ui/grid.js` on the computed boxes, and `scripts/ui/grid_pixels.py` on the real screenshot. A vision model from another family judges the captures with those measurements, and the reviewer combines the readings into one verdict.
 
 ## When it runs
 
@@ -25,7 +25,7 @@ globalThis.__fnlGrid = { root: ".slide", base: 8, margin: 64, lineStep: 8, major
 | Web without grid tokens | the tokens' base (default 8) | 4 | `null`: no major lines, no text-edge check | 0 |
 | Web on a known framework | the framework's step | 4 | the framework's column starts at that width, from `grid_profile.py` | the first column start |
 
-When the repository uses Tailwind, Bootstrap, IBM Carbon or Atlassian tokens, `python3 -I scripts/grid_profile.py --repo <checkout> --width <viewport>` prints the profile: it finds the framework (a `package.json` dependency, a Tailwind config or `@import "tailwindcss"`, a Bootstrap Sass import) and reads Tailwind `@theme` and Bootstrap Sass overrides. Assign its `profile` to `globalThis.__fnlGrid`. Use one profile per captured width. Two frameworks found: pass `--framework`. None found: set the profile by hand. What each framework contributes:
+When the repository uses Tailwind, Bootstrap, IBM Carbon or Atlassian tokens, `python3 -I scripts/ui/grid_profile.py --repo <checkout> --width <viewport>` prints the profile: it finds the framework (a `package.json` dependency, a Tailwind config or `@import "tailwindcss"`, a Bootstrap Sass import) and reads Tailwind `@theme` and Bootstrap Sass overrides. Assign its `profile` to `globalThis.__fnlGrid`. Use one profile per captured width. Two frameworks found: pass `--framework`. None found: set the profile by hand. What each framework contributes:
 
 | Framework | `base` | Majors | Also checked |
 | --- | --- | --- | --- |
@@ -50,15 +50,15 @@ When the repository uses Tailwind, Bootstrap, IBM Carbon or Atlassian tokens, `p
 
 Keep every capture and output in a local folder outside the repository or in a git-ignored one; never commit or upload them.
 
-1. **Set the profile** at the width under review: from `python3 -I scripts/grid_profile.py --repo <checkout> --width <window.innerWidth> --layout-width <document.documentElement.clientWidth>` when the repository uses a known framework, else by hand. The window width picks the breakpoint. The layout width, the viewport less a scrollbar, centres the container.
-2. **Grid on.** Run `scripts/grid-overlay.js`. It adds one element with the attribute `data-fnl-grid` over the root and reports `on: true`; `on: false` with a reason means it could not draw. Capture the viewport, labelled as grid-on. A product's own overlay (a `g8` class) is reported and not used.
-3. **Measure the code.** Run `scripts/grid.js` and save its JSON to a file.
-4. **Grid off.** Run `scripts/grid-overlay.js` again (`removed: true`). Capture the viewport at the same scroll position: this is the grid-off capture the analyser reads and the delivery capture the verdict reads.
-5. **Measure the pixels.** Run `python3 -I scripts/grid_pixels.py --png <grid-off capture> --grid <grid.js output>`. For a native export with no HTML render (a slide deck exported to PNG), run it with `--profile <file>` instead: the profile above plus `canvasWidth` (and `origin`, `scale` when the canvas is not the whole image).
-6. **Clearance.** Run `scripts/clearance.js` (also part of responsive mode).
-7. **Packet.** Run `python3 -I scripts/grid_packet.py build --width <w> --overlay <grid-on capture> --plain <grid-off capture> --grid <grid.js output> --pixels <analyser output> [--profile <grid_profile.py output>] --out <new folder>`. It writes `packet-<w>.json`: both captures by path and hash, the measured findings numbered `M1` and up, the conversion to root pixels, and the brief and answer format for the vision model.
+1. **Set the profile** at the width under review: from `python3 -I scripts/ui/grid_profile.py --repo <checkout> --width <window.innerWidth> --layout-width <document.documentElement.clientWidth>` when the repository uses a known framework, else by hand. The window width picks the breakpoint. The layout width, the viewport less a scrollbar, centres the container.
+2. **Grid on.** Run `scripts/ui/grid-overlay.js`. It adds one element with the attribute `data-fnl-grid` over the root and reports `on: true`; `on: false` with a reason means it could not draw. Capture the viewport, labelled as grid-on. A product's own overlay (a `g8` class) is reported and not used.
+3. **Measure the code.** Run `scripts/ui/grid.js` and save its JSON to a file.
+4. **Grid off.** Run `scripts/ui/grid-overlay.js` again (`removed: true`). Capture the viewport at the same scroll position: this is the grid-off capture the analyser reads and the delivery capture the verdict reads.
+5. **Measure the pixels.** Run `python3 -I scripts/ui/grid_pixels.py --png <grid-off capture> --grid <grid.js output>`. For a native export with no HTML render (a slide deck exported to PNG), run it with `--profile <file>` instead: the profile above plus `canvasWidth` (and `origin`, `scale` when the canvas is not the whole image).
+6. **Clearance.** Run `scripts/ui/clearance.js` (also part of responsive mode).
+7. **Packet.** Run `python3 -I scripts/ui/grid_packet.py build --width <w> --overlay <grid-on capture> --plain <grid-off capture> --grid <grid.js output> --pixels <analyser output> [--profile <grid_profile.py output>] --out <new folder>`. It writes `packet-<w>.json`: both captures by path and hash, the measured findings numbered `M1` and up, the conversion to root pixels, and the brief and answer format for the vision model.
 8. **Vision review.** Hand each packet, with its two captures, to the `ui-review` role (`route_pick.py pick --kind ui-review --level <1-5>`; `review_route.py` for a pull request's UI review) through `delegate`. Prefer a vision-strong model: Codex Terra or Antigravity Carbon (see `delegate`'s model notes). The model answers in the packet's format. When every other family is out of quota, judge the packet with the host model and say in the report that the opinion is same-family.
-9. **Reconcile.** Run `python3 -I scripts/grid_packet.py reconcile --packet <packet> --vision <answer> --author-family <family>`.
+9. **Reconcile.** Run `python3 -I scripts/ui/grid_packet.py reconcile --packet <packet> --vision <answer> --author-family <family>`.
 10. **Combine** as "One verdict" says, then check the lessons below by eye on the grid-on capture.
 
 ## What is measured
@@ -121,7 +121,7 @@ The receipt line gains `grid=<value>`:
 - `unverified`, with the reason and which readings ran: a grid check applies but one of them could not run.
 - `n/a`, with the reason: no capture exists, or the surface has no fixed canvas and no declared grid.
 
-None of these blocks. Grid mode waives no other check: a web run with no browser is still **BLOCKED** for the other web checks (`SKILL.md` step 4).
+None of these blocks. Grid mode waives no other check: a web run with no browser is still **BLOCKED** for the other web checks (`review.md` step 4).
 
 ## The grid on, then off
 
@@ -133,7 +133,7 @@ Four grid tools sit apart from the read-only snippets:
 
 | Tool | What it does |
 | --- | --- |
-| `scripts/grid-overlay.js` | Draws the grid profile over the grid root, and takes it off on the next run. The one snippet that changes the DOM, by a narrow exception: it adds and removes one element carrying `data-fnl-grid` in the review tab, and nothing else |
-| `scripts/grid_pixels.py` | Run with `python3 -I`, on a local PNG capture with the grid off: finds the painted edges, rules and text-block edges with the Python standard library only, measures them against the profile, and cross-checks them with the saved `grid.js` output. Reads its inputs only: no network, no write, bounded image size, JSON out |
-| `scripts/grid_profile.py` | Run with `python3 -I` on the checkout: finds Tailwind, Bootstrap, IBM Carbon or Atlassian tokens and prints the grid profile for one width (base, scale, columns, container, majors). Reads only, never follows a symbolic link, skips dependency folders, bounded, no network |
-| `scripts/grid_packet.py` | Run with `python3 -I`: `build` writes one packet per width for a vision model (both captures by path and hash, the measured findings, the brief and the answer format) into a new folder; `reconcile` merges the model's answer with the measurements (`agree`, `disagree` kept as uncertain, `vision-only`, `measured-only`). Calls no model, no network |
+| `scripts/ui/grid-overlay.js` | Draws the grid profile over the grid root, and takes it off on the next run. The one snippet that changes the DOM, by a narrow exception: it adds and removes one element carrying `data-fnl-grid` in the review tab, and nothing else |
+| `scripts/ui/grid_pixels.py` | Run with `python3 -I`, on a local PNG capture with the grid off: finds the painted edges, rules and text-block edges with the Python standard library only, measures them against the profile, and cross-checks them with the saved `grid.js` output. Reads its inputs only: no network, no write, bounded image size, JSON out |
+| `scripts/ui/grid_profile.py` | Run with `python3 -I` on the checkout: finds Tailwind, Bootstrap, IBM Carbon or Atlassian tokens and prints the grid profile for one width (base, scale, columns, container, majors). Reads only, never follows a symbolic link, skips dependency folders, bounded, no network |
+| `scripts/ui/grid_packet.py` | Run with `python3 -I`: `build` writes one packet per width for a vision model (both captures by path and hash, the measured findings, the brief and the answer format) into a new folder; `reconcile` merges the model's answer with the measurements (`agree`, `disagree` kept as uncertain, `vision-only`, `measured-only`). Calls no model, no network |

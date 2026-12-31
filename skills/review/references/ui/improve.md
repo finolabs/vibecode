@@ -1,6 +1,6 @@
 # Polish a screen
 
-For a screen whose structure and look are sound. **It is the wrong file** when the screen would still look like any other product with every gap, width and badge corrected: return to `SKILL.md` "Choose the route".
+For a screen whose structure and look are sound. **It is the wrong file** when the screen would still look like any other product with every gap, width and badge corrected: return to `review.md` "Choose the route".
 
 Enforcer for every rule here: agent judgment (advisory). A "working default" is practice, not proven by a study. The limits in [change.md](change.md) hold here.
 
@@ -23,7 +23,7 @@ Steps 6 to 10 change the screen, one at a time. After each, render again and loo
 | 4. Find the problems | At most five, from any critique, each with its cost to the user | Each has a cost. With none, stop: "no change". If the structure or look is at fault, take a deeper route |
 | 5. Rank and decide | Rank the facts: decides the task, supports it, reference. Rank the states by the harm of missing them. Run "Keep or drop": keep, demote, merge, move or remove | Every class has a decision, every moved fact a new home, every removed one a reason |
 | 6. Order and split | Put the leading region first and sort its items by harm and deadline, unless they have their own order. Apply the merges and moves, then set column widths. If what leads or its container must change, take New structure | No region wraps ordinary lines beside one with free width |
-| 7. Align | List the few vertical lines needed: outer left and right, column starts, one indent. Set them as `majors` in the grid profile, turn on `scripts/grid-overlay.js` ([grid.md](grid.md)) and move blocks onto them | Each region edge and text start is on a line or has a reason |
+| 7. Align | List the few vertical lines needed: outer left and right, column starts, one indent. Set them as `majors` in the grid profile, turn on `scripts/ui/grid-overlay.js` ([grid.md](grid.md)) and move blocks onto them | Each region edge and text start is on a line or has a reason |
 | 8. Space | Choose one value per role from the product's scale: inside an item, between items, groups and regions, page margin | Values rise with the level |
 | 9. Size | Name the width rule of each group of controls, cards and columns: equal, hug, fill or fixed | Every group follows its one rule |
 | 10. Emphasize | Weaken the neighbours of the leading item first. If that fails, strengthen it by position, weight, tone, space, and a fill last (working default); by size only on a story page | The loudest item of each region is the one that should lead |

@@ -1,6 +1,6 @@
 # New structure
 
-Decides what leads the screen and in which containers, before any colour. Read it when the route in `SKILL.md` is **New structure**. The limits in [change.md](change.md) hold here. Enforcer for every rule here: agent judgment (advisory).
+Decides what leads the screen and in which containers, before any colour. Read it when the route in `review.md` is **New structure**. The limits in [change.md](change.md) hold here. Enforcer for every rule here: agent judgment (advisory).
 
 ## Steps
 

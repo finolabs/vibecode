@@ -1,6 +1,6 @@
 # Posting setup
 
-Detail behind `SKILL.md` "Cannot post". The wrapper interface is in [routing-and-posting.md](routing-and-posting.md) "Post".
+Detail behind [Cannot post](pull-requests.md#cannot-post). The wrapper interface is in [routing-and-posting.md](routing-and-posting.md) "Post".
 
 ## Posting path
 

@@ -1,15 +1,8 @@
----
-name: security-review-gate
-description: Security review for changes that cross a sensitive boundary. Use when a change or pull request adds or alters authentication, authorization, permissions, sharing or tenancy, private or personal data, secrets, untrusted input, payments, or file and network access, and before merging it.
----
-
-# Security review gate
-
-Works beside `review-gate`, which holds the pull request protocol, reviewer independence, the two review rings and finding dispositions; install both (`npx skills add https://github.com/finolabs/vibecode/tree/<release tag> --skill review-gate`).
+# Security review
 
 ## Triggers
 
-Every pull request whose review kinds include security gets a security review: code, instruction and unclassified files; a docs-only pull request, diagram sources included, gets a docs review instead (`review-gate` "Pull requests" rule 7). Inside a pull request's work, a change needs security scrutiny of its own when it touches any of:
+Every pull request whose review kinds include security gets a security review: code, instruction and unclassified files; a docs-only pull request, diagram sources included, gets a docs review instead ([Pull requests](pull-requests.md), rule 7). Inside a pull request's work, a change needs security scrutiny of its own when it touches any of:
 
 - authentication, sessions, tokens or credentials handling;
 - authorization: permissions, roles, grants, tenancy, sharing, scopes;
@@ -24,8 +17,8 @@ Name the triggered boundaries in the receipt. A trigger raises depth to at least
 ## Scope of the review
 
 - **Diff review** covers an exact diff or commit range; **audit** covers an authorized wider scope. Fixing findings or verifying fixes needs its own explicit scope.
-- The reviewer is independent, as `review-gate` says, with the security coverage named in the packet. In `auto`, the host routes the review and any fixes and accepts their evidence.
-- A diff review uses the two rings of `review-gate` "Review scope", with the second ring traced along **trust paths**: every entry point that reaches the changed code (API routes, CLI commands, background jobs, tool calls and model prompts), the authentication and authorization checks on each path, and every store and output the changed code writes (databases, caches, search indexes, logs, exports).
+- The reviewer is independent, as [Code and diff review](code.md#who-reviews) says, with the security coverage named in the packet. In `auto`, the host routes the review and any fixes and accepts their evidence.
+- A diff review uses the two rings of [Review scope](code.md#review-scope), with the second ring traced along **trust paths**: every entry point that reaches the changed code (API routes, CLI commands, background jobs, tool calls and model prompts), the authentication and authorization checks on each path, and every store and output the changed code writes (databases, caches, search indexes, logs, exports).
 - When no trigger matches, the report is short: the trust paths checked and the verdict.
 - Follow the router for code and security: one run with one comment per kind when it prints `dispatch <family> review-kind=<kinds>`, otherwise separate reviewers in parallel.
 
@@ -54,4 +47,4 @@ For every protected resource and action the change touches:
 
 ## Findings
 
-Rate findings against the approved stance (advisory, agent judgment). Medium or higher needs a concrete scenario through a real trust path. A general hypothesis is LOW. An unresolved fact outside the repository is **NEEDS-VALIDATION** and stays open until the owner validates it or explicitly accepts the risk. Follow `review-gate` `references/convergence.md` for blocking in every round, dispositions and verdicts. Use the test level `verify` picks. Record explicit owner approval for accepted risks. On a secret or personal-data leak, stop, tell the owner and keep traces for rotation.
+Rate findings against the approved stance (advisory, agent judgment). Medium or higher needs a concrete scenario through a real trust path. A general hypothesis is LOW. An unresolved fact outside the repository is **NEEDS-VALIDATION** and stays open until the owner validates it or explicitly accepts the risk. Follow [convergence.md](convergence.md) for blocking in every round, dispositions and verdicts. Use the test level `verify` picks. Record explicit owner approval for accepted risks. On a secret or personal-data leak, stop, tell the owner and keep traces for rotation.

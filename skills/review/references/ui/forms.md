@@ -4,7 +4,7 @@ Runs when the change touches a form, or when the user asks to optimise one. Enfo
 
 ## Evidence
 
-Run `scripts/fields.js` first: the ordered fields with name, type, `inputmode`, `autocomplete`, label and required state. It never reads a field's value. Fill fields only with synthetic inputs.
+Run `scripts/ui/fields.js` first: the ordered fields with name, type, `inputmode`, `autocomplete`, label and required state. It never reads a field's value. Fill fields only with synthetic inputs.
 
 ## What to check
 
