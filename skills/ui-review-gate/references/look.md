@@ -4,7 +4,7 @@ Gives a sound structure a look of its own. Read it when the route in `SKILL.md` 
 
 ## Steps
 
-1. **Make the moodboard.** When a screen exists, critique it first: name each part that looks generated, why it does, and what a designer who knows this product would do there. That critique is done when every region is named with those answers or passed as sound. Then take three to five references for type, colour, shape and density; what the user supplied and the brand come first. Open each image and write what makes it good and what you take. For a landing page, slide deck or cover, also take how it opens and paces the story.
+1. **Make the moodboard.** Take three to five references for type, colour, shape and density; what the user supplied and the brand come first. Open each image and write what makes it good and what you take. For a landing page, slide deck or cover, also take how it opens and paces the story.
    Done when type, colour, shape and density each have a choice and its source.
 2. **Name one visual idea.** Write what the content is made of, the mark or colour the brand owns, and what users look at longest. Then say in one sentence how a form from the product's own objects shows a fact. Example: in a water plant's console each tank is a column, and its water line is the stock.
    Done when both answers are no: could another product use it unchanged? Could you remove it without losing information?

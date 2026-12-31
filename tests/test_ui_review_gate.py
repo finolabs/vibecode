@@ -575,7 +575,7 @@ class SnippetRules(unittest.TestCase):
 
     def test_route_files_stay_small(self):
         # improve.md was 8,678 bytes before the routes were split; it must stay below that.
-        for name, limit in (("structure.md", 4500), ("look.md", 4500), ("improve.md", 8677)):
+        for name, limit in (("understand.md", 4000), ("structure.md", 4500), ("look.md", 4500), ("improve.md", 8677)):
             with self.subTest(file=name):
                 self.assertLessEqual(len((SKILL / "references" / name).read_bytes()), limit)
 

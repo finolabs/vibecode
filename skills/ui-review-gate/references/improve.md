@@ -18,17 +18,17 @@ Steps 6 to 10 change the screen, one at a time. After each, render again and loo
 | Step | Do | Done when |
 | --- | --- | --- |
 | 1. Keep the first version | Capture the screen and its empty, error and all-normal states. List what must stay readable at a glance. Keep every later version | Captures and list exist |
-| 2. Name the task | One sentence: who decides what here, and what is an exception. Mark guesses | It tells which block matters most |
+| 2. Name the task | One sentence, from any brief: who decides what here, and what is an exception | It tells which block matters most |
 | 3. Name the regions | List them in reading order; mark the one that leads | One leads, or you say why they are peers |
-| 4. Find the problems | At most five, each with its cost to the user | Each has a cost. With none, stop: "no change". If the structure or look is at fault, take a deeper route |
+| 4. Find the problems | At most five, from any critique, each with its cost to the user | Each has a cost. With none, stop: "no change". If the structure or look is at fault, take a deeper route |
 | 5. Rank and decide | Rank the facts: decides the task, supports it, reference. Rank the states by the harm of missing them. Run "Keep or drop": keep, demote, merge, move or remove | Every class has a decision, every moved fact a new home, every removed one a reason |
 | 6. Order and split | Put the leading region first and sort its items by harm and deadline, unless they have their own order. Apply the merges and moves, then set column widths. If what leads or its container must change, take New structure | No region wraps ordinary lines beside one with free width |
 | 7. Align | List the few vertical lines needed: outer left and right, column starts, one indent. Set them as `majors` in the grid profile, turn on `scripts/grid-overlay.js` ([grid.md](grid.md)) and move blocks onto them | Each region edge and text start is on a line or has a reason |
 | 8. Space | Choose one value per role from the product's scale: inside an item, between items, groups and regions, page margin | Values rise with the level |
 | 9. Size | Name the width rule of each group of controls, cards and columns: equal, hug, fill or fixed | Every group follows its one rule |
 | 10. Emphasize | Weaken the neighbours of the leading item first. If that fails, strengthen it by position, space, weight, size, and a fill last (working default) | The loudest item of each region is the one that should lead |
-| 11. Check the whole | Capture the other widths and the states of step 1. Answer its list from the new captures, without a click | Every answer is there; nothing outside the edit got worse |
-| 12. Choose | Compare all versions side by side, the first included, at the same size and data, if possible judged by someone who did not make them. Deliver the best, not the last; when unsure, the earlier one | You can say what the user gains |
+| 11. Check the whole | Capture the other widths and step 1's states. Answer its list from the new captures, without a click. With a brief, do the last check of [understand.md](understand.md) | Every answer is there; nothing outside the edit got worse |
+| 12. Choose | Compare all versions side by side, the first included, at the same size and data, judged by someone else if possible. Deliver the best, not the last; when unsure, the earlier one | You can say what the user gains |
 
 ## Layout rules
 

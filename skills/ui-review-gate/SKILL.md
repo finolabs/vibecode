@@ -31,7 +31,7 @@ Report only, like `review-gate`: findings with severity, screenshots and an Issu
 
 ## Choose the route
 
-Choose after step 2, from the opened captures and the answers of "Whole screen first". Open only the file of the step you are in.
+Choose after step 2, from the opened captures and the answers of "Whole screen first". To improve or design a screen, first read [understand.md](references/understand.md): the brief on users, goal and situation that decides the route. One named defect skips it. Open only the file of the step you are in.
 
 | State of the screen | Sign | Route |
 | --- | --- | --- |
@@ -42,7 +42,7 @@ Choose after step 2, from the opened captures and the answers of "Whole screen f
 
 - **Check the choice.** Imagine every gap, width and badge corrected. If the screen would still look like any other product, Polish is the wrong route. When the owner calls a version generated, or Polish did not help, the next try takes a deeper route.
 - **Fixed cases.** A named defect or visual finding takes Polish, for that fault only. A landing page, slide deck or cover takes New look, also when it is new: there the look is the point.
-- **Propose.** When the request is to improve or build a screen, give two or three options, each with what it changes, costs and risks, and recommend one. The user or the brief chooses.
+- **Propose.** To improve or build a screen, give two or three options, each with what it changes, costs and risks, and recommend one. The user or the brief chooses.
 
 Done when the report names the route, its sign and who chose it.
 
