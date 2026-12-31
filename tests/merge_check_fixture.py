@@ -423,7 +423,7 @@ def run_cli(data, *extra, files="CHANGELOG.md", base_files=None, base=None, head
         fake.write_text(FAKE_GH.replace("#!/usr/bin/env python3", "#!" + sys.executable).replace("@PR@", json.dumps(json.dumps(data)))
                         .replace("@CONTENTS@", json.dumps(json.dumps(contents))))
         fake.chmod(fake.stat().st_mode | stat.S_IXUSR)
-        env = {"PATH": f"{bin_dir}{os.pathsep}{os.defpath}", "FAKE_FILES": files,
+        env = {"HOME": tmp, "PATH": f"{bin_dir}{os.pathsep}{os.defpath}", "FAKE_FILES": files,
                "FAKE_BASE": BASE if base is None else base, "GIT_CEILING_DIRECTORIES": tmp,
                "FAKE_MODES": modes, "FAKE_OPEN_PRS": json.dumps(open_prs)}
         return subprocess.run([sys.executable, "-I", str(SCRIPT), "7", "--repo", "acme/demo", *extra],

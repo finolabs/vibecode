@@ -4,6 +4,10 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 ## [Unreleased]
 
+### Fixed
+
+- A passing plain or independent merge check now points to `--auto-merge` when auto-merge is on, so agents can check whether to merge without asking.
+
 ## [0.4.8] - 2026-12-31
 
 ### Added
