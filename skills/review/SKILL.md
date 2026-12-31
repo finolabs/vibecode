@@ -1,6 +1,6 @@
 ---
 name: review
-description: Review code, security, UI and docs. Use after a story, before merge, to brief reviewers, resolve findings or decide on re-review, and for sensitive boundaries (auth, permissions, tenancy, private data, secrets, untrusted input, payments, file/network). Review, fix or design apps, pages, slides, artifacts and charts, including accessibility and responsiveness.
+description: Review code, security, UI and docs. Use after a finished story, before merge, to brief a reviewer, resolve findings or assess re-review, for UI changes or sensitive boundaries (auth, permissions, tenancy, private data, secrets, untrusted input, payments, file/network), and to improve or design a screen.
 ---
 
 # Review
