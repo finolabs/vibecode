@@ -9,7 +9,7 @@ from datetime import datetime
 MAX_BYTES = 8 * 1024 * 1024
 NAME = re.compile(r'^[A-Z][A-Z0-9_]{0,63}$')
 # Split the literals so the scanner's own source does not resemble a key or token.
-SENSITIVE = re.compile(r'KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL|SESSIONID|SESSID|'
+SENSITIVE = re.compile(r'KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL|SESSIONID|SESSID|_OTP$|'
                        r'(?:^|_)(?:PASS|PASSWD|PASSPHRASE|AUTH|COOKIE|COOKIES|SESSION|PRIVATE)(?:_|$)', re.I)
 ANSI = re.compile(r'\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\))')
 NON_ASCII = re.compile(r'[^\x00-\x7f]')
@@ -186,13 +186,18 @@ def findings(text, *, allow_format=False, log_metadata=False):
             for match in matches(pattern):
                 add(kind, *match.span())
         private_end = 0
+        end_markers_exhausted = False
         for match in matches(PRIVATE):
             if match.start() < private_end:
                 continue
             end = match.end()
-            if key_body(clean, end):
-                end_match = PRIVATE_END.search(clean, end)
-                end = end_match.end() if end_match else len(clean)
+            # Once the remaining text has no footer, later headers cannot have one either.
+            end_match = None if end_markers_exhausted else PRIVATE_END.search(clean, end)
+            end_markers_exhausted = end_match is None
+            if end_match:
+                end = end_match.end()
+            elif key_body(clean, end):
+                end = len(clean)
             add('private_key', match.start(), end)
             private_end = end
         constants = {m.start(m.lastgroup) for m in SOURCE_CONSTANT.finditer(clean)}
