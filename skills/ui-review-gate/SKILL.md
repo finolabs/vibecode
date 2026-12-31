@@ -59,7 +59,7 @@ A constraint the gate cannot prove is reported as **unverified**, never as kept.
 
 ## Measurements
 
-`scripts/` holds six read-only JavaScript snippets. Each file is one expression: pass it whole to the host's page-evaluation tool and read the JSON. They only read the page: no network call, storage write, navigation or DOM change.
+`scripts/` holds six JavaScript snippets. Each file is one expression: pass it whole to the host's page-evaluation tool and read the JSON. Their own calls, made against the browser's native APIs, only read the page: no network call, storage write, navigation or DOM change. A page that overrides those APIs can run its own code when a snippet calls them.
 
 | Snippet | Returns |
 | --- | --- |

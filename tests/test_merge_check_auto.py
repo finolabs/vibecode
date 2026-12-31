@@ -12,7 +12,7 @@ class AutoMergeFlagTest(unittest.TestCase):
     """--auto-merge: AUTO-MERGE OK only on MERGE OK with the setting on; blocked keeps its own answer."""
 
     def main(self, data, *extra, setting=("on", "project"), receipt=None,
-             families=fam("claude", posted={"codex"}), graph=None,
+             families=fam("claude", posted={"codex"}), graph=None, away=False,
              compare=lambda repo, base, head, number: ([{"filename": "x.py", "status": "modified"}], OLD)):
         data = dict(data, baseRefOid=OLD)
         out = __import__("io").StringIO()
@@ -24,10 +24,11 @@ class AutoMergeFlagTest(unittest.TestCase):
                 patch.object(mc, "compare", side_effect=compare), \
                 patch.object(mc, "required_kinds", return_value=({"code", "security"}, [])), \
                 patch.object(mc, "independent_families", return_value=families), \
-                patch.object(mc, "away_receipt", return_value=False) as away, \
+                patch.object(mc, "away_receipt", return_value=False) as receipts, \
+                patch.object(mc, "away_covered", return_value=away), \
                 patch("sys.stdout", out):
             code = mc.main(["7", "--repo", "acme/demo", *extra])
-        self.away = away
+        self.away = receipts
         return code, out.getvalue(), effective
 
     def test_on_prints_auto_merge_ok_and_off_asks_the_owner(self):
@@ -59,6 +60,19 @@ class AutoMergeFlagTest(unittest.TestCase):
                     self.assertIn("MERGE OK", out)
                     self.assertEqual(note in out, setting[0] == "on")
                     effective.assert_called_once_with("acme/demo")
+
+    def test_note_is_absent_under_a_live_away_lease_that_covers_the_repository(self):
+        for flags in ((), ("--independent",)):
+            with self.subTest(flags=flags):
+                code, out, _ = self.main(pr(), *flags, away=True)
+                self.assertEqual(code, 0, out)
+                self.assertNotIn("note  auto-merge:", out)
+
+    def test_away_covered_asks_for_this_repository_and_reads_an_error_as_no_lease(self):
+        away_lease = __import__("away_lease")
+        with patch.object(away_lease, "covered_lease", side_effect=[{"id": "x"}, None, ValueError("unsafe")]) as lease:
+            self.assertEqual([mc.away_covered("Acme/Demo.git") for _ in range(3)], [True, False, False])
+        self.assertEqual(lease.call_args[0][2], "github.com/acme/demo")
 
     def test_plain_note_is_absent_for_blocked_and_other_modes(self):
         for data, flags, expected in ((pr(comments=[]), (), 1),

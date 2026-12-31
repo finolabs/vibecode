@@ -281,6 +281,7 @@ class IndependentMergeTest(unittest.TestCase):
                  patch.object(mc, "independent_families", return_value=families), \
                  patch.object(mc, "away_receipt", return_value=recorded), \
                  patch.object(mc, "auto_merge_setting", return_value=("on", "project")) as effective, \
+                 patch.object(mc, "away_covered", return_value=False), \
                  contextlib.redirect_stdout(output):
                 self.assertEqual(mc.main(["7", "--repo", "acme/demo", "--independent"]), 0)
             self.assertEqual("receipt: recorded for the away lease" in output.getvalue(), recorded)

@@ -137,6 +137,25 @@ class RulingTest(unittest.TestCase):
             with self.subTest(rulings=rulings):
                 self.assertIsNotNone(self.problem(report("code", "APPROVE", rulings=rulings)))
 
+    def test_a_malformed_ruling_names_its_id_and_fields_and_never_its_text(self):
+        a, b = ruling(self.first, 1), f"{self.first}#B2"
+        for line, named in (
+                (ruling(self.first, 2, "zq"), f"{b} (wrong status)"),
+                (ruling(self.first, 2, severity="zq"), f"{b} (wrong severity)"),
+                (ruling(self.first, 2, disposition="zq"), f"{b} (wrong disposition)"),
+                (ruling(self.first, 2, evidence=""), f"{b} (wrong evidence)"),
+                (ruling(self.first, 2, "zq", "zq", "zq"), f"{b} (wrong status, severity, disposition)"),
+                (f"- {b}: fixed; High; blocking", f"{b} (wrong evidence)"),
+                (f"- {b}: fixed;High; blocking; zq", f"{b} (wrong severity)"),
+                (f"- {b} fixed; High; blocking; zq", f"{b} (wrong id)"),
+                ("- zq: fixed; High; blocking; zq", f"line 2 (wrong id); missing: {b}"),
+                (f"- {self.first}#B02: fixed; High; blocking; zq", f"line 2 (wrong id); missing: {b}"),
+                (a, f"{self.first}#B1 repeated; missing: {b}")):
+            with self.subTest(line=line):
+                problem = self.problem(report("code", "APPROVE", rulings=[a, line]))
+                self.assertEqual(problem, "an item under `### Earlier findings` is malformed or repeated: " + named)
+                self.assertNotIn("zq", problem)
+
     def test_does_not_hold_only_on_a_same_head_retry(self):
         h = History()
         cid = h.add(report("code", "REWORK", HEAD))

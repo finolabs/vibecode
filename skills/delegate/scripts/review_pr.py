@@ -484,8 +484,11 @@ COUNT_ANY = re.compile(r"<!--\s*fnl-review-blocking\b")
 BLOCKER_ITEM = re.compile(r"- B([1-9][0-9]?): \S.*")
 LIST_ITEM = re.compile(r"([-*+]|[0-9]+[.)])( *)$|([-*+]|[0-9]+[.)])( +)")
 UNRESOLVED = ("not fixed", "partly fixed")
-RULING = re.compile(r"- ([1-9][0-9]{0,19})#B([1-9][0-9]?): (fixed|not fixed|partly fixed|does not hold); "
-                    r"(Critical|High|Medium|Low); (blocking|deferrable); (\S.*)")
+STATUSES = ("fixed", "not fixed", "partly fixed", "does not hold")
+SEVERITIES = ("Critical", "High", "Medium", "Low")
+DISPOSITIONS = ("blocking", "deferrable")
+RULING_ID = r"- ([1-9][0-9]{0,19})#B([1-9][0-9]?)"
+RULING = re.compile(rf"{RULING_ID}: ({'|'.join(STATUSES)}); ({'|'.join(SEVERITIES)}); ({'|'.join(DISPOSITIONS)}); (\S.*)")
 RECONCILE = re.compile(r"<!-- fnl-review-reconcile source=([1-9][0-9]{0,19}) blocking=([1-9][0-9]?) -->")
 RECONCILE_ITEM = re.compile(r"- B([1-9][0-9]?): \S.*")
 HEADING = re.compile(r" {0,3}(#{1,3})(?: |$)")
@@ -517,19 +520,24 @@ def list_item(line):
 
 
 def section(body, title):
-    """The top-level list items under every heading `title` (up to 3 leading spaces), up to the next heading of level
+    return [item for _, item in numbered_section(body, title)]
+
+
+def numbered_section(body, title):
+    """(line number below its heading, item) for the top-level list items under every heading `title` (up to 3 leading spaces), up to the next heading of level
     1-3, each as written: any item indented less than 4 columns and less than the open top-level item's content, so
     leading spaces or a tab cannot hide a visible entry while nested explanation stays out (security review B3 of
     PR 530)."""
-    items, inside, column, blank = [], False, None, False
+    items, inside, column, blank, number = [], False, None, False, 0
     for line in body_lines(body):
+        number += 1
         if HEADING.match(line):
-            inside, column = line.strip() == title, None
+            inside, column, number = line.strip() == title, None, 0
         elif inside:
             item = list_item(line)
             indent = len(line.expandtabs(4)) - len(line.expandtabs(4).lstrip(" "))
             if item and item[0] <= 3 and (column is None or item[0] < column):
-                items.append(line.rstrip())
+                items.append((number, line.rstrip()))
                 column = item[1]
             elif not item and line.strip() and blank and column is not None and indent < column:
                 column = None
@@ -586,6 +594,35 @@ def rulings(body):
     return found
 
 
+def ruling_faults(body):
+    """([fault], {readable id}) for the items under `### Earlier findings` that `rulings` cannot read. A fault names the
+    id, else the line below the heading, and the wrong fields, never the report's text."""
+    faults, named = [], set()
+    for number, item in numbered_section(body, "### Earlier findings"):
+        match = re.match(RULING_ID + r"(?![0-9])", item)
+        if not match:
+            faults.append(f"line {number} (wrong id)")
+            continue
+        key, label = (int(match[1]), int(match[2])), f"{match[1]}#B{match[2]}"
+        if key in named:
+            faults.append(f"{label} repeated")
+        named.add(key)
+        if RULING.fullmatch(item):
+            continue
+        rest = item[match.end():]
+        if not rest.startswith(": "):
+            faults.append(f"{label} (wrong id)")
+            continue
+        parts = rest[1:].split(";", 3) + [""] * 3
+        wrong = [name for name, words, part in zip(("status", "severity", "disposition"),
+                                                   (STATUSES, SEVERITIES, DISPOSITIONS), parts)
+                 if part not in {f" {word}" for word in words}]
+        if not re.match(r" \S", parts[3]):
+            wrong.append("evidence")
+        faults.append(f"{label} (wrong {', '.join(wrong)})")
+    return faults, named
+
+
 def rulings_problem(body, head, state, verdict="REWORK"):
     """None when the report at `head` rules exactly the open ids of `state` (`kind_state`), each line valid,
     `does not hold` only for a source at the same head and, for an `APPROVE`, no id left blocking; else a reason
@@ -593,12 +630,12 @@ def rulings_problem(body, head, state, verdict="REWORK"):
     if state["unresolved"]:
         return "an earlier REWORK of this kind has no readable blocker ids; the owner must reconcile it first"
     found = rulings(body)
-    if found is None:
-        return "an item under `### Earlier findings` is malformed or repeated"
+    faults, named = ruling_faults(body) if found is None else ([], found.keys())
     expected = state["open"].keys()
-    if found.keys() != expected:
-        reason = "the rulings under `### Earlier findings` are not exactly the open earlier ids"
-        for label, ids in (("missing", expected - found.keys()), ("extra", found.keys() - expected)):
+    if faults or named != expected:
+        reason = ("an item under `### Earlier findings` is malformed or repeated: " + "; ".join(faults) if faults else
+                  "the rulings under `### Earlier findings` are not exactly the open earlier ids")
+        for label, ids in (("missing", expected - named), ("extra", named - expected)):
             if ids:
                 reason += f"; {label}: " + ", ".join(f"{cid}#B{k}" for cid, k in sorted(ids))
         return reason
