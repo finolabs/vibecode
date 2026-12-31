@@ -32,7 +32,7 @@ A cut keeps each item's state, information needed for a decision, accessible nam
 - **Cards and icons.** Keep a card that groups what belongs together; question one that only decorates. Keep an icon for a control, state or type; question one that only repeats the text beside it, unless it is a state's cue besides colour. Flag sections that take space without adding information.
 - **Numbers.** Question a count, time or tile that no decision uses. A part that does not apply, such as an empty batch bar, can be hidden.
 - **Product representation.** Flag fake browser or device frames and mock product screens that add the appearance of substance without showing it. A clearly labelled mock can explain a concept. A mock presented as proof of a real capability is a Floor defect when the misrepresentation is confirmed.
-- **Hierarchy.** Look for a label above every heading, widely tracked capitals used as default chrome, or one coloured word in a headline drawing attention without adding meaning. A real category, a design-system convention or an emphasis that clarifies meaning can justify the choice.
+- **Hierarchy.** Look for a label above every heading, widely tracked capitals used as default chrome, or one coloured word in a headline drawing attention without adding meaning. On a working screen, look for signs of a presentation: its state as a headline sentence, the next item larger than its row, a small sentence under every title, or large type filling spare room. A real category, a design-system convention or an emphasis that clarifies meaning can justify the choice.
 
 ## Apply by surface
 

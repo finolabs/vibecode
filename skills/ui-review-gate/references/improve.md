@@ -26,14 +26,14 @@ Steps 6 to 10 change the screen, one at a time. After each, render again and loo
 | 7. Align | List the few vertical lines needed: outer left and right, column starts, one indent. Set them as `majors` in the grid profile, turn on `scripts/grid-overlay.js` ([grid.md](grid.md)) and move blocks onto them | Each region edge and text start is on a line or has a reason |
 | 8. Space | Choose one value per role from the product's scale: inside an item, between items, groups and regions, page margin | Values rise with the level |
 | 9. Size | Name the width rule of each group of controls, cards and columns: equal, hug, fill or fixed | Every group follows its one rule |
-| 10. Emphasize | Weaken the neighbours of the leading item first. If that fails, strengthen it by position, space, weight, size, and a fill last (working default) | The loudest item of each region is the one that should lead |
+| 10. Emphasize | Weaken the neighbours of the leading item first. If that fails, strengthen it by position, weight, tone, space, and a fill last (working default); by size only on a story page | The loudest item of each region is the one that should lead |
 | 11. Check the whole | Capture the other widths and step 1's states. Answer its list from the new captures, without a click. With a brief, do the last check of [understand.md](understand.md) | Every answer is there; nothing outside the edit got worse |
 | 12. Choose | Compare all versions side by side, the first included, at the same size and data, judged by someone else if possible. Deliver the best, not the last; when unsure, the earlier one | You can say what the user gains |
 
 ## Layout rules
 
 - **Groups.** Space outside a group is larger than inside, so a heading sits nearer to its own content than to what is above. Start near 2 to 1 between levels, such as 8, 16, 32 (working default). Around a framed card the gap may be smaller than its padding.
-- **Roles.** Same role, same space; a higher level, a larger space. Equal padding on equal things is right; one value at every level hides the groups. Never vary padding for rhythm. Dense tables, calendars and toolbars may use one value.
+- **Roles.** Same role, same space; a higher level, a larger space. One value at every level hides the groups. Never vary padding for rhythm. Dense tables, calendars and toolbars may use one value.
 - **Near misses.** Edges, gaps or widths a few pixels apart look like an error, even when both are on the grid. Make them equal, or a full step of the scale apart (working default).
 - **Text starts.** Regions stacked on one left edge start their text on one line. Header actions end where the content ends; count the scrollbar.
 - **Column split.** Measure the longest ordinary line on each side, give each side room for it, and the spare width to the leading region. Equal parts suit equal content.
