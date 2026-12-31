@@ -342,6 +342,39 @@ class VersionFlowTest(unittest.TestCase):
                                             at="2026-11-02T03:00:00Z"))
             self.assert_gate(0, "AUTO-MERGE OK", 2, ("--auto-merge",))
 
+    def test_independent_holds_a_light_unit_with_an_open_finding_and_records_no_away_receipt(self):
+        self.light_settings()
+        unit = self.repo.unit(2, {"code.py": "unit\n"})
+        unit["statusCheckRollup"] = [{"name": "build", "conclusion": "SUCCESS"}]
+        rework = comment(report("ui", "REWORK", unit["baseRefOid"]), cid=101)
+        code = comment(report("code", "APPROVE", unit["headRefOid"]), at="2026-11-02T02:00:00Z")
+        ruled = comment(report("ui", "APPROVE", unit["headRefOid"], rulings=[ruling(101)]), at="2026-11-02T03:00:00Z")
+        held = "note  light unit: open review findings (ui). The merge needs the owner's go."
+        for lease in (False, True):
+            for preflight in ((), ("--preflight",)):
+                with self.subTest(lease=lease, preflight=preflight), \
+                        patch.object(mc, "independent_families", return_value=fam("claude", posted=("codex",))), \
+                        patch.object(mc, "record_gate") as record, \
+                        patch.object(mc, "away_receipt", return_value=lease) as receipt:
+                    unit["comments"] = [rework, code]
+                    status, out = self.gate(2, "--independent", *preflight)
+                    self.assertEqual(status, 1, out)
+                    self.assertIn(held, out)
+                    self.assertNotIn("MERGE OK", out)
+                    self.assertNotIn("PREFLIGHT OK", out)
+                    self.assertTrue(out.rstrip().endswith("MERGE OWNER ONLY: a light unit has open review findings; "
+                                                          "the owner merges by hand"), out)
+                    receipt.assert_not_called()
+                    self.assertEqual(record.call_count, 0 if preflight else 1)
+
+                    unit["comments"] = [rework, code, ruled]
+                    status, out = self.gate(2, "--independent", *preflight)
+                    self.assertEqual(status, 0, out)
+                    self.assertIn("PREFLIGHT OK" if preflight else "MERGE OK: merge pinned", out)
+                    self.assertNotIn("light unit: open", out)
+                    self.assertEqual(receipt.call_count, 0 if preflight else 1)
+                    self.assertEqual("receipt: recorded" in out, lease and not preflight)
+
     def test_full_units_keep_their_reviews_and_optional_hosted_checks(self):
         import project_store
         self.light_settings()

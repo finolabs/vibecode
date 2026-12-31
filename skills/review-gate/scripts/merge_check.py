@@ -72,6 +72,9 @@ With --independent during a live away lease, MERGE OK also writes a receipt
 (repository, number, head, time) to the lease's private state folder. Since
 0.3.3 afk has one mode and `afk.py check` no longer reads it
 (docs/specs/afk-one-mode.md).
+A light unit with open review findings needs the owner's go: the plain check withholds LIGHT UNIT MERGE OK,
+--auto-merge prints AUTO-MERGE NO, and explicit --independent prints MERGE OWNER ONLY instead of MERGE OK (exit 1, no
+away receipt; also with --preflight).
 With --preflight the plain or independent check keeps its exit codes and
 blockers, prints PREFLIGHT OK on success, and writes no metrics event or receipt.
 
@@ -2701,10 +2704,10 @@ def run_gate(args):
                        and not (args.independent or args.ci_context or args.preflight)
                        and not owner_exception_approval(lines))
         light_held = False
-        if light_merge or (ok and light_level and args.auto_merge):
+        if light_merge or (ok and light_level and args.independent):  # --auto-merge implies --independent
             open_kinds = unit_open_reviews(pr, can_write, history)
             problem = (f"open review findings ({', '.join(open_kinds)})" if open_kinds
-                       else None if args.auto_merge  # the independent check above already judged the reviews
+                       else None if args.independent  # the independent check above already judged the reviews
                        else light_review_problem(pr, can_write, kinds))
             if problem:
                 lines.append(f"note  light unit: {problem}. The merge needs the owner's go.")
@@ -2754,12 +2757,17 @@ def run_gate(args):
         return 4
     # A review that counts only as an owner exception is manual-only evidence: under --independent (the away merge
     # gate) and --auto-merge it is never MERGE OK and records no away receipt (docs/specs/review-scope.md D1 rule 4).
-    owner_only = ok and args.independent and owner_exception_approval(lines)
+    # A light unit held by open findings gets the same answer under explicit --independent.
+    owner_only = None
+    if ok and args.independent and owner_exception_approval(lines):
+        owner_only = "a review counts only as an owner exception; the owner merges by hand"
+    elif light_held and explicit_independent:
+        owner_only = "a light unit has open review findings; the owner merges by hand"
     if ok and args.preflight and not owner_only:
         print("PREFLIGHT OK: run the merge gate again before merging")
         return 0
     if owner_only:
-        print("MERGE OWNER ONLY: a review counts only as an owner exception; the owner merges by hand")
+        print(f"MERGE OWNER ONLY: {owner_only}")
     else:
         print("MERGE OK: merge pinned to the head above" if ok else "MERGE BLOCKED")
     if args.ci_context is None and not args.preflight:
@@ -2768,7 +2776,7 @@ def run_gate(args):
                     gate_mode, pr, can_write)
     if owner_only:
         if args.auto_merge:
-            print("AUTO-MERGE NO: a review counts only as an owner exception; the owner merges by hand")
+            print(f"AUTO-MERGE NO: {owner_only}")
         return 1
     recorded_away = ok and explicit_independent and away_receipt(args.repo, args.number, pr["headRefOid"])
     if recorded_away:

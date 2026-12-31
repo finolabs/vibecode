@@ -68,6 +68,8 @@ The project value is bound to one GitHub repository. Setting it (`on` or `off`) 
 - on, for a light unit with open review findings: names the kinds in a note and prints `AUTO-MERGE NO: ask the owner`, exit 1;
 - a blocked or unknown check keeps its own lines and exit code (1 or 2).
 
+Explicit `--independent` holds such a unit too: it prints the same note and `MERGE OWNER ONLY` instead of `MERGE OK`, exits 1 and records no away receipt.
+
 A plain or independent `MERGE OK` notes when auto-merge is on and directs a rerun with `--auto-merge`, except for light units, a live away lease that covers the repository and recorded away receipts.
 
 The ordinary, deferred and version merge checks require `statusCheckRollup` to be a list of objects before a local or batch receipt can count. A missing or malformed rollup makes the result `UNKNOWN` (exit 2), with or without `--auto-merge`. An empty list means no checks reported.
