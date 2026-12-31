@@ -1274,6 +1274,17 @@ class SharedSandboxTest(SandboxFixture):
         (self.worktree / '.git').write_text(f'gitdir: {self.base}/other/.git/worktrees/task\n')
         self.assert_refused()
 
+    def test_a_start_outside_a_repository_names_no_checkout_and_the_fix(self):
+        self.config()
+        plain = self.base / 'plain'
+        plain.mkdir()
+        self.assert_refused(str(self.bin / 'codex'), 'exec', '-C', str(plain), cause='no checkout')
+        os.chdir(plain)
+        self.assert_refused(cause='no checkout')
+        line = sp.refusal('no checkout')
+        self.assertIn("start the run from inside the repository's checkout", line)
+        self.assertNotIn('doctor', line)
+
     def test_a_worktree_whose_git_folder_is_missing_is_named_and_another_failure_keeps_its_cause(self):
         self.config()
         link = self.worktree / '.git'
