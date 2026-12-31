@@ -151,7 +151,7 @@ checks (a required one must still match), needs at least
 one check that concluded SUCCESS (skipped or neutral checks alone block), and treats a changed-file list it cannot
 read in full as UNKNOWN, never code + security. A blocked or unknown check keeps its own lines and exit
 code and the setting is not read. The answer is advisory: nothing here runs or blocks a merge.
-A plain or independent MERGE OK notes when auto-merge is on and tells the caller to rerun with --auto-merge, except for light units and recorded away receipts.
+A plain or independent MERGE OK notes when auto-merge is on and tells the caller to rerun with --auto-merge, except for light units, a live away lease that covers the repository and recorded away receipts.
 Before AUTO-MERGE OK it prints one `note` per other open pull request into the same base branch (at most 20 read)
 holding a counted approval, not under an owner exception, that this merge may cost its carry, because both change the
 same code or instruction file (docs/specs/review-scope.md Q4); the note is advisory, since that approval's own carry
@@ -2700,13 +2700,15 @@ def run_gate(args):
         light_merge = (ok and light_level and pr.get("isDraft") is False
                        and not (args.independent or args.ci_context or args.preflight)
                        and not owner_exception_approval(lines))
-        if light_merge:
+        light_held = False
+        if light_merge or (ok and light_level and args.auto_merge):
             open_kinds = unit_open_reviews(pr, can_write, history)
             problem = (f"open review findings ({', '.join(open_kinds)})" if open_kinds
+                       else None if args.auto_merge  # the independent check above already judged the reviews
                        else light_review_problem(pr, can_write, kinds))
             if problem:
                 lines.append(f"note  light unit: {problem}. The merge needs the owner's go.")
-                light_merge = False
+                light_merge, light_held = False, True
         note = diagram_note(files_cache[0][0], static_diagrams=static_diagrams) if files_cache else None
         if note:
             lines.append(note)
@@ -2774,7 +2776,7 @@ def run_gate(args):
     if ok and args.auto_merge:
         value, source = auto_merge_setting(args.repo)
         print(f"auto-merge: {value} ({source})")
-        if value != "on":
+        if value != "on" or light_held:
             print("AUTO-MERGE NO: ask the owner")
             return 1
         for note in merge_order_notes(args.repo, args.number, changed_files(), can_write, pr.get("baseRefName"),
@@ -2785,7 +2787,7 @@ def run_gate(args):
         print("LIGHT UNIT MERGE OK: merge into the release branch pinned to the head above without asking")
     if ok and not (args.auto_merge or args.ci_context is not None or args.preflight or light_level or recorded_away):
         value, source = auto_merge_setting(args.repo)
-        if value == "on":
+        if value == "on" and not away_covered(args.repo):
             print(f"note  auto-merge: on ({source}); before asking the owner, run this check again with --auto-merge")
     return 0 if ok else 1
 
@@ -3086,15 +3088,29 @@ def auto_merge_setting(repo):
         return "off", "unknown"
 
 
+def away_target(repo):
+    owner, name = repo.split("/")
+    return "/".join(("github.com", owner.casefold(), name.casefold().removesuffix(".git")))
+
+
+def away_covered(repo):
+    """Whether a live away lease covers this checkout and `repo`, so the away merge gate decides; an error is no lease."""
+    from pathlib import Path
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    try:
+        import away_lease
+        return away_lease.covered_lease(os.getcwd(), time.time(), away_target(repo)) is not None
+    except (ImportError, OSError, ValueError, TypeError):
+        return False
+
+
 def away_receipt(repo, number, head):
     """Record MERGE OK for afk.py during a live away lease; False without one or on any error (never a pass)."""
     from pathlib import Path
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     try:
         import away_lease
-        owner, name = repo.split("/")
-        return away_lease.record_merge_ok("/".join(("github.com", owner.casefold(), name.casefold().removesuffix(".git"))),
-                                          int(number), head, time.time())
+        return away_lease.record_merge_ok(away_target(repo), int(number), head, time.time())
     except (ImportError, OSError, ValueError, TypeError):
         return False
 
