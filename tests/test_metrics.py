@@ -667,11 +667,13 @@ class MetricsTest(unittest.TestCase):
         self.ticket(folder, "notes")
         self.ticket(folder, "77")
         self.ticket(folder, "78")
-        with mock.patch.object(m, "TICKET_PURGE_BOUND", 2):
+        self.ticket(folder, "79")
+        self.ticket(folder, "80")
+        with mock.patch.object(m, "TICKET_PURGE_BOUND", 3):
             removed, complete = m.purge_tickets()
             self.assertFalse(complete)
-            self.assertGreaterEqual(removed, 1)
-            self.assertTrue(set(p.name for p in folder.iterdir()) & {"77", "78"})
+            self.assertGreaterEqual(removed, 2)
+            self.assertTrue(set(p.name for p in folder.iterdir()) & {"77", "78", "79", "80"})
             self.assertEqual(m.purge_tickets()[1], True)
         self.assertEqual([p.name for p in folder.iterdir()], ["notes"])
 
