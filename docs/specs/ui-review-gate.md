@@ -74,11 +74,20 @@ The gate picks modes from the diff and says which it ran: every UI change runs *
 
 Added in 0.4.8. The gate judged each element alone and passed screens whose sum was too much. Now every changed screen gets one pass over the full view before any element finding ([anti-slop.md](../../skills/ui-review-gate/references/anti-slop.md) "Whole screen first"; advisory, agent judgment):
 
-- The reviewer names the user's task and what the screen already does well, then answers what does not serve the task and what must stay readable at a glance. A screen is overloaded when the rest hides the task or the exception, and underbuilt when a glance question needs a click, a guess or memory, groups or controls have no visible boundary, or two states look the same. Either is a Finish note, and Floor only when the user cannot find essential information or the main action. A suggested change is a trim in steps, not a new layout; a cut keeps each item's state and what a decision, access or recovery needs, and a mark that stays is readable without memory.
+- The reviewer names the user's task and what the screen already does well, then answers what does not serve the task and what must stay readable at a glance. A screen is overloaded when the rest hides the task or the exception, and underbuilt when a glance question needs a click, a guess or memory, groups or controls have no visible boundary, or two states look the same. Either is a Finish note, and Floor only when the user cannot find essential information or the main action. In a report-only review a suggested change is a trim in steps, not a new layout; a cut keeps each item's state and what a decision, access or recovery needs, and a mark that stays is readable without memory.
 - State in words and colour is content where users scan for it, normal states included; each fact appears once per view, repeated row actions move off the rows, and a fix names what it removes or adds and what stays readable at a glance.
 - Tiers map to severity: Floor `blocking`, Reflex `high` and never Deferrable while unanswered, Finish `low`.
 - A counting script was tried for 0.4.8 and dropped on 31/12/2026, because it could not tell reliably what the browser paints.
 - Rules that concern only slides, boards and charts live in [charts.md](../../skills/ui-review-gate/references/charts.md).
+
+## Improve a screen
+
+Added in 0.4.9. The gate could judge a screen but did not say how to make it better. [improve.md](../../skills/ui-review-gate/references/improve.md) is the procedure for a request to improve, redesign or build a screen, and for the fix of a visual finding (advisory, agent judgment):
+
+- It keeps the first version, names the task and the leading region, and stops with "no change" when no problem has a cost to the user.
+- It fixes order and columns first, then alignment, spacing by role, sizes by group, and emphasis last. After at most three rounds it delivers the best version, not the last.
+- Which marks stay is decided per class, by what a miss costs the user. A mark is lowered one step at a time and loses its word last.
+- Each visual finding names the target state, what gives way, what must survive and how to check it.
 
 ## Constraints and evidence
 
