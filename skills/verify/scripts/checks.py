@@ -20,7 +20,7 @@ When the repository's local-receipt mode is on, a run of the whole list first re
 head, so the latest full run of that head decides, and a passing run of the whole list on a clean tree whose head did
 not move writes a receipt (repository code, head, list digest) in the private state folder. One such run per
 repository at a time: it holds a private lock file beside the receipt from before the removal until the receipt is
-written or declined, and a second one refuses. With the mode off a run neither writes nor removes a local receipt and
+written or declined, and a second one waits up to 9 minutes for it, then exits 75. With the mode off a run neither writes nor removes a local receipt and
 takes no lock, so a run inside the shared sandbox, which cannot write that folder, still reaches its checks.
 With local receipts enabled, `--baseline <sha>` compares an eligible failure with one run of the same approved
 command in a clean detached checkout of that base. For unittest, every failing test ID at the head must also
@@ -32,9 +32,10 @@ verification receipt, then, when the whole list passed on a clean tree whose hea
 record.py verification receipt for this checkout and head that `ledger.py finish --outcome accepted` requires.
 It edits no file of the
 repository and makes no network call. Exits: 0 passed, 1 a check failed, 2 refused or unknown, 3 invalid list or malformed
-usage input.
+usage input, 75 the wait for another full run ended and no check ran.
 """
 import argparse
+from contextlib import suppress
 import json
 import os
 from pathlib import Path
@@ -73,8 +74,16 @@ DISPATCH = re.compile(r'd[0-9]{8}-[0-9]{6}-[0-9a-f]{4}')  # the ids `ledger.py s
 VERIFICATION = 'state/verification'  # where record.py keeps the receipts `ledger.py finish` reads
 
 
+FULL_RUN_WAIT = 540  # seconds a full run waits for the other one, as verify_claim.py's TOTAL
+FULL_RUN_POLL = 5
+
+
 class Refused(Exception):
     pass
+
+
+class Waited(Exception):
+    """The other full run outlasted the wait: no check ran, so this is neither a failure nor a refusal."""
 
 
 def launch_argv(name, argv, *, max_minutes=None):
@@ -161,9 +170,30 @@ def head(root):
     return out if code == 0 and cl.HEAD.fullmatch(out) else None
 
 
-def clean(root):
+def not_clean(root):
+    """Why the tree is not clean, as counts and the next step with no file name; '' when it is clean."""
     code, out = git(root, 'status', '--porcelain', '--untracked-files=all')
-    return code == 0 and not out.strip()
+    if code:
+        return 'the working tree is not clean (its state could not be read)'
+    lines = out.splitlines()
+    untracked = sum(line.startswith('?? ') for line in lines)
+    return (f'the working tree is not clean (tracked files modified: {len(lines) - untracked}, untracked files: '
+            f'{untracked}; commit them, or write generated files to a git-ignored folder)') if lines else ''
+
+
+def clean(root):
+    return not not_clean(root)
+
+
+def lasted(seconds):
+    return f'{seconds} s' if seconds < 120 else f'{seconds // 60} min'
+
+
+def other_run_time(fd):
+    """How long the lock's holder has run, from the start time it wrote into the lock file."""
+    raw = os.pread(fd, 32, 0)
+    seconds = int(time.time()) - int(raw) if re.fullmatch(rb'[0-9]{1,12}', raw) else -1
+    return lasted(seconds) if seconds >= 0 else 'an unknown time'
 
 
 def repository():
@@ -174,8 +204,9 @@ def repository():
 
 
 def full_run_lock(code):
-    """An open fd holding an exclusive, non-blocking flock on `state/checks-receipts/<code>.lock`, a private
-    regular file owned by this account; Refused when another full run holds it or the file is unsafe."""
+    """An open fd holding an exclusive flock on `state/checks-receipts/<code>.lock`, a private regular file owned by
+    this account that holds the run's start time while it runs. While another full run holds it, wait up to
+    FULL_RUN_WAIT seconds, then raise Waited; Refused at once when the file is unsafe."""
     import data_root as dr
     import fcntl
     import stat
@@ -192,12 +223,26 @@ def full_run_lock(code):
         if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_nlink != 1
                 or info.st_mode & 0o077):
             raise Refused('the full-run lock could not be opened; nothing was run')
-        try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            raise Refused("another full run of this repository's checks is in progress") from None
-        except OSError:
-            raise Refused('the full-run lock could not be taken; nothing was run') from None
+        deadline, said = time.monotonic() + FULL_RUN_WAIT, False
+        while True:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                other = "another full run of this repository's checks"
+                if not said:
+                    print(f'checks: waiting for {other}, which has run {other_run_time(fd)}; waiting up to '
+                          f'{lasted(FULL_RUN_WAIT)}', file=sys.stderr, flush=True)
+                    said = True
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise Waited(f'{other} still runs, for {other_run_time(fd)} so far; no check ran. '
+                                 'Run the same command again.') from None
+                time.sleep(min(FULL_RUN_POLL, remaining))
+            except OSError:
+                raise Refused('the full-run lock could not be taken; nothing was run') from None
+        os.ftruncate(fd, 0)
+        os.pwrite(fd, str(int(time.time())).encode(), 0)
     except BaseException:
         os.close(fd)
         raise
@@ -336,6 +381,8 @@ def run(changed, base, dispatch=None, *, report=None, baseline=None):
     try:
         return run_list(root, code, checks, changed, base, dispatch, mode=mode, report=report, baseline=baseline)
     finally:
+        with suppress(OSError):
+            os.ftruncate(lock, 0)
         os.close(lock)
 
 
@@ -395,7 +442,7 @@ def run_list(root, code, checks, changed, base, dispatch=None, *, mode, report=N
     """Run the plan; `mode` is the local-receipt mode `run` read when it decided whether to take the lock."""
     digest = cl.list_digest(checks)
     start_head = head(root) if not changed else None
-    start_clean = (mode or dispatch) and not changed and clean(root)
+    start_dirt = not_clean(root) if (mode or dispatch) and not changed else ''
     if changed:
         plan, skipped = narrow(checks, base, root)
     else:
@@ -428,7 +475,7 @@ def run_list(root, code, checks, changed, base, dispatch=None, *, mode, report=N
                 write_line(report, f'check {name}: passed per the heavy_run.py pass record.')
                 continue
         if result != 0:
-            if (baseline and start_head and start_clean and 0 < result < 128 and result not in NO_COMPARISON
+            if (baseline and start_head and not start_dirt and 0 < result < 128 and result not in NO_COMPARISON
                     and not artificial_load(argv)
                     and not check_touched(root, argv, comparison_paths(root, baseline, start_head))
                     and failed_at_base(root, code, baseline, name, argv, result, failures, report)):
@@ -455,8 +502,8 @@ def run_list(root, code, checks, changed, base, dispatch=None, *, mode, report=N
         return 0
     end_head = head(root)
     current, reason = cl.checks_for(code, root=root)
-    if not start_clean or not clean(root):
-        why = 'the working tree is not clean'
+    if dirt := start_dirt or not_clean(root):
+        why = dirt
     elif start_head is None or end_head != start_head:
         why = 'the head moved during the run'
     elif reason or cl.list_digest(current) != digest:
@@ -696,6 +743,10 @@ def main(argv=None):
             if not DISPATCH.fullmatch(args.dispatch):
                 raise Refused('invalid dispatch id')
         code = run(args.changed, args.base, args.dispatch, report=report, baseline=args.baseline)
+        return code
+    except Waited as error:
+        print(f'checks: WAIT: {error}', file=sys.stderr)
+        code = 75
         return code
     except Refused as error:
         reason = f'checks: refused: {error}'
