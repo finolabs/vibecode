@@ -1,4 +1,4 @@
-/* ui-review-gate grid overlay. One expression: pass the whole file to the host's page-evaluation tool; run it again
+/* review grid overlay. One expression: pass the whole file to the host's page-evaluation tool; run it again
    to take the grid off. Returns a JSON string.
    Not read-only, by a narrow exception (owner decision Q3, 09/12/2026): it adds one element carrying the attribute
    data-fnl-grid to the review tab's DOM, and its next run removes that element. Nothing else changes: no source file,

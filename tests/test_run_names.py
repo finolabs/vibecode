@@ -92,7 +92,7 @@ class RunNamesTest(unittest.TestCase):
         self.assertIn("never copied from an issue or pull request title", text)
 
     def test_dispatching_skills_point_to_it(self):
-        for skill in ("delegate", "handoff", "review-gate"):
+        for skill in ("delegate", "handoff", "review"):
             text = read("skills", skill, "SKILL.md")
             self.assertIn('`tidy` "Titles"', text, skill)
 

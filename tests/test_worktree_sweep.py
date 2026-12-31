@@ -392,7 +392,7 @@ class SweepTest(unittest.TestCase):
             self.assertNotIn(word, source)
 
     def test_review_gate_copy_matches(self):
-        copy = ROOT / "skills/review-gate/scripts/worktree_sweep.py"
+        copy = ROOT / "skills/review/scripts/worktree_sweep.py"
         self.assertEqual(copy.read_bytes(), SWEEP.read_bytes())
 
 

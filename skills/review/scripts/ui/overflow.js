@@ -1,4 +1,4 @@
-/* ui-review-gate overflow snippet. One expression: pass the whole file to the host's page-evaluation tool.
+/* review overflow snippet. One expression: pass the whole file to the host's page-evaluation tool.
    Read-only: no network, no storage, no navigation, no DOM change. Returns a JSON string.
    Reports whether the document scrolls sideways at the current width, the outermost elements that reach past
    the viewport, and the regions that scroll sideways inside themselves (allowed only for content that needs a

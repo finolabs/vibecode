@@ -1,4 +1,4 @@
-/* ui-review-gate clearance snippet. One expression: pass the whole file to the host's page-evaluation tool.
+/* review clearance snippet. One expression: pass the whole file to the host's page-evaluation tool.
    Read-only: no network, no storage, no navigation, no DOM change. Returns a JSON string.
    Measures how far each emphasis fill (an element whose own background colour differs from what is behind it:
    a highlight, tile, badge or emphasised row) stays from the rules and dividers around it (visible border

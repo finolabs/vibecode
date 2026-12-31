@@ -1193,7 +1193,7 @@ def resolve_reviews(author, text, quota_lines, *, lane=False, kinds=("code", "se
         return all(states[family] == "out" for family in reachable)
 
     def choose(kind):
-        # A ui review (ui-review-gate) goes to its own role's owner when that family is available, else it is
+        # A ui review (review) goes to its own role's owner when that family is available, else it is
         # routed as a code review (owner decision, 28/11/2026).
         # A docs review (docs/specs/review-kinds.md decision 5) works the same way with the docs-review role.
         if kind in ("ui", "docs"):
@@ -1872,9 +1872,9 @@ def kind_list(value):
 
 
 def version_gate():
-    """Load the gate beside this script or in the review-gate skill of this installation."""
+    """Load the gate beside this script or in the review skill of this installation."""
     here = Path(__file__).resolve().parent
-    for folder in (here, here.parent.parent / "review-gate" / "scripts", here.parent / "skills/review-gate/scripts"):
+    for folder in (here, here.parent.parent / "review" / "scripts", here.parent / "skills/review/scripts"):
         if (folder / "merge_check.py").is_file():
             sys.path.insert(0, str(folder))
             try:

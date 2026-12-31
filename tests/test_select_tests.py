@@ -519,7 +519,7 @@ class SelectTestsTest(unittest.TestCase):
             select_tests.selected_at(self.repo, 'c' * 40, ['scripts/alpha.py'])
 
     def test_skill_copy_matches(self):
-        for copy in (ROOT / 'skills/verify/scripts/select_tests.py', ROOT / 'skills/review-gate/scripts/select_tests.py'):
+        for copy in (ROOT / 'skills/verify/scripts/select_tests.py', ROOT / 'skills/review/scripts/select_tests.py'):
             self.assertEqual(copy.read_bytes(), SCRIPT.read_bytes())
 
 

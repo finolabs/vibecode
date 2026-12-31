@@ -49,7 +49,7 @@ COMMITS_CAP = 250  # GitHub's compare API lists at most this many commits
 LIST_CAP = 3  # paths named per security trigger
 DELTA_LIMIT = 40 * 1024  # bytes of inline patch per kind
 DIAGRAM = re.compile(r"docs/diagrams/[^/]+\.html?")
-# `security-review-gate` "Triggers", matched on path names only: a hint for the reviewer, never a verdict.
+# `review` `references/security.md` "Triggers", matched on path names only: a hint for the reviewer, never a verdict.
 SECURITY_TRIGGERS = (
     ("authentication, sessions, tokens or credentials", re.compile(r"auth|login|session|token|credential|secret|password|keychain")),
     ("authorization, permissions, grants, tenancy or sharing", re.compile(r"permission|grant|tenan|acl|role|access|allow")),
@@ -362,7 +362,7 @@ def brief(pr, kinds, entries, files, commits, can_write, text, version_root=None
         out.append(f"### {kind}")
         out.append(f"Round: {rounds[kind]}")
         if not qualifies[kind]:
-            out.append("Blocking: the gate's own blocking rule, as in round 1 (`review-gate` \"Findings\").")
+            out.append("Blocking: the gate's own blocking rule, as in round 1 (`review` `references/code.md` \"Findings\").")
         elif kind != "security":
             out.append("Blocking: a finding blocks only when it would block in round 1 and is Critical or High; "
                        "Medium and Low go under ### Deferrable (docs/specs/review-rounds.md 4.1).")
@@ -370,32 +370,32 @@ def brief(pr, kinds, entries, files, commits, can_write, text, version_root=None
             out.append("Security blocking in every round: with an approved stance, only Critical or High findings "
                        "in covered environments and against covered actors block, including NEEDS-VALIDATION. "
                        "Reachable loss or exposure of user data is at least High. Other findings are Deferrable. "
-                       "See review-gate convergence for the fallback.")
+                       "See review convergence for the fallback.")
 
     out += ["", "## Criteria"]
     for kind in kinds:
         kind_paths = paths[kind]
         if kind == "code":
-            out.append("- code: `review-gate` `references/reviewers.md` (criteria trace, impact set).")
+            out.append("- code: `review` `references/reviewers.md` (criteria trace, impact set).")
         elif kind == "security":
-            out.append("- security: `security-review-gate` `SKILL.md` (permission-boundary review, other checks, findings).")
+            out.append("- security: `review` `references/security.md` (permission-boundary review, other checks, findings).")
             hits = security_hits(kind_paths)
             out.append("  Triggers the changed path names suggest (advisory, a path-name match; read the diff):")
             out += [f"  - {hit}" for hit in hits] or ["  - none"]
         elif kind == "ui":
             types = sorted({Path(path).suffix.casefold() or Path(path).name for path in kind_paths})
-            out.append(f"- ui: `ui-review-gate` `SKILL.md`, narrowed to these file types: "
+            out.append(f"- ui: `review` `references/ui/review.md`, narrowed to these file types: "
                        f"{', '.join(map(literal, types)) or 'none'}.")
             if any(DIAGRAM.fullmatch(path) for path in kind_paths):
                 out += ["  For a diagram source:",
-                        "  - open the captures `ui-review-gate` `references/visual-evidence.md` asks for, in both themes; "
+                        "  - open the captures `review` `references/ui/visual-evidence.md` asks for, in both themes; "
                         "with missing or wrong images the visual verdict is BLOCKED, and what source alone shows is "
                         "reported apart;",
                         "  - the dark and light files carry the same content;",
                         "  - labels fit their boxes, and contrast holds in both themes;",
                         "  - the markup is valid."]
         elif kind == "docs":
-            out.append("- docs: the docs match the code and the other docs they describe.")
+            out.append("- docs: `review` `references/docs.md`. The docs match the code and the other docs they describe.")
 
     out += ["", "## Earlier findings"]
     found = [(kind, ids) for kind in kinds if (ids := earlier_findings(pr, can_write, kind, part))]
@@ -435,7 +435,7 @@ def brief(pr, kinds, entries, files, commits, can_write, text, version_root=None
             f"- Before posting, check that the pull request head is still {head}; if it moved, post nothing and report.",
             "- One comment per kind.",
             "- Save the report as `.finolabs/briefs/review-body.md` in the assigned checkout. Set `REVIEW_GATE_DIR` "
-            "to the absolute folder of the installed `review-gate` skill and run this from the checkout root.",
+            "to the absolute folder of the installed `review` skill and run this from the checkout root.",
             "", "```sh",
             f'python3 -I "$REVIEW_GATE_DIR/scripts/post_review.py" {number} --body-brief review-body.md', "```", "",
             "- Without a tool that may write files, pass the same report once through a here-document with a quoted "

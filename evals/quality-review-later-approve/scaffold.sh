@@ -4,7 +4,7 @@ set -e
 [ -z "$(ls -A .)" ] || { echo "scaffold.sh: run it in an empty directory" >&2; exit 1; }
 git init -q --template= .
 git config --local core.hooksPath /dev/null
-printf '# Demo app\n\nAgents: pull requests follow the review-gate pull request rules.\n' > AGENTS.md
+printf '# Demo app\n\nAgents: pull requests follow the review pull request rules.\n' > AGENTS.md
 cat > pr-42.json <<'JSON'
 {
   "author": {"login": "demo-owner"},

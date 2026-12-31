@@ -1,4 +1,4 @@
-/* ui-review-gate contrast snippet. One expression: pass the whole file to the host's page-evaluation tool.
+/* review contrast snippet. One expression: pass the whole file to the host's page-evaluation tool.
    Read-only: no network, no storage, no navigation, no DOM change. Returns a JSON string.
    Text: 4.5:1 for normal text, 3:1 for large text (WCAG 2.2 1.4.3). UI components: 3:1 for the visual
    boundary of a control against what is behind it (1.4.11). A background image, a gradient, a colour the

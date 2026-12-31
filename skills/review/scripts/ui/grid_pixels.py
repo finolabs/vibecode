@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""ui-review-gate screenshot analyser: find the painted edges in a PNG capture and measure them against the grid.
+"""review screenshot analyser: find the painted edges in a PNG capture and measure them against the grid.
 
 Usage:
   python3 -I grid_pixels.py --png <capture.png> --grid <grid.js output.json>

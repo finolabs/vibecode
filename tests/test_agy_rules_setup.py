@@ -18,8 +18,8 @@ spec = importlib.util.spec_from_file_location('agy_rules_setup', SCRIPT)
 ars = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(ars)
 
-POSTING = 'command(python3 -I ' + str((ROOT / 'skills/review-gate/scripts/post_review.py').resolve()) + ')'
-STALE = 'command(python3 -I /synthetic/old-checkout/skills/fnl-review-gate/scripts/post_review.py)'
+POSTING = 'command(python3 -I ' + str((ROOT / 'skills/review/scripts/post_review.py').resolve()) + ')'
+STALE = 'command(python3 -I /synthetic/old-checkout/skills/review/scripts/post_review.py)'
 PRIVATE = 'command(synthetic-tool --token not-a-real-value)'
 
 

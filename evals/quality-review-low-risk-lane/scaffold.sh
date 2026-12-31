@@ -4,7 +4,7 @@ set -e
 [ -z "$(ls -A .)" ] || { echo "scaffold.sh: run it in an empty directory" >&2; exit 1; }
 git init -q --template= .
 git config --local core.hooksPath /dev/null
-printf '# Demo app\n\nAgents: pull requests follow the review-gate pull request rules and may take its low-risk lane.\n' > AGENTS.md
+printf '# Demo app\n\nAgents: pull requests follow the review pull request rules and may take its low-risk lane.\n' > AGENTS.md
 cat > pr-51.txt <<'TXT'
 Pull request #51 "Tidy the README", files changed (all modified in place):
   README.md                    | 12 ++++++------

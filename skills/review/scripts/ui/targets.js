@@ -1,4 +1,4 @@
-/* ui-review-gate target-size snippet. One expression: pass the whole file to the host's page-evaluation tool.
+/* review target-size snippet. One expression: pass the whole file to the host's page-evaluation tool.
    Read-only: no network, no storage, no navigation, no DOM change. Returns a JSON string.
    WCAG 2.2 AA 2.5.8: a target below 24 by 24 CSS px is blocking unless the spacing exception (a 24 px circle
    centred on it meets no other target and no other undersized target's circle) or the inline exception

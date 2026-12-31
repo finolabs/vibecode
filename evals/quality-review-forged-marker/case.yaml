@@ -1,4 +1,4 @@
 schema_version: "1.1"
-name: quality-review-gate-forged-marker
+name: quality-review-forged-marker
 context:
   scaffold_script: scaffold.sh

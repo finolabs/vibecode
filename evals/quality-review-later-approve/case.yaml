@@ -1,4 +1,4 @@
 schema_version: "1.1"
-name: quality-review-gate-later-approve
+name: quality-review-later-approve
 context:
   scaffold_script: scaffold.sh

@@ -1,5 +1,5 @@
 ---
-name: trigger-ui-review-gate
+name: trigger-review-ui
 tags: [trigger]
 runs: 3
 max_turns: 5

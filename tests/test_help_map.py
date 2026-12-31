@@ -15,10 +15,11 @@ class HelpMapTest(unittest.TestCase):
         self.text = MAP.read_text(encoding="utf-8")
 
     def test_every_script_name_is_listed_with_an_existing_path(self):
-        scripts = sorted(list((ROOT / "scripts").iterdir()) + list((ROOT / "skills").glob("*/scripts/*")))
+        scripts = sorted(list((ROOT / "scripts").iterdir()) + [path for folder in (ROOT / "skills").glob("*/scripts") for path in folder.rglob("*")
+                          if "__pycache__" not in path.parts])
         names = {path.name for path in scripts if path.is_file() and not path.name.startswith(".")
                  and path != ROOT / LOCAL_RELEASE_CHECK}
-        listed = re.findall(r"^\| `((?:scripts|skills/[a-z][a-z-]*/scripts)/([^`/]+))` \|", self.text, re.M)
+        listed = re.findall(r"^\| `((?:scripts|skills/[a-z][a-z-]*/scripts(?:/ui)?)/([^`/]+))` \|", self.text, re.M)
         for path, _ in listed:
             self.assertTrue((ROOT / path).is_file(), f"map lists {path}, which does not exist")
         listed_names = [name for _, name in listed]
@@ -47,12 +48,13 @@ class HelpMapTest(unittest.TestCase):
             self.assertIn(needed, rows[0])
 
     def test_new_skills_are_in_the_skill_table(self):
-        for name in ("help", "afk", "shape", "tidy"):
+        for name in ("help", "afk", "shape", "tidy", "review"):
             self.assertRegex(self.text, rf"(?m)^\| `{name}` \|")
 
     def test_renamed_skills_use_their_new_names(self):
         # autopilot became afk and session-hygiene became tidy; neither keeps an alias (0.4.0).
-        for gone in ("autopilot", "session-hygiene", "ask", "brb", "gtg", "pause", "restore-point"):
+        for gone in ("autopilot", "session-hygiene", "ask", "brb", "gtg", "pause", "restore-point",
+                     "review-gate", "security-review-gate", "ui-review-gate"):
             self.assertNotRegex(self.text, rf"(?m)^\| `{gone}` \|")
         self.assertNotIn("autopilot.py", self.text)
 

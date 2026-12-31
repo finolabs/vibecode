@@ -601,7 +601,7 @@ class ChecksRunTest(unittest.TestCase):
         self.assertTrue(self.receipt().is_file())
         self.assertEqual(self.git('worktree', 'list', '--porcelain').count('worktree '), 1)
         self.git('remote', 'add', 'origin', 'https://github.com/acme/demo.git')
-        merge_check = load('merge_check_for_baseline', ROOT / 'skills/review-gate/scripts/merge_check.py')
+        merge_check = load('merge_check_for_baseline', ROOT / 'skills/review/scripts/merge_check.py')
         head = self.git('rev-parse', 'HEAD')
         self.assertEqual(merge_check.local_receipt(head, 'acme/demo', base=base),
                          (True, '1 check failed before (lint)'))
@@ -709,7 +709,7 @@ class Alpha(unittest.TestCase):
         self.git('remote', 'add', 'origin', 'https://github.com/acme/demo.git')
         self.assertEqual(self.run_cli(self.module(), 'run')[0], 0)
         self.assertTrue(self.receipt().exists())
-        merge_check = load('merge_check_for_rerun', ROOT / 'skills/review-gate/scripts/merge_check.py')
+        merge_check = load('merge_check_for_rerun', ROOT / 'skills/review/scripts/merge_check.py')
         head = self.git('rev-parse', 'HEAD')
         self.assertEqual(merge_check.local_receipt(head, 'acme/demo'), (True, 'matches'))
         flag.write_text('x\n')

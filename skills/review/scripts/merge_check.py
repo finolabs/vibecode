@@ -2,13 +2,13 @@
 """Merge check for a GitHub pull request under the review gate.
 
 Reads the pull request with `gh` and applies "Pull requests" rules 4 and 7 of
-`review-gate`: it computes the review kinds the pull request needs from its
+`review`: it computes the review kinds the pull request needs from its
 changed files (docs/specs/review-kinds.md), and for the current head the latest
 unedited `fnl-review` marker of each required kind from an author with write
 access must be APPROVE; a pull request from an author without write access also
 needs an owner's approving review on the head; checks must pass. When the
 pull request's base commit has adopted the gate (its `CLAUDE.md` or
-`AGENTS.md` has a `## Agent skills` section naming `review-gate` or its older name), the body
+`AGENTS.md` has a `## Agent skills` section naming `review` with finolabs-vibecode, or a legacy gate name), the body
 must also carry one router marker line, whose `add=` suffix (or older `ui=yes`)
 may add review kinds but never removes one. Prints one line per condition and exits 0 when the
 merge may go ahead, 1 when it is blocked, 2 when it cannot tell.
@@ -113,7 +113,7 @@ has one mode since 0.3.3, docs/specs/afk-one-mode.md).
 Outside a lease, current-head markers from the author's own family count only
 when the canonical host config's `## Reviews` section records
 `- Same-family security fallback: yes (YYYY-MM-DD)` (set in setup; owner decision
-17/11/2026, `review-gate` "Who reviews") and all of these hold
+17/11/2026, `review` "Who reviews") and all of these hold
 (docs/specs/afk-per-project.md D): <family> is one of the author families; every other present
 family has positive evidence of being out from replies its programs give during this command
 (quota_probe.live_evidence and live_out: a reading for every configured install with a pool its
@@ -221,10 +221,12 @@ TRIGGERS = ("none", "contract", "security", "privacy", "permission", "migration"
 ROUTER = re.compile(r"<!-- fnl-router depth=(%s) trigger=(%s)(?: ui=(yes|no))?(?: add=((?:%s)(?:,(?:%s))*))? -->"
                     % ("|".join(DEPTHS), "|".join(TRIGGERS), "|".join(KIND_ORDER), "|".join(KIND_ORDER)))
 ADOPTION_FILES = ("CLAUDE.md", "AGENTS.md")
-ADOPTION_TOKEN = re.compile(r"(?<![\w-])(?:fnl-)?review-gate(?![\w-])")  # the older fnl- name still adopts
+ADOPTION_TOKEN = re.compile(r"(?<![\w-])(?:fnl-)?review-gate(?![\w-])")
 # Until 29/11/2026 naming `ui-review-gate` there opted in to the UI review marker; the floor now asks for a UI review
 # from the changed files (docs/specs/review-kinds.md decision 4), and this token is no longer read by the check.
 UI_ADOPTION_TOKEN = re.compile(r"(?<![\w-])ui-review-gate(?![\w-])")
+REVIEW_TOKEN = re.compile(r"(?<!`)`review`(?!`)")
+PLUGIN_TOKEN = re.compile(r"(?<![\w-])finolabs-vibecode(?![\w-])", re.I)
 ADOPTION_CAP = 256 * 1024  # maximum size in bytes of one adoption file
 SHA = re.compile(r"[0-9a-f]{40}")
 
@@ -591,17 +593,24 @@ def catalog_pin_only(base_text, head_text):
 
 
 def adopts(text, token=ADOPTION_TOKEN):
-    """True when a `## Agent skills` section of an agent context file names `review-gate` (or, with
-    `UI_ADOPTION_TOKEN`, `ui-review-gate`)."""
-    inside = fenced = False
+    """Check each Agent skills section independently, preserving legacy token matching."""
+    inside = fenced = named = plugin_named = False
     for line in text.splitlines():
         if re.match(r" {0,3}(```|~~~)", line):
             fenced = not fenced
         elif not fenced and re.match(r"#{1,2}(\s|$)", line):
             inside = line.rstrip() == "## Agent skills"
+            named = plugin_named = False
             continue
-        if inside and token.search(line):
+        if not inside:
+            continue
+        if token.search(line):
             return True
+        if token is ADOPTION_TOKEN and not fenced:
+            named = named or bool(REVIEW_TOKEN.search(line))
+            plugin_named = plugin_named or bool(PLUGIN_TOKEN.search(line))
+            if named and plugin_named:
+                return True
     return False
 
 

@@ -1,4 +1,4 @@
-"""Tests for skills/review-gate/scripts/merge_check.py: --independent."""
+"""Tests for skills/review/scripts/merge_check.py: --independent."""
 
 import json
 import sys

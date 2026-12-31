@@ -129,7 +129,7 @@ class CheckupTest(unittest.TestCase):
 
     def test_antigravity_posting_rule_to_a_moved_script_is_reported_without_paths(self):
         """A `post_review.py` allow-rule from before a rename points at nothing (owner, 28/11/2026): report only."""
-        stale = self.base / "old-checkout/skills/fnl-review-gate/scripts/post_review.py"
+        stale = self.base / "old-checkout/skills/review/scripts/post_review.py"
         secret_rule = "command(python3 -I /synthetic/private/tool.py)"
         settings = self.agy_rules(f"command(python3 -I {stale})", secret_rule, "command(git status)")
         before = settings.read_bytes()
@@ -138,13 +138,27 @@ class CheckupTest(unittest.TestCase):
         self.assertEqual(row["reason"], "1 post_review.py rule points to no script of this install; "
                          "/setup project, review posting, replaces it")
         text = self.run_check()
-        for leaked in (str(stale), "fnl-review-gate", "/synthetic/private", "git status"):
+        for leaked in (str(stale), "/synthetic/private", "git status"):
             self.assertNotIn(leaked, text)
         self.assertNotIn("/", row["reason"].replace("/setup", ""))
         self.assertEqual(settings.read_bytes(), before)
 
+    def test_doctor_previews_moved_review_script_paths_without_writing(self):
+        old = "skills/review-gate/scripts/"
+        settings = self.agy_rules(f"command(python3 -I /synthetic/old/{old}post_review.py extra-argument)")
+        before = settings.read_bytes()
+        rows = checkup.review_path_evidence(
+            f"## Reviews\n- Check: /synthetic/old/{old}merge_check.py extra-argument",
+            [("Antigravity settings", settings)],
+        )
+        self.assertEqual([row["reason"] for row in rows], [
+            "host config line 2: use skills/review/scripts/merge_check.py; offer after approval",
+            "Antigravity settings allow rule 1: use skills/review/scripts/post_review.py; offer after approval",
+        ])
+        self.assertEqual(settings.read_bytes(), before)
+
     def test_antigravity_posting_rule_to_this_install_is_ok(self):
-        current = (ROOT / "skills/review-gate/scripts/post_review.py").resolve()
+        current = (ROOT / "skills/review/scripts/post_review.py").resolve()
         self.agy_rules(f"command(python3 -I {current})", f"command(python3 -I {self.base}/gone/post_review.py)")
         [row] = self.posting_rows()
         self.assertEqual((row["status"], row["reason"]),
@@ -786,7 +800,9 @@ class CheckupTest(unittest.TestCase):
     def test_renamed_names_cover_every_removed_alias(self):
         # The fnl- aliases were removed in 0.3.2; every older name still maps to the skill files must use.
         self.assertEqual(list((ROOT / "skills").glob("fnl-*")), [])
-        self.assertEqual(len(checkup.RENAMED), 32)
+        self.assertEqual(len(checkup.RENAMED), 35)
+        for old in ("review-gate", "security-review-gate", "ui-review-gate"):
+            self.assertEqual(checkup.RENAMED[old], "review")
         self.assertTrue({"fnl-setup", "fnl-ask", "fnl-gtg", "session-hygiene", "autopilot", "brb"} <= set(checkup.RENAMED))
         # Skills removed in 0.4.0 have no successor; plain ask and pause stay out as everyday words.
         for gone in ("gtg", "restore-point", "fnl-gtg", "fnl-pause", "fnl-restore-point"):
@@ -1477,7 +1493,7 @@ class CheckupTest(unittest.TestCase):
         self.assertEqual(self.setup_item("review adoption")["status"], "ok")
 
     def test_review_posting_authority_requires_the_clause_in_agent_skills(self):
-        adoption = 'Pull requests follow `review-gate` "Pull requests"'
+        adoption = 'Pull requests follow `review` "Pull requests"'
         clause = "reviewers may post code, security, docs and UI reviews"
         for suffix, expected in (
             (".\n", "missing"),
@@ -1485,14 +1501,14 @@ class CheckupTest(unittest.TestCase):
             (f"; {clause}.\n", "ok"),
         ):
             with self.subTest(expected=expected, suffix=suffix):
-                self.write(self.repo / "AGENTS.md", f"## Agent skills\n\n{adoption}{suffix}")
+                self.write(self.repo / "AGENTS.md", f"## Agent skills\n\nUses finolabs-vibecode.\n{adoption}{suffix}")
                 rows = {row["check"]: row["status"] for row in self.data()["setup"]}
                 self.assertEqual(rows["review adoption"], "ok")
                 self.assertEqual(rows.get("review posting authority"), expected)
 
     def test_repo_adoption_and_user_instruction_pointers(self):
-        self.write(self.repo / "CLAUDE.md", "## Agent skills\n\n"
-                   "Pull requests follow `review-gate` \"Pull requests\".\n")
+        self.write(self.repo / "CLAUDE.md", "## Agent skills\n\nUses finolabs-vibecode.\n"
+                   "Pull requests follow `review` \"Pull requests\".\n")
         self.assertEqual(self.setup_item("agent skills")["status"], "ok")
         self.assertEqual(self.setup_item("review adoption")["status"], "ok")
         custom = self.base / "custom-codex"

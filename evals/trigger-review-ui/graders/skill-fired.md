@@ -1,8 +1,8 @@
 ---
 type: tool_used
 tool: Skill
-input_match: '"skill"\s*:\s*"(?:[\w-]+:)?ui-review-gate"'
+input_match: '"skill"\s*:\s*"(?:[\w-]+:)?review"'
 min: 1
 ---
 
-The `ui-review-gate` skill is invoked.
+The `review` skill is invoked.

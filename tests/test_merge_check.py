@@ -1,4 +1,4 @@
-"""Tests for skills/review-gate/scripts/merge_check.py: verdicts, checks, owner approval and the CLI."""
+"""Tests for skills/review/scripts/merge_check.py: verdicts, checks, owner approval and the CLI."""
 
 import io
 import json

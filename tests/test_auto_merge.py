@@ -1,4 +1,4 @@
-"""Tests for skills/review-gate/scripts/auto_merge.py and the user-scope line in review_config.py."""
+"""Tests for skills/review/scripts/auto_merge.py and the user-scope line in review_config.py."""
 
 import datetime
 import hashlib
@@ -17,7 +17,7 @@ from unittest import mock
 from tests.data_root_fixture import account
 
 ROOT = Path(__file__).resolve().parents[1]
-SCRIPTS = ROOT / "skills/review-gate/scripts"
+SCRIPTS = ROOT / "skills/review/scripts"
 sys.path.insert(0, str(SCRIPTS))
 sys.dont_write_bytecode = True
 

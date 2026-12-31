@@ -362,7 +362,7 @@ from unittest import mock
 
 from tests.data_root_fixture import account
 
-SCRIPT = Path(__file__).resolve().parents[1] / "skills/review-gate/scripts/auto_merge.py"
+SCRIPT = Path(__file__).resolve().parents[1] / "skills/review/scripts/auto_merge.py"
 
 
 class E2c1AutoMergeRead(unittest.TestCase):

@@ -1,4 +1,4 @@
-/* ui-review-gate grid snippet. One expression: pass the whole file to the host's page-evaluation tool.
+/* review grid snippet. One expression: pass the whole file to the host's page-evaluation tool.
    Read-only: no network, no storage, no navigation, no DOM change. Returns a JSON string.
    Reads the grid profile from the optional global __fnlGrid = { root, base, majors, margin, lineStep } (see
    references/grid.md); without it: the document root, base 8, no majors, margin 0, line step 4.

@@ -69,13 +69,13 @@ NAME = re.compile(r"^fnl-[a-z][a-z-]{0,39}\Z")  # skill names stored before 0.2.
 SKILLS = ("advisor", "afk", "brief-review", "coding-router",
           "commit-messages", "delegate", "handoff", "help", "open-source-review",
           "plugin-packaging",
-          "review-gate", "security-review-gate", "setup", "shape", "status", "tidy",
-          "ui-review-gate", "update", "verify", "versioning")
+          "review", "setup", "shape", "status", "tidy", "update", "verify", "versioning")
 # Skills renamed in 0.2.5 after the prefix drop (and the verification alias removed in 0.3.1), and `checks`, renamed `verify` in 0.4.0:
 # the older name, typed, called or in a stored line, counts as the new one.
 RENAMED = {"autopilot": "afk", "session-hygiene": "tidy", "verification": "verify", "checks": "verify"}
-# Skills and aliases removed in 0.4.0: a new line never holds one; a line stored before then keeps its own name.
-RETIRED = ("ask", "brb", "gtg", "pause", "restore-point")
+# Retired skills and aliases: new records refuse them; stored records keep their original labels.
+RETIRED = ("ask", "brb", "gtg", "pause", "restore-point",
+           "review-gate", "security-review-gate", "ui-review-gate")
 # The plugin's agent names: a closed set. They lost the `fnl-` prefix in 0.3.2; a stored older name counts as the new one.
 AGENTS = ("reviewer", "security-reviewer")
 # Agents retired in 0.4.0 (navigator, folded into `/advisor goal`): a new line never holds one; a stored line keeps it.

@@ -10,7 +10,7 @@ body:
     id: skill
     attributes:
       label: Skill
-      placeholder: "review-gate"
+      placeholder: "review"
     validations:
       required: true
   - type: input

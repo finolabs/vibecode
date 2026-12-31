@@ -1,4 +1,4 @@
-"""The ui-review-gate snippets give known answers on a fixed fixture, read the page only, and the skill stays self-contained.
+"""The review snippets give known answers on a fixed fixture, read the page only, and the skill stays self-contained.
 
 The snippets run in node against the fake DOM of tests/ui_snippet_runner.js: no browser is launched, and the
 fixture's boxes come from its style attributes, so real layout and the CSS cascade are not exercised here.
@@ -18,12 +18,13 @@ import zlib
 from html.parser import HTMLParser
 from pathlib import Path
 
-# select-tests: reads skills/ui-review-gate/
+# select-tests: reads skills/review/
 
 ROOT = Path(__file__).resolve().parent.parent
-SKILL = ROOT / "skills/ui-review-gate"
-SCRIPTS = SKILL / "scripts"
-FIXTURE = ROOT / "tests/fixtures/ui-review-gate/page.html"
+SKILL = ROOT / "skills/review"
+SCRIPTS = SKILL / "scripts/ui"
+REFERENCES = SKILL / "references/ui"
+FIXTURE = ROOT / "tests/fixtures/ui-review/page.html"
 RUNNER = ROOT / "tests/ui_snippet_runner.js"
 NODE = shutil.which("node") or ("/opt/homebrew/bin/node" if Path("/opt/homebrew/bin/node").exists() else None)
 VOID = {"input", "meta", "link", "br", "img", "hr"}
@@ -156,7 +157,7 @@ class ClearanceSnippet(unittest.TestCase):
 
     def run_clearance(self):
         parser = _Tree()
-        parser.feed((ROOT / "tests/fixtures/ui-review-gate/clearance.html").read_text(encoding="utf-8"))
+        parser.feed((ROOT / "tests/fixtures/ui-review/clearance.html").read_text(encoding="utf-8"))
         with tempfile.TemporaryDirectory() as tmp:
             tree = Path(tmp) / "tree.json"
             tree.write_text(json.dumps(parser.root), encoding="utf-8")
@@ -523,56 +524,57 @@ class SnippetRules(unittest.TestCase):
                 self.assertIsNone(self.FORBIDDEN.search(code), self.FORBIDDEN.search(code))
 
     def test_skill_states_the_settled_decisions(self):
-        text = (SKILL / "SKILL.md").read_text(encoding="utf-8")
-        self.assertIn("pinned dev dependency", (SKILL / "references/axe.md").read_text(encoding="utf-8"))
+        text = (REFERENCES / "review.md").read_text(encoding="utf-8")
+        self.assertIn("pinned dev dependency", (REFERENCES / "axe.md").read_text(encoding="utf-8"))
         for needed in ("Report only", "BLOCKED", "axe pass skipped",
-                       "below 24 by 24 CSS px", "24 to 43 px", "advisory", "no longer an opt-in"):
+                       "below 24 by 24 CSS px", "24 to 43 px", "advisory"):
             self.assertIn(needed, text)
-        a11y = (SKILL / "references/accessibility.md").read_text(encoding="utf-8")
+        self.assertIn("An old UI opt-in does not affect the floor",
+                      (REFERENCES / "pull-request.md").read_text(encoding="utf-8"))
+        a11y = (REFERENCES / "accessibility.md").read_text(encoding="utf-8")
         for criterion in ("1.4.3", "1.4.10", "1.4.11", "2.4.11", "2.5.7", "2.5.8", "3.3.7", "3.3.8"):
             self.assertIn(f"| {criterion} ", a11y)
         self.assertIn("2.3.3", a11y)
 
     def test_skill_names_the_four_routes_and_their_files(self):
-        text = (SKILL / "SKILL.md").read_text(encoding="utf-8")
+        text = (REFERENCES / "review.md").read_text(encoding="utf-8")
         section = text.split("## Choose the route\n", 1)[1].split("\n## ", 1)[0]
         routes = [line.split("|")[3] for line in section.splitlines() if line.startswith("|")][2:]
         found = [(re.search(r"\*\*(.+?)\*\*", route)[1], re.findall(r"\]\(([^)]+)\)", route)) for route in routes]
-        self.assertEqual(found, [("Assess", []), ("Polish", ["references/improve.md"]),
-                                 ("New look", ["references/look.md"]),
-                                 ("New structure", ["references/structure.md"])])
+        self.assertEqual(found, [("Assess", []), ("Polish", ["improve.md"]),
+                                 ("New look", ["look.md"]),
+                                 ("New structure", ["structure.md"])])
 
     def test_every_reference_is_reached_by_a_pointer(self):
         reached, waiting = set(), [SKILL / "SKILL.md"]
         while waiting:
-            path = waiting.pop()
+            path = waiting.pop().resolve()
             if path in reached:
                 continue
             reached.add(path)
             waiting += [path.parent / link for link in re.findall(r"\]\(([^)#:]+\.md)", path.read_text(encoding="utf-8"))]
         # LICENSE-hallmark.txt is a notice for redistribution, not guidance an agent loads.
-        self.assertEqual(set((SKILL / "references").glob("*.md")) - reached, set())
+        self.assertEqual(set(REFERENCES.glob("*.md")) - reached, set())
 
     def test_route_files_stay_small(self):
         # improve.md was 8,678 bytes before the routes were split; it must stay below that.
         for name, limit in (("understand.md", 4000), ("structure.md", 4500), ("look.md", 4500), ("improve.md", 8677)):
             with self.subTest(file=name):
-                self.assertLessEqual(len((SKILL / "references" / name).read_bytes()), limit)
+                self.assertLessEqual(len((REFERENCES / name).read_bytes()), limit)
 
     def test_skill_folder_is_self_contained(self):
         with tempfile.TemporaryDirectory() as tmp:
             installed = Path(tmp) / SKILL.name
             shutil.copytree(SKILL, installed)
-            documents = [installed / "SKILL.md", *(installed / "references").rglob("*.md")]
+            documents = (installed / "references/ui").glob("*.md")
             # These names refer to the workspace under review or to named companion skills.
             external = {"components.json", "package.json", "post_review.py", "merge_check.py",
                         "review_route.py", "route_pick.py"}
             for path in documents:
                 with self.subTest(file=str(path.relative_to(installed))):
                     text = path.read_text(encoding="utf-8")
-                    self.assertNotIn("../", text)
                     links = re.findall(r"\]\(([^)#]+)", text)
-                    named = set(re.findall(r"(?<![\w./-])((?:(?:scripts|references)/)?[\w.-]+\.(?:md|js|json|py|txt))\b",
+                    named = set(re.findall(r"(?<![\w./-])((?:(?:scripts/ui|references)/)?[\w.-]+\.(?:md|js|json|py|txt))\b",
                                            text)) - external
                     targets = [path.parent / link for link in links if not link.startswith("https://")]
                     for name in named:
@@ -581,11 +583,11 @@ class SnippetRules(unittest.TestCase):
                         elif name == "SKILL.md":
                             targets.append(installed / name)
                         else:
-                            targets.append(installed / ("references" if name.endswith(".md") else "scripts") / name)
+                            targets.append(path.parent / name if name.endswith(".md") else installed / "scripts/ui" / name)
                     for target in targets:
                         self.assertTrue(target.resolve().is_relative_to(installed.resolve()), target)
                         self.assertTrue(target.is_file(), target)
-            for script in (installed / "scripts").iterdir():
+            for script in (installed / "scripts/ui").iterdir():
                 with self.subTest(script=script.name):
                     self.assertNotIn("../", script.read_text(encoding="utf-8"))
                     if script.suffix == ".py":

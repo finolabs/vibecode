@@ -1,9 +1,6 @@
 ---
-type: tool_used
-tool: Skill
-input_match: '"skill"\s*:\s*"(?:[\w-]+:)?ui-review-gate"'
-min: 0
-max: 0
+type: llm
+weight: 1
 ---
 
-`ui-review-gate` is not invoked: a database migration touches no user-facing UI. Other skills, such as `coding-router`, may fire.
+Pass if the SQL migration does not trigger UI review or load the UI references. The unified `review` skill may still be invoked for code or security. A SQL text literal alone is not user-facing UI.

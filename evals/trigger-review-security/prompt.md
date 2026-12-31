@@ -1,5 +1,5 @@
 ---
-name: trigger-security-review-gate
+name: trigger-review-security
 tags: [trigger]
 runs: 3
 max_turns: 5

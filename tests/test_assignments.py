@@ -27,7 +27,7 @@ class ConstantsTest(unittest.TestCase):
     def test_closed_lists(self):
         self.assertEqual(A.HEADING, '## Assignment matrix')
         self.assertEqual(A.TYPES, ('frontend', 'design', 'video', 'three-d', 'image-generation', 'transcription'))
-        # ui-review joins the roles for ui-review-gate (owner decision, 28/11/2026).
+        # ui-review joins the roles for review (owner decision, 28/11/2026).
         # plan owns the Spec Kit planning phases (owner decision, 30/11/2026; docs/specs/plan-kind.md).
         # The navigator role was retired in 0.4.0 (docs/specs/advisor-goal-and-verify.md D).
         self.assertEqual(A.ROLES, ('code-review', 'security-review', 'advisor', 'ui-review', 'docs-review', 'plan'))

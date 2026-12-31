@@ -1,4 +1,4 @@
-/* ui-review-gate form-fields snippet. One expression: pass the whole file to the host's page-evaluation tool.
+/* review form-fields snippet. One expression: pass the whole file to the host's page-evaluation tool.
    Read-only: no network, no storage, no navigation, no DOM change. Returns a JSON string.
    Lists the form fields in document order with name, type, inputmode, autocomplete, label and required state.
    It never reads a field's value, so no entered data enters the evidence; the ordered names prove the
