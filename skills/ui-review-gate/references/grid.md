@@ -107,7 +107,7 @@ Each grid finding names its evidence: `code+pixels`, `code`, `pixels`, `vision` 
 | 2 | When a footer or source line runs across a full-height panel, move the footer beside the panel, on the same grid; never cut the panel short. |
 | 3 | On a fixed canvas, the main content block does not start within one major row (64 px) below the head, and the free space above and below it is roughly even. |
 | 4 | A title in a column beside the content aligns its top with the top of the first content box. |
-| 5 | In bentos and lanes: 16 px between boxes, 32 px padding (24 px in small tiles), at least 8 px between two text lines in one tile; the text sits on a major. |
+| 5 | On slides, in bentos and lanes: 16 px between boxes, 32 px padding (24 px in small tiles), at least 8 px between two text lines in one tile; the text sits on a major. |
 | 6 | Data marks follow the data; choose the axis scale so ticks land on the base or a major (for example, 100 units = 192 px). |
 
 Airy web defaults (owner guidance, design judgment): body 14/24, 16/28, 18/32; headings 30/36, 48/56; 64 to 96 px between sections.

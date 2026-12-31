@@ -1,6 +1,6 @@
 ---
 name: ui-review-gate
-description: Review rendered web pages, app screens, slides, artifacts and charts from images and source. Use for UI changes, design audits, accessibility, responsiveness, form fixes, or requests like "review the slides", "does this chart look generated", and "check this dashboard for AI slop".
+description: Review or improve rendered web pages, app screens, slides, artifacts and charts from images and source. Use for UI changes, design audits, accessibility, responsiveness, form fixes, or requests like "make this screen better", "review the slides", "does this chart look generated", and "check this dashboard for AI slop".
 ---
 
 # UI review gate
@@ -21,13 +21,13 @@ Use native questions for axe-core and audit colour. Put the recommendation first
 
 - A change touches user-facing UI. File kinds that point to it: `.tsx`, `.jsx`, `.vue`, `.svelte`, `.astro`, `.html`, `.css`, `.scss`, `.less`, template folders, Tailwind config and design-token files, and copy shown in the interface. `coding-router` and `review-gate` call this gate for such a change.
 - User-facing output also includes app screens, slides, artifacts and data visualizations.
-- On request: "review the UI", "audit the design", "check accessibility", "is this responsive", "optimise this form", "check this dashboard for AI slop".
+- On request: "review the UI", "audit the design", "check accessibility", "is this responsive", "optimise this form", "check this dashboard for AI slop", "make this screen better".
 
 Scope is the UI the diff touches. A whole-app audit runs only when the user asks for one.
 
 ## Default action
 
-Report only, like `review-gate`: findings with severity, screenshots and an Issue / Before / After table. The implementer fixes and the gate runs again. A direct fix request ("optimise this form", "fix the contrast") starts the fix under the run's constraints. In `auto`, the host delegates the review, fixes and regression checks.
+Report only, like `review-gate`: findings with severity, screenshots and an Issue / Before / After table. The implementer fixes and the gate runs again. A direct fix request ("optimise this form", "fix the contrast") starts the fix under the run's constraints. To improve, redesign or build a screen, or fix a visual finding, follow [references/improve.md](references/improve.md). In `auto`, the host delegates the review, fixes and regression checks.
 
 ## Steps
 

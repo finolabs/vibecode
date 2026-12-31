@@ -552,6 +552,13 @@ class SnippetRules(unittest.TestCase):
             self.assertIn(f"| {criterion} ", a11y)
         self.assertIn("2.3.3", a11y)
 
+    def test_the_improve_procedure_is_reached_from_the_skill_and_has_its_parts(self):
+        self.assertIn("](references/improve.md)", (SKILL / "SKILL.md").read_text(encoding="utf-8"))
+        text = (SKILL / "references/improve.md").read_text(encoding="utf-8")
+        self.assertLessEqual(len(text.encode("utf-8")), 9000)
+        self.assertEqual(re.findall(r"(?m)^## (.+)$", text),
+                         ["When to use it", "Procedure", "Layout rules", "Keep or drop", "Do not overcorrect"])
+
     def test_skill_folder_is_self_contained(self):
         with tempfile.TemporaryDirectory() as tmp:
             installed = Path(tmp) / SKILL.name
