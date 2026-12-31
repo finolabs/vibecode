@@ -931,7 +931,7 @@ auto_gate.fcntl.flock = contend
         sys.path.insert(0, str(ROOT / "skills/delegate/scripts"))
         self.addCleanup(sys.path.remove, str(ROOT / "skills/delegate/scripts"))
         import route_pick
-        for skill in ("delegate", "coding-router", "verify", "review-gate"):
+        for skill in ("delegate", "coding-router", "verify", "review"):
             spec = importlib.util.spec_from_file_location("record_" + skill.replace("-", "_"),
                                                           ROOT / "skills" / skill / "scripts/record.py")
             module = importlib.util.module_from_spec(spec)
@@ -956,7 +956,7 @@ auto_gate.fcntl.flock = contend
         self.config.write_text("## Delegation mode\nsuggest\n")
         self.assertEqual(self.router("coding-router").stdout, receipt)
         self.config.write_text("## Delegation mode\nauto\n")
-        for skill in ("verify", "review-gate"):  # no mode.py in these folders: nothing extra
+        for skill in ("verify", "review"):  # no mode.py in these folders: nothing extra
             with self.subTest(skill=skill):
                 result = self.router(skill)
                 self.assertEqual((result.returncode, result.stdout, result.stderr), (0, receipt, ""))
@@ -2763,7 +2763,7 @@ auto_gate_bash.git = fail'''):
         bullet = bullet.replace(setup, b"", 1) + shipped
         self.assertEqual(hashlib.sha256(bullet).hexdigest(), "ef5fd49654a0901368b6a0b2a36b5c6f68e1da9f39cc9ceb7b0bca41ecc18ef0")
         for file, skills in (("auto_gate.py", ("delegate",)), ("delegate_env.py", ("delegate",)),
-                             ("record.py", ("coding-router", "delegate", "review-gate", "verify"))):
+                             ("record.py", ("coding-router", "delegate", "review", "verify"))):
             expected = (ROOT / "scripts" / file).read_bytes()
             for skill in skills:
                 self.assertEqual((ROOT / "skills" / skill / "scripts" / file).read_bytes(), expected)

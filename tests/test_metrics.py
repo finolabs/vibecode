@@ -19,7 +19,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parent.parent
 CORE = ROOT / "scripts/fnl_metrics.py"
 COPIES = [ROOT / "skills" / skill / "scripts/fnl_metrics.py"
-          for skill in ("coding-router", "status", "update", "review-gate", "verify", "delegate")]
+          for skill in ("coding-router", "status", "update", "review", "verify", "delegate")]
 
 spec = importlib.util.spec_from_file_location("fnl_metrics", CORE)
 m = importlib.util.module_from_spec(spec)
@@ -112,7 +112,8 @@ class MetricsTest(unittest.TestCase):
         self.assertIn("shape", m.SKILLS)
         # A skill or alias removed in 0.4.0 has no folder; a new line never holds it, an old line keeps its own name.
         self.assertFalse(set(m.RETIRED) & folders)
-        self.assertEqual(set(m.RETIRED), {"ask", "brb", "gtg", "pause", "restore-point"})
+        self.assertEqual(set(m.RETIRED), {"ask", "brb", "gtg", "pause", "restore-point",
+                                         "review-gate", "security-review-gate", "ui-review-gate"})
         self.assertFalse(set(m.RETIRED) & set(m.RENAMED))
         for gone in m.RETIRED:
             with self.subTest(gone=gone):

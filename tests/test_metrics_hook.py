@@ -603,12 +603,12 @@ class HookTest(unittest.TestCase):
         for text in ("/fnl-setup add metrics", "/finolabs-vibecode:fnl-checks", "/plugin:fnl-delegate", "/setup",
                      "/help", "/status", "/other:setup", "/fnl-x", "/finolabs-vibecode:help"):
             self.prompt(text)
-        self.post("Skill", {"skill": "fnl-review-gate"})
+        self.post("Skill", {"skill": "finolabs-vibecode:review"})
         self.post("Skill", {"skill": "finolabs-vibecode:fnl-handoff"})
         self.post("Skill", {"skill": "versioning"})
         self.post("Skill", {"skill": "other-plugin:setup"})
         got = [e["name"] for e in self.events()]
-        self.assertEqual(got, ["setup", "verify", "delegate", "setup", "help", "review-gate", "handoff", "versioning"])
+        self.assertEqual(got, ["setup", "verify", "delegate", "setup", "help", "review", "handoff", "versioning"])
 
     def test_a_retired_skill_name_typed_or_called_is_not_recorded(self):
         self.consent()

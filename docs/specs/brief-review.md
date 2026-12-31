@@ -21,7 +21,7 @@ vibebiz's `continue` records that the tech team reviewed the estimates, but noth
 | 2 | Output | A `tech-review.md` beside the brief, written after the user's yes, plus a short summary in chat. |
 | 3 | Depth | Explain in technical terms; find ambiguity, contradictions and missing measurable criteria; assess risk and feasibility; check estimates as S, M or L ranges labelled as estimates; recommend scope cuts and an order. |
 | 4 | After the review | Propose only: send the questions back to the business side (for a vibebiz idea, through `vibebiz:continue`) or start building through `coding-router` (Spec Kit when the repository uses it). The user decides; the skill starts neither. |
-| 5 | Name | `brief-review`. Its description keeps it apart from `review-gate`, which reviews code. |
+| 5 | Name | `brief-review`. Its description keeps it apart from `review`, which reviews code. |
 | 6 | Invocation | Model-invoked: the agent loads it when the user asks to read, explain, assess or review a brief, PRD, requirement or spec, or hands over a vibebiz package. |
 | 7 | Second opinion | Runs `advisor` without asking when a trigger hits: the brief uses AI, handles personal customer data, moves money or takes payments, or the estimate is L or larger. Running `brief-review` on such a brief counts as the user's request for that one opinion. |
 | 8 | What the advisor gets | The whole idea folder (or the brief and the files beside it). [PRIVACY.md](../../PRIVACY.md) "Where your data goes" says so. |

@@ -12,7 +12,7 @@ import tempfile
 from pathlib import Path
 from unittest.mock import patch
 
-SCRIPT = Path(__file__).resolve().parent.parent / "skills/review-gate/scripts/merge_check.py"
+SCRIPT = Path(__file__).resolve().parent.parent / "skills/review/scripts/merge_check.py"
 spec = importlib.util.spec_from_file_location("merge_check", SCRIPT)
 mc = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(mc)
@@ -393,7 +393,7 @@ else:
 """
 
 
-ADOPTED = "# Demo\n\n## Agent skills\n\nPull requests follow `review-gate`.\n"
+ADOPTED = "# Demo\n\n## Agent skills\n\nPull requests follow `review` from finolabs-vibecode.\n"
 ROUTED = "Summary\n<!-- fnl-router depth=NORMAL trigger=none -->\n"
 
 

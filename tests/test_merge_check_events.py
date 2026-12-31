@@ -1,4 +1,4 @@
-"""Tests for skills/review-gate/scripts/merge_check.py: block reasons and usage events."""
+"""Tests for skills/review/scripts/merge_check.py: block reasons and usage events."""
 
 import json
 import os

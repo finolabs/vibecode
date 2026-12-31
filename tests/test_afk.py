@@ -651,7 +651,7 @@ class AwayFlowTest(AfkBase):
                 self.assertEqual(self.invoke('log', '--kind', 'review-fallback', *flags)[0], 3)
         # It is not a merge: the merge entry still needs its own allowed merge check.
         self.assertEqual(self.invoke('log', '--kind', 'merge', '--pr', '7', '--head', head)[0], 3)
-        merge = ['python3', '-I', str(ROOT / 'skills/review-gate/scripts/merge_check.py'), '7', '--repo', 'example/demo',
+        merge = ['python3', '-I', str(ROOT / 'skills/review/scripts/merge_check.py'), '7', '--repo', 'example/demo',
                  '--independent', '--fallback-family', 'claude']
         self.check(merge)
 

@@ -14,7 +14,7 @@ Two gaps cost review rounds on 09/12/2026.
 2. **Every review brief is written by hand.** The pieces exist, but no single tool puts them together for one review:
    - `merge_check.py` decides which kinds a pull request needs: the floor from the changed files plus the router marker's `add=`.
    - [Review rounds](review-rounds.md) decides how deep a later round goes and what blocks.
-   - The gate skills (`review-gate`, `security-review-gate`, `ui-review-gate`) hold the criteria.
+   - The gate skills (`review`, `review`, `review`) hold the criteria.
    - The coordinator writes each brief by hand: the scope, the test budget, the criteria and the open findings. On 09/12/2026 four review runs timed out before posting. Each had a different test budget, and three reviews were running tests at the same time against the shared test lock.
 
 Spec Kit does not cover this. `/speckit-analyze` checks that the spec, plan and tasks agree. `/speckit-checklist` writes checklists for the quality of requirements. Neither decides whether a pull request needs a review, which kinds, at what depth or against which criteria. A published `code-review` skill reviews a diff against standards and a spec; it does not decide whether a review is needed or how deep it goes. This spec adds no review engine; it composes the plugin's own rules.
@@ -63,7 +63,7 @@ Owner decision, 09/12/2026: the unit of one branch and one pull request comes fr
 1. **An integration branch per spec.** When work on a spec starts, the coordinator creates one branch from `main` for it and opens its pull request as a draft at once, so CI runs while the work goes on.
 2. **Tasks on sub-branches.** Each parallel task runs in its own worktree on a sub-branch cut from the integration branch, because two agents cannot share one working tree. When a task passes its own tests and `checks`, its sub-branch is merged into the integration branch locally. No pull request and no review per task. The ledger still binds each task's commits to the family that wrote them.
 3. **One review, when ready.** The pull request is marked ready only when every task of the spec has landed on the integration branch. Reviews run on ready pull requests only, never on drafts. Fixes are new commits on the same branch; later rounds follow [review rounds](review-rounds.md).
-   Inside a draft, each user story passes only its own `checks` and tests before the next story starts; there is no per-story review, posted or internal (owner decision, 09/12/2026). For work under part C this supersedes the per-story review gate in [review-gate](../../skills/review-gate/SKILL.md) and [coordinator-sessions.md](../../skills/delegate/references/coordinator-sessions.md); and the direct path of [speckit.md](../../skills/coding-router/references/workflows/speckit.md), whose story acceptance then takes `checks` and fresh targeted tests, with the posted reviews at the pull request's ready point; the code pull request for part C updates all three.
+   Inside a draft, each user story passes only its own `checks` and tests before the next story starts; there is no per-story review, posted or internal (owner decision, 09/12/2026). For work under part C this supersedes the per-story review gate in [review](../../skills/review/SKILL.md) and [coordinator-sessions.md](../../skills/delegate/references/coordinator-sessions.md); and the direct path of [speckit.md](../../skills/coding-router/references/workflows/speckit.md), whose story acceptance then takes `checks` and fresh targeted tests, with the posted reviews at the pull request's ready point; the code pull request for part C updates all three.
 4. **One writing family per branch.** Every task of one integration branch is written by one model family, so another family can review it independently. A branch that two families wrote needs a third family or a higher model to review it ([docs/rules/reviews.md](../rules/reviews.md) "Independence").
 4a. **Who integrates and binds.** The draft seed and every local integration merge, conflict resolutions included, are made by the writing family: by the coordinator when it is of that family, else by a run of that family. Each integration head is bound with `ledger.py bind-head` to that family, so a merge commit never adds another author family.
 5. **Few base merges.** The writing family, as in rule 4a, merges `main` into the integration branch once, right before the pull request is marked ready, and again only when a merge conflict or a failing check needs it. A base merge that the review carry walk accepts counts toward no author family and needs no binding; any other base merge, such as one resolving a conflict outside `CHANGELOG.md`, is made and bound like rule 4a.
@@ -76,7 +76,7 @@ Owner decision, 09/12/2026: the unit of one branch and one pull request comes fr
 - Rules 1, 2, 4a, 5, 6 and 7 and the no-per-story-review part of rule 3 are advisory (agent judgment), carried by `delegate` (dispatch from the integration branch, local integration), `commit-messages` "Branches" and `handoff`.
 - Rule 3: `review_route.py` routes no review for a draft pull request (new); GitHub itself refuses to merge a draft.
 - Rule 4: `review_route.py` and `merge_check.py` already compute author families from the ledger's bindings, and refuse an unbound head; they stay the enforcer of bindings and reviewer eligibility.
-- Marking a pull request ready only when every task has landed is advisory (agent judgment), carried by `delegate` and `review-gate`; only the draft refusal is scripted.
+- Marking a pull request ready only when every task has landed is advisory (agent judgment), carried by `delegate` and `review`; only the draft refusal is scripted.
 - Rule 8 is the `CLAUDE.md` text in part F.
 
 ### C3. Acceptance
@@ -119,7 +119,7 @@ On 09/12/2026 two coordinators hit this. One edited `host.md` for two UI reviews
 
 ### E1. What it prints
 
-`review_brief.py <PR> --repo <owner/name> --kind <K>[,<K>] --head <sha>` prints a brief in the reviewer brief format of `handoff` and `review-gate`. It reports the gate's existing decisions and does not change them. It has these sections, in this order:
+`review_brief.py <PR> --repo <owner/name> --kind <K>[,<K>] --head <sha>` prints a brief in the reviewer brief format of `handoff` and `review`. It reports the gate's existing decisions and does not change them. It has these sections, in this order:
 
 1. **Need.** For each requested kind, one of:
    - `needed: <reason>`;
@@ -132,12 +132,12 @@ On 09/12/2026 two coordinators hit this. One edited `host.md` for two UI reviews
 3. **Depth.** `Round:` and the blocking threshold under `## Depth`, as review rounds 4.1 states it:
    - round 1 and a whole later round: the gate's own blocking rule;
    - a qualifying later round: a finding blocks only when it would block in round 1 and is Critical or High;
-   - security: the [stance threshold](../../skills/review-gate/references/convergence.md) in every round. Every needed brief prints the saved scale and stance if present, with one fallback line when the saved stance is absent.
+   - security: the [stance threshold](../../skills/review/references/convergence.md) in every round. Every needed brief prints the saved scale and stance if present, with one fallback line when the saved stance is absent.
 4. **Criteria.** A checklist per kind, naming the reference of the gate that owns it rather than copying it.
-   - `code`: `review-gate` `references/reviewers.md`.
-   - `security`: `security-review-gate`, plus its triggers that the changed paths hit.
-   - `ui`: `ui-review-gate`, narrowed to the file types in scope. For a diagram source:
-     - open the captures `ui-review-gate` `references/visual-evidence.md` asks for, in both themes; with missing or wrong images the visual verdict is BLOCKED, and what source alone shows is reported apart;
+   - `code`: `review` `references/reviewers.md`.
+   - `security`: `review`, plus its triggers that the changed paths hit.
+   - `ui`: `review`, narrowed to the file types in scope. For a diagram source:
+     - open the captures `review` `references/ui/visual-evidence.md` asks for, in both themes; with missing or wrong images the visual verdict is BLOCKED, and what source alone shows is reported apart;
      - the dark and light files carry the same content;
      - labels fit their boxes, and contrast holds in both themes;
      - the markup is valid.
@@ -223,7 +223,7 @@ Part C lands each spec as one unit; worker mode (`docs/specs/worker-mode.md`) ma
 2. **Release point.** A release that carries two or more units collects them on a **release branch**, `dev/v<MAJOR>.<MINOR>.<PATCH>`, cut from `main`; each unit's integration branch is cut from it and its pull request targets it. After the unit pull requests merge, the release branch runs the full suite once, through `heavy_run.py run --batch` (I5). One **release PR** takes it into `main`.
 3. **Own point.** A hotfix or an external contributor's pull request is tested by the pull request itself, as part C says today.
 
-Tasks and stories run no tests: they pass `checks`' diff read and the lints (`claude plugin validate .`, `check-references.py`). This **deferred testing** is the default. A unit at depth DEEP or with a `security-review-gate` trigger keeps the task-layer tests of C1 rule 2 and worker mode A3 (R3). `/setup release` is the opt-out back to per-task tests for a repository (I8).
+Tasks and stories run no tests: they pass `checks`' diff read and the lints (`claude plugin validate .`, `check-references.py`). This **deferred testing** is the default. A unit at depth DEEP or with a `review` trigger keeps the task-layer tests of C1 rule 2 and worker mode A3 (R3). `/setup release` is the opt-out back to per-task tests for a repository (I8).
 
 The runner is local by default. Hosted CI is opt-in (I8): a repository that already has a workflow may use it as a test point's runner, and then the plugin reads only a compact failure summary, never a log. Nothing in part I assumes GitHub beyond what `merge_check.py` already reads.
 
@@ -244,8 +244,8 @@ Each row changes a rule only while deferred testing is on; with it off, the rule
 | Worker mode A3a; `ledger.py:694-712`; `skills/delegate/references/accept.md:3,8` | `ledger.py finish --outcome accepted` needs a passing receipt for the head | New path `--verification deferred`: accepted with verification owed to the unit's ready point; `--accept-unverified` (`ledger.py:732-740`) stays for work with nothing to check. The ready point's green batch closes the unit's deferred dispatches. Not in 0.4.0: an accepted run still needs a receipt at its head or `--accept-unverified` |
 | [CLAUDE.md](../../CLAUDE.md) "Checks before committing" | Run the modules `select_tests.py` lists before committing | Run the lints before committing; the modules run at the ready point |
 | `skills/verify/SKILL.md:17-19` | Targeted tests at checkpoints; a full suite only when the owner asks | A checkpoint is the diff read and the lints. Turning deferred testing on is the owner's standing ask for the release point's full suite |
-| `skills/review-gate/SKILL.md:48-49` | Each runtime fix gets a regression test; verify the fix | The test is written and reviewed; it runs at the ready point and must fail at the base (I5.3) |
-| `merge_check.py:475` `checks()`, call at `:1138-1155`; `skills/review-gate/references/merge-check.md:23,35` | Every hosted check on the head must pass | The checks line accepts the ready point's batch receipt at the head (I4.4), and hosted checks only where hosted CI is on. A unit PR into a release branch is checked the same way A present hosted check that fails still blocks whatever `hosted-ci` says; `hosted-ci` decides only whether hosted checks may stand in for the receipt |
+| `skills/review/SKILL.md:48-49` | Each runtime fix gets a regression test; verify the fix | The test is written and reviewed; it runs at the ready point and must fail at the base (I5.3) |
+| `merge_check.py:475` `checks()`, call at `:1138-1155`; `skills/review/references/merge-check.md:23,35` | Every hosted check on the head must pass | The checks line accepts the ready point's batch receipt at the head (I4.4), and hosted checks only where hosted CI is on. A unit PR into a release branch is checked the same way A present hosted check that fails still blocks whatever `hosted-ci` says; `hosted-ci` decides only whether hosted checks may stand in for the receipt |
 | `merge_check.py:864` `local_receipt()`; `:892` `merge_tree_receipt()` | Local-receipt and merge-tree gates where on | Unchanged where the repository turned them on; the batch receipt is one more local receipt they accept |
 | [docs/rules/reviews.md](../rules/reviews.md) "Review carry" | Carry needs hosted checks passed on the final head | Carry needs the test point's receipt, or hosted checks where hosted CI is on, at the final head |
 | `scripts/proof_nudge.py:1-20`; `.claude-plugin/hooks.json:135-157` | One line at the end of a turn that committed a head with no receipt | Silent on a unit's integration or sub-branch while deferred testing is on; it reads the project settings key, recorded in `docs/specs/proof-nudge.md` |
@@ -290,7 +290,7 @@ The release PR leaves draft when, at one release branch head, the release-point 
 
 ### I6. One pass, several review kinds
 
-A reviewer family reads the diff once and may post each kind it is routed for (code, security, docs) as a separate marker, each its own comment through `post_review.py`, each recorded by its own accepted dispatch as today. Routing still assigns each kind to a family by its role (`review_route.py`); when two kinds route to the same family, one dispatch carries both. UI stays its own pass (`ui-review-gate` needs images). The floor of kinds and every independence rule are unchanged: each marker counts for its own kind only.
+A reviewer family reads the diff once and may post each kind it is routed for (code, security, docs) as a separate marker, each its own comment through `post_review.py`, each recorded by its own accepted dispatch as today. Routing still assigns each kind to a family by its role (`review_route.py`); when two kinds route to the same family, one dispatch carries both. UI stays its own pass (`review` needs images). The floor of kinds and every independence rule are unchanged: each marker counts for its own kind only.
 
 Code changes, landing later: `review_route.py` emits one dispatch per family with the list of kinds; `post_review.py` posts several markers from one report, one comment each; `ledger.py finish --review-url` needs no change (it already takes up to 8 URLs for one accepted review dispatch, `ledger.py:729`); `merge_check.py` counts each marker as today.
 
@@ -309,7 +309,7 @@ Rule text replacing the sentence in [docs/rules/reviews.md](../rules/reviews.md)
   - `"hosted-ci"`: `"on"` or `"off"`; absent means off, and an unreadable or unapproved file also means off.
   Scripts read them through `settings.py`, never `host.md` (owner rule, 10/12/2026: every script-read setting lives in settings.json). User scope has no key (R1).
 - **`setup`**: a project-scope feature `/setup release` (`skills/setup/references/features/release.md`; one row in `skills/setup/references/menu.md`: `release` | project | release branch and test points). It asks neutral questions under [interview.md](../../skills/setup/references/interview.md), each after a preview: keep deferred testing (default) or go back to per-task tests; and, only when the repository already has a CI workflow, use hosted CI as a test point's runner. `/setup doctor` (`skills/setup/references/check.md`) reports both values.
-- **`help`**: the `setup`, `verify` and `review-gate` help pages and `map.md` describe the test points and `/setup release`, each in the pull request that ships the behavior (I10), never before.
+- **`help`**: the `setup`, `verify` and `review` help pages and `map.md` describe the test points and `/setup release`, each in the pull request that ships the behavior (I10), never before.
 - **`update`**: an `upgrades.json` note pointing to `/setup release`, in the pull request that ships it (I10).
 - **Rule text** for [CLAUDE.md](../../CLAUDE.md) "Reviews", after "One pull request per spec", and for "Checks before committing" (drafts; approved with the package, applied with the code):
 
@@ -325,7 +325,7 @@ Settled by owner decision, 10/12/2026, as recommended:
 | --- | --- | --- |
 | R1 | Where the switch lives | The project settings file only |
 | R2 | How the release PR is reviewed | Coverage: `merge_check.py` gains a release mode for base `main` and head `dev/vX.Y.Z` that requires every non-merge commit in `main..head` to sit in the reviewed range of a merged unit PR with counted reviews of every kind its files need, and blocks on an open deferred dispatch; one docs review of the release record and changelog, plus code and security reviews of any uncovered range |
-| R3 | Which units keep task-layer tests | Depth DEEP or a `security-review-gate` trigger (advisory, agent judgment: no script checks a brief's depth against its `Level: 0`) |
+| R3 | Which units keep task-layer tests | Depth DEEP or a `review` trigger (advisory, agent judgment: no script checks a brief's depth against its `Level: 0`) |
 | R4 | Pre-existing failures | Recorded with the owner's disposition; one in a module the release touched blocks |
 
 Settled earlier and not reopened: hosted CI on drafts (C1 rule 1; now opt-in, I8), reviewer-fixed blockers (C1 rule 4 and "Independence"), how a brief marks deferred tests (worker mode A3's exemption).
@@ -342,9 +342,9 @@ Part I's code is larger than `PR size limit`, so it lands as units split by user
 | --- | --- | --- |
 | `heavy_run.py run --batch` (separate branch) | I3, and the heavy-job gate grammar for the `run --batch ... --` form (`docs/specs/heavy-jobs.md` part D and the exception [Heavy-job gate](../rules/exceptions.md#heavy-job-gate); code review D4) | none |
 | S1, `/setup release` | `features/release.md`, the menu row, the `deferred-tests` and `hosted-ci` keys in `project_progress.py` (every copy), the `check.md` report, the setup help (its auto-merge line no longer says hosted checks only; code review D3), the `map.md` row and the `upgrades.json` note | none; runs beside S2 |
-| S2, one pass and several kinds | I6 in `review_route.py`, `post_review.py` and `merge_check.py`, the `merge-check.md` lane wording ("with ` lane=yes`"; code review D5) and the review-gate help line | none; runs beside S1 |
+| S2, one pass and several kinds | I6 in `review_route.py`, `post_review.py` and `merge_check.py`, the `merge-check.md` lane wording ("with ` lane=yes`"; code review D5) and the review help line | none; runs beside S1 |
 | S3, failure summary and baseline | I4: `test_summary.py`, the cached baseline (`--baseline`), and the retention, `purge` and `PRIVACY.md` lines for `state/test-batches/` | `heavy_run.py run --batch` |
-| S4, the deferred checks line and the rest | I2's `merge_check.py` checks line (receipt at the head; a failing hosted check always blocks), carry, the proof nudge, the I7 Impact list in `review_brief.py`, and the verify and review-gate help | S1 (keys) and S3 (receipt) |
+| S4, the deferred checks line and the rest | I2's `merge_check.py` checks line (receipt at the head; a failing hosted check always blocks), carry, the proof nudge, the I7 Impact list in `review_brief.py`, and the verify and review help | S1 (keys) and S3 (receipt) |
 
 Order: the batch branch, S1 and S2 now; S3 after the batch merges; S4 last.
 

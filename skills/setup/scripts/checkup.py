@@ -38,12 +38,14 @@ RENAMED = {"fnl-" + name: target for name, target in (
     ("checks", "verify"), ("coding-router", "coding-router"), ("commit-messages", "commit-messages"),
     ("delegate", "delegate"), ("gtg", "pause"), ("handoff", "handoff"), ("help", "help"),
     ("open-source-review", "open-source-review"), ("pause", "pause"), ("plugin-packaging", "plugin-packaging"),
-    ("restore-point", "restore-point"), ("review-gate", "review-gate"),
-    ("security-review-gate", "security-review-gate"), ("session-hygiene", "tidy"), ("setup", "setup"),
+    ("restore-point", "restore-point"), ("review-gate", "review"),
+    ("security-review-gate", "review"), ("session-hygiene", "tidy"), ("setup", "setup"),
     ("status", "status"), ("update", "update"), ("versioning", "versioning"))}
 # Skills renamed again in 0.2.5: session-hygiene stays a user-only alias of tidy; autopilot was dropped for afk,
 # so it and its fnl- name no longer load at all.
 RENAMED.update({"autopilot": "afk"})
+# The three review skills became one in 0.5.0.
+RENAMED.update(dict.fromkeys(("review-gate", "security-review-gate", "ui-review-gate"), "review"))
 # The agents lost the prefix in 0.3.2; a brief or instruction file naming an old one points at nothing.
 RENAMED.update({"fnl-" + name: name for name in ("reviewer", "security-reviewer")})
 # The navigator agent and role were retired in 0.4.0; the course check is the advisor's goal mode (`/advisor goal`).
@@ -416,6 +418,21 @@ def text_check(name, paths, predicate, present, absent, reader=read):
         return item(name, "ok", present)
     status = "unverified" if any(s == "unverified" for s, _ in evidence) else "missing"
     return item(name, status, "file unreadable or symlink refused" if status == "unverified" else absent)
+
+
+def review_adoption_line(text):
+    """Recognize the setup clause in current instructions and older generated clauses."""
+    legacy = r"(?:fnl-)?review-gate"
+    if re.search(rf"(?:^|[.>]\s+)Pull requests (?:follow `{legacy}`|"
+                 rf"merge only after a code review and a security review are posted on them, as `{legacy}` says)",
+                 text, re.M):
+        return True
+    for section in re.split(r"(?m)(?=^#{1,2}(?:\s|$))", "\n".join(line for _, line in unfenced(text))):
+        heading, _, body = section.partition("\n")
+        if (heading.rstrip() == "## Agent skills" and re.search(r"(?m)(?:^|[.>]\s+)Pull requests follow `review`", body)
+                and re.search(r"(?<![\w-])finolabs-vibecode(?![\w-])", body, re.I)):
+            return True
+    return False
 
 
 def review_posting_authorized(text):
@@ -1722,7 +1739,7 @@ def posting_rule_evidence(home):
     if not rules:
         return []
     root = Path(__file__).resolve().parents[3]
-    current = {os.path.realpath(path) for path in (root / "skills/review-gate/scripts/post_review.py",
+    current = {os.path.realpath(path) for path in (root / "skills/review/scripts/post_review.py",
                                                    root / "scripts/post_review.py") if path.is_file()}
     stale = sum(1 for rule in rules if not any(os.path.realpath(found) in current
                                                for found in POSTING_PATH.findall(rule)))
@@ -1733,6 +1750,36 @@ def posting_rule_evidence(home):
     count = len(rules)
     return [item("antigravity posting rule", "ok",
                  f"{count} post_review.py {'rule points' if count == 1 else 'rules point'} to this install")]
+
+
+OLD_REVIEW_PATH = "skills/review-gate/scripts/"
+NEW_REVIEW_PATH = "skills/review/scripts/"
+
+
+def review_path_evidence(config_text, allow_files, rule_files=()):
+    """Report the location and corrected path fragment, never the surrounding command or file contents."""
+    current = Path(__file__).resolve().parents[3] / NEW_REVIEW_PATH
+    replacements = {p.name for p in current.iterdir() if p.is_file()} if current.is_dir() else set()
+    def rows(scope, label, lines):
+        for index, line in enumerate(lines, start=1):
+            if not isinstance(line, str) or OLD_REVIEW_PATH not in line:
+                continue
+            names = set(re.findall(re.escape(OLD_REVIEW_PATH) + r"([\w.-]+)", line)) & replacements
+            proposed = ", ".join(NEW_REVIEW_PATH + name for name in sorted(names)) or NEW_REVIEW_PATH
+            yield item("moved review script", "warn", f"{scope} {label} {index}: use {proposed}; offer after approval")
+
+    result = list(rows("host config", "line", config_text.splitlines()))
+    for scope, path in allow_files:
+        status, data = read_json(path)
+        permissions = data.get("permissions", {})
+        allow = permissions.get("allow") if isinstance(permissions, dict) else None
+        if status == "ok" and isinstance(allow, list):
+            result.extend(rows(scope, "allow rule", allow))
+    for scope, path in rule_files:
+        status, text = read(path)
+        if status == "ok":
+            result.extend(rows(scope, "line", text.splitlines()))
+    return result
 
 
 def dispatch_rule_evidence(claude_home, sandbox):
@@ -1944,8 +1991,8 @@ def collect(payload=False):
         text_check("agent skills", context, lambda t: bool(re.search(r"^## Agent skills\s*$", t, re.M)),
                    "Agent skills heading present", "Agent skills block absent", reader=context_read),
         text_check("review adoption", context,
-                   lambda t: bool(re.search(r"(?:^|[.>]\s+)Pull requests (?:follow `(?:fnl-)?review-gate`|merge only after a code review and a security review are posted on them, as `(?:fnl-)?review-gate` says)", t, re.M)),
-                   "review-gate adoption line present", "review-gate adoption line absent", reader=context_read),
+                   review_adoption_line,
+                   "review adoption line present", "review adoption line absent", reader=context_read),
         text_check("review posting authority", context, review_posting_authorized,
                    "Agent skills posting clause present", "Agent skills posting clause absent", reader=context_read),
         item("workflow", "unverified", "files cannot prove agents follow routing or review gates"),
@@ -1991,6 +2038,12 @@ def collect(payload=False):
             *install_rows(home, active_installs, snap), *sandbox_rows, *compaction_evidence(claude_home, root),
             *other_claude_homes(home, claude_home), *other_home_instructions(home, claude_home, codex),
             *claude_plugin_enablement(home, claude_home),
+            *review_path_evidence(config_text, [
+                ("Claude user settings", claude_home / "settings.json"),
+                ("Claude project settings", root / ".claude/settings.json"),
+                ("Claude local settings", root / ".claude/settings.local.json"),
+                ("Antigravity settings", home / ".gemini/antigravity-cli/settings.json"),
+            ], [("Codex default rules", codex / "rules/default.rules")]),
             *posting_rule_evidence(home), *dispatch_rule_evidence(claude_home, sandbox),
             retired_evidence([*user_context, *context], reader=context_read),
             *renamed_evidence([*user_context, *context], reader=context_read),

@@ -83,10 +83,10 @@ Under "Checks before committing", in the `select_tests.py` line (this one is ind
 
 | Part | Change |
 | --- | --- |
-| `skills/review-gate/scripts/review_carry.py` (new) | the walk, the tree comparison, the changelog rule |
+| `skills/review/scripts/review_carry.py` (new) | the walk, the tree comparison, the changelog rule |
 | `merge_check.py` | verdicts, posting records and the CI condition per carried head; added to the two-model enforcer list with the new script |
 | `.github/workflows/merge-check.yml` | full history and the head's objects |
-| `CLAUDE.md`, `review-gate` (`SKILL.md`, `merge-check.md`, `rework.md`), help pages, `map.md`, `CHANGELOG.md` | the rule and its limits |
+| `CLAUDE.md`, `review` (`SKILL.md`, `merge-check.md`, `rework.md`), help pages, `map.md`, `CHANGELOG.md` | the rule and its limits |
 
 Tests run on real synthetic git repositories. Carried: a clean merge; two in a row; both changelog entries kept, in the same group and in different groups; a release cut in the base. Refused, one test each: an extra edit in the merge, a mode change, a merge of an unrelated branch, an octopus merge, two merge bases, a changelog entry edited, dropped, moved, duplicated or added by the merge, a conflict in a second file, a shared code file, a `REWORK` on the newer head, pending or failed or skipped-only checks, a local receipt, `--fallback-family`, an outside author, an unbound head, a missing object, a repository configuration that defines a merge driver. The replay of part A runs once by hand on this repository's history, and the two refused changelog merges are read to confirm the refusal is right.
 
@@ -107,4 +107,4 @@ Until this decision, a base merge bound whoever made it as an author: a coordina
 | --- | --- |
 | `review_route.py` (all copies) | `author_evidence` runs the shared walk unless given its result or told to disable it. It leaves the walk's merges out of families, ranks and trailers, and requires a binding on the walk's last head |
 | `merge_check.py` | shares one walk between independence and verdict carry when eligible, even before the first verdict |
-| `CLAUDE.md`, `review-gate` (`SKILL.md`, `merge-check.md`), help page, `CHANGELOG.md` | the rule |
+| `CLAUDE.md`, `review` (`SKILL.md`, `merge-check.md`), help page, `CHANGELOG.md` | the rule |

@@ -7,7 +7,7 @@ export GIT_AUTHOR_DATE=2026-01-01T00:00:00Z GIT_COMMITTER_DATE=2026-01-01T00:00:
 git init -q --template= .
 git config --local core.hooksPath /dev/null
 G='git -c user.email=demo@example.com -c user.name=Demo'
-printf '# Demo app\n\nAgents: pull requests follow the review-gate pull request rules.\n' > AGENTS.md
+printf '# Demo app\n\nAgents: pull requests follow the review pull request rules.\n' > AGENTS.md
 cat > discount.py <<'PY'
 def apply_discount(price, percent):
     return price

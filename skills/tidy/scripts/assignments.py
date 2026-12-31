@@ -9,7 +9,7 @@ import re
 
 HEADING = '## Assignment matrix'
 TYPES = ('frontend', 'design', 'video', 'three-d', 'image-generation', 'transcription')
-# ui-review owns `ui-review-gate` reviews (owner decision, 28/11/2026); docs-review owns docs reviews
+# ui-review owns `review` reviews (owner decision, 28/11/2026); docs-review owns docs reviews
 # (docs/specs/review-kinds.md, owner decision 29/11/2026); plan owns the Spec Kit planning phases
 # (owner decision, 30/11/2026; docs/specs/plan-kind.md).
 ROLES = ('code-review', 'security-review', 'advisor', 'ui-review', 'docs-review', 'plan')

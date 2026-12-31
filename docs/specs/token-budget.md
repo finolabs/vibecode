@@ -210,3 +210,18 @@ The two 0.4.5 upgrade notes bring the release scenario measurement and ceiling t
 ## CI follow-up
 
 Done: `tests/test_token_budget.py` states each ceiling as a literal number next to its baseline. It covers the session-start rows and per-host subtotals, the hook messages in the table above, the three scenario totals and each conditional scenario file. It does not assert the unverified or not measurable surfaces listed above, Codex's silent tool events or the ten largest files. It measures the per-prompt and per-tool hook messages from their source constants, not at the sites that print them, so text a hook adds where it prints is not counted. The original follow-up: add `tests/test_token_budget.py`, reusing the character-count method of `tests/test_manifests.py`, where the character-count method already lives. Compare the scoped per-host startup, hook message and scenario counts against the ceilings using pinned synthetic fixtures and explicit conditional paths. Failure output should name the surface, measured count and limit. Do not turn an unverified host surface into a numeric assertion or use a live account to get a passing number.
+
+
+## Consolidated review (0.5.0)
+
+The tables above record the original design baselines. Current calls use `/review`, which routes to code, security, UI and docs references, with a separate pull request reference. `tests/test_token_budget.py` keeps the earlier ceilings and adds comparisons against the observed loads at `07cb5f77`. The web UI examples use responsive and accessibility modes. The screen improvement takes the Polish route.
+
+| Load | Before | After |
+| --- | ---: | ---: |
+| Claude Code session start | 2,486.50 | 2,337.00 |
+| Codex session start | 2,281.25 | 2,136.50 |
+| Antigravity session start | 2,045.50 | 1,900.75 |
+| Code review of a pull request | 13,826.75 | 13,813.75 |
+| Code and security review | 15,243.75 | 15,175.75 |
+| UI review | 7,663.25 | 7,458.50 |
+| Improve a screen | 11,196.50 | 10,809.00 |

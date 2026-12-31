@@ -80,7 +80,7 @@ No scoped exception changes: the quota probe's commands, cadence and stored data
 3. `route_pick.py`: drops out-of-quota installs for implementation and review, reporting `below weekly floor` where appropriate. `app` and `default` already map to the unknown pool.
 4. `merge_check.py`: `independent_families` returns the author families and the posting families at the head; `evaluate` reads the reviewer family from each counted marker; `out_families` and `fallback` use the shared states.
 5. `ledger.py`: `bind-head`; `bind` lines skipped by `load`; `--pick-kind`, `--author`, `--retry`, `pick_query`, `pick_result`.
-6. Docs per the root agent context file's "Docs that describe the product": `ledger.md`, `coordinator-sessions.md`, `review-gate` `reviewers.md`, help references, `CHANGELOG.md`, the spec index.
+6. Docs per the root agent context file's "Docs that describe the product": `ledger.md`, `coordinator-sessions.md`, `review` `reviewers.md`, help references, `CHANGELOG.md`, the spec index.
 
 ## Tasks
 

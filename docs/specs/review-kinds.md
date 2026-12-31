@@ -4,7 +4,7 @@ Status: implemented; in 0.3.5; owner decisions 29/11/2026; the Reviews rule chan
 
 ## Why
 
-Until this spec every pull request outside a narrow low-risk lane needed a posted code review and a posted security review. Three reviewer families can review (Claude, Codex, Antigravity), and many pull requests change only documentation, where a security review finds nothing to review and a code review spends a family's quota on prose. A UI review was opt-in per repository, so a frontend change in a repository that had not named `ui-review-gate` got none. The owner asked (29/11/2026) that the reviews a pull request needs follow what it actually changes.
+Until this spec every pull request outside a narrow low-risk lane needed a posted code review and a posted security review. Three reviewer families can review (Claude, Codex, Antigravity), and many pull requests change only documentation, where a security review finds nothing to review and a code review spends a family's quota on prose. A UI review was opt-in per repository, so a frontend change in a repository that had not named `review` got none. The owner asked (29/11/2026) that the reviews a pull request needs follow what it actually changes.
 
 ## Settled decisions
 
@@ -72,7 +72,7 @@ With `--independent`, the families checked are those of the required review kind
 
 ## Rule changes
 
-The Reviews section of `CLAUDE.md` and `review-gate` "Pull requests" rule 4 stop saying every pull request needs code + security; they say the required kinds come from `merge_check.py`'s floor (enforcer: `merge_check.py`). The low-risk lane paragraph becomes the docs class with its strict manifest, catalog and release-record conditions. The owner's yes on that text comes before the enforcer change merges.
+The Reviews section of `CLAUDE.md` and [Pull requests](../../skills/review/references/pull-requests.md) rule 4 stop saying every pull request needs code + security; they say the required kinds come from `merge_check.py`'s floor (enforcer: `merge_check.py`). The low-risk lane paragraph becomes the docs class with its strict manifest, catalog and release-record conditions. The owner's yes on that text comes before the enforcer change merges.
 
 ## Out of scope
 

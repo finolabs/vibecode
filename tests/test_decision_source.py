@@ -129,7 +129,7 @@ def _resolver(path, lines, number, unit, spans):
         except OSError:
             return False
     return Path(path).name in ("decision_matrix.py", "matrix_defaults.json") and path in {
-        f"{base}/{name}" for base in ("scripts", "skills/delegate/scripts", "skills/review-gate/scripts",
+        f"{base}/{name}" for base in ("scripts", "skills/delegate/scripts", "skills/review/scripts",
                                       "skills/setup/scripts")
         for name in ("decision_matrix.py", "matrix_defaults.json")}
 
@@ -186,7 +186,7 @@ def _ledger_examples(path, lines, number, unit, spans):
 
 
 def _marker_grammar(path, lines, number, unit, spans):
-    return path == "skills/review-gate/references/reviewers.md" and _inside(unit, spans, r"`[^`]*Reviewer: [^`]*`")
+    return path == "skills/review/references/reviewers.md" and _inside(unit, spans, r"`[^`]*Reviewer: [^`]*`")
 
 
 def _judge_note(path, lines, number, unit, spans):
@@ -214,7 +214,7 @@ REVIEW_LINES = ["## Higher-model exception", "Only claude-fable-5-2 at level 4."
 # (name, reason, check, positive fixture, negative fixture); a fixture is (path, lines, line number).
 ALLOWLIST = (
     ("resolver", "the one source of models, efforts and orders, and its copies", _resolver,
-     ("skills/review-gate/scripts/decision_matrix.py", ["'claude-opus-5-5'"], 1),
+     ("skills/review/scripts/decision_matrix.py", ["'claude-opus-5-5'"], 1),
      ("scripts/decision_matrix_helper.py", ["'claude-opus-5-5'"], 1)),
     ("generated block", "rendered by `render-models` and checked against it (part G3)", _generated,
      (MODELS_MD, MODELS_LINES, 3), (MODELS_MD, MODELS_LINES, 5)),
@@ -231,8 +231,8 @@ ALLOWLIST = (
      ("skills/delegate/references/ledger.md", FENCE_LEDGER, 3),
      ("skills/delegate/references/ledger.md", FENCE_LEDGER, 5)),
     ("marker grammar", "the review marker's `Reviewer:` line names a model as data", _marker_grammar,
-     ("skills/review-gate/references/reviewers.md", ["`Reviewer: claude model=claude-opus-5-5`"], 1),
-     ("skills/review-gate/references/reviewers.md", ["A review by claude-opus-5-5 counts."], 1)),
+     ("skills/review/references/reviewers.md", ["`Reviewer: claude model=claude-opus-5-5`"], 1),
+     ("skills/review/references/reviewers.md", ["A review by claude-opus-5-5 counts."], 1)),
     ("judge note", "the Codex manifest states the host-small-only judge rule, not an order", _judge_note,
      (".codex-plugin/plugin.json", ['"The small host model is the only judge; not gpt-6-luna"'], 1),
      (".codex-plugin/plugin.json", ['"Use gpt-6.2-sol for reviews"'], 1)),

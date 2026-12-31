@@ -28,4 +28,4 @@ On a yes run `python3 -I <this skill folder>/scripts/project_progress.py setting
 
 ## Check
 
-`auto_merge.py state --repo <owner/name>` of the `review-gate` skill prints the effective value and its source; `auto_merge.py log` lists the records.
+`auto_merge.py state --repo <owner/name>` of the `review` skill prints the effective value and its source; `auto_merge.py log` lists the records.

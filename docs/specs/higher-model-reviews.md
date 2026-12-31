@@ -48,11 +48,11 @@ Example for `## Assignment matrix`, Mythos for the hardest security reviews and 
 
 ### Why the first attempt failed
 
-`review_route.py` chose a family by guessing the model `route_pick.py` would print. The model table, the excluded models and the level floors live in `route_pick.py`, which `review-gate` does not ship, so the router kept a second, smaller copy (`EXCLUDED_MODEL`, `REVIEW_CELL`, `review_options`, `printed_model`). Every round of review on pull request 450 found another case where the two differed.
+`review_route.py` chose a family by guessing the model `route_pick.py` would print. The model table, the excluded models and the level floors live in `route_pick.py`, which `review` does not ship, so the router kept a second, smaller copy (`EXCLUDED_MODEL`, `REVIEW_CELL`, `review_options`, `printed_model`). Every round of review on pull request 450 found another case where the two differed.
 
 ### One answer
 
-A new module `run_choice.py` (identical copies in `scripts/`, `skills/delegate/scripts/` and `skills/review-gate/scripts/`) takes over the table, the exclusions, the floors, the effort rules, the per-install quota labels and the per-line choice from `route_pick.py` and `review_route.py`. Its one entry point is `runs(text, lines, kind, level, ...)`: one entry per assignment line, in preference order, with the install, the model and effort it would really run, whether the owner's pin gave that model, the quota pool it spends, its quota state, and the reason it is dropped, if any.
+A new module `run_choice.py` (identical copies in `scripts/`, `skills/delegate/scripts/` and `skills/review/scripts/`) takes over the table, the exclusions, the floors, the effort rules, the per-install quota labels and the per-line choice from `route_pick.py` and `review_route.py`. Its one entry point is `runs(text, lines, kind, level, ...)`: one entry per assignment line, in preference order, with the install, the model and effort it would really run, whether the owner's pin gave that model, the quota pool it spends, its quota state, and the reason it is dropped, if any.
 
 - `route_pick.py pick` prints `runs`. The table and the functions others may call (`choice`, `cell`, `capped`, `coordinator`, `unreachable`, `install_labels`) stay importable under their present names; `chosen_model` and `out_of_quota`, which nothing else called, became part of `runs`.
 - `review_route.route` reads `runs` for the exception, the combined run and the fallback.

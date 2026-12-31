@@ -20,13 +20,13 @@ Tasks and implement only. Specify, clarify and plan are never skipped. After a p
 
 - it fits one implementation pass over one coherent seam, with known consumers;
 - it needs no task ordering or parallel split;
-- it hits none of `security-review-gate` "Triggers" beyond the contract change below, and crosses no migration, dependency or irreversible boundary; accepting new input, or exposing data to anyone who could not see it before, counts as a trigger;
-- any contract change is small and contained: every consumer is known and updated in the same change, and `security-review-gate` reviews it before merge;
+- it hits none of the Triggers section of `review`’s `references/security.md` beyond the contract change below, and crosses no migration, dependency or irreversible boundary; accepting new input, or exposing data to anyone who could not see it before, counts as a trigger;
+- any contract change is small and contained: every consumer is known and updated in the same change, and `review` reviews it before merge;
 - the constitution and scoped rules do not require tasks.
 
 Otherwise run `speckit-tasks`, then `speckit-implement`. When these conditions leave the fit unclear, decide it yourself, and run `speckit-tasks` when you still cannot tell: ambiguity is not evidence that the change is one seam.
 
-A direct path records the chosen path and its reason in the feature's `plan.md` and meets every acceptance criterion and gate. Its story acceptance is `verify` against each acceptance criterion with fresh targeted tests; the next story starts with no review requested or awaited. The posted reviews of `review-gate` run once, when the unit's pull request is marked ready, and their packet carries every story's acceptance criteria and `plan.md` (the story gate of `delegate`'s `references/coordinator-sessions.md`; advisory, agent judgment). It runs no separate analyze or converge step.
+A direct path records the chosen path and its reason in the feature's `plan.md` and meets every acceptance criterion and gate. Its story acceptance is `verify` against each acceptance criterion with fresh targeted tests; the next story starts with no review requested or awaited. The posted reviews of `review` run once, when the unit's pull request is marked ready, and their packet carries every story's acceptance criteria and `plan.md` (the story gate of `delegate`'s `references/coordinator-sessions.md`; advisory, agent judgment). It runs no separate analyze or converge step.
 
 Spec Kit owns the process and artifacts; no work record is created in a Spec Kit repository (advisory, agent judgment).
 
@@ -36,7 +36,7 @@ Spec Kit owns the process and artifacts; no work record is created in a Spec Kit
 
 - **Depth gate.** The bundled `speckit` workflow always runs `tasks` before `implement`, and `speckit-implement` itself requires `tasks.md`. When the depth gate allows direct implementation, take the direct path by hand after `plan` (a workflow run may stop there); an overlay that only removes `tasks` stops at `implement`. Record the path in `plan.md` as above.
 - **Gate verdicts are the owner's.** A gate's verdict, typed at the prompt or passed as an input such as `speckit_review_spec_verdict=approve`, is the user's decision: ask it through the host's native question tool and pass only the answer given. Under an away lease it goes through `afk` "Decide" like any other decision; never pass `approve` on your own.
-- **Dispatch.** Keep the phase assignments for workflow shell and agent steps. A workflow that launches headless agents outside `delegate` may start only if each step follows the route, mode and consent rules and gets its own `ledger.py start` and `finish` with its agent and model. Use `verify` to accept against the criteria on the delegate's targeted test receipt. Post `review-gate` reviews when the pull request goes ready, never after each run in draft. A run never merges.
+- **Dispatch.** Keep the phase assignments for workflow shell and agent steps. A workflow that launches headless agents outside `delegate` may start only if each step follows the route, mode and consent rules and gets its own `ledger.py start` and `finish` with its agent and model. Use `verify` to accept against the criteria on the delegate's targeted test receipt. Post `review` reviews when the pull request goes ready, never after each run in draft. A run never merges.
 - **Gates of this pack inside a run.** Add them through an overlay or a filled slot, for example a `shell` step that runs the targeted checks after `implement`; they add to the review gate, never replace it.
 - **Source.** Read a workflow's definition, its overlays and any script it runs before the first run; installing a workflow, overlay or step package from a catalog needs the user's explicit authority (see "Gaps").
 

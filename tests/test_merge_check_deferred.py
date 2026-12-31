@@ -1,4 +1,4 @@
-"""Tests for skills/review-gate/scripts/merge_check.py: the deferred checks line (docs/specs/review-scope.md I2, I4.4)."""
+"""Tests for skills/review/scripts/merge_check.py: the deferred checks line (docs/specs/review-scope.md I2, I4.4)."""
 
 import importlib
 import importlib.util
@@ -242,7 +242,7 @@ class DeferredReceiptTest(unittest.TestCase):
         cwd = os.getcwd()
         os.chdir(self.repo)
         self.addCleanup(os.chdir, cwd)
-        scripts = root / "skills/review-gate/scripts"
+        scripts = root / "skills/review/scripts"
         sys.path.insert(0, str(scripts))
         loaded = importlib.util.spec_from_file_location("test_summary_for_deferred", scripts / "test_summary.py")
         self.ts = importlib.util.module_from_spec(loaded)

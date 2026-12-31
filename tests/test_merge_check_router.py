@@ -1,4 +1,4 @@
-"""Tests for skills/review-gate/scripts/merge_check.py: the router marker and gate adoption."""
+"""Tests for skills/review/scripts/merge_check.py: the router marker and gate adoption."""
 
 import importlib.util
 import json
@@ -26,12 +26,27 @@ class RouterMarkerTest(unittest.TestCase):
         self.assertTrue(mc.adopts(ADOPTED))
         self.assertTrue(mc.adopts("## Agent skills\n- review-gate\n## Other\n"))
         self.assertTrue(mc.adopts("## Agent skills\n```sh\n# a shell comment\n```\nfnl-review-gate\n"))
-        for text in ("", "review-gate\n", "## Reviews\nfnl-review-gate\n",
+        for text in ("", "review\n", "## Reviews\nfnl-review-gate\n",
                      "## Agent skills\n## Reviews\nfnl-review-gate\n",
                      "## Agent skills\n# Other\nfnl-review-gate\n",
                      "## Agent skills\nfnl-review-gates\n", "## Agent skills\nmy-fnl-review-gate\n",
                      "### Agent skills\nfnl-review-gate\n", "## Agent skills extra\nfnl-review-gate\n"):
             self.assertFalse(mc.adopts(text), text)
+
+    def test_review_requires_backticks_and_the_plugin_in_one_section(self):
+        self.assertTrue(mc.adopts("## Agent skills\nUse `review`.\nUse finolabs-vibecode."))
+        for text in ("## Agent skills\nReview changes.", "## Agent skills\nUse `review`.",
+                     "## Agent skills\nUse finolabs-vibecode for review.",
+                     "# finolabs-vibecode\n## Agent skills\nUse `review`.",
+                     "## Agent skills\nUse `review`.\n## Other\nfinolabs-vibecode",
+                     "## Agent skills\nUse `review`.\n## Agent skills\nfinolabs-vibecode",
+                     "## Agent skills\nUse finolabs-vibecode.\n```md\nUse `review`.\n```"):
+            with self.subTest(text=text):
+                self.assertFalse(mc.adopts(text))
+
+    def test_ui_adoption_token_remains_legacy_only(self):
+        self.assertTrue(mc.adopts("## Agent skills\nui-review-gate", mc.UI_ADOPTION_TOKEN))
+        self.assertFalse(mc.adopts(ADOPTED, mc.UI_ADOPTION_TOKEN))
 
     def test_a_valid_marker_passes_when_adopted(self):
         for depth in mc.DEPTHS:

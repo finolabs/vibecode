@@ -1,6 +1,6 @@
 name: Merge check
 
-# Posts the review gate's merge check (skills/review-gate/scripts/merge_check.py) as the
+# Posts the review gate's merge check (skills/review/scripts/merge_check.py) as the
 # commit status `merge-check` on a pull request's head, so the main branch ruleset can
 # require it. GitHub blocks `pull_request_target` on public repositories by default, so a
 # push to a pull request reaches this through the end of Validate, and an edit of its text
@@ -108,7 +108,7 @@ jobs:
           # Without them the check still runs and no review carries.
           git fetch --quiet --no-tags --no-recurse-submodules origin "refs/pull/$number/head" || echo "head objects not fetched"
           set +e
-          output=$(python3 -I skills/review-gate/scripts/merge_check.py "$number" --repo "$REPO" --ci-context merge-check)
+          output=$(python3 -I skills/review/scripts/merge_check.py "$number" --repo "$REPO" --ci-context merge-check)
           code=$?
           set -e
           # The output can hold a pull request's file names, which must not act as workflow commands.
@@ -145,7 +145,7 @@ jobs:
           if [ "$code" -eq 4 ] && [ "$state" = success ]; then
             evidence=$(printf '%s\n' "$output" | sed -n 's/^exception evidence \([0-9,]*:[0-9a-f]*\)$/\1/p')
             if [ -z "$evidence" ] || [ "$(printf '%s\n' "$evidence" | wc -l)" -ne 1 ] ||
-                ! python3 -I skills/review-gate/scripts/merge_check.py "$number" --repo "$REPO" \
+                ! python3 -I skills/review/scripts/merge_check.py "$number" --repo "$REPO" \
                   --ci-context merge-check --recheck "$evidence"; then
               state=pending; description="The owner exception or its review changed during the check"
             fi

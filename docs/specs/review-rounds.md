@@ -58,9 +58,9 @@ Narrowing requires a qualifying baseline, an established first whole review of t
 
 ### 4.1 Rule
 
-- **Round 1 and whole fallback.** Use the current [blocking rule](../../skills/review-gate/references/convergence.md): a finding blocks on a broken acceptance criterion, constitution principle, scoped rule or a regression.
+- **Round 1 and whole fallback.** Use the current [blocking rule](../../skills/review/references/convergence.md): a finding blocks on a broken acceptance criterion, constitution principle, scoped rule or a regression.
 - **Qualifying round 2 or later.** A finding blocks only when it would block in round 1 and is Critical or High. This applies to earlier findings too. A Medium or Low finding is listed under `### Deferrable`, including an earlier blocker now below the threshold.
-- **Security in every round.** Apply the [stance rule and fallback](../../skills/review-gate/references/convergence.md). With an approved stance, only Critical or High findings in covered environments and against covered actors block, including `NEEDS-VALIDATION`.
+- **Security in every round.** Apply the [stance rule and fallback](../../skills/review/references/convergence.md). With an approved stance, only Critical or High findings in covered environments and against covered actors block, including `NEEDS-VALIDATION`.
 
 ### 4.2 Enforcer
 

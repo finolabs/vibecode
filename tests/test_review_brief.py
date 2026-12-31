@@ -13,7 +13,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-SCRIPT = Path(__file__).resolve().parent.parent / "skills/review-gate/scripts/review_brief.py"
+SCRIPT = Path(__file__).resolve().parent.parent / "skills/review/scripts/review_brief.py"
 SHARED = SCRIPT.parents[3] / "scripts"
 with patch.object(sys, "path", [str(SHARED), *sys.path]), patch.object(sys, "dont_write_bytecode", True):
     from tests.merge_check_fixture import FAKE_GH, HEAD, OLD, Posted, comment, marker, owner_answer, pr, report

@@ -54,7 +54,7 @@ The project value is bound to one GitHub repository. Setting it (`on` or `off`) 
 
 ## The reader and the record
 
-`skills/review-gate/scripts/auto_merge.py` (stdlib, no network of its own):
+`skills/review/scripts/auto_merge.py` (stdlib, no network of its own):
 
 - `state --repo owner/name` prints the effective value and its source (`auto-merge: on (project)`, `auto-merge: off (user)`), read from the current working directory. Exit 0 always; it is information.
 - `effective(repo)` is the function `merge_check.py` imports. Any exception is off.
@@ -101,7 +101,7 @@ Auto-merged #<number> at <head 12> as <merge 12> (reviews: code, security).
 
 ## Procedure (the coordinator and the authoring session)
 
-1. Reviews posted, fixes re-reviewed, and the head is the one the reviews name (`review-gate` "Pull requests").
+1. Reviews posted, fixes re-reviewed, and the head is the one the reviews name ([Pull requests](../../skills/review/references/pull-requests.md)).
 2. Immediately before merging, run `merge_check.py <number> --repo <owner/name> --auto-merge` from a checkout of that repository. Only `AUTO-MERGE OK` lets the host merge without asking; any other answer asks the owner as before.
 3. Merge with the head it printed: `gh pr merge <number> --merge --match-head-commit <head> --repo <owner/name>`. A moved head fails the merge; start again at 2.
 4. Run `auto_merge.py record ...` and post its line in chat.
@@ -129,11 +129,11 @@ Under a live away lease the afk merge gate applies instead and needs no auto-mer
 | Part | Files |
 | --- | --- |
 | Rule | [docs/rules/reviews.md](../rules/reviews.md) "Auto-merge" (the draft below, after the owner's yes) |
-| Reader and record | `skills/review-gate/scripts/auto_merge.py`; `merge_check.py --auto-merge`; `review_config.auto_merge` (copies in `delegate` kept equal) |
+| Reader and record | `skills/review/scripts/auto_merge.py`; `merge_check.py --auto-merge`; `review_config.auto_merge` (copies in `delegate` kept equal) |
 | Project key | `project_store.py` `SETTING_KEYS` and `valid_setting` (all copies), `project_progress.py` `--set`/`--clear` (all copies) |
 | Setup | `skills/setup/references/features/auto-merge.md`, asked only through `/setup auto-merge` (never offered from the menu, which keeps the beginner step inside its size budget and makes the grant an explicit request); `setup_features.py`; `delegate/references/host-template.md` |
-| Gates | `review-gate` `SKILL.md` (the merge-authority sentence) and the "Auto-merge" section of its `references/merge-check.md`; `relay-and-posting-setup.md`; `afk/references/merge-gate.md` (one line: the lease needs no setting) |
-| Docs | `README.md`, `PRIVACY.md`, help (`skills/review-gate.md`, `setup.md`, `map.md`), `CHANGELOG.md`, `update/references/upgrades.json` |
+| Gates | `review` `SKILL.md` (the merge-authority sentence) and the "Auto-merge" section of its `references/merge-check.md`; `relay-and-posting-setup.md`; `afk/references/merge-gate.md` (one line: the lease needs no setting) |
+| Docs | `README.md`, `PRIVACY.md`, help (`skills/review.md`, `setup.md`, `map.md`), `CHANGELOG.md`, `update/references/upgrades.json` |
 | Tests | `tests/test_merge_check.py` (flag), a new `tests/test_auto_merge.py` (reader, record), project settings tests for the key |
 
 ## Rule in the "Reviews" section of `CLAUDE.md`

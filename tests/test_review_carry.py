@@ -1,4 +1,4 @@
-"""Tests for review carry: skills/review-gate/scripts/review_carry.py on real synthetic repositories, and how
+"""Tests for review carry: skills/review/scripts/review_carry.py on real synthetic repositories, and how
 merge_check.py counts a carried review (docs/specs/review-carry.md)."""
 
 import json

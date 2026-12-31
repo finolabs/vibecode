@@ -94,7 +94,7 @@ class ReleaseFlowSettingsTest(ReleaseFlowFixture):
             self.assertEqual(out.getvalue(), hook.WORKER_LINE)
 
     def test_merge_note_only_for_unexpected_heads_targeting_the_default_branch(self):
-        gate = module('release_merge_test', ROOT / 'skills/review-gate/scripts/merge_check.py')
+        gate = module('release_merge_test', ROOT / 'skills/review/scripts/merge_check.py')
         self.install(document(release_flow={'release_branch': False, 'dev_build': False}))
         self.pp.set_setting(self.repo, 'release-branch', 'on')
         gh = self.enterContext(mock.patch.object(gate, 'gh', return_value='trunk\n'))

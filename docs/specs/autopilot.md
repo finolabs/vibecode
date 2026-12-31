@@ -318,7 +318,7 @@ start. It rebuilds at most every 10 seconds, with a wall-clock cap per rebuild.
 2. A statement that the plugin's scripts make no network call and never read credentials; the agent's `gh` use is
    the user's own program under the user's login.
 3. No blocking hook is added (the notice hook never blocks). The existing two exceptions are unchanged.
-4. The user-away rule in `delegate` amended as recorded above; `review-gate` and `merge_check.py` get the
+4. The user-away rule in `delegate` amended as recorded above; `review` and `merge_check.py` get the
    `--independent` check and its text.
 
 ## Layout

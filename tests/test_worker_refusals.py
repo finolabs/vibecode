@@ -18,7 +18,7 @@ import run_env  # noqa: E402
 DISPATCH = "d20990101-000000-abcd"
 MESSAGE = "coordinator-only; report to the coordinator"
 DELEGATE = ROOT / "skills/delegate/scripts"
-GATE = ROOT / "skills/review-gate/scripts"
+GATE = ROOT / "skills/review/scripts"
 # Each refusing entry with an argv that reaches its check; the copies elsewhere are byte-identical (CI copy groups).
 REFUSED = {
     "ledger start": (DELEGATE / "ledger.py", ["start", "--project", "p", "--task", "t", "--kind", "implement",

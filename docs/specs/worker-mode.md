@@ -4,7 +4,7 @@ Status: accepted; owner decision 09/12/2026. Part A (the signal, quiet hooks, th
 
 ## Why
 
-A delegated worker should do only its brief's task; every gate, routing step, review and merge belongs to the coordinator. Text alone has not held this. User instruction files already carry the headless exception, yet 47 of 52 recent Codex implement runs loaded `coding-router`, because the plugin's session-start text tells every session to. In the same 52 logs (coordinator, 09/12/2026), 31 runs read `checks`, 9 read `review-gate`, 7 ran `merge_check.py` (31 times in all) and 13 ran `gh pr`. Each run called `heavy_run.py` a median of 7 times (at most 37), and the coordinator's accept step (`verify_claim.py`) then reran the same modules at the same head.
+A delegated worker should do only its brief's task; every gate, routing step, review and merge belongs to the coordinator. Text alone has not held this. User instruction files already carry the headless exception, yet 47 of 52 recent Codex implement runs loaded `coding-router`, because the plugin's session-start text tells every session to. In the same 52 logs (coordinator, 09/12/2026), 31 runs read `checks`, 9 read `review`, 7 ran `merge_check.py` (31 times in all) and 13 ran `gh pr`. Each run called `heavy_run.py` a median of 7 times (at most 37), and the coordinator's accept step (`verify_claim.py`) then reran the same modules at the same head.
 
 ## Owner decision (09/12/2026)
 
@@ -135,7 +135,7 @@ In worker mode these refuse with one fixed message, `coordinator-only; report to
 - `handover_state.py write`, `take`, `survey` and `check`;
 - `afk.py`.
 
-One helper beside `worker_mode()` in every `run_env.py` copy, `refuse_in_worker_mode()`, prints the message and exits; each script calls it once at its command-line entry (`main()` or the subcommand it refuses), never at import time, so a module another script imports keeps working. `ledger.py`'s other subcommands (`open`, `summary` and the rest), `quota_probe.py status`, `context_snapshot.py record` and `handover_state.py read` keep working in worker mode. `review-gate` and `tidy` gain a `run_env.py` copy, identical to the others and in the same CI copy group.
+One helper beside `worker_mode()` in every `run_env.py` copy, `refuse_in_worker_mode()`, prints the message and exits; each script calls it once at its command-line entry (`main()` or the subcommand it refuses), never at import time, so a module another script imports keeps working. `ledger.py`'s other subcommands (`open`, `summary` and the rest), `quota_probe.py status`, `context_snapshot.py record` and `handover_state.py read` keep working in worker mode. `review` and `tidy` gain a `run_env.py` copy, identical to the others and in the same CI copy group.
 
 Exception: a review worker's `post_review.py` stays allowed. In worker mode it reads the local ledger the way `verify_claim.py` `open_start` does and runs only for an open review dispatch (10/12/2026): exactly one start record of `FNL_DISPATCH_ID`, of kind `review`, and no finish record. With any other kind, no start record, more than one, a finish (the coordinator closed the dispatch) or an unreadable ledger it refuses with the same message and code. `verify_claim.py` and `heavy_run.py` stay allowed and unchanged.
 
@@ -143,11 +143,11 @@ Settled decisions (coordinator, 10/12/2026):
 
 - **Session coordinators.** A coordinator is never launched through `delegate_env.py`. A session coordinator is opened as a session of its own (`delegate` `references/coordinator-sessions.md`), so it never carries the worker signal and never meets a refusal. `delegate` `SKILL.md` states the same rule.
 - **Shared seams with pull request 529.** `ledger.py` and `route_pick.py` change only by the smallest insertion (one import and one call) at a seam that is the same on `dev/v0.4.0` and on the branch of pull request 529, so the two merge without a conflict; see "Pull request notes".
-- **Worker steps move to the coordinator.** The delegate, review-gate, checks and handoff procedures already give routing, ledger records, quota readings, merges and dispatch to the coordinator. Two places named no actor and now name it: `review-gate` `references/reviewers.md` (the coordinator, never the review run, closes a review dispatch with `ledger.py finish --review-url`) and `delegate` `references/ledger.md` (a run `delegate_env.py` launched does not bind its head; the coordinator records it with `finish --head`). A review worker posting through `post_review.py` stays.
+- **Worker steps move to the coordinator.** The delegate, review, checks and handoff procedures already give routing, ledger records, quota readings, merges and dispatch to the coordinator. Two places named no actor and now name it: `review` `references/reviewers.md` (the coordinator, never the review run, closes a review dispatch with `ledger.py finish --review-url`) and `delegate` `references/ledger.md` (a run `delegate_env.py` launched does not bind its head; the coordinator records it with `finish --head`). A review worker posting through `post_review.py` stays.
 
 ### B2. Skill lines
 
-`delegate`, `review-gate` (routing and posting), `tidy`, `afk`, `advisor` and `update` each get one line: "In a delegated run, do not run this skill; the coordinator does." Each names its enforcer: the script refusals for `delegate` (`ledger.py`, `route_pick.py`, `delegate_env.py`, `afk.py`), `review-gate` (`review_route.py`, `merge_check.py`, `auto_merge.py`; a review run still posts), `tidy` (`context_snapshot.py probe`, `quota_probe.py read`, `handover_state.py write`), `afk` (`afk.py`) and `advisor` (`route_pick.py`, `ledger.py start`); advisory (agent judgment) for `update`, where no script enforces.
+`delegate`, `review` (routing and posting), `tidy`, `afk`, `advisor` and `update` each get one line: "In a delegated run, do not run this skill; the coordinator does." Each names its enforcer: the script refusals for `delegate` (`ledger.py`, `route_pick.py`, `delegate_env.py`, `afk.py`), `review` (`review_route.py`, `merge_check.py`, `auto_merge.py`; a review run still posts), `tidy` (`context_snapshot.py probe`, `quota_probe.py read`, `handover_state.py write`), `afk` (`afk.py`) and `advisor` (`route_pick.py`, `ledger.py start`); advisory (agent judgment) for `update`, where no script enforces.
 
 ### Tests in a worker run
 

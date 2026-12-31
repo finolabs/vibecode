@@ -142,14 +142,14 @@ class ReviewConfigTest(ReviewRouteTestCase):
                      "git_metadata.py", "data_root.py", "quota_probe.py"):
             expected = (ROOT / "scripts" / name).read_bytes()
             shared = {"review_route.py", "review_carry.py", "run_choice.py", "review_config.py", "git_metadata.py"}
-            skills = ("delegate", "review-gate") if name in shared else ("review-gate",)
+            skills = ("delegate", "review") if name in shared else ("review",)
             for skill in skills:
                 self.assertEqual((ROOT / "skills" / skill / "scripts" / name).read_bytes(), expected)
 
     def test_review_copy_inventory_is_complete_and_listed_in_ci(self):
         ci = (ROOT / ".github/workflows/validate.yml").read_text()
         for name in ("review_route.py", "review_carry.py", "run_choice.py", "review_config.py", "post_review.py", "git_metadata.py"):
-            skills = ("delegate", "review-gate") if name != "post_review.py" else ("review-gate",)
+            skills = ("delegate", "review") if name != "post_review.py" else ("review",)
             if name == "git_metadata.py":  # project_store's identity resolver needs it beside every copy
                 # handoff, update and tidy (514a307a) and coding-router (d6029dc4) carry it too.
                 skills += ("verify", "setup", "status", "handoff", "update", "tidy", "coding-router")
@@ -173,8 +173,8 @@ class ReviewConfigTest(ReviewRouteTestCase):
             "guard.start(); runpy.run_path(script,run_name='__main__')"
         )
         with tempfile.TemporaryDirectory() as temp:
-            skill = Path(temp) / "review-gate"
-            shutil.copytree(ROOT / "skills/review-gate", skill)
+            skill = Path(temp) / "review"
+            shutil.copytree(ROOT / "skills/review", skill)
             scripts = sorted((skill / "scripts").glob("*.py"))
             self.assertTrue(scripts)
             for script in scripts:
@@ -287,7 +287,7 @@ class RouteTest(ReviewRouteTestCase):
         self.assertEqual(rows, [("antigravity", "headless", "assigned"), ("codex", "headless", "assigned")])
 
     def test_ui_review_goes_to_its_role_owner_else_the_code_route(self):
-        """A `kind=ui` review (ui-review-gate) routes to the ui-review role, else as a code review (28/11/2026)."""
+        """A `kind=ui` review (review) routes to the ui-review role, else as a code review (28/11/2026)."""
         text = host() + matrix(code="codex", security="codex", ui="antigravity")
         self.assertEqual(self.pick(text, kinds=("ui",)), [("antigravity", route.FORMS["antigravity"], "assigned")])
         self.assertEqual(self.pick(text), [("codex", "headless", "assigned-one-run-two-comments")] * 2)
