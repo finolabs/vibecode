@@ -409,7 +409,7 @@ Run them as the Checks before committing section of `CLAUDE.md` says: `scripts/s
 | `docs/specs/heavy-jobs.md` | part D: the gate's narrow write and its acceptance | this pull request |
 | `skills/delegate/references/route.md`, `loop.md` | pass the pick line's effort to the ledger start, `app` and `none` included | P1 |
 | `skills/help/references/skills/delegate.md` | the ledger summary's scorecard and quota flags | P1 |
-| `skills/review/SKILL.md` (its Pull requests section), `skills/help/references/skills/review.md` | run the new merged command of `auto_merge.py` from the repository's checkout after a merge on the owner's go; the gate records its outcome with consent | P2 |
+| `skills/review/references/pull-requests.md`, `skills/help/references/skills/review.md` | run the new merged command of `auto_merge.py` from the repository's checkout after a merge on the owner's go; the gate records its outcome with consent | P2 |
 | `skills/help/references/skills/checks.md` | `heavy_run.py` records wait, outcome and queue with consent; the gate records its denials with consent | P3 |
 | `skills/setup/references/features/metrics.md` | the consent text (what is recorded, and the Claude Code, Codex and Antigravity lists) names the new events: merge-check outcomes, merges, heavy jobs and gate denials, the queue tickets and how purge removes them | P0 |
 | `skills/status/SKILL.md` (its What is recorded section) | the same list of new events and the tickets | P0 |

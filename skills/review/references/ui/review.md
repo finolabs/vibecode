@@ -30,7 +30,7 @@ Choose after step 2 from the captures and "Whole screen first". For design or im
 | Structure is wrong, or it is a new screen | The eye lands elsewhere than the task needs, or one kind of box holds every kind of content, or no screen exists | **New structure**: [structure.md](structure.md) (references, wireframes), then New look |
 
 - **Check the choice.** Imagine every gap, width and badge corrected. If the screen would still look like any other product, Polish is the wrong route. When the owner calls a version generated, or Polish did not help, the next try takes a deeper route.
-- **Fixed cases.** A named defect or visual finding takes Polish for that fault alone. A landing page, slide deck or cover takes at least New look. Start with New structure if it is new or wrongly ordered.
+- **Fixed cases.** A named defect or visual finding takes Polish for that fault alone. Otherwise, a landing page, slide deck or cover takes at least New look. Start with New structure if it is new or wrongly ordered.
 - **Propose.** To improve or build a screen, give two or three options, each with what it changes, costs and risks, and recommend one. The user or the brief chooses.
 
 Done when the report names the route, its sign and who chose it.
