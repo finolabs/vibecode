@@ -82,11 +82,20 @@ Added in 0.4.8. The gate judged each element alone and passed screens whose sum 
 
 ## Improve a screen
 
-Added in 0.4.9. The gate could judge a screen but did not say how to make it better. [improve.md](../../skills/ui-review-gate/references/improve.md) is the procedure for a request to improve, redesign or build a screen, and for the fix of a visual finding (advisory, agent judgment):
+Added in 0.4.9. The gate could judge a screen but did not say how to make it better. After the captures are open, [SKILL.md](../../skills/ui-review-gate/SKILL.md) "Choose the route" names the state of the screen by a visible sign and leads to one file at a time (advisory, agent judgment):
 
-- It keeps the first version, names the task and the leading region, and stops with "no change" when no problem has a cost to the user.
-- It fixes order and columns first, then alignment, spacing by role, sizes by group, and emphasis last. After at most three rounds it delivers the best version, not the last.
-- Which marks stay is decided per class, by what a miss costs the user. A mark is lowered one step at a time and loses its word last.
+| Route | When | Files, in order |
+| --- | --- | --- |
+| Assess | Only a verdict is wanted | None: report, no fix |
+| Polish | Structure and look are sound, details are off | [improve.md](../../skills/ui-review-gate/references/improve.md) |
+| New look | Structure is sound, the look is generic; also a landing page, slide deck or cover | [look.md](../../skills/ui-review-gate/references/look.md), then Polish |
+| New structure | Structure is wrong, or it is a new screen | [structure.md](../../skills/ui-review-gate/references/structure.md), then New look |
+
+- Why routes: on one dashboard, better arranging alone left a screen the owner still called generated. A run that started from real products, one visual idea and two rough versions was preferred, though parts of it still looked generated. This is experience from one screen, not proof.
+- The agent proposes two or three options with what each changes, costs and risks; the user or the brief chooses. When a version is called generated, or Polish did not help, the next try takes a deeper route.
+- New structure looks at three to five good products before it draws two or three grey wireframes that differ in what leads. New look makes a moodboard, one visual idea and one complete mock, which the user sees before it is built when available.
+- Polish keeps the first version and stops with "no change" when no problem has a cost to the user. It fixes order and columns, then alignment, spacing, sizes and emphasis, in at most three rounds, and delivers the best version, not the last. Which marks stay is decided per class, by what a miss costs the user.
+- The limits of every change and the proof of each constraint are in [change.md](../../skills/ui-review-gate/references/change.md), which a report-only run does not load.
 - Each visual finding names the target state, what gives way, what must survive and how to check it.
 
 ## Constraints and evidence
