@@ -59,7 +59,7 @@ A constraint the gate cannot prove is reported as **unverified**, never as kept.
 
 ## Measurements
 
-`scripts/` holds seven read-only JavaScript snippets. Each file is one expression: pass it whole to the host's page-evaluation tool and read the JSON. They only read the page: no network call, storage write, navigation or DOM change.
+`scripts/` holds six read-only JavaScript snippets. Each file is one expression: pass it whole to the host's page-evaluation tool and read the JSON. They only read the page: no network call, storage write, navigation or DOM change.
 
 | Snippet | Returns |
 | --- | --- |
@@ -67,7 +67,6 @@ A constraint the gate cannot prove is reported as **unverified**, never as kept.
 | `scripts/targets.js` | Interactive elements with their size and class: `blocking` below 24 by 24 CSS px (2.5.8) unless the spacing or inline exception applies (an inline exception is a heuristic reading, marked uncertain to confirm by eye), `low` from 24 to 43 px, else `ok` |
 | `scripts/overflow.js` | Whether the document's `scrollWidth` exceeds its `clientWidth`, and the elements that reach past the viewport |
 | `scripts/clearance.js` | Each emphasis fill (a highlight, tile, badge or emphasised row whose own background differs from what is behind it) whose facing edge is closer than 8 CSS px to a rule or divider (a visible border side, `<hr>`, a thin filled bar) or to a neighbouring fill; a gap of 0 means it touches or crosses |
-| `scripts/density.js` | Counts, with samples, of controls, pills, icons, words, repeats and boxes in the viewport. Run on every changed screen at 1440 px and at the narrowest reviewed width, before and after a fix |
 | `scripts/fields.js` | The ordered form fields with name, type, `inputmode`, `autocomplete`, label and required state |
 | `scripts/grid.js` | Painted boxes, spacing, line-heights, start-aligned text edges, icon frames and chart parts off the grid profile, each with its rule, severity and nearest grid value, plus the boxes and text edges the pixel analyser cross-checks |
 

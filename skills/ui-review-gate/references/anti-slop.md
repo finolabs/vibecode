@@ -8,7 +8,7 @@ Open the rendered images first, and say what the result already does well. Use l
 
 Before judging any element, open the full view at its normal size. Note the user's task, what the eye lands on first, and what the screen already does well for that task. Then answer both in the report. What does not serve the task, such as a repeated fact, a helper sentence or the same button on every row (the answer may be empty)? What must the user still read at a glance, without opening anything or learning a sign, such as each item's state in words and colour, groups, visible filters and names?
 
-Judge each class of element with its count, not each instance. Counts from `scripts/density.js` show where to look. No number, high or low, is a target or verdict: a dense screen that serves its task is not a defect, and a falling count alone is no improvement.
+Judge each class of element, not each instance: estimate how often it appears from the capture, and check the source when the exact number matters. No number, high or low, is a target or verdict: a dense screen that serves its task is not a defect, and a falling count alone is no improvement.
 
 A screen is **overloaded** when the rest hides the task or the exception. It is **underbuilt** when a question it should answer at a glance needs a click, guess or memory, groups or controls have no visible boundary, or two states look the same. Either is a Finish note, and Floor only when the user cannot find essential information or the main action. Suggest a trim, not a new layout: one step at a time (filled pill, dot and word, plain text), compared with the earlier version, and advise showing the owner one or two screens before changing all. Always report Floor defects and accessibility failures.
 

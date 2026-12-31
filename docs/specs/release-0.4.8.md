@@ -26,7 +26,7 @@ These seven pull requests went straight into `main`. Each had its own code and s
 | #782 | `08fdc351` | With the quota probe on, every quota decision uses a live reading. |
 | #783 | `446b7ff6` | `ledger.py finish` refuses a review that passes some comment links but too few. |
 
-Release pull request #785 itself also carries the fix that keeps Token saver from shortening results read by Code Mode code, and the whole-screen pass of `ui-review-gate` with its counting script `density.js`.
+Release pull request #785 itself also carries the fix that keeps Token saver from shortening results read by Code Mode code, and the whole-screen pass of `ui-review-gate`.
 
 ## Release gate
 
@@ -43,7 +43,6 @@ Release pull request #785 itself also carries the fix that keeps Token saver fro
 - A check list saved by an agent in a real repository.
 - A real expired login renewed during a quota read.
 - The auto mode rule on a second real install.
-- `density.js` on a real product page.
 
 ## Drift review
 
@@ -67,7 +66,7 @@ The rows compare `main` with `v0.4.7`. Rows that name this pull request give the
 | `docs/how-it-compares.md` | changed in #782 |
 | `rules/AGENTS.md` | changed in #779 |
 | `skills/delegate/references/host-template.md` | checked: it describes `host.md` and limit keys; the Check lists setting and live quota add no field to them. |
-| `skills/help/references/map.md` | checked: changed in #782, and in #785 for the `density.js` row. |
+| `skills/help/references/map.md` | checked: changed in #782. |
 | `skills/help/references/skills/advisor.md` | checked: it says each run spends quota and needs your yes, with no stored reading. |
 | `skills/help/references/skills/afk.md` | checked: intake, decisions, the one-run quota grant and stop did not change. |
 | `skills/help/references/skills/coding-router.md` | checked: its depth, delegation and full-suite lines still hold. |
@@ -78,7 +77,7 @@ The rows compare `main` with `v0.4.7`. Rows that name this pull request give the
 | `skills/help/references/skills/setup.md` | changed in #782 |
 | `skills/help/references/skills/status.md` | checked: the status report and `status purge` did not change. |
 | `skills/help/references/skills/tidy.md` | changed in #782 |
-| `skills/help/references/skills/ui-review-gate.md` | checked: this pull request rewrites its line on repeated buttons for the whole-screen pass and `density.js`. |
+| `skills/help/references/skills/ui-review-gate.md` | checked: this pull request rewrites its line on repeated buttons for the whole-screen pass. |
 | `skills/help/references/skills/update.md` | checked: the update steps did not change. |
 | `skills/help/references/skills/verify.md` | changed in #781 |
 | `skills/help/references/tips.md` | checked: its low-quota warning is the ledger's, which still exists, and it says nothing about check lists. |

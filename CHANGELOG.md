@@ -11,7 +11,6 @@ All notable changes to this plugin are documented here. The format follows [Keep
 - Agents are told to try setup, runs and tests themselves or delegate them before asking you, and to say why a task is yours. This is a rule agents follow, not a lock.
 - `/setup` can add one auto mode rule to a Claude Code install with the shared sandbox on, so auto mode may start codex, claude and agy through the plugin's wrapper; a launch can still be denied. Before you add it, close sessions that still run an older release.
 - With Check lists on in `/setup` (off until you turn it on), agents can save a repository's check list and add new commands to it without asking. Each new command must be declared in the main checkout exactly as in the default branch last fetched from `origin`, and the commands already approved stay as they are. When the automatic save refuses, for example for a list tracked by Git, an edited or deleted approved list, or a removed or changed command, agents ask you. An approved list runs the checked-out code on your machine, so [run it only for code you trust](skills/verify/references/checks.md).
-- `ui-review-gate` has `scripts/density.js`, a read-only page snippet that counts the controls, badges, icons, words, repeats and boxes a screen shows, with samples. It has no threshold and gives no verdict.
 
 ### Changed
 

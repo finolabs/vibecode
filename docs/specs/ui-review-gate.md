@@ -1,6 +1,6 @@
 # UI review gate: review what a change does to the interface
 
-Status: implemented; owner decisions 17/11/2026 and 18/11/2026; skill `skills/ui-review-gate`, snippets tested over a fixture in a fake DOM; those of 0.3.3 also run in a live Chromium on 19/11 and 21/11/2026 (see the 0.3.3 release record, Known follow-ups), `density.js` not yet. Target release 0.3.3 (owner, 18/11/2026).
+Status: implemented; owner decisions 17/11/2026 and 18/11/2026; skill `skills/ui-review-gate`, snippets tested over a fixture in a fake DOM; those of 0.3.3 also run in a live Chromium on 19/11 and 21/11/2026 (see the 0.3.3 release record, Known follow-ups). Target release 0.3.3 (owner, 18/11/2026).
 
 ## Why
 
@@ -77,7 +77,7 @@ Added in 0.4.8. The gate judged each element alone and passed screens whose sum 
 - The reviewer names the user's task and what the screen already does well, then answers what does not serve the task and what must stay readable at a glance. A screen is overloaded when the rest hides the task or the exception, and underbuilt when a glance question needs a click, a guess or memory, groups or controls have no visible boundary, or two states look the same. Either is a Finish note, and Floor only when the user cannot find essential information or the main action. A suggested change is a trim in steps, not a new layout; a cut keeps each item's state and what a decision, access or recovery needs, and a mark that stays is readable without memory.
 - State in words and colour is content where users scan for it, normal states included; each fact appears once per view, repeated row actions move off the rows, and a fix names what it removes or adds and what stays readable at a glance.
 - Tiers map to severity: Floor `blocking`, Reflex `high` and never Deferrable while unanswered, Finish `low`.
-- `density.js` gives counts to compare before and after. It has no threshold and no verdict, because density that serves the task is not a defect.
+- A counting script was tried for 0.4.8 and dropped on 31/12/2026, because it could not tell reliably what the browser paints.
 - Rules that concern only slides, boards and charts live in [charts.md](../../skills/ui-review-gate/references/charts.md).
 
 ## Constraints and evidence
@@ -101,7 +101,6 @@ A constraint it cannot prove is reported as unverified, never as kept.
 - `overflow.js`: whether `scrollWidth` exceeds `clientWidth` on the document and which elements cause it;
 - `fields.js`: the ordered form fields with their name, type, `autocomplete`, label and required state;
 - `clearance.js`: emphasis fills closer than 8 px to a rule, divider or neighbouring fill;
-- `density.js`: controls, pills and the rows that carry one, icons, words, repeats and boxes visible in the viewport, as counts with samples;
 - `grid.js`: boxes, spacing, line-heights, text edges, icons and chart parts off the grid profile ([UI review grid](ui-review-grid.md)).
 
 The snippets read the page only: no network call, no storage write, no navigation. Grid mode adds two tools apart from them: `grid-overlay.js`, which adds and removes one `data-fnl-grid` element (owner decision Q3, 09/12/2026), and `grid_pixels.py`, a local screenshot analyser that reads a PNG capture with the Python standard library only.
