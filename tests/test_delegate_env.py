@@ -229,6 +229,7 @@ class EndedLineTest(unittest.TestCase):
             (unavailable('self-test failed in the sandbox'), (), 'sandbox'),
             (unavailable('policy refused'), ('--save-log',), 'sandbox'),
             (unavailable('another checkout'), ('--save-log',), 'launch'),
+            (unavailable('no checkout'), ('--save-log',), 'launch'),
             (OSError('synthetic'), ('--save-log',), 'launch'),
             (unavailable('policy refused'), (), None),
             (unavailable('another checkout'), (), None),

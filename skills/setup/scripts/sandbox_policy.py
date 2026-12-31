@@ -34,8 +34,9 @@ UNAVAILABLE = 'delegate_env: refused: the shared sandbox is on but could not be 
 CAUSES = ('another checkout', 'another install', 'unknown install', 'srt changed', 'policy refused', 'missing command',
           'unsupported', 'unsupported platform, data root or HOME', 'refused settings', 'not executable',
           'output outside sandbox', 'nested sandbox', 'login blocked in the sandbox', 'self-test failed in the sandbox',
-          'missing Git folder')
+          'missing Git folder', 'no checkout')
 FIX = {'another checkout': 'start the run from inside the checkout it works on',
+       'no checkout': "start the run from inside the repository's checkout",
        'missing Git folder': "run git worktree repair with the worktree's path from the main checkout",
        'output outside sandbox': "write the last message under the run's worktree or the data root's logs/",
        'nested sandbox': 'use the shared-sandbox form in references/agents/codex.md',
@@ -155,7 +156,7 @@ SHELLS = {'sh', 'bash', 'zsh', 'dash', 'ksh', 'fish'}
 
 def cause_of(error):
     """The fixed cause for an error: its own fixed message when that is in `CAUSES`, else `unknown`."""
-    text = str(error) if type(error) is ValueError else ''
+    text = str(error) if type(error) in (ValueError, git_metadata.NoCheckout) else ''
     return text if text in CAUSES else 'unknown'
 
 

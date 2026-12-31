@@ -635,7 +635,8 @@ def retry_command(argv, options, result):
 # The checks whose documented fix is to finish the run, and the sandbox refusals a corrected launch fixes: the latter
 # say nothing about the install, so they never read as a sandbox block.
 FINAL_CAUSES = {'login blocked in the sandbox': 'login', 'self-test failed in the sandbox': 'sandbox'}
-LAUNCH_CAUSES = ('another checkout', 'missing Git folder', 'missing command', 'output outside sandbox', 'nested sandbox')
+LAUNCH_CAUSES = ('another checkout', 'no checkout', 'missing Git folder', 'missing command', 'output outside sandbox',
+                 'nested sandbox')
 
 
 def refusal_cause(error):

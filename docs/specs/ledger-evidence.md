@@ -44,7 +44,7 @@ An `ended` line closes a dispatch id, so the wrapper writes one only for a refus
 |---|---|---|
 | `login blocked in the sandbox` | always | `login` |
 | `self-test failed in the sandbox` | always | `sandbox` |
-| `another checkout`, `missing Git folder`, `missing command`, `output outside sandbox`, `nested sandbox` | once the run's log files exist (`--save-log`) | `launch` |
+| `another checkout`, `no checkout`, `missing Git folder`, `missing command`, `output outside sandbox`, `nested sandbox` | once the run's log files exist (`--save-log`) | `launch` |
 | any other sandbox cause | once the run's log files exist | `sandbox` |
 | any other refusal, such as a differing run name or a program that does not start | once the run's log files exist | `launch` |
 
