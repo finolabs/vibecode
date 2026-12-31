@@ -67,7 +67,7 @@ The rows compare `main` with `v0.4.7`. Rows that name this pull request give the
 | `docs/how-it-compares.md` | changed in #782 |
 | `rules/AGENTS.md` | changed in #779 |
 | `skills/delegate/references/host-template.md` | checked: it describes `host.md` and limit keys; the Check lists setting and live quota add no field to them. |
-| `skills/help/references/map.md` | changed in #782 |
+| `skills/help/references/map.md` | checked: changed in #782, and in #785 for the `density.js` row. |
 | `skills/help/references/skills/advisor.md` | checked: it says each run spends quota and needs your yes, with no stored reading. |
 | `skills/help/references/skills/afk.md` | checked: intake, decisions, the one-run quota grant and stop did not change. |
 | `skills/help/references/skills/coding-router.md` | checked: its depth, delegation and full-suite lines still hold. |

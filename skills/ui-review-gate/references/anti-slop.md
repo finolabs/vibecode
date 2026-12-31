@@ -41,7 +41,7 @@ For slides, boards, charts and dashboards, also read [charts.md](charts.md).
 | Surface | What to look for |
 | --- | --- |
 | Web | Can visitors tell what the page offers, trust its proof and find the real next action? Check where decorative bands, copy and repeated calls to action interrupt that path. |
-| App | Can users see the primary action, scan dense information and distinguish states? Repeated rows help scanning, as does a state on each; repeated buttons seldom do. Avoid judging a working screen by landing-page conventions. |
+| App | Can users see the primary action, scan dense information and distinguish states? Repeated rows help scanning, as does a state on each; repeated buttons seldom do. A callout or badge keeps one colour family, and a mark in its fill stays at least 8 px from the edge. Avoid judging a working screen by landing-page conventions. |
 | Slides | Give each slide one main idea. Flag filler bullets and decoration that compete with it. Check that the takeaway and supporting evidence are readable at presentation size. |
 | Artifacts | Check that headings, reading order and page breaks serve the actual document or output. Flag generic modules and recurring ornament that make information harder to find. |
 | Charts and dashboards | Check the marks against the data and the scales against the claim. Bars need a zero baseline. Label units and disclose zoomed or truncated scales where appropriate. Flag misleading comparisons, missing context that changes the reading, and fabricated data as Floor when confirmed. Treat gauges, heavy grids, 3D effects or crowded series as Reflex when they obscure what matters. |
