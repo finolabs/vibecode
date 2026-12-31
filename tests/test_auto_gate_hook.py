@@ -961,7 +961,7 @@ auto_gate.fcntl.flock = contend
                 result = self.router(skill)
                 self.assertEqual((result.returncode, result.stdout, result.stderr), (0, receipt, ""))
 
-    def run_writer(self, kind="keep", setup="", rejected=False, extra=()):
+    def run_writer(self, kind="keep", setup="", rejected=False, extra=(), *, expected_warning=""):
         folder = ROOT / "skills/delegate/scripts"
         if kind == "keep":
             script = folder / "record.py"
@@ -986,8 +986,9 @@ auto_gate.fcntl.flock = contend
             return
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertRegex(result.stderr, r"\A(label: [^\n]+\n)?"
-                                        r"(record: keep route unavailable; recorded without the route check\n)?"
-                                        r"(record: keep line not recorded in the ledger\n)?\Z")
+                                        + re.escape(expected_warning)
+                                        + r"(record: keep route unavailable; recorded without the route check\n)?"
+                                          r"(record: keep line not recorded in the ledger\n)?\Z")
         if kind == "keep":
             self.assertEqual(result.stdout.splitlines()[-1], "keep receipt: tasks=1 reason=never-delegated route_by=table")
         else:
@@ -1024,7 +1025,12 @@ auto_gate.fcntl.flock = contend
                     denial = self.run_hook(event)
                     self.assert_deny(denial)
                     self.assertIn("ledger.py start --kind implement --branch <name> --checkout <path>", denial)
-                dispatch = self.run_writer("implement", extra=["--branch", branch, "--checkout", str(target)]).strip()
+                # Neither target's nearest existing parent belongs to the fixture repository.
+                dispatch = self.run_writer(
+                    "implement", extra=["--branch", branch, "--checkout", str(target)],
+                    expected_warning="ledger: no private run-log folder for this checkout (it needs this repository's "
+                                     "main checkout); launch this run without --save-log\n",
+                ).strip()
                 start = json.loads(ledger.read_text().splitlines()[-1])
                 self.assertIsNone(start["checkout_instance"])
                 self.assertIsNone(start["head0"])
