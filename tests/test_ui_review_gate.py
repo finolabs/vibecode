@@ -505,26 +505,6 @@ class GridOverlayRules(unittest.TestCase):
         self.assertIn('const MARK = "data-fnl-grid"', code)
 
 
-INK = "; background-color: rgb(30, 90, 200)"
-BADGE = "; background-color: rgb(210, 240, 220); border-radius: 10px"
-EDGE = "".join(f"; border-{side}-width: 1px; border-{side}-style: solid" for side in ("top", "right", "bottom", "left"))
-
-
-def busy_row(i):
-    y = 200 + 40 * i
-    return node("tr", box(0, y, 1000, 40),
-                node("td", box(0, y, 300, 40), node("svg", box(4, y + 8, 16, 16)), text=f"Store {i}"),
-                node("td", box(400, y, 200, 40), node("span", box(400, y + 8, 80, 20) + BADGE, text="Running")),
-                node("td", box(700, y, 200, 40),
-                     node("button", box(700, y + 4, 80, 32) + INK, node("svg", box(704, y + 8, 16, 16)), text="Sync now")))
-
-
-def calm_row(i):
-    y = 200 + 40 * i
-    mark = [node("td", box(400, y, 200, 40), node("span", box(400, y + 8, 80, 20) + BADGE, text="Paused", id="paused"))]
-    return node("tr", box(0, y, 1000, 40), node("td", box(0, y, 300, 40), text=f"Store {i}"), *(mark if i == 2 else []))
-
-
 class SnippetRules(unittest.TestCase):
     SNIPPETS = ("contrast.js", "targets.js", "overflow.js", "fields.js", "clearance.js", "grid.js")
     # Page reads only: nothing that reaches the network, writes storage, navigates, changes the DOM or reads a value.
