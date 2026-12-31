@@ -989,7 +989,7 @@
     {
       "version": "0.5.0",
       "items": [
-        {"id": "0.5.0/review", "kind": "removed", "text": "Use /review ($review on Codex). Replace individual installs of review-gate, security-review-gate and ui-review-gate with review. In saved allow-rules and host config, change skills/review-gate/scripts/ to skills/review/scripts/. /setup doctor offers the path fix."},
+        {"id": "0.5.0/review", "kind": "removed", "text": "review-gate, security-review-gate, ui-review-gate -> /review ($review on Codex). Replace standalone copies. Change skills/review-gate/scripts/ to skills/review/scripts/. /setup doctor offers the fix."},
         {"id": "0.5.0/codex-hook-trust", "kind": "hook", "text": "On Codex, open /hooks in a new session after the update and trust the plugin's hooks again when asked."}
       ]
     }
