@@ -91,6 +91,7 @@ Added in 0.4.9. The gate could judge a screen but did not say how to make it bet
 | New look | Structure is sound, the look is generic; also a landing page, slide deck or cover | [look.md](../../skills/ui-review-gate/references/look.md), then Polish |
 | New structure | Structure is wrong, or it is a new screen | [structure.md](../../skills/ui-review-gate/references/structure.md), then New look |
 
+- Before the route is chosen, [understand.md](../../skills/ui-review-gate/references/understand.md) collects marked facts about users, goal and situation into a design brief, walks two or three visits through it, critiques the present screen against it, and has the final captures walked again; one named defect and a report-only review skip it.
 - Why routes: on one dashboard, better arranging alone left a screen the owner still called generated. A run that started from real products, one visual idea and two rough versions was preferred, though parts of it still looked generated. This is experience from one screen, not proof.
 - The agent proposes two or three options with what each changes, costs and risks; the user or the brief chooses. When a version is called generated, or Polish did not help, the next try takes a deeper route.
 - New structure looks at three to five good products before it draws two or three grey wireframes that differ in what leads. New look makes a moodboard, one visual idea and one complete mock, which the user sees before it is built when available.
