@@ -12,7 +12,7 @@ Status: in preparation for the 2027-01-01 release.
 
 ## Pull requests
 
-The version branch is `dev/v0.4.9`. The table follows its first-parent history and includes #788, which landed in `main` before the version units. Full-suite evidence and release reviews are due at the final release head.
+The version branch is `dev/v0.5.0`. It moved from `dev/v0.4.9` so the hosted drift check can find the record by the branch version. The table follows its first-parent history and includes #788, which landed in `main` before the version units. Full-suite evidence and release reviews are due at the final release head.
 
 | PR | Merge | What users see |
 | --- | --- | --- |
@@ -24,13 +24,15 @@ The version branch is `dev/v0.4.9`. The table follows its first-parent history a
 | #794 | `7053a563` | A light unit with open findings goes to the owner under the independent merge gate, including preflight. |
 | #792 | `07cb5f77` | Guidance to improve and design screens. |
 | #795 | `3c6e28f1` | The three review skills become `review`; rules for calm working screens. |
+| #797 | `6675a18b` | The architecture diagram shows the one `review` skill. |
+| #798 | `a89d5934` | Release files prepare version 0.5.0. |
+| #800 | `bcdd8f37` | Restores the run-title and language rules in `review`, found by the hosted full suite. |
 
 ## Release gate
 
 - [x] Merge the implementation pull requests into the version branch.
 - [x] Prepare the dated changelog, README, upgrade notes, release record and three manifests.
 - [ ] Pass the drift check and confirm the README and manifests at the final release head.
-- [ ] Merge the `skills-architecture` redraw from `codex/v050-diagram`.
 - [ ] Record full-suite evidence and the required reviews at the release head.
 - [ ] Merge the release pull request on the owner's go or under auto-merge.
 - [ ] Obtain owner approval to tag and publish `v0.5.0`.
@@ -58,7 +60,7 @@ Compared the release work with `v0.4.8`. For each diagram, both light and dark s
 | `docs/diagrams/request-to-merge.html` | checked: compared the worker receipt, review and merge steps with #789, #790, #794 and #795. The drawing requires a passing `merge_check.py` before a covered away merge. A held light unit does not reach that step. |
 | `docs/diagrams/session-health.html` | checked: compared title updates, compaction reminders, handover and takeover with the new permission guidance and ended-run reporting. Those changes leave the depicted handover and takeover steps applicable. |
 | `docs/diagrams/settings-scopes.html` | checked: compared approved settings and the Doctor and posting previews with #793 and #795. The moved-script check belongs to the existing Doctor flow with separate approval for a fix. |
-| `docs/diagrams/skills-architecture.html` | checked: the two gate boxes still name `review-gate`, `security-review-gate` and `ui-review-gate`. The diagram is being redrawn in its own pull request for this version on `codex/v050-diagram`, with its published renders and alt text. |
+| `docs/diagrams/skills-architecture.html` | checked: #797 redrew both sources to show the one `review` skill for code, security, UI and docs, matching `skills/review`. |
 | `docs/diagrams/task-lifecycle.html` | checked: compared head-bound proof, review stops and release approval with #789, #790, #794 and #795. The lifecycle still sends blocking findings back to Change and requires a passing merge check. The new messages and light-unit hold are within those stages. |
 | `docs/how-it-compares.md` | changed in #795 |
 | `rules/AGENTS.md` | checked: #793 added the missing-permission instruction. #795 points Antigravity’s release-stage step to `review` and retains the instruction and its advisory status. |
