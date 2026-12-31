@@ -26,7 +26,7 @@ These seven pull requests went straight into `main`. Each had its own code and s
 | #782 | `08fdc351` | With the quota probe on, every quota decision uses a live reading. |
 | #783 | `446b7ff6` | `ledger.py finish` refuses a review that passes some comment links but too few. |
 
-Release pull request #785 itself also carries the fix that keeps Token saver from shortening results read by Code Mode code, and the whole-screen pass of `ui-review-gate`.
+Release pull request #785 itself also carries the fix that keeps Token saver from shortening results read by Code Mode code, the whole-screen pass of `ui-review-gate`, and the fix that keeps a Claude quota reading from saving a session file (`--no-session-persistence`).
 
 ## Release gate
 

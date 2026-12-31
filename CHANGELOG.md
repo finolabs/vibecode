@@ -39,6 +39,7 @@ All notable changes to this plugin are documented here. The format follows [Keep
 - A delegated run started through a background shell script needs the ledger label as its Bash description when the script receives one literal dispatch ID of an open run.
 - One usage reply without usage lines no longer marks a Claude install with plan limits as having none. An install that moved from a plan to API billing stays unread until you turn `/setup quota` off and on.
 - Posting a review from an ordinary delegated run is refused early when its `Reviewer:` line names a model its host cannot run, such as a shortened name. The message names the expected one, and the merge check still judges every other case.
+- Reading Claude quota no longer leaves a session file behind for each reading. Files from earlier readings stay until you delete them: the folders in `projects/` of each Claude Code install whose names contain `vibecode-tmp-quota-`.
 
 ## [0.4.7] - 2026-12-29
 
