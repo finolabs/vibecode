@@ -2080,12 +2080,17 @@ class StaleLedgerTest(unittest.TestCase):
         self.assertEqual(listed, {ids["c101"], ids["c102"]})
         self.assertIn("ended exit=3  -> error", out)
         self.assertIn("ended exit=0  -> cancelled", out)
+        [clean] = [line for line in out.splitlines() if line.startswith(ids["c102"])]
+        self.assertIn(f"no verdict; first try: ledger.py finish {ids['c102']} --outcome <verdict>", clean)
+        [failed] = [line for line in out.splitlines() if line.startswith(ids["c101"])]
+        self.assertNotIn("finish", failed)
         self.assertEqual(self.stale("--close", "--digest", digest)[0], 0)
         finishes = self.finishes()
         self.assertEqual(set(finishes), {ids["c101"], ids["c102"]})
         self.assertEqual(finishes[ids["c101"]]["outcome"], "error")
         self.assertEqual(finishes[ids["c102"]]["outcome"], "cancelled")
         self.assertIn("run ended exit 0; no verdict recorded", finishes[ids["c102"]]["note"])
+        self.assertTrue(self.ledger.closed_late(finishes[ids["c102"]]))  # in no failure rate
         for finish in finishes.values():
             self.assertNotEqual(finish["outcome"], "accepted")
 
@@ -2257,13 +2262,15 @@ class StaleLedgerTest(unittest.TestCase):
         self.log(ids["eeee"], "still running, no exit line\n")
         out, digest = self.preview_digest()
         self.assertIn("exit=1", out)
-        self.assertIn("log: none  -> cancelled", out)
+        self.assertIn("no end recorded, log: none  -> cancelled", out)
+        self.assertIn(f"exit=0  -> cancelled, no verdict; first try: ledger.py finish {ids['e000']}", out)
         self.assertIn("exit=1  -> error", out)
         code, _, err = self.stale("--close", "--digest", digest)
         self.assertEqual(code, 0, err)
         finishes = self.finishes()
         self.assertEqual(finishes[ids["e001"]]["outcome"], "error")
-        self.assertEqual(finishes[ids["e000"]]["outcome"], "stalled")
+        self.assertEqual(finishes[ids["e000"]]["outcome"], "cancelled")  # its log says exit 0: ended well, no verdict
+        self.assertIn("no verdict recorded", finishes[ids["e000"]]["note"])
         self.assertEqual(finishes[ids["eeee"]]["outcome"], "stalled")
         self.assertEqual(finishes[ids["ffff"]]["outcome"], "cancelled")
         for finish in finishes.values():
