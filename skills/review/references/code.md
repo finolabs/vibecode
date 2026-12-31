@@ -21,7 +21,7 @@ Route with `review_route.py` ([arguments](routing-and-posting.md)) before callin
 
 ## The reviewer packet
 
-Build a self-contained packet with `review_route.build_packet(...)` (script; see [packet](reviewers.md#the-reviewer-packet)). Set a time budget and check deadline (`delegate`), and name it by role and PR (`code review: <project> PR <n>`, `sec review: <project> PR <n>`; `tidy` "Titles").
+Build a self-contained packet with `review_route.build_packet(...)` (script; see [packet](reviewers.md#the-reviewer-packet)). Set a time budget and check deadline (`delegate`). Name the run by role and PR (`code review: <project> PR <n>`, `sec review: <project> PR <n>`).
 
 For a pull request, start the brief from `review_brief.py` ([review-brief.md](review-brief.md)) (advisory, agent judgment).
 

@@ -12,7 +12,7 @@ Use native questions for axe-core and audit colour. Put the recommendation first
 
 Scope is the UI the diff touches. A whole-app audit runs only when the user asks for one.
 
-For a routed verdict, see [UI reviewer routing](reviewer.md).
+For a routed verdict, see [UI reviewer routing](reviewer.md). For a pull request, follow the [UI pull request rules](pull-request.md), including the receipt and finding dispositions.
 
 ## Default action
 
