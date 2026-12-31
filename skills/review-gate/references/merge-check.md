@@ -104,7 +104,7 @@ One review pass may post several kinds (`docs/specs/review-scope.md` I6): a revi
 
 Rule 8. Design: the plugin's auto-merge spec.
 
-With auto-merge on, plain and independent `MERGE OK` suggest `--auto-merge`, except for light units and recorded away receipts.
+With auto-merge on, plain and independent `MERGE OK` suggest `--auto-merge`, except for any light unit and recorded away receipts.
 
 `setup` (Default or `/setup auto-merge`) records the setting, off until a yes: at user scope one line `- Auto-merge: on (YYYY-MM-DD)` under `## Reviews` of the canonical host config; at project scope the key `"auto-merge": "on"` or `"off"` in the repository's approved project settings file, which overrides the user line in that repository, both ways, and counts only while the checkout's `origin` fetches from and pushes to the GitHub repository its approval bound at setup (a changed, split or unreadable origin is off, never user scope). Run the check from a checkout of that repository: anywhere else the project value cannot be read, so it is off, whatever the user line says. A file the repository ships, a hand edit, a broken approved file, an unknown repository identity or any read error is off.
 

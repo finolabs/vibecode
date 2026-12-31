@@ -300,18 +300,25 @@ class VersionFlowTest(unittest.TestCase):
                 return "pending" if kind == "ui" and families and "antigravity" not in families["posted"] else True
 
             with self.subTest(detail=detail), patch.object(mc, "independent_families", return_value=families), \
-                    patch.object(mc, "ledger_walk", return_value=walk):
+                    patch.object(mc, "ledger_walk", return_value=walk), \
+                    patch.object(mc, "auto_merge_setting", return_value=("on", "project")):
                 status, out = self.gate(2)
                 self.assertEqual(status, 0, out)
                 self.assertIn("ok    ui review: APPROVE", out)
                 self.assertIn("MERGE OK: merge pinned", out)
                 self.assertNotIn("LIGHT UNIT MERGE OK", out)
+                self.assertNotIn("note  auto-merge:", out)
                 explanation = [line for line in out.splitlines() if "merge needs the owner's go" in line]
                 self.assertEqual(len(explanation), 1, out)
                 self.assertIn(detail, explanation[0])
 
-        with patch.object(mc, "independent_families", return_value=fam("claude", posted=("codex", "antigravity"))):
+        with patch.object(mc, "independent_families", return_value=fam("claude", posted=("codex", "antigravity"))), \
+                patch.object(mc, "auto_merge_setting", return_value=("on", "project")):
             self.assert_gate(0, "LIGHT UNIT MERGE OK", 2)
+            status, out = self.gate(2, "--independent")
+            self.assertEqual(status, 0, out)
+            self.assertIn("MERGE OK: merge pinned", out)
+            self.assertNotIn("note  auto-merge:", out)
 
     def test_full_units_keep_their_reviews_and_optional_hosted_checks(self):
         import project_store
