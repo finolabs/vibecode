@@ -44,7 +44,7 @@ RENAMED = {"fnl-" + name: target for name, target in (
 # Skills renamed again in 0.2.5: session-hygiene stays a user-only alias of tidy; autopilot was dropped for afk,
 # so it and its fnl- name no longer load at all.
 RENAMED.update({"autopilot": "afk"})
-# The three review skills became one in 0.4.9.
+# The three review skills became one in 0.5.0.
 RENAMED.update(dict.fromkeys(("review-gate", "security-review-gate", "ui-review-gate"), "review"))
 # The agents lost the prefix in 0.3.2; a brief or instruction file naming an old one points at nothing.
 RENAMED.update({"fnl-" + name: name for name in ("reviewer", "security-reviewer")})

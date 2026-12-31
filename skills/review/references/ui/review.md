@@ -20,7 +20,7 @@ Report only: findings with severity, screenshots and an Issue / Before / After t
 
 ## Choose the route
 
-Choose after step 2, from the opened captures and the answers of "Whole screen first". To improve or design a screen, first read [understand.md](understand.md): the brief on users, goal and situation that decides the route. One named defect skips it. Open only the file of the step you are in.
+Choose after step 2 from the captures and "Whole screen first". For design or improvement, first read [understand.md](understand.md). One named defect skips it. Read by step, or open files on the chosen route ahead when planning needs them.
 
 | State of the screen | Sign | Route |
 | --- | --- | --- |
@@ -60,7 +60,7 @@ Done when every run mode's every rule has a result (pass, finding, unverified or
 | `scripts/ui/contrast.js` | Text and UI-component contrast against the computed background, with the threshold that applies (4.5:1 normal text, 3:1 large text and UI components) and a pass or fail |
 | `scripts/ui/targets.js` | Interactive elements with their size and class: `blocking` below 24 by 24 CSS px (2.5.8) unless the spacing or inline exception applies (an inline exception is a heuristic reading, marked uncertain to confirm by eye), `low` from 24 to 43 px, else `ok` |
 | `scripts/ui/overflow.js` | Whether the document's `scrollWidth` exceeds its `clientWidth`, and the elements that reach past the viewport |
-| `scripts/ui/clearance.js` | Each emphasis fill (a highlight, tile, badge or emphasised row whose own background differs from what is behind it) whose facing edge is closer than 8 CSS px to a rule or divider (a visible border side, `<hr>`, a thin filled bar) or to a neighbouring fill; a gap of 0 means it touches or crosses |
+| `scripts/ui/clearance.js` | Emphasis fills (highlights, tiles, badges or rows) less than 8 CSS px from a rule, divider or nearby fill, with 0 for contact or overlap. It may report parts inside closed disclosures, so check those by eye. |
 | `scripts/ui/fields.js` | The ordered form fields with name, type, `inputmode`, `autocomplete`, label and required state |
 | `scripts/ui/grid.js` | Painted boxes, spacing, line-heights, start-aligned text edges, icon frames and chart parts off the grid profile, each with its rule, severity and nearest grid value, plus the boxes and text edges the pixel analyser cross-checks |
 

@@ -58,7 +58,7 @@ Ask once per class, such as all state badges of a table. Stop at the first answe
 3. What happens if they miss it? If harm, loss or a missed deadline, it stays visible in words, however rare; 4 and 5 may still move it.
 4. Is the same fact already in this view? Merge them beside the action.
 5. Is it the same for the whole row, group or screen? Say it once at that level.
-6. Is it the usual state? Keep its word and lower its emphasis. Design systems disagree on badges for healthy states; here the fill goes when most rows share the state.
+6. Is it the usual state? Keep its word where a decision needs it and lower its emphasis, dropping the fill when most rows share the state.
 7. Do users compare, filter or sort by it? Give it a column, filter or sort order.
 
 **Two badges compete.** The stronger one, in this order (working default): does more harm when missed, needs this user now, has the earlier deadline, cannot be inferred, is rarer. The other goes one step down the ladder.

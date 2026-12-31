@@ -337,7 +337,7 @@ Starting a task cannot be enforced; evidence at the end can. Three pieces:
    the body can be edited after a review, so only the state at merge counts. Adoption is read from the pull request's
    base commit with `git show <base oid>:<path>`, never from the head or a local branch, so a change cannot exempt
    itself: a repository has adopted the gate when `CLAUDE.md` or `AGENTS.md` at the base commit has a `## Agent skills`
-   section whose text contains the token `review-gate`. Since 0.4.9, the section can also adopt by naming
+   section whose text contains the token `review-gate`. Since 0.5.0, the section can also adopt by naming
    backticked `review` together with finolabs-vibecode. A file that does not exist means not adopted; a file or a
    body that cannot be read, or a `git show` that fails, makes `merge_check.py` exit 2 (an error, not a pass). When
    adopted, a missing or malformed marker is blocking, for the low-risk lane and for bot pull requests as well. The

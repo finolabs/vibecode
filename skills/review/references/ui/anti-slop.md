@@ -12,7 +12,7 @@ Judge each class of element, not each instance: estimate how often it appears fr
 
 A screen is **overloaded** when the rest hides the task or the exception. It is **underbuilt** when a question it should answer at a glance needs a click, guess or memory, groups or controls have no visible boundary, or two states look the same. Either is a Finish note, and Floor only when the user cannot find essential information or the main action. In a report-only review, suggest a trim, not a new layout: one step down the ladder in [improve.md](improve.md) at a time, compared with the earlier version. A change to the screen follows `review.md` "Choose the route" and may change the layout. Advise showing the owner one or two screens before changing all. Always report Floor defects and accessibility failures.
 
-A cut keeps each item's state, information needed for a decision, accessible names, error recovery and required notices. A mark that stays can be read without memory: by a word, a legend, or a name reachable by keyboard and touch. A picture cannot show such a name, so check the source before you report it missing, and mark it unverified when you cannot. Two states that lead to different actions stay distinguishable.
+A cut keeps information needed for a decision, accessible names, error recovery and required notices. A mark that stays can be read without memory: by a word, a legend, or a name reachable by keyboard and touch. A picture cannot show such a name, so check the source before you report it missing, and mark it unverified when you cannot. Two states that lead to different actions stay distinguishable.
 
 ## Tiers
 
@@ -24,7 +24,7 @@ A cut keeps each item's state, information needed for a decision, accessible nam
 
 ## Patterns to inspect
 
-- **Marks.** State in words and colour is content where users scan for it, as in a management table, board or calendar. Keep it, for normal states too. Question a mark that repeats a fact shown beside it or tells the user nothing they use. A mark that stays keeps a cue besides colour.
+- **Marks.** Keep state readable where a decision needs it, including normal states. Question a mark that repeats a fact shown beside it or tells the user nothing they use. A mark that stays keeps a cue besides colour.
 - **Once per view.** Show each fact once per view, next to the action it supports. Sameness is by meaning, not by value: two metrics that both read 95% are not a repeat.
 - **Words.** Remove a sentence the user can act without, and implementation facts such as hashes, raw sizes and internal names. An explanation that prevents a mistake stays. Flag copy that could fit any product and stock calls to action without a clear destination.
 - **Proof.** Trace proof points, numbers and endorsements to their sources. A success message proves only what was displayed. Check the actual outcome before claiming that a form sent anything or that its confirmation was false.
@@ -41,7 +41,7 @@ For slides, boards, charts and dashboards, also read [charts.md](charts.md).
 | Surface | What to look for |
 | --- | --- |
 | Web | Can visitors tell what the page offers, trust its proof and find the real next action? Check where decorative bands, copy and repeated calls to action interrupt that path. |
-| App | Can users see the primary action, scan dense information and distinguish states? Repeated rows help scanning, as does a state on each; repeated buttons seldom do. A callout or badge keeps one colour family, and a mark in its fill stays at least 8 px from the edge. Avoid judging a working screen by landing-page conventions. |
+| App | Can users see the primary action, scan dense information and distinguish states? Repeated rows help scanning; repeated buttons seldom do. A callout or badge keeps one colour family, and a mark in its fill stays at least 8 px from the edge. Avoid judging a working screen by landing-page conventions. |
 | Slides | Give each slide one main idea. Flag filler bullets and decoration that compete with it. Check that the takeaway and supporting evidence are readable at presentation size. |
 | Artifacts | Check that headings, reading order and page breaks serve the actual document or output. Flag generic modules and recurring ornament that make information harder to find. |
 | Charts and dashboards | Check the marks against the data and the scales against the claim. Bars need a zero baseline. Label units and disclose zoomed or truncated scales where appropriate. Flag misleading comparisons, missing context that changes the reading, and fabricated data as Floor when confirmed. Treat gauges, heavy grids, 3D effects or crowded series as Reflex when they obscure what matters. |

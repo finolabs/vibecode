@@ -6,7 +6,7 @@ Typed by the user, or loaded by the agent when the task matches.
 
 **When to use it.** A story is committed, a pull request is about to merge, review findings arrive and need a disposition, or you are deciding whether a fix needs re-review.
 
-**Type:** Claude Code `/finolabs-vibecode:review` or `/review`, Codex `$review`, or Antigravity `/review`. Use an optional `code`, `security`, `ui` or `docs` argument. The request and changed files select the default. A screen improvement opens the UI guidance.
+**Type:** From 0.5.0, use Claude Code `/finolabs-vibecode:review` or `/review`, Codex `$review`, or Antigravity `/review`. Use an optional `code`, `security`, `ui` or `docs` argument. The request and changed files select the default. A screen improvement opens the UI guidance.
 
 ## Tips
 
@@ -67,7 +67,7 @@ Reviews images of the rendered result and the matching source. It checks for gen
 - The reviewer judges the whole screen before any element and asks two things: what to trim, and what must stay readable at a glance. A screen can be overloaded or underbuilt; either is a minor note, and blocks only when you cannot find essential information or the main action (advisory). No number decides.
 - Ask "make this screen better" to get options and changes instead of a report. If a result still looks generated, say so: the next try takes a deeper route instead of more polish (advisory).
 - Give the agent references, brand rules or a moodboard when you have them. It signs in nowhere to collect its own. Without web access or an image reader it says what stays unverified (advisory).
-- While polishing, the agent decides which badges stay by what a miss costs the user, keeps every state's word, and compares all versions after at most three rounds (advisory).
+- While polishing, the agent decides which badges stay by what a miss costs the user, keeps state readable where a decision needs it, and compares all versions after at most three rounds (advisory).
 - The clearance check flags a highlight, tile or emphasised row that comes within 8 CSS px of a rule, divider or neighbouring fill. In a split layout, widen the gutter until both sides' fills clear the divider; in a ruled table, pad the emphasised row and inset its fill.
 - Grid mode measures alignment instead of guessing it: an overlay on the real page (`scripts/grid-overlay.js`, run again to take it off), the computed boxes (`scripts/grid.js`) and the real screenshot (`scripts/grid_pixels.py`, Python standard library only, run locally on a capture with the grid off). The reviewer combines the three. It runs on slides, artifacts and charts with a fixed canvas, and on web when your design tokens declare a spacing base or you ask for it. Grid findings are `medium` at most and never block a merge on their own.
 - Set the grid profile once per width before the grid tools run: `globalThis.__fnlGrid = { root, base, majors, margin, lineStep }`. On web, `majors: "columns"` reads the column starts from your layout's CSS grid; `majors: null` skips the text-edge check.
