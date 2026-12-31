@@ -46,6 +46,10 @@ HELD = ('import os, sys\nsys.path.insert(0, %r)\nimport heavy_run\nfd = heavy_ru
         'open(sys.argv[1], "a").write("%%s %%s\\n" %% (sys.argv[2], held))\n')
 
 
+NEXT_STEP = ('Next: run the same command again, without --again (tests that passed at this head are reused); after the '
+             'third WAIT in a row, commit, report the receipt as pending and leave the check to the coordinator.')
+
+
 class VerificationTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -439,8 +443,16 @@ class VerificationTest(unittest.TestCase):
         self.assertEqual(self.receipt()['mechanical'], 'failed')
         self.brief['scope'] = ['target.txt']
         (self.checkout / 'untracked.txt').write_text('not committed')
+        (self.checkout / 'rendered.txt').write_text('generated')
+        (self.checkout / 'target.txt').write_text('edited\n')
         passed, _ = self.run_verify()
         self.assertFalse(passed)
+        for label in ('clean checkout', 'final checkout'):
+            self.assertIn(f'FAIL {label}: tracked files modified: 1, untracked files: 2; commit them, or write generated '
+                          'files to a git-ignored folder\n', self.output.getvalue())
+        self.assertNotIn('rendered.txt', self.output.getvalue())
+        self.git('checkout', '-q', 'target.txt')
+        (self.checkout / 'rendered.txt').unlink()
         (self.checkout / 'untracked.txt').unlink()
         self.brief['tests'] = [[sys.executable, '-c', 'raise SystemExit(1)']]
         passed, _ = self.run_verify()
@@ -536,6 +548,8 @@ class VerificationTest(unittest.TestCase):
             self.assertFalse(passed)
             self.assertIn('WAIT test 1: no test ran (heavy-job lock wait cap)', self.output.getvalue())
             self.assertNotIn('FAIL test 1', self.output.getvalue())
+            self.assertIn('verify_claim: no test ran while waiting for the heavy-job lock; no pass was written. ' + NEXT_STEP,
+                          self.output.getvalue())
             self.assertEqual(self.receipt()['tests'], 'not-run')
             self.assertEqual(self.receipt()['mechanical'], 'failed')
             self.brief['tests'] = [waiting, [sys.executable, '-c', 'raise SystemExit(1)']]
@@ -569,13 +583,29 @@ class VerificationTest(unittest.TestCase):
                 self.assertFalse(passed)
                 self.assertLess(elapsed, 6)
                 self.assertIn(f'verify_claim: stopped at its time limit while waiting for {cause}; no pass was written. '
-                              'Run the same command again, without --again: tests that passed at this head are reused.\n',
-                              output)
+                              + NEXT_STEP + '\n', output)
                 self.assertEqual(output.count('stopped at its time limit'), 1)
                 self.assertIn('WAIT test 2: no test ran (time limit)', output)
                 self.assertNotIn('FAIL test', output)
                 self.assertFalse(ran.exists())
                 self.assertEqual((self.receipt()['tests'], self.receipt()['mechanical']), ('not-run', 'failed'))
+
+    def test_a_wait_names_how_long_the_holder_ran_and_whose_it_is_but_never_its_name(self):
+        # The holder's label and repository name come from another project, so the answer leaves them out.
+        for same, whose in ((True, 'this repository'), (False, 'another repository')):
+            with self.subTest(whose=whose):
+                gates = ('import time\nown = h.repository()[0]\n'
+                         'h.heavy_holder = lambda: {"label": "secret suite", "repo": %s, "repo_name": "secret-repo", '
+                         '"started": int(time.time()) - 3960}\n'
+                         'h.take_slot = h.take_heavy = lambda *_: ("light run beside a heavy job: needs 12.0 GB free memory '
+                         '(11.0 GB free)", "memory", None)' % ('own' if same else '"other"'))
+                self.brief['tests'] = [[sys.executable, '-c', 'pass']]
+                passed, output, _ = self.limited(gates)
+                self.assertFalse(passed)
+                self.assertIn('no test ran: light run beside a heavy job: needs 12.0 GB free memory (11.0 GB free)\n', output)
+                self.assertIn(f'; the job that holds the heavy-job lock has run 66 min and belongs to {whose}; no pass was '
+                              'written. ' + NEXT_STEP, output)
+                self.assertNotIn('secret', output)
 
     def test_a_test_cut_by_the_total_time_is_unfinished_and_the_next_run_reuses_the_passed_ones(self):
         slow = self.root / 'slow'
@@ -602,6 +632,8 @@ class VerificationTest(unittest.TestCase):
             passed, _ = self.run_verify()
         self.assertFalse(passed)
         self.assertIn('WAIT test 1: no test ran (a pause is active)', self.output.getvalue())
+        self.assertIn('verify_claim: no test ran (a pause is active); no pass was written. ' + NEXT_STEP,
+                      self.output.getvalue())
         self.assertNotIn('FAIL test 1', self.output.getvalue())
         self.assertEqual(self.receipt()['tests'], 'not-run')
 
@@ -1013,14 +1045,86 @@ class VerificationTest(unittest.TestCase):
         for extra, message in (
             ([], 'missing --brief, --base, --head'),
             (['--base', self.base, '--head', self.head, '--brief', str(self.root / 'missing.json')],
-             'invalid brief'),
-            (['--base', 'branch', '--head', self.head, '--brief', 'brief.json'], 'invalid evidence'),
+             'invalid brief: the brief file is missing'),
+            (['--base', 'branch', '--head', self.head, '--brief', 'brief.json'],
+             'invalid evidence: --base is not a full commit id'),
+            (['--base', self.base, '--head', self.head[:12], '--brief', 'brief.json'],
+             'invalid evidence: --head is not a full commit id'),
         ):
             warning = io.StringIO()
             with mock.patch.object(sys, 'argv', ['verify_claim.py', '--ledger-id', self.dispatch, *extra]), \
                     contextlib.redirect_stderr(warning):
                 self.assertEqual(verify.main(), 2)
             self.assertEqual(warning.getvalue(), 'verify_claim: refused; ' + message + '\n')
+
+    def refusal(self, *extra):
+        err = io.StringIO()
+        with mock.patch.object(sys, 'argv', ['verify_claim.py', '--ledger-id', self.dispatch, '--checkout',
+                                             str(self.checkout), *extra]), \
+                contextlib.redirect_stderr(err), contextlib.redirect_stdout(self.output):
+            self.assertEqual(verify.main(), 2)
+        return err.getvalue().removeprefix('verify_claim: refused; ').removesuffix('\n')
+
+    def test_each_brief_refusal_gives_a_fixed_reason_without_the_content(self):
+        path = self.root / 'brief.json'
+        question = self.brief['criteria'][0]
+        document = {'path': 'target.txt', 'question': 'The document names the guard.'}
+        cases = [
+            (b'{"private-word"', 'the brief file is not JSON'),
+            (b'\xff', 'the brief file is not JSON'),
+            (b' ' * (verify.LIMIT + 1), 'the brief file is over 65536 bytes'),
+            (['private-word'], 'the brief is not a JSON object'),
+            ({'scope': ['a']}, 'missing field: tests, criteria'),
+            ({**self.brief, 'private-word': 1}, 'the brief has a field other than scope, tests and criteria'),
+            ({**self.brief, 'scope': 'private-word'}, 'scope is not a list'),
+            ({**self.brief, 'scope': []}, 'scope is empty'),
+            ({**self.brief, 'scope': ['a', '/private-word']}, 'scope item 2 is not a relative path'),
+            ({**self.brief, 'tests': 'private-word'}, 'tests is not a list'),
+            ({**self.brief, 'tests': []}, 'tests is empty'),
+            ({**self.brief, 'tests': [['private-word']] * 101}, 'tests has over 100 items'),
+            ({**self.brief, 'tests': [['a'], 'private-word']}, 'tests item 2 is not a list of nonempty strings'),
+            ({**self.brief, 'tests': [['sh', 'private-word']]}, 'tests item 1 is a shell or a full suite'),
+            ({**self.brief, 'criteria': {}}, 'criteria is not a list'),
+            ({**self.brief, 'criteria': [question] * 51}, 'criteria has over 50 items'),
+            ({**self.brief, 'criteria': [{'id': 'private-word'}]}, 'criteria item 1 has no id of the form C1'),
+            ({**self.brief, 'criteria': [question, question]}, 'criteria item 2 repeats an id'),
+            ({**self.brief, 'criteria': [{'id': 'C1'}]}, 'criteria item 1 needs an id and either question or documents'),
+            ({**self.brief, 'criteria': [{'id': 'C1', 'question': 7}]}, 'criteria item 1 has no question text'),
+            ({**self.brief, 'criteria': [{'id': 'C1', 'question': 'private-word ' * 400}]},
+             'criteria item 1 has a question over its limit'),
+            ({**self.brief, 'criteria': [{'id': 'C1', 'question': 'The file /' + 'Users/private-word/a exists.'}]},
+             'criteria item 1 has a question with a machine path or a secret-like value'),
+            ({**self.brief, 'criteria': [{'id': 'C1', 'documents': [document]}]},
+             'criteria item 1 does not list two documents'),
+            ({**self.brief, 'criteria': [{'id': 'C1', 'documents': [document, {**document, 'path': '/private-word'}]}]},
+             'criteria item 1 has a document without a relative path and a question'),
+        ]
+        for content, reason in cases:
+            with self.subTest(reason=reason):
+                path.write_bytes(content if isinstance(content, bytes) else json.dumps(content).encode())
+                self.assertEqual(self.refusal('--brief', str(path), '--base', self.base, '--head', self.head),
+                                 'invalid brief: ' + reason)
+
+    def test_each_evidence_refusal_gives_a_fixed_reason(self):
+        path, other = self.root / 'brief.json', self.root / 'other.json'
+        path.write_text(json.dumps(self.brief))
+        other.write_text('private-word')
+        run = ('--brief', str(path), '--head', self.head)
+        whole = (*run, '--base', self.base)
+        with mock.patch.object(verify, 'run_test', side_effect=AssertionError('no test may run')):
+            for argv, reason in (
+                (('--brief', str(path), '--base', self.base, '--head', self.base), "--head is not the checkout's head"),
+                ((*run, '--base', 'f' * 40), 'git could not compare --base with --head'),
+                ((*whole, '--host-answers', str(self.root / 'none.json')), 'the --host-answers file is missing'),
+                ((*whole, '--host-answers', str(other)), 'the --host-answers file is not JSON'),
+                (('--complete-host', str(self.root / 'none.json'), '--host-answers', str(path), '--head', self.head),
+                 'the --complete-host file is missing'),
+            ):
+                with self.subTest(reason=reason):
+                    self.assertEqual(self.refusal(*argv), 'invalid evidence: ' + reason)
+        other.write_text('[]')
+        self.assertEqual(self.refusal(*whole, '--host-answers', str(other)),
+                         'invalid evidence: the --host-answers file is not a JSON object')
 
     def test_a_parser_refusal_still_retires_the_earlier_receipt(self):
         self.dispatch = self.start()
@@ -1056,8 +1160,13 @@ class VerificationTest(unittest.TestCase):
             self.assertTrue(verify.complete_host(requests, {'C1': answer}, self.dispatch, self.head, self.checkout))
         self.assertEqual(self.receipt()['criteria'][0]['answer'], 'yes')
         self.assertFalse(self.receipt()['criteria'][0]['fallback'])
+        (self.checkout / 'untracked.txt').write_text('x')
+        with self.assertRaisesRegex(ValueError, '^invalid evidence: the checkout is not clean; tracked files modified: 0, '
+                                                'untracked files: 1; commit them'):
+            verify.complete_host(requests, {'C1': answer}, self.dispatch, self.head, self.checkout)
+        (self.checkout / 'untracked.txt').unlink()
         requests['C1']['evidence'] = 'tampered'
-        with self.assertRaises(ValueError):
+        with self.assertRaisesRegex(ValueError, '^invalid evidence: the --complete-host packet is not the one of the last run$'):
             verify.complete_host(requests, {'C1': answer}, self.dispatch, self.head, self.checkout)
 
     def test_host_yes_never_replaces_failed_mechanics(self):

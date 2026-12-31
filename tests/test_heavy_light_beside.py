@@ -116,6 +116,8 @@ class LightBesideTest(SlotProcesses):
             with self.subTest(reason=reason):
                 text = self.refused(BESIDE, name='%s-%d' % (tag, index), **options)
                 self.assertIn(reason, text.splitlines()[-1])
+                whose = {repo: 'this', self.home: 'an unknown'}.get(options.get('repo'), 'another')
+                self.assertRegex(text, r'\(holder: .*, [0-9]+ s running, %s repository\)\n$' % whose)
                 self.assertIn(reason, ''.join(text.splitlines()[:-1]))  # the waiting lines name it too
         (self.root / 'host.md').write_text('## Heavy jobs\n- Memory minimum GB: 14\n')
         text = self.refused(BESIDE, name=tag + '-configured', free=13, setup='h.plain_unit_test = lambda argv: True\n')

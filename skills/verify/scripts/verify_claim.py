@@ -39,8 +39,9 @@ HEAVY = Path(__file__).resolve().parent / "heavy_run.py"  # the heavy-job lock c
 GRACE = 10  # seconds of reading after the wrapper exits, and of margin past its own deadline handling
 HEAVY_GRACE = 20  # heavy_run.py's own wait after its deadline: TERM to KILL, then KILL to giving up
 TOTAL = 540  # seconds for all tests with their waits, so the whole command fits a host's 10-minute command limit
-STOPPED = ("verify_claim: stopped at its time limit while %s; no pass was written. Run the same command again, "
-           "without --again: tests that passed at this head are reused.")
+WAITED = ("verify_claim: %s; no pass was written. Next: run the same command again, without --again (tests that passed at "
+          "this head are reused); after the third WAIT in a row, commit, report the receipt as pending and leave the check "
+          "to the coordinator.")
 NOT_RUN = {"75": "heavy-job lock wait cap", "76": "the command already passed", "77": "a pause is active"}  # heavy_run.py's reserved exits
 
 
@@ -70,6 +71,29 @@ def refusal_stage(message):
     except REFUSAL_ERRORS as error:
         error.verify_refusal = message
         raise
+
+
+def read_json(path, limit, stage, name):
+    """The JSON of one named input file; a refusal gives a fixed reason and never the path or the content."""
+    try:
+        return json.loads(judge.read_text(path, limit))
+    except FileNotFoundError:
+        reason = "is missing"
+    except OSError:
+        reason = "cannot be read"
+    except (UnicodeDecodeError, json.JSONDecodeError, RecursionError):
+        reason = "is not JSON"
+    except ValueError:
+        reason = f"is over {limit} bytes"
+    raise Refused(f"{stage}: the {name} file {reason}")
+
+
+def uncommitted(status):
+    """Counts and the next step for a `git status --porcelain` text that is not empty; no file name."""
+    lines = status.splitlines()
+    untracked = sum(line.startswith("?? ") for line in lines)
+    return (f"tracked files modified: {len(lines) - untracked}, untracked files: {untracked}; commit them, or write "
+            "generated files to a git-ignored folder")
 
 
 def relative(value):
@@ -114,42 +138,73 @@ def names_wrapper(argv):
     return any(Path(arg).name == "heavy_run.py" for arg in argv)
 
 
+def bad_brief(reason):
+    return Refused("invalid brief: " + reason)
+
+
+def brief_list(brief, name, limit=None):
+    if not isinstance(brief[name], list):
+        raise bad_brief(name + " is not a list")
+    if limit is not None and len(brief[name]) > limit:
+        raise bad_brief(f"{name} has over {limit} items")
+    return enumerate(brief[name], 1)
+
+
+def check_question(question, where):
+    if not isinstance(question, str) or not question.strip():
+        raise bad_brief(where + " has no question text")
+    if len(question.encode("utf-8", "replace")) > judge.SITE_SCHEMAS["verification"]["question"]:
+        raise bad_brief(where + " has a question over its limit")
+    try:
+        judge.payload(question, "")
+    except ValueError:
+        raise bad_brief(where + " has a question with a machine path or a secret-like value") from None
+
+
 def load_brief(path, checkout="."):
-    brief = json.loads(judge.read_text(path))
-    if not isinstance(brief, dict) or set(brief) != {"scope", "tests", "criteria"}:
-        raise ValueError("brief needs scope, tests and criteria")
-    if not isinstance(brief["scope"], list) or not brief["scope"] or not all(relative(p) for p in brief["scope"]):
-        raise ValueError("invalid scope")
-    if not isinstance(brief["tests"], list) or not brief["tests"] or len(brief["tests"]) > 100:
-        raise ValueError("list the targeted tests explicitly")
-    for argv in brief["tests"]:
+    brief = read_json(path, LIMIT, "invalid brief", "brief")
+    if not isinstance(brief, dict):
+        raise bad_brief("the brief is not a JSON object")
+    missing = [name for name in ("scope", "tests", "criteria") if name not in brief]
+    if missing:
+        raise bad_brief("missing field: " + ", ".join(missing))
+    if len(brief) > 3:
+        raise bad_brief("the brief has a field other than scope, tests and criteria")
+    for number, item in brief_list(brief, "scope"):
+        if not relative(item):
+            raise bad_brief(f"scope item {number} is not a relative path")
+    for number, argv in brief_list(brief, "tests", 100):
         if (not isinstance(argv, list) or not argv or
                 not all(isinstance(a, str) and a and "\x00" not in a for a in argv)):
-            raise ValueError("tests must be argv arrays")
+            raise bad_brief(f"tests item {number} is not a list of nonempty strings")
         if Path(argv[0]).name in ("sh", "bash", "zsh", "fish", "cmd", "powershell") or full_suite(argv):
-            raise ValueError("shells and full-suite discovery are refused")
+            raise bad_brief(f"tests item {number} is a shell or a full suite")
         if "FNL_SHARED_SANDBOX_RUN" in os.environ and len(unittest_targets(argv) or []) > 2:
             raise Refused(UNREADABLE_UNITTEST_GROUP)
-    if not isinstance(brief["criteria"], list) or len(brief["criteria"]) > 50:
-        raise ValueError("invalid criteria")
+    for name in ("scope", "tests"):
+        if not brief[name]:
+            raise bad_brief(name + " is empty")
     seen = set()
-    for criterion in brief["criteria"]:
+    for number, criterion in brief_list(brief, "criteria", 50):
+        where = f"criteria item {number}"
         if (not isinstance(criterion, dict) or not isinstance(criterion.get("id"), str)
-                or not re.fullmatch(r"C[0-9]{1,4}", criterion["id"]) or criterion["id"] in seen):
-            raise ValueError("invalid or duplicate criterion id")
+                or not re.fullmatch(r"C[0-9]{1,4}", criterion["id"])):
+            raise bad_brief(where + " has no id of the form C1")
+        if criterion["id"] in seen:
+            raise bad_brief(where + " repeats an id")
         seen.add(criterion["id"])
         if set(criterion) == {"id", "question"}:
-            judge.payload(criterion["question"], "")
+            check_question(criterion["question"], where)
         elif set(criterion) == {"id", "documents"}:
             docs = criterion["documents"]
             if not isinstance(docs, list) or len(docs) != 2:
-                raise ValueError("a comparison needs two documents")
+                raise bad_brief(where + " does not list two documents")
             for doc in docs:
                 if not isinstance(doc, dict) or set(doc) != {"path", "question"} or not relative(doc["path"]):
-                    raise ValueError("invalid document")
-                judge.payload(doc["question"], "")
+                    raise bad_brief(where + " has a document without a relative path and a question")
+                check_question(doc["question"], where)
         else:
-            raise ValueError("invalid criterion")
+            raise bad_brief(where + " needs an id and either question or documents")
     return brief
 
 
@@ -160,11 +215,26 @@ def signal_group(pid, number):
         pass
 
 
+HOLDER = re.compile(r"^(no test ran: .*) \(holder: .*, ([0-9]+) s running, ((?:this|another|an unknown) repository)\)$", re.M)
+
+
 def wait_cause(output):
-    """What heavy_run.py waited for when it gave up, from its own `no test ran:` line, as fixed words."""
+    """What heavy_run.py waited for when it gave up, from its own `no test ran:` line, as fixed words, with how long the
+    lock's holder has run and whose it is."""
     found = re.search(r"^no test ran: (load|memory|free memory|the wait cap)?", output, re.M)
-    return "waiting for " + {"load": "load", "memory": "memory", "free memory": "memory",
-                             "the wait cap": "load, memory or the heavy-job lock"}.get(found and found[1], "the heavy-job lock")
+    cause = "waiting for " + {"load": "load", "memory": "memory", "free memory": "memory",
+                              "the wait cap": "load, memory or the heavy-job lock"}.get(found and found[1], "the heavy-job lock")
+    holder = HOLDER.search(output)
+    if holder:
+        seconds = int(holder[2])
+        ran = f"{seconds} s" if seconds < 120 else f"{seconds // 60} min"
+        cause += f"; the job that holds the heavy-job lock has run {ran} and belongs to {holder[3]}"
+    return cause
+
+
+def without_holder(output):
+    """The wrapper's output without the holder's label and repository name, which can come from another project."""
+    return HOLDER.sub(r"\1", re.sub(r"^heavy_run: waiting on .*\n?", "", output, flags=re.M))
 
 
 def run_test(argv, checkout, timeout, label="verify test", *, again=False, within=None):
@@ -290,6 +360,7 @@ def ask(question, evidence, identifier, source, answers):
     return dict(id=identifier, answer=out["answer"], source=out["source"], fallback=False)
 
 
+BAD_ANSWER = "invalid evidence: a host answer has a wrong field or value"
 JUDGE_WARNING = "judge validation: unvalidated; coordinator reads every no/insufficient"
 
 
@@ -334,10 +405,11 @@ def verify(brief, base, head, dispatch, checkout, source, answers, timeout=300, 
 def run_verification(brief, base, head, dispatch, checkout, source, answers, timeout, items, *,
                      replace_receipt=False, again=False):
     if dispatch is not None:
-        record.dispatch_id(dispatch)
+        with refusal_stage("invalid evidence: --ledger-id is not a dispatch id"):
+            record.dispatch_id(dispatch)
     for rev in (base, head):
         if not FULL_REVISION.fullmatch(rev):
-            raise ValueError("base and head must be full commit ids")
+            raise Refused("invalid evidence: --base or --head is not a full commit id")
     mechanical = True
     def check(label, passed, detail):
         nonlocal mechanical
@@ -355,11 +427,13 @@ def run_verification(brief, base, head, dispatch, checkout, source, answers, tim
     except subprocess.CalledProcessError:
         ancestor = False
     check("base", ancestor, base)
-    def clean():
+    def check_clean(label, detail):
         with refusal_stage("invalid checkout"):
-            return not record.git(checkout, "status", "--porcelain", "--untracked-files=all")
-    check("clean checkout", clean(), "committed bytes only")
-    changed = record.git(checkout, "diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--name-only", "-z", base, head, "--")
+            status = record.git(checkout, "status", "--porcelain", "--untracked-files=all")
+        check(label, not status, uncommitted(status) if status else detail)
+    check_clean("clean checkout", "committed bytes only")
+    with refusal_stage("invalid evidence: git could not compare --base with --head"):
+        changed = record.git(checkout, "diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--name-only", "-z", base, head, "--")
     paths = [p for p in changed.split("\x00") if p]
     outside = [p for p in paths if not any(fnmatch.fnmatchcase(p, pattern) for pattern in brief["scope"])]
     check("scope", not outside, json.dumps(outside if outside else paths))
@@ -376,8 +450,9 @@ def run_verification(brief, base, head, dispatch, checkout, source, answers, tim
                 return True, None
         with refusal_stage("invalid receipt storage"):
             retire(dispatch)
-    diff = record.git(checkout, "diff", "--no-ext-diff", "--no-textconv", "--stat", base, head, "--")
-    outputs, tests_passed, waited, stopped = [], True, False, None
+    with refusal_stage("invalid evidence: git could not compare --base with --head"):
+        diff = record.git(checkout, "diff", "--no-ext-diff", "--no-textconv", "--stat", base, head, "--")
+    outputs, tests_passed, waited, stopped, not_run = [], True, False, None, None
     deadline = time.monotonic() + TOTAL - HEAVY_GRACE - GRACE  # leaves the last wrapper its own deadline handling
     reused = not again and dispatch is not None and receipt_covers(brief["tests"], dispatch, head, checkout)
     if reused:  # the worker's own recorded run stands in for the rerun; the receipt below is written as before
@@ -428,6 +503,8 @@ def run_verification(brief, base, head, dispatch, checkout, source, answers, tim
         wait = code in NOT_RUN or stopped is not None
         if wait:  # heavy_run.py maps a command's own reserved exit to 1
             mechanical, waited = False, True
+            not_run = f"no test ran while {wait_cause(output)}" if code == "75" else f"no test ran ({NOT_RUN.get(code)})"
+            output = without_holder(output)
             why = "the test did not finish (time limit)" if code == "124" else (
                 "no test ran (time limit)" if stopped else f"no test ran ({NOT_RUN[code]})")
             items.append((f"WAIT test {index}: {why}", True))
@@ -436,10 +513,8 @@ def run_verification(brief, base, head, dispatch, checkout, source, answers, tim
             tests_passed &= passed
         items.extend((line, wait or not passed) for line in output.removesuffix("\n").split("\n"))
         outputs.append(f"Test {index}: {'WAIT' if wait else 'PASS' if passed else 'FAIL'}\n{output}")
-    if stopped:
-        items.append((STOPPED % stopped, True))
     check("final head", checkout_head() == head, head)
-    check("final checkout", clean(), "no test-induced changes")
+    check_clean("final checkout", "no test-induced changes")
     evidence = json.dumps({"head": head, "diff_summary": diff, "test_results": outputs}, ensure_ascii=False)
     requests, criteria = {}, []
     for criterion in brief["criteria"]:
@@ -449,7 +524,8 @@ def run_verification(brief, base, head, dispatch, checkout, source, answers, tim
             for i, doc in enumerate(criterion["documents"], 1):
                 # Read each document independently from the named commit, never a working file.
                 blob = f"{head}:{doc['path']}"
-                size = int(record.git(checkout, "cat-file", "-s", blob))
+                with refusal_stage("invalid evidence: a compared document is not in the head commit"):
+                    size = int(record.git(checkout, "cat-file", "-s", blob))
                 try:
                     text = record.git(checkout, "show", blob) if size <= LIMIT else None
                 except UnicodeDecodeError:
@@ -464,7 +540,8 @@ def run_verification(brief, base, head, dispatch, checkout, source, answers, tim
             else:
                 requests[identifier] = {"question": question, "evidence": supplied,
                                         "evidence_sha256": hashlib.sha256(supplied.encode()).hexdigest()}
-                answer = ask(question, supplied, identifier, source, answers)
+                with refusal_stage(BAD_ANSWER):
+                    answer = ask(question, supplied, identifier, source, answers)
             judged.append(answer)
             criteria.append(answer)
             line = f"{identifier}: {answer['answer']} source={answer['source']} fallback={str(answer['fallback']).lower()}"
@@ -475,6 +552,8 @@ def run_verification(brief, base, head, dispatch, checkout, source, answers, tim
             combined = "yes" if values == ["yes", "yes"] else "no" if "no" in values else "insufficient"
             criteria.append(dict(id=cid, answer=combined, source="host", fallback=any(a["fallback"] for a in judged)))
             items.append((f"{cid}: {combined} (document answers compared in code)", combined != "yes"))
+    if waited:
+        items.append((WAITED % (f"stopped at its time limit while {stopped}" if stopped else not_run), True))
     if dispatch is not None:
         with refusal_stage("invalid receipt storage"):
             record.write_verification(dispatch, head, "failed" if not tests_passed else "not-run" if waited else "passed",
@@ -518,15 +597,22 @@ def complete_host(requests, answers, dispatch, head, checkout, *, full=False):
         current = record.current_head(checkout)
         identity = record.checkout_identity(checkout)
         dirty = record.git(checkout, "status", "--porcelain", "--untracked-files=all")
-    if (receipt["head"] != head or current != head or receipt["checkout_id"] != identity
-            or not isinstance(requests, dict) or receipt["evidence_id"] != evidence_id(requests) or dirty):
-        raise ValueError("stale host evidence")
+    for wrong, reason in (
+            (current != head, "--head is not the checkout's head"),
+            (receipt["head"] != head or receipt["checkout_id"] != identity,
+             "the last run's receipt is for another head or checkout"),
+            (dirty, "the checkout is not clean; " + uncommitted(dirty)),
+            (not isinstance(requests, dict) or receipt["evidence_id"] != evidence_id(requests),
+             "the --complete-host packet is not the one of the last run")):
+        if wrong:
+            raise Refused("invalid evidence: " + reason)
     criteria = []
     for item in receipt["criteria"]:
         identifier = item["id"]
         if identifier in requests and item["source"] == "host":
             request = requests[identifier]
-            out = ask(request["question"], request["evidence"], identifier, "host", answers)
+            with refusal_stage(BAD_ANSWER):
+                out = ask(request["question"], request["evidence"], identifier, "host", answers)
             out["fallback"] = item["fallback"]
             criteria.append(out)
         else:
@@ -625,30 +711,36 @@ def main():
         missing = ["--" + name.replace("_", "-") for name in required if not getattr(args, name)]
         if missing:
             return refuse("missing " + ", ".join(missing))
-        answers = json.loads(judge.read_text(args.host_answers, 8 * 1024 * 1024)) if args.host_answers else {}
+        for name in ("base", "head"):
+            value = getattr(args, name)
+            if value and not FULL_REVISION.fullmatch(value) and (name, value) != ("head", "HEAD"):
+                return refuse(f"invalid evidence: --{name} is not a full commit id")
+        answers = (read_json(args.host_answers, 8 * 1024 * 1024, "invalid evidence", "--host-answers")
+                   if args.host_answers else {})
         if not isinstance(answers, dict):
-            raise ValueError("invalid answer packet")
+            return refuse("invalid evidence: the --host-answers file is not a JSON object")
         if args.complete_host:
             if args.requests_out or args.brief or args.base or args.judge or args.again:
                 return refuse("invalid options for --complete-host")
-            requests = json.loads(judge.read_text(args.complete_host, 8 * 1024 * 1024))
+            requests = read_json(args.complete_host, 8 * 1024 * 1024, "invalid evidence", "--complete-host")
             return 0 if complete_host(requests, answers, args.ledger_id, args.head, args.checkout, full=args.full) else 1
-        if not FULL_REVISION.fullmatch(args.base) or (args.head != "HEAD" and not FULL_REVISION.fullmatch(args.head)):
-            return refuse("invalid evidence")
         with refusal_stage("invalid brief"):
             brief = load_brief(args.brief, args.checkout)
         with refusal_stage("invalid checkout"):
-            head = record.current_head(args.checkout) if args.head == "HEAD" else args.head
+            head = record.current_head(args.checkout)
+        if args.head not in ("HEAD", head):
+            return refuse("invalid evidence: --head is not the checkout's head")
         passed, requests = verify(brief, args.base, head, args.ledger_id, args.checkout,
                                   judge.judge_source(args.judge), answers, full=args.full,
                                   replace_receipt=True, again=args.again)
         if args.requests_out and requests is not None:
-            write_packet(args.requests_out, requests)
+            with refusal_stage("invalid evidence: the --requests-out file exists or cannot be written"):
+                write_packet(args.requests_out, requests)
         return 0 if passed else 1
     except Refused as error:
         return refuse(str(error))
     except REFUSAL_ERRORS as error:
-        return refuse(getattr(error, "verify_refusal", "invalid evidence"))
+        return refuse(getattr(error, "verify_refusal", "invalid evidence: a read of the checkout or the records failed"))
 
 
 if __name__ == "__main__":
