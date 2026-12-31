@@ -4,7 +4,7 @@ Decides what leads the screen and in which containers, before any colour. Read i
 
 ## Steps
 
-1. **Write the job.** One sentence: who does or decides what here. List the facts and actions the screen has now, or the request asks for. Capture the current version and keep it.
+1. **Write the job.** One sentence: who does or decides what here. List the facts and actions the screen has now, or the request asks for. Capture the current version and keep it. When a screen exists, critique it as [look.md](look.md) step 1 says before you go on.
    Done when the sentence names one job and the list exists.
 2. **Look at three to five good products that arrange the same job**, also from other fields: a schedule can learn from a departures board. Do this before you draw: without references the usual card grid came back (experience from one dashboard, not proof). Open an image of the working screen, not of its marketing page. For each, write what leads, how it arranges the rest, and the one thing you take.
    Done when at least three entries name something visible in the image and something you take.
