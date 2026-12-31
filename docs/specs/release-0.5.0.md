@@ -1,6 +1,6 @@
 # Release 0.5.0
 
-Status: in preparation for the 2027-01-01 release.
+Status: implemented; prepared for release, not yet published.
 
 ## Why 0.5.0
 
