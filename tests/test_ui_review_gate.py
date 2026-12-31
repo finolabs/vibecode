@@ -549,9 +549,15 @@ class DensitySnippet(unittest.TestCase):
     """density.js counts what the viewport shows of a busy and a calm page, and judges neither."""
 
     def run_density(self, busy):
+        return self.run_tree(density_page(busy))
+
+    def run_body(self, *children):
+        return self.run_tree(node("html", "", node("body", "", *children)))
+
+    def run_tree(self, page_tree):
         with tempfile.TemporaryDirectory() as tmp:
             tree = Path(tmp) / "tree.json"
-            tree.write_text(json.dumps(density_page(busy)), encoding="utf-8")
+            tree.write_text(json.dumps(page_tree), encoding="utf-8")
             done = subprocess.run([NODE, str(RUNNER), str(SCRIPTS / "density.js"), str(tree), "1440"],
                                   capture_output=True, text=True, timeout=30, env={})
         self.assertEqual(done.returncode, 0, done.stderr)
@@ -581,6 +587,54 @@ class DensitySnippet(unittest.TestCase):
         out = self.run_density(True)
         self.assertEqual(set(out["controls"]["samples"][0]), {"tag", "id", "text"})
         self.assertNotRegex(json.dumps(out), r'"(pass|fail|blocking|severity|threshold|limit|score)"')
+
+    def test_a_hidden_prefilled_field_never_reaches_the_output(self):
+        out = self.run_body(node("section", box(0, 0, 400, 200) + EDGE, node("p", box(10, 10, 200, 20), text="Notes"),
+                                 node("textarea", box(10, 40, 200, 60) + "; display: none", text="private draft"),
+                                 node("textarea", box(10, 110, 200, 60), text="open draft"), id="panel"))
+        self.assertEqual([(r["id"], r["text"]) for r in out["boxes"]["samples"]], [("panel", "Notes")])
+        self.assertNotIn("draft", json.dumps(out))
+
+    def test_a_hidden_label_does_not_change_a_shared_name(self):
+        hidden = node("span", box(100, 0, 80, 32) + "; visibility: hidden", text="store 7")
+        out = self.run_body(node("button", box(0, 0, 80, 32), text="Open"),
+                            node("button", box(100, 0, 80, 32), hidden, text="Open"))
+        self.assertEqual(out["sharedNames"]["samples"], [{"name": "open", "count": 2}])
+
+    def test_partly_clipped_text_is_not_a_repeat_or_a_sample(self):
+        out = self.run_body(*[node("section", box(x, 0, 100, 40) + EDGE + "; overflow: hidden",
+                                   node("b", box(x, 0, 50, 20), text=f"Card {x}"),
+                                   node("p", box(x, 20, 200, 20), text="cut away here now")) for x in (0, 200)])
+        self.assertEqual((out["repeatedTexts"]["count"], out["words"]["count"]), (0, 2 * 2 + 2 * 2))
+        self.assertEqual([r["text"] for r in out["boxes"]["samples"]], ["Card 0", "Card 200"])
+
+    def test_a_fixed_control_is_clipped_by_the_ancestor_that_contains_it(self):
+        for style, count in (("", 1), ("; transform: scale(1)", 0), ("; filter: blur(1px)", 0), ("; contain: layout", 0)):
+            with self.subTest(style=style):
+                out = self.run_body(node("div", box(0, 0, 200, 100) + "; overflow: hidden" + style,
+                                         node("button", box(400, 0, 80, 32) + "; position: fixed", text="Send")))
+                self.assertEqual((out["controls"]["count"], out["words"]["count"]), (count, count))
+
+    def test_text_in_a_boxless_wrapper_is_counted(self):
+        out = self.run_body(node("section", box(0, 0, 300, 100) + EDGE,
+                                 node("div", "display: contents; overflow: hidden", text="Three stores open",
+                                      data_lines="10,10,120,20"), id="card"))
+        self.assertEqual((out["words"]["count"], out["boxes"]["samples"][0]["text"]), (3, "Three stores open"))
+
+    def test_a_pill_marks_only_its_nearest_row(self):
+        for outer, row, cell in (("ul", "li", "div"), ("table", "tr", "td")):
+            with self.subTest(outer=outer):
+                pill = node("span", box(20, 24, 80, 20) + BADGE, text="Paused")
+                inner = node("ul", box(20, 20, 300, 40), node("li", box(20, 20, 300, 40), pill), id="inner")
+                out = self.run_body(node(outer, box(0, 0, 400, 100), node(row, box(0, 0, 400, 100),
+                                                                          node(cell, box(0, 0, 400, 100), inner)), id="outer"))
+                self.assertEqual({r["id"]: r["rowsWithPill"] for r in out["lists"]["samples"]}, {"inner": 1, "outer": 0})
+
+    def test_a_long_list_is_counted_inside_the_time_limit(self):
+        rows = [node("li", box(0, 0, 400, 40), *[node("span", box(90 * k, 8, 80, 20) + BADGE, text="Paused")
+                                                 for k in range(4)]) for _ in range(10000)]
+        out = self.run_body(node("ul", box(0, 0, 400, 800), *rows))
+        self.assertEqual([(r["rows"], r["rowsWithPill"]) for r in out["lists"]["samples"]], [(10000, 10000)])
 
 
 class SnippetRules(unittest.TestCase):
