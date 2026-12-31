@@ -258,6 +258,7 @@ class IndependentMergeTest(unittest.TestCase):
                  patch.object(mc, "permission", return_value=True), \
                  patch.object(mc, "independent_families", return_value=families), \
                  patch.object(mc, "away_receipt", return_value=False) as receipt, \
+                 patch.object(mc, "auto_merge_setting", return_value=("off", "user")), \
                  contextlib.redirect_stdout(output):
                 actual = mc.main(["7", "--repo", "acme/demo", "--independent"])
             self.assertEqual(actual, status, output.getvalue())
@@ -279,9 +280,12 @@ class IndependentMergeTest(unittest.TestCase):
                  patch.object(mc, "permission", return_value=True), \
                  patch.object(mc, "independent_families", return_value=families), \
                  patch.object(mc, "away_receipt", return_value=recorded), \
+                 patch.object(mc, "auto_merge_setting", return_value=("on", "project")) as effective, \
                  contextlib.redirect_stdout(output):
                 self.assertEqual(mc.main(["7", "--repo", "acme/demo", "--independent"]), 0)
             self.assertEqual("receipt: recorded for the away lease" in output.getvalue(), recorded)
+            self.assertEqual("note  auto-merge:" in output.getvalue(), not recorded)
+            self.assertEqual(effective.call_count, 0 if recorded else 1)
 
     def test_away_receipt_names_the_casefolded_target_and_fails_closed(self):
         sys.path.insert(0, str(SCRIPT.parent))

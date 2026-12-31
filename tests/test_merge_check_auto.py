@@ -49,11 +49,26 @@ class AutoMergeFlagTest(unittest.TestCase):
         self.assertNotIn("AUTO-MERGE", out)
         effective.assert_not_called()
 
-    def test_without_the_flag_nothing_changes(self):
-        code, out, effective = self.main(pr())
-        self.assertEqual(code, 0, out)
-        self.assertNotIn("auto-merge", out.lower())
-        effective.assert_not_called()
+    def test_plain_and_independent_note_only_when_on(self):
+        note = "note  auto-merge: on (project); before asking the owner, run this check again with --auto-merge"
+        for flags in ((), ("--independent",)):
+            for setting in (("on", "project"), ("off", "user")):
+                with self.subTest(flags=flags, setting=setting):
+                    code, out, effective = self.main(pr(), *flags, setting=setting)
+                    self.assertEqual(code, 0, out)
+                    self.assertIn("MERGE OK", out)
+                    self.assertEqual(note in out, setting[0] == "on")
+                    effective.assert_called_once_with("acme/demo")
+
+    def test_plain_note_is_absent_for_blocked_and_other_modes(self):
+        for data, flags, expected in ((pr(comments=[]), (), 1),
+                                      (pr(), ("--preflight",), 0),
+                                      (pr(), ("--ci-context", "merge-check"), 0)):
+            with self.subTest(flags=flags, expected=expected):
+                code, out, effective = self.main(data, *flags)
+                self.assertEqual(code, expected, out)
+                self.assertNotIn("note  auto-merge:", out)
+                effective.assert_not_called()
 
     def test_a_local_receipt_stands_in_for_absent_hosted_checks_only(self):
         red = pr(checks=[{"name": "validate", "conclusion": "FAILURE"}])

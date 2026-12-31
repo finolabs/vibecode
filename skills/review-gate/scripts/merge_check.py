@@ -151,6 +151,7 @@ checks (a required one must still match), needs at least
 one check that concluded SUCCESS (skipped or neutral checks alone block), and treats a changed-file list it cannot
 read in full as UNKNOWN, never code + security. A blocked or unknown check keeps its own lines and exit
 code and the setting is not read. The answer is advisory: nothing here runs or blocks a merge.
+A plain or independent MERGE OK notes when auto-merge is on and tells the caller to rerun with --auto-merge, except for light units and recorded away receipts.
 Before AUTO-MERGE OK it prints one `note` per other open pull request into the same base branch (at most 20 read)
 holding a counted approval, not under an owner exception, that this merge may cost its carry, because both change the
 same code or instruction file (docs/specs/review-scope.md Q4); the note is advisory, since that approval's own carry
@@ -2767,7 +2768,8 @@ def run_gate(args):
         if args.auto_merge:
             print("AUTO-MERGE NO: a review counts only as an owner exception; the owner merges by hand")
         return 1
-    if ok and explicit_independent and away_receipt(args.repo, args.number, pr["headRefOid"]):
+    recorded_away = ok and explicit_independent and away_receipt(args.repo, args.number, pr["headRefOid"])
+    if recorded_away:
         print("receipt: recorded for the away lease (afk.py allows this merge for 15 minutes)")
     if ok and args.auto_merge:
         value, source = auto_merge_setting(args.repo)
@@ -2781,6 +2783,10 @@ def run_gate(args):
         print("AUTO-MERGE OK: merge pinned to the head above without asking")
     if light_merge:
         print("LIGHT UNIT MERGE OK: merge into the release branch pinned to the head above without asking")
+    if ok and not (args.auto_merge or args.ci_context is not None or args.preflight or light_level or recorded_away):
+        value, source = auto_merge_setting(args.repo)
+        if value == "on":
+            print(f"note  auto-merge: on ({source}); before asking the owner, run this check again with --auto-merge")
     return 0 if ok else 1
 
 

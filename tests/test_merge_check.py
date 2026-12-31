@@ -88,7 +88,8 @@ class VersionFlowTest(unittest.TestCase):
         self.enterContext(patch.multiple(mc, gh=self.repo.gh, permission=lambda *_: True,
                                         adoption_at=lambda *_: (False, False), ledger_walk=lambda *_: None,
                                         deferred_receipt=lambda *_: None, route_evidence_note=lambda *_: None,
-                                        record_gate=lambda *_: None, away_receipt=lambda *_: False))
+                                        record_gate=lambda *_: None, away_receipt=lambda *_: False,
+                                        auto_merge_setting=lambda *_: ("off", "user")))
 
     def gate(self, number, *options):
         out = io.StringIO()
@@ -100,6 +101,8 @@ class VersionFlowTest(unittest.TestCase):
         result, text = self.gate(number, *options)
         self.assertEqual(result, status, text)
         self.assertIn(phrase, text)
+        if phrase == "LIGHT UNIT MERGE OK":
+            self.assertNotIn("note  auto-merge:", text)
 
     def light_settings(self):
         import project_store
@@ -115,8 +118,10 @@ class VersionFlowTest(unittest.TestCase):
         unit["statusCheckRollup"] = [{"name": "build", "conclusion": "SUCCESS"}]
 
         self.assert_gate(0, "Tiny light unit", 2, ("--kinds",))
-        with patch.object(mc, "local_receipt", side_effect=AssertionError("no test receipt needed")):
+        with patch.object(mc, "local_receipt", side_effect=AssertionError("no test receipt needed")), \
+                patch.object(mc, "auto_merge_setting", return_value=("on", "project")) as effective:
             self.assert_gate(0, "LIGHT UNIT MERGE OK", 2)
+            effective.assert_not_called()
 
         unit["body"] = "Unit review level: Small"
         self.assert_gate(0, "Tiny light unit", 2, ("--kinds",))
@@ -295,18 +300,25 @@ class VersionFlowTest(unittest.TestCase):
                 return "pending" if kind == "ui" and families and "antigravity" not in families["posted"] else True
 
             with self.subTest(detail=detail), patch.object(mc, "independent_families", return_value=families), \
-                    patch.object(mc, "ledger_walk", return_value=walk):
+                    patch.object(mc, "ledger_walk", return_value=walk), \
+                    patch.object(mc, "auto_merge_setting", return_value=("on", "project")):
                 status, out = self.gate(2)
                 self.assertEqual(status, 0, out)
                 self.assertIn("ok    ui review: APPROVE", out)
                 self.assertIn("MERGE OK: merge pinned", out)
                 self.assertNotIn("LIGHT UNIT MERGE OK", out)
+                self.assertNotIn("note  auto-merge:", out)
                 explanation = [line for line in out.splitlines() if "merge needs the owner's go" in line]
                 self.assertEqual(len(explanation), 1, out)
                 self.assertIn(detail, explanation[0])
 
-        with patch.object(mc, "independent_families", return_value=fam("claude", posted=("codex", "antigravity"))):
+        with patch.object(mc, "independent_families", return_value=fam("claude", posted=("codex", "antigravity"))), \
+                patch.object(mc, "auto_merge_setting", return_value=("on", "project")):
             self.assert_gate(0, "LIGHT UNIT MERGE OK", 2)
+            status, out = self.gate(2, "--independent")
+            self.assertEqual(status, 0, out)
+            self.assertIn("MERGE OK: merge pinned", out)
+            self.assertNotIn("note  auto-merge:", out)
 
     def test_full_units_keep_their_reviews_and_optional_hosted_checks(self):
         import project_store
@@ -1373,7 +1385,8 @@ class MergeCheckTest(unittest.TestCase):
                  patch.object(mc, "adoption_at", return_value=(False, False)), \
                  patch.object(mc, "compare", side_effect=mc.Unknown("unavailable")), \
                  patch.object(mc, "permission", side_effect=lambda repo, who: who in WRITERS), \
-                 patch.object(mc, "record_gate"), patch("sys.stdout", out):
+                 patch.object(mc, "record_gate"), patch.object(mc, "auto_merge_setting", return_value=("off", "user")), \
+                 patch("sys.stdout", out):
                 self.assertEqual(mc.main(["7", "--repo", "owner/demo"]), code)
                 self.assertEqual("checkpoint due: 2/2" in out.getvalue().splitlines(), checkpoint)
 
@@ -1695,9 +1708,9 @@ class ReviewRoundsTest(unittest.TestCase):
 
     def test_stop_due_prints_in_every_deciding_mode_without_changing_the_answer(self):
         for extra, receipt, code, last in (
-                ([], False, 0, "MERGE OK: merge pinned to the head above"),
+                ([], False, 0, "note  auto-merge: on (project); before asking the owner, run this check again with --auto-merge"),
                 (["--ci-context", "merge-check"], False, 0, "MERGE OK: merge pinned to the head above"),
-                (["--independent"], False, 0, "MERGE OK: merge pinned to the head above"),
+                (["--independent"], False, 0, "note  auto-merge: on (project); before asking the owner, run this check again with --auto-merge"),
                 (["--independent"], True, 0, "receipt: recorded for the away lease (afk.py allows this merge for 15 minutes)"),
                 (["--auto-merge"], False, 0, "AUTO-MERGE OK: merge pinned to the head above without asking")):
             with self.subTest(extra=extra, receipt=receipt):
