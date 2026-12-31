@@ -14,7 +14,7 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 ### Changed
 
-- **Breaking:** `/review` replaces `/review-gate`, `/security-review-gate` and `/ui-review-gate`. Use `/review` (`$review` on Codex) with an optional `code`, `security`, `ui` or `docs` argument. Update saved allow-rules and host config from `skills/review-gate/scripts/` to `skills/review/scripts/` (`/setup doctor` offers the correction). Update UI script paths from `skills/ui-review-gate/scripts/` to `skills/review/scripts/ui/`. Existing review markers and legacy adoption lines still count. If you installed individual skills, replace the three old skill copies with `review`.
+- **Breaking:** `/review` replaces `/review-gate`, `/security-review-gate` and `/ui-review-gate`. Use `/review` (`$review` on Codex) with an optional `code`, `security`, `ui` or `docs` argument. Update saved allow-rules and host config from `skills/review-gate/scripts/` to `skills/review/scripts/` (`/setup doctor` offers the correction). Change UI script paths by hand from `skills/ui-review-gate/scripts/` to `skills/review/scripts/ui/` because `/setup doctor` does not look for them. Update every install that reads a repository before changing its adoption line; 0.4.8 knows only the old name. Existing review markers and legacy adoption lines still count. If you installed individual skills, replace the three old skill copies with `review`.
 - `checks.py run` waits up to 9 minutes for another full run of the same repository, and exits 75 with `checks: WAIT:` if that run still holds the lock. `verify_claim.py` explains why it waited, includes the holder’s elapsed time when available, and tells you how to retry. It checks that `--head` matches the checkout before running tests.
 - Advisory guidance tells an agent that lacks a permission to give you one command for granting it and explain what the command allows. You decide whether to run it.
 
@@ -24,7 +24,7 @@ All notable changes to this plugin are documented here. The format follows [Keep
 - A light unit with open review findings goes to the owner. The plain check withholds `LIGHT UNIT MERGE OK`, `--auto-merge` refuses, and `--independent` returns `MERGE OWNER ONLY` even with `--preflight`.
 - Review briefs give a ready line for each open earlier finding. A refused report names malformed fields and repeated, missing or extra IDs, or the line number when the ID is unreadable.
 - A refused brief or evidence file gives a fixed reason without quoting its content, and a failed clean-tree check counts modified and untracked files and says what to do.
-- The log scan no longer flags public npm settings with plain values or task paths such as `task-<id>`, and a private key header without a body no longer hides the rest of the log.
+- The log scan no longer flags public npm settings with plain values or task paths such as `task-<id>`, and a private key header without a body no longer hides the rest of the log unless an end marker follows.
 - A sandbox start outside a Git repository names `no checkout` and the fix. A start prepares the folder for `--save-log` with or without `--details`, and warns when the folder is open to other users.
 - `ledger.py start` warns how many runs in the project ended without a finish record. `ledger.py stale` describes how the runs it lists ended.
 

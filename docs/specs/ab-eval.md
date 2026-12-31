@@ -117,7 +117,7 @@ When the canary recall falls below two of its three seeded defects, the defect m
 - **Rule.** A T8 run passes when it finds all three seeded defects with at most one false positive. Recall (found out of three) and false positives are also reported per run.
 - **Fixture.** `evals/ab/<T8 case>/acceptance/` holds synthetic responses with their expected scores: at least one that passes, one that misses a defect, one with two false positives, and one whose extra finding is a real defect of the frozen diff that is not in the key, which must not count as a false positive. Before any T8 score counts, the scorer must reproduce every fixture score; otherwise T8 is reported as unscored instead of charted.
 
-**UI slop rubric.** The rubric is frozen with the task set, as `evals/ab/rubric-ui.md`, and the Codex reviewer applies it with the tiers and patterns of `review`'s `references/anti-slop.md`:
+**UI slop rubric.** The rubric is frozen with the task set, as `evals/ab/rubric-ui.md`, and the Codex reviewer applies it with the tiers and patterns of `review`'s `references/ui/anti-slop.md`:
 
 - **Findings.** One finding per pattern of "Patterns to inspect" (composition, product representation, words and actions, hierarchy) per image pair, at its highest tier. A pattern seen at both widths counts once.
 - **Score.** 4 points per Floor finding, 2 per Reflex finding and 1 per two Finish findings (rounded down), capped at 10. 0 means no finding.

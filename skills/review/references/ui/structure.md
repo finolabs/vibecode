@@ -6,7 +6,7 @@ Decides what leads the screen and in which containers, before any colour. Read i
 
 1. **Write the job.** One sentence from the brief of [understand.md](understand.md): who does or decides what here. List the facts and actions the screen has now, or the request asks for. Capture the current version and keep it.
    Done when the sentence names one job and the list exists.
-2. **Look at three to five good products that arrange the same job**, also from other fields: a schedule can learn from a departures board. Do this before you draw: without references the usual card grid came back (experience from one dashboard, not proof). Open an image of the working screen, not of its marketing page. For each, write what leads, how it arranges the rest, and the one thing you take.
+2. **Look at three to five good products that arrange the same job**, also from other fields: a schedule can learn from a departures board. Do this before you draw: without references the usual card grid came back (experience from one dashboard, not proof). Open an image of the screen that does this job, not of a page that advertises it. For each, write what leads, how it arranges the rest, and the one thing you take.
    Done when at least three entries name something visible in the image and something you take.
 3. **Choose each container by its job** from the table below.
    Done when every region has a job in one verb and every card has a reason.

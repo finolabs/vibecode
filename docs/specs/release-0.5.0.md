@@ -19,7 +19,7 @@ The version branch is `dev/v0.5.0`. It moved from `dev/v0.4.9` so the hosted dri
 | #788 | `23d81203` | A passing merge check points to `--auto-merge` when auto-merge is on (merged directly into `main`). |
 | #789 | `18fe7d78` | Check runs wait for another full run and say why. |
 | #790 | `39950a66` | Review briefs give a line for each open earlier finding. Refused reports identify malformed rulings. |
-| #791 | `4de8df01` | Fewer false log findings, counts of ended runs without a finish, and a comma-list form of `--author`. |
+| #791 | `4de8df01` | Fewer false log findings, counts of ended runs without a finish, and `--authors <family,family>`. |
 | #793 | `cab4b7fa` | Agents give one ready permission command and never add it themselves. |
 | #794 | `7053a563` | A light unit with open findings goes to the owner under the independent merge gate, including preflight. |
 | #792 | `07cb5f77` | Guidance to improve and design screens. |
@@ -27,6 +27,10 @@ The version branch is `dev/v0.5.0`. It moved from `dev/v0.4.9` so the hosted dri
 | #797 | `6675a18b` | The architecture diagram shows the one `review` skill. |
 | #798 | `a89d5934` | Release files prepare version 0.5.0. |
 | #800 | `bcdd8f37` | Restores the run-title and language rules in `review`, found by the hosted full suite. |
+| #801 | `1b0eed4d` | Adds the release record. |
+| #802 | `a10845eb` | Fixes the review description. |
+| #803 | `0057966c` | Fixes from the version review, including private key redaction. |
+| #804 | — | Last text fixes. |
 
 ## Release gate
 
