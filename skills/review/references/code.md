@@ -3,13 +3,13 @@
 ## When the gate applies
 
 - **After each user story** or increment, and for major features and delegated work: review, dispose every finding, fix and verify. Close the gate before the next story. Inside a unit's draft PR, a story needs only its `verify` and tests (`delegate` `references/coordinator-sessions.md`). Mark ready after all tasks land (advisory, agent judgment); `review_route.py` refuses a draft.
-- **Before merge**: a pull request passes its required reviews ([Pull requests](pull-requests.md)). For Grouped units, follow [merge-check.md](merge-check.md) for release reviews and owner-requested early reviews.
+- **Before merge**: pass the [required reviews](pull-requests.md). UI, security and docs reviews complement any required code review. See [Grouped unit reviews](merge-check.md) for release and owner-requested early reviews.
 - User-facing changes (components, pages, templates, styles, design tokens, interface copy) add a [UI review](ui/review.md). Its blockers take the [Findings](#findings) dispositions. `merge_check.py` requires its `kind=ui` marker when UI files change (rule 7); other UI is agent judgment, added with `add=ui`.
 - When the base declares `Diagram sources: static`, leave diagram drift to the release's diagram pull request (`versioning` "Cadence", advisory, agent judgment).
 - Inside a pull request, a no-runtime-impact text edit needs its checks, not a reviewer of its own.
 ## Instruments
 
-Route with `review_route.py` ([arguments](routing-and-posting.md)) before calling the selected family directly (advisory, agent judgment). The coordinator runs the gate. Delegated reviewers post with `post_review.py`; worker mode refuses `review_route.py`, `merge_check.py` and `auto_merge.py` (scripts). See [reviewers.md](reviewers.md) for engines, companions and delegated runs. Fresh contexts, receipts and re-review are advisory (agent judgment).
+Route with `review_route.py` ([arguments](routing-and-posting.md)), then call the selected family directly. In delegated runs, the coordinator alone runs this skill. Delegated reviewers post with `post_review.py`; worker mode refuses `review_route.py`, `merge_check.py` and `auto_merge.py` (scripts). See [reviewers.md](reviewers.md) for engines, companions and delegated runs. Routing, fresh contexts, receipts and re-review are advisory (agent judgment).
 ## Who reviews
 
 - **Independent**: a fresh context that did not write the code. Prefer another model family. A higher model may review a lower model of its family. See [Who reviews](reviewers.md#who-reviews) for selection, roles, combined kinds, model and effort.
@@ -28,7 +28,7 @@ For a pull request, start the brief from `review_brief.py` ([review-brief.md](re
 ## Review scope
 
 Follow [Criteria trace](reviewers.md#criteria-trace) through both rings in order.
-1. **The change**: every hunk of the diff read in its full context, meaning the whole function, class or block it sits in, and new files whole. Tests, configuration, migrations and build files in the diff count as change. Read every changed file in context.
+1. **The change**: read every changed file in context, each hunk in its enclosing function, class or block, and new files whole. Tests, configuration, migrations and build files count. A file judged by its name has not been read.
 2. **The impact set**: consumers, new dependencies, contracts and covering tests of each changed symbol ([reviewers.md](reviewers.md) "Impact set"). Follow one hop from each. Go further only where the hop passes the change on (a changed return shape handed to the next caller, a widened permission reused elsewhere).
 
 Defects outside both rings are follow-ups under `### Deferrable`. A diff over about 1,000 changed lines or 30 files is split by seam, one reviewer per seam, each with its own rings. Report coverage as "symbol → consumers checked", with reasons for untraced paths. Approval covers these rings.

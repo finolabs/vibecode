@@ -110,7 +110,7 @@ Each grid finding names its evidence: `code+pixels`, `code`, `pixels`, `vision` 
 | 5 | On slides, in bentos and lanes: 16 px between boxes, 32 px padding (24 px in small tiles), at least 8 px between two text lines in one tile; the text sits on a major. |
 | 6 | Data marks follow the data; choose the axis scale so ticks land on the base or a major (for example, 100 units = 192 px). |
 
-Airy web defaults (owner guidance, design judgment): body 14/24, 16/28, 18/32; headings 30/36, 48/56; 64 to 96 px between sections.
+Airy web defaults for story pages only (owner guidance, design judgment): body 14/24, 16/28, 18/32; headings 30/36, 48/56; 64 to 96 px between sections.
 
 ## Grid pass and receipt
 

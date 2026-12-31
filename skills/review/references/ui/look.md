@@ -21,7 +21,7 @@ Gives a sound structure a look of its own. Read it on the **New look** route in 
    - **Frame.** Navigation, top bar, background and page edges belong to the look. When other screens share them, name that cost to the user.
 
    Done when each rule is written down with its values.
-4. **Make one complete mock.** Every region and the frame, at the main width, with the product's real data, plus its worst state. You can build the mock in the real page beside the old version.
+4. **Make one complete mock.** Show all regions, the frame and worst state at the main width. Use product seed or fixture data or real records with personal data masked. It can sit by the old page.
    Done when every region is complete and each row's mark matches what can happen next.
 5. **Compare and correct.** Put it beside the references, the first version and any refused one, at the same size. Name each part that still looks generated and fix it. Count the pairs of size and weight on the capture: each has a job, and jobs that look alike share one. For a working screen, run the slide test of [understand.md](understand.md). When the idea itself is the weak part, return to step 2.
    Done when every named part is fixed or listed in the report, every pair has its job, and a working screen passes the slide test.
