@@ -104,7 +104,7 @@ class SkillFiringTest(unittest.TestCase):
         [line] = [l for l in self.rules.splitlines() if l.startswith("Name this session")]
         for phrase in ("`<emoji> <project> <scope>: <activity>`", "`/rename <title>`", "session-title tool",
                        "after every compaction", "(advisory)", "in its first turn, whatever the task",
-                       "a title the app made from the first prompt does not count", "session-start tool, its `title`"):
+                       "a title the app made from the first prompt does not count", "session-start tool's `title`"):
             self.assertIn(phrase, line)
         self.assertNotIn("Invoke `tidy`", self.rules)
 
