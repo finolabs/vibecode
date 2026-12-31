@@ -20,6 +20,6 @@ Run `scripts/fields.js` first: the ordered fields with name, type, `inputmode`, 
 ## Constraints
 
 - Field order does not change. Proof: the `order` list from `fields.js` before and after.
-- API calls do not change. Proof: the network comparison in `SKILL.md` "Constraints and evidence".
+- API calls do not change. Proof: the network comparison in [change.md](change.md) "Constraints and evidence".
 
 A fix that needs either to change stops and asks the user first.
