@@ -801,6 +801,14 @@ def heavy_holder():
     return holder() or holder(SECOND_NAME)
 
 
+def whose(who):
+    """Whether a holder record belongs to the repository of this run, in the fixed words verify_claim.py reads."""
+    own = repository()[0]
+    if not own or not who.get('repo'):
+        return 'an unknown repository'
+    return 'this repository' if who['repo'] == own else 'another repository'
+
+
 def describe(data):
     """One investigator-friendly block; every value was validated when read."""
     now = int(time.time())
@@ -2371,8 +2379,9 @@ def run(args):
                     if modules is None and len(unittest_targets(args.command) or []) > 2:
                         reason = UNREADABLE_UNITTEST_GROUP
                 who = heavy_holder()
-                tail = ' (holder: %s, repo %s, %d s running)' % (who['label'], who.get('repo_name') or who.get('repo') or 'unknown',
-                                                               max(0, int(time.time()) - who['started'])) if who else ''
+                tail = ' (holder: %s, repo %s, %d s running, %s)' % (
+                    who['label'], who.get('repo_name') or who.get('repo') or 'unknown',
+                    max(0, int(time.time()) - who['started']), whose(who)) if who else ''
                 print('no test ran: %s%s' % (reason, tail), file=sys.stderr)
                 os.close(lock)
                 os.close(fd)
