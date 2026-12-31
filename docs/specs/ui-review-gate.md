@@ -1,6 +1,6 @@
 # UI review gate: review what a change does to the interface
 
-Status: implemented; owner decisions 17/11/2026 and 18/11/2026; skill `skills/ui-review-gate`, snippets tested over a fixture in a fake DOM and run in a live Chromium on 19/11 and 21/11/2026 (see the 0.3.3 release record, Known follow-ups). Target release 0.3.3 (owner, 18/11/2026).
+Status: implemented; owner decisions 17/11/2026 and 18/11/2026; skill `skills/ui-review-gate`, snippets tested over a fixture in a fake DOM; those of 0.3.3 also run in a live Chromium on 19/11 and 21/11/2026 (see the 0.3.3 release record, Known follow-ups). Target release 0.3.3 (owner, 18/11/2026).
 
 ## Why
 
@@ -38,7 +38,7 @@ The gate picks modes from the diff and says which it ran: every UI change runs *
 
 ### audit (`references/audit.md`)
 
-1. Report the five largest problems of visual hierarchy and information density, each with a screenshot reference.
+1. Start from the whole-screen pass below, then report what competes with the thing the eye should land on first, each problem with a screenshot reference.
 2. Read the spacing scale, type scale and colour set the code already uses; propose a system of at most five primary colours, not counting semantic colours (error, warning, success, info) and the neutral greys.
 3. Stop for the user's approval of that system. A redesign that uses only it is a separate, requested step.
 - "No gradients" is a default the repository or user can turn off, not a rule.
@@ -69,6 +69,16 @@ The gate picks modes from the diff and says which it ran: every UI change runs *
 - `prefers-reduced-motion` honoured, marked AAA (2.3.3) and reported as low.
 - Automated checks catch only part of the failures, so this mode always includes one keyboard pass by hand (Tab through the touched UI) and says so in the report.
 - Output: a table of Issue, Before, After.
+
+## Whole screen first
+
+Added in 0.4.8. The gate judged each element alone and passed screens whose sum was too much. Now every changed screen gets one pass over the full view before any element finding ([anti-slop.md](../../skills/ui-review-gate/references/anti-slop.md) "Whole screen first"; advisory, agent judgment):
+
+- The reviewer names the user's task and what the screen already does well, then answers what does not serve the task and what must stay readable at a glance. A screen is overloaded when the rest hides the task or the exception, and underbuilt when a glance question needs a click, a guess or memory, groups or controls have no visible boundary, or two states look the same. Either is a Finish note, and Floor only when the user cannot find essential information or the main action. A suggested change is a trim in steps, not a new layout; a cut keeps each item's state and what a decision, access or recovery needs, and a mark that stays is readable without memory.
+- State in words and colour is content where users scan for it, normal states included; each fact appears once per view, repeated row actions move off the rows, and a fix names what it removes or adds and what stays readable at a glance.
+- Tiers map to severity: Floor `blocking`, Reflex `high` and never Deferrable while unanswered, Finish `low`.
+- A counting script was tried for 0.4.8 and dropped on 31/12/2026, because it could not tell reliably what the browser paints.
+- Rules that concern only slides, boards and charts live in [charts.md](../../skills/ui-review-gate/references/charts.md).
 
 ## Constraints and evidence
 

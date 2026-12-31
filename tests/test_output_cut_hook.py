@@ -589,6 +589,16 @@ class OutputCutTest(unittest.TestCase):
         self.assertEqual(set(run.call_args.kwargs["env"]), set())
         self.assertLessEqual(run.call_args.kwargs["timeout"], 0.25)
 
+    def test_results_of_code_mode_calls_stay_whole_and_unstored(self):
+        for record in (self.bash(), self.read()):
+            for prefix in ("repl_", "toolu_cc_"):
+                with self.subTest(tool=record["tool_name"], prefix=prefix):
+                    self.assertEqual(self.run_hook({**record, "tool_use_id": prefix + "synthetic"}), "")
+                    self.assertFalse(self.store.exists())
+        for record in (self.bash(), self.read()):
+            with self.subTest(tool=record["tool_name"], prefix="toolu_01"):
+                self.assertTrue(self.replacement({**record, "tool_use_id": "toolu_01synthetic"}))
+
     def test_unsupported_shapes_and_host_retained_results_pass(self):
         cases = (
             b"{", [], self.bash(isImage=True), self.bash(interrupted=True),

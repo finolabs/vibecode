@@ -624,6 +624,8 @@ def command(agent, entry, label, admit=None, *, models=False, renew=False):
     launch = checked_executable(agent)
     folder = install_folder(agent, entry, label)
     argv = launch + (["app-server"] if agent == "codex" else ["-p", "/usage", "--output-format", "json"])
+    if agent == "claude":  # otherwise every reading leaves a transcript; `agy` does not take the option
+        argv.append("--no-session-persistence")
     if models:
         if agent != "agy":
             raise ValueError("models requires agy")

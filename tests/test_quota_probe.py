@@ -418,8 +418,10 @@ class QuotaTest(unittest.TestCase):
         hydrogen = "gemini-4-hydrogen-high"
         offered = f"{hydrogen}\tHydrogen\ngemini-4-neon-medium\tNeon\ninvalid-id\tIgnored"
         usage = (FIXTURES / "agy-usage.json").read_text()
+        # Any other argument list gets no usage reply, so the reading fails.
         self.configure({"agy": self.fake("agy", f"import sys\n"
-            f"print({offered!r} if sys.argv[1:] == ['models'] else {usage!r})\n")})
+            f"print({offered!r} if sys.argv[1:] == ['models'] else {usage!r} "
+            "if sys.argv[1:] == ['-p', '/usage', '--output-format', 'json'] else 'unexpected arguments')\n")})
         self.assertEqual(self.agy_states(), {"agy/default": "measured"})
 
         def text(model):
@@ -570,6 +572,7 @@ else:
         rows = [json.loads(line) for line in calls.read_text().splitlines()]
         self.assertEqual([row[0][1] for row in rows], ["/usage", "Reply with OK.", "/usage", "/usage", "/usage",
                                                        "/usage", "Reply with OK.", "/usage"])
+        self.assertEqual(rows[0][0], ['-p', '/usage', '--output-format', 'json', '--no-session-persistence'])
         self.assertEqual(rows[1][0], ['-p', 'Reply with OK.', '--model', 'haiku', '--output-format', 'json',
                                       '--max-turns', '1', '--no-session-persistence', '--tools=', '--strict-mcp-config',
                                       '--disable-slash-commands', '--settings',

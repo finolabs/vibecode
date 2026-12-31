@@ -136,7 +136,9 @@ def candidate(event, protected_servers=()):
     inputs, response = event.get("tool_input"), event.get("tool_response")
     session, cwd = event.get("session_id"), event.get("cwd")
     if (not isinstance(tool, str) or not isinstance(inputs, dict)
-            or not valid_context(session, cwd)):
+            or not valid_context(session, cwd)
+            # Claude Code Code Mode: the calling script reads this result, not the model.
+            or str(event.get("tool_use_id", "")).startswith(("repl_", "toolu_cc_"))):
         return None
     cwd = Path(cwd)
     words, paths = "", ()
