@@ -339,6 +339,13 @@ def repository_name(value):
     return value
 
 
+def author_list(value):
+    families = value.split(",")
+    if not all(family in FAMILIES for family in families):
+        raise argparse.ArgumentTypeError("a comma-separated list of " + ", ".join(FAMILIES))
+    return families
+
+
 def review_kind_arg(value):
     """`--review-kind`: one kind, `both` or a comma list (`review_pr.review_kinds`), kept as given."""
     import review_pr
@@ -3202,6 +3209,8 @@ def build_parser(*, full_start_help=False):
     s.add_argument("--author", choices=FAMILIES, action="append",
                    help="an author family used for routing, repeated once per family that wrote the change; "
                         "required on review and base-merge starts")
+    s.add_argument("--authors", dest="author", action="extend", type=author_list, metavar="FAMILIES",
+                   help="the same families as one comma-separated list")
     s.add_argument("--author-model", type=model_id,
                    help="the route_pick.py --author-model this dispatch was routed with; with several --author "
                         "families it ranks the one whose model id it is")
