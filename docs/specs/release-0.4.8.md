@@ -1,6 +1,6 @@
 # Release 0.4.8
 
-Status: in progress; the seven changes are merged into `main`, not tagged or published.
+Status: released; on 31/12/2026 as `v0.4.8` (release pull request #785, merge `82d56eef`).
 
 ## Why 0.4.8
 
@@ -32,11 +32,11 @@ Release pull request #785 itself also carries the fix that keeps Token saver fro
 
 - [x] Merge the seven implementation pull requests, each with code and security reviews and a full hosted test run.
 - [x] Prepare the dated changelog, README, upgrade notes, release record and three manifests.
-- [ ] Pass the drift check and confirm the README and manifests at the final release head.
+- [x] Pass the drift check and confirm the README and manifests at the final release head.
 - [x] Update the diagrams: `assignment-matrix` and `delegation-sequence` describe live quota, and `settings-scopes` names Check lists; all three are updated.
-- [ ] Record full-suite evidence and the required reviews at the release head.
-- [ ] Merge the release pull request on the owner's go or under auto-merge.
-- [ ] Obtain owner approval to tag and publish `v0.4.8`.
+- [x] Record full-suite evidence and the required reviews at the release head.
+- [x] Merge the release pull request on the owner's go or under auto-merge.
+- [x] Obtain owner approval to tag and publish `v0.4.8`.
 
 ## Not proven
 

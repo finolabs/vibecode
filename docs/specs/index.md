@@ -36,7 +36,7 @@
 | [Release 0.3.6: scope](release-0.3.6.md) | released; tagged v0.3.6 on 2026-12-04; a real upgrade from 0.3.5 on a user's machine remains unverified. |
 | [Release 0.3.7: scope](release-0.3.7.md) | released; tagged v0.3.7 on 2026-12-04; a real upgrade from 0.3.6 on a user's machine remains unverified. |
 | [Release 0.4.0: scope](release-0.4.0.md) | released; tagged v0.4.0 on 13/12/2026. |
-| [Release 0.4.8](release-0.4.8.md) | in progress; the seven changes are merged, not released. |
+| [Release 0.4.8](release-0.4.8.md) | released; tagged v0.4.8 on 31/12/2026 (release pull request #785). |
 | [Release 0.4.7](release-0.4.7.md) | released; tagged v0.4.7 on 29/12/2026 (release pull request #776). |
 | [Release 0.4.6](release-0.4.6.md) | released; tagged v0.4.6 on 29/12/2026. |
 | [Release 0.4.5](release-0.4.5.md) | released; tagged v0.4.5 on 27/12/2026. |
