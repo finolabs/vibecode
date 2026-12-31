@@ -621,6 +621,19 @@ class DensitySnippet(unittest.TestCase):
                                       data_lines="10,10,120,20"), id="card"))
         self.assertEqual((out["words"]["count"], out["boxes"]["samples"][0]["text"]), (3, "Three stores open"))
 
+    def test_text_the_browser_does_not_paint_is_left_out(self):
+        shut = node("details", box(0, 0, 400, 100), node("summary", box(0, 0, 200, 20), text="Shown heading"),
+                    node("p", box(0, 30, 200, 20), text="Folded paragraph"), text="Folded loose words")
+        skipped = node("div", box(0, 120, 400, 40) + "; content-visibility: hidden", text="Skipped box words")
+        opened = node("details", box(0, 200, 400, 60), node("p", box(0, 230, 200, 20), text="Unfolded paragraph"),
+                      open="")
+        out = self.run_body(shut, skipped, opened)
+        dumped = json.dumps(out)
+        self.assertNotIn("Folded", dumped)
+        self.assertNotIn("Skipped", dumped)
+        self.assertEqual(out["words"]["count"], 4)
+        self.assertIn("Shown heading", dumped)
+
     def test_a_pill_marks_only_its_nearest_row(self):
         for outer, row, cell in (("ul", "li", "div"), ("table", "tr", "td")):
             with self.subTest(outer=outer):

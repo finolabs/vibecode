@@ -20,7 +20,7 @@ const DEFAULTS = { color: "rgb(0, 0, 0)", fontSize: "16px", fontWeight: "400", v
   backgroundColor: "rgba(0, 0, 0, 0)", backgroundImage: "none", opacity: "1", overflow: "visible",
   overflowX: "visible", borderTopWidth: "0px", borderTopColor: "rgb(0, 0, 0)", position: "static",
   transform: "none", perspective: "none", filter: "none", backdropFilter: "none", contain: "none",
-  borderRadius: "0px", lineHeight: "normal", textAlign: "start", direction: "ltr",
+  contentVisibility: "visible", borderRadius: "0px", lineHeight: "normal", textAlign: "start", direction: "ltr",
   boxShadow: "none", gridTemplateColumns: "none", justifyContent: "normal", rowGap: "normal", columnGap: "normal",
   ...Object.fromEntries(["Top", "Right", "Bottom", "Left"].flatMap((side) => [[`padding${side}`, "0px"],
     [`margin${side}`, "0px"]])),

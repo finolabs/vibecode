@@ -43,8 +43,12 @@
      joins "shown" of its parent and every ancestor, up to KEEP characters; names, samples and pills read only that. */
   const written = [];
   const read = (it) => {
-    if (it.gone || /^(textarea|select|script|style|noscript|template)$/.test(it.tag)) return;
+    if (it.gone || it.s.contentVisibility === "hidden" || /^(textarea|select|script|style|noscript|template)$/.test(it.tag)) return;
+    /* A closed details paints its first summary only; the browser still lays out the rest. */
+    const closed = it.tag === "details" && !it.el.hasAttribute("open");
+    const summary = closed && Array.from(it.el.children).find((c) => tagOf(c) === "summary");
     for (const child of Array.from(it.el.childNodes)) {
+      if (closed && child !== summary) continue;
       if (child.nodeType === 1) read(info(child));
       if (child.nodeType !== 3 || it.s.visibility !== "visible") continue;
       const text = child.textContent.replace(/\s+/g, " ");
