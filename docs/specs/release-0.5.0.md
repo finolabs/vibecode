@@ -12,7 +12,7 @@ Status: released; on 01/01/2027 as `v0.5.0` (release pull request #799, merge `1
 
 ## Pull requests
 
-The version branch is `dev/v0.5.0`. It moved from `dev/v0.4.9` so the hosted drift check can find the record by the branch version. The table follows its first-parent history and includes #788, which landed in `main` before the version units. Full-suite evidence and release reviews are due at the final release head.
+The version branch is `dev/v0.5.0`. It moved from `dev/v0.4.9` so the hosted drift check can find the record by the branch version. The table follows its first-parent history and includes #788, which landed in `main` before the version units. At the final release head `d42f9085` the hosted full suite passed and the code, security and UI reviews approved; the suite passed again on the merge commit `1d9aefca`.
 
 | PR | Merge | What users see |
 | --- | --- | --- |
@@ -30,7 +30,7 @@ The version branch is `dev/v0.5.0`. It moved from `dev/v0.4.9` so the hosted dri
 | #801 | `1b0eed4d` | Adds the release record. |
 | #802 | `a10845eb` | Fixes the review description. |
 | #803 | `0057966c` | Fixes from the version review, including private key redaction. |
-| #804 | d42f9085 | Last text fixes. |
+| #804 | `d42f9085` | Last text fixes. |
 
 ## Release gate
 
