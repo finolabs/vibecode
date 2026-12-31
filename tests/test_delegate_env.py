@@ -158,8 +158,8 @@ class EndedLineTest(unittest.TestCase):
             self.assertEqual(delegate_env.read_brief(path), 'synthetic brief')
 
     def test_save_log_without_a_prepared_log_names_the_cause_and_the_fix(self):
-        unprepared = ('delegate_env: refused: --save-log needs a log prepared at the start; record the run with '
-                      'ledger.py start --details, or launch without --save-log\n')
+        unprepared = ('delegate_env: refused: --save-log needs a log prepared at the start, and this run has none; '
+                      'record it again with ledger.py start --checkout <its checkout>, or launch without --save-log\n')
         elsewhere = ('delegate_env: refused: the log prepared for this run belongs to another checkout; launch from a '
                      'checkout of the repository the run was recorded for\n')
         for fields, expected in (

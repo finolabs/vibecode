@@ -228,16 +228,22 @@ def run_log_stem(checkout, dispatch_id, slug):
 
 
 def prepared_log_stem(stem):
-    """`stem` once its folder exists as a private folder that passes the wrapper's checks (created when absent, as
-    the common procedure in `agents.md` does), else None."""
-    if stem is None:
-        return None
-    try:
-        from log_scan import folder_descriptor
-        with folder_descriptor(stem.parent):
-            return stem
-    except Exception:
-        return None
+    """(`stem` or None, its folder or None, a warning or None). The folder is created when absent and must pass the
+    wrapper's checks. One that is open to other users keeps its mode, and stays named so that the launch works after
+    the printed command."""
+    if stem is not None:
+        import log_scan
+        try:
+            with log_scan.folder_descriptor(stem.parent):
+                return stem, stem.parent, None
+        except log_scan.FolderRefused:
+            from shlex import quote
+            return None, stem.parent, ("ledger: the run-log folder is open to other users, so --save-log "
+                                       "refuses it; before the launch run: chmod 700 " + quote(str(stem.parent)))
+        except Exception:
+            pass
+    return None, None, ("ledger: no private run-log folder for this checkout (it needs this repository's main "
+                        "checkout); launch this run without --save-log")
 
 
 def run_log_names_migrated():
@@ -797,9 +803,9 @@ def start_dispatch(args, *, quota_exception=None):
             check_local_gateway_slot(picked["install"], starts, finishes)
         dispatch_id = new_id(starts)
         slug = run_slug(args.task)
-        stem = run_log_stem(args.checkout, dispatch_id, slug)
-        if args.details:
-            stem = prepared_log_stem(stem)
+        stem, log_folder, log_warning = prepared_log_stem(run_log_stem(args.checkout, dispatch_id, slug))
+        if log_warning is not None:
+            warnings.append(log_warning)
         from log_scan import run_log_folder_key
         head0 = checkout_head(args.checkout)
         record = {
@@ -814,7 +820,7 @@ def start_dispatch(args, *, quota_exception=None):
             "budget_min": args.budget, "slug": slug, "head0": head0,
             # True only for a --details stem that passed the folder check: the gate then names that folder.
             "log": bool(args.details) and stem is not None and run_log_names_migrated(), **picked,
-            **({"log_stem": run_log_folder_key(stem.parent)} if args.details and stem is not None else {}),
+            **({"log_stem": run_log_folder_key(log_folder)} if log_folder is not None else {}),
             **({"effort": args.effort} if args.effort is not None else {}),
             **({"quota_start": snapshot} if snapshot is not None else {}),
         }
