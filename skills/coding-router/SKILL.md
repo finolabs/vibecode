@@ -28,7 +28,7 @@ Read [references/proportion.md](references/proportion.md) before choosing a work
 | The same, for obra/superpowers | [superpowers.md](references/workflows/superpowers.md) |
 | Nothing above | [none.md](references/workflows/none.md) |
 A user-only pack without an adoption rule supplies tools on the none.md path. If two packs qualify, ask one deciding question. Adapters pick a skill per step and preserve depth, gates and proof. Add adapters with detect, steps, what yields and gaps in `references/workflows/<name>.md` and a row here.
-Review-only requests use `review-gate`, plus `security-review-gate` when its triggers hit and `ui-review-gate` when it touches user-facing UI, on every path.
+Review-only requests use `review` on every path. Its routing table includes security triggers and user-facing UI.
 Name the path, phase, depth and next activity from the evidence and adapter. Ask one deciding question if needed (advisory, agent judgment).
 
 ## 3. Choose the depth
@@ -44,8 +44,8 @@ On every path:
 - A spec or plan asks the user the decisions the user can settle. Date settled answers and leave only what they cannot settle yet open; owner tasks need reasons, as [references/decisions.md](references/decisions.md) says. Enforcer: agent judgment, advisory.
 - A behavior change starts from a genuine red: a test or reproducer that fails for the reason the change addresses. The change is the smallest that turns it green (see "Proportion").
 - Invoke `verify` before you report work as done, fixed or passing, and before you accept a delegated run. Check evidence and the delegate's receipt per criterion (advisory, agent judgment; receipt enforced by `ledger.py finish`).
-- Every pull request needs a posted review of each kind its content needs before merge (`review-gate` "Pull requests" rule 7: code and security for code, docs alone for docs-only, UI beside them); `security-review-gate` runs in full when its triggers hit. While a release branch is open, read [version-flow.md](references/version-flow.md) first: it orders reviews, tests and merges (advisory).
-- Run `ui-review-gate` alongside all other required reviews for user-facing UI changes (components, pages, templates, styles, design tokens, interface copy, app screens, slides, artifacts or data visualizations). Review the images and source. `merge_check.py` requires UI review for UI files. Use `add=ui` for other UI (agent judgment).
+- Every pull request needs a posted review of each kind its content needs before merge (`review`’s `references/pull-requests.md` rule 7: code and security for code, docs alone for docs-only, UI beside them); run the full security review when its triggers hit. While a release branch is open, read [version-flow.md](references/version-flow.md) first: it orders reviews, tests and merges (advisory).
+- Run the UI review alongside all other required reviews for user-facing UI changes (components, pages, templates, styles, design tokens, interface copy, app screens, slides, artifacts or data visualizations). Review the images and source. `merge_check.py` requires UI review for UI files. Use `add=ui` for other UI (agent judgment).
 - Budget the host and delegates before dispatch. Whole task handoffs are delegations. Otherwise allow up to two light children, one nesting level and one heavy job at a time per task, subject to stricter caps. Run independent tasks up to the `delegate` limit (default 3).
 - Branches and commits follow `commit-messages`: the main checkout stays on the default branch, one worktree per branch (advisory). Versions, tags and changelogs follow `versioning`; handovers and titles, `tidy`.
 - Before calling a story, spec or release done, ask `/advisor goal` for completeness: each planned item has proof, is unmet or is deferred by the user (advisory).

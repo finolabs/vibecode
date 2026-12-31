@@ -1,4 +1,4 @@
-# review-gate
+# review
 
 Typed by the user, or loaded by the agent when the task matches.
 
@@ -6,7 +6,7 @@ Typed by the user, or loaded by the agent when the task matches.
 
 **When to use it.** A story is committed, a pull request is about to merge, review findings arrive and need a disposition, or you are deciding whether a fix needs re-review.
 
-**Type:** Claude Code `/finolabs-vibecode:review-gate` or `/review-gate`; Codex `$review-gate`; Antigravity `/review-gate`.
+**Type:** Claude Code `/finolabs-vibecode:review` or `/review`, Codex `$review`, or Antigravity `/review`. Use an optional `code`, `security`, `ui` or `docs` argument. The request and changed files select the default. A screen improvement opens the UI guidance.
 
 ## Tips
 
@@ -22,7 +22,7 @@ Typed by the user, or loaded by the agent when the task matches.
 - One review pass may post several kinds: when `review_route.py` sends code, security and docs to one family on one run, it prints `dispatch <family> review-kind=<kinds>`; the coordinator starts one dispatch with that `--review-kind` list, and the reviewer reads the diff once and posts one comment per kind, each with its own marker, from one report. Each marker counts only for its own kind and only when its dispatch was routed for it (`post_review.py` in the delegated run or with `--dispatch`, and `merge_check.py --independent`). A UI review stays its own pass.
 - A higher model may review a lower model of its own family: Opus a change Sonnet wrote, Fable or Mythos a change Opus wrote, Astra a change Sol wrote. A session then records its model with `ledger.py bind-head --model <model id>`. Reviews go to another family first; a higher model pinned to the review role with `/setup delegation` takes over only when every other family is unreachable or out of quota. You can also ask for the higher model on one pull request. The level floors of Fable and Mythos on Claude Code are the catalog's (see the capability map in `delegate`).
 - The reviewer traces each written acceptance criterion and specified edge case to proof and flags any without it; equivalent proof counts. When a test in any file proves a criterion or edge case, never flag its file, name or ownership at any severity or suggest a second test of the same case. Advisory (agent judgment): `merge_check.py` checks only the posted verdict.
-- Whole reviews block on broken criteria, rules or regressions. Narrowed rounds block on Critical or High findings that would have blocked in round 1. Apply the stance rule for security in every round in `review-gate` `references/convergence.md`. Approve when only Deferrable findings remain.
+- Whole reviews block on broken criteria, rules or regressions. Narrowed rounds block on Critical or High findings that would have blocked in round 1. Apply the stance rule for security in every round in `review` `references/convergence.md`. Approve when only Deferrable findings remain.
 - A `REWORK` carries a count line (`<!-- fnl-review-blocking <n> -->`) and numbers its blockers `B1..Bn`; every later report rules on each open id under `### Earlier findings` (`<comment id>#B<k>: <ruling>; <severity>; <disposition>; <evidence>`). `post_review.py` refuses a report that does not, and `merge_check.py` does not count such an approval. If posting lists missing or extra finding IDs or names a malformed line, correct the draft and run the same posting command once more.
 - A finding whose invariant other code shares is labelled `cross-cutting`: the first round opens one local work item and a repeated sighting reuses it, while a pull request that introduces or worsens the defect stays blocked (advisory, agent judgment).
 - Under `### Deferrable`, flag a proposed orchestration layer without a baseline from the current route and an observed improvement tied to an acceptance criterion. Defer adopting the layer (advisory, agent judgment).
@@ -42,3 +42,36 @@ Typed by the user, or loaded by the agent when the task matches.
 - Auto-merge (`/setup auto-merge` or the Default setup, off until your yes, at user or project scope; project wins): `merge_check.py --auto-merge` prints `AUTO-MERGE OK` when the check passes from that repository's checkout with independent reviews or the recorded fallback, at least one hosted check concluding `SUCCESS` (or, where the repository has none, a passing run of its approved check list), the complete changed-file list and the setting on, and then the coordinator or the authoring session merges without asking, records the merge with `auto_merge.py record` and posts one line. Every pull request that passes is eligible, the release pull request included; the tag and the publication still wait for you; your host's own permission prompts still apply.
 - After a merge on your go, the session that merged runs `auto_merge.py merged --repo <owner/name> --pr <n>` from that repository's checkout. With metrics consent it records the merge (`via=owner`, as reported, nothing looked up), the merge check records its outcome (passed or the block reasons, review kinds and mode) and `auto_merge.py record` records `via=auto`; metadata only, and only from a checkout whose origin is `--repo`.
 - `merge_check.py --kinds` prints the kinds a pull request needs and why; the agent may add a kind with the router line's `add=`, never remove one. A change confined to root documents, version bumps, catalog pins or post-release records gets one docs review.
+
+## Security review
+
+A security review for changes that cross a sensitive boundary, with a permission-boundary review: each actor class, the expected result of every action, negative tests proving denial, and no leak of whether a hidden record exists.
+
+**When to use it.** A change adds or alters authentication, authorization, permissions, sharing or tenancy, private or personal data, secrets, untrusted input, payments, or file and network access, and before merging it.
+
+- Every pull request whose review kinds include security (code, instruction and unclassified files, not a docs-only change or a diagram source) gets a security review; a trigger adds scrutiny of its own and raises the depth to at least NORMAL.
+- A denied caller gets the same response as for a resource that does not exist.
+- With an approved stance, only Critical or High security findings in covered environments and against covered actors block, including NEEDS-VALIDATION. See review convergence in `review` `references/convergence.md` for the no-stance fallback.
+- For a wider audit it recommends `security-audit` from cloudflare/security-audit-skill, a separate project.
+
+## UI review and design
+
+Reviews images of the rendered result and the matching source. It checks for generic design patterns, misleading content and visible defects. Supply a spec for constraints or a moodboard for direction if you have one. The four modes remain (audit, forms, responsive, accessibility on WCAG 2.2 AA), with read-only browser measurements where applicable and proof for each constraint before and after a fix. Report only by default. A direct request to fix fixes at once. A request to improve or build a screen first gets a short brief on who uses the screen, for what and in which situation (with at most three questions to you), then a diagnosis and two or three options with their cost and risk; you choose. **Polish** corrects order, alignment, spacing, sizes and emphasis. **New look** starts from a moodboard and one visual idea, and shows you a mock before building. **New structure** starts from good products and grey wireframes, then takes the other two.
+
+**When to use it.** A change touches a web page, app screen, slide, artifact or data visualization. Also use it to review a design, check accessibility or responsiveness, optimise a form, check a chart or dashboard for AI slop, make a screen better, or design a new one.
+
+- Capture only the native app’s own window and use references the user supplied. The review sends captures to the reviewing provider as model context.
+- Give the `ui-review` role in `/setup delegation` to a family with a model strong at interpreting images. Without a role assignment, a UI review goes to the code reviewer, who still needs to open the images.
+- An added, edited or renamed UI file (such as `.tsx`, `.html`, styles, design tokens or Tailwind config) needs an approving `kind=ui` marker. A static diagram needs docs and UI when the base declares `Diagram sources: static`. Deletions need code and security. A token path alone qualifies only for supported style, data or script extensions. The dispositions and verdict follow `review`.
+- The target check labels a target below 24 by 24 CSS px `blocking` (WCAG 2.2 AA 2.5.8, with its spacing and inline exceptions). It labels 24 to 43 px `low`, since 44 px is Apple's guideline and WCAG AAA.
+- The reviewer judges the whole screen before any element and asks two things: what to trim, and what must stay readable at a glance. A screen can be overloaded or underbuilt; either is a minor note, and blocks only when you cannot find essential information or the main action (advisory). No number decides.
+- Ask "make this screen better" to get options and changes instead of a report. If a result still looks generated, say so: the next try takes a deeper route instead of more polish (advisory).
+- Give the agent references, brand rules or a moodboard when you have them. It signs in nowhere to collect its own. Without web access or an image reader it says what stays unverified (advisory).
+- While polishing, the agent decides which badges stay by what a miss costs the user, keeps every state's word, and compares all versions after at most three rounds (advisory).
+- The clearance check flags a highlight, tile or emphasised row that comes within 8 CSS px of a rule, divider or neighbouring fill. In a split layout, widen the gutter until both sides' fills clear the divider; in a ruled table, pad the emphasised row and inset its fill.
+- Grid mode measures alignment instead of guessing it: an overlay on the real page (`scripts/grid-overlay.js`, run again to take it off), the computed boxes (`scripts/grid.js`) and the real screenshot (`scripts/grid_pixels.py`, Python standard library only, run locally on a capture with the grid off). The reviewer combines the three. It runs on slides, artifacts and charts with a fixed canvas, and on web when your design tokens declare a spacing base or you ask for it. Grid findings are `medium` at most and never block a merge on their own.
+- Set the grid profile once per width before the grid tools run: `globalThis.__fnlGrid = { root, base, majors, margin, lineStep }`. On web, `majors: "columns"` reads the column starts from your layout's CSS grid; `majors: null` skips the text-edge check.
+- On a repository that uses Tailwind, Bootstrap, IBM Carbon or Atlassian tokens, `scripts/grid_profile.py --repo <checkout> --width <w>` writes the profile for you: the framework's spacing step, its column starts at that width and its container, read from `package.json`, the Tailwind config or `@theme`, and Bootstrap's Sass variables.
+- A vision model from another family also judges the grid: `scripts/grid_packet.py build` packs both captures with the measurements for the `ui-review` role, and `reconcile` merges its answer. The measurements stay the evidence. A model finding counts when it agrees with one, or when it covers what they cannot see (images, optical alignment). A finding the measurements contradict is reported as uncertain.
+- axe-core runs only when your repository already declares it and you authorized the command; otherwise it asks whether to add it as a pinned dev dependency, and on a no it says the axe pass was skipped.
+- Missing or wrong images block the visual verdict. With no browser available for web checks, the run is BLOCKED. The gate never launches a browser of its own.

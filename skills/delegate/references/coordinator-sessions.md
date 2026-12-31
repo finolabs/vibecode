@@ -41,7 +41,7 @@ The app starts sessions only on a turn the user's own message began, never on on
 
 ## Story gate
 
-In the unit draft PR, finish each story's `verify` and fresh targeted tests before the next. No per-story posted or internal reviews (advisory, agent judgment). Mark the pull request ready only when every task of the unit has landed on the integration branch (advisory, agent judgment); the reviews `review-gate` "Pull requests" requires run then, once, never on a draft (enforcer: `review_route.py` routes no review for a draft pull request). Review in separate runs. Fix in new commits on the same branch. Follow `review-gate` for dispositions, regressions and re-review.
+In the unit draft PR, finish each story's `verify` and fresh targeted tests before the next. No per-story posted or internal reviews (advisory, agent judgment). Mark the pull request ready only when every task of the unit has landed on the integration branch (advisory, agent judgment); the reviews `review`’s `references/pull-requests.md` requires run then, once, never on a draft (enforcer: `review_route.py` routes no review for a draft pull request). Review in separate runs. Fix in new commits on the same branch. Follow `review` for dispositions, regressions and re-review.
 
 ## Titles and archiving
 

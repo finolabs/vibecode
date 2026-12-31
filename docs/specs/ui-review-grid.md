@@ -8,7 +8,7 @@ Owner direction, 09/12/2026: a set of slide mocks looked unbalanced, and nobody 
 
 A second owner direction the same day refined the rule. Sizes and gaps on 8 px were not enough. Text must also start on a major column (64 px), and a box hangs its padding outside its text, so the text is what aligns, not the box edge.
 
-`ui-review-gate` today measures contrast, target size, overflow and forms. Audit mode and the anti-slop criteria already ask the reviewer to look for inconsistent and uneven alignment, but only by eye: there is no overlay to see a grid and no measurement to find what sits off it, so a reviewer can pass a screen that the owner then rejects as unbalanced. This spec adds that: an overlay to see the grid, a snippet to measure it, a grid mode with its rules, and six review lessons from the pilot.
+`review` today measures contrast, target size, overflow and forms. Audit mode and the anti-slop criteria already ask the reviewer to look for inconsistent and uneven alignment, but only by eye: there is no overlay to see a grid and no measurement to find what sits off it, so a reviewer can pass a screen that the owner then rejects as unbalanced. This spec adds that: an overlay to see the grid, a snippet to measure it, a grid mode with its rules, and six review lessons from the pilot.
 
 ## Owner direction (09/12/2026)
 
@@ -166,12 +166,12 @@ Every check that depends on majors (text edges, chart ticks, major lines in the 
 
 Without the global, both snippets use the document root, base 8, no majors, margin 0 and a line step of 4, and say so in their output, so a missing profile never produces a major-column finding.
 
-### 3. Grid mode in `ui-review-gate`
+### 3. Grid mode in `review`
 
 A new mode file, `references/grid.md`, beside audit, forms, responsive and accessibility.
 
 - **When it runs:** every slide, artifact or chart with a fixed canvas; a web change when the repository's design tokens declare an 8 px base (or a 4 px base, read as such, Q4) or when the user names it. It runs with **audit** and **responsive** where those run: audit reads the existing spacing scale, and responsive runs the grid check at each width it captures. Enforcer for mode selection: agent judgment, advisory.
-- **Evidence:** the delivery images that [visual evidence](../../skills/ui-review-gate/references/visual-evidence.md) requires stay required, captured as it says (native export for slides, native rendering for non-HTML artifacts), and a missing one still leaves the visual verdict **BLOCKED** (step 4). Grid evidence is extra: where the surface renders in the review browser, one capture with the grid on beside the delivery capture, labelled as such (step 3), the `grid.js` result, and the `grid_pixels.py` result over the grid-off capture of the same viewport (part 5). Grid evidence is never required for the merge verdict. The grid pass is reported as one of:
+- **Evidence:** the delivery images that [visual evidence](../../skills/review/references/ui/visual-evidence.md) requires stay required, captured as it says (native export for slides, native rendering for non-HTML artifacts), and a missing one still leaves the visual verdict **BLOCKED** (step 4). Grid evidence is extra: where the surface renders in the review browser, one capture with the grid on beside the delivery capture, labelled as such (step 3), the `grid.js` result, and the `grid_pixels.py` result over the grid-off capture of the same viewport (part 5). Grid evidence is never required for the merge verdict. The grid pass is reported as one of:
   - `n/a`, with the reason, when no grid operation applies to the surface: no capture exists at all, or the surface has no fixed canvas and no declared grid (part 3, "When it runs");
   - `pixels-only`, when the surface exists only as a native export (a slide deck exported from its authoring tool, a PDF page rendered to PNG) or a non-HTML artifact: there is no HTML render to overlay or measure, so only the screenshot analyser runs, on the export at its canvas size with the fixed-canvas profile;
   - `unverified`, with the reason, when a grid check applies but could not run, or when only some of the overlay, the measurement and the analyser worked (the report names which ran);
@@ -180,7 +180,7 @@ A new mode file, `references/grid.md`, beside audit, forms, responsive and acces
   Neither `n/a` nor `unverified` blocks. Grid mode waives no other check: on web, no browser still leaves the run **BLOCKED** under `SKILL.md` step 4 for the non-grid web checks. Enforcer for evidence: agent judgment, advisory.
 - **Rules:** the off-grid checks above, the pixel checks of part 5, clearance (`scripts/clearance.js`: an emphasis fill keeps at least 8 px from every rule, divider and neighbouring fill; owner direction 10/12/2026), the lessons below that a grid shows, and the owner's airy web defaults from Q1 as design guidance (advisory).
 - **Severity:** off-grid positions, sizes and gaps are `medium`; a text left edge off a major position is `medium`; `subpixel` is `low`; a clearance gap above 0 is `medium`. Nothing in grid mode is `blocking` (Q5, settled). A clearance gap of 0 (a fill touching or crossing a rule) is an overlap, a defect that blocks on its own terms, and keeps the `high` that responsive mode gives it.
-- **Disposition:** `review-gate` applies its blocking rule at every severity, so grid findings go under `### Deferrable` with that reason (Q5): a grid finding alone never makes the verdict `REWORK`. This waives nothing else: a finding from another mode, or a defect a grid capture happens to show that blocks on its own terms (clipped text, overlap, broken layout), keeps its own disposition.
+- **Disposition:** `review` applies its blocking rule at every severity, so grid findings go under `### Deferrable` with that reason (Q5): a grid finding alone never makes the verdict `REWORK`. This waives nothing else: a finding from another mode, or a defect a grid capture happens to show that blocks on its own terms (clipped text, overlap, broken layout), keeps its own disposition.
 - **Receipt:** the receipt line gains `grid=<on|pixels-only|n/a|unverified>`, and the counts include grid findings.
 
 ### 4. The grid on, then off
@@ -253,7 +253,7 @@ The analyser stays, and the visual judgment also goes to a model with strong vis
 
 ## Review lessons (owner, 09/12/2026)
 
-Each lesson becomes an advisory rule in `ui-review-gate` (Q8), with the file it lands in and its enforcer, as the root [CLAUDE.md](../../CLAUDE.md) "Conventions" requires.
+Each lesson becomes an advisory rule in `review` (Q8), with the file it lands in and its enforcer, as the root [CLAUDE.md](../../CLAUDE.md) "Conventions" requires.
 
 | # | Lesson | Rule | Lands in | Enforcer |
 | --- | --- | --- | --- | --- |
@@ -281,10 +281,10 @@ Six more lessons from the same pilot's review (09/12/2026), relayed as lessons r
 
 One pull request into the 0.4.0 integration branch carries this spec's update and the code together (owner direction, 10/12/2026: the grid ships in 0.4.0), with the clearance check merged in.
 
-1. `skills/ui-review-gate/scripts/grid.js`, `scripts/grid-overlay.js` and `scripts/grid_pixels.py` (part 5).
-2. `skills/ui-review-gate/references/grid.md` (the mode); lessons 1, 4 and 7 to 10 in `grid.md`; additions to `anti-slop.md` (lessons 2, 6, 11, 12) and `visual-evidence.md` (lessons 3, 5 and the grid-on, grid-off captures).
-3. `skills/ui-review-gate/SKILL.md`: the mode list in "Steps"; the snippet table in "Measurements", with the overlay listed apart and the "read the page only, no change to the DOM" wording narrowed to the measurement snippets; the receipt line; the rule in section 4. Step 4's rule that a web run with no browser is BLOCKED stays unchanged.
-4. Tests in `tests/test_ui_review_gate.py`, with `tests/ui_snippet_runner.js` extended: today it evaluates a snippet once against a read-only fake DOM without text ranges or mutation methods, so it gains first-line text rectangles, a root scale, and the append and remove calls the overlay needs, with two evaluations in one page. Cases:
+1. `skills/review/scripts/ui/grid.js`, `scripts/grid-overlay.js` and `scripts/grid_pixels.py` (part 5).
+2. `skills/review/references/ui/grid.md` (the mode); lessons 1, 4 and 7 to 10 in `grid.md`; additions to `anti-slop.md` (lessons 2, 6, 11, 12) and `visual-evidence.md` (lessons 3, 5 and the grid-on, grid-off captures).
+3. `skills/review/references/ui/review.md`: the mode list in "Steps"; the snippet table in "Measurements", with the overlay listed apart and the "read the page only, no change to the DOM" wording narrowed to the measurement snippets; the receipt line; the rule in section 4. Step 4's rule that a web run with no browser is BLOCKED stays unchanged.
+4. Tests in `tests/test_ui_review.py`, with `tests/ui_snippet_runner.js` extended: today it evaluates a snippet once against a read-only fake DOM without text ranges or mutation methods, so it gains first-line text rectangles, a root scale, and the append and remove calls the overlay needs, with two evaluations in one page. Cases:
    - on-grid and off-grid boxes, spacing values and a scaled root;
    - text: start-aligned on and off a major; CSS-centred, layout-centred and right-aligned text, each in an on-grid and in an off-grid parent, with one parent that has no background, border or shadow (measured, one finding when off-grid);
    - line-heights: 20 px on a fixed canvas (off-grid); 20 px and 28 px on web with an 8 px spacing base (no finding, so the line step is independent of the base); 22 px on web (off-grid);
@@ -295,7 +295,7 @@ One pull request into the 0.4.0 integration branch carries this spec's update an
    - analyser: PNGs generated by the test for every supported colour type and row filter; refusals (not a PNG, a bad CRC, 16-bit, interlaced, data past the header's size, an image over the size limit, a file over its limit, a non-regular file); off-grid edges, a rule and text blocks at 1x and 2x; the cross-check's `agree`, `disagree`, `pixels-only` and `code-only`; a capture that does not match the measured viewport; and a static check that it imports only the standard library and writes nothing.
 
    `grid.js` joins the read-only snippet test. The fake DOM cannot prove real rendering, so the live run in step 6 stays required.
-5. Docs that describe the product: `README.md` (skill table), `skills/help/references/skills/ui-review-gate.md`, `skills/help/references/map.md`, `CHANGELOG.md` under `Unreleased`, and [ui-review-gate.md](ui-review-gate.md) "Measurements".
+5. Docs that describe the product: `README.md` (skill table), `skills/help/references/skills/review.md`, `skills/help/references/map.md`, `CHANGELOG.md` under `Unreleased`, and [ui-review.md](ui-review.md) "Measurements".
 6. A live run in the shared Chromium (attach over CDP, never launch) on a synthetic slide and a synthetic web page, with grid-on and grid-off captures, one native-only surface (grid pass `pixels-only`), and one web page where the overlay is made to fail while `grid.js` runs (grid pass `unverified`), neither blocking.
 
    Live run, 10/12/2026 (shared headless Chromium 156 over CDP, a new tab opened and closed by the run, viewport 1440 by 900):

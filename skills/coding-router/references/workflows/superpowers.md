@@ -18,14 +18,14 @@ In `auto`, the host clarifies and writes the spec, plan and tasks. Delegate long
 | 2. Plan | `writing-plans`. |
 | 3–4. Red, smallest change | `executing-plans` for the accepted plan, `test-driven-development` for the red-green loop and `systematic-debugging` for a bug, failing CI or unexplained behavior. Use `subagent-driven-development` only within the router's child budget and `delegate`. |
 | 5. Prove | `verify`; `verification-before-completion` supplies the habit, not the acceptance. |
-| 6. Review | `review-gate`, plus `security-review-gate` when its triggers hit and `ui-review-gate` when the change touches user-facing UI; `requesting-code-review` and `receiving-code-review` feed it. |
+| 6. Review | `review`, including security when its triggers hit and UI for user-facing changes; `requesting-code-review` and `receiving-code-review` feed it. |
 | Branches | `using-git-worktrees` and `finishing-a-development-branch`, within `commit-messages` "Branches". |
 
 The router's depth decides the ceremony, including where a skill of this pack says it must always run first. At MIN, go straight to step 3 with the criteria already clear: no brainstorming or written plan.
 
 ## What yields
 
-In a Spec Kit repository, Spec Kit replaces this pack's process skills ([speckit.md](speckit.md)); debugging and test-first skills still work inside its phases. The gates are ours: this pack's review and verification skills inform `review-gate` and `verify` and do not replace them.
+In a Spec Kit repository, Spec Kit replaces this pack's process skills ([speckit.md](speckit.md)); debugging and test-first skills still work inside its phases. The gates are ours: this pack's review and verification skills inform `review` and `verify` and do not replace them.
 
 ## Gaps
 

@@ -30,7 +30,7 @@ Deferred tests: while the project settings leave `deferred-tests` on, the checks
 
 **Full units** need content reviews, passing checks and owner go or auto-merge. **Grouped units** need a clean merge and passing build or syntax evidence. `Unit review level: Large` or a latest counted `REWORK` of any kind brings reviews forward. A later counted `APPROVE` of that kind clears its reason, which the kinds line names. Unreadable comments withhold the light policy. `LIGHT UNIT MERGE OK` authorizes a grouped merge. With open findings, `--independent` prints `MERGE OWNER ONLY`.
 
-`kind=ui` is the `ui-review-gate` result; the merge check requires it when UI files change or the router marker adds it (`add=ui`, or the older `ui=yes`). Naming `ui-review-gate` in `## Agent skills` no longer changes the check.
+`kind=ui` is the UI review result; the merge check requires it when UI files change or the router marker adds it (`add=ui`, or the older `ui=yes`). The former UI opt-in does not change the check.
 
 ## Review carry
 

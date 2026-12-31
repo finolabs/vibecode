@@ -68,7 +68,7 @@ unique backups (below), atomic writes, fixed content-free errors).
 (none preselected), the list of rules with the recommended set, the preview, then apply. Advisory
 (agent judgment) that the question is asked and the preview shown; the script enforces digest,
 expiry and file safety; the host enforces the prompt. State that a prompt asks the human, that
-it applies to the agent's own merges too, and that matching is best-effort. `review-gate` "Pull
+it applies to the agent's own merges too, and that matching is best-effort. `review` "Pull
 requests" and `delegate` say the merge prompt is a prompt on those commands where the guard
 is installed, and still advisory where it is not. `PRIVACY.md`: the script writes only to the
 named settings/rules files and the private preview; nothing is sent. README row, CHANGELOG

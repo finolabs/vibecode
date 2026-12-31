@@ -62,7 +62,7 @@ Before you change one of these features, its script or its setup question, read 
 
 ## Reviews
 
-Pull requests follow `review-gate` "Pull requests"; reviewers may post their review comments on them. The steps are in order. Read the linked rule before its step.
+Pull requests follow `review`; reviewers may post their review comments on them. The steps are in order. Read the linked rule before its step.
 
 1. **Plan the pull request.** One spec, or one pillar of a release, is one pull request with one integration branch and one writing family. It opens as a draft before the first task and is marked ready when every task has landed. Rule: [One pull request per spec](docs/rules/reviews.md#one-pull-request-per-spec).
 2. **Merge units into the release branch.** While a release branch `dev/vX.Y.Z` is open, agents may work in any number of parallel worktrees and pull requests. A pull request into the release branch gets no review and no test run of its own. Its writer runs the tests of the change once while building it, and the pull request merges, without asking the owner, on a clean merge and a passed build or syntax check. `Unit review level: Large` in a pull request body, on the owner's request, brings its review forward. A repository with `Unit reviews: full` in its agent context file at the base commit keeps a review for each pull request. Rule: [Grouped units](docs/rules/reviews.md#grouped-units).
@@ -107,4 +107,4 @@ Follow `skills/commit-messages/SKILL.md`: atomic commits, imperative subject lin
 
 ## Agent skills
 
-This repository uses the finolabs-vibecode skills. Routing on: use `coding-router`. Pull requests follow `review-gate` "Pull requests"; reviewers may post code, security, docs and UI reviews. The review kinds a pull request needs follow its content (`merge_check.py --kinds`). Help: `/finolabs-vibecode:help` (Codex `$help`).
+This repository uses the finolabs-vibecode skills. Routing on: use `coding-router`. Pull requests follow `review`; reviewers may post code, security, docs and UI reviews. The review kinds a pull request needs follow its content (`merge_check.py --kinds`). Help: `/finolabs-vibecode:help` (Codex `$help`).

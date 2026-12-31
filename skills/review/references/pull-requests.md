@@ -1,5 +1,7 @@
 # Pull requests
 
+`post_review.py` bounds posting and `merge_check.py` checks evidence. The coordinator runs the merge check.
+
 Merge needs one `APPROVE` comment per required kind (rule 7) on the head or carried under rule 2:
 - a **code review** by the directly routed code reviewer;
 - a **security review** by the directly routed security reviewer; with no security trigger it still reviews and lists the trust paths it checked;
@@ -15,4 +17,4 @@ Merge needs one `APPROVE` comment per required kind (rule 7) on the head or carr
 
 ## Cannot post
 A reviewer that cannot post returns its report with `cannot-post: <reason>`. The coordinator follows [posting-setup.md](posting-setup.md#a-run-that-ends-without-its-post); nobody posts it for another family.
-The agent context file's Agent skills clause “reviewers may post code, security, docs and UI reviews” grants standing authority to post. “Pull requests follow `review-gate`” only adopts the gate. Merge authority comes separately from the owner's go, auto-merge, or `LIGHT UNIT MERGE OK` at a light unit's head for the coordinator to merge it into the release branch ([merge-check.md](merge-check.md)).
+The agent context file's Agent skills clause “reviewers may post code, security, docs and UI reviews” grants standing authority to post. “Pull requests follow `review`” with finolabs-vibecode in that section only adopts the gate. Merge authority comes separately from the owner's go, auto-merge, or `LIGHT UNIT MERGE OK` at a light unit's head for the coordinator to merge it into the release branch ([merge-check.md](merge-check.md)).

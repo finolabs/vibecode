@@ -49,7 +49,7 @@ Package 1 reduces 20 skills to 17 folders (model-visible 15 → 12, five user-on
 
 No alias skills are kept: an alias is another description. The changelog lists old name to new home. Updated everywhere they appear: README, `ask` map and contents, `contract-template.md`, `setup`, `check-references.py` and its test, status fixtures, trigger evals (renamed to expect the surviving skill).
 
-Out of scope: moving `review-gate` "Pull requests" into a reference. It is the gate in use and other documents cite it by section name; a text move is not worth the risk in this release.
+Out of scope: moving [Pull requests](../../skills/review/references/pull-requests.md) into a reference. It is the gate in use and other documents cite it by section name; a text move is not worth the risk in this release.
 
 ## Part D: the six follow-ups from the PR 53 reviews
 

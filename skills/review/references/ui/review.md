@@ -12,6 +12,8 @@ Use native questions for axe-core and audit colour. Put the recommendation first
 
 Scope is the UI the diff touches. A whole-app audit runs only when the user asks for one.
 
+For a routed verdict, see [UI reviewer routing](reviewer.md).
+
 ## Default action
 
 Report only: findings with severity, screenshots and an Issue / Before / After table. The implementer fixes and the gate runs again. A direct fix request ("optimise this form", "fix the contrast") starts the fix under the run's constraints. In `auto`, the host delegates the review, fixes and regression checks.
@@ -36,18 +38,18 @@ Done when the report names the route, its sign and who chose it.
 ## Steps
 
 1. **Pick the modes** from the diff and name them in the report. Every UI change runs **responsive** and **accessibility**; a change with a form also runs **forms**; a new page or a change to design tokens also runs **audit**; a slide, artifact or chart with a fixed canvas, or a web change whose design tokens declare a spacing base, also runs **grid**. A mode the user names runs as well. Read each mode file you run:
-   - [references/audit.md](audit.md)
-   - [references/forms.md](forms.md)
-   - [references/responsive.md](responsive.md)
-   - [references/accessibility.md](accessibility.md) (the WCAG 2.2 AA criteria list)
-   - [references/grid.md](grid.md) (the grid profile, the overlay, the code and pixel measurements, and how they combine; design and review with the grid on, the owner's final look with it off)
+   - [audit.md](audit.md)
+   - [forms.md](forms.md)
+   - [responsive.md](responsive.md)
+   - [accessibility.md](accessibility.md) (the WCAG 2.2 AA criteria list)
+   - [grid.md](grid.md) (the grid profile, the overlay, the code and pixel measurements, and how they combine; design and review with the grid on, the owner's final look with it off)
 2. **Open the images and judge the whole screen.** Follow [visual evidence](visual-evidence.md) for every surface. Open the actual captures before scoring. Then run "Whole screen first" and the other [anti-slop criteria](anti-slop.md), with [charts.md](charts.md) for slides, boards, charts and dashboards. Inspect the source to locate findings and verify claims. Missing or wrong images leave the visual verdict **BLOCKED**, never PASS. Report what source alone shows separately. Then choose the route.
-3. **Before any change**, read [references/change.md](change.md): the limits of a change, and the proof each constraint needs. Write the constraint list from the modes, the user's words and the change's own goal, and take the "before" evidence for each. A report-only run skips this step.
+3. **Before any change**, read [change.md](change.md): the limits of a change, and the proof each constraint needs. Write the constraint list from the modes, the user's words and the change's own goal, and take the "before" evidence for each. A report-only run skips this step.
 4. **Measure** with the snippets in "Measurements", at each width the modes need, and decide the axe pass (see "axe-core"). With no browser available for the web checks, the run is **BLOCKED**, never PASS. On other surfaces, mark browser-only checks that do not apply as not applicable, with the reason. An applicable check that cannot run stays unverified.
 5. **Check by hand** what the snippets cannot: one keyboard pass (Tab through the touched UI), focus visibility, and every criterion the mode files mark as manual. Mark interaction checks not applicable only where the delivered surface has no such interaction.
-6. **Report** as "Report" says. In a fix run, fix by the chosen route, then take the "after" evidence and prove each constraint.
+6. **Report** as "Report" says. Verify each finding. In a fix run, fix by the chosen route, then take the "after" evidence and prove each constraint. Recheck the delta with a regression check where behavior changes.
 
-Done when every run mode's every rule has a result (pass, finding, unverified or not applicable with the reason), every constraint has a proof or is marked unverified, the visual verdict is recorded, and the receipt is written for a pull request.
+Done when every run mode's every rule has a result (pass, finding, unverified or not applicable with the reason), every constraint has a proof or is marked unverified, the visual verdict is recorded, and the receipt is written.
 
 ## Measurements
 
@@ -68,7 +70,7 @@ The snippets return evidence, not verdicts: a background image, gradient, transp
 
 ### axe-core
 
-axe-core runs only when the repository already declares it and the user already authorized the exact command. Before you run or add it, read [references/axe.md](axe.md): what counts as authorized, and how to add it. When it is not declared, ask the user whether to add it; on a no, run the snippets only and report "axe pass skipped: not declared, user declined". In every other case report the axe pass as skipped, with the reason.
+axe-core runs only when the repository already declares it and the user already authorized the exact command. Before you run or add it, read [axe.md](axe.md): what counts as authorized, and how to add it. When it is not declared, ask the user whether to add it; on a no, run the snippets only and report "axe pass skipped: not declared, user declined". In every other case report the axe pass as skipped, with the reason.
 
 ## Report
 
@@ -87,4 +89,4 @@ Severity is `blocking`, `high`, `medium` or `low`; tiers map to it in anti-slop 
 
 ## Companions
 
-This gate holds the bar alone and never installs a companion. Before a requested fix in a repository with a `components.json`, a requested redesign, or a requested read of the Web Interface Guidelines, open [references/companions.md](companions.md): the companion skills, their sources and their network use.
+This gate holds the bar alone and never installs a companion. Before a requested fix in a repository with a `components.json`, a requested redesign, or a requested read of the Web Interface Guidelines, open [companions.md](companions.md): the companion skills, their sources and their network use.

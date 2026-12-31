@@ -6,7 +6,7 @@ For coding (fix, feature, refactor, test, review), use `coding-router` before co
 Headless runs launched by `delegate` with a complete brief (checkout, task, rules, tests) follow it and report that. Coordinator-opened tasks use `coding-router`.
 In `auto`, the host builds context, writes specs, plans, tasks and ordinary Markdown, routes and accepts. Delegate long documents, code, tests, reviews, fixes, audio, video, HTML and office files. Minor office edits get at most two calls per turn for one existing file or to place one finished file by plain `cp` or `mv`. With no usable agent, owner or live afk approval covers one task that turn. Use `delegate` "Keep or hand off" before writes, branches or worktrees (advisory).
 One PR per unit. Before branching or opening a PR, join its open integration branch or open its draft PR (`commit-messages` "Branches").
-Release flow: `coding-router` `references/version-flow.md`. On Antigravity run `release_stage.py`.
+Flow in `coding-router` `version-flow.md`. Antigravity: `review` `release_stage.py`.
 Invoke `delegate` before handing work to another agent.
 Claude Code, probe on: a typed `/delegate` is the owner's quota exception for the install they allow that turn.
 A report is a claim, yours or another agent's: read the output (counts, failures, skips) before saying work is done, fixed or passing. For delegated tasks, use the delegate's run and matching receipt (`ledger.py finish` enforces the receipt). Read its report without rerunning tests. For your own work in `suggest`, in `manual` or under an exception in `auto`, run the targeted tests yourself. Missing setup, service or credentials is BLOCKED, not PASS (advisory).

@@ -1,6 +1,6 @@
 # UI review gate: review what a change does to the interface
 
-Status: implemented; owner decisions 17/11/2026 and 18/11/2026; skill `skills/ui-review-gate`, snippets tested over a fixture in a fake DOM; those of 0.3.3 also run in a live Chromium on 19/11 and 21/11/2026 (see the 0.3.3 release record, Known follow-ups). Target release 0.3.3 (owner, 18/11/2026).
+Status: implemented; owner decisions 17/11/2026 and 18/11/2026; UI guidance in `skills/review/references/ui/`, snippets tested over a fixture in a fake DOM; those of 0.3.3 also run in a live Chromium on 19/11 and 21/11/2026 (see the 0.3.3 release record, Known follow-ups). Target release 0.3.3 (owner, 18/11/2026).
 
 ## Why
 
@@ -27,10 +27,10 @@ A review gate fixes the first two: it reports with evidence, and every constrain
 
 ## When it runs
 
-- `coding-router` and `review-gate` call it when a change touches user-facing UI: components, pages, templates, styles, design tokens, or copy shown in the interface. A built-in list of file kinds guides the agent (`.tsx`, `.jsx`, `.vue`, `.svelte`, `.astro`, `.html`, `.css`, `.scss`, `.less`, template folders, Tailwind and token config); the call is agent judgment, advisory.
+- `coding-router` and `review` call it when a change touches user-facing UI: components, pages, templates, styles, design tokens, or copy shown in the interface. A built-in list of file kinds guides the agent (`.tsx`, `.jsx`, `.vue`, `.svelte`, `.astro`, `.html`, `.css`, `.scss`, `.less`, template folders, Tailwind and token config); the call is agent judgment, advisory.
 - On request: "review the UI", "audit the design", "check accessibility", "is this responsive", "optimise this form".
 - Scope is the UI the diff touches, not the whole app. A whole-app audit runs only when the user asks.
-- It runs beside the code and security reviews, never instead of them. A UI change still needs both posted reviews (`review-gate` "Pull requests").
+- It runs beside the code and security reviews, never instead of them. A UI change still needs both posted reviews ([Pull requests](../../skills/review/references/pull-requests.md)).
 
 ## Modes
 
@@ -72,31 +72,31 @@ The gate picks modes from the diff and says which it ran: every UI change runs *
 
 ## Whole screen first
 
-Added in 0.4.8. The gate judged each element alone and passed screens whose sum was too much. Now every changed screen gets one pass over the full view before any element finding ([anti-slop.md](../../skills/ui-review-gate/references/anti-slop.md) "Whole screen first"; advisory, agent judgment):
+Added in 0.4.8. The gate judged each element alone and passed screens whose sum was too much. Now every changed screen gets one pass over the full view before any element finding ([anti-slop.md](../../skills/review/references/ui/anti-slop.md) "Whole screen first"; advisory, agent judgment):
 
 - The reviewer names the user's task and what the screen already does well, then answers what does not serve the task and what must stay readable at a glance. A screen is overloaded when the rest hides the task or the exception, and underbuilt when a glance question needs a click, a guess or memory, groups or controls have no visible boundary, or two states look the same. Either is a Finish note, and Floor only when the user cannot find essential information or the main action. In a report-only review a suggested change is a trim in steps, not a new layout; a cut keeps each item's state and what a decision, access or recovery needs, and a mark that stays is readable without memory.
 - State in words and colour is content where users scan for it, normal states included; each fact appears once per view, repeated row actions move off the rows, and a fix names what it removes or adds and what stays readable at a glance.
 - Tiers map to severity: Floor `blocking`, Reflex `high` and never Deferrable while unanswered, Finish `low`.
 - A counting script was tried for 0.4.8 and dropped on 31/12/2026, because it could not tell reliably what the browser paints.
-- Rules that concern only slides, boards and charts live in [charts.md](../../skills/ui-review-gate/references/charts.md).
+- Rules that concern only slides, boards and charts live in [charts.md](../../skills/review/references/ui/charts.md).
 
 ## Improve a screen
 
-Added in 0.4.9. The gate could judge a screen but did not say how to make it better. After the captures are open, [SKILL.md](../../skills/ui-review-gate/SKILL.md) "Choose the route" names the state of the screen by a visible sign and leads to one file at a time (advisory, agent judgment):
+Added in 0.4.9. The gate could judge a screen but did not say how to make it better. After the captures are open, [UI review](../../skills/review/references/ui/review.md) "Choose the route" names the state of the screen by a visible sign and leads to one file at a time (advisory, agent judgment):
 
 | Route | When | Files, in order |
 | --- | --- | --- |
 | Assess | Only a verdict is wanted | None: report, no fix |
-| Polish | Structure and look are sound, details are off | [improve.md](../../skills/ui-review-gate/references/improve.md) |
-| New look | Structure is sound, the look is generic; also a landing page, slide deck or cover | [look.md](../../skills/ui-review-gate/references/look.md), then Polish |
-| New structure | Structure is wrong, or it is a new screen | [structure.md](../../skills/ui-review-gate/references/structure.md), then New look |
+| Polish | Structure and look are sound, details are off | [improve.md](../../skills/review/references/ui/improve.md) |
+| New look | Structure is sound, the look is generic; also a landing page, slide deck or cover | [look.md](../../skills/review/references/ui/look.md), then Polish |
+| New structure | Structure is wrong, or it is a new screen | [structure.md](../../skills/review/references/ui/structure.md), then New look |
 
-- Before the route is chosen, [understand.md](../../skills/ui-review-gate/references/understand.md) collects marked facts about users, goal and situation into a design brief, walks two or three visits through it, critiques the present screen against it, and has the final captures walked again; one named defect and a report-only review skip it.
+- Before the route is chosen, [understand.md](../../skills/review/references/ui/understand.md) collects marked facts about users, goal and situation into a design brief, walks two or three visits through it, critiques the present screen against it, and has the final captures walked again; one named defect and a report-only review skip it.
 - Why routes: on one dashboard, better arranging alone left a screen the owner still called generated. A run that started from real products, one visual idea and two rough versions was preferred, though parts of it still looked generated. This is experience from one screen, not proof.
 - The agent proposes two or three options with what each changes, costs and risks; the user or the brief chooses. When a version is called generated, or Polish did not help, the next try takes a deeper route.
 - New structure looks at three to five good products before it draws two or three grey wireframes that differ in what leads. New look makes a moodboard, one visual idea and one complete mock, which the user sees before it is built when available.
 - Polish keeps the first version and stops with "no change" when no problem has a cost to the user. It fixes order and columns, then alignment, spacing, sizes and emphasis, in at most three rounds, and delivers the best version, not the last. Which marks stay is decided per class, by what a miss costs the user.
-- The limits of every change and the proof of each constraint are in [change.md](../../skills/ui-review-gate/references/change.md), which a report-only run does not load.
+- The limits of every change and the proof of each constraint are in [change.md](../../skills/review/references/ui/change.md), which a report-only run does not load.
 - Each visual finding names the target state, what gives way, what must survive and how to check it.
 
 ## Constraints and evidence
@@ -132,7 +132,7 @@ Browser: the gate uses the browser the host session already exposes (a built-in 
 
 One table per mode: severity (blocking, high, medium, low), WCAG criterion or rule, element and file, Issue, Before, After (After is empty in report-only runs), screenshot reference. Then the constraint table with each proof, what was measured automatically, what was checked by hand, and what stayed unverified.
 
-The receipt in the pull request names the modes run, the widths, the browser kind, whether axe ran, and the counts by severity. A blocking finding goes through `review-gate` finding dispositions like any review finding.
+The receipt in the pull request names the modes run, the widths, the browser kind, whether axe ran, and the counts by severity. A blocking finding goes through `review` finding dispositions like any review finding.
 
 ## Companions
 
@@ -152,11 +152,11 @@ Installing a companion is the user's own step; the gate never installs one.
 
 ## Docs and surfaces
 
-The implementing pull request updates, per [docs/rules/conventions.md](../rules/conventions.md) "Docs that describe the product": the README skill table and companions, `skills/help/references/skills/ui-review-gate.md`, `skills/help/references/map.md`, `tips.md` where relevant, `skills/coding-router/SKILL.md` step 4 and `skills/review-gate/SKILL.md` (the call), `skills/update/references/upgrades.json` (an info note), the CHANGELOG, and this spec's status. No hook, no metrics field, no setup question and no network call of the plugin's own is added (a companion or reference that reaches the network runs only when the user asks for it), so `PRIVACY.md` and `skills/setup/references/check.md` change only if the implementation finds a reason.
+The implementing pull request updates, per [docs/rules/conventions.md](../rules/conventions.md) "Docs that describe the product": the README skill table and companions, `skills/help/references/skills/review.md`, `skills/help/references/map.md`, `tips.md` where relevant, `skills/coding-router/SKILL.md` step 4 and `skills/review/SKILL.md` (the call), `skills/update/references/upgrades.json` (an info note), the CHANGELOG, and this spec's status. No hook, no metrics field, no setup question and no network call of the plugin's own is added (a companion or reference that reaches the network runs only when the user asks for it), so `PRIVACY.md` and `skills/setup/references/check.md` change only if the implementation finds a reason.
 
 ## Verification
 
-- A trigger check: a UI prompt ("review the UI of this checkout page") fires the skill and an unrelated prompt ("fix the SQL migration") does not.
+- A trigger check: a UI prompt ("review the UI of this checkout page") loads the UI references. A SQL migration may use code and security review and leaves the UI references unopened.
 - Each snippet has a test over a fixed HTML fixture with known answers (a 3.9:1 text pair, a 20 px and a 30 px button, an overflowing element, a form with three fields).
 - `check-references.py` and the manifest tests pass with the new skill folder.
 - The skill folder is self-contained (nothing points outside it).
@@ -165,4 +165,4 @@ The implementing pull request updates, per [docs/rules/conventions.md](../rules/
 
 - (Done in 0.3.3: the `kind=ui` merge marker and its setup question, decision 4.)
 - Visual regression baselines kept across pull requests.
-- Performance (`web-perf`) and React code review (`review-gate`).
+- Performance (`web-perf`) and React code review (`review code`).
