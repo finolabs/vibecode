@@ -32,7 +32,7 @@ POSTING_PATH = re.compile(r"/[^\s()'\"]*post_review\.py")
 def posting_scripts():
     """This install's `post_review.py` copies, resolved; the first is the one a new rule names."""
     root = Path(__file__).resolve().parents[3]
-    found = [root / 'skills/review-gate/scripts/post_review.py', root / 'scripts/post_review.py']
+    found = [root / 'skills/review/scripts/post_review.py', root / 'scripts/post_review.py']
     return [str(path.resolve()) for path in found if path.is_file()]
 
 

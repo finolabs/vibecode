@@ -105,7 +105,7 @@ def warn_without_tests(checks):
         print(f'Warning: {NO_TESTS}.')
 
 
-# The stored argument form and the reader live in checks_list.py, shared with checks and review-gate.
+# The stored argument form and the reader live in checks_list.py, shared with checks and review.
 
 program_name = cl.program_name
 refused_program = cl.refused_program

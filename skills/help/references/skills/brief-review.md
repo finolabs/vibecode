@@ -13,4 +13,4 @@ Typed by the user, or loaded by the agent when the task matches.
 - For a vibebiz package, point it at the idea folder, not only the exported pages: it reads the decisions, open questions, assumptions, glossary and checklists too.
 - When the brief uses AI, personal customer data or money, or it sizes the work L or larger, it runs `advisor` without asking and gives that agent the whole folder; that agent's provider processes it. Say "no advisor" if you do not want that.
 - After the review it offers two paths: send the blocking questions back (for vibebiz, the owner answers them with `vibebiz:continue`), or build through `coding-router`.
-- It is not a code review; that is `review-gate`. To shape your own idea, use `shape`.
+- It is not a code review; that is `review`. To shape your own idea, use `shape`.

@@ -658,7 +658,7 @@ COPIES = ["scripts/data_root.py",
           "skills/coding-router/scripts/data_root.py",
           "skills/delegate/scripts/data_root.py",
           "skills/handoff/scripts/data_root.py",
-          "skills/review-gate/scripts/data_root.py",
+          "skills/review/scripts/data_root.py",
           "skills/setup/scripts/data_root.py",
           "skills/status/scripts/data_root.py",
           "skills/tidy/scripts/data_root.py",
@@ -679,7 +679,7 @@ class DataRootCopiesTest(unittest.TestCase):
         import ast
         import re
         scripts = [*(ROOT / "scripts").glob("*.py"), *(ROOT / "skills").glob("*/scripts/*.py")]
-        scratch_functions = {"skills/review-gate/scripts/merge_check.py": (None, "release_objects"),
+        scratch_functions = {"skills/review/scripts/merge_check.py": (None, "release_objects"),
                              "skills/setup/scripts/git_setup.py": ("Repository", "ignored_after")}
         bad = []
         for path in scripts:

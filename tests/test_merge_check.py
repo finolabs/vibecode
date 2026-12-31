@@ -1,4 +1,4 @@
-"""Tests for skills/review-gate/scripts/merge_check.py: verdicts, checks, owner approval and the CLI."""
+"""Tests for skills/review/scripts/merge_check.py: verdicts, checks, owner approval and the CLI."""
 
 import io
 import json
@@ -319,6 +319,61 @@ class VersionFlowTest(unittest.TestCase):
             self.assertEqual(status, 0, out)
             self.assertIn("MERGE OK: merge pinned", out)
             self.assertNotIn("note  auto-merge:", out)
+
+    def test_auto_merge_holds_a_light_unit_with_an_open_finding_as_the_plain_check_does(self):
+        self.light_settings()
+        unit = self.repo.unit(2, {"code.py": "unit\n"})
+        unit["statusCheckRollup"] = [{"name": "build", "conclusion": "SUCCESS"}]
+        unit["comments"] = [comment(report("ui", "REWORK", unit["baseRefOid"]), cid=101),
+                            comment(report("code", "APPROVE", unit["headRefOid"]), at="2026-11-02T02:00:00Z")]
+        held = "note  light unit: open review findings (ui). The merge needs the owner's go."
+        with patch.object(mc, "independent_families", return_value=fam("claude", posted=("codex",))), \
+                patch.object(mc, "auto_merge_setting", return_value=("on", "project")), \
+                patch.object(mc, "merge_order_notes", return_value=[]):
+            status, out = self.gate(2)
+            self.assertEqual(status, 0, out)
+            self.assertIn(held, out)
+            self.assertNotIn("LIGHT UNIT MERGE OK", out)
+            status, out = self.gate(2, "--auto-merge")
+            self.assertEqual(status, 1, out)
+            self.assertIn(held, out)
+            self.assertTrue(out.rstrip().endswith("AUTO-MERGE NO: ask the owner"), out)
+            unit["comments"].append(comment(report("ui", "APPROVE", unit["headRefOid"], rulings=[ruling(101)]),
+                                            at="2026-11-02T03:00:00Z"))
+            self.assert_gate(0, "AUTO-MERGE OK", 2, ("--auto-merge",))
+
+    def test_independent_holds_a_light_unit_with_an_open_finding_and_records_no_away_receipt(self):
+        self.light_settings()
+        unit = self.repo.unit(2, {"code.py": "unit\n"})
+        unit["statusCheckRollup"] = [{"name": "build", "conclusion": "SUCCESS"}]
+        rework = comment(report("ui", "REWORK", unit["baseRefOid"]), cid=101)
+        code = comment(report("code", "APPROVE", unit["headRefOid"]), at="2026-11-02T02:00:00Z")
+        ruled = comment(report("ui", "APPROVE", unit["headRefOid"], rulings=[ruling(101)]), at="2026-11-02T03:00:00Z")
+        held = "note  light unit: open review findings (ui). The merge needs the owner's go."
+        for lease in (False, True):
+            for preflight in ((), ("--preflight",)):
+                with self.subTest(lease=lease, preflight=preflight), \
+                        patch.object(mc, "independent_families", return_value=fam("claude", posted=("codex",))), \
+                        patch.object(mc, "record_gate") as record, \
+                        patch.object(mc, "away_receipt", return_value=lease) as receipt:
+                    unit["comments"] = [rework, code]
+                    status, out = self.gate(2, "--independent", *preflight)
+                    self.assertEqual(status, 1, out)
+                    self.assertIn(held, out)
+                    self.assertNotIn("MERGE OK", out)
+                    self.assertNotIn("PREFLIGHT OK", out)
+                    self.assertTrue(out.rstrip().endswith("MERGE OWNER ONLY: a light unit has open review findings; "
+                                                          "the owner merges by hand"), out)
+                    receipt.assert_not_called()
+                    self.assertEqual(record.call_count, 0 if preflight else 1)
+
+                    unit["comments"] = [rework, code, ruled]
+                    status, out = self.gate(2, "--independent", *preflight)
+                    self.assertEqual(status, 0, out)
+                    self.assertIn("PREFLIGHT OK" if preflight else "MERGE OK: merge pinned", out)
+                    self.assertNotIn("light unit: open", out)
+                    self.assertEqual(receipt.call_count, 0 if preflight else 1)
+                    self.assertEqual("receipt: recorded" in out, lease and not preflight)
 
     def test_full_units_keep_their_reviews_and_optional_hosted_checks(self):
         import project_store
@@ -798,6 +853,7 @@ class VersionFlowTest(unittest.TestCase):
         changed = ([{"filename": "CHANGELOG.md", "status": "modified"}], self.repo.base)
         with patch.multiple(mc, compare=lambda *_: changed, tree_modes=lambda *_: {"CHANGELOG.md": mc.REGULAR},
                             auto_merge_setting=lambda *_: ("on", "project"),
+                            away_covered=lambda *_: False,
                             independent_families=lambda *_, **__: fam("claude", posted={"codex"}),
                             merge_order_notes=lambda *_, **__: []):
             for answer in (None, "\n", "two words\n"):
@@ -857,7 +913,8 @@ class VersionFlowTest(unittest.TestCase):
 
         def auto(status, phrase):
             with patch.multiple(mc, independent_families=lambda *_, **__: fam("claude", posted={"codex"}),
-                                auto_merge_setting=lambda *_: ("on", "project"), merge_order_notes=lambda *_, **__: []):
+                                auto_merge_setting=lambda *_: ("on", "project"),
+                                away_covered=lambda *_: False, merge_order_notes=lambda *_, **__: []):
                 self.assert_gate(status, phrase, options=("--auto-merge",))
 
         auto(0, f"ok    checks: local receipt ({head[:12]}) of the approved check list")
@@ -983,6 +1040,7 @@ class MergeCheckTest(unittest.TestCase):
             families = dict(authors=("claude",), posted={"codex"}, reviews={})
             with patch.multiple(mc, gh=fake, adoption_at=lambda *_: (False, False), permission=lambda *_: True,
                                 auto_merge_setting=lambda *_: ("on", "project"),
+                                away_covered=lambda *_: False,
                                 compare=lambda *_: ([{"filename": shared, "status": "modified"}], BASE),
                                 required_kinds=lambda *_, static_diagrams=False: ({"code", "security"}, []),
                                 independent_families=lambda *_, **__: families, record_gate=lambda *_: None,
@@ -1607,6 +1665,7 @@ class RouteEvidenceNoteTest(unittest.TestCase):
                          patch.object(mc, "evaluate", return_value=(verdict[0], list(verdict[1]))), \
                          patch.object(mc, "route_evidence_note", return_value=note), \
                          patch.object(mc, "auto_merge_setting", return_value=("on", "user")), \
+                         patch.object(mc, "away_covered", return_value=False), \
                          patch.object(mc, "merge_order_notes", return_value=[]), \
                          patch.object(mc, "record_gate") as record, \
                          patch.object(mc, "away_receipt", return_value=False), patch("sys.stdout", out):
@@ -1695,6 +1754,7 @@ class ReviewRoundsTest(unittest.TestCase):
                 patch.object(mc, "permission", side_effect=lambda repo, who: who in WRITERS), \
                 patch.object(mc, "local_receipt", lambda head, repo, *, base: None), \
                 patch.object(mc, "auto_merge_setting", return_value=("on", "project")), \
+                patch.object(mc, "away_covered", return_value=False), \
                 patch.object(mc, "compare", return_value=([{"filename": "x.py", "status": "modified"}], OLD)), \
                 patch.object(mc, "required_kinds", return_value=({"code", "security"}, [])), \
                 patch.object(mc, "independent_families", return_value=__import__(

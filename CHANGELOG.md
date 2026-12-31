@@ -4,9 +4,29 @@ All notable changes to this plugin are documented here. The format follows [Keep
 
 ## [Unreleased]
 
+## [0.5.0] - 2027-01-01
+
+### Added
+
+- `review` guides screen improvement and design. The agent assesses the screen, offers two or three options with their costs and risks, and follows the route you choose for polish, a new look or a new structure.
+- For a redesign or a new screen, the agent writes a brief about the people and their goals, walks through concrete visits, and critiques an existing screen where there is one. Screens people work in and pages people read have separate rules for type and density: a working screen keeps one main text size and the product's own signs, and marks an item that cannot proceed.
+- `ledger.py start --authors <family,family>` accepts the same routing input as repeating `--author` once per family.
+
+### Changed
+
+- **Breaking:** `/review` replaces `/review-gate`, `/security-review-gate` and `/ui-review-gate`. Use `/review` (`$review` on Codex) with an optional `code`, `security`, `ui` or `docs` argument. Update saved allow-rules and host config from `skills/review-gate/scripts/` to `skills/review/scripts/` (`/setup doctor` offers the correction). Change UI script paths by hand from `skills/ui-review-gate/scripts/` to `skills/review/scripts/ui/` because `/setup doctor` does not look for them. Update every install that reads a repository before changing its adoption line; 0.4.8 knows only the old name. Existing review markers and legacy adoption lines still count. If you installed individual skills, replace the three old skill copies with `review`.
+- `checks.py run` waits up to 9 minutes for another full run of the same repository, and exits 75 with `checks: WAIT:` if that run still holds the lock. `verify_claim.py` explains why it waited, includes the holder’s elapsed time when available, and tells you how to retry. It checks that `--head` matches the checkout before running tests.
+- Advisory guidance tells an agent that lacks a permission to give you one command for granting it and explain what the command allows. You decide whether to run it.
+
 ### Fixed
 
-- A passing plain or independent merge check now points to `--auto-merge` when auto-merge is on, so agents can check whether to merge without asking.
+- A passing plain or independent merge check now points to `--auto-merge` when auto-merge is on, outside light-unit and covered-away merges.
+- A light unit with open review findings goes to the owner. The plain check withholds `LIGHT UNIT MERGE OK`, `--auto-merge` refuses, and `--independent` returns `MERGE OWNER ONLY` even with `--preflight`.
+- Review briefs give a ready line for each open earlier finding. A refused report names malformed fields and repeated, missing or extra IDs, or the line number when the ID is unreadable.
+- A refused brief or evidence file gives a fixed reason without quoting its content, and a failed clean-tree check counts modified and untracked files and says what to do.
+- The log scan no longer flags public npm settings with plain values or task paths such as `task-<id>`, and a private key header without a body no longer hides the rest of the log unless an end marker follows.
+- A sandbox start outside a Git repository names `no checkout` and the fix. A start prepares the folder for `--save-log` with or without `--details`, and warns when the folder is open to other users.
+- `ledger.py start` warns how many runs in the project ended without a finish record. `ledger.py stale` describes how the runs it lists ended.
 
 ## [0.4.8] - 2026-12-31
 
@@ -43,7 +63,7 @@ All notable changes to this plugin are documented here. The format follows [Keep
 - A delegated run started through a background shell script needs the ledger label as its Bash description when the script receives one literal dispatch ID of an open run.
 - One usage reply without usage lines no longer marks a Claude install with plan limits as having none. An install that moved from a plan to API billing stays unread until you turn `/setup quota` off and on.
 - Posting a review from an ordinary delegated run is refused early when its `Reviewer:` line names a model its host cannot run, such as a shortened name. The message names the expected one, and the merge check still judges every other case.
-- Reading Claude quota no longer leaves a session file behind for each reading.
+- Reading Claude quota no longer leaves a session transcript behind for each reading.
 
 ## [0.4.7] - 2026-12-29
 
@@ -1362,7 +1382,8 @@ First public release.
 - Privacy notice, terms of use, issue and pull request templates, Dependabot and a validate workflow.
 - MIT license, contributing guide, security policy, Contributor Covenant 2.1 code of conduct, and contributor agent context in `CLAUDE.md`.
 
-[Unreleased]: https://github.com/finolabs/vibecode/compare/v0.4.8...HEAD
+[Unreleased]: https://github.com/finolabs/vibecode/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/finolabs/vibecode/compare/v0.4.8...v0.5.0
 [0.4.8]: https://github.com/finolabs/vibecode/compare/v0.4.7...v0.4.8
 [0.4.7]: https://github.com/finolabs/vibecode/compare/v0.4.6...v0.4.7
 [0.4.6]: https://github.com/finolabs/vibecode/compare/v0.4.5...v0.4.6

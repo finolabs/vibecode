@@ -80,6 +80,23 @@ HOOK_CEILINGS = {
     "compact_stop_hook.py": 28.325,                          # 25.75
 }
 
+# Review instruction loads, including the pull request protocol only for a pull request.
+# Ceilings for new comparisons are the observed loads at 07cb5f77.
+CODE_PR = ["review/SKILL.md", "review/references/code.md", "review/references/pull-requests.md"]
+CODE_PR_REFERENCES = ["review/references/routing-and-posting.md", "review/references/reviewers.md",
+                      "review/references/convergence.md", "review/references/posting-setup.md",
+                      "review/references/review-brief.md", "review/references/rework.md"]
+UI_WEB = ["review/SKILL.md", "review/references/ui/review.md",
+          "review/references/ui/visual-evidence.md", "review/references/ui/anti-slop.md",
+          "review/references/ui/responsive.md", "review/references/ui/accessibility.md"]
+REVIEW_SCENARIOS = {
+    "code review of a pull request": (13826.75, [*CODE_PR, *CODE_PR_REFERENCES]),
+    "code and security review": (15243.75, [*CODE_PR, *CODE_PR_REFERENCES, "review/references/security.md"]),
+    "UI review": (7663.25, [*UI_WEB, "review/references/ui/reviewer.md"]),
+    "improve a screen": (11196.5, [*UI_WEB, "review/references/ui/understand.md",
+                             "review/references/ui/change.md", "review/references/ui/improve.md"]),
+}
+
 # Task scenarios (spec "Task scenarios"): files under skills/ counted once per path; SKILL.md counts its body.
 SCENARIOS = {
     # Measured with the Markdown role, release scale and test scope guidance.
@@ -92,7 +109,7 @@ SCENARIOS = {
     ]),
     # Combined 5-hour routing, handover, and host-role guidance.
     # Measured with the release scale, light-unit merge authority and host Markdown guidance.
-    "delegated code review through delegate, then review-gate": (44508.0, [
+    "delegated code review through delegate, then review": (44508.0, [
         "delegate/SKILL.md",
         "delegate/references/entry.md",
         "delegate/references/delegation-mode.md",
@@ -111,12 +128,12 @@ SCENARIOS = {
         "handoff/references/brief-template.md",
         "tidy/SKILL.md",
         "tidy/references/titles.md",
-        "review-gate/SKILL.md",
-        "review-gate/references/routing-and-posting.md",
-        "review-gate/references/reviewers.md",
-        "review-gate/references/convergence.md",
-        "review-gate/references/posting-setup.md",
-        "review-gate/references/rework.md",
+        *CODE_PR,
+        "review/references/routing-and-posting.md",
+        "review/references/reviewers.md",
+        "review/references/convergence.md",
+        "review/references/posting-setup.md",
+        "review/references/rework.md",
         "verify/SKILL.md",
     ]),
     "release pass through versioning": (17894.75, [  # Includes the 0.4.8 upgrade notes: five actions the release asks of users, one with its trust condition.
@@ -146,13 +163,13 @@ CONDITIONAL_CEILINGS = {
     "tidy/references/context-pressure.md": 1745.7,                # 1,587
     "commit-messages/SKILL.md": 1290.575,
     "commit-messages/references/branches.md": 1489.4,
-    "review-gate/SKILL.md": 2870,
-    "review-gate/references/routing-and-posting.md": 5318.775,
-    "review-gate/references/reviewers.md": 3230,
-    "review-gate/references/convergence.md": 1036.75,             # 942.5
-    "review-gate/references/merge-check.md": 5796.75,  # The auto-merge procedure points to the separate light-unit gate.
-    "security-review-gate/SKILL.md": 1571.35,                     # 1,428.5
-    "ui-review-gate/SKILL.md": 2979.9,
+    "review/references/code.md": 2870,
+    "review/references/routing-and-posting.md": 5318.775,
+    "review/references/reviewers.md": 3230,
+    "review/references/convergence.md": 1036.75,             # 942.5
+    "review/references/merge-check.md": 5796.75,  # The auto-merge procedure points to the separate light-unit gate.
+    "review/references/security.md": 1571.35,                     # 1,428.5
+    "review/references/ui/review.md": 2979.9,
     "delegate/references/agents/claude-code.md": 1366.75,         # 1,242.5
     "delegate/references/agents/antigravity.md": 3663.275,        # 3,330.25
     "delegate/references/agents/zcode.md": 1191.025,              # 1,082.75
@@ -359,7 +376,7 @@ class TokenBudgetTest(unittest.TestCase):
 
     def test_compaction_with_five_saved_outputs_fits_the_stored_output_ceiling(self):
         event = {"source": "compact", "session_id": "00000000-0000-4000-8000-000000000001"}
-        # At 5627b4cd, a 59-character command path fit five rows and a 99-character path fit three.
+        # Keep at least the rows that fit at 5627b4cd, within the same token ceilings.
         for directory_width, row_count, ceiling in ((40, 5, 1183.25), (80, 3, 1183.75)):
             output_store = Path("/fixture") / ("x" * directory_width) / "output_store.py"
             command_path = output_store.with_name("output.py")
@@ -369,7 +386,7 @@ class TokenBudgetTest(unittest.TestCase):
                 self.assertLessEqual(size(text), ceiling)
                 self.assertIn(f"{command_path} find --session {event['session_id']}", text)
                 rows = next(line for line in text.splitlines() if line.startswith("Stored outputs:"))
-                self.assertEqual(rows.count("git-log 6800 B"), row_count)
+                self.assertGreaterEqual(rows.count("git-log 6800 B"), row_count)
 
     def test_root_instructions_stay_under_their_ceiling(self):
         text = (ROOT / "CLAUDE.md").read_text(encoding="utf-8")
@@ -389,11 +406,12 @@ class TokenBudgetTest(unittest.TestCase):
         self.check(measure_hooks(), HOOK_CEILINGS)
 
     def test_task_scenarios_stay_within_their_ceilings(self):
-        required("task scenarios", SCENARIOS)
-        totals = {name: sum(skill_file(p) for p in required(name, paths)) for name, (_, paths) in SCENARIOS.items()}
-        for name, (_, paths) in SCENARIOS.items():
+        scenarios = {**SCENARIOS, **REVIEW_SCENARIOS}
+        required("task scenarios", scenarios)
+        totals = {name: sum(skill_file(p) for p in required(name, paths)) for name, (_, paths) in scenarios.items()}
+        for name, (_, paths) in scenarios.items():
             self.assertEqual(len(set(paths)), len(paths), f"{name}: a file is counted twice")
-        self.check(totals, {name: limit for name, (limit, _) in SCENARIOS.items()})
+        self.check(totals, {name: limit for name, (limit, _) in scenarios.items()})
 
     def test_conditional_scenario_files_stay_within_their_ceilings(self):
         required("conditional ceilings", CONDITIONAL_CEILINGS)

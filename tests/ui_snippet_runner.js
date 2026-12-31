@@ -1,4 +1,4 @@
-/* Runs one ui-review-gate snippet against a small fake DOM and prints the JSON string it returns.
+/* Runs one review snippet against a small fake DOM and prints the JSON string it returns.
    Usage: node ui_snippet_runner.js <snippet.js> <tree.json> <viewport width> [<profile.json or -> [<runs>]].
    Exits 1 on any script error. A profile file becomes the global __fnlGrid. With runs above 1 the snippet is evaluated
    that many times on one page, and the output is {"runs": [...], "dom": [...]}: each result and the page after it.

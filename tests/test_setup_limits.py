@@ -716,7 +716,7 @@ class SimpleSetupContractTests(unittest.TestCase):
     def test_posting_and_fallback_guides_point_to_project_setup(self):
         # Round 5, code B2: Antigravity posting rules and the same-family fallback moved to `/setup project`.
         for name in ("PRIVACY.md", "skills/delegate/references/agents/antigravity.md",
-                     "skills/review-gate/references/reviewers.md", "skills/help/references/skills/review-gate.md"):
+                     "skills/review/references/reviewers.md", "skills/help/references/skills/review.md"):
             text = (ROOT / name).read_text()
             self.assertNotIn("/setup " + "roles", text, name)
             self.assertIn("/setup project", text, name)

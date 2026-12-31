@@ -34,7 +34,7 @@ Owner, 19/11/2026: afk exists to be more autonomous than the host's auto mode. B
 - The per-repository counters (`counters` in `lease.json`, `spent` and `limit` answers) and the three limits.
 - The strict branch of the afk stop hook (repository limits).
 - The overlay's strict-only protections: `instructions_write.py` refusing the overlay during a strict lease, and `check` protecting `AGENTS.afk.md*` and the Spec Kit constitution path.
-- The strict conditions of `merge_check.py --fallback-family` under a lease (its `lease_mode` reading of `Mode` and the repository `mode`, the quota evidence, the router-trigger condition and the two-model rule) and the matching text of `review-gate`.
+- The strict conditions of `merge_check.py --fallback-family` under a lease (its `lease_mode` reading of `Mode` and the repository `mode`, the quota evidence, the router-trigger condition and the two-model rule) and the matching text of `review`.
 
 ## Compatibility
 

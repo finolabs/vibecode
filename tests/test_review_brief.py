@@ -13,7 +13,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-SCRIPT = Path(__file__).resolve().parent.parent / "skills/review-gate/scripts/review_brief.py"
+SCRIPT = Path(__file__).resolve().parent.parent / "skills/review/scripts/review_brief.py"
 SHARED = SCRIPT.parents[3] / "scripts"
 with patch.object(sys, "path", [str(SHARED), *sys.path]), patch.object(sys, "dont_write_bytecode", True):
     from tests.merge_check_fixture import FAKE_GH, HEAD, OLD, Posted, comment, marker, owner_answer, pr, report
@@ -318,6 +318,22 @@ class BriefTest(ReviewBriefTestCase):
         self.assertIn("Round: 1", text)
         self.assertIn(f"- code: 501#B1 {rework['url']}", text)
         self.assertIn(f"- code: 501#B2 {rework['url']}", text)
+
+    def test_each_open_id_gets_a_ready_line_the_parser_accepts(self):
+        rp = rb.review_pr
+        rework = [comment(report(kind, "REWORK", blockers=2), cid=cid) for kind, cid in (("code", 501), ("security", 601))]
+        _, text = self.run_brief([CODE_FILE], "code,security", rework)
+        lines = [line for line in text.split("\n") if "<status>" in line]
+        self.assertEqual([line.split(":")[0] for line in lines], ["- 501#B1", "- 501#B2", "- 601#B1", "- 601#B2"])
+        self.assertEqual(text.count("stay in English whatever the report's language"), 1)
+        for words in (rp.STATUSES, rp.SEVERITIES, rp.DISPOSITIONS):
+            self.assertEqual(text.count(", ".join(f"`{word}`" for word in words)), 1)
+            for word in words:
+                self.assertIn(f"`{word}`", text)
+        filled = [line.replace("<status>", "fixed").replace("<severity>", "High").replace("<disposition>", "blocking")
+                  .replace("<evidence>", "seen at the head") for line in lines]
+        self.assertEqual(rp.rulings("### Earlier findings\n" + "\n".join(filled)),
+                         {(cid, k): ("fixed", "High", "blocking") for cid in (501, 601) for k in (1, 2)})
 
     def test_a_kind_under_the_stop_rule_is_stopped_at_its_checkpoint(self):
         stalled = [comment(report("code", "REWORK"), cid=501, at="2026-11-02T01:00:00Z"),

@@ -1,4 +1,4 @@
-"""Tests for skills/review-gate/scripts/merge_check.py: local receipts and the hosted status."""
+"""Tests for skills/review/scripts/merge_check.py: local receipts and the hosted status."""
 
 import importlib.util
 import json
@@ -33,7 +33,7 @@ class LocalReceiptTest(unittest.TestCase):
         cwd = os.getcwd()
         os.chdir(self.repo)
         self.addCleanup(os.chdir, cwd)
-        scripts = root / "skills/review-gate/scripts"
+        scripts = root / "skills/review/scripts"
         for name in ("checks_list", "project_progress"):
             loaded = importlib.util.spec_from_file_location(name + "_for_receipt", scripts / (name + ".py"))
             module = importlib.util.module_from_spec(loaded)

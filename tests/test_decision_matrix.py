@@ -1182,7 +1182,7 @@ class Commands(unittest.TestCase):
     def test_copies_match(self):
         for name in ("decision_matrix.py", "matrix_defaults.json"):
             first = (ROOT / "scripts" / name).read_bytes()
-            for folder in ("skills/delegate/scripts", "skills/review-gate/scripts"):
+            for folder in ("skills/delegate/scripts", "skills/review/scripts"):
                 self.assertEqual((ROOT / folder / name).read_bytes(), first, f"{folder}/{name}")
 
 

@@ -25,7 +25,7 @@ In "Owner exceptions", after "If that login cannot be read, no exception counts.
 
 > When the default branch holds `.github/merge-check-owner`, which names one GitHub user ID, the comment author must also have that ID, and the hosted `merge-check` status then counts the exception (owner decision, 26/12/2026; design in `docs/specs/hosted-exceptions.md`). The hosted status cannot see the local ledger and says so, so the owner runs the local check right before merging by hand.
 
-[Review scope](review-scope.md) part D and the `review-gate` skill's [hosted merge status](../../skills/review-gate/references/hosted-merge-status.md) say the same.
+[Review scope](review-scope.md) part D and the `review` skill's [hosted merge status](../../skills/review/references/hosted-merge-status.md) say the same.
 
 ## Acceptance criteria
 

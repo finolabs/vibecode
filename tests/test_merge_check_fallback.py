@@ -1,4 +1,4 @@
-"""Tests for skills/review-gate/scripts/merge_check.py: the same-family fallback."""
+"""Tests for skills/review/scripts/merge_check.py: the same-family fallback."""
 
 import json
 import sys
@@ -81,7 +81,7 @@ class SameFamilyFallbackTest(unittest.TestCase):
             self.assertFalse(self.evaluate()[0])
         self.assertFalse(self.evaluate(family="codex")[0])  # not the author's family
         for name in ("skills/delegate/scripts/afk.py", "skills/x/SKILL.md", "CLAUDE.md", "sub/AGENTS.md",
-                     "skills/review-gate/scripts/Merge_Check.py"):
+                     "skills/review/scripts/Merge_Check.py"):
             with self.subTest(name=name):
                 self.files = [{"filename": "docs/notes.md"}, {"filename": name}]
                 self.assertFalse(self.evaluate()[0])
@@ -581,7 +581,7 @@ class SameFamilyFallbackTest(unittest.TestCase):
 
     def test_the_resolver_and_its_defaults_are_enforcers(self):
         # Every copy of the resolver and of its trusted defaults counts, whatever skill folder holds it.
-        for name in ("scripts/decision_matrix.py", "skills/review-gate/scripts/decision_matrix.py",
+        for name in ("scripts/decision_matrix.py", "skills/review/scripts/decision_matrix.py",
                      "skills/setup/scripts/matrix_defaults.json", "scripts/matrix_defaults.json"):
             self.assertIn(name.rsplit("/", 1)[-1].casefold(), mc.ENFORCERS)
 
@@ -680,7 +680,7 @@ class RecordedSecurityFallbackTest(unittest.TestCase):
         for second in ("", "Reviewer: claude", self.LINE + "x"):
             with self.subTest(second=second):
                 self.assertFalse(self.evaluate(self.data(second))[0])
-        self.files = [{"filename": "skills/review-gate/scripts/merge_check.py"}]
+        self.files = [{"filename": "skills/review/scripts/merge_check.py"}]
         self.assertFalse(self.evaluate(self.data(self.LINE + " model=opus-5"))[0])  # an enforcer change, one model
 
     def test_the_reader_takes_only_the_exact_line(self):
@@ -724,7 +724,7 @@ class OpenLeaseFallbackTest(SameFamilyFallbackTest):
             with self.subTest(trigger=trigger):
                 ok, lines = self.evaluate(self.data(trigger=trigger))
                 self.assertTrue(ok, lines)
-        for name in ("skills/delegate/scripts/afk.py", "skills/review-gate/scripts/merge_check.py", "CLAUDE.md"):
+        for name in ("skills/delegate/scripts/afk.py", "skills/review/scripts/merge_check.py", "CLAUDE.md"):
             with self.subTest(name=name):
                 self.files = [{"filename": name}]
                 ok, lines = self.evaluate(self.data(self.LINE))  # one model, no model named

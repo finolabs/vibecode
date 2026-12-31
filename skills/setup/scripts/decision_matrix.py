@@ -2990,7 +2990,7 @@ def render_models():
             previous = rank
         return "".join(parts)
 
-    out += ["", "Ladders, low to high (the higher-model rule of `review-gate`): " +
+    out += ["", "Ladders, low to high (the higher-model rule of `review`): " +
             "; ".join(f"{family} {ladder_words(family)}" for family in FAMILY_ORDER
                       if FAM[family]["ladder"]) + ".", "",
             "Special model words: " + "; ".join(f"{family} {code(FAM[family]['special'])}"

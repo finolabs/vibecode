@@ -147,12 +147,14 @@ def check_names_and_sections(root, docs, problems):
         rel = path.relative_to(root)
         for n, line in lines(path):
             for name in NAME.findall(line):
+                if name in OTHER_NAMES:
+                    continue
                 current = name[len("fnl-"):]
                 if name not in known and (root / "skills" / current / "SKILL.md").is_file():
                     if rel.as_posix() not in OLD_NAME_FILES and not OLD_NAME_LINE.search(line):
                         problems.append(f"{rel}:{n}: older name `{name}`; use `{current}`")
                     continue
-                if name not in known and name not in OTHER_NAMES:
+                if name not in known:
                     if name in RETIRED_AGENTS:
                         if rel.parts[:2] == ("docs", "specs"):
                             continue  # preserve design history, including the retirement decision

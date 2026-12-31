@@ -931,7 +931,7 @@ auto_gate.fcntl.flock = contend
         sys.path.insert(0, str(ROOT / "skills/delegate/scripts"))
         self.addCleanup(sys.path.remove, str(ROOT / "skills/delegate/scripts"))
         import route_pick
-        for skill in ("delegate", "coding-router", "verify", "review-gate"):
+        for skill in ("delegate", "coding-router", "verify", "review"):
             spec = importlib.util.spec_from_file_location("record_" + skill.replace("-", "_"),
                                                           ROOT / "skills" / skill / "scripts/record.py")
             module = importlib.util.module_from_spec(spec)
@@ -956,12 +956,12 @@ auto_gate.fcntl.flock = contend
         self.config.write_text("## Delegation mode\nsuggest\n")
         self.assertEqual(self.router("coding-router").stdout, receipt)
         self.config.write_text("## Delegation mode\nauto\n")
-        for skill in ("verify", "review-gate"):  # no mode.py in these folders: nothing extra
+        for skill in ("verify", "review"):  # no mode.py in these folders: nothing extra
             with self.subTest(skill=skill):
                 result = self.router(skill)
                 self.assertEqual((result.returncode, result.stdout, result.stderr), (0, receipt, ""))
 
-    def run_writer(self, kind="keep", setup="", rejected=False, extra=()):
+    def run_writer(self, kind="keep", setup="", rejected=False, extra=(), *, expected_warning=""):
         folder = ROOT / "skills/delegate/scripts"
         if kind == "keep":
             script = folder / "record.py"
@@ -986,8 +986,9 @@ auto_gate.fcntl.flock = contend
             return
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertRegex(result.stderr, r"\A(label: [^\n]+\n)?"
-                                        r"(record: keep route unavailable; recorded without the route check\n)?"
-                                        r"(record: keep line not recorded in the ledger\n)?\Z")
+                                        + re.escape(expected_warning)
+                                        + r"(record: keep route unavailable; recorded without the route check\n)?"
+                                          r"(record: keep line not recorded in the ledger\n)?\Z")
         if kind == "keep":
             self.assertEqual(result.stdout.splitlines()[-1], "keep receipt: tasks=1 reason=never-delegated route_by=table")
         else:
@@ -1024,7 +1025,12 @@ auto_gate.fcntl.flock = contend
                     denial = self.run_hook(event)
                     self.assert_deny(denial)
                     self.assertIn("ledger.py start --kind implement --branch <name> --checkout <path>", denial)
-                dispatch = self.run_writer("implement", extra=["--branch", branch, "--checkout", str(target)]).strip()
+                # Neither target's nearest existing parent belongs to the fixture repository.
+                dispatch = self.run_writer(
+                    "implement", extra=["--branch", branch, "--checkout", str(target)],
+                    expected_warning="ledger: no private run-log folder for this checkout (it needs this repository's "
+                                     "main checkout); launch this run without --save-log\n",
+                ).strip()
                 start = json.loads(ledger.read_text().splitlines()[-1])
                 self.assertIsNone(start["checkout_instance"])
                 self.assertIsNone(start["head0"])
@@ -2763,7 +2769,7 @@ auto_gate_bash.git = fail'''):
         bullet = bullet.replace(setup, b"", 1) + shipped
         self.assertEqual(hashlib.sha256(bullet).hexdigest(), "ef5fd49654a0901368b6a0b2a36b5c6f68e1da9f39cc9ceb7b0bca41ecc18ef0")
         for file, skills in (("auto_gate.py", ("delegate",)), ("delegate_env.py", ("delegate",)),
-                             ("record.py", ("coding-router", "delegate", "review-gate", "verify"))):
+                             ("record.py", ("coding-router", "delegate", "review", "verify"))):
             expected = (ROOT / "scripts" / file).read_bytes()
             for skill in skills:
                 self.assertEqual((ROOT / "skills" / skill / "scripts" / file).read_bytes(), expected)

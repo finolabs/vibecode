@@ -37,7 +37,7 @@ on 2026-11-07 showed four problems:
   release, without a deprecation period (an explicit owner exception to the "deprecate first" rule of
   `versioning`, 2026-11-07); instructions become a module of `setup` (the separate setup restructure spec must
   be accepted before the pull request that removes the skill). `merge_check.py` requires a router marker in the pull request body in repositories that adopted
-  `review-gate`; other repositories are not blocked (part K). The verification-receipt gate of the ledger applies
+  `review`; other repositories are not blocked (part K). The verification-receipt gate of the ledger applies
   only to delegated work recorded in the ledger; the coordinator's own work stays under the review gate.
 - Payloads to the judge are written in English; criteria written in another language are restated in English by the small
   model and both texts are kept in the report.
@@ -88,7 +88,7 @@ review starts:
 2. For each review kind it picks the assigned family if it differs from the author family, is present and not out of
    quota. Otherwise the next present family that differs from the author family, in the capability order of
    `delegate`. With none left it picks the author's family in a fresh context and prints `same-family` so the
-   report says so. For a change that hits a `security-review-gate` trigger and has no other family, the coordinator
+   report says so. For a change that hits a `review` trigger and has no other family, the coordinator
    stops and asks the user, as today.
 3. When both kinds pick the same family, one run covers both with one packet and posts two comments. In the low-risk
    lane (`merge_check.py --lane`) one reviewer posts both markers.
@@ -99,16 +99,16 @@ The coordinator then calls that agent directly: Claude through the `fnl-reviewer
 headless `agy` run that reads the diff. Delegated runs follow `delegate` (ledger, brief, hard cap). The reviewer
 packet is built by script from git (base and head, `git diff --stat`, known consumers as a starting list) plus the
 acceptance criteria and decisions the coordinator supplies. A re-review resumes the same run. A reviewer from the
-security gate runs `security-audit` when `security-review-gate` says so; the brief says it explicitly.
+security gate runs `security-audit` when `review` says so; the brief says it explicitly.
 
-Enforcers: the script for the choice; `review-gate` text and agent judgment (advisory) for calling it first;
+Enforcers: the script for the choice; `review` text and agent judgment (advisory) for calling it first;
 `merge_check.py` for the review markers, which keep their meaning (part K3 adds one check beside them).
 
 ## D. Posting
 
 - A review run posts its own comment when it can. When it cannot it returns the finished comment, marker included, and
   one line `cannot-post: <reason>` from a fixed list (`no-cli`, `no-network`, `no-auth`, `no-permission`, `other`).
-- The coordinator relays that comment once (the existing relay rules of `CLAUDE.md` and `review-gate` still decide
+- The coordinator relays that comment once (the existing relay rules of `CLAUDE.md` and `review` still decide
   whether it may), and tells the user the exact missing capability and the setup below. It never accepts relay as the
   steady state.
 - One posting path for every family: `post_review.py` (script, one copy where needed). It takes the pull request
@@ -228,7 +228,7 @@ and records the agreement; that result is part of acceptance.
   `versioning` makes a breaking change a MINOR bump, so a release that removes them is at least 0.2.0 (the
   owner chose 0.2.0 on 2026-11-07 and moved all work planned for 0.1.11 into it). The owner waived "deprecate first"
   for this removal.
-- `delegate` Accept step and Route text, `checks`, `review-gate` ("Instruments", "Who reviews", the
+- `delegate` Accept step and Route text, `checks`, [Code review](../../skills/review/references/code.md) (Instruments, Who reviews, the
   rules about relay and the low-risk lane), `coding-router` (the router marker), `setup` (roles, judge and
   posting steps), `tidy`, `host-template.md`, the two reviewer agent files, `merge_check.py` with its
   tests and the `SessionStart` script change in the same work. Skills stay self-contained: scripts used by two skills are copied and compared in CI.
@@ -337,7 +337,8 @@ Starting a task cannot be enforced; evidence at the end can. Three pieces:
    the body can be edited after a review, so only the state at merge counts. Adoption is read from the pull request's
    base commit with `git show <base oid>:<path>`, never from the head or a local branch, so a change cannot exempt
    itself: a repository has adopted the gate when `CLAUDE.md` or `AGENTS.md` at the base commit has a `## Agent skills`
-   section whose text contains the token `review-gate`. A file that does not exist means not adopted; a file or a
+   section whose text contains the token `review-gate`. Since 0.5.0, the section can also adopt by naming
+   backticked `review` together with finolabs-vibecode. A file that does not exist means not adopted; a file or a
    body that cannot be read, or a `git show` that fails, makes `merge_check.py` exit 2 (an error, not a pass). When
    adopted, a missing or malformed marker is blocking, for the low-risk lane and for bot pull requests as well. The
    marker never changes which review markers or lane apply: `depth=MIN` on a diff that hits a security trigger still

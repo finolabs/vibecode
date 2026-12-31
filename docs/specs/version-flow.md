@@ -35,7 +35,7 @@ The effective `release-branch` setting is on (the approved project settings, els
 
 ## Scripts
 
-### `release_stage.py` (new, `review-gate`)
+### `release_stage.py` (new, `review`)
 
 `release_stage.py [--repo <owner/name>] [--json]` prints the stage, the next action and what is missing, one line each. It reads the release branch, the open pull requests into it and the release pull request through the same host CLI calls `merge_check.py` uses, the posted review markers, the batch receipts of `heavy_run.py run --batch`, the receipts of `checks.py run` and, where `hosted-ci` is on, the hosted checks of the release pull request. It decides nothing new: which reviews count is `merge_check.py`'s answer, and whether the full run is clean at the head is the answer of its version mode ("Tests" below), the receipt of a full approved check list included. `review_route.py` asks the same function before it routes a security review.
 
@@ -90,7 +90,7 @@ After a security fix the head moves, and the parts that approved do not run agai
 
 ## Release scale and proportion
 
-The host records the scale once per version and copies it into implementation and review briefs. The first five lines cover users and load now and expected, stage, failure cost, the simplest sufficient design and when to revisit it. The three stance lines cover supported systems and tool versions, actors the product defends against and risks the owner accepts. Defer above-scale work with the revisit condition and apply [review convergence](../../skills/review-gate/references/convergence.md) to security findings. Data-loss and exposure protections and the owner's rules apply at every scale.
+The host records the scale once per version and copies it into implementation and review briefs. The first five lines cover users and load now and expected, stage, failure cost, the simplest sufficient design and when to revisit it. The three stance lines cover supported systems and tool versions, actors the product defends against and risks the owner accepts. Defer above-scale work with the revisit condition and apply [review convergence](../../skills/review/references/convergence.md) to security findings. Data-loss and exposure protections and the owner's rules apply at every scale.
 
 `/setup project` proposes these lines from repository evidence and `/setup release` confirms them on each new release branch. Use a repository instruction file or constitution that states the scale and stance, or use the user's instructions where a project states neither. Skip the question when those sources supply both. Otherwise use the existing setup question and approve all eight together as `release-scale` in `.finolabs/vibecode/settings.json`. Five saved fields remain valid without a stance. Read the scale before planning and propose the smallest one that fits if it is unavailable. For a needed review, `review_brief.py` prints the approved scale and stance from the matching checkout or gives the no-stance guidance. The coordinator supplies the scale when it comes from instructions, the constitution or a proposal.
 

@@ -227,7 +227,7 @@ def unsafe_launches(source, filename=''):
 # The review gate keeps its pre-release byte limit. All documents use the general line limits.
 SIZE_LIMITS = {
     'skills/coding-router/SKILL.md': 10306,  # Measured with the expanded host Markdown role and release advisories.
-    'skills/review-gate/SKILL.md': 11750,
+    'skills/review/references/code.md': 11750,
 }
 
 
@@ -374,7 +374,7 @@ class RunHygieneTest(unittest.TestCase):
         from tests.test_shared_copies import ci_copy_groups
         groups = ci_copy_groups()
         # handoff, status and coding-router ship run_env.py with the settings reader since 514a307a.
-        for name, skills in {'run_env.py': ['delegate', 'verify', 'setup', 'update', 'handoff', 'review-gate', 'status',
+        for name, skills in {'run_env.py': ['delegate', 'verify', 'setup', 'update', 'handoff', 'review', 'status',
                                             'tidy', 'coding-router'],
                              'delegate_env.py': ['delegate'], 'log_scan.py': ['delegate'],
                              'secret_patterns.py': ['delegate', 'handoff'],
@@ -395,7 +395,8 @@ class RunHygieneTest(unittest.TestCase):
                          'skills/open-source-review/references/repository-settings.md',
                          'skills/open-source-review/references/plugin-packages.md',
                          'skills/open-source-review/references/community-files.md',
-                         'skills/status/SKILL.md', 'skills/review-gate/SKILL.md', 'skills/coding-router/SKILL.md'):
+                         'skills/status/SKILL.md', 'skills/review/SKILL.md', 'skills/review/references/code.md',
+                         'skills/coding-router/SKILL.md'):
             path = ROOT / relative
             text = path.read_text()
             skill = path.name == 'SKILL.md'

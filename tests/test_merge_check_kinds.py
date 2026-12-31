@@ -1,4 +1,4 @@
-"""Tests for skills/review-gate/scripts/merge_check.py: the review kinds the changed files need."""
+"""Tests for skills/review/scripts/merge_check.py: the review kinds the changed files need."""
 
 import json
 import unittest
@@ -18,7 +18,7 @@ class ReviewKindsTest(unittest.TestCase):
 
     def test_docs_only_needs_one_docs_review(self):
         for name in ("README.md", "CHANGELOG.md", "docs/specs/x.md", "docs/how-it-compares.md", "PRIVACY.md",
-                     "skills/help/references/map.md", "skills/help/references/skills/review-gate.md",
+                     "skills/help/references/map.md", "skills/help/references/skills/review.md",
                      "assets/banner.png", "LICENSE", "notes/a.txt"):
             with self.subTest(name=name):
                 self.assertEqual(self.floor(files(name)), {"docs"})
@@ -29,7 +29,7 @@ class ReviewKindsTest(unittest.TestCase):
         for name in ("skills/x/SKILL.md", "CLAUDE.md", "AGENTS.md", "sub/dir/claude.md", "AGENTS.afk.md", "GEMINI.md",
                      "rules/a.md", "agents/reviewer.md", "agents/openai.yaml", ".claude/agents/x.md",
                      ".claude/commands/go.md", ".specify/memory/constitution.md",
-                     "skills/review-gate/references/merge-check.md", "skills/help/SKILL.md"):
+                     "skills/review/references/merge-check.md", "skills/help/SKILL.md"):
             with self.subTest(name=name):
                 self.assertEqual(self.floor(files(name)), {"code", "security"})
 

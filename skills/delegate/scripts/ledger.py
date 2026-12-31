@@ -228,16 +228,22 @@ def run_log_stem(checkout, dispatch_id, slug):
 
 
 def prepared_log_stem(stem):
-    """`stem` once its folder exists as a private folder that passes the wrapper's checks (created when absent, as
-    the common procedure in `agents.md` does), else None."""
-    if stem is None:
-        return None
-    try:
-        from log_scan import folder_descriptor
-        with folder_descriptor(stem.parent):
-            return stem
-    except Exception:
-        return None
+    """(`stem` or None, its folder or None, a warning or None). The folder is created when absent and must pass the
+    wrapper's checks. One that is open to other users keeps its mode, and stays named so that the launch works after
+    the printed command."""
+    if stem is not None:
+        import log_scan
+        try:
+            with log_scan.folder_descriptor(stem.parent):
+                return stem, stem.parent, None
+        except log_scan.FolderRefused:
+            from shlex import quote
+            return None, stem.parent, ("ledger: the run-log folder is open to other users, so --save-log "
+                                       "refuses it; before the launch run: chmod 700 " + quote(str(stem.parent)))
+        except Exception:
+            pass
+    return None, None, ("ledger: no private run-log folder for this checkout (it needs this repository's main "
+                        "checkout); launch this run without --save-log")
 
 
 def run_log_names_migrated():
@@ -337,6 +343,13 @@ def repository_name(value):
     if not re.fullmatch(r"[\w.-]+/[\w.-]+", value):
         raise argparse.ArgumentTypeError("owner/name")
     return value
+
+
+def author_list(value):
+    families = value.split(",")
+    if not all(family in FAMILIES for family in families):
+        raise argparse.ArgumentTypeError("a comma-separated list of " + ", ".join(FAMILIES))
+    return families
 
 
 def review_kind_arg(value):
@@ -790,9 +803,9 @@ def start_dispatch(args, *, quota_exception=None):
             check_local_gateway_slot(picked["install"], starts, finishes)
         dispatch_id = new_id(starts)
         slug = run_slug(args.task)
-        stem = run_log_stem(args.checkout, dispatch_id, slug)
-        if args.details:
-            stem = prepared_log_stem(stem)
+        stem, log_folder, log_warning = prepared_log_stem(run_log_stem(args.checkout, dispatch_id, slug))
+        if log_warning is not None:
+            warnings.append(log_warning)
         from log_scan import run_log_folder_key
         head0 = checkout_head(args.checkout)
         record = {
@@ -807,7 +820,7 @@ def start_dispatch(args, *, quota_exception=None):
             "budget_min": args.budget, "slug": slug, "head0": head0,
             # True only for a --details stem that passed the folder check: the gate then names that folder.
             "log": bool(args.details) and stem is not None and run_log_names_migrated(), **picked,
-            **({"log_stem": run_log_folder_key(stem.parent)} if args.details and stem is not None else {}),
+            **({"log_stem": run_log_folder_key(log_folder)} if log_folder is not None else {}),
             **({"effort": args.effort} if args.effort is not None else {}),
             **({"quota_start": snapshot} if snapshot is not None else {}),
         }
@@ -851,6 +864,12 @@ def start_dispatch(args, *, quota_exception=None):
                                 gateway=record.get("gateway") is True), file=sys.stderr)
     for warning in warnings:
         print(warning, file=sys.stderr)
+    unfinished = sum(ident not in finishes and starts.get(ident, {}).get("project") == args.project for ident in ended)
+    if unfinished:
+        from shlex import quote
+        print(f"ledger: {unfinished} run{'s' if unfinished > 1 else ''} of {args.project} ended without a finish record; "
+              f"list them: python3 -I {quote(str(Path(__file__).resolve()))} open --project {quote(args.project)}",
+              file=sys.stderr)
     usual = usual_time(starts, finishes, ended, args.kind, args.level, args.budget)
     if usual:
         print(usual, file=sys.stderr)
@@ -1297,6 +1316,8 @@ def cmd_open(args):
 
 
 STALE_STATE = "state/ledger-stale"
+CLOSED_LATE = "closed late by ledger stale: "
+NO_VERDICT = "run ended exit 0; no verdict recorded"
 STALE_EXPIRY = 3600
 STALE_OUTCOMES = ("stalled", "error", "cancelled")
 LOG_TAIL = 64
@@ -1404,7 +1425,7 @@ ALL_PROJECTS_WARNING = ("ledger: warning: --all-projects lists every project's r
 
 
 def stale_rows(hours=None, project=None):
-    """Stale open records of `project` (every project when None): (id, age, budget, label, log, outcome, note)."""
+    """Stale open records of `project` (every project when None): (id, age, budget, label, end, outcome, note)."""
     import log_scan
     ended = {}
     starts, finishes = load(ended)
@@ -1425,27 +1446,30 @@ def stale_rows(hours=None, project=None):
         if ident in ended:
             # The wrapper recorded the exit; the log is not read.
             code = ended[ident]["exit"]
-            reason = f"run ended exit={code}" if code else "run ended exit 0; no verdict recorded"
+            reason = f"run ended exit={code}" if code else NO_VERDICT
             rows.append((ident, age, budget, label, f"ended exit={code}", "error" if code else "cancelled",
-                         "closed late by ledger stale: " + reason))
+                         CLOSED_LATE + reason))
             continue
         try:
             facts = log_facts(ident, current)
         except log_scan.FolderRefused:
             raise
         except (OSError, ValueError):
-            rows.append((ident, age, budget, label, "refused", None, ""))
+            rows.append((ident, age, budget, label, "no end recorded, log: refused", None, ""))
             continue
         if facts is None:
-            described, outcome, reason = "none", "cancelled", "no log"
+            described, outcome, reason = "no end recorded, log: none", "cancelled", "no log"
         else:
             log_age, code = facts
             exit_text = "no exit line" if code is None else f"exit={code}"
-            described = f"age {log_age:.0f} min, {exit_text}"
-            outcome = "error" if code not in (None, 0) else "stalled"
+            described = f"{'no end recorded, ' if code is None else 'ended, '}log: age {log_age:.0f} min, {exit_text}"
+            outcome = "stalled" if code is None else "error" if code else "cancelled"
             reason = "log " + exit_text
+            if code == 0:
+                rows.append((ident, age, budget, label, described, outcome, CLOSED_LATE + NO_VERDICT))
+                continue
         rows.append((ident, age, budget, label, described, outcome,
-                     f"closed late by ledger stale: past the stale threshold, {reason}"))
+                     f"{CLOSED_LATE}past the stale threshold, {reason}"))
     return rows
 
 
@@ -1469,9 +1493,11 @@ def stale_preview(hours=None, all_projects=False):
     root = dr.consent_root()
     if root is None:
         raise ValueError("invalid data root")
-    for ident, age, budget, label, described, outcome, _ in rows:
+    for ident, age, budget, label, described, outcome, note in rows:
         shown = budget if type(budget) is int and budget > 0 else "?"
-        print(f"{ident}  age {age:.0f}/{shown} min  {label}  log: {described}  -> {outcome or 'left open'}")
+        verdict = (f", no verdict; first try: ledger.py finish {ident} --outcome <verdict>"
+                   if note == CLOSED_LATE + NO_VERDICT else "")
+        print(f"{ident}  age {age:.0f}/{shown} min  {label}  {described}  -> {outcome or 'left open'}{verdict}")
     records = [{"id": row[0], "outcome": row[5], "note": row[6]} for row in rows if row[5]]
     if not records:
         print("ledger: nothing to close; ledger unchanged")
@@ -3202,6 +3228,8 @@ def build_parser(*, full_start_help=False):
     s.add_argument("--author", choices=FAMILIES, action="append",
                    help="an author family used for routing, repeated once per family that wrote the change; "
                         "required on review and base-merge starts")
+    s.add_argument("--authors", dest="author", action="extend", type=author_list, metavar="FAMILIES",
+                   help="the same families as one comma-separated list")
     s.add_argument("--author-model", type=model_id,
                    help="the route_pick.py --author-model this dispatch was routed with; with several --author "
                         "families it ranks the one whose model id it is")

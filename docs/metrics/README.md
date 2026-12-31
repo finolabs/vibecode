@@ -142,7 +142,7 @@ Measured on 12 December 2026 as characters divided by 4. The tests fail when a n
 |---|---:|
 | A small fix through `coding-router` | 5,937 |
 | A release pass through `versioning` | 15,750 |
-| A delegated code review through `delegate`, then `review-gate` | 42,593 |
+| A delegated code review through `delegate`, then `review` | 42,593 |
 
 <p align="center">
   <picture>

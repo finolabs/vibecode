@@ -80,6 +80,7 @@ class NotesSchemaTest(unittest.TestCase):
         self.assertEqual([entry['version'] for entry in parsed], [
             '0.2.0', '0.2.1', '0.2.2', '0.2.3', '0.2.4', '0.2.5', '0.2.6', '0.3.0', '0.3.1',
             '0.3.2', '0.3.3', '0.3.4', '0.3.5', '0.3.6', '0.3.7', '0.4.0', '0.4.1', '0.4.2', '0.4.3', '0.4.4', '0.4.5', '0.4.6', '0.4.7', '0.4.8',
+            '0.5.0',
         ])
         items = {item['id']: item for entry in parsed for item in entry['items']}
         state = 'skills/setup/scripts/upgrade_state.py'
@@ -125,6 +126,7 @@ class NotesSchemaTest(unittest.TestCase):
             '0.4.1/delegate-knowledge': ('info', None, None),
             '0.4.2/claude-background-compaction': ('setup', '/setup compaction', None),
             '0.4.2/codex-hook-trust': ('hook', None, None),
+            '0.5.0/review-paths': ('migration', None, None),
         }
         for ident, (kind, setup, check) in expected.items():
             with self.subTest(item=ident):

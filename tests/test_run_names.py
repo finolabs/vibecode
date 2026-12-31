@@ -92,7 +92,7 @@ class RunNamesTest(unittest.TestCase):
         self.assertIn("never copied from an issue or pull request title", text)
 
     def test_dispatching_skills_point_to_it(self):
-        for skill in ("delegate", "handoff", "review-gate"):
+        for skill in ("delegate", "handoff", "review"):
             text = read("skills", skill, "SKILL.md")
             self.assertIn('`tidy` "Titles"', text, skill)
 
@@ -203,13 +203,77 @@ class LedgerStartDetailsTest(unittest.TestCase):
         lines = self.start("--details").stdout.splitlines()
         self.assertEqual([line.split(":")[0] for line in lines[1:]], ["label", "slug"])  # unsafe: no log line
         self.assertIs(self.records()[-1]["log"], False)
+        # The folder is still named, so the launch works once the printed command fixed its mode.
+        self.assertEqual(self.records()[-1]["log_stem"], log_scan.run_log_folder_key(logs))
+
+    def test_an_open_log_folder_is_reported_at_start_with_the_command_that_fixes_it(self):
+        logs = self.main / ".finolabs/logs"
+        logs.mkdir(parents=True)
+        logs.chmod(0o755)
+        for extra in ((), ("--details",)):
+            with self.subTest(extra=extra):
+                result = self.start(*extra)
+                [line] = [line for line in result.stderr.splitlines() if "run-log folder" in line]
+                self.assertTrue(line.endswith(f"chmod 700 {logs.resolve()}"), line)
+                self.assertEqual(logs.stat().st_mode & 0o777, 0o755)  # never changed by the script
+        logs.chmod(0o700)
+        self.assertNotIn("run-log folder", self.start().stderr)
+
+    def test_a_plain_start_prepares_the_log_folder_or_says_why_not(self):
+        logs = self.main / ".finolabs/logs"
+        result = self.start()
+        self.assertRegex(result.stdout, r"^d[0-9]{8}-[0-9]{6}-[0-9a-f]{4}\n$")
+        self.assertEqual(logs.stat().st_mode & 0o777, 0o700)
+        self.assertEqual(self.records()[-1]["log_stem"], log_scan.run_log_folder_key(logs.resolve()))
+        self.assertNotIn("--save-log", result.stderr)
+        outside = self.base / "plain"
+        outside.mkdir()
+        result = self.start(cwd=outside, checkout=outside)
+        self.assertEqual(result.stderr.count("--save-log"), 1)
         self.assertNotIn("log_stem", self.records()[-1])
+        self.assertFalse((outside / ".finolabs").exists())
+
+    def test_authors_takes_the_comma_list_beside_the_repeated_author(self):
+        records = []
+        for extra in (("--author", "codex", "--author", "claude"), ("--authors", "codex,claude"),
+                      ("--author", "codex", "--authors", "claude,codex")):
+            self.start(*extra)
+            records.append(self.records()[-1]["pick_query"])
+        self.assertEqual(records[0]["authors"], ["claude", "codex"])
+        self.assertEqual(records, [records[0]] * 3)
+        self.start("--authors", "claude")
+        self.assertEqual(self.records()[-1]["pick_query"]["author"], "claude")
+        for value in ("", "claude,", "claude,other", "claude=unknown"):
+            with self.subTest(value=value):
+                result = subprocess.run([sys.executable, "-I", str(LEDGER), *self.START, "--authors", value],
+                                        capture_output=True, text=True, env=self.env, cwd=self.linked)
+                self.assertEqual(result.returncode, 2)
+                self.assertIn("comma-separated", result.stderr)
+
+    def test_start_counts_this_projects_ended_runs_without_a_finish(self):
+        self.assertNotIn("without a finish record", self.start().stderr)
+        ended, done, running = (self.start().stdout.strip() for _ in range(3))
+        with (self.data / "ledger.jsonl").open("a") as stream:
+            for ident, code in ((ended, 0), (done, 1)):
+                stream.write(json.dumps({"event": "ended", "id": ident, "ts": "2026-12-31T00:00:00+00:00", "exit": code}) + "\n")
+            stream.write(json.dumps({"event": "finish", "id": done, "ts": "2026-12-31T00:00:00+00:00", "outcome": "error",
+                                     "rework_rounds": 0}) + "\n")
+        before = len(self.records())
+        [line] = [line for line in self.start().stderr.splitlines() if "without a finish record" in line]
+        self.assertIn("1 run of demo ended", line)
+        command = line.rpartition("list them: ")[2]
+        self.assertTrue(command.endswith("ledger.py open --project demo"), line)
+        listed = subprocess.run([sys.executable, *command.split()[1:]], capture_output=True, text=True, env=self.env, cwd=self.linked)
+        self.assertIn(f"{ended}  ", listed.stdout)
+        self.assertIn("ended exit=0", listed.stdout)
+        self.assertEqual(len(self.records()), before + 1)  # nothing is closed
+        self.assertNotIn("without a finish record", self.start("--project", "other-app").stderr)
 
     def test_log_is_true_only_with_the_migration_line_and_a_checked_details_stem(self):
         (self.data / "host.md").write_text("## Dispatch marker\n- Run log names: migrated (2026-12-15)\n")
         self.start("--details")
         self.assertIs(self.records()[-1]["log"], True)
-        result = self.start()  # no folder check without --details
+        result = self.start()  # the gate checks a log name only for --details
         self.assertRegex(result.stdout, r"^d[0-9]{8}-[0-9]{6}-[0-9a-f]{4}\n$")
         self.assertIs(self.records()[-1]["log"], False)
         (self.data / "host.md").write_text("## Claude Code\n- Run log names: migrated (2026-12-15)\n")

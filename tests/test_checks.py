@@ -4,12 +4,14 @@ import importlib.util
 import io
 import json
 import os
+import re
 import shlex
 import shutil
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -530,7 +532,9 @@ class ChecksRunTest(unittest.TestCase):
         code, out, _ = self.run_cli(self.module(), 'run')
         self.assertEqual(code, 0)
         self.assertFalse(self.receipt().exists())
-        self.assertIn('no local receipt: the working tree is not clean', out)
+        self.assertIn('no local receipt: the working tree is not clean (tracked files modified: 0, untracked files: 1; commit '
+                      'them, or write generated files to a git-ignored folder)', out)
+        self.assertNotIn('untracked.txt', out)
 
     def test_a_moved_head_writes_no_receipt(self):
         self.store(('a', self.mark('a')), receipt=True)
@@ -597,7 +601,7 @@ class ChecksRunTest(unittest.TestCase):
         self.assertTrue(self.receipt().is_file())
         self.assertEqual(self.git('worktree', 'list', '--porcelain').count('worktree '), 1)
         self.git('remote', 'add', 'origin', 'https://github.com/acme/demo.git')
-        merge_check = load('merge_check_for_baseline', ROOT / 'skills/review-gate/scripts/merge_check.py')
+        merge_check = load('merge_check_for_baseline', ROOT / 'skills/review/scripts/merge_check.py')
         head = self.git('rev-parse', 'HEAD')
         self.assertEqual(merge_check.local_receipt(head, 'acme/demo', base=base),
                          (True, '1 check failed before (lint)'))
@@ -705,7 +709,7 @@ class Alpha(unittest.TestCase):
         self.git('remote', 'add', 'origin', 'https://github.com/acme/demo.git')
         self.assertEqual(self.run_cli(self.module(), 'run')[0], 0)
         self.assertTrue(self.receipt().exists())
-        merge_check = load('merge_check_for_rerun', ROOT / 'skills/review-gate/scripts/merge_check.py')
+        merge_check = load('merge_check_for_rerun', ROOT / 'skills/review/scripts/merge_check.py')
         head = self.git('rev-parse', 'HEAD')
         self.assertEqual(merge_check.local_receipt(head, 'acme/demo'), (True, 'matches'))
         flag.write_text('x\n')
@@ -758,12 +762,20 @@ class Alpha(unittest.TestCase):
         self.assertEqual(receipt.read_bytes(), before)
 
     # One full run at a time
-    BUSY = "checks: refused: another full run of this repository's checks is in progress\n"
+    BUSY = ("checks: WAIT: another full run of this repository's checks still runs, for %s so far; no check ran. "
+            "Run the same command again.\n")
+    WAITS = "checks: waiting for another full run of this repository's checks, which has run %s; waiting up to %s\n"
+
+    def impatient(self):
+        """A module whose wait for the other full run is already over."""
+        module = self.module()
+        module.FULL_RUN_WAIT = 0
+        return module
 
     def lock_path(self):
         return self.home / '.finolabs/vibecode/state/checks-receipts' / (self.code() + '.lock')
 
-    def test_a_second_full_run_refuses_while_the_first_is_in_progress(self):
+    def test_a_second_full_run_never_runs_beside_the_first(self):
         argv, flag = self.gate()
         self.store(('gate', argv), receipt=True)
         self.assertEqual(self.run_cli(self.module(), 'run')[0], 0)  # an old receipt exists
@@ -772,8 +784,8 @@ class Alpha(unittest.TestCase):
         original, inner = first.run_one, []
 
         def during(name, check, root, *, report=None):
-            # A has removed the old receipt and is running its check; B starts now and must refuse.
-            second = self.module()
+            # A has removed the old receipt and is running its check; B starts now and must not run.
+            second = self.impatient()
             inner.append(self.run_cli(second, 'run'))
             inner.append(len(self.launched()))
             return original(name, check, root, report=report)
@@ -782,7 +794,8 @@ class Alpha(unittest.TestCase):
         code, _, _ = self.run_cli(first, 'run')
         self.assertEqual(code, 1)
         (b_code, b_out, b_err), launches = inner
-        self.assertEqual((b_code, b_err), (2, self.BUSY))
+        self.assertEqual(b_code, 75)
+        self.assertRegex(b_err.splitlines(True)[-1], '^' + re.escape(self.BUSY).replace('%s', '[0-9]+ s') + '$')
         self.assertEqual(launches, 1)  # B launched nothing; only A's first run before it
         self.assertFalse(self.receipt().exists())
         self.assertEqual(self.lock_path().stat().st_mode & 0o777, 0o600)
@@ -798,7 +811,7 @@ class Alpha(unittest.TestCase):
         self.assertNotIn('in progress', err)
         self.assertFalse(self.receipt().exists())
 
-    def test_a_held_lock_refuses_before_removing_the_receipt_or_launching(self):
+    def test_a_held_lock_waits_before_removing_the_receipt_or_launching(self):
         import fcntl
         self.store(('a', self.mark('a')), receipt=True)
         self.assertEqual(self.run_cli(self.module(), 'run')[0], 0)
@@ -806,13 +819,36 @@ class Alpha(unittest.TestCase):
         launches = len(self.launched())
         with open(self.lock_path(), 'a') as held:
             fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            code, _, err = self.run_cli(self.module(), 'run')
-            self.assertEqual((code, err), (2, self.BUSY))
+            held.write(str(int(time.time()) - 1260))
+            held.flush()
+            code, _, err = self.run_cli(self.impatient(), 'run')
+            self.assertEqual((code, err), (75, self.WAITS % ('21 min', '0 s') + self.BUSY % '21 min'))
             self.assertEqual(self.receipt().read_bytes(), before)
             self.assertEqual(len(self.launched()), launches)
             # --changed takes no lock.
             code, out, err = self.run_cli(self.module(), 'run', '--changed', '--base', 'main')
             self.assertEqual(code, 0, err)
+
+    def test_a_run_waits_for_the_other_full_run_says_so_once_and_then_runs(self):
+        import fcntl
+        self.store(('a', self.mark('a')), receipt=True)
+        self.assertEqual(self.run_cli(self.module(), 'run')[0], 0)
+        self.assertEqual(self.lock_path().read_bytes(), b'')  # an ended run leaves no start time behind
+        module, polls = self.module(), []
+        held = open(self.lock_path(), 'a')
+        self.addCleanup(held.close)
+        fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+        def sleep(seconds):
+            polls.append(seconds)
+            if len(polls) == 3:
+                held.close()
+
+        with mock.patch.object(module.time, 'sleep', side_effect=sleep):
+            code, out, err = self.run_cli(module, 'run')
+        self.assertEqual((code, err), (0, self.WAITS % ('an unknown time', '9 min')))
+        self.assertEqual(len(polls), 3)
+        self.assertIn('local receipt written', out)
 
     def test_an_unsafe_lock_file_refuses(self):
         self.store(('a', self.mark('a')), receipt=True)

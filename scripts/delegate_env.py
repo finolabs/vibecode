@@ -160,8 +160,8 @@ def open_run_logs(family, ident, start, launch):
     root = log_scan.main_run_log_folder()
     prepared = start.get('log_stem')
     if not isinstance(slug, str) or not re.fullmatch(r'[a-z0-9][a-z0-9-]{0,39}', slug) or prepared is None:
-        raise Refused('--save-log needs a log prepared at the start; record the run with ledger.py start --details, '
-                      'or launch without --save-log')
+        raise Refused('--save-log needs a log prepared at the start, and this run has none; record it again with '
+                      'ledger.py start --checkout <its checkout>, or launch without --save-log')
     if root is None or prepared != log_scan.run_log_folder_key(root):
         raise Refused('the log prepared for this run belongs to another checkout; launch from a checkout of the '
                       'repository the run was recorded for')
@@ -635,7 +635,8 @@ def retry_command(argv, options, result):
 # The checks whose documented fix is to finish the run, and the sandbox refusals a corrected launch fixes: the latter
 # say nothing about the install, so they never read as a sandbox block.
 FINAL_CAUSES = {'login blocked in the sandbox': 'login', 'self-test failed in the sandbox': 'sandbox'}
-LAUNCH_CAUSES = ('another checkout', 'missing Git folder', 'missing command', 'output outside sandbox', 'nested sandbox')
+LAUNCH_CAUSES = ('another checkout', 'no checkout', 'missing Git folder', 'missing command', 'output outside sandbox',
+                 'nested sandbox')
 
 
 def refusal_cause(error):

@@ -1,6 +1,6 @@
 """Keep user questions in the user's language, including reference-only asks."""
 # select-tests: reads skills/coding-router/
-# select-tests: reads skills/review-gate/
+# select-tests: reads skills/review/
 
 from pathlib import Path
 import unittest
@@ -15,7 +15,7 @@ ADVISORY = "**Advisory (agent judgment):** " + RULE
 # These skills ask or offer choices without mentioning the native question tool.
 OTHER_ASKING_SKILLS = {
     "advisor", "afk", "commit-messages", "delegate", "handoff",
-    "plugin-packaging", "review-gate", "tidy", "verify", "versioning",
+    "plugin-packaging", "review", "tidy", "verify", "versioning",
 }
 
 

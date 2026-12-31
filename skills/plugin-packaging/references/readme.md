@@ -1,12 +1,12 @@
 # README standard and checklist
 
-Use this README structure and checklist for readers and agents installing the plugin. Check what ships at every release (`versioning` "Cadence") and in any pull request that adds, removes or renames a skill, agent, command or host.
+Check what ships at each release (`versioning` "Cadence") and in any PR adding, removing or renaming a skill, agent, command or host.
 
-A repository that is not a plugin or skill package (it has no host manifest) needs only the header, What you get and Install; the other sections it has keep their order. It applies the checklist items that fit and skips the skills, agents, commands and host items.
+Without a host manifest, require only the header, What you get and Install. Keep section order, apply relevant checks and skip skills, agents, commands and hosts.
 
 ## Facts come from the repository
 
-Never write these from memory or from another repository's README. Read each from its source at the time you write, and recheck it on every release:
+Read the sources when writing and at each release. Skip memory and other repositories’ READMEs.
 
 | Fact | Source |
 | --- | --- |
@@ -24,7 +24,7 @@ A number, host or command that the repository cannot back is removed, not rounde
 
 ## Sections, in order
 
-Required sections appear in this order. A conditional section appears when its condition holds, in the position shown. A repository may add its own sections (examples, scope, evidence) between them; the order of the listed ones never changes. Headings may be in the README's own language: map them in the repository-local override ("Repository-local override and house style" below).
+Keep the listed order. Include conditional sections when applicable. Add local sections between them and map translated headings in the repository-local override.
 
 | # | Section | Default heading | When | Contents |
 | --- | --- | --- | --- | --- |
@@ -120,7 +120,7 @@ A repository may keep `.github/readme-standard.json`. It adapts the standard to 
 - `hosts` lists the hosts the README serves, from `Claude Code`, `Claude Cowork`, `Codex` and `Antigravity`, in place of the hosts read from the manifest folders. Use it when a manifest format serves a host other than its default, as a plugin for Claude Cowork only does with `.claude-plugin`; each listed host still needs its manifest (Claude Cowork's is `.claude-plugin/plugin.json`), and a manifest folder that ships but whose host the list leaves out fails H1.
 - `banner_follow_up` names who makes the banner when the repository has none: record it as a follow-up and leave the banner out; never ship a placeholder image.
 
-A house style (colours, catalog, wording rules of an organization) belongs in that file or in the organization's own instructions, not in this skill.
+Put house style in the override or the organization’s instructions.
 
 ## In a release
 

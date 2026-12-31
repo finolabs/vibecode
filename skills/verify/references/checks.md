@@ -25,7 +25,7 @@ Run from inside the repository; `--full` on `run`, `show` or `usage` prints ever
 - `checks.py show` prints the stored list and whether the local-receipt mode is on.
 - `checks.py usage --from <file>` summarises hosted CI runs and minutes from a file; see [ci.md](ci.md).
 
-Exits: 0 passed, 1 a check failed, 2 refused (no list, unknown base, outside a repository), 3 the stored section is invalid or unreadable.
+Exits: 0 passed, 1 a check failed, 2 refused (no list, unknown base, outside a repository), 3 the stored section is invalid or unreadable, 75 the wait for another full run ended and no check ran (not a failed check: run it again).
 
 ## How a check runs
 
@@ -39,7 +39,7 @@ A light check, one the approved `checks.json` marks `"heavy": false`, takes the 
 The local receipt is off by default. A first automatic save turns it on where the repository has no hosted workflow; otherwise the user does, through `checks_setup.py receipt on`. When the mode is on, `checks.py run` writes a receipt only when all of these hold (script-enforced):
 
 - the run covered the whole stored list (never `--changed`) and every check passed or was reported as failed before;
-- the working tree was clean (no changed or untracked file) before and after the run;
+- the working tree was clean (no changed or untracked file; else the line counts both) before and after the run;
 - the head was the same before and after;
 - the stored list and its mode did not change during the run.
 
@@ -49,7 +49,7 @@ The receipt records the repository code, head and list digest. It also records t
 
 The latest full run at each head decides whether it has a receipt. `checks.py run` over the whole list removes any earlier receipt for its starting head before it launches the first check, so a failed, dirty or moved rerun leaves no receipt for that head. If the earlier receipt cannot be removed, the run is refused and nothing is run. A `--changed` run neither writes nor removes a receipt.
 
-One full run per repository at a time (script-enforced): a whole-list `checks.py run` takes an exclusive, non-blocking lock on `state/checks-receipts/<code>.lock`, a private file beside the repository's receipt folder, before it removes the old receipt and launches the first check, and holds it until the new receipt is written or declined. A second full run while it is held exits 2 with `refused: another full run of this repository's checks is in progress`. This lock is separate from the heavy-job lock and never taken inside it. `--changed` takes no lock.
+One full run per repository at a time (script-enforced): a whole-list `checks.py run` takes an exclusive lock on `state/checks-receipts/<code>.lock`, a private file beside the repository's receipt folder, before it removes the old receipt and launches the first check, and holds it until the new receipt is written or declined. A second full run says once how long the first has run, waits up to 9 minutes, then runs or exits 75 with a `checks: WAIT:` line. An unsafe lock file is refused at once. This lock is separate from the heavy-job lock and never taken inside it. `--changed` takes no lock.
 
 With the mode on, a missing or mismatched receipt blocks even if hosted checks passed. A matching receipt can stand in when no hosted checks reported or they finished without passing, except with carried review. The hosted rollup must be a list of objects for either local or batch receipts to count. Auto-merge allows local proof only when no hosted checks are reported or due and the receipt shows no failures.
 When merging with local receipts on, read [Local receipt matching](merge-receipt.md) for hosted status, origin validation and matching.

@@ -20,7 +20,7 @@ The plugin already holds the parts:
 - the `coding-router` Checkpoint ("after two failed corrections, stop");
 - `coding-router` "Proportion".
 
-All three are advice and none fired. `review-gate` lets every MEDIUM block a merge.
+All three are advice and none fired. `review` lets every MEDIUM block a merge.
 
 Verification also ran out of proportion:
 - A rework brief asked for a timing test "under CPU contention". The run started 40 busy loops and the load average reached 140.
@@ -33,7 +33,7 @@ Sources:
 - the two 0.3.6 items the owner approved on 01/12/2026: the convergence rule and the property test for a class of inputs;
 - the owner's decisions of 02/12/2026 (recorded in the owner's knowledge base).
 
-The 17/12/2026 owner decision supersedes the security threshold below. See the [current blocking rule](../../skills/review-gate/references/convergence.md).
+The 17/12/2026 owner decision supersedes the security threshold below. See the [current blocking rule](../../skills/review/references/convergence.md).
 
 ## Decisions settled (owner, 02/12/2026)
 
@@ -53,7 +53,7 @@ The 17/12/2026 owner decision supersedes the security threshold below. See the [
 
 ## A. Rules (text in skills; advisory unless part B or C enforces them)
 
-### `review-gate`: convergence
+### `review`: convergence
 
 This section goes in a new `references/convergence.md`, because `SKILL.md` is at its size limit. `SKILL.md` keeps a three-line pointer and the new "Blocking" sentence.
 
@@ -118,7 +118,7 @@ The new text goes in `references/proportion.md`; `SKILL.md` is at its size limit
 - A missing section, or too many fix-now items, is an error with a rule id (`rule_5_dispositions`, `rule_6_proportion`).
 - `delegate` already runs `brief_check.py` before a dispatch, so a failing brief is not dispatched (advisory where a host skips the step).
 
-### B2. Round counter (`review-gate` `review_route.py`, `merge_check.py`)
+### B2. Round counter (`review` `review_route.py`, `merge_check.py`)
 
 - **Counting.** The rounds of a pull request are the distinct heads at which a posted `fnl-review` marker has `verdict=REWORK`. They are read from the pull request's comments, as `merge_check.py` reads them now. Only markers that `merge_check.py` would count are eligible: the author has write access and the comment is unedited. A fixture with an ineligible marker shows that it does not count.
 - **At the limit.** When the count has reached `Rework limit`:
@@ -185,7 +185,7 @@ The guard is off unless `setup` turned it on, records nothing else, sends nothin
 | # | Content | Review kinds |
 | --- | --- | --- |
 | 1 | This spec, the `CLAUDE.md` exception (D), and the "Load guard" section of [PRIVACY.md](../../PRIVACY.md) | code, security (`CLAUDE.md` counts as instruction) |
-| 2 | Part A text: `review-gate`, `checks`, `coding-router`, `handoff` and `setup` references; help pages; map; README rows | code, security |
+| 2 | Part A text: `review`, `checks`, `coding-router`, `handoff` and `setup` references; help pages; map; README rows | code, security |
 | 3 | B1, B2: `brief_check.py`, the round counter and the `merge_check.py` line, with their tests | code, security |
 | 4 | B3, B4: `heavy_run.py` refusals and messages, the heavy-gate list, memory pressure, per-head receipts, the doctor limits block | code, security |
 | 5 | B5 load guard and its `setup` question, after PR 1 merges | code, security |

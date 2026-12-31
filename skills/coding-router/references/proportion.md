@@ -15,7 +15,7 @@ Write the scale once in the version plan or release record and copy it into each
 - Revisit when the answer stops being enough.
 - Review stance in three lines: supported systems and tool versions, actors the product defends against, and risks the owner accepts.
 
-Defer any plan step, hunk or finding that matters only above this scale, with the same revisit condition. Data-loss and exposure protections and the owner's rules apply at every scale. See `review-gate` `references/convergence.md` for stance and security, and [version-flow.md](version-flow.md) for advisories.
+Defer any plan step, hunk or finding that matters only above this scale, with the same revisit condition. Data-loss and exposure protections and the owner's rules apply at every scale. See `review` `references/convergence.md` for stance and security, and [version-flow.md](version-flow.md) for advisories.
 
 ## Other proportion rules
 

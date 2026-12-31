@@ -2,7 +2,7 @@
 
 Use this when `release-branch` is on and a release branch `dev/vX.Y.Z` is open. It decides which review, test and merge comes when. Other skills say how to do each step. Following the order is advisory (agent judgment).
 
-Before you review, test or merge, run `release_stage.py` of `review-gate` from the repository. It prints the stage, the next action and what is missing.
+Before you review, test or merge, run `release_stage.py` of `review` from the repository. It prints the stage, the next action and what is missing.
 
 On each new release branch, confirm the scale and stance through `/setup release` and put them in the version plan or release record. See [proportion.md](proportion.md) for the source and fallback.
 
@@ -29,10 +29,10 @@ Read the table from the top and take the first row that matches.
 | `unknown` | evidence is missing or contradicts itself | settle that first | every step that depends on it |
 
 - **Asked for a step that comes later.** Say which stage the version is in and what comes first, then do that. The owner may still ask for the step itself.
-- **Default review briefs.** Include the scale and stance. Apply review convergence in `review-gate` `references/convergence.md` and stricter repository rules.
+- **Default review briefs.** Include the scale and stance. Apply review convergence in `review` `references/convergence.md` and stricter repository rules.
 - **Grouped units.** Writers test their changes once during implementation. A clean merge and passing build or syntax check let a unit merge without owner approval. Add `Unit review level: Large` on owner request to bring review due by content forward. The coordinator routes the version review after the full suite.
 - **Merge evidence.** Run the merge check again immediately before merging and pin the merge to the printed head. A Full unit merges on the owner's go or under auto-merge. A light unit can merge on `LIGHT UNIT MERGE OK` when a receipt or a passed hosted check and every required independent review match that head. The release pull request merges on the owner's go or under auto-merge. If a light unit landed without review, code review covers those commits at the same release head as the security pass.
 - **Reruns.** Review each fix. An independent, recorded code approval at an earlier ancestor covers its commits while that reviewed head still contains the current base and no later code `REWORK` supersedes it. After a fix only the failed and affected modules rerun, and once every fix is merged the full suite runs once more at the final head before `main`.
 - **Hotfix, a release of one unit, or no release branch.** The pull request into the default branch carries the code review, the tests and the security review itself.
 - **Stricter repository rule.** It stays until its owner changes it. Where a repository wants a security review on every unit, add `add=security` to the router marker ([pr-marker.md](pr-marker.md)).
-- **A unit that crosses a sensitive boundary** keeps its `security-review-gate` threat notes in the pull request, so the version's security review starts from them.
+- **A unit that crosses a sensitive boundary** keeps its `review` threat notes in the pull request, so the version's security review starts from them.
